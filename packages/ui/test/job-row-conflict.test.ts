@@ -3,7 +3,7 @@
 // row reads the job again, and opens no field until that read is back. Also the row's Change
 // button's name, which keeps a job's own final period (#4164). Mounted through the real component
 // on a stand-in bridge. Every name is made up.
-import { JOB_CHANGED, type ClawtrateBridge } from "@clawtrate/core";
+import { JOB_CHANGED, jobDigest, type ClawtrateBridge } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -161,5 +161,93 @@ describe("#4164: the job's Change button, on the desktop", () => {
     expect(changeButton().map((node) => node.props["aria-label"])).toEqual([
       `What it's for: ${name}`,
     ]);
+  });
+});
+
+describe("#1718: the job's field open as the person's access goes", () => {
+  const save = () =>
+    tree!.root.findAll(
+      (node) => node.props["data-variant"] === "primary" && "disabled" in node.props,
+    )[0];
+  const row = (connection: object, bot = BOT) =>
+    createElement(JobRow, {
+      bot,
+      connection: { gatewayId: "engine-a", target: 1, engine: true, ...connection } as never,
+      visible: true,
+      announce: () => {},
+    });
+  const ON = { status: "connected", canManage: true, connectedAt: 1 };
+  /** The field open with a draft in it, and what was sent. No read after the first comes back. */
+  async function drafted() {
+    let reads = 0;
+    const sent: { type: string; stamp?: { target: number } }[] = [];
+    bridge = {
+      invoke: async (command: { type: string; job?: string }) => {
+        if (command.type === "readBotJob") {
+          if (reads++ > 0) await new Promise(() => {});
+          return { job: "Waters the beds.", stamp: STAMP };
+        }
+        sent.push(command);
+        return { job: command.job };
+      },
+    } as unknown as ClawtrateBridge;
+    await act(async () => {
+      tree = create(row(ON), { createNodeMock: () => ({ focus() {}, select() {} }) });
+    });
+    await act(async () => (changeButton()[0]!.props.onClick as () => void)());
+    await act(async () =>
+      (input()!.props.onChange as (event: unknown) => void)({
+        target: { value: "Plans my week." },
+      }),
+    );
+    return sent;
+  }
+  const to = (connection: object, bot = BOT) =>
+    act(async () =>
+      (tree as unknown as { update(next: unknown): void }).update(row(connection, bot)),
+    );
+  const enter = () =>
+    act(async () => (input()!.props.onKeyDown as (event: unknown) => void)(key("Enter")));
+
+  it.each([
+    ["the connection drops", { ...ON, status: "connecting", canManage: false }],
+    ["they may no longer change bots", { ...ON, canManage: false }],
+  ])("#1718: keeps the draft and sends nothing while %s", async (_, gone) => {
+    const sent = await drafted();
+    await to(gone);
+    expect(input()!.props.value).toBe("Plans my week.");
+    expect(save()!.props.disabled).toBe(true);
+    await enter();
+    expect(sent).toEqual([]);
+    // Back, on a connection made since: the same draft, which saves by where the app is now.
+    await to({ ...ON, connectedAt: 2, target: 2 });
+    expect(input()!.props.value).toBe("Plans my week.");
+    expect(save()!.props.disabled).toBe(false);
+    await enter();
+    expect(sent).toMatchObject([
+      {
+        type: "setBotJob",
+        job: "Plans my week.",
+        stamp: { gatewayId: "engine-a", target: 2 },
+        expected: jobDigest("Waters the beds."),
+      },
+    ]);
+    // Said at once, before the job was read again on that connection.
+    expect(text(changeButton()[0]!)).toBe("Plans my week.");
+  });
+
+  it("#1718: a field left while it couldn't save doesn't open again by itself", async () => {
+    await drafted();
+    const gone = { ...ON, canManage: false };
+    await to(gone);
+    await to(gone, { ...BOT, id: "fern", name: "Fern" });
+    await to(ON);
+    expect(input()).toBeUndefined();
+  });
+
+  it("#1718: another engine's bot of the same id opens no field on the draft", async () => {
+    await drafted();
+    await to({ ...ON, gatewayId: "engine-b", connectedAt: 2 });
+    expect(input()).toBeUndefined();
   });
 });

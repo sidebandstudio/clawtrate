@@ -533,6 +533,16 @@ describe("#4726: a delete the app can undo", () => {
     });
   });
 
+  it("#2531: a bot whose move here hasn't ended is first said to be maybe the only full copy; every other keeps its words", () => {
+    expect(undoLine("Otto", false, true)).toBe(
+      "This may be the only full copy of Otto. Deleting it can't be undone.",
+    );
+    expect(undoLine("Otto", true, true)).toBe(
+      "This may be the only full copy of Otto. You can undo this for a few seconds after you delete Otto.",
+    );
+    expect(undoLine("Otto", false, undefined)).toBe("Deleting Otto can't be undone.");
+  });
+
   it("#4726: what Undo doesn't bring back names only what the bot has, or says that isn't known, and its work always", () => {
     const line = (accounts: boolean | null, links: boolean | null) =>
       deleteLines("Pip", { ...kept, ends: { accounts, links } }, false, "this Mac", true).goes[1];

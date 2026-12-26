@@ -2,30 +2,44 @@ import {
   gatewayStamp,
   repairFor,
   sameStamp,
+  UPDATE_TRACK_NAMES,
   type DesktopUpdateSnapshot,
   type GatewayStamp,
   type UpdateInspectionFailure,
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { CommandText } from "./CommandText.tsx";
+import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
 import { Confirm } from "./bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
-import { engineCard, engineCheckDue, workingBots, type EngineCard } from "./engine-update.ts";
+import {
+  engineCard,
+  engineCheckDue,
+  sshHome,
+  updatedElsewhere,
+  updatedSaid,
+  updateName,
+  workingBots,
+  type EngineCard,
+  type EngineResult,
+} from "./engine-update.ts";
 import { EngineScene } from "./EngineScene.tsx";
+import { Code } from "./setup/FirstRun.tsx";
 import {
   downloadBlocked,
   handoffLocked,
   restartCapability,
   refusalLine,
+  WINDOWS_INSTALL_STEPS,
   attemptLine,
   inspectionFailure,
   inspectionFailureDetails,
   inspectionFailureLine,
   cleanupLine,
+  misplacedLines,
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
@@ -38,7 +52,7 @@ import "./styles/updates.css";
 const megabytes = (bytes: number, round: (tenths: number) => number) =>
   `${(round((bytes * 10) / 1_048_576) / 10).toFixed(1)} MB`;
 
-const names = { stable: "Stable", nightly: "Beta" };
+const names = UPDATE_TRACK_NAMES;
 const capabilities = {
   "development-build": "A development build. It doesn't update itself.",
   "not-configured": "This copy can't check for updates: no update source is set up for it.",
@@ -62,6 +76,7 @@ const MERELY_UNAVAILABLE: readonly string[] = [
   "build-not-signed",
   "windows-install-pending-trial",
   "no-installer-path",
+  "windows-folder-quote",
 ];
 export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.pendingTrack) {
   if (!s || pending || !sourceFor(s)) return false;
@@ -82,24 +97,55 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
   }
 }
 
-type UpdateAction = "Check for updates" | "Try again" | "Download" | "Restart to Update";
+type UpdateAction =
+  | "Open download page"
+  | "Check for updates"
+  | "Try again"
+  | "Download"
+  | "Restart to Update"
+  | "Move to Applications"
+  | "Quit and open";
 
-/** The app's own update action as the card shows it: none without a track to act on. */
+function registrationFailed({ install }: DesktopUpdateSnapshot) {
+  return (
+    install.kind === "unavailable-in-this-build" && install.reason === "windows-registration-failed"
+  );
+}
+
+function windowsInstaller(s: DesktopUpdateSnapshot, pending: UpdateTrack | null) {
+  if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "windows-all-users")
+    return "everyone";
+  return !pending && s.state.kind === "offered" && registrationFailed(s) ? "retry" : null;
+}
+
+/**
+ * The app's own update action as the card shows it: none without a track to act on. The move that
+ * updates need first comes before it.
+ */
 export function shownUpdateAction(
   s: DesktopUpdateSnapshot | null,
   pending: UpdateTrack | null,
 ): UpdateAction | null {
   if (!s) return null;
+  if (windowsInstaller(s, pending) && s.state.kind !== "nothing-newer") return "Open download page";
+  const move = misplacedLines(s.install)?.button;
+  if (move) return move;
   const { action } = updateRow(s, pending);
   return action && s.selectedTrack ? action : null;
 }
 
 /**
- * The page's one filled button (Settings, Updates): "Restart to Update", else "Download", else
- * OpenClaw's "Update OpenClaw to …". Every other button on the page is quiet.
+ * The page's one filled button: the download link or the move to Applications, else
+ * "Restart to Update", else "Download", else OpenClaw's "Update OpenClaw to …". Every other button on the page is quiet.
  */
 export function filledUpdate(appAction: UpdateAction | null): "app" | "openclaw" {
-  return appAction === "Restart to Update" || appAction === "Download" ? "app" : "openclaw";
+  return appAction === "Restart to Update" ||
+    appAction === "Open download page" ||
+    appAction === "Download" ||
+    appAction === "Move to Applications" ||
+    appAction === "Quit and open"
+    ? "app"
+    : "openclaw";
 }
 
 function updateRow(
@@ -114,13 +160,17 @@ function updateRow(
   const { state } = s;
   const source = sourceFor(s);
   const unavailable = capabilityLine(s);
+  const retryRegistration = registrationFailed(s);
   /** An offered build's version, on the track the check read (F-561). */
   const offered = (version: string) => versionLabel(version, s.selectedTrack);
   if (unavailable || !source) return { line: unavailable ?? capabilities["not-configured"] };
   if (pending) return { line: "Not checked yet." };
   switch (state.kind) {
     case "not-checked":
-      return { line: "Not checked yet.", action: "Check for updates" };
+      return {
+        line: "Not checked yet.",
+        action: retryRegistration ? "Try again" : "Check for updates",
+      };
     case "checking":
       return { line: `Checking ${source}…` };
     case "nothing-newer": {
@@ -138,13 +188,17 @@ function updateRow(
           s.selectedTrack !== s.runningTrack
             ? `No newer ${names[s.selectedTrack]} build was offered. Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)} is still running.`
             : "Up to date." + (time ? ` Checked at ${time}.` : ""),
-        action: "Check for updates",
+        action: retryRegistration ? "Try again" : "Check for updates",
       };
     }
     case "offered":
       return {
         line: `Clawtrate ${offered(state.version)} is available.`,
-        action: downloadBlocked(s.install) ? "Check for updates" : "Download",
+        action: retryRegistration
+          ? "Try again"
+          : downloadBlocked(s.install)
+            ? "Check for updates"
+            : "Download",
       };
     case "downloading":
       if (state.received >= state.expected)
@@ -355,27 +409,31 @@ function BuildDetails({
 
 /** The rail consumes a confirmed update immediately. A surface that was open when it arrived
  * keeps that same result until closed, another update starts, or we change machines. */
-export function useEngineResult(open: boolean) {
+export function useEngineResult(open: boolean): EngineResult | null {
   const current = useClawtrateSelector(
-    ({ engineUpdate, connection }) => ({ ...gatewayStamp(connection), update: engineUpdate }),
+    ({ engineUpdate, connection }) => ({
+      ...gatewayStamp(connection),
+      update: engineUpdate,
+      there: updatedElsewhere(connection),
+    }),
     shallowEqual,
   );
-  const { update } = current;
-  const [seen, setSeen] = useState<(GatewayStamp & { to: string }) | null>(null);
+  const { update, there } = current;
+  const [seen, setSeen] = useState<(GatewayStamp & EngineResult) | null>(null);
   if (!open || (update && (update.phase !== "updated" || update.atNextStart))) {
     if (seen) setSeen(null);
     return null;
   }
   if (update?.phase === "updated") {
     if (current.gatewayId !== null && (seen?.to !== update.to || !sameStamp(seen, current)))
-      setSeen({ ...gatewayStamp(current), to: update.to });
-    return update.to;
+      setSeen({ ...gatewayStamp(current), to: update.to, there });
+    return { to: update.to, there };
   }
   if (seen && !sameStamp(seen, current)) {
     setSeen(null);
     return null;
   }
-  return seen?.to ?? null;
+  return seen;
 }
 
 /**
@@ -391,14 +449,12 @@ export function EngineUpdate({
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
   visible?: boolean;
-  result?: string | null;
+  result?: EngineResult | null;
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
   const card: EngineCard | null =
-    result !== null
-      ? { title: `Engine updated to ${result}.`, actions: [] }
-      : engineCard(engine, state);
+    result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
   // When the illustration replaces the focused button in a short window, keep the
@@ -408,7 +464,7 @@ export function EngineUpdate({
       row.current.scrollIntoView({ block: "nearest" });
   }, [visible, scene]);
   const version =
-    result ??
+    result?.to ??
     (state.engineUpdate?.phase === "rolled-back"
       ? state.engineUpdate.version
       : state.connection.serverVersion);
@@ -426,7 +482,7 @@ export function EngineUpdate({
       aria-busy={card.busy}
       tabIndex={-1}
       role="group"
-      aria-label="Engine update"
+      aria-label={updateName(result ? result.there : updatedElsewhere(state.connection))}
     >
       <div className="settings-card-text">
         {visible && scene && <EngineScene phase={scene} version={version} />}
@@ -436,20 +492,12 @@ export function EngineUpdate({
             {result !== null && <CheckIcon />}
             {card.title}
           </span>
-          {typeof card.line === "string" && <small>{card.line}</small>}
-          {typeof card.line === "object" && (
-            <small>
-              {card.line[0]}
-              <code>
-                <CommandText command="clawtrate-engine update" />
-              </code>
-              {card.line[1]}
-            </small>
-          )}
+          {card.line && <small>{card.line}</small>}
+          {card.still && <small>{card.still}</small>}
         </div>
         {card.actions.length > 0 && (
           <div className="settings-actions">
-            {card.actions.map(({ label, send, filled }) => (
+            {card.actions.map(({ label, send, stops, filled }) => (
               <button
                 ref={focusResultOnRemoval}
                 key={label}
@@ -465,17 +513,37 @@ export function EngineUpdate({
                     .invoke(
                       send === "dismiss"
                         ? { type: "dismissEngineUpdate" }
-                        : send === "now"
-                          ? { type: "updateEngine", now: true }
-                          : { type: "updateEngine" },
+                        : send === "check"
+                          ? { type: "checkEngineUpdate" }
+                          : send === "ssh"
+                            ? {
+                                type: "machineUpdateEngine",
+                                homeId: sshHome(state.connection) ?? "",
+                                ...(stops && { stops }),
+                              }
+                            : send === "now"
+                              ? { type: "updateEngine", now: true }
+                              : { type: "updateEngine" },
                     )
                     .catch(() => {});
                 }}
               >
-                {label}
+                <span>{label}</span>
               </button>
             ))}
           </div>
+        )}
+        {card.otherWays && (
+          <details className="b-disclosure">
+            <summary>
+              <ChevronIcon />
+              Other ways
+            </summary>
+            <div className="b-disclosure-body">
+              <small>Run this in Terminal on {card.otherWays}.</small>
+              <Code line={`${ENGINE_PROGRAM} update`} />
+            </div>
+          </details>
         )}
       </div>
     </div>
@@ -483,23 +551,25 @@ export function EngineUpdate({
 }
 
 /**
- * "Engine updated to …" in the rail's notice once the engine came back on its new version. The
- * state it came from is put away at once; the notice stays until it is closed.
+ * That the update went through, in the rail's notice once the engine came back on its new version.
+ * The state it came from is put away at once; the notice stays until it is closed. The window may be
+ * on its way to another computer by then, so it keeps the name of the one it is about.
  */
 export function EngineUpdatedNotice() {
-  const { engineUpdate } = useClawtrateState();
+  const { engineUpdate, connection } = useClawtrateState();
   const bridge = useBridge();
   const to =
     engineUpdate?.phase === "updated" && !engineUpdate.atNextStart ? engineUpdate.to : null;
-  const [shown, setShown] = useState<string | null>(null);
-  if (to !== null && to !== shown) setShown(to);
+  const there = updatedElsewhere(connection);
+  const [shown, setShown] = useState<EngineResult | null>(null);
+  if (to !== null && (to !== shown?.to || there !== shown.there)) setShown({ to, there });
   useEffect(() => {
     if (to !== null) void bridge.invoke({ type: "dismissEngineUpdate" }).catch(() => {});
   }, [to, bridge]);
   if (shown === null) return null;
   return (
     <div className="rail-notice" data-tone="info" role="status" data-testid="engine-updated">
-      <span>Engine updated to {shown}.</span>
+      <span>{updatedSaid(shown)}</span>
       <button
         type="button"
         className="icon-button"
@@ -510,6 +580,64 @@ export function EngineUpdatedNotice() {
         <CloseIcon />
       </button>
     </div>
+  );
+}
+
+/** Before a move to Applications that would lose something unsent, as before a restart. */
+export function ConfirmMove({
+  install,
+  ...props
+}: { install: DesktopUpdateSnapshot["install"] } & Pick<
+  ComponentProps<typeof Confirm>,
+  "fallbackFocus" | "details" | "onCancel" | "onAction" | "focusSelf"
+>) {
+  const misplaced = misplacedLines(install);
+  if (misplaced?.button === "Quit and open")
+    return (
+      <Confirm
+        title={misplaced.title}
+        action={misplaced.button}
+        cancel="Not now"
+        text={misplaced.line}
+        plain={!props.details || undefined}
+        {...props}
+      />
+    );
+  return (
+    <Confirm
+      title="Move Clawtrate to Applications?"
+      action="Move"
+      text="Clawtrate closes and opens again."
+      {...props}
+    />
+  );
+}
+
+/**
+ * Asked by itself, once a start, when the person moved Clawtrate to Applications in Finder while it
+ * was open (#5730).
+ */
+export function ArrivedQuestion({
+  reading,
+  waitingMessages,
+}: {
+  reading: ReturnType<typeof useDesktopUpdateSnapshot>;
+  waitingMessages: string;
+}) {
+  const [answered, setAnswered] = useState(false);
+  const install = reading.snapshot?.install;
+  if (answered || !install || misplacedLines(install)?.button !== "Quit and open") return null;
+  return (
+    <ConfirmMove
+      install={install}
+      details={waitingMessages}
+      focusSelf
+      onCancel={() => setAnswered(true)}
+      onAction={() => {
+        setAnswered(true);
+        void reading.moveToApplications();
+      }}
+    />
   );
 }
 
@@ -525,6 +653,8 @@ export function Updates({
   restart,
   setBackgroundDownload,
   setIdleInstall,
+  moveToApplications,
+  moving = false,
   waitingMessages = "",
   version,
   device,
@@ -536,6 +666,7 @@ export function Updates({
   device?: string | undefined;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmMove, setConfirmMove] = useState(false);
   const result = useRef<HTMLDivElement>(null);
   if (!s)
     return (
@@ -584,9 +715,18 @@ export function Updates({
   const downloading = !pending && state.kind === "downloading" && state.received < state.expected;
   const notice = preferenceLine(s);
   const capability = restartCapability(s);
+  const installer = windowsInstaller(s, pending);
   const unavailable =
-    s.install.kind === "unavailable-in-this-build" ? refusalLine(s.install.reason) : null;
+    installer === "retry"
+      ? "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet."
+      : s.install.kind === "unavailable-in-this-build"
+        ? refusalLine(s.install.reason)
+        : null;
+  // Where this copy can't be updated has a row of its own, there from the first moment.
+  const misplaced = misplacedLines(s.install);
   const installNotice =
+    installer !== "everyone" &&
+    !misplaced &&
     (source ||
       (state.kind === "failed" &&
         state.reason === "unsupported-system" &&
@@ -644,7 +784,10 @@ export function Updates({
   // Where it checks, in the states that said so on the first row: never beside a Download, whose
   // file comes from elsewhere, nor while a track is being chosen.
   const sourceFact =
-    shownAction && shownAction !== "Restart to Update" && shownAction !== "Download"
+    shownAction &&
+    shownAction !== "Restart to Update" &&
+    shownAction !== "Download" &&
+    !(shownAction === "Try again" && state.kind === "offered")
       ? `Checks ${source} for a newer build.`
       : null;
   // A checked download, ready or not installable from here: never one that changed since.
@@ -730,7 +873,10 @@ export function Updates({
               onClick={() => {
                 if (working) return;
                 if (capability) setConfirmId(capability.offerId);
-                else if (action === "Download" && state.kind === "offered")
+                else if (
+                  (action === "Download" || action === "Try again") &&
+                  state.kind === "offered"
+                )
                   void download(state.offerId);
                 else if (s.selectedTrack) void check(s.selectedTrack, s.revision);
               }}
@@ -739,6 +885,50 @@ export function Updates({
             </button>
           )}
         </div>
+        {installer && (
+          <div className="sp-row update-move">
+            <span className="sp-words">
+              <span className="sp-title">
+                {installer === "everyone"
+                  ? "Installed for everyone on this PC"
+                  : "Install the update yourself"}
+              </span>
+              <small className="sp-line">{WINDOWS_INSTALL_STEPS}</small>
+            </span>
+            <a
+              className="button"
+              data-variant={state.kind === "nothing-newer" ? undefined : "primary"}
+              href="https://clawtrate.dev/download/windows/"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              Open download page
+            </a>
+          </div>
+        )}
+        {misplaced && (
+          <div className="sp-row update-move">
+            <span className="sp-words">
+              <span className="sp-title">{misplaced.title}</span>
+              <small className="sp-line">{misplaced.line}</small>
+            </span>
+            {misplaced.button && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                aria-disabled={moving || undefined}
+                onClick={() => {
+                  if (moving) return;
+                  if (waitingMessages) setConfirmMove(true);
+                  else void moveToApplications();
+                }}
+              >
+                {moving && misplaced.button !== "Quit and open" ? "Moving…" : misplaced.button}
+              </button>
+            )}
+          </div>
+        )}
         {(tracks || saving || nextSource) && (
           <div className="sp-row update-track">
             <span className="sp-words">
@@ -855,12 +1045,24 @@ export function Updates({
           fallbackFocus={result}
           title="Restart to update?"
           action="Restart"
-          text={`Restart asks Clawtrate to install version ${versionLabel(state.version, s.selectedTrack)} and reopen.${capability.completesOnQuit ? " If macOS stages the update, it can install the next time Clawtrate quits." : ""}`}
+          text={`Clawtrate closes, installs version ${versionLabel(state.version, s.selectedTrack)} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {
             setConfirmId(null);
             void restart(capability.offerId);
+          }}
+        />
+      )}
+      {confirmMove && (
+        <ConfirmMove
+          install={s.install}
+          fallbackFocus={result}
+          details={waitingMessages}
+          onCancel={() => setConfirmMove(false)}
+          onAction={() => {
+            setConfirmMove(false);
+            void moveToApplications();
           }}
         />
       )}

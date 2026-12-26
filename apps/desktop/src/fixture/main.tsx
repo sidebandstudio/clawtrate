@@ -14,10 +14,7 @@
 //   &files=loaded          the Work pane's Files states (files.ts), with &checkout=1, &fileload=failed
 //   &tab=files             the Work pane's tab
 //   &access=admin, &lock=locked, &signin=failed …   accounts (accounts.ts)
-//   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
-//                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
-//   &checkins=off, &scheduler=off, &cisave=fail …    check-ins (check-ins.ts)
 //   &routines=running, &routines=many …            routines (routines.ts)
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
@@ -53,15 +50,11 @@ import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
 import { fileParams } from "./files.ts";
-import { computerParams } from "./computer.ts";
 import { accountParams } from "./accounts.ts";
-import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
 import { skillsParam } from "./skills.ts";
-import { settingsParam } from "./gateway-settings.ts";
 import { FIXTURE_SHORT_BETA, fixtureUpdates } from "./updates.ts";
-import { machineParams } from "./machines.ts";
 import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
@@ -203,20 +196,15 @@ const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopUpdates: fixtureUpdates(params),
   files: fileParams(params),
-  computer: computerParams(params),
   accounts: accountParams(params),
-  checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
   skills: skillsParam(params),
-  settings: settingsParam(params),
-  machines: machineParams(params),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),
   long: Number(params.get("long") ?? 0),
   unnamedContext: params.get("context") === "unnamed",
-  fullPairing: params.get("full") === "1",
   phone: params.get("phone"),
   other: params.get("other"),
   background: params.get("background"),
@@ -227,6 +215,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   briefs: params.get("briefs") === "on",
   briefTurnOn: params.get("briefon"),
   wifi: params.get("wifi"),
+  tailscale: params.get("tailscale"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
   paired: params.get("paired"),
@@ -244,7 +233,7 @@ const designer =
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
 // System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
-// `quiet`, `task-on`, `task-off`, `failing`).
+// `quiet`, `task-on`, `task-off`, `paused`, `failing`).
 const notifications = fixtureNotifications(params.get("notify"), () => {
   const state = bridge.getState();
   const key = params.get("task") ?? OPEN_TASK;
@@ -260,6 +249,9 @@ if (notifications) bridge.notifications = notifications;
 // Trackpad feedback, asked for as a Mac's host is: each moment is kept, in order, for checks.
 const haptics: HapticKind[] = [];
 bridge.haptic = (kind) => void haptics.push(kind);
+// The chat the page last said is on screen, as a Mac's host is told it.
+let chatOnScreen: string | null = null;
+bridge.chatOnScreen = (key) => void (chatOnScreen = key);
 // The Mac's thermal state, as a check sets it with `clawtrateThermal(state)`: nominal at first.
 const thermal = {
   state: "nominal" as ThermalState,
@@ -368,6 +360,7 @@ Object.assign(window, {
   releaseRoutineReads,
   clawtrateNotifications: notifications,
   clawtrateHaptics: haptics,
+  clawtrateChatOnScreen: () => chatOnScreen,
   clawtrateThermal: setThermal,
   clawtrateLowPower: setLowPower,
   clawtratePanesOpened: panesOpened,

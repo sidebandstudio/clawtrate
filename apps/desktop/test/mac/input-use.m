@@ -1,6 +1,7 @@
-// Made-up counts only. Never asks macOS how much this Mac is used.
+// Made-up counts and sessions only. Never asks macOS how much this Mac is used, or what keeps it awake.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 
 static uint32_t testCount(CGEventSourceStateID state, CGEventType type) {
     if (state != kCGEventSourceStateCombinedSessionState) abort();
@@ -23,6 +24,22 @@ static CFTimeInterval testSeconds(CGEventSourceStateID state, CGEventType type) 
     return 1.25;
 }
 
+// Two sessions, and what is no session: another reason of the same program, and other programs.
+static IOReturn testAssertions(CFDictionaryRef *held) {
+    if (getenv("NO_ASSERTIONS")) return kIOReturnError;
+    NSDictionary *(^one)(NSString *, NSString *) = ^(NSString *program, NSString *type) {
+        return @{@"Process Name": program, @"AssertType": type, @"AssertName": @"private"};
+    };
+    *held = CFBridgingRetain(@{
+        @10: @[one(@"screensharingd", @"PreventSystemSleep"), one(@"screensharingd", @"PreventUserIdleDisplaySleep")],
+        @11: @[one(@"screensharingd", @"PreventSystemSleep")],
+        @12: @[one(@"caffeinate", @"PreventSystemSleep")],
+        @13: @[],
+    });
+    return kIOReturnSuccess;
+}
+
+#define IOPMCopyAssertionsByProcess testAssertions
 #define CGEventSourceCounterForEventType testCount
 #define CGEventSourceSecondsSinceLastEventType testSeconds
 #import "../../packaging/mac/own-window.h"

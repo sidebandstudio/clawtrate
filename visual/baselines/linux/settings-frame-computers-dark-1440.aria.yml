@@ -27,19 +27,17 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Computers":
   - heading "Computers" [level=3]
   - button "Add computer"
   - group "Where your bots live":
     - heading "Where your bots live" [level=4]
-    - button "Devbox Your bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - button "Devbox Your bots This device · Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
     - text: Running
   - group "Paired with Devbox":
     - heading "Paired with Devbox" [level=4]
-    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - button "Phones and other computers Paired": Phones and other computers iPhone Paired
     - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV

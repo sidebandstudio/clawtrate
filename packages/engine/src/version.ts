@@ -16,7 +16,10 @@ export const ENGINE_TEAM_ID: string | undefined =
     ? __CLAWTRATE_ENGINE_TEAM_ID__
     : undefined;
 
-/** The release feed when a build names none. Its signature is beside it, at the same address with `.sig`. */
+/**
+ * The release feed when a build names none. Beside it are its signature, at the same address with
+ * `.sig`, and `feed.signed`, which holds both.
+ */
 export const DEFAULT_FEED = "https://clawtrate.dev/updates/engine/feed.json";
 
 /**

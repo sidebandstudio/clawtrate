@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "About you":
   - button "Back to General": General
@@ -33,5 +31,6 @@
   - alert:
     - text: Couldn't read this. The file is too large.
     - button "Try again"
+  - paragraph: A detail meant for just one bot belongs in its own memory.
   - status
 - status

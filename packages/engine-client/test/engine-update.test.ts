@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl } from "../../engine/src/control.ts";
+import { UPDATE_WAITS } from "../../engine/src/update.ts";
 import { RESTART_RETRY_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryWait } from "../src/clock.ts";
 import {
   createEngineUpdates,
@@ -93,22 +94,64 @@ describe("checking", () => {
   });
 
   it("says why it failed, in the words it knows", async () => {
-    const cases: [(call: ReturnType<typeof stand>["calls"][number]) => void, string][] = [
+    const unexpected = { reason: "failed", detail: "unexpected" };
+    const cases: [
+      (call: ReturnType<typeof stand>["calls"][number]) => void,
+      string | typeof unexpected,
+    ][] = [
       [(call) => call.answer({ result: "failed", reason: "no-feed" }), "no-feed"],
-      [(call) => call.answer({ result: "failed", reason: "something-new" }), "failed"],
-      [(call) => call.answer(null), "failed"],
+      [(call) => call.answer({ result: "failed", reason: "something-new" }), unexpected],
+      [(call) => call.answer(null), unexpected],
       [(call) => call.fail(new NotAvailable()), "not-available"],
       [(call) => call.fail(new EngineRefusal("not allowed")), "not-allowed"],
-      [(call) => call.fail(new EngineRefusal("The engine is closing.")), "failed"],
+      [(call) => call.fail(new EngineRefusal("The engine is closing.")), unexpected],
       [(call) => call.fail(new Error(NOT_CONNECTED)), "not-connected"],
     ];
-    for (const [end, reason] of cases) {
+    for (const [end, says] of cases) {
       const s = stand();
       s.updates.check();
       end(s.calls[0]!);
       await s.settle();
-      expect(s.shown(), reason).toEqual({ phase: "failed", reason });
+      const why = typeof says === "string" ? { reason: says } : says;
+      expect(s.shown(), why.reason).toEqual({ phase: "failed", ...why });
     }
+  });
+
+  it("#5164: keeps what was the matter beside the reason an app without its words says", async () => {
+    for (const [answer, kept] of [
+      [
+        { reason: "no-room", missing: 1_600_000_000 },
+        { reason: "failed", detail: "no-room", missing: 1_600_000_000 },
+      ],
+      // An engine from before the number, and one that says no number.
+      [{ reason: "no-room" }, { reason: "failed", detail: "no-room" }],
+      [
+        { reason: "no-room", missing: "2 GB" },
+        { reason: "failed", detail: "no-room" },
+      ],
+      [{ reason: "disk-full" }, { reason: "failed", detail: "disk-full" }],
+      [{ reason: "not-running" }, { reason: "not-running", detail: "unfinished" }],
+      [{ reason: "unexpected" }, { reason: "failed", detail: "unexpected" }],
+      // A file that couldn't be changed, or an engine from before the words.
+      [{ reason: "failed" }, { reason: "failed" }],
+    ] as const) {
+      const s = stand();
+      s.updates.update(false);
+      s.calls[0]!.answer({ result: "failed", ...answer });
+      await s.settle();
+      expect(s.shown()).toEqual({ phase: "failed", asked: true, ...kept });
+    }
+  });
+
+  it("#5144: an update that was cut off is kept as that, and Try again sends it again", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.calls[0]!.answer({ result: "failed", reason: "cut-off" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "failed", reason: "failed", cutOff: true, asked: true });
+    s.updates.update(false);
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls.map(({ kind }) => kind)).toEqual(["engine.update", "engine.update"]);
   });
 
   it("drops a check's answer once dismissed", async () => {
@@ -274,6 +317,11 @@ describe("updating", () => {
     expect(s.calls).toHaveLength(2);
   });
 
+  it("#5907: waits for the engine past the longest its update waits for a start", () => {
+    expect(RESTART_WAIT_MS).toBeGreaterThan(UPDATE_WAITS.start + UPDATE_WAITS.up);
+    expect(TURNS_WAIT_MS).toBe(UPDATE_WAITS.turns);
+  });
+
   it("says the engine is not running when it does not come back", async () => {
     const s = stand();
     s.updates.update(true);
@@ -283,6 +331,118 @@ describe("updating", () => {
     expect(s.shown()).toEqual({ phase: "restarting" });
     s.clock.advance(1);
     expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
+  });
+
+  it("#5465: puts away how an update ended once the engine is on another version, updated another way", async () => {
+    const ends: [unknown, EngineUpdateState][] = [
+      [
+        { result: "failed", reason: "no-feed" },
+        { phase: "failed", reason: "no-feed", asked: true },
+      ],
+      // No answer: its restart cut it off, and it came back on its version.
+      [null, { phase: "rolled-back", version: "1.0.0" }],
+      [
+        { result: "current", current: "1.0.0" },
+        { phase: "current", current: "1.0.0", asked: true },
+      ],
+      [
+        { result: "updated", from: "1.0.0", to: "2.0.0" },
+        { phase: "updated", from: "1.0.0", to: "2.0.0", atNextStart: true },
+      ],
+    ];
+    for (const [answer, state] of ends) {
+      const s = stand();
+      s.updates.update(true);
+      if (answer === null) {
+        s.calls[0]!.fail(new OutcomeUnknownError());
+        await s.settle();
+        s.welcome("start-2", "1.0.0");
+      } else {
+        s.calls[0]!.answer(answer);
+        await s.settle();
+      }
+      expect(s.shown()).toEqual(state);
+      // The same version again, as after a dropped connection, changes nothing about it.
+      s.welcome("start-3", "1.0.0");
+      expect(s.shown()).toEqual(state);
+      s.welcome("start-4", "2.0.0");
+      expect(s.shown(), JSON.stringify(state)).toBeUndefined();
+    }
+  });
+
+  it("#5465: an engine that is back after its restart's wait says how its update went, as one back in time does", async () => {
+    const cases: [string, string, EngineUpdateState | undefined][] = [
+      ["start-2", "2.0.0", { phase: "updated", from: "1.0.0", to: "2.0.0" }],
+      ["start-2", "1.0.0", { phase: "rolled-back", version: "1.0.0" }],
+      // Only the connection was away: it never restarted, and nothing is sent again by itself.
+      ["start-1", "1.0.0", undefined],
+    ];
+    for (const waited of [false, true])
+      for (const [startId, version, state] of cases) {
+        const s = stand();
+        s.updates.update(true);
+        s.updates.waits(waited);
+        s.calls[0]!.fail(new OutcomeUnknownError());
+        await s.settle();
+        s.clock.advance(waited ? TURNS_WAIT_MS + RESTART_WAIT_MS : RESTART_WAIT_MS);
+        const reason = waited ? "not-connected" : "not-running";
+        expect(s.shown()).toEqual({ phase: "failed", reason, asked: true });
+        s.welcome(startId, version);
+        expect(s.shown(), `${startId} ${version}`).toEqual(state);
+        expect(s.calls).toHaveLength(1);
+        // Said until it is put away, the same version again changes nothing.
+        s.welcome("start-9", version);
+        expect(s.shown()).toEqual(state);
+      }
+  });
+
+  it("#5465: a newer version a check found is put away once the engine is on another version", async () => {
+    const s = stand();
+    s.updates.check();
+    s.calls[0]!.answer({ result: "available", current: "1.0.0", newest: "2.0.0" });
+    await s.settle();
+    s.welcome("start-2", "1.0.0");
+    expect(s.shown()?.phase).toBe("available");
+    s.welcome("start-3", "2.0.0");
+    expect(s.shown()).toBeUndefined();
+  });
+
+  it("#5465: Try again pressed while the engine is still away changes nothing about how its update went", async () => {
+    const cases: [string, string, EngineUpdateState | undefined][] = [
+      ["start-2", "2.0.0", { phase: "updated", from: "1.0.0", to: "2.0.0" }],
+      ["start-2", "1.0.0", { phase: "rolled-back", version: "1.0.0" }],
+      ["start-1", "1.0.0", undefined],
+    ];
+    for (const [startId, version, state] of cases) {
+      const s = stand();
+      s.updates.update(true);
+      s.calls[0]!.fail(new OutcomeUnknownError());
+      await s.settle();
+      s.clock.advance(RESTART_WAIT_MS);
+      s.store.update((now) => ({
+        ...now,
+        connection: { ...now.connection, status: "connecting" },
+      }));
+      // Twice, as someone would.
+      for (const asked of [true, false]) {
+        s.updates.update(asked);
+        expect(s.shown()).toEqual({ phase: "failed", reason: "not-connected", asked: true });
+      }
+      s.welcome(startId, version);
+      expect(s.shown(), `${startId} ${version}`).toEqual(state);
+      expect(s.calls).toHaveLength(1);
+    }
+  });
+
+  it("#5465: a failure put away while the engine was away says nothing as it comes back", async () => {
+    const s = stand();
+    s.updates.update(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(RESTART_WAIT_MS);
+    s.updates.dismiss();
+    s.welcome("start-2", "1.0.0");
+    expect(s.shown()).toBeUndefined();
   });
 
   it("#4704: says the engine waits for its bots, then is restarting once that wait ends", async () => {

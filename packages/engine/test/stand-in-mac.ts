@@ -22,6 +22,8 @@ export function standInMac(
     checking?: () => void;
     /** The helper doesn't say how much the keyboard and mouse were used. */
     silent?: true;
+    /** Open screen sharing sessions. Undefined where the helper can't tell. */
+    sessions?: number | undefined;
   } = { focus: "Clawtrate", check: "ready" };
   // What macOS counts, as measured with the real driver: its own input counts as a person's does.
   const counts = { key: 0, left: 0, right: 0, other: 0, scroll: 0, move: 0 };
@@ -32,7 +34,7 @@ export function standInMac(
     usedAt = macTime();
   }
   const read = async (): Promise<InputUse | undefined> =>
-    mac.silent ? undefined : { ...counts, idle: macTime() - usedAt };
+    mac.silent ? undefined : { ...counts, idle: macTime() - usedAt, sessions: mac.sessions };
   let texts = 0;
   /** Every input that landed somewhere, with the app that got it. */
   const landed: [app: string, input: unknown][] = [];

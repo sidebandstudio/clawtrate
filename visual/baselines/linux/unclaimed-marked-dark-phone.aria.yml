@@ -1,0 +1,16 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - heading "This Mac has joined studio" [level=2]
+  - paragraph: studio now knows this Mac is yours.
+  - status
+  - button "studio, running."
+  - button "Settings"
+- status

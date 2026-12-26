@@ -256,6 +256,13 @@ describe("a run a restart found at work", () => {
     }
   });
 
+  it.each(["exec", "plugin"])("#4320: one word for every card its run left open: %s", (kind) => {
+    const card = { status: "closed", kind, agentId: "otto", reason: "run-ended" } as ApprovalCard;
+    expect(resolvedView(card, [OTTO as never], OTTO as never, stopped(false)).sentence).toBe(
+      "The run ended before this was answered. The request was not done.",
+    );
+  });
+
   it("its agent took again: one quiet line, once it did, and none while it only waited; never a stop note", async () => {
     const drawn = async (run: Run) => {
       let renderer!: Renderer;

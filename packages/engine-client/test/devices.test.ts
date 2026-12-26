@@ -1,13 +1,17 @@
 // A device: paired with a one-time code, reconnecting with its token, told when its session ends.
+import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   createEngineClient,
   DEVICE_NAME_INVALID,
   DEVICE_SESSION_ENDED,
+  EngineRefusal,
+  markMissing,
   PAIR_CODE_REFUSED,
   RETRY_FIRST_MS,
   type DeviceCode,
+  type DeviceJoined,
   type DeviceMarked,
   type DevicePaired,
   type EngineClient,
@@ -16,10 +20,11 @@ import {
 } from "../src/index.ts";
 import { connected, engine, manualClock, peer, until } from "./engine.ts";
 
-type Way =
+type Way = (
   | { credential: string }
   | { pair: { code: string; name: string }; onPaired(device: PairedDevice): void }
-  | { device: PairedDevice };
+  | { device: PairedDevice; showsMarkCode?: true }
+) & { people?: boolean };
 
 /** A client for a device, and the frames each of its sockets sent. */
 function device(address: string, way: Way) {
@@ -148,6 +153,134 @@ describe("a device's client", () => {
     await until(laptop.client, (state) => state.connection.hello === 2);
     await laptop.client.read("devices.list", {});
     expect(unheard).toEqual([{ deviceId: "studio", name: "Studio", app: false, missed: true }]);
+  });
+
+  it("#3617: tells a person's device of each other that joined as them, also one from while it was away, and only an app that has people", async () => {
+    const { address } = await engine([], { people: true });
+    const owner = await peer(address);
+    await connected(owner.client);
+    const sam = { name: "Sam", role: "member" };
+    const { code, personId } = (await owner.client.call("person.invite", sam)) as DeviceCode & {
+      personId: string;
+    };
+    const phone = device(address, { pair: { code, name: "Phone" }, onPaired() {}, people: true });
+    await connected(phone.client);
+    const joins = async (name: string, people: boolean) => {
+      const made = (await owner.client.call("person.device.code", { personId })) as DeviceCode;
+      const joined = device(address, { pair: { code: made.code, name }, onPaired() {}, people });
+      await connected(joined.client);
+      return joined;
+    };
+
+    // Told before anything listens: kept for the first that does, and given once.
+    const laptop = await joins("Laptop", false);
+    const inTouch = () =>
+      phone.client.call("device.revoke", { deviceId: "nobody" }).catch(() => {});
+    await inTouch();
+    const heard: DeviceJoined[] = [];
+    phone.client.onDeviceJoined((joined) => heard.push(joined))();
+    expect(heard).toEqual([
+      { deviceId: expect.any(String), name: "Laptop", by: {}, missed: false },
+    ]);
+    const later: DeviceJoined[] = [];
+    const others: string[][] = [];
+    phone.client.onDeviceJoined(
+      (joined) => later.push(joined),
+      (deviceIds) => others.push([...deviceIds]),
+    );
+    expect(later).toEqual([]);
+
+    // One that is removed before anything listened is never said, and the others are told as they are.
+    const spare = await joins("Spare", false);
+    await vi.waitFor(() => expect(later).toMatchObject([{ name: "Spare" }]));
+    await owner.client.call("device.revoke", { deviceId: later.pop()!.deviceId });
+    await vi.waitFor(() => expect(others).toEqual([[heard[0]!.deviceId]]));
+    spare.client.stop();
+
+    // An app without people says nothing of the next one.
+    const unsaid: DeviceJoined[] = [];
+    laptop.client.onDeviceJoined((joined) => unsaid.push(joined));
+    await joins("Tablet", true);
+    await vi.waitFor(() => expect(later).toMatchObject([{ name: "Tablet", missed: false }]));
+    await laptop.client.call("device.revoke", { deviceId: "nobody" }).catch(() => {});
+    expect(unsaid).toEqual([]);
+
+    // One from while it was away comes right after its next welcome, here put there by hand.
+    phone.sockets.at(-1)!.socket.terminate();
+    await until(phone.client, (state) => state.connection.status !== "connected");
+    phone.clock.advance(RETRY_FIRST_MS);
+    const { socket } = phone.sockets.at(-1)!;
+    const frame = { t: "device.joined", deviceId: "watch", name: "Watch" };
+    socket.once("message", () => {
+      for (const by of [
+        { name: "Noor", owner: true },
+        { name: "Sam", you: true },
+        { name: 7 },
+        null,
+      ])
+        socket.emit("message", JSON.stringify({ ...frame, by }), false);
+    });
+    await until(phone.client, (state) => state.connection.hello === 2);
+    await inTouch();
+    // What isn't one is passed over.
+    expect(later.filter(({ deviceId }) => deviceId === "watch")).toEqual([
+      { deviceId: "watch", name: "Watch", by: { name: "Noor" }, missed: true },
+      { deviceId: "watch", name: "Watch", by: { name: "Sam", you: true }, missed: true },
+    ]);
+  });
+
+  it("#3617: tells a code refused because no device can be marked there from any other refusal", () => {
+    const why = (reason: string) => markMissing(new EngineRefusal(reason));
+    expect(why(MARK_WORDS.unconfirmable)).toEqual({ kind: "no-mark", why: "unconfirmable" });
+    expect(why(MARK_WORDS.notAdministrator)).toEqual({ kind: "no-mark", why: "not-administrator" });
+    expect(why(MARK_WORDS.notMarkable)).toBeUndefined();
+    expect(markMissing(new Error(MARK_WORDS.unconfirmable))).toBeUndefined();
+  });
+
+  it("#3617: an iPhone waiting on a shared engine is offered its mark, asks for its code and has all the owner's may do once marked", async () => {
+    const { address } = await engine([], { people: true });
+    const owner = await peer(address);
+    await connected(owner.client);
+    const sam = { name: "Sam", role: "member" };
+    const invite = (await owner.client.call("person.invite", sam)) as DeviceCode;
+    await connected(
+      device(address, { pair: { code: invite.code, name: "Sam's phone" }, onPaired() {} }).client,
+    );
+    const { code } = (await owner.client.call("device.code.create", {})) as DeviceCode;
+    const { promise: joined, resolve } = Promise.withResolvers<PairedDevice>();
+    const joining = device(address, { pair: { code, name: "iPhone" }, onPaired: resolve });
+    await connected(joining.client);
+    joining.client.stop();
+
+    // From here as the iPhone's app does it: it says it shows the code, then only these two calls.
+    const paired = await joined;
+    const phone = device(address, { device: paired, showsMarkCode: true });
+    await connected(phone.client);
+    expect(phone.client.state.connection.scopes).toEqual([]);
+    const ends: string[] = [];
+    phone.client.onMarkEnded((end) => ends.push(end));
+    // The owner's app is open there, so the row is offered.
+    expect(await phone.client.call("device.owner.get", {})).toMatchObject({
+      mine: false,
+      app: true,
+    });
+    const shown = (await phone.client.call("device.owner.ask", {})) as DeviceCode;
+    expect(shown).toMatchObject({ code: expect.any(String), app: true, name: "iPhone" });
+    const calls = phone.sockets[0]!.sent.filter(({ t }) => t === "call");
+    expect(calls).toMatchObject([
+      { kind: "connection.understands", payload: { markCode: true } },
+      { kind: "device.owner.get", payload: {} },
+      { kind: "device.owner.ask", payload: {} },
+    ]);
+
+    const mark = { deviceId: paired.id, ownerDevice: true, code: shown.code };
+    await owner.client.call("device.owner.set", mark);
+    await until(phone.client, (state) => state.connection.status === "reconnecting");
+    expect(ends).toEqual(["marked"]);
+    phone.clock.advance(RETRY_FIRST_MS);
+    await until(phone.client, (state) => state.connection.hello === 2);
+    expect(phone.client.state.connection.scopes).toEqual(["read", "operate", "manage"]);
+    expect(await phone.client.call("device.owner.get", {})).toEqual({ mine: true });
   });
 
   it("hands each device.paired to a client that holds manage, named by the codeId its code answer carried", async () => {

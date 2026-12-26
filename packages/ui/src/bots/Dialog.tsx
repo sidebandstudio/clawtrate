@@ -1,7 +1,7 @@
 // The dialog of bots.md section 2: New bot, Settings and confirmations. A
 // native modal <dialog>: what is behind it is inert and Tab stays inside.
 // Escape closes it, unless something inside it (a menu) handled Escape
-// first; focus returns to the control that opened it.
+// first; focus returns to the control that opened it, or to the chat once that control is gone.
 
 import {
   createContext,
@@ -13,6 +13,8 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
+import { focusChat } from "../chat-focus.ts";
+import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
 
 /**
  * Set while the dialogs inside wait out of sight: each stays as it was, closed, and opens again
@@ -21,8 +23,8 @@ import {
  */
 export const DialogsWait = createContext(false);
 
-/** The open dialogs, in the order they opened: the last is the one in use. */
-const opened: HTMLDialogElement[] = [];
+/** Whether the dialogs inside open from Settings: a sheet there has its title at the left. */
+export const FromSettings = createContext(false);
 
 /**
  * Only the dialog in use shows: one it opened over stays open, as it was, out of sight, until it is
@@ -33,6 +35,7 @@ function markUnder() {
     if (dialog === opened.at(-1)) delete dialog.dataset.under;
     else dialog.dataset.under = "";
   }
+  noteTop();
 }
 
 function show(dialog: HTMLDialogElement) {
@@ -84,6 +87,8 @@ export function Dialog({
   });
   // The control that opened it, as it was when the dialog first rendered.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const [since] = useState(() => () => onTopSince(ref.current));
+  const fromSettings = useContext(FromSettings);
   const waits = useContext(DialogsWait);
   const waitsNow = useRef(waits);
   useEffect(() => {
@@ -91,13 +96,23 @@ export function Dialog({
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
     if (!waitsNow.current) show(dialog);
+    const giveBack = () => {
+      // Its control going dropped focus to the page. Anywhere else, something put it there since
+      // (#531): it stays.
+      const now = document.activeElement;
+      if (now !== null && now !== document.body) return;
+      // Behind a dialog still open, the browser does not let it take focus: nothing happens.
+      if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
+      else if (fallback?.isConnected) fallback.focus();
+      // It went while the dialog was open, as Work's controls do when Work closes.
+      else if (opener) focusChat();
+    };
     return () => {
       if (dialog.open) dialog.close();
-      requestAnimationFrame(() => {
-        // Behind a dialog still open, the browser does not let it take focus: nothing happens.
-        if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
-        else if (fallback?.isConnected) fallback.focus();
-      });
+      // Now, before any effect that finds the keyboard on the page puts it somewhere itself; and
+      // on the next frame, for a control that can't take it yet.
+      giveBack();
+      requestAnimationFrame(giveBack);
     };
   }, [opener, fallbackFocus]);
   // As it goes from the page, not after it: nothing is drawn between it and the one under it.
@@ -123,6 +138,7 @@ export function Dialog({
       ref={ref}
       className="b-dialog"
       data-kind={kind}
+      data-from={fromSettings ? "settings" : undefined}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       role={role}
@@ -165,7 +181,7 @@ export function Dialog({
         }
       }}
     >
-      {children}
+      <OnTopSince.Provider value={since}>{children}</OnTopSince.Provider>
     </dialog>
   );
 }
@@ -200,6 +216,9 @@ export function Confirm({
   onCancel,
   busy,
   fallbackFocus,
+  plain,
+  cancel = "Cancel",
+  focusSelf,
 }: {
   title: string;
   text: ReactNode;
@@ -209,6 +228,11 @@ export function Confirm({
   onCancel: () => void;
   busy?: boolean;
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** The action takes nothing away: its button isn't red. */
+  plain?: true | undefined;
+  cancel?: string;
+  /** As the dialog's: it opens by itself. */
+  focusSelf?: true;
 }) {
   return (
     <Dialog
@@ -219,6 +243,7 @@ export function Confirm({
       onClose={onCancel}
       role="alertdialog"
       testId="confirm"
+      {...(focusSelf && { focusSelf })}
     >
       <div className="b-confirm" data-details={details ? true : undefined}>
         <h2 id="b-confirm-title">{title}</h2>
@@ -236,12 +261,13 @@ export function Confirm({
             onClick={onCancel}
             data-b-focus=""
           >
-            Cancel
+            {cancel}
           </button>
           <button
             type="button"
             className="button"
-            data-tone="danger"
+            data-tone={plain ? undefined : "danger"}
+            data-variant={plain && "primary"}
             disabled={busy}
             onClick={onAction}
           >

@@ -1,3 +1,3 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: Couldn't update the engine. The engine runs as an administrator account, so it can't update itself.
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Couldn't update Clawtrate on Devbox. Clawtrate runs as an administrator account on Devbox, so it can't update itself.

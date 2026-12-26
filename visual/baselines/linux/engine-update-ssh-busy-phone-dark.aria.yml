@@ -1,0 +1,4 @@
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Clawtrate on Devbox isn't answering yet. An install or update is still running there.
+    - button "Try again"

@@ -377,7 +377,11 @@ describe("a chip in the draft (F-073)", () => {
       "for Boston",
       WEATHER.insert,
     ]);
-    expect([second.get("g|taken"), second.chip("g|taken")]).toEqual(["kept", null]);
+    // What was kept stays, with its own chip (#5919).
+    expect([second.get("g|taken"), second.chip("g|taken")?.insert]).toEqual([
+      "kept",
+      STATUS.insert,
+    ]);
     // One more than the most kept: the oldest of what was kept gave way.
     expect(second.get("g|kept-1")).toBe("");
   });
@@ -697,6 +701,66 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     });
     expect(drawn.drafts.taskKeys(mine())).toEqual([trip]);
     expect(textOf(one(drawn, "composer-task-chip"))).toBe(THREAD_LINK_WORDS.gone);
+  });
+
+  it("#1894: a linked task renamed to hold a credential this device holds goes with it hidden, as its chip shows it", async () => {
+    const redact = (text: string) => text.split("held-credential").join("•••");
+    const { chat, drawn, backups, sent } = await onEngine({ redact });
+    await focus(drawn);
+    await linkBackups(drawn, "Read this");
+    await act(async () => {
+      await chat.me.client.command("task.rename", {
+        taskId: backups,
+        title: "Backups held-credential",
+      });
+      await until(
+        () => linkedOn(chat.me.client, [backups])[0]?.title === "Backups held-credential",
+      );
+    });
+    expect(one(drawn, "composer-task-remove").props.accessibilityLabel).toBe(
+      "Remove task, Backups •••",
+    );
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1);
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    expect(sent()[0]).toMatchObject({
+      text: withThreadLinks("Read this", [{ title: "Backups •••", link }]),
+      links: [backups],
+    });
+    expect(sent()[0]!.text).not.toContain("held-credential");
+  });
+
+  it("#1894: a message that starts with a path, not a command the bot lists, goes with its tasks", async () => {
+    const { chat, drawn, backups, sent } = await onEngine();
+    const words = "/tmp/notes.txt is the file to compare";
+    await focus(drawn);
+    await linkBackups(drawn, words);
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1 || all(drawn, "composer-notice").length > 0);
+    expect(all(drawn, "composer-notice").map(textOf)).toEqual([]);
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    expect(sent()).toMatchObject([
+      { text: withThreadLinks(words, [{ title: "Backups", link }]), links: [backups] },
+    ]);
+  });
+
+  it('#1894: a "/" word goes with its tasks when the bot\'s "/" list can\'t be read', async () => {
+    const { chat, drawn, backups, sent } = await onEngine();
+    const words = "/review the notes in this task";
+    await focus(drawn);
+    await linkBackups(drawn, words);
+    // The engine refuses the read: it names a bot it doesn't have.
+    chat.held.rewrite = (frame) => {
+      if (frame.kind === "bot.commands") (frame.payload as { botId: string }).botId = "nobody";
+    };
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1 || all(drawn, "composer-notice").length > 0);
+    chat.held.rewrite = null;
+    expect(all(drawn, "composer-notice").map(textOf)).toEqual([]);
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    expect(sent()).toMatchObject([
+      { text: withThreadLinks(words, [{ title: "Backups", link }]), links: [backups] },
+    ]);
   });
 });
 
@@ -1239,6 +1303,33 @@ describe("a chip in the draft on the engine (F-073)", () => {
     expect(writes[0]).toMatchObject({ chips: { [mine()]: { insert: "/weather" } } });
     // The draft is the chip alone, kept in its place with no words.
     expect(writes[0]!.drafts).toEqual({ [mine()]: "" });
+  });
+});
+
+describe("#5864: Message taken back, on the engine", () => {
+  it("#5864: with no reason, draws its title alone, on a send and on Start as new task", async () => {
+    const { drawn } = await onEngine({
+      refuse: (command) =>
+        command.type === "sendMessage" || command.type === "createTask"
+          ? Promise.reject(Object.assign(new Error(""), { kind: "send-taken-back" }))
+          : null,
+    });
+    const lines = () =>
+      one(drawn, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf);
+    await focus(drawn);
+    await typeAt(drawn, "Check the disk");
+    await press(one(drawn, "send"));
+    await drawn.answered();
+    expect(lines()).toEqual(["Message taken back."]);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Start as new task")));
+    await drawn.answered();
+    expect(drawn.commands.filter((each) => each.type === "createTask")).toHaveLength(1);
+    expect(lines()).toEqual(["Message taken back."]);
   });
 });
 

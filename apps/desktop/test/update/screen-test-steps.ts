@@ -1,6 +1,6 @@
 // Only linked by the standalone update check, and read by its runner. Times
 // making an offer's folders and reading the file back, which Windows runs in
-// PowerShell, then setting up the file's watch and the installer's inspection.
+// PowerShell, setting up the file's watch, and the installer's inspection.
 // Every run's log says how long each took, and a failure's host state says which
 // one it stopped in (#577). It keeps step names, times and outcomes, never a
 // path, an address or an error's message, which can name the file.

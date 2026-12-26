@@ -1,0 +1,19 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 5:39 PM
+  - group "You":
+    - paragraph: Ask me before you message a bot or go online.
+  - toolbar "Actions for your message":
+    - button "Add a reaction to your message"
+    - button "Reply in a thread to your message"
+    - button "More for your message"
+  - region "Settings":
+    - status: Otto now asks each time before messaging another bot.
+    - 'button "Undo: Otto now asks each time before messaging another bot."': Undo
+  - region "Settings":
+    - status: From its next run, Otto asks each time before using the web. For this to hold, set Only these files in Otto's Rules, and have it ask before running programs.
+    - 'button "Undo: From its next run, Otto asks each time before using the web."': Undo
+  - region "Settings":
+    - status: Messaging another bot was taken off Otto's Ask first list.
+  - status

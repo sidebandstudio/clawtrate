@@ -13,6 +13,8 @@
 //   unmarked, with the switch that named it (`SWITCH_FILE`) and the copy that switch's new version
 //   made (`ATTEMPT_FILE`);
 // - a version that keeps failing its own start, before it holds the record closed.
+// A start of another version that finds a migration not committed, the record still as it left
+// it, carries it on as its own, with the copy that migration made: see `openLocked`.
 // A version that finds the record marked by a newer one points `current` at that one and ends, so
 // its service starts the version that reads it.
 import { randomBytes } from "node:crypto";
@@ -20,6 +22,7 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   openSync,
   readFileSync,
   renameSync,
@@ -32,10 +35,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openHomeRecord } from "./home.ts";
 import {
+  CopyGoneError,
   copyWith,
   isCopyOf,
   isOwnCopy,
   RECORD,
+  isFull,
+  type Needed,
+  removeExpired,
   restoreRecord,
   roomFor,
   schemaOf,
@@ -104,13 +111,17 @@ export interface Attempt {
   held?: boolean;
 }
 
-/** Writes a small file whole, or not at all: beside it, flushed, renamed over it. */
+/**
+ * Writes a small file whole, or not at all: beside it, flushed, renamed over it. Flushed through
+ * the descriptor it was written with: Windows flushes only a file opened to write, and refuses one
+ * opened to read alone (`EPERM`).
+ */
 function writeWhole(path: string, value: object): void {
   const fresh = `${path}.${randomBytes(6).toString("hex")}`;
   try {
-    writeFileSync(fresh, `${JSON.stringify(value)}\n`, { flag: "wx", mode: 0o600 });
-    const fd = openSync(fresh, "r");
+    const fd = openSync(fresh, "wx", 0o600);
     try {
+      writeFileSync(fd, `${JSON.stringify(value)}\n`);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -185,9 +196,10 @@ export interface PendingSwitch {
 
 /**
  * The switch an update is sending back to `from`, written by the update before any link moves, as
- * `to` may have committed, and retired the switch, just before the update gave up on it. Only an
- * update, under its own lock, ever removes it; an engine only reads it, so no retirement of the
- * switch can race it away. `from`, finding the record opened, points `current` at `to` by it.
+ * `to` may have committed, and retired the switch, just before the update gave up on it. `from` and
+ * `to` only read it, so no retirement of the switch can race it away: it is removed under the update
+ * lock alone, by an update, or by a start of another version put in use since (`endAbandoned`).
+ * `from`, finding the record opened, points `current` at `to` by it.
  */
 export const BACK_FILE = "update-back.json";
 
@@ -218,7 +230,16 @@ export const readBack = (home: string): PendingSwitch | undefined =>
 export const writeBack = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, BACK_FILE), pending);
 
-/** Removes the switch sent back in `home` only when it is the one named. For an update alone. */
+/** When the switch in `home`, or its being sent back, was written; undefined for neither. */
+export function switchedAt(home: string): number | undefined {
+  for (const name of [SWITCH_FILE, BACK_FILE]) {
+    const found = statSync(join(home, name), { throwIfNoEntry: false });
+    if (found !== undefined) return Math.floor(found.mtimeMs);
+  }
+  return undefined;
+}
+
+/** Removes the switch sent back in `home` only when it is the one named. Under the update lock alone. */
 export function retireBack(home: string, named: { from: string; to: string }): void {
   const found = readBack(home);
   if (found?.from === named.from && found.to === named.to) {
@@ -244,6 +265,19 @@ export function retireAtCommit(home: string, version: string, root: string | und
   if (pending?.to === version && linksAgree(root, version)) retireSwitch(home, pending);
 }
 
+/**
+ * At the start of `version`, before it opens the record and so retires the switch: the version an
+ * update switched to from this one and sent back, as it didn't start; undefined for none.
+ */
+export function sentBackFrom(
+  home: string,
+  version: string,
+  root: string | undefined,
+): string | undefined {
+  const pending = readSwitch(home) ?? readBack(home);
+  return pending?.from === version && linksAgree(root, version) ? pending.to : undefined;
+}
+
 /** A start that does not migrate, and holds the record closed: its reason is said by `status`. */
 export class HeldStart extends Error {
   readonly why: "failing" | "no-copy";
@@ -257,11 +291,23 @@ export class HeldStart extends Error {
   }
 }
 
-/** A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. */
-const isFull = (error: unknown): boolean => {
-  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
-  return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
-};
+/**
+ * A start that holds the record as it was, for want of a copy it could put back: `error`'s code, or
+ * `otherwise`, and for a disk that was full, how much the copy needed and how much there was,
+ * measured now.
+ */
+function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  let room: { needed: number; free: number } | undefined;
+  if (isFull(error)) {
+    try {
+      room = roomFor(home);
+    } catch {
+      // Said without the figures.
+    }
+  }
+  return new HeldStart("no-copy", typeof code === "string" ? code : otherwise, room);
+}
 
 /** The version this record was opened by is a newer one: `current` names it again, and this start ends. */
 export class NewerVersionError extends Error {
@@ -285,7 +331,10 @@ type Decided =
   | { mode: "open"; db: DatabaseSync }
   /** Migrated, or a migration of an earlier start of this version not committed: closed until it commits. */
   | { mode: "closed"; db: DatabaseSync; attempt: Attempt }
-  /** Holds the record, not migrated, and stays closed: `status` says why. */
+  /**
+   * Holds the record and stays closed: `status` says why. Not migrated, but where the copy it would
+   * put back is gone (`copyGone`): then as the migration left it, whole and never opened to apps.
+   */
   | {
       mode: "held";
       db: DatabaseSync;
@@ -295,6 +344,7 @@ type Decided =
       schema: number;
       /** For a copy the disk had no room for: the room it needed and the room there was. */
       room?: { needed: number; free: number };
+      copyGone?: true;
     };
 
 /** The file every start and every restore in a home holds for all it does there. */
@@ -309,10 +359,11 @@ export interface HomeLock {
  * holds its lock for this process until it is let go of, or the process ends however it ends.
  * Another start, or a restore, in this process or another, is refused `HomeInUseError` meanwhile.
  * Every start takes it before it looks at the record, and keeps it while it runs; every restore
- * happens under it, from its checks to the record's replacement.
+ * happens under it, from its checks to the record's replacement. `file` names another lock taken
+ * the same way (`LINK_LOCK_FILE` in `work.ts`).
  */
-export function takeHomeLock(home: string): HomeLock {
-  const path = join(home, HOME_LOCK);
+export function takeHomeLock(home: string, file = HOME_LOCK): HomeLock {
+  const path = join(home, file);
   if (!existsSync(path)) {
     try {
       writeFileSync(path, "", { flag: "wx", mode: 0o600 });
@@ -367,6 +418,57 @@ export function restoreOwn(home: string, attempt: Attempt, schema: number, now: 
     },
     attempt.copyLink,
   );
+}
+
+/**
+ * What a start not finished in `home` may still put back: the copy its note names, by both its
+ * names. A note there that can't be read may name any: every copy.
+ */
+function neededIn(home: string): Needed {
+  const made = readAttempt(home);
+  if (made !== undefined)
+    return [made.copy, ...(made.copyLink === undefined ? [] : [made.copyLink])];
+  try {
+    if (lstatSync(join(home, ATTEMPT_FILE), { throwIfNoEntry: false }) === undefined) return [];
+  } catch {
+    // There or not, nobody can tell.
+  }
+  return "every copy";
+}
+
+/** Whether the copy `name` stays past its date while no engine is open in `home`. */
+export function isNeeded(home: string, name: string): boolean {
+  const needed = neededIn(home);
+  return needed === "every copy" || needed.includes(name);
+}
+
+/**
+ * `removeExpired` in a home whose engine is not open, under the home's lock the caller holds, so no
+ * start changes its note, its copy or the list of copies meanwhile. The copy a start not finished
+ * may still put back stays past its date, a start held included. That ends when an engine opens
+ * here: from then on no copy is ever put back, and the open engine removes by date alone, whatever
+ * is left of a note.
+ */
+export function removeUnneeded(home: string, now: number, _lock: HomeLock): void {
+  removeExpired(home, now, neededIn(home));
+}
+
+/**
+ * `removeUnneeded` by an `update` run. Nothing where the lock can't be had: the engine that holds
+ * it removes what is past its date itself, at its start and once a day.
+ */
+export function cleanUp(home: string, now: number): void {
+  let lock: HomeLock;
+  try {
+    lock = takeHomeLock(home);
+  } catch {
+    return;
+  }
+  try {
+    removeUnneeded(home, now, lock);
+  } finally {
+    lock.release();
+  }
 }
 
 export interface StartOpen {
@@ -435,20 +537,35 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const recordPath = join(home, RECORD);
   const found = readAttempt(home);
   let mine = found?.version === version && found.to === reads ? found : undefined;
-  // A start after one that held the record closed is a deliberate restart: it tries again.
-  if (mine?.held === true) {
-    mine = { ...mine, failures: 0, held: false };
-    writeAttempt(home, mine);
-  }
-  const peek = peekSchema(recordPath);
-  if (peek !== undefined && peek > reads) {
+  // A start after one that held the record closed is a deliberate restart: it tries again. Its note
+  // says so once it is written again, before anything migrates.
+  if (mine?.held === true) mine = { ...mine, failures: 0, held: false };
+  const peek = peekRecord(recordPath);
+  if (peek !== undefined && peek.schema > reads) {
     backFromNewer(home, options, lock);
     return openLocked(home, options, lock);
+  }
+  // Another version's migration that was never committed, the record still as it left it: carried
+  // on as this start's own, from the copy that version made before it migrated, so a failure puts
+  // back the record last opened to apps. Its starts count from none: this version may be the fix.
+  if (
+    mine === undefined &&
+    found !== undefined &&
+    peek !== undefined &&
+    peek.schema === found.to &&
+    peek.opened < peek.schema &&
+    found.from < found.to &&
+    found.to <= reads &&
+    ownCopy(home, found)
+  ) {
+    const { from, copy, copyLink } = found;
+    mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
   }
   const held = (
     why: "failing" | "no-copy",
     detail: string,
     room?: { needed: number; free: number },
+    copyGone = false,
   ): Decided => {
     if (why === "failing" && mine !== undefined) writeAttempt(home, { ...mine, held: true });
     const db = holdRaw(recordPath);
@@ -460,6 +577,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       detail,
       schema: schemaOf(db),
       ...(room && { room }),
+      ...(copyGone && { copyGone }),
     };
   };
   let attempt: Attempt | undefined;
@@ -478,73 +596,84 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
           copy = made.name;
           copyLink = made.link;
         } catch (error) {
-          const code = (error as { code?: unknown }).code;
-          // A disk that was full: how much the copy needed and how much there was, measured now.
-          let room: { needed: number; free: number } | undefined;
-          if (isFull(error)) {
-            try {
-              room = roomFor(home);
-            } catch {
-              // Said without the figures.
-            }
-          }
-          throw new HeldStart(
-            "no-copy",
-            typeof code === "string" ? code : "the copy could not be written",
-            room,
-          );
+          throw noCopy(error, home, "the copy could not be written");
         }
       }
       attempt = {
         version,
-        from: schema,
+        // From the schema of the copy it keeps: one a migration not committed was made from.
+        from: copy === mine?.copy ? mine.from : schema,
         to: reads,
         failures: (mine?.failures ?? 0) + 1,
         copy,
         ...(copyLink && { copyLink }),
         ...(mine?.reason !== undefined && { reason: mine.reason }),
       };
-      writeAttempt(home, attempt);
+      // Nothing migrates without its note: a start that failed after it could neither count the
+      // failure nor put this copy back. One whose note can't be written holds the record as it is,
+      // as one whose copy can't be, and a restart tries again.
+      try {
+        writeAttempt(home, attempt);
+      } catch (error) {
+        throw noCopy(error, home, "the note of the start could not be written");
+      }
     });
   } catch (error) {
     if (!(error instanceof HeldStart)) throw error;
     return held(error.why, error.message, error.room);
   }
   if (attempt !== undefined) return { mode: "closed", db, attempt };
-  const schema = schemaOf(db);
-  if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
-    // An earlier start of this version migrated it and ended before it committed.
-    if (mine.failures >= MAX_FAILED_STARTS) {
-      db.close();
-      restoreOwn(home, mine, schema, now);
-      return held("failing", mine.reason ?? "");
+  try {
+    const schema = schemaOf(db);
+    if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
+      // An earlier start of this version migrated it and ended before it committed.
+      if (mine.failures >= MAX_FAILED_STARTS) {
+        db.close();
+        let copyGone = false;
+        try {
+          restoreOwn(home, mine, schema, now);
+        } catch (error) {
+          // Nothing to put back: held as the migration left it, for a restart to try again on, or a
+          // later version to open. A file in the copy's place is left as it is.
+          if (!(error instanceof CopyGoneError)) throw error;
+          copyGone = true;
+        }
+        return held("failing", mine.reason ?? "", undefined, copyGone);
+      }
+      attempt = { ...mine, failures: mine.failures + 1 };
+      writeAttempt(home, attempt);
+      return { mode: "closed", db, attempt };
     }
-    attempt = { ...mine, failures: mine.failures + 1 };
-    writeAttempt(home, attempt);
-    return { mode: "closed", db, attempt };
+    if (found !== undefined && (mine === undefined || openedFor(db) >= schema)) clearAttempt(home);
+    if (openedFor(db) < schema) markOpened(db, schema);
+    // A switch that named this version and is over, its links agreeing: it came back to it with the
+    // record its own, or it opened it already.
+    const pending = readSwitch(home);
+    if (
+      pending !== undefined &&
+      (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
+      linksAgree(options.root, version)
+    ) {
+      retireSwitch(home, pending);
+    }
+    return { mode: "open", db };
+  } catch (error) {
+    // Let go of, so the next start in this process can open it.
+    if (db.isOpen) db.close();
+    throw error;
   }
-  if (found !== undefined && (mine === undefined || openedFor(db) >= schema)) clearAttempt(home);
-  if (openedFor(db) < schema) markOpened(db, schema);
-  // A switch that named this version and is over, its links agreeing: it came back to it with the
-  // record its own, or it opened it already.
-  const pending = readSwitch(home);
-  if (
-    pending !== undefined &&
-    (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
-    linksAgree(options.root, version)
-  ) {
-    retireSwitch(home, pending);
-  }
-  return { mode: "open", db };
 }
 
-/** The schema the record says, read without holding it; undefined for none, or one held. */
-function peekSchema(path: string): number | undefined {
+/**
+ * The schema the record says and the one it was last opened to apps at, read without holding it;
+ * undefined for none, or one held.
+ */
+function peekRecord(path: string): { schema: number; opened: number } | undefined {
   if (!existsSync(path)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = holdRaw(path);
-    return schemaOf(db);
+    return { schema: schemaOf(db), opened: openedFor(db) };
   } catch {
     return undefined;
   } finally {

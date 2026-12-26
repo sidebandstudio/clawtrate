@@ -12,6 +12,7 @@ import {
   type HostInfo,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, LockIcon } from "../icons.tsx";
@@ -22,7 +23,8 @@ import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
+import { BackTo } from "../settings/parts.tsx";
+import { Note, StateDot } from "./parts.tsx";
 import {
   accountGroups,
   accountName,
@@ -37,6 +39,7 @@ import {
 
 export type SectionView = {
   title: ReactNode;
+  /** The way back above the title: a `BackTo`. */
   back: ReactNode;
   body: ReactNode;
   foot: ReactNode;
@@ -44,8 +47,6 @@ export type SectionView = {
   actions?: ReactNode;
   /** A logo or icon in front of the title. */
   mark?: ReactNode;
-  /** On a page inside a section, that section's name: its way back stands above the title. */
-  backTo?: string | undefined;
 };
 
 /** The section's page: the list, an account, the connect component, or an existing sign-in. */
@@ -91,7 +92,6 @@ export function useAccountsSection({
   const confirmedOn = useRef(accounts.readOn ?? shownStamp(connection));
   const [busy, setBusy] = useState(false);
   const [now] = useState(() => Date.now());
-  const granted = useGranted(connection);
   const admin = connection.canManage;
   const engine = connection.engine === true;
   const computer = engine ? (connection.computer ?? "this computer") : undefined;
@@ -120,15 +120,15 @@ export function useAccountsSection({
               ? '[data-open="existing"]'
               : null
         : null;
-    setPage(next);
-    setEditing(false);
-    setLabelError(null);
-    requestAnimationFrame(() =>
-      (
-        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
-        document.querySelector<HTMLElement>("#b-section-title")
-      )?.focus(),
-    );
+    flushSync(() => {
+      setPage(next);
+      setEditing(false);
+      setLabelError(null);
+    });
+    (
+      (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+      document.querySelector<HTMLElement>("#b-section-title")
+    )?.focus();
   };
   const back = (label: string, to: () => void) => (
     <button
@@ -141,8 +141,6 @@ export function useAccountsSection({
       <BackIcon />
     </button>
   );
-  const adminFoot = granted ? <GrantedBar /> : null;
-
   if (page.page === "connect") {
     return {
       view: null,
@@ -183,7 +181,9 @@ export function useAccountsSection({
     return {
       view: {
         title: CLAUDE_PLAN_WORDS.title,
-        back: back("Back to accounts", () => go({ page: "list" })),
+        back: (
+          <BackTo name="Accounts" label="Back to accounts" onClick={() => go({ page: "list" })} />
+        ),
         body: (
           <ClaudePlan
             // One gateway's page: another, or the same pointed at anew, starts it again.
@@ -195,7 +195,7 @@ export function useAccountsSection({
             onMessage={openBot}
           />
         ),
-        foot: adminFoot,
+        foot: null,
       },
       connect: null,
     };
@@ -445,9 +445,11 @@ export function useAccountsSection({
     return {
       view: {
         title: accountName(account, accounts),
-        back: back("Back to accounts", () => go({ page: "list" })),
+        back: (
+          <BackTo name="Accounts" label="Back to accounts" onClick={() => go({ page: "list" })} />
+        ),
         body,
-        foot: adminFoot,
+        foot: null,
       },
       connect: null,
     };
@@ -630,5 +632,5 @@ export function useAccountsSection({
       )}
     </div>
   );
-  return { view: { title: "Accounts", back: toNav, body, foot: adminFoot }, connect: null };
+  return { view: { title: "Accounts", back: toNav, body, foot: null }, connect: null };
 }

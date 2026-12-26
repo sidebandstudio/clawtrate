@@ -1,6 +1,6 @@
 - status
 - region "Notifications":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Notifications" [level=3]
   - group "This Mac":
     - heading "This Mac" [level=4]
@@ -10,19 +10,19 @@
     - switch "Notifications on this Mac" [checked]
     - text: Quiet hours
     - button "About Quiet hours"
-    - text: Pause notifications during these hours.
+    - text: Pause notifications during these hours. Quiet hours here don't apply to your iPhone.
     - switch "Quiet hours"
   - group "Bots":
     - heading "Bots" [level=4]
-    - text: Juniper
+    - text: Juniper research
     - switch "Juniper" [checked]
-    - text: Marlow
+    - text: Marlow editing
     - switch "Marlow" [checked]
-    - text: Otto
+    - text: Otto home server operations
     - switch "Otto" [checked]
-    - text: Pip
+    - text: Pip planning
     - switch "Pip" [checked]
-    - text: Quartermaster of the Family Calendar and Errands
+    - text: Quartermaster of the Family Calendar and Errands household logistics
     - switch "Quartermaster of the Family Calendar and Errands" [checked]
   - group "Your iPhone":
     - heading "Your iPhone" [level=4]

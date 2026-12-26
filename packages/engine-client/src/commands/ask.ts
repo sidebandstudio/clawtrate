@@ -66,7 +66,7 @@ export const ASK_COMMANDS = {
       {},
     )) as AgentAskSubscriptions;
     const asks = readAskCapabilities(offered);
-    // Only the designer needs the named subscriptions' own catalogs. Keep them out of shared state.
+    // The named subscriptions' own catalogs, by the id the designer asks with.
     const ownModels: Record<string, CatalogModel[]> = {};
     const rows = client.subscriptions();
     imageOffers.clear();

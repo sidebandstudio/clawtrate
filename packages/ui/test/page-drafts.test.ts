@@ -33,7 +33,7 @@ const KIND: PageDrafts.DraftKind<Words> = {
   page: "knowledge",
   blank: { text: "", file: null },
   typed: ({ text }) => text !== "",
-  inMemory: ({ file }) => file !== null,
+  stored: (draft) => (draft.file === null ? draft : null),
   parse: ({ text }) => (typeof text === "string" ? { text, file: null } : null),
 };
 

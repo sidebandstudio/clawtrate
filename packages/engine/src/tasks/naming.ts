@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { KeptModel } from "../agents/models.ts";
+import { googleRunRefused } from "../connections/google-models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
@@ -150,16 +151,12 @@ export function createNamer(options: NamerOptions): Namer {
       // Nor from a task with a message sent for another machine: this engine's agent never reads
       // what was meant for that machine. A task with a message from Slack or Discord is named only by
       // an agent that can be held to only answering, as its runs are.
-      const heard = record.view((state) =>
-        state.messages(taskId).some((message) => message.via !== undefined),
-      );
+      const heard = record.view((state) => state.heardIn(taskId));
       const offered = record.view(
         (state) =>
           isOffered(state.bot(task.botId)?.agent) &&
           whyNotRunnable(state, task) === undefined &&
-          state
-            .messages(taskId)
-            .every((message) => state.turnOfMessage(message.id)?.worksOn === undefined),
+          !state.sentElsewhere(taskId),
       );
       const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
       if (bot === undefined || adapter?.nameTask === undefined) return NO_MODEL;
@@ -176,6 +173,11 @@ export function createNamer(options: NamerOptions): Namer {
           null;
         return stored === null ? undefined : (JSON.parse(stored) as KeptModel[]);
       });
+      // The task's words go to that model, as a run's do.
+      const held = record.view((state) =>
+        googleRunRefused(state, task.botId, bot.agent, bot.model, models ?? null),
+      );
+      if (held !== undefined) return NO_MODEL;
       const report = (payload: Payload) =>
         record.commit({
           id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,
@@ -231,7 +233,7 @@ export function createNamer(options: NamerOptions): Namer {
     if (closed || given?.aborted === true) return NOT_SAVED;
     const found = record.view((state) => {
       const task = state.task(taskId);
-      const messages = state.messages(taskId).filter((each) => !waitsForStart(state, each));
+      const messages = state.ownMessages(taskId).filter((each) => !waitsForStart(state, each));
       return task && { task, from: nameFrom(messages) };
     });
     if (found === undefined) return NOT_SAVED;

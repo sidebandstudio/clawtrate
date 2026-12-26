@@ -1,8 +1,9 @@
 // Bots on another computer in the fixture (`?other=`): the host is the desktop app on its engine and
 // answers the sheet and the cards. `other` names what Connect ends in: `connected` (the default),
-// `expired`, `used`, `unreachable` or `not-reached`; `waiting`, a wait for a yes until Cancel, or how
-// one ended: `not-let-in-declined`, `-expired` or `-closed`. Every address and code here is made up for
-// pictures.
+// `expired`, `used`, `unreachable` or `not-reached`; `lan-away` and `lan-held-back`, a computer on the
+// same Wi-Fi that didn't answer, or that macOS holds the app back from; `waiting`, a wait for a yes
+// until Cancel, or how one ended: `not-let-in-declined`, `-expired` or `-closed`. Every address and
+// code here is made up for pictures.
 
 import type {
   BridgeCommand,
@@ -51,10 +52,17 @@ export function otherComputerAnswer(
 ): { value: unknown } | undefined {
   switch (command.type) {
     case "otherComputerRead": {
-      const [, host, key] =
-        /^clawtrate:\/\/pair\?host=([^&]+)&code=[A-Z2-7]{20}(&key=.+)?$/.exec(command.text) ?? [];
+      const [, host, pin, key] =
+        /^clawtrate:\/\/pair\?host=([^&]+)&code=[A-Z2-7]{20}(&pin=[^&]+)?(&key=.+)?$/.exec(
+          command.text,
+        ) ?? [];
       const read: OtherComputerRead = host
-        ? { kind: "read", host: decodeURIComponent(host), here: false, ...(key && { there: true }) }
+        ? {
+            kind: "read",
+            host: decodeURIComponent(host),
+            here: false,
+            ...(pin ? { lan: true, asks: true } : key && { there: true }),
+          }
         : { kind: command.text.startsWith("clawtrate://enroll?") ? "newer" : "invalid" };
       return { value: read };
     }
@@ -82,7 +90,14 @@ export function otherComputerAnswer(
           ? { kind: other }
           : other === "unreachable"
             ? { kind: "unreachable", name: OTHER_NAME }
-            : { kind: "connected" };
+            : other === "lan-away" || other === "lan-held-back"
+              ? {
+                  kind: "unreachable",
+                  name: OTHER_NAME,
+                  lan: true,
+                  ...(other === "lan-held-back" && { heldBack: true }),
+                }
+              : { kind: "connected" };
       if (answer.kind === "connected") set(onOtherComputer(state(), true));
       return { value: answer };
     }

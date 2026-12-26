@@ -153,7 +153,6 @@ describe("a wait for a yes, in words", () => {
         ),
       ).toMatchObject({
         ...here,
-        command: null,
         main: { send: "connect", label: "Connect again" },
         without: app === "on",
       });
@@ -164,7 +163,7 @@ describe("a wait for a yes, in words", () => {
       reason: here.line,
     });
     // This Mac's own page, whatever it is called there.
-    const own = { homeId: "background", name: "Studio", thisMac: true } as const;
+    const own = { homeId: "background", name: "Studio", listed: "Studio", thisMac: true } as const;
     expect(connectProblem(nobody, "this Mac", own)).toEqual({
       line: `${here.title}.`,
       reason: here.line,

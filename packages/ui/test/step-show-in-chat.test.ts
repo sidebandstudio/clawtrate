@@ -13,6 +13,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { StepRef } from "../src/work/links.tsx";
 import { Reader } from "../src/work/Reader.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -81,7 +82,7 @@ const bridge = {
   subscribe: () => () => {},
 } as unknown as ClawtrateBridge;
 
-const draw = (onShowInChat: ((stepId: string) => void) | null) =>
+const draw = (onShowInChat: ((step: StepRef) => void) | null) =>
   renderToStaticMarkup(
     createElement(Reader, {
       bridge,

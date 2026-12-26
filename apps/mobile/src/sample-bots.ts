@@ -203,7 +203,6 @@ export function createSampleBots(now = Date.now, rowProof = false) {
   const session: BridgeSession = {
     apply: send,
     openTasks: () => new Set(),
-    computerViewer: () => null,
     dispose: () => {},
   };
 

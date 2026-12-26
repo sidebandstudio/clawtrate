@@ -164,6 +164,7 @@ describe("bringing bots over through the client", () => {
       return shown?.status === "ready" && shown.items.length > 0 && shown.items;
     });
     const line = items.at(-1)!;
+    // Nothing in this home says who wrote there, so its bot doesn't go on from it by itself.
     expect(line).toMatchObject({
       role: "system",
       blocks: [],

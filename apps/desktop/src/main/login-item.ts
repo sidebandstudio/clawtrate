@@ -82,11 +82,11 @@ export const UPDATE_RELAUNCH_MS = 10 * 60_000;
 /**
  * A quit for an update with no window open (#4317): the time, and `dock` when the app had its Dock
  * icon, kept as a file in the data folder, so the new version comes back as the app was. Not kept,
- * it opens its window.
+ * it opens its window. The versions before #5137 kept the time alone, with a window open too.
  */
 export function closedForUpdate(path: string, dock: boolean, now = Date.now()): void {
   try {
-    writeFileSync(path, dock ? `${now} dock` : String(now), { mode: 0o600 });
+    writeFileSync(path, `closed ${now}${dock ? " dock" : ""}`, { mode: 0o600 });
   } catch {
     // The new version opens its window, as after Restart to Update.
   }
@@ -105,9 +105,9 @@ export function cameBackClosed(path: string, now = Date.now()): "dock" | "menu b
   } catch {
     return null;
   }
-  const at = Number(kept[0]);
-  if (!(now >= at && now - at < UPDATE_RELAUNCH_MS)) return null;
-  return kept[1] === "dock" ? "dock" : "menu bar";
+  const at = Number(kept[1]);
+  if (kept[0] !== "closed" || !(now >= at && now - at < UPDATE_RELAUNCH_MS)) return null;
+  return kept[2] === "dock" ? "dock" : "menu bar";
 }
 
 /** Kept as a file in the data folder, there once Clawtrate added itself. */

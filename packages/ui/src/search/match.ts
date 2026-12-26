@@ -4,7 +4,9 @@
 import type { Transcript } from "@clawtrate/core";
 import { withoutSaidErrors } from "../live.ts";
 
-const foldChar = (char: string) => char.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+/** Without case and accents. */
+export const foldChar = (char: string) =>
+  char.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** A name folded for matching, with each folded character's place in the name. */
 function folded(text: string): { text: string; from: number[] } {

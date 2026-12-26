@@ -1,0 +1,29 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - heading "This Mac has joined studio" [level=2]
+  - paragraph: It shows your bots once it's marked as yours.
+  - paragraph: In Terminal, enter the password of studio's administrator, then this code.
+  - paragraph: K, R, W, X, 2, 7, Q, M
+  - paragraph: Good until 5:45 PM.
+  - paragraph: "Run this in Terminal on studio:"
+  - code: sudo -k /opt/clawtrate-engine pair --mine
+  - button "Copy command"
+  - status
+  - button "Remove studio from this Mac…"
+  - status
+  - alertdialog "Remove studio from this Mac?":
+    - heading "Remove studio from this Mac?" [level=2]
+    - paragraph: Clawtrate and your bots keep running on studio.
+    - button "Cancel"
+    - button "Remove"
+  - button "studio, running."
+  - button "Settings"
+- status

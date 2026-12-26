@@ -9,6 +9,8 @@ export function BotAskFirst({
   name,
   permissions,
   admin,
+  cant = null,
+  without = null,
   changed,
   save,
 }: {
@@ -16,6 +18,10 @@ export function BotAskFirst({
   /** As the bot's record has it; a bot whose record names none never asks. */
   permissions: "full" | "ask" | undefined;
   admin: boolean;
+  /** Why this bot can't ask as its program is now, in place of what the switch does. */
+  cant?: string | null;
+  /** What the bot works without while it asks, after what the switch does. */
+  without?: string | null;
   /** Who last changed it, after what it does. */
   changed: string | null;
   save: (permissions: "full" | "ask") => Promise<void>;
@@ -30,7 +36,14 @@ export function BotAskFirst({
       testId="bot-ask-first"
       label={ASK_FIRST_LABEL}
       on={going ?? permissions === "ask"}
-      line={error ?? [askFirstLine(name), ...(changed === null ? [] : [`${changed}.`])].join(" ")}
+      line={
+        error ??
+        [
+          cant ?? askFirstLine(name),
+          ...(without === null || cant !== null || going === false ? [] : [without]),
+          ...(changed === null ? [] : [`${changed}.`]),
+        ].join(" ")
+      }
       disabled={!admin || going !== null}
       onSwitch={(next) => {
         setError(null);

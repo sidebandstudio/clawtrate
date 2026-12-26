@@ -1,4 +1,12 @@
 import {
+  AVATAR_ALL_COLOR_NAMES,
+  AVATAR_FACEWEAR,
+  AVATAR_FAMILIES,
+  AVATAR_HEADWEAR,
+  AVATAR_NECKWEAR,
+  AVATAR_PARTS,
+  avatarScene,
+  avatarVariation,
   choiceFromPicture,
   createStore,
   firstChoice,
@@ -8,6 +16,7 @@ import {
   pictureWithChoice,
   PictureSaveRefused,
   renamedElsewhere,
+  type AvatarChoice,
   type Bot,
   type BridgeCommand,
   type ClawtrateState,
@@ -21,7 +30,7 @@ import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
 import type * as MobileRuntime from "../src/runtime.ts";
 import type { ProfilePictureSave } from "../src/runtime.ts";
-import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const { capture, runtime, dimensions } = vi.hoisted(() => ({
   capture: vi.fn(),
@@ -160,6 +169,34 @@ async function onEngine() {
   await ui.show(ui.bot);
   return { ui, saved };
 }
+
+it("#1985: Change picture takes a tap on the claw tip of every lopsided creature, past its box", async () => {
+  // How far each creature, in each outfit, reaches past either side of its box (`overhang`).
+  let reach = 0;
+  for (const family of AVATAR_FAMILIES) {
+    let choices: Array<Record<string, string>> = [{ family }];
+    for (const [part, values] of Object.entries(AVATAR_PARTS[family]))
+      choices = choices.flatMap((each) =>
+        (values as readonly string[]).map((value) => ({ ...each, [part]: value })),
+      );
+    for (const each of choices)
+      for (const color of AVATAR_ALL_COLOR_NAMES)
+        for (const head of [undefined, ...AVATAR_HEADWEAR])
+          for (const face of [undefined, ...AVATAR_FACEWEAR])
+            for (const neck of [undefined, ...AVATAR_NECKWEAR]) {
+              const choice = { ...each, color, head, face, neck } as unknown as AvatarChoice;
+              const scene = avatarScene(choice, "idle", avatarVariation("meadow"), {
+                centred: true,
+              });
+              reach = Math.max(reach, ((scene.overhang ?? 0) * S["avatar-hero"]) / 40);
+            }
+  }
+  expect(reach).toBeGreaterThan(5);
+  const ui = await profile();
+  const { hitSlop } = ui.host("profile-change-picture").props;
+  expect(hitSlop.left).toBeGreaterThanOrEqual(reach);
+  expect(hitSlop.right).toBeGreaterThanOrEqual(reach);
+});
 
 it("on the engine, Change picture opens on the saved creature and saves only over that picture", async () => {
   const { ui, saved } = await onEngine();

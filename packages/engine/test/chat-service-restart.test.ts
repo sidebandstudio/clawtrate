@@ -154,3 +154,44 @@ it("#4187: a run that ends while the service is away leaves no working line once
   const nothing = { as: "status", status: "failed", why: "again" };
   await soon(() => expect(service.posted.map(({ what }) => what)).toEqual([nothing]));
 });
+
+/** An engine that stopped with a press taken and its post on the way, and no word from the service. */
+async function pressed() {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link(CHANNEL.placeId);
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  const press = { kind: "press", press: "post", card: service.cards()[0]!.card, threadId: "" };
+  const posts = () => service.sends.filter(({ what }) => what.as === "post");
+  service.sending = ({ what }) => (what.as === "post" ? "silent" : { outcome: "posted" });
+  const eventId = service.deliver(linkId, press as never);
+  await soon(() => expect(posts()).toHaveLength(1));
+  const home = await cutOff(engine);
+  service.sending = () => ({ outcome: "posted" });
+  return { eventId, home, linkId, posts, press, service };
+}
+
+it("#5427: a press that was given up leaves its answer waiting after a restart, and the next one posts it", async () => {
+  const { eventId, home, linkId, posts, press, service } = await pressed();
+  service.ready = { late: [{ linkId, eventId }] };
+  const engine = await chatEngine(service, { home });
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  expect(await engine.waiting()).toMatchObject([{ stands: "post" }]);
+  expect(posts()).toHaveLength(1);
+  const next = service.deliver(linkId, press as never);
+  expect(await service.got(next)).toBe("running");
+  await soon(async () => expect(await engine.waiting()).toEqual([]));
+  expect(posts().map((each) => each.eventId)).toEqual([eventId, next]);
+});
+
+it("#5427: a press handed over again after a restart is posted, as nothing of it arrived", async () => {
+  const { eventId, home, linkId, posts, press, service } = await pressed();
+  const engine = await chatEngine(service, { home });
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  service.gots.length = 0;
+  service.deliver(linkId, { ...press, eventId } as never);
+  expect(await service.got(eventId)).toBe("running");
+  await soon(async () => expect(await engine.waiting()).toEqual([]));
+  expect(posts()).toHaveLength(2);
+});

@@ -1,7 +1,7 @@
 // Home on iPhone on the engine (#53), rendered: Home over a real engine in this process
 // (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each, Otto's answered. Recent shows
 // the task preview and Bots shows the time; no bot is lifted as the Main Bot, whatever its ID; New bot shows on a
-// connection that writes; and with every bot hidden on this phone, Home says Show hidden bots.
+// connection that may manage bots; and with every bot hidden on this phone, Home says Show hidden bots.
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
 
@@ -9,16 +9,20 @@ import { scrollOffset, splash } from "./row-gestures.ts";
 import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { impactAsync } from "expo-haptics";
 import { createElement } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { homeWork } from "../src/lists.ts";
+import { machineLabel } from "../src/machine.ts";
+import { LIST_WORDS } from "../src/presentation/summary.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { Dot } from "../src/components/ui.tsx";
 import { Home } from "../src/screens/Home.tsx";
-import { FONTS, S, themeFor } from "../src/theme/index.ts";
+import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
+import { NO_BOTS_WORDS } from "../../../packages/ui/src/whose.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 
 type Sheet = {
@@ -312,6 +316,149 @@ describe("Home on the engine", () => {
     }
   });
 
+  it("#1435: with two computers, Home's heading for one says what the app does while it tries again by itself, grey, with Reconnect while it is offline", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const pair = async (generation: number) => {
+      const chat = await engineChat([]);
+      const runtime = chat.runtime({
+        generation,
+        machines,
+        arrangements: createArrangements(settings()),
+        redactExcerpt: (text) => text,
+        engineSession: {
+          host: `machine-${generation}.example`,
+          computer: "Garden Mac",
+          named: true,
+          name: "iPhone",
+          forget: vi.fn(),
+        },
+      });
+      return { chat, runtime };
+    };
+    const one = await pair(1);
+    machines.set([one.runtime, (await pair(2)).runtime]);
+    const { c } = themeFor("light");
+    const refused = { code: "UNREACHABLE", message: "Connection refused.", hint: null };
+    for (const [change, words, color, reconnect] of [
+      [
+        { status: "reconnecting", retryAt: Date.now() + 6_000 },
+        "Offline, trying again",
+        c["text-faint"],
+        true,
+      ],
+      [{ status: "connecting", retryAt: null }, "Connecting", c["text-faint"], false],
+      [{ status: "error", retryAt: null, error: refused }, "Offline", c.danger, true],
+      [{ status: "pairing", retryAt: null }, "Pairing pending", c.warn, false],
+      [{ status: "connected", retryAt: null }, "Connected", c["accent-line"], false],
+    ] as const) {
+      const renderer = await drawOver(
+        one.chat,
+        (state) =>
+          createElement(Home, {
+            state: { ...state, connection: { ...state.connection, ...change } },
+            seen: {},
+            now: Date.now(),
+            kept: null,
+            onOpenBot: () => {},
+            onDuplicate: () => {},
+            onProfile: () => {},
+            onNewTask: () => {},
+            onOpenChat: () => {},
+            onSettings: () => {},
+            onSearch: () => {},
+          }),
+        { runtime: one.runtime },
+      );
+      // The test's list leaves its header out: the machine's heading, after the pull's wave, is
+      // drawn on its own.
+      const list = renderer.root.find(
+        (node) => String(node.type) === "ScrollView" && node.props.testID === "home",
+      );
+      const [, machineHeading] = list.props.ListHeaderComponent.props.children;
+      let header!: ReactTestRenderer;
+      await act(async () => {
+        header = create(
+          createElement(
+            RuntimeContext.Provider,
+            { value: one.runtime },
+            createElement(ThemeContext.Provider, { value: themeFor("light") }, machineHeading),
+          ),
+        );
+      });
+      const title = header.root.find(
+        (node) =>
+          String(node.type) === "Text" &&
+          node.props.accessibilityRole === "header" &&
+          textOf(node) === "Garden Mac 1",
+      );
+      let heading = title.parent!;
+      while (String(heading.type) !== "View") heading = heading.parent!;
+      // VoiceOver reads the words as they are shown: the state's text has no label of its own.
+      const [, state] = heading.findAll((node) => String(node.type) === "Text");
+      expect(textOf(state!), change.status).toBe(words);
+      expect(state!.props.accessibilityLabel, change.status).toBeUndefined();
+      const dot = heading.findByType(Dot).children[0] as ReactTestInstance;
+      expect(dot.props.style.backgroundColor, change.status).toBe(color);
+      const buttons = heading.findAll(
+        (node) =>
+          String(node.type) === "Pressable" &&
+          node.props.accessibilityLabel === "Reconnect to Garden Mac 1",
+      );
+      expect(buttons.map(textOf), change.status).toEqual(reconnect ? ["Reconnect"] : []);
+      await act(async () => {
+        header.unmount();
+        renderer.unmount();
+      });
+    }
+  });
+
+  it("#5753: with two computers of one name, Home's line with no bots names the computer as its heading does", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const pair = async (generation: number) => {
+      const chat = await engineChat([]);
+      const runtime = chat.runtime({
+        generation,
+        machines,
+        arrangements: createArrangements(settings()),
+        redactExcerpt: (text) => text,
+        engineSession: {
+          host: `machine-${generation}.example`,
+          computer: "Garden Mac",
+          named: true,
+          name: "iPhone",
+          forget: vi.fn(),
+        },
+      });
+      return { chat, runtime };
+    };
+    const one = await pair(1);
+    const two = await pair(2);
+    machines.set([one.runtime, two.runtime]);
+    const renderer = await drawOver(
+      two.chat,
+      (state) =>
+        createElement(Home, {
+          state: { ...state, bots: [], tasksByBot: {} },
+          seen: {},
+          now: Date.now(),
+          kept: null,
+          onOpenBot: () => {},
+          onDuplicate: () => {},
+          onProfile: () => {},
+          onNewTask: () => {},
+          onOpenChat: () => {},
+          onSettings: () => {},
+          onSearch: () => {},
+        }),
+      { runtime: two.runtime },
+    );
+    expect(machineLabel(two.runtime)).toBe("Garden Mac 2");
+    const [note] = renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === "list-note-empty",
+    );
+    expect(textOf(note!)).toBe(`${LIST_WORDS.emptyTitle}No bots on Garden Mac 2 yet.`);
+  });
+
   it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
     const control = () => one(drawn, "home").props.refreshControl.props;
@@ -345,6 +492,21 @@ describe("Home on the engine", () => {
     expect(impactAsync).toHaveBeenCalledExactlyOnceWith("medium");
     expect(one(drawn, `recent-${drawn.chat.key}`).props.accessibilityState.selected).toBe(true);
     await act(async () => native.motion.forEach((change) => change(false)));
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
+  });
+
+  it("#5746: the wave stops following a list Edit order took away, and follows the list that comes back", async () => {
+    const drawn = await home();
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
+    await act(async () => one(drawn, "home-sort").props.onPress({ nativeEvent: {} }));
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Edit order")));
+    expect(has(drawn, "home")).toBe(false);
+    // On a device, following the list that went asks it for its scroll view, and the app stops.
+    await act(async () => native.motion.forEach((change) => change(true)));
+    await act(async () => native.motion.forEach((change) => change(false)));
+    expect(scrollOffset).toHaveBeenLastCalledWith(null);
+    await act(async () => one(drawn, "order-done").props.onPress({ nativeEvent: {} }));
     expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
   });
 
@@ -511,5 +673,33 @@ describe("Home on the engine", () => {
     const drawn = await home();
     expect(drawn.chat.me.client.state.connection.canOperate).toBe(true);
     expect(has(drawn, "new-bot-open")).toBe(true);
+  });
+
+  it("#5010: Home offers New bot only to a person who may manage bots, as the owner alone may", async () => {
+    const owner = await home();
+    expect(owner.chat.me.client.state.connection.canManage).toBe(true);
+    expect(has(owner, "new-bot-open")).toBe(true);
+    const member = await home([], undefined, false, false, (state) => ({
+      ...state,
+      connection: { ...state.connection, canManage: false },
+    }));
+    expect(member.chat.me.client.state.connection.canOperate).toBe(true);
+    expect(has(member, "new-bot-open")).toBe(false);
+  });
+
+  it("#3617: Home offers no New bot where the engine says this person makes none, and with no bots says who can make the first", async () => {
+    // A stand-in for what a team's engine tells a Member (`cantMakeBots`), here on a connection
+    // that may manage, so only that mark keeps New bot away.
+    const makesNone = (state: ClawtrateState) => ({ ...state, cantMakeBots: true as const });
+    const marked = await home([], undefined, false, false, makesNone);
+    expect(marked.chat.me.client.state.connection.canManage).toBe(true);
+    expect(has(marked, "new-bot-open")).toBe(false);
+    const empty = await home([], undefined, false, false, (state) => ({
+      ...makesNone(state),
+      bots: [],
+      tasksByBot: {},
+    }));
+    expect(has(empty, "new-bot-open")).toBe(false);
+    expect(textOf(one(empty, "list-note-empty"))).toBe(NO_BOTS_WORDS.title + NO_BOTS_WORDS.who);
   });
 });

@@ -6,7 +6,6 @@
 // feed before it is unpacked, and the unpacked folder is checked before anything in it runs.
 // The feed's address and the keys are the build's own: `runUpdate` takes them, the fetch and the
 // programs it runs from its caller, and the command (`bin.ts`) gives only the constants.
-import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import {
   chmodSync,
@@ -27,12 +26,12 @@ import {
   readlinkSync,
   readSync,
   renameSync,
+  rmdirSync,
   rmSync,
-  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
   writeSync,
-  type Stats,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Writable } from "node:stream";
@@ -44,30 +43,43 @@ import { createGunzip } from "node:zlib";
 import type { ControlAnswer } from "./control.ts";
 import {
   freeBytes,
+  isFull,
   latestAside,
   latestCopy,
   removeCopies,
-  removeExpired,
   roomFor,
   type FreeBytes,
 } from "./record-copy.ts";
 import {
+  cleanUp,
+  isNeeded,
   readBack,
   readSwitch,
   retireBack,
   retireSwitch,
+  switchedAt,
   writeBack,
   writeSwitch,
   type PendingSwitch,
 } from "./record-switch.ts";
-import { Refusal, type RefusalReason } from "./refusal.ts";
+import { updateNote, type UpdateNote } from "./last-update.ts";
 import {
   CURRENT_LINK,
+  identity,
+  PREVIOUS_LINK,
+  sameFolder,
+  versionInUse,
+  versionKept,
+} from "./program-folder.ts";
+import { Refusal, type RefusalReason } from "./refusal.ts";
+import {
   packagedService,
+  PROGRAM_NAME,
   rootRefused,
   stableProgram,
   type PackagedService,
   type ServiceOptions,
+  type ServiceProcess,
   type ServiceRun,
 } from "./service.ts";
 import {
@@ -77,11 +89,16 @@ import {
   TEAM_ID_PATTERN,
   VERSION_PATTERN,
 } from "./version.ts";
+import { UPDATE_BEGUN } from "./update-calls.ts";
+import { lookAtLock, processStartedAt, UPDATE_LOCK } from "./update-lock.ts";
 
-/** The feed `update` reads, as the build set it (`ENGINE_FEED`); its signature is at the same address with `.sig`. */
+export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./update-lock.ts";
+
+/**
+ * The feed `update` reads, as the build set it (`ENGINE_FEED`): from the one file beside it that also
+ * holds its signature (`signedFeedAddress`), else with its signature at the same address with `.sig`.
+ */
 export const UPDATE_FEED = ENGINE_FEED;
-/** The link beside `current` that names the one version kept from before. */
-export const PREVIOUS_LINK = "previous";
 
 /** `feed.json` is refused past this size. */
 export const MAX_FEED_BYTES = 16 * 1024;
@@ -100,7 +117,7 @@ export const MAX_REDIRECTS = 5;
 
 /** How long each step may take, in milliseconds. */
 export const UPDATE_WAITS = {
-  /** Each of `feed.json` and its signature, redirects included. */
+  /** Each file read for the feed and its signature, redirects included. */
   feed: 30_000,
   /** The package. */
   download: 10 * 60_000,
@@ -119,6 +136,12 @@ export const UPDATE_WAITS = {
   /** The service's engine answering on the new version after its restart, its start finished. */
   up: 60_000,
   /**
+   * The same for an engine whose start may copy or change its record first, while the one process
+   * of that start goes on and has yet to answer (`committed`): it can't answer before that is done,
+   * and a long history takes long. Past it, that process is taken to stand still.
+   */
+  start: 20 * 60_000,
+  /**
    * Then how long it must go on answering from that same start before it is called running: an
    * engine that answers and then ends, or that the system starts again, within it has not come up.
    */
@@ -126,6 +149,15 @@ export const UPDATE_WAITS = {
 };
 /** How often the service's engine is asked for its version while it comes up. */
 const UP_POLL_MS = 500;
+/** How often, past `UPDATE_WAITS.up`, it is also looked whether its process goes on. */
+const START_POLL_MS = 2_000;
+/** How many of those looks in a row may find no word of it before the wait gives up. */
+const START_MISSED = 3;
+/** How often a long wait marks this run's locks as new: well within the age that makes one stale. */
+const RENEW_MS = 60_000;
+/** Said in the service's log where the service manager doesn't tell which process it runs. */
+const PROCESS_UNREAD_LINE =
+  "The update could not read the engine's process from the service manager, so each start has 60 seconds to come up.";
 /** How often it is asked whether turns still run, before its restart. */
 const TURNS_POLL_MS = 2_000;
 /** How many of those asks in a row may go unanswered before the wait gives up. */
@@ -152,6 +184,8 @@ export interface UpdateOptions {
   platform: NodeJS.Platform;
   arch: string;
   euid: number;
+  /** This program as its lines tell the person to type it (`typedProgram`); else its name alone. */
+  program?: string;
   /** The running engine: its Node program, its entry file and its version. */
   node: string;
   entry: string;
@@ -212,6 +246,8 @@ type UpdateRefusal = Extract<
   | "no-copy"
   | "record-newer"
   | "usage"
+  | "disk-full"
+  | "unexpected"
   | "failed"
 >;
 
@@ -235,84 +271,33 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
   "record-newer":
     "The version kept from before can't open the engine's record as the update left it; nothing is changed.",
   usage: "Use: clawtrate-engine update [--now | --back | --check] [--json]",
+  "disk-full":
+    "There is not enough free space on this computer for the update. Make some room, then run this again.",
+  unexpected: "Something went wrong, and the update was not finished. Run this again in a minute.",
   failed:
     "The update could not be finished: a file or folder of the engine's could not be changed.",
 };
 
 const refuse = (reason: UpdateRefusal, line = LINES[reason]): Refusal => new Refusal(line, reason);
 
-/** The lock a run holds in `<root>`: a file made only if none is there, holding the run's pid. */
-export const UPDATE_LOCK = ".update.lock";
-/**
- * A lock older than this is taken over whatever pid it holds: no run lasts so long, as its steps'
- * waits come to under 30 minutes together, so a pid the system has given to another program since
- * keeps an update out for this long at most.
- */
-export const LOCK_STALE_MS = 60 * 60_000;
+/** What an error of the computer's own says: a full disk, a file or folder, or something else. */
+const refusalFor = (error: unknown): Refusal => {
+  if (error instanceof Refusal) return error;
+  if (isFull(error)) return refuse("disk-full");
+  const { syscall } = (error ?? {}) as { syscall?: unknown };
+  const ofAFile = typeof syscall === "string" && !syscall.startsWith("spawn");
+  return refuse(ofAFile ? "failed" : "unexpected");
+};
 
 const lockBusy = (): Refusal =>
   refuse("busy", "Another update of this engine is running; nothing is changed.");
 
-/**
- * Whether the process `pid` is there, asked of the system with signal 0, which sends nothing: one
- * of another user's is there too.
- */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * When the process `pid` started, to the second, as the system's `ps` says; undefined when it
- * can't say, or there is no such process. A pid the system has given to another program since
- * has another start, so a lock names its run by both.
- */
-export function processStartedAt(pid: number): number | undefined {
-  try {
-    const said = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      env: { LC_ALL: "C", PATH: "/usr/bin:/bin" },
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-    }).trim();
-    const at = Date.parse(said);
-    return Number.isFinite(at) ? at : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Moves aside the lock at `lock` when the run that made it is gone: its pid not there, not a pid,
- * a pid that is another process's now (another start than the lock says), or older than
- * `LOCK_STALE_MS`. Gives whether a new lock may be tried.
- */
+/** Moves aside the lock at `lock` when its run is gone. Gives whether a new lock may be tried. */
 function takeOver(root: string, lock: string): boolean {
-  let fd: number;
-  try {
-    fd = openSync(lock, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    // Gone already, or not a file of ours: a new lock is tried, and refused if it is still there.
-    return true;
-  }
-  let found: Stats;
-  let said = "";
-  try {
-    found = fstatSync(fd);
-    if (found.size <= 48) said = readFileSync(fd, "utf8");
-  } finally {
-    closeSync(fd);
-  }
-  const named = /^(\d{1,10})(?: (\d{1,16}))?\n$/.exec(said);
-  const pid = named === null ? 0 : Number(named[1]);
-  const startedAt = named?.[2] === undefined ? undefined : Number(named[2]);
-  const now = startedAt === undefined || pid < 2 ? undefined : processStartedAt(pid);
-  const reused = startedAt !== undefined && now !== undefined && Math.abs(now - startedAt) > 2_000;
-  const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid) || reused;
+  const looked = lookAtLock(lock);
+  // Gone already, or not a file of ours: a new lock is tried, and refused if it is still there.
+  if (looked === undefined) return true;
+  const { found, gone } = looked;
   if (!gone) return false;
   const aside = join(root, `.update-lock-${randomBytes(6).toString("hex")}`);
   try {
@@ -378,40 +363,114 @@ export function tryUpdateLock(root: string): (() => void) | undefined {
   }
 }
 
-/** A folder's identity, following links; undefined when there is nothing there. */
-function identity(path: string): { dev: number; ino: number } | undefined {
+/**
+ * The folder an install that adds this computer makes in `<root>` while it runs (`INSTALL_SCRIPT`
+ * in `@clawtrate/machines`), which only one run can make. A switch makes it too, so an install and
+ * an update never both move `current`: installs from older apps know this lock alone.
+ */
+const INSTALL_LOCK = ".install-lock";
+/** One older than this is a gone run's, taken over as an install takes it over: past an install's time limit. */
+const INSTALL_LOCK_STALE_MS = 30 * 60_000;
+/**
+ * The mode an update gives the install lock, which an install's never has: it makes its own under
+ * `umask 077`, 0700. So a run that holds `UPDATE_LOCK`, which no other update then holds, knows one
+ * in this mode is a killed update's.
+ */
+const UPDATE_MADE = 0o500;
+
+const installBusy = (): Refusal =>
+  refuse("busy", "An install of this engine is running; nothing is changed.");
+
+/** Removes an install lock a killed update left (`UPDATE_MADE`). Run while holding `UPDATE_LOCK`. */
+function dropKilledInstallLock(root: string): void {
+  const lock = join(root, INSTALL_LOCK);
   try {
-    const { dev, ino } = statSync(path);
-    return { dev, ino };
+    if ((lstatSync(lock).mode & 0o7777) === UPDATE_MADE) rmdirSync(lock);
   } catch {
-    return undefined;
+    // None there, or gone meanwhile.
   }
 }
 
-const sameFolder = (a: string, b: string): boolean => {
-  const [x, y] = [identity(a), identity(b)];
-  return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
-};
-
-const isFile = (path: string): boolean => {
+/**
+ * Takes the install lock of `root`, or refuses `busy` while an install holds it. Gives what lets it
+ * go. It stays an empty folder, so an install can take it over as stale with `rmdir`.
+ */
+function takeInstallLock(root: string): () => void {
+  const lock = join(root, INSTALL_LOCK);
+  const take = (): number => {
+    mkdirSync(lock, { mode: UPDATE_MADE });
+    // The mode given is masked by the umask.
+    chmodSync(lock, UPDATE_MADE);
+    return lstatSync(lock).ino;
+  };
+  let ino: number;
   try {
-    return lstatSync(path).isFile();
+    ino = take();
   } catch {
+    try {
+      if (Date.now() - lstatSync(lock).mtimeMs <= INSTALL_LOCK_STALE_MS) throw installBusy();
+      rmdirSync(lock);
+      ino = take();
+    } catch {
+      throw installBusy();
+    }
+  }
+  return () => {
+    try {
+      const found = lstatSync(lock);
+      if (found.ino === ino && (found.mode & 0o7777) === UPDATE_MADE) rmdirSync(lock);
+    } catch {
+      // Gone, or taken over as stale by an install.
+    }
+  };
+}
+
+/** Marks the install lock this run holds as made now, so no install takes it over as stale. */
+function renewInstallLock(root: string): void {
+  const lock = join(root, INSTALL_LOCK);
+  try {
+    const at = new Date();
+    if ((lstatSync(lock).mode & 0o7777) === UPDATE_MADE) utimesSync(lock, at, at);
+  } catch {
+    // Not there: nothing to keep.
+  }
+}
+
+/** Whether an update run of `root` goes on: a live process holds its lock. */
+export function updateRuns(root: string): boolean {
+  try {
+    const letGo = tryUpdateLock(root);
+    letGo?.();
+    return letGo === undefined;
+  } catch {
+    // A folder that takes no lock lets no update run either.
     return false;
   }
-};
+}
 
 /**
  * The packaged layout the engine runs from: `<root>/<version>/lib/{node,engine.mjs}`, with
- * `<root>/current` the version's own folder. Anything else is refused `not-packaged`.
+ * `<root>/current` the version's own folder, or `inUse`, another version's beside it, as an update
+ * or an install leaves it until the engine restarts. Anything else is refused `not-packaged`.
  */
-function packagedRoot(node: string, entry: string, version: string): string {
-  if (!VERSION_PATTERN.test(version) || !stableProgram(node, entry).current) {
+function packagedRoot(
+  node: string,
+  entry: string,
+  version: string,
+): { root: string; inUse?: string } {
+  const folder = dirname(dirname(entry));
+  const root = dirname(folder);
+  if (!VERSION_PATTERN.test(version) || !sameFolder(folder, join(root, version))) {
     throw refuse("not-packaged");
   }
-  const root = dirname(dirname(dirname(entry)));
-  if (!sameFolder(join(root, CURRENT_LINK), join(root, version))) throw refuse("not-packaged");
-  return root;
+  if (stableProgram(node, entry).current) return { root };
+  const inUse = versionInUse(root);
+  // Its own files are a package's too: `current` is all that names another.
+  const packaged = [version, inUse ?? version].every((each) =>
+    ["node", "engine.mjs"].every((file) => existsSync(join(root, each, "lib", file))),
+  );
+  if (inUse === undefined || inUse === version || !packaged) throw refuse("not-packaged");
+  return { root, inUse };
 }
 
 /**
@@ -430,6 +489,8 @@ export function swapLink(root: string, name: string, target: string): void {
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+/** The server says there is no such file: 404 and nothing else. */
+class NotThere extends Error {}
 
 /**
  * Fetches `url` over https, following at most `MAX_REDIRECTS` redirects, each to https, and hands
@@ -459,7 +520,7 @@ async function fetchBounded(
       }
       if (response.status !== 200 || response.body === null) {
         await response.body?.cancel();
-        throw new Error("Not found.");
+        throw response.status === 404 ? new NotThere() : new Error("Not found.");
       }
       const length = response.headers.get("content-length");
       if (length !== null && Number(length) > limit) {
@@ -486,19 +547,32 @@ async function fetchBounded(
   }
 }
 
+/** The file at `url`, or undefined when the server has none there. */
+async function fetchIfThere(
+  fetch: UpdateFetch,
+  url: string,
+  limit: number,
+  deadline: number,
+): Promise<Buffer | undefined> {
+  const pieces: Uint8Array[] = [];
+  try {
+    await fetchBounded(fetch, url, limit, deadline, (piece) => pieces.push(piece));
+  } catch (error) {
+    if (error instanceof NotThere) return undefined;
+    throw refuse("no-feed");
+  }
+  return Buffer.concat(pieces);
+}
+
 async function fetchSmall(
   fetch: UpdateFetch,
   url: string,
   limit: number,
   deadline: number,
 ): Promise<Buffer> {
-  const pieces: Uint8Array[] = [];
-  try {
-    await fetchBounded(fetch, url, limit, deadline, (piece) => pieces.push(piece));
-  } catch {
-    throw refuse("no-feed");
-  }
-  return Buffer.concat(pieces);
+  const file = await fetchIfThere(fetch, url, limit, deadline);
+  if (file === undefined) throw refuse("no-feed");
+  return file;
 }
 
 /** Whether `signature`, the signature file's bytes, is a key's in `keys` over exactly `feed`. */
@@ -520,6 +594,44 @@ export function signedBy(
       return false;
     }
   });
+}
+
+/**
+ * The one file that holds a feed and its signature, beside a feed at `…/feed.json`; undefined for a
+ * feed at any other address. Two files can come from two releases for some minutes after one was
+ * published, as the site's cache keeps each for itself; this one can't.
+ */
+const signedFeedAddress = (feed: string): string | undefined =>
+  feed.endsWith("/feed.json") ? `${feed.slice(0, -".json".length)}.signed` : undefined;
+
+/**
+ * The exact bytes of the feed at `address`, signed by one of `keys`. The one file holds the
+ * signature, one line break and the feed. Only where the server has no such file are the feed and
+ * its signature read as two.
+ */
+export async function signedFeed(
+  { fetch, feed: address, keys }: Pick<UpdateOptions, "fetch" | "feed" | "keys">,
+  deadline: number,
+): Promise<Buffer> {
+  const beside = signedFeedAddress(address);
+  const both =
+    beside === undefined
+      ? undefined
+      : await fetchIfThere(fetch, beside, MAX_SIGNATURE_BYTES + MAX_FEED_BYTES, deadline);
+  let feed: Buffer;
+  let signature: Buffer;
+  if (both === undefined) {
+    feed = await fetchSmall(fetch, address, MAX_FEED_BYTES, deadline);
+    signature = await fetchSmall(fetch, `${address}.sig`, MAX_SIGNATURE_BYTES, deadline);
+  } else {
+    const end = both.subarray(0, MAX_SIGNATURE_BYTES).indexOf("\n");
+    if (end === -1) throw refuse("bad-signature");
+    signature = both.subarray(0, end);
+    feed = both.subarray(end + 1);
+    if (feed.length > MAX_FEED_BYTES) throw refuse("no-feed");
+  }
+  if (!signedBy(keys, feed, signature)) throw refuse("bad-signature");
+  return feed;
 }
 
 interface Release {
@@ -580,10 +692,11 @@ async function download(
   try {
     size = await fetchBounded(fetch, release.url, release.size, deadline, (piece) => {
       hash.update(piece);
+      switchSeam.beforeWrite?.(file);
       for (let at = 0; at < piece.byteLength;) at += writeSync(fd, piece, at);
     });
-  } catch {
-    throw refuse("bad-download");
+  } catch (error) {
+    throw refuse(isFull(error) ? "disk-full" : "bad-download");
   } finally {
     closeSync(fd);
   }
@@ -811,9 +924,10 @@ export function unpackedMatches(into: string, entries: readonly TarEntry[]): boo
 }
 
 /**
- * Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`. The
- * folder it unpacks into and the package's folder, which becomes the version's, are closed (0700),
- * as an install over SSH makes them.
+ * Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`, or
+ * `disk-full`. `tar` says only that it failed: that is a full disk when less was free before it than
+ * the archive holds, and the package's fault otherwise. The folder it unpacks into and the package's
+ * folder, which becomes the version's, are closed (0700), as an install over SSH makes them.
  */
 async function unpack(
   run: UpdateRun,
@@ -821,12 +935,18 @@ async function unpack(
   temp: string,
   top: string,
   deadline: number,
+  free: FreeBytes,
 ): Promise<string> {
   const tar = join(temp, "package.tar");
   let size = 0;
   const bounded = new Transform({
     transform(piece: Buffer, _encoding, done) {
       size += piece.length;
+      try {
+        switchSeam.beforeWrite?.(tar);
+      } catch (error) {
+        return done(error as Error);
+      }
       done(size > MAX_UNPACKED_BYTES ? new Error("Too large.") : null, piece);
     },
   });
@@ -839,12 +959,18 @@ async function unpack(
       createWriteStream(tar, { flags: "wx", mode: 0o600 }),
     );
     entries = listTar(tar);
-  } catch {
-    throw refuse("bad-package");
+  } catch (error) {
+    throw refuse(isFull(error) ? "disk-full" : "bad-package");
   }
   if (!entriesStayIn(entries, top)) throw refuse("bad-package");
   const into = join(temp, "unpacked");
   mkdirSync(into, { mode: 0o700 });
+  let fits = true;
+  try {
+    fits = free(temp) >= size;
+  } catch {
+    // The system does not say.
+  }
   const ran = await run(["tar", "-x", "-f", tar, "-C", into], { deadline, env: SYSTEM_ENV });
   let matches = false;
   try {
@@ -852,7 +978,7 @@ async function unpack(
   } catch {
     // A folder in it that can't be read.
   }
-  if (!matches) throw refuse("bad-package");
+  if (!matches) throw refuse(fits ? "bad-package" : "disk-full");
   const folder = join(into, top);
   chmodSync(folder, 0o700);
   return folder;
@@ -996,8 +1122,16 @@ function tidy(root: string): void {
   }
 }
 
-/** A point between the two link changes that send an engine back, where a test stops the run. */
-export const switchSeam: { betweenLinks?: (() => void) | undefined } = {};
+/**
+ * Points where a test acts in a run: between the two link changes that send an engine back, where
+ * it stops the run; just before the run takes the install lock at its start; and before each write
+ * of the package to `file`, where it stands in for a full disk.
+ */
+export const switchSeam: {
+  betweenLinks?: (() => void) | undefined;
+  beforeInstallLock?: (() => void) | undefined;
+  beforeWrite?: ((file: string) => void) | undefined;
+} = {};
 
 /** What the link `previous` names, or undefined when there is none. */
 function previousOf(root: string): string | undefined {
@@ -1079,9 +1213,6 @@ export function readableDate(ms: number): string {
   return `${WEEKDAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]} ${at.getFullYear()} at ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
-/** The line that says how to start the service again, when neither version came up. */
-const START_AGAIN = "To start it: clawtrate-engine service install";
-
 /** How `switchTo` switches. */
 interface Switch {
   /** `update --back`, whose `to` is the version kept from before. */
@@ -1112,13 +1243,21 @@ function pointBack(root: string, from: string, kept: string | undefined): void {
   else swapLink(root, PREVIOUS_LINK, kept);
 }
 
+const installedMeanwhile = (): Refusal =>
+  refuse(
+    "busy",
+    "Another version of this engine was installed while this update ran; it stays in use, and nothing more is changed.",
+  );
+
 /**
  * Keeps `from` as `previous` and points `current` at `to`, then, with a service of this layout,
  * restarts it and waits for its engine to run on `to`. When `to` migrates the record, the switch
  * is written in the home first: `to` copies the record itself at its start, migrates it, and
  * stays closed until it commits; one that has not committed in time, or holds the record closed,
- * is sent back (`goBackFrom`). Gives whether a service runs `to` now, or false when there is none.
- * Once it has given, the switch has happened: nothing after it changes the answer.
+ * is sent back (`goBackFrom`). Then tidies. Gives whether a service runs `to` now, or false when
+ * there is none. Once it has given, the switch has happened: nothing after it changes the answer.
+ * All of it holds the install lock: an install that put another version in use since this run
+ * began is refused here, before anything is switched, and none can start until it ends.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -1145,8 +1284,11 @@ async function switchTo(
         };
   // From here to the end, a closed terminal or Ctrl-C does not stop it part-way (`critical`).
   options.critical?.(true);
+  let letInstallsIn: (() => void) | undefined;
   try {
-    return await switchWith(
+    letInstallsIn = takeInstallLock(root);
+    if (!sameFolder(join(root, CURRENT_LINK), join(root, from))) throw installedMeanwhile();
+    const switched = await switchWith(
       options,
       root,
       from,
@@ -1157,7 +1299,10 @@ async function switchTo(
       kept,
       pending,
     );
+    tidy(root);
+    return switched;
   } finally {
+    letInstallsIn?.();
     options.critical?.(false);
   }
 }
@@ -1190,7 +1335,7 @@ async function switchWith(
       // Left as it is: `current` is what decides.
     }
     if (pending !== undefined) endSwitch(pending);
-    throw refuse("failed");
+    throw refusalFor(error);
   }
   if (service === undefined || pending === undefined) return { running: false };
   if (!migrates) {
@@ -1198,7 +1343,7 @@ async function switchWith(
       running: await switchLive(options, root, service, waits, { from, to, kept, back, pending }),
     };
   }
-  const outcome = await committed(service, to, options, waits, true);
+  const outcome = await committed(service, root, to, options, waits, true);
   if (outcome === "committed") {
     endSwitch(pending);
     return { running: true };
@@ -1246,7 +1391,7 @@ async function switchLive(
     );
   }
   throw new Refusal(
-    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. ${START_AGAIN}`,
+    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. To start it: ${options.program ?? PROGRAM_NAME} service install`,
     "not-running",
   );
 }
@@ -1255,18 +1400,26 @@ async function switchLive(
  * Restarts the service, unless `restart` is false, and waits until its engine on `version` has
  * committed: open to apps, its mark written (`running` true). An engine closed to apps answers
  * never `ok` (`ClosedControl`), so an updater from before the mark never takes it for one that
- * came up either. Gives `held` at once for an engine that holds the record closed, and `none` at
- * the end of `waits.up`.
+ * came up either. Gives `held` at once for an engine that holds the record closed.
+ *
+ * `none` at the end of `waits.up`, unless the first process the service manager named after the
+ * restart still runs then: a start that ended and was begun again is another process. That one is
+ * waited for while it goes on: `waits.up` from its first answer on, as what kept it from answering
+ * is done by then, and `waits.start` with none. Both are counted in this run's own waits, not by
+ * the clock, so a computer asleep meanwhile has not waited.
  */
 async function committed(
   service: PackagedService,
+  root: string,
   version: string,
   options: UpdateOptions,
-  waits: Pick<typeof UPDATE_WAITS, "up">,
+  waits: Pick<typeof UPDATE_WAITS, "up" | "start">,
   restart: boolean,
 ): Promise<"committed" | "held" | "none"> {
   const clock = options.clock ?? SYSTEM_CLOCK;
+  let before: ServiceProcess = "none";
   if (restart) {
+    before = await service.process();
     try {
       await service.restart();
     } catch {
@@ -1274,15 +1427,50 @@ async function committed(
     }
   }
   const until = clock.now() + waits.up;
-  for (;;) {
-    const answer = await options.ask(service.home).catch(() => undefined);
-    if (answer?.ok === true && answer.version === version && answer.running !== false) {
-      return "committed";
+  let first: number | undefined;
+  let unread = false;
+  let missed = 0;
+  let waited = 0;
+  let longest = waits.start;
+  let answered = false;
+  let renewed = clock.now();
+  const outcome = async (): Promise<"committed" | "held" | "none"> => {
+    for (;;) {
+      const answer = await options.ask(service.home).catch(() => undefined);
+      if (answer?.ok === true && answer.version === version && answer.running !== false) {
+        return "committed";
+      }
+      if (answer?.ok === false && answer.reason === "held") return "held";
+      if (!answered && answer?.version === version) {
+        answered = true;
+        longest = Math.min(longest, waited + waits.up);
+      }
+      const past = clock.now() >= until;
+      if (past && (first === undefined || waited >= longest)) return "none";
+      if (past || first === undefined) {
+        const runs = await service.process();
+        if (runs === "unread") {
+          unread = true;
+          missed += 1;
+        } else {
+          missed = 0;
+          if (first === undefined && runs !== "none" && runs !== before) first = runs;
+        }
+        if (past && (runs === "unread" ? missed >= START_MISSED : runs !== first)) return "none";
+      }
+      if (clock.now() - renewed >= RENEW_MS) {
+        renewed = clock.now();
+        renewLock(root);
+        renewInstallLock(root);
+      }
+      const rest = past ? START_POLL_MS : UP_POLL_MS;
+      await clock.sleep(rest);
+      waited += rest;
     }
-    if (answer?.ok === false && answer.reason === "held") return "held";
-    if (clock.now() >= until) return "none";
-    await clock.sleep(UP_POLL_MS);
-  }
+  };
+  const ended = await outcome();
+  if (unread && first === undefined) service.log(PROCESS_UNREAD_LINE);
+  return ended;
 }
 
 /**
@@ -1322,7 +1510,7 @@ async function goBackFrom(
 ): Promise<{ running: boolean }> {
   const { from, to, kept } = pending;
   sendBack(root, pending);
-  const upAgain = await committed(service, from, options, waits, true);
+  const upAgain = await committed(service, root, from, options, waits, true);
   if (upAgain === "committed" && sameFolder(join(root, CURRENT_LINK), join(root, from))) {
     endSwitch(pending);
     if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
@@ -1340,7 +1528,7 @@ async function goBackFrom(
   }
   // `from` found the record opened by `to` and pointed `current` at it: `to` runs it.
   if (sameFolder(join(root, CURRENT_LINK), join(root, to))) {
-    if ((await committed(service, to, options, waits, false)) === "committed") {
+    if ((await committed(service, root, to, options, waits, false)) === "committed") {
       endSwitch(pending);
       return { running: true };
     }
@@ -1349,12 +1537,12 @@ async function goBackFrom(
   // holds it closed and says why; both versions and the switch are kept.
   pointBack(root, to, from);
   // `to` may have committed just as it was sent back: then it runs, and nothing was put back.
-  if ((await committed(service, to, options, waits, true)) === "committed") {
+  if ((await committed(service, root, to, options, waits, true)) === "committed") {
     endSwitch(pending);
     return { running: true };
   }
   throw new Refusal(
-    `The new version did not come up, and neither did ${from} when the engine went back to it, so the engine is on ${to} again, the version that reads the record; it is not running yet. Both versions are kept. To see why: clawtrate-engine status`,
+    `The new version did not come up, and neither did ${from} when the engine went back to it, so the engine is on ${to} again, the version that reads the record; it is not running yet. Both versions are kept. To see why: ${options.program ?? PROGRAM_NAME} status`,
     "not-running",
   );
 }
@@ -1365,25 +1553,29 @@ async function goBackFrom(
  * closed is waited for; one that holds the record, or does not answer, is sent back as at the end
  * of an update (`goBackFrom`), and that is this run's answer. On `from`, an engine that runs means
  * `to` never started and the switch is retired; one that does not is started again, and `from`
- * puts back what it may at its own start. Never clears a different switch.
+ * puts back what it may at its own start. On neither, the version put in use since ends it once
+ * it has committed. Never clears a different switch.
  */
 async function finishSwitch(
   options: UpdateOptions,
   root: string,
   waits: typeof UPDATE_WAITS,
   say: Say,
+  note: UpdateNote,
 ): Promise<void> {
   const service = serviceFor(options, root, undefined);
   if (service === undefined) return;
   // The switch, or, retired by `to` at its commit, this update's note of sending it back.
   const pending = readSwitch(service.home) ?? readBack(service.home);
   if (pending === undefined || !sameFolder(pending.home, service.home)) return;
+  note.finishes(pending);
   const on = (version: string) => sameFolder(join(root, CURRENT_LINK), join(root, version));
   if (on(pending.to)) {
     // Killed before its restart: the engine still answering is the one it came from.
     const answer = await options.ask(service.home).catch(() => undefined);
     const outcome = await committed(
       service,
+      root,
       pending.to,
       options,
       waits,
@@ -1393,15 +1585,18 @@ async function finishSwitch(
       // A run stopped while sending it back may have left `previous` at `to` too.
       if (existsSync(join(root, pending.from))) swapLink(root, PREVIOUS_LINK, pending.from);
       endSwitch(pending);
+      note.ended("updated");
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
       return;
     }
     try {
       const { running } = await goBackFrom(options, root, service, waits, pending);
-      if (running)
+      if (running) {
+        note.ended("updated");
         say(
           `An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`,
         );
+      }
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       throw new Refusal(
@@ -1414,7 +1609,10 @@ async function finishSwitch(
   if (on(pending.from)) {
     const answer = await options.ask(service.home).catch(() => undefined);
     const running = answer?.ok === true && answer.version === pending.from;
-    if (running || (await committed(service, pending.from, options, waits, true)) === "committed") {
+    if (
+      running ||
+      (await committed(service, root, pending.from, options, waits, true)) === "committed"
+    ) {
       endSwitch(pending);
       say(`An update to ${pending.to} that did not finish was undone: ${pending.from} is running.`);
       return;
@@ -1422,18 +1620,93 @@ async function finishSwitch(
     // `from` found the record opened by `to` and pointed `current` at it: `to` runs it.
     if (
       on(pending.to) &&
-      (await committed(service, pending.to, options, waits, false)) === "committed"
+      (await committed(service, root, pending.to, options, waits, false)) === "committed"
     ) {
       endSwitch(pending);
+      note.ended("updated");
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
       return;
     }
     // Not resolved: the switch and both versions stay, and this run does nothing more.
     throw new Refusal(
-      `An update to ${pending.to} that did not finish could not be undone yet: ${pending.from} did not come up. Both versions are kept. To see why: clawtrate-engine status`,
+      `An update to ${pending.to} that did not finish could not be undone yet: ${pending.from} did not come up. Both versions are kept. To see why: ${options.program ?? PROGRAM_NAME} status`,
       "not-running",
     );
   }
+  // `current` names neither: another version was put in use since, as an install does, and no
+  // update run ever points it there with a switch pending. That update is over once this version,
+  // the one `current` names, has opened the record to apps: its engine answers open, on this
+  // version, its start finished, and `current` still names it after. Anything else keeps the
+  // switch and its note, and the run refuses.
+  const { version } = options;
+  if (version === pending.from || version === pending.to || !on(version)) return;
+  const answer = await options.ask(service.home).catch(() => undefined);
+  if (answer?.ok !== true || answer.version !== version || answer.running !== true) return;
+  if (!on(version)) return;
+  endSwitch(pending);
+  say(
+    `An update to ${pending.to} that did not finish is over: ${version} was put in use since, and is running.`,
+  );
+}
+
+const movedOn = (options: UpdateOptions): Refusal =>
+  refuse(
+    "busy",
+    `Another version of this engine is in use now than the one this update started from; nothing more is changed. To look for a newer version: ${options.program ?? PROGRAM_NAME} update`,
+  );
+
+const usedAtNextStart = (to: string, from: string): string =>
+  `${to} is now in use; an engine running now stays on ${from} until it starts again.`;
+
+/**
+ * `update` or `update --check` by the version that still runs, `to` in use already. An update from
+ * it to `to` that was ended before its restart is offered by the check, and finished here: once
+ * the bots' turns have ended, unless `now`, and with nothing fetched. With none to finish, as after
+ * an install, `to` runs at the engine's next start, and that is the answer. `lock` takes the run's
+ * lock, which the caller lets go.
+ */
+async function finishFrom(
+  options: UpdateOptions,
+  root: string,
+  to: string,
+  waits: typeof UPDATE_WAITS,
+  say: Say,
+  answer: Answer,
+  values: { check?: boolean; home?: string; now?: boolean },
+  lock: () => UpdateNote,
+): Promise<void> {
+  const { version: from } = options;
+  const service = serviceFor(options, root, values.home);
+  const pending = service && (readSwitch(service.home) ?? readBack(service.home));
+  // One of `update --back` is left to the engine's next start: it is no update to offer.
+  const endedEarly =
+    pending?.from === from &&
+    pending.to === to &&
+    sameFolder(pending.home, service!.home) &&
+    compareVersions(to, from) > 0;
+  if (endedEarly && values.check === true) {
+    say(`Version ${to} is installed, and its update is not finished; this engine runs ${from}.`);
+    return answer({ available: to, current: from });
+  }
+  if (endedEarly) {
+    const note = lock();
+    note.finishes(pending);
+    note.at("place");
+    // The one that ended may have left its own: installs may go on during the wait.
+    dropKilledInstallLock(root);
+    if (values.now !== true) {
+      await turnsEnded(service!, options, waits.turns, say);
+      renewLock(root);
+    }
+    const letInstallsIn = takeInstallLock(root);
+    try {
+      if (!sameFolder(join(root, CURRENT_LINK), join(root, to))) throw installedMeanwhile();
+      await finishSwitch(options, root, waits, say, note);
+    } finally {
+      letInstallsIn();
+    }
+  } else say(usedAtNextStart(to, from));
+  answer({ updated: true, from, to });
 }
 
 /** `update`, `update --back` or `update --check`, as `argv` says. */
@@ -1456,40 +1729,69 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   } catch {
     throw refuse("usage");
   }
+  // Only `engine.update` names a home.
+  if (values.json === true && values.home !== undefined) options.stdout.write(UPDATE_BEGUN);
   if (values.back === true && values.check === true) throw refuse("usage");
   if (options.euid === 0) throw rootRefused();
-  const root = packagedRoot(options.node, options.entry, options.version);
+  const { root, inUse } = packagedRoot(options.node, options.entry, options.version);
   const json = values.json === true;
   const say = (line: string): void => void (json || options.stdout.write(`${line}\n`));
   const answer = (value: object): void =>
     void (json && options.stdout.write(`${JSON.stringify(value)}\n`));
   const waits = { ...UPDATE_WAITS, ...options.waits };
   let letGo: (() => void) | undefined;
+  let note: UpdateNote | undefined;
+  /** Takes the run's lock, and with it the note of how the run ends (`last-update.ts`). */
+  const lock = (): UpdateNote => {
+    letGo = takeLock(root);
+    const home = () => serviceFor(options, root, values.home)?.home ?? values.home;
+    return (note = updateNote(root, options.version, () => versionInUse(root), home, switchedAt));
+  };
   try {
+    if (inUse !== undefined) {
+      if (values.back === true) throw movedOn(options);
+      return await finishFrom(options, root, inUse, waits, say, answer, values, lock);
+    }
     // A check changes nothing: it takes no lock, and tidies nothing a running update has made.
     if (values.check === true) return await check(options, waits, say, answer);
-    letGo = takeLock(root);
-    // A switch a killed run left is finished first, before tidying removes what it needs.
-    await finishSwitch(options, root, waits, say);
-    // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
-    const unresolved = serviceFor(options, root, undefined);
-    if (
-      unresolved !== undefined &&
-      (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
-    ) {
-      throw new Refusal(
-        "An earlier update of this engine is not finished; nothing is changed. To see why: clawtrate-engine status",
-        "not-running",
-      );
+    const noted = lock();
+    dropKilledInstallLock(root);
+    switchSeam.beforeInstallLock?.();
+    // Finishing and tidying move links and remove folders too: no install may run meanwhile.
+    const letInstallsIn = takeInstallLock(root);
+    try {
+      // A switch a killed run left is finished first, before tidying removes what it needs.
+      await finishSwitch(options, root, waits, say, noted);
+      noted.starts();
+      // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
+      const unresolved = serviceFor(options, root, undefined);
+      if (
+        unresolved !== undefined &&
+        (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
+      ) {
+        throw new Refusal(
+          `An earlier update of this engine is not finished; nothing is changed. To see why: ${options.program ?? PROGRAM_NAME} status`,
+          "not-running",
+        );
+      }
+      // Finishing may have put the version it finished in use, or an install another just before
+      // this run took the lock: this run's version is then not the one to update from.
+      if (!sameFolder(join(root, CURRENT_LINK), join(root, options.version))) {
+        throw movedOn(options);
+      }
+      tidy(root);
+    } finally {
+      letInstallsIn();
     }
-    tidy(root);
     const home = serviceFor(options, root, undefined)?.home;
-    if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
-    if (values.back === true) await goBack(options, root, waits, say, answer);
-    else await update(options, root, waits, say, answer, values.home, values.now === true);
+    if (home !== undefined) cleanUp(home, (options.clock ?? SYSTEM_CLOCK).now());
+    if (values.back === true) await goBack(options, root, waits, say, answer, noted);
+    else await update(options, root, waits, say, answer, noted, values.home, values.now === true);
   } catch (error) {
-    // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
-    throw error instanceof Refusal ? error : refuse("failed");
+    // An error of the computer's own may name a path the feed gave: only a fixed sentence is said.
+    const refusal = refusalFor(error);
+    note?.refused(refusal);
+    throw refusal;
   } finally {
     try {
       letGo?.();
@@ -1521,14 +1823,12 @@ async function newerRelease(
   say: Say,
   answer: Answer,
 ): Promise<Release | undefined> {
-  const { fetch, version: from } = options;
+  const { version: from } = options;
   // A build given another feed says so first, by its host.
   if (options.feed !== DEFAULT_FEED)
     say(`This engine takes its updates from ${hostOf(options.feed)}.`);
   // 1 and 2: the feed and its signature, checked over the exact bytes before they are read.
-  const feed = await fetchSmall(fetch, options.feed, MAX_FEED_BYTES, waits.feed);
-  const signature = await fetchSmall(fetch, `${options.feed}.sig`, MAX_SIGNATURE_BYTES, waits.feed);
-  if (!signedBy(options.keys, feed, signature)) throw refuse("bad-signature");
+  const feed = await signedFeed(options, waits.feed);
   // 3: the release for this system.
   const release = readFeed(feed, `${options.platform}-${options.arch}`);
   // 4: newer only.
@@ -1561,15 +1861,18 @@ async function update(
   waits: typeof UPDATE_WAITS,
   say: Say,
   answer: Answer,
+  note: UpdateNote,
   home: string | undefined,
   now: boolean,
 ): Promise<void> {
   const { fetch, version: from } = options;
   const release = await newerRelease(options, waits, say, answer);
-  if (release === undefined) return;
+  if (release === undefined) return note.newest();
   const system = `${options.platform}-${options.arch}`;
   const mac = options.platform === "darwin";
   const to = release.version;
+  note.begins(to);
+  note.at("download");
   say(`Found version ${to}; this engine runs ${from}.`);
   // 5 to 9 in a folder of its own inside the root, so the last move is a rename.
   const temp = mkdtempSync(join(root, ".update-"));
@@ -1577,9 +1880,11 @@ async function update(
   try {
     const archive = join(temp, "package.tar.gz");
     await download(fetch, release, archive, waits.download);
+    note.at("check");
     say(`Downloaded ${to}.`);
     const top = `clawtrate-engine-${to}-${system}`;
-    const folder = await unpack(options.run, archive, temp, top, waits.unpack);
+    const free = options.free ?? freeBytes;
+    const folder = await unpack(options.run, archive, temp, top, waits.unpack, free);
     if (mac && options.team !== undefined) {
       await checkTeam(options.run, join(folder, "lib", "node"), options.team, waits.codesign);
     }
@@ -1590,18 +1895,20 @@ async function update(
     const service = serviceFor(options, root, home);
     if (migrates && service !== undefined) {
       // Before anything stops: the engine still runs, and answers the app that asked.
-      const room = roomFor(service.home, options.free ?? freeBytes);
+      const room = roomFor(service.home, free);
       if (room.free < room.needed) {
         const mb = (bytes: number) => `${Math.ceil(bytes / (1024 * 1024))} MB`;
-        throw refuse(
-          "no-room",
+        throw new Refusal(
           `${to} changes the engine's record, and there is not room to keep a copy of it first: ${mb(room.needed)} needed, ${mb(room.free)} free. Nothing is changed.`,
+          "no-room",
+          { missing: room.needed - room.free },
         );
       }
     }
     if (mac && options.team === undefined) {
       say("This build has no signing team, so the package's own signature was not checked.");
     }
+    note.at("place");
     place(root, to, folder);
   } finally {
     try {
@@ -1618,12 +1925,8 @@ async function update(
   }
   // 10 and 11.
   const { running } = await switchTo(options, root, from, to, waits, { home, migrates });
-  tidy(root);
-  say(
-    running
-      ? `Now running ${to}.`
-      : `${to} is now in use; an engine running now stays on ${from} until it starts again.`,
-  );
+  note.ended(running ? "updated" : "installed");
+  say(running ? `Now running ${to}.` : usedAtNextStart(to, from));
   // The copy the new version made before it migrated, as the list of files written names it.
   const where = running && migrates ? serviceFor(options, root, home)?.home : undefined;
   const copy = where === undefined ? undefined : latestCopy(where);
@@ -1668,7 +1971,7 @@ async function turnsEnded(
       missed = 0;
       if (!told) {
         say(
-          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run clawtrate-engine update --now.`,
+          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run ${options.program ?? PROGRAM_NAME} update --now.`,
         );
         told = true;
       }
@@ -1696,6 +1999,22 @@ function renewLock(root: string): void {
   }
 }
 
+/**
+ * What `update --back` says of the copy kept in `home`, with a space before it. An `open` engine
+ * needs none, whatever is left of a note: the copy goes at its date, and nothing is said once that
+ * has passed. One an update not finished still needs stays until that ends.
+ */
+function copyKept(home: string, open: boolean, now: number): string {
+  const copy = latestCopy(home);
+  if (copy === undefined) return "";
+  const { name, until } = copy;
+  const kept = ` A copy of the record from before the update is kept in ${home} as ${name}`;
+  const date = until > now ? readableDate(until) : undefined;
+  if (open || !isNeeded(home, name)) return date === undefined ? "" : `${kept} until ${date}.`;
+  const least = date === undefined ? "" : `, and at least until ${date}`;
+  return `${kept}. It stays until this update finishes${least}.`;
+}
+
 /** `update --back`: `current` to the version `previous` names, and `previous` to this one. */
 async function goBack(
   options: UpdateOptions,
@@ -1703,23 +2022,11 @@ async function goBack(
   waits: typeof UPDATE_WAITS,
   say: Say,
   answer: Answer,
+  note: UpdateNote,
 ): Promise<void> {
   const from = options.version;
-  let to: string;
-  try {
-    to = readlinkSync(join(root, PREVIOUS_LINK));
-  } catch {
-    throw refuse("no-previous");
-  }
-  const lib = join(root, to, "lib");
-  if (
-    !VERSION_PATTERN.test(to) ||
-    sameFolder(join(root, CURRENT_LINK), join(root, to)) ||
-    !isFile(join(lib, "node")) ||
-    !isFile(join(lib, "engine.mjs"))
-  ) {
-    throw refuse("no-previous");
-  }
+  const to = versionKept(root);
+  if (to === undefined) throw refuse("no-previous");
   // A version that reads only an older record than this one's can't open it: going back to it
   // would leave no engine running, and putting a copy from before back would lose everything
   // since. Neither is done.
@@ -1736,17 +2043,18 @@ async function goBack(
       ? (held.schema as number)
       : options.schema;
   if (reads < schema) {
-    const copy = service === undefined ? undefined : latestCopy(service.home);
     const kept =
-      service === undefined || copy === undefined
+      service === undefined
         ? ""
-        : ` A copy of the record from before the update is kept in ${service.home} as ${copy.name} until ${readableDate(copy.until)}.`;
+        : copyKept(service.home, held?.ok === true, (options.clock ?? SYSTEM_CLOCK).now());
     throw refuse(
       "record-newer",
       `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
     );
   }
+  note.goesBack(to);
   const { running } = await switchTo(options, root, from, to, waits, { back: true });
+  note.ended(running ? "updated" : "installed");
   say(
     running
       ? `Now running ${to}, the version kept from before.`

@@ -3,6 +3,10 @@
 // nothing of the settings' table, so each setting's own command can call it.
 import type { NewEvent, StateView } from "./types.ts";
 
+/** Why an Undo is refused once the setting was changed again. */
+export const SETTING_CHANGE_CHANGED_SINCE =
+  "That was changed again since, so it was left as it is.";
+
 /** A setting's key, as a line names it: its id and what it is of, "new-bots-start:codex". */
 export const settingKey = (setting: string, of: string) => `${setting}:${of}`;
 

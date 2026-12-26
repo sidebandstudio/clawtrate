@@ -1,17 +1,22 @@
-// The kinds and bots switched off on this phone (F-789, F-795): kept on it, sent with the push
-// address at once and on each connection, and a deleted bot let go.
+// The kinds and bots switched off on this phone (F-789, F-795), and its quiet hours (F-203,
+// F-368): kept on it, sent with the push address at once and on each connection, and a deleted bot
+// let go.
 
-import { createStore, type ClawtrateState } from "@clawtrate/core";
+import { createStore, QUIET_HOURS_DEFAULT, type ClawtrateState } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Permission, PushHost } from "../src/host/push.ts";
 import { createPush } from "../src/push.ts";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function setUp(
   settings = new Map<string, string>(),
   said: Permission = "granted",
   pushKinds = true,
+  engineId?: string,
 ) {
   vi.stubGlobal("fetch", async () => Response.json({ address: "address-1" }));
   const calls: { kind: string; payload: Record<string, unknown> }[] = [];
@@ -41,7 +46,7 @@ function setUp(
     return null;
   };
   const onShell = (listener: () => void) => (shells.add(listener), () => shells.delete(listener));
-  const push = createPush(host, { call, store, onShell }, kept);
+  const push = createPush(host, { call, store, onShell }, kept, engineId);
   const sets = () => calls.filter(({ kind }) => kind === "device.push.set").map((c) => c.payload);
   const shell = () => shells.forEach((listener) => listener());
   return { push, store, sets, shell };
@@ -50,7 +55,7 @@ function setUp(
 describe("F-789: notifications by kind on iPhone", () => {
   it("are all on until switched, and a switch sends every choice with the address at once", async () => {
     const { push, sets } = setUp();
-    expect(push.choices.get()).toEqual({ offKinds: [], off: [] });
+    expect(push.choices.get()).toEqual({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     push.connected();
     await vi.waitFor(() => expect(sets()).toEqual([{ address: "address-1" }]));
 
@@ -78,7 +83,11 @@ describe("F-789: notifications by kind on iPhone", () => {
     const settings = new Map<string, string>();
     setUp(settings).push.setKind("question", false);
     const { push, sets } = setUp(settings);
-    expect(push.choices.get()).toEqual({ offKinds: ["question"], off: [] });
+    expect(push.choices.get()).toEqual({
+      offKinds: ["question"],
+      off: [],
+      quiet: QUIET_HOURS_DEFAULT,
+    });
     push.connected();
     await vi.waitFor(() =>
       expect(sets().at(-1)).toEqual({ address: "address-1", offKinds: ["question"] }),
@@ -127,5 +136,98 @@ describe("F-795: a bot's notifications switch on iPhone", () => {
     shell();
     expect(push.choices.get().off).toEqual(["bot-otto"]);
     expect(setUp(settings).push.choices.get().off).toEqual(["bot-otto"]);
+  });
+});
+
+describe("F-203 F-368: quiet hours on iPhone", () => {
+  /** The phone's time zone from now on: Node's `Intl` follows `TZ`. */
+  const inZone = (timeZone: string) => vi.stubEnv("TZ", timeZone);
+  const night = { hour: 22, minute: 0 };
+  const morning = { hour: 8, minute: 0 };
+
+  it("are off until turned on, and nothing of them is sent", async () => {
+    const { push, sets } = setUp();
+    expect(push.choices.get().quiet).toEqual({ on: false, from: night, to: morning });
+    push.connected();
+    await vi.waitFor(() => expect(sets()).toEqual([{ address: "address-1" }]));
+  });
+
+  it("turned on, go from 10 PM to 8 AM in the phone's time zone, and a new time goes at once", async () => {
+    inZone("Europe/Lisbon");
+    const { push, sets } = setUp();
+    push.connected();
+    await vi.waitFor(() => expect(sets()).toHaveLength(1));
+    push.setQuiet({ ...push.choices.get().quiet, on: true });
+    await vi.waitFor(() =>
+      expect(sets().at(-1)).toEqual({
+        address: "address-1",
+        quiet: { on: true, from: night, to: morning, timeZone: "Europe/Lisbon" },
+      }),
+    );
+    push.setQuiet({ ...push.choices.get().quiet, from: { hour: 23, minute: 30 } });
+    await vi.waitFor(() =>
+      expect(sets().at(-1)).toMatchObject({
+        quiet: { from: { hour: 23, minute: 30 }, to: morning },
+      }),
+    );
+    push.setQuiet({ ...push.choices.get().quiet, to: { hour: 6, minute: 45 } });
+    await vi.waitFor(() =>
+      expect(sets().at(-1)).toMatchObject({
+        quiet: { from: { hour: 23, minute: 30 }, to: { hour: 6, minute: 45 } },
+      }),
+    );
+    push.setQuiet({ ...push.choices.get().quiet, on: false });
+    await vi.waitFor(() => expect(sets().at(-1)).toEqual({ address: "address-1" }));
+  });
+
+  it("are kept for each computer the phone knows", async () => {
+    const settings = new Map<string, string>();
+    const home = setUp(settings, "granted", true, "engine-home");
+    home.push.setQuiet({ on: true, from: { hour: 21, minute: 15 }, to: morning });
+    expect(setUp(settings, "granted", true, "engine-work").push.choices.get().quiet).toEqual(
+      QUIET_HOURS_DEFAULT,
+    );
+    const again = setUp(settings, "granted", true, "engine-home");
+    expect(again.push.choices.get().quiet).toEqual({
+      on: true,
+      from: { hour: 21, minute: 15 },
+      to: morning,
+    });
+    again.push.connected();
+    await vi.waitFor(() =>
+      expect(again.sets().at(-1)).toMatchObject({
+        quiet: { on: true, from: { hour: 21, minute: 15 } },
+      }),
+    );
+  });
+
+  it("go again in the new time zone when the app comes back in one, and only then", async () => {
+    inZone("America/New_York");
+    const { push, sets } = setUp();
+    push.setQuiet({ ...QUIET_HOURS_DEFAULT, on: true });
+    push.connected();
+    await vi.waitFor(() =>
+      expect(sets().at(-1)).toMatchObject({ quiet: { timeZone: "America/New_York" } }),
+    );
+    const before = sets().length;
+    push.foreground(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sets()).toHaveLength(before);
+    inZone("Asia/Tokyo");
+    push.foreground(true);
+    await vi.waitFor(() =>
+      expect(sets().at(-1)).toEqual({
+        address: "address-1",
+        quiet: { on: true, from: night, to: morning, timeZone: "Asia/Tokyo" },
+      }),
+    );
+  });
+
+  it("go only to an engine whose welcome says it takes the phone's choices", async () => {
+    const { push, sets } = setUp(new Map(), "granted", false);
+    push.setQuiet({ ...QUIET_HOURS_DEFAULT, on: true });
+    push.connected();
+    await vi.waitFor(() => expect(sets().length).toBeGreaterThan(0));
+    expect(sets().every((set) => !("quiet" in set))).toBe(true);
   });
 });

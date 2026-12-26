@@ -1,0 +1,22 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Your bots on this Mac need an update" [level=2]
+  - paragraph: They run version 1.4.0, which is too old for this Clawtrate.
+- button "Try again"
+- button "Open without them"
+- alert: Couldn't reach the update server. Check your internet connection, then press Try again.
+- status

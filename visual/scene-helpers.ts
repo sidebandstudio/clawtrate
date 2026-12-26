@@ -1,5 +1,6 @@
 // Shared controls and measurements for the scene checks.
 import { type Locator, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import { decodePng } from "../tools/brand/src/png.ts";
 import {
   expect,
@@ -54,8 +55,7 @@ export async function saveScene(page: Page, rows: [string, string][], save = "Sa
   if (save === "Save copy" && !rows.some(([row]) => row === "Light"))
     rows = [["Light", "None"], ...rows];
   for (const [row, value] of rows)
-    if (row === "Atmosphere")
-      await sheet(page).getByRole("combobox", { name: row }).selectOption({ label: value });
+    if (row === "Atmosphere") await pickFrom(atmosphere(page), value);
     else await choose(page, row, value);
   await press(page, save);
   await expect(sheet(page)).toHaveCount(0);
@@ -228,7 +228,10 @@ export const useTheme = async (page: Page, name: string) => {
   await expect(button).toHaveAttribute("aria-pressed", "true");
   await escapeSettings(page);
 };
-export const atmosphere = (page: Page) => sheet(page).getByRole("combobox", { name: "Atmosphere" });
+/** A choice that opens a menu, which says what it is set to after its name. */
+export const menuOf = (page: Page, name: "Atmosphere" | "Motif") =>
+  sheet(page).getByRole("button", { name: new RegExp(`^${name}: `) });
+export const atmosphere = (page: Page) => menuOf(page, "Atmosphere");
 
 /**
  * Adjust open on gallery theme `name` in `mode`, on its Scene tab. The page's clock is installed

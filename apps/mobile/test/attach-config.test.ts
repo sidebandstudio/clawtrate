@@ -19,6 +19,13 @@ describe("the app's configuration for files", () => {
     );
   });
 
+  it("#1936: Save Image asks only to add a picture to Photos, in plain words", () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    expect(app.expo.ios.infoPlist.NSPhotoLibraryAddUsageDescription).toBe(
+      "Clawtrate adds a picture to Photos when you choose Save Image.",
+    );
+  });
+
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8")) as {
       expo: {
@@ -39,7 +46,7 @@ describe("the app's configuration for files", () => {
     });
     expect(
       Object.keys(app.expo.ios.infoPlist).filter((key) => key.endsWith("UsageDescription")),
-    ).toEqual(["NSLocalNetworkUsageDescription"]);
+    ).toEqual(["NSLocalNetworkUsageDescription", "NSPhotoLibraryAddUsageDescription"]);
     expect(app.expo.ios.privacyManifests).toEqual({
       NSPrivacyAccessedAPITypes: [
         {

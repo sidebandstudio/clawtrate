@@ -37,6 +37,24 @@ export const RESTORE_REFUSED = {
   unconfirmed: "The connection dropped before the answer came.",
 } as const;
 
+/** Why the engine's restore left the bot as it is, and whether another try may bring it back. */
+export function whyNotBack(bot: ShellBot | undefined): { message: string; again: boolean } {
+  switch (bot?.failure) {
+    case null:
+      return { message: RESTORE_REFUSED.unconfirmed, again: true };
+    case undefined:
+    case "not-found":
+      return { message: RESTORE_REFUSED.folderGone, again: false };
+    // Either can be over by the next press.
+    case "exists":
+      return { message: RESTORE_REFUSED.folderTaken, again: true };
+    case "unavailable":
+      return { message: RESTORE_REFUSED.folderFailed, again: true };
+    default:
+      return { message: RESTORE_REFUSED.folderFailed, again: false };
+  }
+}
+
 /** The digest of the bot's picture file as the engine has it now, as Edit picture compares it. */
 async function pictureNow(client: EngineClient, botId: string): Promise<string | null> {
   const read = (await client.read("bot.picture", { botId })) as PictureRead | null;
@@ -62,6 +80,7 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     folder: "own",
     sharedWith: [],
     sharedOmitted: 0,
+    ...(listed && bot.arriving === true && { arriving: true }),
     // One that failed may have no folder to put back.
     ...(listed &&
       bot.status === "ready" && { restorable: true, ends: endsWithBot(client.state, botId) }),
@@ -211,20 +230,8 @@ export const BOT_ADMIN_COMMANDS = {
       unwatch();
     }
     if (bot?.status === "ready") return { kind: "restored" };
-    if (bot?.status === "removed" && bot.failure === null)
-      return refused(RESTORE_REFUSED.unconfirmed, true);
-    switch (bot?.failure) {
-      case undefined:
-      case "not-found":
-        return refused(RESTORE_REFUSED.folderGone);
-      // Either can be over by the next press.
-      case "exists":
-        return refused(RESTORE_REFUSED.folderTaken, true);
-      case "unavailable":
-        return refused(RESTORE_REFUSED.folderFailed, true);
-      default:
-        return refused(RESTORE_REFUSED.folderFailed);
-    }
+    const { message, again } = whyNotBack(bot);
+    return refused(message, again);
   },
 
   async readBotPicture(command, { client }) {

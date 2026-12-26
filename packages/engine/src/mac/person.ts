@@ -10,12 +10,25 @@ const MARGIN_MS = 200;
  * driver waits 8 ms before it answers, so nothing of its own is that close behind.
  */
 const SAME_MS = 5;
+/**
+ * When a screen sharing session opens or closes, macOS drops all input for about 6 seconds, the
+ * person's too. It says so about a second earlier: measured, all of it was over 7.7 seconds later.
+ */
+const DROPS_MS = 10_000;
+/** Sessions that come and go: more changes than this in two minutes. Then each holds for longer. */
+const FEW = 3;
+const FEW_MS = 2 * 60_000;
+const RESTLESS_MS = 30_000;
 
 /** How often each was used so far, by a person or a program, in the order the helper says them. */
 const KINDS = ["key", "left", "right", "other", "scroll", "move"] as const;
 type Counts = Record<(typeof KINDS)[number], number>;
 /** `idle`: the milliseconds since any input. Never which key, where, or in which app. */
-export type InputUse = Counts & { idle: number };
+export type InputUse = Counts & {
+  idle: number;
+  /** How many screen sharing sessions are open. Undefined when it can't be told. */
+  sessions?: number | undefined;
+};
 /** Undefined when it can't be told. */
 export type ReadInputUse = (signal: AbortSignal) => Promise<InputUse | undefined>;
 
@@ -26,13 +39,13 @@ export function inputUse(helper: ReturnType<typeof macPipe>): ReadInputUse {
     signal.addEventListener("abort", helper.close, { once: true });
     try {
       const answer = await helper.read("u");
-      if (!/^(?:\d+ ){6}\d+\.\d+$/.test(answer)) {
+      if (!/^(?:\d+ ){6}\d+\.\d+(?: (?:\d+|-))?$/.test(answer)) {
         // A stray line must never answer the next question.
         helper.close();
         return;
       }
       const said = answer.split(" ").map(Number) as number[];
-      const [key, left, right, other, scroll, move, idle] = said;
+      const [key, left, right, other, scroll, move, idle, sessions] = said;
       return {
         key: key!,
         left: left!,
@@ -41,6 +54,7 @@ export function inputUse(helper: ReturnType<typeof macPipe>): ReadInputUse {
         scroll: scroll!,
         move: move!,
         idle: idle! * 1000,
+        sessions: Number.isNaN(sessions) ? undefined : sessions,
       };
     } finally {
       signal.removeEventListener("abort", helper.close);
@@ -78,8 +92,9 @@ function countsOf(action: Sent): Partial<Counts> {
  * Tells what the person does with the keyboard and mouse from what the driver sends. Presses and
  * scrolls go by their number: more than the driver sent is the person's. So is any pointer move
  * while it types. Between two things it sends, any input after the first is the person's too, a
- * pointer move or a swipe included. While
- * the helper can't answer, nothing is the person's, so nothing waits.
+ * pointer move or a swipe included. A screen sharing session that opens or closes counts like the
+ * person, for as long as macOS drops the input. One that stays open doesn't. While the helper can't
+ * answer, nothing is the person's, so nothing waits.
  */
 export function personWatch(read: ReadInputUse) {
   let last: InputUse | undefined;
@@ -92,12 +107,32 @@ export function personWatch(read: ReadInputUse) {
   let own = 0;
   /** When the person last did something, at the latest. */
   let personAt: number | undefined;
+  let sessions: number | undefined;
+  /** When a session was seen to have opened or closed, the latest last. */
+  let changes: number[] = [];
+  /** The last look saw one of them. */
+  let drops = false;
+
+  /** Whether a session opened or closed since the last answer. */
+  function changed(use: InputUse | undefined): boolean {
+    const before = sessions;
+    sessions = use?.sessions;
+    if (sessions === undefined) changes = [];
+    if (sessions === undefined || before === undefined || sessions === before) return false;
+    const now = macTime();
+    changes = [...changes.filter((at) => now - at < FEW_MS), now];
+    return true;
+  }
+  const dropping = () =>
+    changes.length > 0 &&
+    macTime() - changes.at(-1)! < (changes.length > FEW ? RESTLESS_MS : DROPS_MS);
 
   async function look(signal: AbortSignal, sending = false) {
     const asked = macTime();
     const use = await read(signal).catch(() => undefined);
     const before = last;
     last = use;
+    drops = changed(use);
     if (!use) {
       personAt = undefined;
       return false;
@@ -115,25 +150,29 @@ export function personWatch(read: ReadInputUse) {
   }
 
   return {
+    /** With each picture, so that a session that opens or closes after it is noticed. */
+    async looked(signal: AbortSignal): Promise<void> {
+      changed(await read(signal).catch(() => undefined));
+    },
     /** Right before the driver sends something: whether the person has just used the Mac. */
     async busy(signal: AbortSignal): Promise<boolean> {
       await look(signal);
-      return personAt !== undefined && macTime() - personAt < QUIET_MS;
+      return (personAt !== undefined && macTime() - personAt < QUIET_MS) || dropping();
     },
     sending(action: Sent) {
       owed = countsOf(action);
       text = action.action === "type";
       pointer = !text && action.action !== "key";
     },
-    /** Right after: whether the person did something meanwhile. */
-    async sent(signal: AbortSignal): Promise<boolean> {
+    /** Right after: whether the person did something meanwhile, or some of it may be dropped. */
+    async sent(signal: AbortSignal): Promise<"used" | "dropped" | undefined> {
       const person = await look(signal, true);
       // Once each key of a text has been counted, the last input is the driver's and not one after
       // it. The key of a shortcut goes up, and the pointer moves, only as the driver answers.
       const all = text && last && !owed.key;
       own = all ? macTime() - last!.idle + SAME_MS : macTime() + MARGIN_MS;
       if (pointer) moves = macTime() + MARGIN_MS;
-      return person;
+      return drops ? "dropped" : person ? "used" : undefined;
     },
     /**
      * How long a text has to wait before `busy`, so that every pointer move of the driver's own has
@@ -148,9 +187,9 @@ export function personWatch(read: ReadInputUse) {
     /** While the bot waits, so any input is the person's. */
     async quiet(signal: AbortSignal): Promise<boolean> {
       await look(signal);
-      return !last || last.idle >= QUIET_MS;
+      return !last || (last.idle >= QUIET_MS && !dropping());
     },
-    /** Whether the person did anything after `time`. */
-    since: (time: number) => personAt !== undefined && personAt > time,
+    /** Whether the person did anything after `time`, or a session opened or closed. */
+    since: (time: number) => Math.max(personAt ?? 0, changes.at(-1) ?? 0) > time,
   };
 }

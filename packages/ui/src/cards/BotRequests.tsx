@@ -3,23 +3,19 @@
 // Its questions and approvals are read through its task held open to look at, as a brief answers a
 // question. An email and access to a Mac open that task. The card opens by itself while that bot
 // waits and folds once it is answered, unless the person opened or folded it.
-import type { ApprovalCard, Bot } from "@clawtrate/core";
-import {
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-  type RefObject,
-  type SyntheticEvent,
-} from "react";
+import { takesAnswer, waitsForWords, type ApprovalCard, type Bot } from "@clawtrate/core";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useView } from "../actions/view-state.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
-import { engineMachine } from "../format.ts";
+import { allowedOn, engineMachine, machineName } from "../format.ts";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "./context.tsx";
 import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
-import { cardDomId, pendingCards, refKey } from "./placement.ts";
+import { whoAllows } from "./model.ts";
+import { cardDomId, openCards, refKey } from "./placement.ts";
 import { QuestionCardView } from "./QuestionCard.tsx";
+import { RequestBoundary } from "./RequestBoundary.tsx";
 
 /** What a card's line says while its bot waits on the person. */
 export const WAITING_WORD = "Waiting for you";
@@ -37,27 +33,32 @@ export function useOpenWhile(
 ): {
   ref: RefObject<HTMLDetailsElement | null>;
   open: boolean;
-  onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => void;
 } {
   const [left, setLeft] = useView<"open" | "folded" | "">(taskKey, view, "");
   const open = left === "" ? waiting : left === "open";
   const ref = useRef<HTMLDetailsElement>(null);
-  // Folded with the focus on what it hid, such as "Open in …": the line has it.
+  const drawn = useRef(open);
   useLayoutEffect(() => {
+    drawn.current = open;
+    // Folded with the focus on what it hid, such as "Open in …": the line has it.
     const line = ref.current?.querySelector<HTMLElement>(":scope > summary");
     const focused = document.activeElement;
     if (!open && line && focused !== line && ref.current!.contains(focused))
       line.focus({ preventScroll: true });
   }, [open]);
-  return {
-    ref,
-    open,
-    onToggle: (event) => {
-      // Fires for the card's own opening too: only a state that isn't ours is the person's.
-      const now = event.currentTarget.open;
-      if (now !== open) setLeft(now ? "open" : "folded");
-    },
-  };
+  // Only a state that isn't the one drawn is the person's. Read as it changes, not on `toggle`,
+  // which comes a task later: a change the engine sent in between can draw the card their way, and
+  // their fold would be lost (#4324). Watched before the card can be clicked.
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!card) return;
+    const seen = new MutationObserver(() => {
+      if (card.open !== drawn.current) setLeft(card.open ? "open" : "folded");
+    });
+    seen.observe(card, { attributeFilter: ["open"] });
+    return () => seen.disconnect();
+  }, [setLeft]);
+  return { ref, open };
 }
 
 /**
@@ -90,7 +91,7 @@ export function BotRequests({
     runOf: (id) => transcript.runs.find((run) => run.id === id),
   };
   // All of them, as in a chat: one this connection may not answer says so itself.
-  const refs = pendingCards(transcript, { canApprove: true, canAnswer: true });
+  const refs = openCards(transcript);
   return (
     <CardEnvContext.Provider value={asking}>
       {refs.map((ref) => {
@@ -100,13 +101,22 @@ export function BotRequests({
         if (runId !== undefined && (question ?? approval)?.runId !== runId) return null;
         return (
           <BotRequest key={refKey(ref)}>
-            {ref.kind === "question" ? (
-              <QuestionCardView card={question!} domId={domId} answerOnly />
-            ) : answeredThere(approval!) ? (
-              <p className="exchange-note">{thereLine(approval!, bot, env)}</p>
-            ) : (
-              <ApprovalCardView card={approval!} domId={domId} />
-            )}
+            <RequestBoundary
+              shows={question ?? approval}
+              asks={ref.kind === "question" ? "question" : "approval"}
+              bot={bot.name}
+              waits={waitsForWords((question ?? approval)!)}
+              domId={domId}
+              elsewhere
+            >
+              {ref.kind === "question" ? (
+                <QuestionCardView card={question!} domId={domId} answerOnly />
+              ) : answeredThere(approval!) ? (
+                <p className="exchange-note">{thereLine(approval!, bot, env)}</p>
+              ) : (
+                <ApprovalCardView card={approval!} domId={domId} />
+              )}
+            </RequestBoundary>
           </BotRequest>
         );
       })}
@@ -127,8 +137,12 @@ const answeredThere = (card: ApprovalCard): boolean =>
  */
 function thereLine(card: ApprovalCard, bot: Bot, env: CardEnv): string {
   const mail = card.action?.mail;
-  if (!mail || maySend(env.connection.scopes, card)) return needsApproval(bot.name);
   const machine = engineMachine(env.connection);
+  if (!mail)
+    return takesAnswer(card)
+      ? needsApproval(bot.name)
+      : whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection));
+  if (maySend(env.connection.scopes, card)) return needsApproval(bot.name);
   const shown = mailShown(card, mail);
   const { line } = mailWords(shown, mail, bot.name, false, machine, card);
   return shown === "waiting" && mayDecline(card, false, env.connection.canApprove)

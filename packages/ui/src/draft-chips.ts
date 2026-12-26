@@ -1,0 +1,64 @@
+// Beside a draft's words, the skill or command chosen from "/" for it, whose name is no longer among
+// the words: kept the same way and as long as they are, in the draft of its own task.
+import type { MenuRow } from "@clawtrate/core";
+import { onDropped } from "./kept-drafts.ts";
+
+/** Each draft's chips as last read or written here, and what storage held then. */
+const draftChips = new Map<string, { raw: string | null; chips: readonly MenuRow[] }>();
+const keptAt = (key: string) => `clawtrate.draft-chips.${key}`;
+const stored = (key: string): string | null => {
+  try {
+    return localStorage.getItem(keptAt(key));
+  } catch {
+    // Storage may be unavailable; the draft still lives for this page.
+    return null;
+  }
+};
+
+/** What a chip shows and sends, which is all that is kept of it. */
+const isChip = (value: unknown): value is Pick<MenuRow, "kind" | "name" | "insert"> => {
+  const { kind, name, insert } = (value ?? {}) as Partial<Record<keyof MenuRow, unknown>>;
+  return typeof kind === "string" && typeof name === "string" && typeof insert === "string";
+};
+function parsed(raw: string | null): MenuRow[] {
+  try {
+    const kept: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(kept)) return [];
+    return kept
+      .filter(isChip)
+      .map(({ kind, name, insert }) => ({ kind, name, insert, description: null }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The draft's chips, the same ones at every read until they are written again, here or in another
+ * window on the same draft.
+ */
+export function readDraftChips(key: string): readonly MenuRow[] {
+  const raw = stored(key);
+  const here = draftChips.get(key);
+  if (here?.raw === raw) return here.chips;
+  const chips = parsed(raw);
+  draftChips.set(key, { raw, chips });
+  return chips;
+}
+
+export function writeDraftChips(key: string, chips: readonly MenuRow[]): void {
+  try {
+    // One on its way onto the task waits for an answer that only this page gets.
+    const kept = chips
+      .filter((chip) => !chip.attach)
+      .map(({ kind, name, insert }) => ({ kind, name, insert }));
+    if (kept.length > 0) localStorage.setItem(keptAt(key), JSON.stringify(kept));
+    else localStorage.removeItem(keptAt(key));
+  } catch {
+    // Storage may be full or unavailable; the draft still lives for this page.
+  }
+  draftChips.set(key, { raw: stored(key), chips });
+}
+
+onDropped((which) => {
+  for (const key of [...draftChips.keys()]) if (which(key)) draftChips.delete(key);
+});

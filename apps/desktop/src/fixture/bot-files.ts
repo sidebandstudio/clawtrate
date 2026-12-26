@@ -35,7 +35,15 @@ import { turnedPdf } from "./bot-turned.ts";
 import { compareAnswer, compareRows, longAnswer, longRows } from "./bot-compare.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
-import { citedRows, rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
+import {
+  citedRows,
+  rotaAnswer,
+  rotaRows,
+  tableAnswer,
+  tableRows,
+  waterAnswer,
+  waterRows,
+} from "./bot-tables.ts";
 import {
   bookletDocx,
   borderedTablesDocx,
@@ -69,6 +77,7 @@ import { chartPicture, crewMark } from "./files.ts";
 // `artifact-cited` is `artifact-table` with a question that quotes the table and an answer that
 // names its row 5, which it offers to open there (`bot-tables.ts`, #3880); `artifact-cited-older`
 // is the same with the conversation's older messages not loaded.
+// `artifact-tsv` instead adds an answer with a tab-separated table (`bot-tables.ts`, #1514).
 // `artifact-chart` instead adds an answer with a table of no numbers, for the chart's "nothing to
 // chart" (`bot-tables.ts`, F-640).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
@@ -125,6 +134,7 @@ export const BOT_FILE_SCENES = [
   "artifact-table",
   "artifact-cited",
   "artifact-cited-older",
+  "artifact-tsv",
   "artifact-chart",
   "artifact-pane",
   "artifact-limits",
@@ -1119,6 +1129,7 @@ export function botFileScene(
     ...(scene === "artifact-word-document" ? wordDocumentRows(start) : []),
     ...(scene === "artifact-table" || cited ? tableRows(start) : []),
     ...(cited ? citedRows(start) : []),
+    ...(scene === "artifact-tsv" ? waterRows(start) : []),
     ...(scene === "artifact-chart" ? rotaRows(start) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
@@ -1191,7 +1202,10 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
     deckAnswer(command.artifactId) ??
     diagramAnswer(command.artifactId);
   if (kind) return kind;
-  const table = tableAnswer(command.artifactId) ?? rotaAnswer(command.artifactId);
+  const table =
+    tableAnswer(command.artifactId) ??
+    rotaAnswer(command.artifactId) ??
+    waterAnswer(command.artifactId);
   if (table) return table;
   if (command.artifactId === FAQ)
     return {

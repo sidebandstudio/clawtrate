@@ -23,7 +23,12 @@ import {
   type ComponentProps,
   type ReactElement,
 } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import {
+  act,
+  type ReactTestInstance,
+  type ReactTestRenderer,
+  type ReactTestRendererJSON,
+} from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,7 +42,7 @@ import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
-import { Txt } from "../src/components/ui.tsx";
+import { Name, Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -61,6 +66,7 @@ const native = vi.hoisted(() => ({
   /** Times a sheet was put away. */
   dismissed: 0,
   keyboard: 0,
+  fontScale: 1,
   copied: [] as string[],
   announced: [] as string[],
 }));
@@ -86,7 +92,7 @@ vi.mock("react-native", async () => {
       metrics: () => (native.keyboard ? { height: native.keyboard } : undefined),
     },
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 720, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 720, height: 844, fontScale: native.fontScale, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -200,6 +206,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.copied = [];
   native.announced = [];
+  native.fontScale = 1;
   stubAnimationFrames();
 });
 
@@ -219,6 +226,8 @@ async function phone(
     links?: { sent: string; reply: string };
     /** The task has a page before its latest, given once this settles. */
     earlier?: Promise<void>;
+    /** The chat hears that the page came once this settles, after the page shows. */
+    answered?: Promise<void>;
   } = {},
 ) {
   const deleted = options.deleted ?? (async () => {});
@@ -310,6 +319,7 @@ async function phone(
               })),
           hasMore: false,
         }));
+        await options.answered;
         return {};
       default:
         return undefined;
@@ -477,6 +487,25 @@ it("F-667: a task row gives its timestamp room and truncates the title at the en
   expect(text("time").children).toEqual(["2:13 PM"]);
 });
 
+it("#5635: at the largest text size a task row keeps its whole title and puts the time under it", async () => {
+  native.fontScale = 3.1;
+  const renderer = await mount(
+    createElement(TaskTitleRow, {
+      name: createElement(Name, { testID: "name", children: "Old check 5" }),
+      time: createElement(Txt, { testID: "time" }, "8:57 AM"),
+      gap: 8,
+    }),
+  );
+  const row = renderer.toJSON() as ReactTestRendererJSON;
+  // One column, the title's lines and then the time: nothing beside the title.
+  expect(row.children).toHaveLength(1);
+  const [column] = row.children as ReactTestRendererJSON[];
+  const [title, time] = column!.children as ReactTestRendererJSON[];
+  // Wrapped word by word, as a name is when no line count cuts it.
+  expect(title).toMatchObject({ type: "View", props: { testID: "name" } });
+  expect(time).toMatchObject({ type: "Text", props: { testID: "time" }, children: ["8:57 AM"] });
+});
+
 const one = (drawn: Drawn, id: string) => {
   const found = all(drawn, id);
   expect(found, id).toHaveLength(1);
@@ -529,6 +558,66 @@ it("F-671: chips in both messages open through task selection and unavailable th
     expect(selected(BACKUPS)).toBe(true);
     await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
     expect(selected(KEY)).toBe(true);
+  } finally {
+    client.stop();
+  }
+});
+
+it("#1849: a task link inside a sent code block stays text, even on a line that starts with >", async () => {
+  const written = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: BACKUPS }, "Old name")!;
+  const sent = `\`\`\`\n> ${written}\n\`\`\`\n> \`${written}\``;
+  const { client } = await phone({ links: { sent, reply: "Noted." } });
+  try {
+    const drawn = await draw(client);
+    expect(all(drawn, "thread-link-open")).toHaveLength(0);
+    expect(all(drawn, "sent-quote")).toHaveLength(1);
+    const words = drawn.renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => node.children.join(""));
+    expect(words).toContain(`\`\`\`\n> ${written}\n\`\`\``);
+    expect(words).toContain(`\`${written}\``);
+  } finally {
+    client.stop();
+  }
+});
+
+it("#1849: a task link's chip says nothing of where its task is until the engine and its list are known", async () => {
+  const written = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: BACKUPS }, "Old name")!;
+  const gone = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: "agent:otto:old" }, "Old plans")!;
+  const elsewhere = threadLinkMarkdown({ gateway: "b".repeat(64), key: KEY }, "Travel")!;
+  const { client } = await phone({
+    links: { sent: `Read ${written} first.`, reply: `${gone}\n\n${elsewhere}` },
+  });
+  const known = client.state;
+  const chips = () =>
+    all(drawn, "thread-link-open")
+      .concat(all(drawn, "thread-link-gone"), all(drawn, "thread-link-elsewhere"))
+      .concat(all(drawn, "thread-link-loading"))
+      .map((chip) => `${chip.props.testID}: ${chip.props.accessibilityLabel}`);
+  const loading = [
+    "thread-link-loading: Old name",
+    "thread-link-loading: Old plans",
+    "thread-link-loading: Travel",
+  ];
+  client.store.update((now) => ({ ...now, discovery: { ...now.discovery, tasksRead: null } }));
+  const drawn = await draw(client);
+  try {
+    expect(chips()).toEqual(loading);
+    for (const chip of all(drawn, "thread-link-loading"))
+      expect(chip.props.onPress).toBeUndefined();
+    await act(async () =>
+      client.store.update(() => ({
+        ...known,
+        connection: { ...known.connection, gatewayId: null },
+      })),
+    );
+    expect(chips()).toEqual(loading);
+    await act(async () => client.store.update(() => known));
+    expect(chips()).toEqual([
+      "thread-link-open: Backups",
+      "thread-link-gone: Old plans, No longer available",
+      "thread-link-elsewhere: Travel, On another computer",
+    ]);
   } finally {
     client.stop();
   }
@@ -1060,64 +1149,83 @@ describe("#2284: a task with history before its latest page", () => {
     },
   );
 
-  it("#3400: an earlier page keeps the message being read at its place on screen", async () => {
-    const page = Promise.withResolvers<void>();
-    const { client, sent } = await phone({ earlier: page.promise });
-    try {
-      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
-      client.transcript(KEY, (now) => ({
-        ...now,
-        items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
-      }));
-      const drawn = await draw(client);
-      const view = () => one(drawn, "transcript");
-      const header = (height: number) =>
-        one(drawn, "transcript-start").parent!.props.onLayout({
-          nativeEvent: { layout: { width: 390, height } },
+  it.each(["as the loading line goes", "a render before the loading line goes"])(
+    "#3400: an earlier page that shows %s keeps the message being read at its place on screen",
+    async (when) => {
+      const page = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const early = when === "a render before the loading line goes";
+      if (!early) answered.resolve();
+      const { client, sent } = await phone({ earlier: page.promise, answered: answered.promise });
+      try {
+        client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+        }));
+        const drawn = await draw(client);
+        const view = () => one(drawn, "transcript");
+        const header = (height: number) =>
+          one(drawn, "transcript-start").parent!.props.onLayout({
+            nativeEvent: { layout: { width: 390, height } },
+          });
+        const keys = () =>
+          (view().props.data as unknown[]).map(
+            view().props.keyExtractor as (row: unknown) => string,
+          );
+        await act(async () => {
+          view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          view().props.onContentSizeChange(390, 1540);
+          header(8);
         });
-      const keys = () =>
-        (view().props.data as unknown[]).map(view().props.keyExtractor as (row: unknown) => string);
-      await act(async () => {
-        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
-        view().props.onContentSizeChange(390, 1540);
-        header(8);
-      });
-      await act(async () => {
-        view().props.onScrollBeginDrag();
-        reportScroll(drawn, 0, 1540);
-      });
-      expect(sent("loadEarlier")).toHaveLength(1);
-      // The loading line shows above the first stamp, the message being read below it.
-      await act(async () => header(27));
-      const [stamp, message, reply] = keys();
-      expect(stamp).toMatch(/^stamp:/);
-      await act(async () =>
-        layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] }),
-      );
-      await act(async () => reportScroll(drawn, 0, 1540));
-      scroll.setVisibleContentAnchorOffset.mockClear();
-      await act(async () => {
-        page.resolve();
-        await page.promise;
-      });
-      await settle(() => words(client)[0] === "Pack the tent");
-      // As the list lays the page out: the loading line goes, the list moves the reader by the
-      // rows above, and the message's margin grows as its stamp moves to the page's top.
-      await act(async () => {
-        header(8);
-        reportScroll(drawn, 513, 2050);
-        layRows(drawn, { [message!]: [565, 40] });
-        view().props.onContentSizeChange(390, 2050);
-      });
-      await act(() => new Promise((done) => setTimeout(done, 20)));
-      // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at.
-      expect(
-        scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
-      ).toEqual([90]);
-    } finally {
-      client.stop();
-    }
-  });
+        await act(async () => {
+          view().props.onScrollBeginDrag();
+          reportScroll(drawn, 0, 1540);
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        // The loading line shows above the first stamp, the message being read below it.
+        await act(async () => header(27));
+        const [stamp, message, reply] = keys();
+        expect(stamp).toMatch(/^stamp:/);
+        await act(async () =>
+          layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] }),
+        );
+        await act(async () => reportScroll(drawn, 0, 1540));
+        scroll.setVisibleContentAnchorOffset.mockClear();
+        await act(async () => {
+          page.resolve();
+          await page.promise;
+        });
+        await settle(() => words(client)[0] === "Pack the tent");
+        if (early) {
+          // The list moves the rows by the page before it moves the reader, and the loading line
+          // goes in between.
+          await act(async () => layRows(drawn, { [message!]: [565, 40] }));
+          expect(one(drawn, "earlier-loading")).toBeDefined();
+          await act(async () => {
+            answered.resolve();
+            await answered.promise;
+          });
+          await settle(() => all(drawn, "earlier-loading").length === 0);
+        }
+        // As the list lays the page out: the loading line goes, the list moves the reader by the
+        // rows above, and the message's margin grows as its stamp moves to the page's top.
+        await act(async () => {
+          header(8);
+          reportScroll(drawn, 513, 2050);
+          layRows(drawn, { [message!]: [565, 40] });
+          view().props.onContentSizeChange(390, 2050);
+        });
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at.
+        expect(
+          scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
+        ).toEqual([90]);
+      } finally {
+        client.stop();
+      }
+    },
+  );
 
   it("reads it with no scroll when the end the task opens at is near the top", async () => {
     const page = Promise.withResolvers<void>();

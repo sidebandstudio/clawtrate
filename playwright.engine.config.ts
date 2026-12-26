@@ -42,6 +42,8 @@ export default defineConfig({
   outputDir: `test-results/engine-${run}`,
   globalSetup: "./e2e-engine/global-setup.ts",
   timeout: 60_000,
+  // A hosted runner can stand still for some seconds. What a check waits for may come that late.
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   fullyParallel: false,
   workers: engineWorkers(
     process.env,

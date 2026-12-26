@@ -10,11 +10,7 @@
   - status
   - status:
     - heading "Your bots on this Mac aren't running" [level=2]
-    - paragraph: "To start them, run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine service install
-  - button "Copy command"
-  - status
-  - button "Try again"
+  - button "Start"
   - button "Open without them"
   - button "Routines"
   - button "This Mac, not running."

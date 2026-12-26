@@ -11,17 +11,20 @@ import {
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { FirstBot } from "../src/screens/FirstBot.tsx";
 import { StarterCard } from "../src/components/StarterCard.tsx";
-import { createDrafts } from "../src/drafts.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
 import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { randomLook } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -71,7 +74,7 @@ const account = (provider: string): GatewayAccount => ({
   logoutSupported: false,
 });
 
-async function phone(providers = ["codex"], gatewayId = "garden") {
+async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarScreenValue) {
   const stamp = { gatewayId, target: 1, connectedAt: 3 };
   let state: ClawtrateState = {
     ...initialState,
@@ -101,15 +104,13 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
       })),
     },
   };
-  const drafts = createDrafts({
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
-  });
+  const read = () => state;
+  const storage = memoryStorage();
+  // As the app's: following the client's state, so a message that went is no longer kept.
+  const drafts = createDrafts(storage, { get: read, subscribe: () => () => {} });
   await drafts.ready;
   const key = drafts.place(state.connection, "first-bot").key;
 
-  const read = () => state;
   const failed = new Set<string>();
   const bot = (id: string) => {
     const listed = state.bots.find((each) => each.id === id);
@@ -170,7 +171,8 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
   }
   let view!: ReactTestRenderer;
   await act(async () => {
-    view = create(createElement(Screens, { layout: "phone" }));
+    const screens = createElement(Screens, { layout: "phone" });
+    view = create(bar ? createElement(NavBarScreen.Provider, { value: bar }, screens) : screens);
   });
   onTestFinished(async () => {
     await act(async () => view.unmount());
@@ -199,7 +201,17 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
     submit: () => press("send"),
     words: () => drafts.get(key),
     ask: () => asks.forTask(botMainConversation("juniper", undefined), state),
+    drafts,
+    storage,
   };
+}
+
+/** iOS ends the app: the next launch's drafts, over a copy of what `storage` kept by then. */
+async function relaunch(storage: ReturnType<typeof memoryStorage>) {
+  const kept = memoryStorage(Object.fromEntries(storage.data));
+  const drafts = createDrafts(kept);
+  await drafts.ready;
+  return { drafts, kept };
 }
 
 it("F-005: only a current empty engine roster with manage access offers a first bot", async () => {
@@ -213,6 +225,19 @@ it("F-005: only a current empty engine roster with manage access offers a first 
   await p.revise({ connection, bots: [plainBot("ada", "ada")] });
   expect(p.flow.first).toBeNull();
   expect(p.flow.starters).toBeNull();
+});
+
+it("#5795: under Home's navigation bar, the first bot's message box measures its room for the keyboard in the window", async () => {
+  const keyboardRoom = (p: Awaited<ReturnType<typeof phone>>) => {
+    let node = p.host("composer-field");
+    while (node.type !== ("KeyboardAvoidingView" as never)) node = node.parent!;
+    return node.props.automaticOffset;
+  };
+  // Home's content starts below the bar: measured from there, the keyboard covered the box.
+  expect(
+    keyboardRoom(await phone(["codex"], "garden", { setOptions: vi.fn(), holdBack: vi.fn() })),
+  ).toBe(true);
+  expect(keyboardRoom(await phone())).toBe(false);
 });
 
 it("F-005: Runs on offers two radio pills only when both agents are ready and names the chosen plan", async () => {
@@ -297,11 +322,20 @@ it("F-005 F-052: a refused create keeps the message and offers Send again", asyn
   const p = await phone();
   p.send.mockRejectedValueOnce(new Error("Refused"));
   await p.submit();
-  expect(p.flow.first?.note).toBe("Could not create the bot. Please try again.");
+  expect(p.flow.first?.note).toBe("Couldn't create Juniper. Refused");
   expect(p.words()).toBe(text);
   expect(p.ask()).toBeNull();
   await p.submit();
   expect(p.ask()?.state).toBe("send");
+});
+
+it("#5572: a refused first bot says the engine's reason, in the desktop's words", async () => {
+  const p = await phone();
+  p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
+  await p.submit();
+  expect(p.flow.first?.note).toBe(
+    "Couldn't create Juniper. Another bot is already called Juniper.",
+  );
 });
 
 it.each([["juniper"], [undefined]])(
@@ -330,6 +364,30 @@ it.each([["juniper"], [undefined]])(
     expect(p.send.mock.calls.filter(([cmd]) => cmd.type === "sendSetupMessage")).toHaveLength(1);
   },
 );
+
+it("#1430: Send pressed again after a lost answer goes under the same id and opens the bot made", async () => {
+  const p = await phone();
+  p.send.mockImplementation(engineCreates(p.send.getMockImplementation()!));
+  await p.submit();
+  expect(p.flow.first?.note).toBe("Could not create the bot. Please try again.");
+  await p.submit();
+  const [first, again] = creates(p.send);
+  expect(first!.commandId).toEqual(expect.any(String));
+  expect(again!.commandId).toBe(first!.commandId);
+  expect(p.read().bots.map((bot) => bot.name)).toEqual(["Juniper"]);
+  expect(p.ask()).toMatchObject({ state: "send", firstMessage: text });
+});
+
+it("#1430: in first setup a Send after the form changed is a new Create, under a new id", async () => {
+  const p = await phone();
+  p.send.mockImplementation(engineCreates(p.send.getMockImplementation()!));
+  await p.submit();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  await p.submit();
+  const [first, other] = creates(p.send);
+  expect(other).toMatchObject({ name: "Pip", commandId: expect.any(String) });
+  expect(other!.commandId).not.toBe(first!.commandId);
+});
 
 it("F-005: a bot with the same name but a different reserved ID cannot take the message", async () => {
   const p = await phone();
@@ -369,6 +427,51 @@ it("F-005: one Send makes the bot once, then a refusal leaves the person's messa
   expect(p.send.mock.calls.slice(1).map(([c]) => c)).toEqual(
     [1, 2].map(() => expect.objectContaining({ type: "sendSetupMessage", text })),
   );
+});
+
+it("#5927: a first message not in its chat yet when iOS ends the app comes back once to the bot's main chat box", async () => {
+  const p = await phone();
+  await p.submit();
+  expect(p.words()).toBe("");
+  expect(p.ask()).toMatchObject({ state: "send", firstMessage: text });
+  const box = draftKey(p.read().connection, botMainConversation("juniper", undefined).key);
+  // iOS ends the app before the main chat has loaded and sent it.
+  const back = await relaunch(p.storage);
+  expect(back.drafts.get(box)).toBe(text);
+  expect(back.drafts.returned(box)).toBe(true);
+  // Once: the launch after that has it as the box's draft, not twice.
+  expect((await relaunch(back.kept)).drafts.get(box)).toBe(text);
+
+  // Refused, it is offered again in the chat, and still kept.
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  await p.ask()!.ask();
+  expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe(text);
+  // In the chat, nothing of it comes back.
+  await p.ask()!.ask();
+  expect(p.ask()).toBeNull();
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe("");
+});
+
+it("#5927: words typed in the bot's main chat before its first message is offered there stay in its box, after it", async () => {
+  const p = await phone();
+  const { connection, discovery } = p.read();
+  p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["juniper"]));
+  await p.submit();
+  await p.revise({
+    connection: { ...connection, status: "disconnected" },
+    bots: [plainBot("juniper", "Juniper")],
+  });
+  await p.revise({ connection: { ...connection, connectedAt: 4 } });
+  // Listed before this connection's bot list is read: its main chat can be written in meanwhile.
+  const box = draftKey(connection, botMainConversation("juniper", undefined).key);
+  p.drafts.set(box, "And the logs.");
+  await p.revise({
+    discovery: { ...discovery, botsRead: { ...discovery.botsRead!, connectedAt: 4 } },
+  });
+  expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+  expect(p.drafts.get(box)).toBe("And the logs.");
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe(`${text}\nAnd the logs.`);
 });
 
 it("F-714: starters begin unticked, run in order on the first subscription, and retry only the failed row", async () => {
@@ -467,4 +570,36 @@ it("F-714: Not now stays on this phone for this machine alone", async () => {
   const other = await phone(["codex"], "second");
   await other.submit();
   expect(other.flow.starters).not.toBeNull();
+});
+
+/** A first bot with only OpenCode on the computer, which waits for its free models to be chosen. */
+async function onlyFree() {
+  const p = await phone(["opencode"]);
+  const { accounts } = p.read();
+  const openCode = { ...account("opencode"), status: "unknown", freeModels: "offered" } as const;
+  await p.revise({ accounts: { ...accounts, accounts: [openCode] } });
+  const words = (node: ReactTestInstance | string): string =>
+    typeof node === "string" ? node : node.children.map(words).join("");
+  return { ...p, free: () => words(p.host("first-bot-free-models")) };
+}
+
+it("#5740: a first bot with only OpenCode offers Use free models under the line on what they may do with chats, and only that press chooses them", async () => {
+  const p = await onlyFree();
+  expect(p.free()).toBe(
+    "The companies behind these models may use your chats to improve them. Don't send anything private.Use free models",
+  );
+  expect(p.flow.first?.disabled).toBe(
+    "OpenCode isn't set up on Garden Mac, so it can't run this bot.",
+  );
+  expect(p.host("send").props.disabled).toBe(true);
+  expect(p.send.mock.calls.map(([cmd]) => cmd.type)).not.toContain("useFreeModels");
+  await p.press("first-bot-free-models-use");
+  expect(p.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+});
+
+it("#5740: on a first bot only the owner can choose OpenCode's free models; anyone else reads why", async () => {
+  const p = await onlyFree();
+  await p.revise({ connection: { ...p.read().connection, cantRunComputer: true } });
+  expect(p.free()).toBe("Not set up. Only the owner can do this.");
+  expect(() => p.host("first-bot-free-models-use")).toThrow();
 });

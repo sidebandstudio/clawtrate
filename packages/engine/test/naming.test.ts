@@ -1,5 +1,6 @@
 // A task's name from its bot's agent, through the engine, with a scripted agent that names.
 import { randomUUID } from "node:crypto";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { ScriptedAgent, type NameTaskInput } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -686,6 +687,110 @@ describe("task.name.again", () => {
     expect(name.asked[1]?.text).not.toMatch(/taxes|April/);
     name.answer("Garden beds");
     await pressed;
+  });
+});
+
+/** What the record is asked while `work` runs: how many reads, and how many rows they gave. */
+async function readsOf(work: () => unknown): Promise<{ reads: number; rows: number }> {
+  const seen = { reads: 0, rows: 0 };
+  const { get, all } = StatementSync.prototype;
+  const spies = [
+    vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
+      this: StatementSync,
+      ...given
+    ) {
+      seen.reads += 1;
+      return get.apply(this, given);
+    }),
+    vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
+      this: StatementSync,
+      ...given
+    ) {
+      const rows = all.apply(this, given);
+      seen.reads += 1;
+      seen.rows += rows.length;
+      return rows;
+    }),
+  ];
+  try {
+    await work();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  return seen;
+}
+
+describe("a very long chat", () => {
+  /** A chat of `count` messages, from here on or `brought` over, in a record of its own. */
+  const chatOf = (count: number, brought: boolean, name = heldName()) => {
+    const path = recordPath();
+    const made = engine(name.nameTask, { path, later: true });
+    const taskId = newTask(made.record);
+    const db = new DatabaseSync(path);
+    db.prepare(
+      `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < :count)
+       INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, source)
+       SELECT 'm-' || i, :taskId, iif(i % 2, 'person', 'bot'), 'Words ' || i, 'whole', i, i,
+         iif(:brought, 'openclaw:' || i, NULL) FROM n`,
+    ).run({ count, taskId, brought: brought ? 1 : 0 });
+    if (!brought) db.prepare("UPDATE tasks SET title_source = 'first-message'").run();
+    db.close();
+    if (brought) {
+      command(made.record, "import.line", { taskId, importId: "import-1", product: "openclaw" });
+    }
+    return { ...made, taskId, name };
+  };
+
+  it("#5872: a message in one brought over, and its name, ask the record no more than in a short one", async () => {
+    const reads = async (count: number) => {
+      const { record, startWorker, taskId, name } = chatOf(count, true);
+      const seen = await readsOf(async () => {
+        send(record, taskId, "plan the garden beds");
+        const worker = startWorker();
+        await name.called();
+        name.answer("Garden beds");
+        await worker.drain();
+      });
+      expect(titleOf(record, taskId).title).toBe("Garden beds");
+      expect(name.asked[0]?.text).not.toContain("Words");
+      return seen.reads;
+    };
+    const short = await reads(20);
+    expect(await reads(4000)).toBeLessThan(short + 100);
+  });
+
+  it("#5872: a message in one still called by its first message reads no more of it than of a short one", async () => {
+    const rows = async (count: number) => {
+      const { record, taskId } = chatOf(count, false);
+      return (await readsOf(() => send(record, taskId, "and the beans?"))).rows;
+    };
+    const short = await rows(20);
+    expect(await rows(4000)).toBeLessThan(short + 100);
+  });
+
+  it("#5872: one with a message sent for another machine is still never given to this one's agent", async () => {
+    const name = heldName();
+    const path = recordPath();
+    const { record, again, worker } = engine(name.nameTask, { path });
+    const taskId = taskIdOf(createTask(record, `create-${++commands}`));
+    for (const text of ["plan the garden beds", "and the beans?"]) send(record, taskId, text);
+    await worker.drain();
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const elsewhere = (on: string | null) =>
+      db
+        .prepare("UPDATE turns SET works_on = ? WHERE rowid = (SELECT MIN(rowid) FROM turns)")
+        .run(on);
+    elsewhere("mini");
+    await expect(again(taskId)).resolves.toEqual({
+      value: { status: "failed", reason: "noModel" },
+    });
+    expect(name.asked).toEqual([]);
+    elsewhere(null);
+    const pressed = again(taskId);
+    await name.called();
+    name.answer("Garden beds");
+    await expect(pressed).resolves.toMatchObject({ value: { status: "renamed" } });
   });
 });
 

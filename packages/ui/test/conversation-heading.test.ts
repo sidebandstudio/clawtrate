@@ -4,7 +4,10 @@
 import {
   emptyActivity,
   initialState,
+  STARTER_BOTS,
   type Bot,
+  type BotHome,
+  type BotTeam,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -17,7 +20,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import {
+  chatExample,
+  FIRST_REQUEST_EXAMPLE,
+  NO_JOB_EXAMPLE,
+  STARTER_EXAMPLES,
+} from "../src/bots/first-request.ts";
 import { Conversation } from "../src/Conversation.tsx";
+import { writeDraft } from "../src/kept-drafts.ts";
+import { draftScopeOf } from "../src/legacy-drafts.ts";
 
 // A store read with no server snapshot of its own reads the client's (a bot's saved job).
 vi.mock("react", async (importOriginal) => {
@@ -98,7 +109,11 @@ type Drawn = {
   online?: boolean;
   connection?: Partial<ConnectionState>;
   taskCount?: number;
+  /** The bot's listed tasks; the open one alone unless said. */
+  tasks?: Task[];
   firstConversation?: boolean;
+  botHomes?: BotHome[];
+  botTeams?: BotTeam[];
   setupAsk?: { state: "unasked"; ask: () => void; drop: () => void } | null;
 };
 
@@ -117,7 +132,9 @@ function drawn(options: Drawn): string {
     connection,
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [bot],
-    tasksByBot: { otto: shown ? [shown] : [] },
+    ...(options.botHomes && { botHomes: options.botHomes }),
+    ...(options.botTeams && { botTeams: options.botTeams }),
+    tasksByBot: { otto: options.tasks ?? (shown ? [shown] : []) },
     transcripts: shown && transcript ? { [shown.key]: transcript } : {},
   };
   const bridge = {
@@ -150,7 +167,6 @@ function drawn(options: Drawn): string {
           connection,
           online: options.online ?? true,
           current: true,
-          granted: false,
           ...(options.firstConversation ? { firstConversation: true } : {}),
           ...(options.setupAsk ? { setupAsk: options.setupAsk } : {}),
         }),
@@ -233,6 +249,50 @@ describe("with a task open, its name is the conversation's one H1 in every state
   });
 });
 
+describe("#5716: a new bot's empty chat offers an example of a first message", () => {
+  const offers = (options: Drawn) =>
+    drawn({ task: main, transcript: transcriptOf("ready"), ...options }).includes(
+      '<button type="button" class="button">Fill in an example</button>',
+    );
+
+  it("#5716: in the main chat of a bot nobody has written to, also first setup's", () => {
+    expect(offers({})).toBe(true);
+    expect(offers({ firstConversation: true })).toBe(true);
+  });
+
+  it("#5716: not once the chat holds a message, or in one of the bot's tasks", () => {
+    expect(offers({ transcript: transcriptOf("ready", ["Hello"]) })).toBe(false);
+    expect(offers({ task })).toBe(false);
+  });
+
+  it("#5716: not for a bot that has another task, listed or archived", () => {
+    expect(offers({ tasks: [main, task] })).toBe(false);
+    expect(offers({ bot: { ...bot, archivedTasks: 1 } })).toBe(false);
+  });
+
+  it("#5716: not while the field holds words, and again once it is empty", () => {
+    const key = `${draftScopeOf(initialState.connection) ?? ""}|${main.key}`;
+    writeDraft(key, "Hello");
+    expect(offers({})).toBe(false);
+    writeDraft(key, "");
+    expect(offers({})).toBe(true);
+  });
+
+  it("#5716: not where this person can't write, or the bot waits to be asked to set up", () => {
+    expect(offers({ task: { ...main, cantWrite: true } as Task })).toBe(false);
+    expect(offers({ setupAsk: { state: "unasked", ask: () => {}, drop: () => {} } })).toBe(false);
+  });
+
+  it("#5716: the example is the starter's own, one for any job, or one for a bot without a job", () => {
+    for (const { id, job } of STARTER_BOTS) {
+      expect(chatExample(job)).toBe(STARTER_EXAMPLES[id]);
+      expect(chatExample(`${job} And my mail.`)).toBe(FIRST_REQUEST_EXAMPLE);
+    }
+    expect(chatExample("Plans my week.")).toBe(FIRST_REQUEST_EXAMPLE);
+    for (const none of [null, undefined, ""]) expect(chatExample(none)).toBe(NO_JOB_EXAMPLE);
+  });
+});
+
 describe("with no task open, the screen's own words are its one H1", () => {
   it("pick a task, no tasks yet, no bots", () => {
     for (const [options, words] of [
@@ -245,5 +305,60 @@ describe("with no task open, the screen's own words are its one H1", () => {
         { w: words, taskLine: false },
       ]);
     }
+  });
+});
+
+describe("the computer's name under the bot's, where the app shows more than one", () => {
+  const home = (name: string, kind: "here" | "code") => [
+    {
+      id: kind,
+      name,
+      kind,
+      current: true,
+      connected: true,
+      bots: [bot],
+      tasksByBot: {},
+    } as BotHome,
+  ];
+  /** The heading's name as spoken, its tooltip, and the computer it shows. */
+  const pill = (options: Drawn) => {
+    const html = drawn({ transcript: transcriptOf("ready"), ...options });
+    const [, attrs] = /<button([^>]*class="title-pill"[^>]*)>/.exec(html)!;
+    return [
+      /aria-label="([^"]*)"/.exec(attrs!)?.[1],
+      / title="([^"]*)"/.exec(attrs!)?.[1],
+      /<bdi class="title-pill-machine">([^<]*)</.exec(html)?.[1],
+    ];
+  };
+
+  it("#5163: this computer's has a capital there, and a name a person gave stays as it is", () => {
+    expect(pill({ botHomes: home("this Mac", "here") })).toEqual([
+      "Otto, This Mac, Disk space. Show details.",
+      "Otto · This Mac · Disk space",
+      "This Mac",
+    ]);
+    for (const kind of ["here", "code"] as const)
+      expect(pill({ botHomes: home("this old Mac", kind) })).toEqual([
+        "Otto, this old Mac, Disk space. Show details.",
+        "Otto · this old Mac · Disk space",
+        "this old Mac",
+      ]);
+  });
+
+  it("#5163: a team's heading has it too", () => {
+    const team = { id: "team-1", name: "House", leadId: "otto", members: [] } as unknown as BotTeam;
+    const chat = {
+      ...task,
+      teamChat: { teamId: "team-1", route: "lead", botIds: ["otto"] },
+    } as unknown as Task;
+    const on = (botHomes: BotHome[]) => pill({ task: chat, botTeams: [team], botHomes });
+    const [spoken, tooltip, shown] = on(home("this Mac", "here"));
+    expect(spoken).toContain(", This Mac.");
+    expect(tooltip).toMatch(/ · This Mac$/);
+    expect(shown).toBe("This Mac");
+    const [theirs, title, name] = on(home("this old Mac", "code"));
+    expect(theirs).toContain(", this old Mac.");
+    expect(title).toMatch(/ · this old Mac$/);
+    expect(name).toBe("this old Mac");
   });
 });

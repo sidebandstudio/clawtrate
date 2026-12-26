@@ -8,10 +8,18 @@ import { withDatabase, type GaveUp } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
 import { WHY, entries, findInside, isDir, readText } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
-import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./roots.ts";
+import {
+  builtRoot,
+  checkRoot,
+  homePolicy,
+  type Allowed,
+  type HomePolicy,
+  type Root,
+} from "./roots.ts";
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
 import type {
+  GoneReason,
   LeftReason,
   OpenClawBot,
   OpenClawHome,
@@ -24,7 +32,11 @@ import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
 /** What a bot's chats that weren't read are counted under. */
-const CHATS_LEFT = new Set<LeftReason>(["unreadableChats", "unreadableStores", "storesFromNewer"]);
+const CHATS_LEFT = new Set<LeftReason | GoneReason>([
+  "unreadableChats",
+  "unreadableStores",
+  "storesFromNewer",
+]);
 
 /** `path` as it is on the disk, or as given when it can't be resolved. */
 const realOrSelf = (path: string): string => {
@@ -153,6 +165,10 @@ export function whyCantReadOpenClawHome(dir: string): UnreadableHome | undefined
   }
 }
 
+/** What changed while the home was read isn't counted before an import: the next look may find it. */
+const isCounted = (why: LeftReason | GoneReason): why is LeftReason =>
+  why !== "filesChanged" && why !== "filesVanished" && why !== "skillsUnreadable";
+
 /**
  * The counts a screen shows, from `home` as it now stands: call it again after reading messages
  * to count what was found then. A schedule naming no bot is the default bot's, as in OpenClaw.
@@ -177,7 +193,8 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       ...skipped.filter((entry) => owns(entry.bot)),
       ...bot.chats.flatMap((chat) => chat.skipped),
     ];
-    for (const entry of counted) if (entry.left) left[entry.left] += entry.count ?? 1;
+    for (const { left: why, count = 1 } of counted)
+      if (why !== undefined && isCounted(why)) left[why] += count;
     return {
       id: bot.id,
       files: bot.files.length,
@@ -299,12 +316,13 @@ function readBot(
   context: Context,
   id: string,
   entry: AgentEntry,
-  workspace: { path: string; outside: boolean } | undefined,
+  workspace: Allowed | undefined,
 ): OpenClawBot {
   const { dir } = context;
   // This bot's own: tagged with it below, for the summary.
   const skipped: Skipped[] = [];
-  const identityText = workspace && readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES);
+  const identityText =
+    workspace && readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES, workspace.folders);
   const file = identityText ? parseIdentity(identityText) : {};
   const configured = entry.identity;
   const emoji = configured.emoji ?? file.emoji;
@@ -325,19 +343,17 @@ function readBot(
     [
       ...(workspace
         ? [
-            { from: "workspace" as const, root: workspace.path, rel: "skills" },
-            { from: "project" as const, root: workspace.path, rel: ".agents/skills" },
+            { from: "workspace" as const, root: workspace, rel: "skills" },
+            { from: "project" as const, root: workspace, rel: ".agents/skills" },
           ]
         : []),
-      ...("path" in agentDir
-        ? [{ from: "agent" as const, root: agentDir.path, rel: "skills" }]
-        : []),
-      { from: "home", root: dir, rel: "skills" },
+      ...("path" in agentDir ? [{ from: "agent" as const, root: agentDir, rel: "skills" }] : []),
+      { from: "home", root: { path: dir, folders: context.policy.folders }, rel: "skills" },
     ],
     skipped,
   );
   const owner = { home: context.homeId, agent: id };
-  const files = workspace ? readWorkspaceFiles(workspace.path, skipped, workspace.outside) : [];
+  const files = workspace ? readWorkspaceFiles(workspace, skipped) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/
@@ -381,7 +397,7 @@ function readBot(
   };
 }
 
-type Placed = { path: string; outside: boolean } | { why: string; where: string };
+type Placed = Allowed | { why: string; where: string };
 
 /** OpenClaw's order: the entry's own; the default bot's shared one; else one per bot beside it. */
 function workspaceOf(

@@ -16,21 +16,30 @@ import type {
   GatewayAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { BackIcon, CheckIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
+import { CheckIcon, ChevronIcon, PlusIcon, TrendIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
-import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
+import { FIRST_RUN_WORDS, toSetUp } from "../setup/first-run-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
-import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
+import {
+  BackTo,
+  PAGE_TITLE,
+  SettingsCard,
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow,
+} from "../settings/parts.tsx";
 import {
   addRefusedWords,
   botNames,
@@ -75,8 +84,8 @@ export function useProvidersSection({
   onAskedBack?: () => void;
   /** Closes Settings, for first run's page. */
   onClose: () => void;
-  /** Opens Usage, from the list's View all usage. */
-  onUsage?: () => void;
+  /** Opens Usage: all of it from the list, one subscription's from its page. */
+  onUsage?: (account?: string) => void;
 }): SectionView {
   const bridge = useBridge();
   const now = useUsedUpClock(accounts.accounts);
@@ -157,7 +166,9 @@ export function useProvidersSection({
     setBusy(false);
     setRemoval(null);
   }, [connection]);
-  const admin = connection.canManage;
+  // The subscriptions are the engine's computer's: a person kept from it has none of the controls.
+  const runs = runsComputer(connection);
+  const admin = connection.canManage && runs;
   // Only the owner's own app says a folder is still theirs.
   const owner = connection.scopes.includes("owner");
   // Another section shown: back to the list, with nothing being edited or asked.
@@ -170,6 +181,19 @@ export function useProvidersSection({
     setRemoval(null);
   }
 
+  // No longer for this person: what was open for it closes, as its Cancel does, and the keyboard,
+  // left nowhere, goes to the page's heading.
+  const [closed, setClosed] = useState(0);
+  if (!runs && (adding !== null || editing || asking)) {
+    setAdding(null);
+    setEditing(false);
+    setAsking(false);
+    setClosed(closed + 1);
+  }
+  useEffect(() => {
+    if (closed > 0) requestAnimationFrame(focusLost);
+  }, [closed]);
+
   // Opening a page puts focus on its heading; back to the list, on the row that opened it.
   const go = (next: string | null) => {
     const opener =
@@ -178,18 +202,18 @@ export function useProvidersSection({
         : next === null && adding !== null
           ? '[data-page="add-subscription"]'
           : null;
-    setShown(next);
-    setReturns(false);
-    setAdding(null);
-    setEditing(false);
-    setAsking(false);
-    setError(null);
-    requestAnimationFrame(() =>
-      (
-        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
-        document.querySelector<HTMLElement>("#b-section-title")
-      )?.focus(),
-    );
+    flushSync(() => {
+      setShown(next);
+      setReturns(false);
+      setAdding(null);
+      setEditing(false);
+      setAsking(false);
+      setError(null);
+    });
+    (
+      (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+      document.querySelector<HTMLElement>("#b-section-title")
+    )?.focus();
   };
 
   // A removal's answer, while the removed subscription's page is still the one chosen: back to the
@@ -201,11 +225,7 @@ export function useProvidersSection({
     setEditing(false);
     setAsking(false);
     setError(null);
-    requestAnimationFrame(() => {
-      const at = document.activeElement;
-      if (at !== null && at !== document.body && at.isConnected) return;
-      document.querySelector<HTMLElement>("#b-section-title")?.focus();
-    });
+    requestAnimationFrame(focusLost);
   };
 
   const failed = (failure: unknown) => {
@@ -294,6 +314,10 @@ export function useProvidersSection({
   if (adding !== null && canAdd)
     return addPage(addable.find((each) => each.agent === adding.agent)?.agent ?? addable[0]!.agent);
 
+  const computer = connection.computer ?? "this computer";
+  const missing = (agent: AddAgent) =>
+    engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
+
   const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
   if (account) return subscriptionPage(account);
 
@@ -333,7 +357,7 @@ export function useProvidersSection({
           beside={(each) =>
             each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
           }
-          onUsage={onUsage}
+          onUsage={onUsage && (() => onUsage())}
         />
       ) : // None at all: each agent with its Set up, which opens first run's page at that agent.
       admin ? (
@@ -341,7 +365,12 @@ export function useProvidersSection({
           <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
             <SettingsCard testId="no-subscriptions">
               {SET_UP_AGENTS.map((agent) => (
-                <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]}>
+                <SettingsRow
+                  key={agent}
+                  agent={agent}
+                  title={ENGINE_AGENT_NAMES[agent]}
+                  line={toSetUp(agent, missing(agent) ? computer : undefined)}
+                >
                   <button
                     type="button"
                     className="button"
@@ -520,17 +549,7 @@ export function useProvidersSection({
     );
     return {
       title: W.add,
-      back: (
-        <button
-          type="button"
-          className="icon-button b-back"
-          data-variant="quiet"
-          aria-label={`Back to ${PROVIDERS_NAME}`}
-          onClick={() => go(null)}
-        >
-          <BackIcon />
-        </button>
-      ),
+      back: <BackTo name={PROVIDERS_NAME} onClick={() => go(null)} />,
       body,
       foot: null,
     };
@@ -538,6 +557,7 @@ export function useProvidersSection({
 
   function subscriptionPage(account: GatewayAccount): SectionView {
     const named = !isAgentsOwn(account);
+    const removable = named && admin;
     // The machine its folder is on: the one the bots run on.
     const where = connection.computer ?? "this computer";
     const plan = planWord(account);
@@ -658,6 +678,11 @@ export function useProvidersSection({
             </small>
           )}
         </div>
+      ) : !runs ? (
+        <div>
+          <dt>{W.name}</dt>
+          <dd>{account.label}</dd>
+        </div>
       ) : (
         <div>
           <button
@@ -747,47 +772,60 @@ export function useProvidersSection({
         <dl className="facts settings-card">
           {/* On, it stays on: new bots start elsewhere once another is chosen. Its agent's only
               subscription is where they start anyway. */}
-          {accounts.accounts.some(
-            (each) => each.provider === account.provider && each.id !== account.id,
-          ) && (
-            <div className="b-row">
-              <dt id="b-starts-here-label">{W.startsHere}</dt>
-              <dd>
-                <button
-                  type="button"
-                  className="b-switch"
-                  role="switch"
-                  aria-checked={account.startsHere === true}
-                  aria-labelledby="b-starts-here-label"
-                  data-bs="starts-here"
-                  disabled={!admin || busy || account.startsHere === true}
-                  onClick={() => void startHere()}
-                />
-              </dd>
-            </div>
-          )}
+          {runs &&
+            accounts.accounts.some(
+              (each) => each.provider === account.provider && each.id !== account.id,
+            ) && (
+              <div className="b-row">
+                <dt id="b-starts-here-label">{W.startsHere}</dt>
+                <dd>
+                  <button
+                    type="button"
+                    className="b-switch"
+                    role="switch"
+                    aria-checked={account.startsHere === true}
+                    aria-labelledby="b-starts-here-label"
+                    data-bs="starts-here"
+                    disabled={!admin || busy || account.startsHere === true}
+                    onClick={() => void startHere()}
+                  />
+                </dd>
+              </div>
+            )}
           <div>
             <dt>{W.botsOn}</dt>
             <dd className="b-wrap-value">{botNames(on)}</dd>
           </div>
         </dl>
-        {/* Never an agent's own. With bots on it, the row names where they move. */}
-        {named &&
-          admin &&
-          (to === undefined ? (
-            <div className="b-actions b-subscription-remove">{removeButton()}</div>
-          ) : (
-            <div className="facts settings-card">
-              <div className="settings-card-row">
-                <span className="settings-card-text">
-                  <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, providerName(to, accounts.accounts))}
-                  </small>
-                </span>
-                {removeButton("b-subscription-moves")}
-              </div>
+        {/* Remove is never an agent's own. With bots on it, its row names where they move. */}
+        {(onUsage || (removable && to === undefined)) && (
+          <div className="b-actions providers-actions">
+            {onUsage && (
+              <button
+                type="button"
+                className="button"
+                data-bs="see-usage"
+                onClick={() => onUsage(account.id)}
+              >
+                <TrendIcon />
+                {W.seeUsage}
+              </button>
+            )}
+            {removable && to === undefined && removeButton()}
+          </div>
+        )}
+        {removable && to !== undefined && (
+          <div className="facts settings-card">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <small id="b-subscription-moves" className="b-subscription-moves">
+                  {W.movesTo(on, providerName(to, accounts.accounts))}
+                </small>
+              </span>
+              {removeButton("b-subscription-moves")}
             </div>
-          ))}
+          </div>
+        )}
         {asking && (
           <Confirm
             title={W.removeTitle(providerName(account, accounts.accounts))}
@@ -798,6 +836,7 @@ export function useProvidersSection({
             }
             action={W.remove}
             busy={busy}
+            fallbackFocus={PAGE_TITLE}
             onAction={() => void remove()}
             onCancel={() => setAsking(false)}
           />
@@ -826,17 +865,11 @@ export function useProvidersSection({
     return {
       title: providerName(account, accounts.accounts),
       back: (
-        <button
-          type="button"
-          className="icon-button b-back"
-          data-variant="quiet"
-          aria-label={`Back to ${returns ? USAGE_NAME : PROVIDERS_NAME}`}
+        <BackTo
+          name={returns ? USAGE_NAME : PROVIDERS_NAME}
           onClick={() => (returns ? onAskedBack?.() : go(null))}
-        >
-          <BackIcon />
-        </button>
+        />
       ),
-      ...(returns && { backTo: USAGE_NAME }),
       body,
       foot: null,
     };
@@ -847,6 +880,13 @@ export function useProvidersSection({
 type AddAgent = "claude" | "codex";
 /** The agents Providers offers to set up while there is no subscription at all. */
 const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
+
+/** The page's heading takes the keyboard when it was left nowhere. */
+const focusLost = () => {
+  const at = document.activeElement;
+  if (at !== null && at !== document.body && at.isConnected) return;
+  PAGE_TITLE.current?.focus();
+};
 
 const errorText = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { headSequence, prunedThrough } from "../log.ts";
+import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
@@ -66,6 +67,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
       `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
+         CASE WHEN status = 'queued' THEN works_on END AS waits_for,
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
@@ -85,6 +87,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
       {
         state: STATES[String(row.status)] as RunTurn["state"],
         ...(row.waiting === 1 ? { waiting: true } : {}),
+        ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
         ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
         startedAt: number(row.started_at),
@@ -231,6 +234,26 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
+  },
+
+  /**
+   * The chats a check-in's runs made that are at rest at `now` (`at-rest.ts`), the oldest run's
+   * first: what `tasks.archive` would put away then.
+   */
+  "checkin.runs.old"(db, payload) {
+    const checkInId = text(payload, "checkInId");
+    const { now } = payload;
+    if (checkInId === undefined || !Number.isSafeInteger(now)) return { refused: "Bad read." };
+    const rows = db
+      .prepare(
+        `SELECT tasks.id FROM check_in_runs AS runs
+           JOIN check_ins ON check_ins.id = runs.check_in_id
+           JOIN tasks ON tasks.id = runs.task_id
+         WHERE runs.check_in_id = :checkInId AND check_ins.removed_at IS NULL AND ${AT_REST}
+         GROUP BY tasks.id ORDER BY MAX(runs.fired_at), tasks.id LIMIT :most`,
+      )
+      .all({ checkInId, since: quietSince(now as number), most: MAX_TASKS_AT_ONCE });
+    return { value: { taskIds: rows.map((row) => String(row.id)) } };
   },
 
   /**

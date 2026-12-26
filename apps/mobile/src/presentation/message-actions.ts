@@ -6,13 +6,14 @@
 // given that way. The words, the reactions offered and the text a Copy takes are the desktop's
 // (`packages/ui/src/message-words.ts`). Pure, so the unit tests cover it.
 
-import type { MessageReaction, Transcript } from "@clawtrate/core";
+import type { MessageReaction, ReplyReference, Transcript } from "@clawtrate/core";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import {
   messageOf,
   REACTIONS,
   replyQuoteWords,
 } from "../../../../packages/ui/src/message-words.ts";
+import { quotedAs, quotedInside, type Sent } from "../../../../packages/ui/src/whose.ts";
 import type { ChatMenuRow } from "./chat-menu.ts";
 
 export const MESSAGE_ACTION_WORDS = {
@@ -99,9 +100,17 @@ export const reactsIn = (transcript: Transcript | undefined): boolean =>
   transcript?.reactions !== undefined;
 
 /** The message a reply names, as the composer shows it: who wrote it and its text. */
-export type ReplyTarget = { messageId: string; sender: string; text: string };
+export type ReplyTarget = {
+  messageId: string;
+  sender: string;
+  text: string;
+  writerUnknown?: Sent["writerUnknown"];
+};
 
-/** What a reply to a message names, from the loaded history; null when it no longer shows it. */
+/**
+ * What a reply to a message names, from the loaded history; null when it no longer shows it. A
+ * person's is "You", or with a team who sent it, or the account it came from (`quotedAs`).
+ */
 export function replyTarget(
   transcript: Transcript,
   messageId: string,
@@ -109,26 +118,34 @@ export function replyTarget(
 ): ReplyTarget | null {
   const message = messageOf(transcript, messageId);
   if (!message) return null;
-  return { messageId, sender: message.role === "user" ? "You" : botName, text: message.text };
+  const sender = message.role === "user" ? quotedAs(message) : botName;
+  return { messageId, sender, text: message.text, writerUnknown: message.writerUnknown };
 }
 
 /** The first line of the bar above the composer while a reply is being written. */
-export const replyingTo = (target: Pick<ReplyTarget, "sender">) => `Replying to ${target.sender}`;
+export const replyingTo = (target: Pick<ReplyTarget, "sender" | "writerUnknown">) =>
+  `Replying to ${quotedInside(target, target.sender)}`;
+
+type Quoted = Pick<ReplyReference, "text" | "sender"> & Pick<Sent, "writerUnknown">;
+
+/** A reply's line inside a sentence, as VoiceOver says it after "Replying to". */
+export const replyQuoteInside = (quoted: Quoted) =>
+  replyQuoteWords({ ...quoted, sender: quoted.sender && quotedInside(quoted, quoted.sender) });
 
 /**
  * The line above a reply still in the outbox: what it answers, as the history's line will say it
- * once the gateway holds the reply, from what this device shows of that message (`shown`).
+ * once the gateway holds the reply, from what this device shows of that message (`shown`); `say`
+ * puts it inside a sentence for VoiceOver (`replyQuoteInside`).
  */
 export function outboxQuoteWords(
   transcript: Transcript,
   replyToId: string,
   botName: string,
   shown: (text: string) => string,
+  say: (quoted: Quoted) => string = replyQuoteWords,
 ): string {
   const target = replyTarget(transcript, replyToId, botName);
-  return replyQuoteWords(
-    target ? { sender: target.sender, text: shown(target.text) } : { sender: null, text: null },
-  );
+  return say(target ? { ...target, text: shown(target.text) } : { sender: null, text: null });
 }
 
 /** When the gateway stored a message, as a long press shows it; "" when it didn't say. */
@@ -183,17 +200,27 @@ export function shownReactions(
 /** A line that starts with ">", after at most three spaces, is a block quote's, as in Markdown. */
 const QUOTE_LINE = /^ {0,3}> ?/;
 
+/** A code fence's line, as in Markdown: its mark, then the rest; "```a```" is inline code. */
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$/;
+
 /**
  * Your message as it reads: runs of lines that start with ">" are block quotes, shown without
  * the mark, and the lines between are the text, as written. Blank lines at either end of a run
- * are the gap between the two.
+ * are the gap between the two. A fenced code block is text, whatever its lines start with.
  */
 export function quoteParts(text: string): Array<{ quote: boolean; text: string }> {
   const lines = text.split("\n");
   if (!lines.some((line) => QUOTE_LINE.test(line))) return [{ quote: false, text }];
   const parts: Array<{ quote: boolean; lines: string[] }> = [];
+  let fence: string | null = null;
   for (const line of lines) {
-    const quote = QUOTE_LINE.test(line);
+    const quote = fence === null && QUOTE_LINE.test(line);
+    if (!quote) {
+      const [, mark, rest = ""] = FENCE.exec(line) ?? [];
+      if (fence === null) fence = mark ?? null;
+      // Closed by a run of its own mark at least as long, alone on its line.
+      else if (mark?.startsWith(fence) && rest.trim() === "") fence = null;
+    }
     const shown = quote ? line.replace(QUOTE_LINE, "") : line;
     const last = parts.at(-1);
     if (last?.quote === quote) last.lines.push(shown);

@@ -155,7 +155,7 @@ export interface BotTeamReceipt {
   name: string;
 }
 
-/** The card a save was reviewed on: its message, and the proposal it shows. */
+/** The card a save, or a new bot, came from: its message, and the proposal it shows. */
 export interface BotTeamPress {
   messageId: string;
   proposalId: string;

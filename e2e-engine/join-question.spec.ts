@@ -21,7 +21,7 @@ import { engineLink, type EngineSocket } from "../packages/engine-client/src/ind
 import { askControlWithin } from "../packages/engine/src/control-client.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import { lookingAgents, madeUpBox, PKG } from "./machine-box.ts";
-import { settingsPage } from "./settings-page.ts";
+import { openSetupCode, settingsPage } from "./settings-page.ts";
 
 const QUESTION = "Let a new device in?";
 
@@ -69,7 +69,6 @@ async function app(
             ? answerOtherComputerCommand(command, computers, () => true)
             : session.apply(command),
         openTasks: () => session.openTasks(),
-        computerViewer: () => session.computerViewer(),
         dispose: () => session.dispose(),
       };
     },
@@ -104,13 +103,7 @@ async function codeSheet(page: Page) {
     .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
-  await settings.getByRole("button", { name: /^Add computer/ }).click();
-  await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
-  await page
-    .getByTestId("add-machine")
-    .getByRole("button", { name: /^Have a setup code/ })
-    .click();
-  const sheet = page.getByTestId("other-computer");
+  const sheet = await openSetupCode(page);
   return {
     settings,
     sheet,
@@ -182,10 +175,16 @@ test("#4124: a second app waits for a yes in the first one's window: a no turns 
     await expect(question).toHaveCount(0);
     await row.click();
     await answer("Let it in");
-    await expect(joins.sheet).toHaveCount(0, { timeout: 30_000 });
+    // The yes may come at any time: it says where those bots are, and goes nowhere.
+    await expect(joins.sheet.getByTestId("added-note")).toHaveText(
+      "You're let in. Those bots are now beside yours.",
+      { timeout: 30_000 },
+    );
+    expect(second.computers.client.state.connection.otherComputer?.current).not.toBe(true);
+    await second.page.keyboard.press("Escape");
+    await expect(joins.sheet).toHaveCount(0);
     await expect(joins.settings.locator('[data-machine="code"]')).toContainText("studio");
     await expect(row).toHaveCount(0);
-    expect(second.computers.client.state.connection.otherComputer?.current).toBe(true);
   } finally {
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });

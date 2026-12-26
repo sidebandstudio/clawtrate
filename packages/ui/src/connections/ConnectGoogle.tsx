@@ -21,7 +21,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { AgentMark } from "../cards/parts.tsx";
 import { SearchIcon } from "../icons.tsx";
@@ -32,9 +32,12 @@ import {
   addingName,
   againLine,
   alreadyConnected,
+  CHATGPT_SETTINGS,
+  CLAUDE_SETTINGS,
   CONNECT_WORDS,
   canSignIn,
   connectedLine,
+  goesTo,
   goesWithout,
   GROUP_NAME,
   groupLine,
@@ -43,6 +46,7 @@ import {
   offeredLine,
   removalQuestion,
   signInEnded,
+  throughServer,
   waitingLine,
   type SignInEnd,
 } from "./connect-words.ts";
@@ -235,6 +239,7 @@ export function SignInDialog({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const passes = throughServer(useClawtrateState().serviceLinks?.offered ?? []);
   const id = useId();
   const account =
     of.kind === "connect" ? undefined : accounts.find((each) => each.id === of.accountId);
@@ -461,7 +466,19 @@ export function SignInDialog({
         )}
         {lost && <p className="cx-card-line">{lost}</p>}
         <div role="status">{goes && <p className="cx-card-line">{goes}</p>}</div>
-        <p className="cx-card-line">{CONNECT_WORDS.privacy}</p>
+        <p className="cx-card-line">{goesTo(offer.groups)}</p>
+        <p className="cx-card-line">
+          {CONNECT_WORDS.training}
+          <span className="cx-training">
+            <a href={CLAUDE_SETTINGS} target="_blank" rel="noreferrer noopener">
+              {CONNECT_WORDS.claudeSettings}
+            </a>
+            <a href={CHATGPT_SETTINGS} target="_blank" rel="noreferrer noopener">
+              {CONNECT_WORDS.chatgptSettings}
+            </a>
+          </span>
+        </p>
+        {passes && <p className="cx-card-line">{passes}</p>}
         <div className="b-actions cx-foot">
           <button type="button" className="button" data-variant="quiet" onClick={onClose}>
             {CONNECT_WORDS.cancel}

@@ -130,6 +130,21 @@ describe("a message sent while the bot replies", () => {
     );
   });
 
+  it("#4223: a steer and an answer to a question name the run they went into, whatever part is loaded", () => {
+    // The run's own first message isn't in the part loaded.
+    const record = snapshot(
+      [
+        message("m2", 2, { status: "steered", turnId: "u1" }),
+        message("m3", 3, { turnId: "u1", answers: { turnId: "u1", requestId: "ask" } }),
+        message("m4", 4),
+      ],
+      [running],
+    );
+    expect(item(record, "m2")).toMatchObject({ steered: true, intoRun: "u1" });
+    expect(item(record, "m3")).toMatchObject({ intoRun: "u1" });
+    expect(item(record, "m4")).not.toHaveProperty("intoRun");
+  });
+
   it("#3735: a queued message sent now into the running turn waits as a steer until it is given", () => {
     const record = applyEvents(snapshot(), [
       sent("m1", 1, { startsTurn: "u1" }),

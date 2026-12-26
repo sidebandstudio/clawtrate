@@ -51,11 +51,6 @@ it("keeps new runtime import cycles out of the iPhone app and its shared package
     }
   }
 
-  // Keep traversing legacy gateway imports to catch new cycles through them.
-  const legacy = new Set([
-    "gateway-settings.ts -> gateway-schema.ts",
-    "gateway-schema.ts -> gateway-settings.ts",
-  ]);
   const cycles = [];
   for (const [start, edges] of graph) {
     const seen = new Set<string>();
@@ -67,7 +62,6 @@ it("keeps new runtime import cycles out of the iPhone app and its shared package
     }
     for (const end of edges) {
       const edge = `${start} -> ${end}`;
-      if (legacy.has(edge.replaceAll("packages/core/src/", ""))) continue;
       seen.clear();
       if (reachesStart(end)) cycles.push(edge);
     }

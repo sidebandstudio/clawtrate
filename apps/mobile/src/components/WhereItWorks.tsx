@@ -5,7 +5,7 @@
 // opens the same sheet for the machine it works on. A bot back from a machine with none chosen here
 // says so in its chats, with Choose…. The iPhone is never one of these machines: Works on lists
 // only what the engine says works for it.
-import { gatewayStamp, type Bot, type ClawtrateState } from "@clawtrate/core";
+import { gatewayStamp, withModelsOf, type Bot, type ClawtrateState } from "@clawtrate/core";
 import {
   Button as UIButton,
   HStack,
@@ -33,7 +33,9 @@ import {
 import * as Haptics from "expo-haptics";
 import { useState, type ComponentProps } from "react";
 import { AccessibilityInfo, Modal, View } from "react-native";
+import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { computerLabel, machineName } from "../../../../packages/ui/src/format.ts";
+import { moveLine } from "../../../../packages/ui/src/bots/rule-words.ts";
 import { RUNS_ON_WORDS, subscriptionName } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import {
   agentWord,
@@ -42,7 +44,10 @@ import {
   moveSheet,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
+import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
+import { readsEarlier, runsOnLead } from "../presentation/runs-on.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Words } from "./FormWords.tsx";
@@ -56,7 +61,10 @@ const HOME = "";
 
 /**
  * Works on and Runs on, as a section of the profile's form: once a machine works for this engine,
- * and only to a connection that manages it. Its move sheet goes outside the form's host: a modal in
+ * and only to a connection that manages it. Where the engine doesn't say its bots can work on one
+ * (`botsElsewhere`), it lists only the machine this bot is set to work on, for the way back. With no
+ * machine, Runs on alone is `runsOn`, the Model group's first row as on the Mac, while another
+ * subscription here can be chosen. Its move sheet goes outside the form's host: a modal in
  * a row of the form opens only while that row is drawn, and the row under Runs on can be past the
  * screen's edge.
  */
@@ -68,7 +76,9 @@ export function useWhereItWorks(
 ) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const machines = state.workMachines ?? [];
+  const machines = (state.workMachines ?? []).filter(
+    (each) => state.botsElsewhere || each.id === bot.worksOn,
+  );
   // The machine the sheet moves it to (null: this engine's computer); undefined with no sheet.
   const [moving, setMoving] = useState<string | null | undefined>(undefined);
   const [moved, setMoved] = useState<{ botId: string; machine: string } | null>(null);
@@ -99,8 +109,62 @@ export function useWhereItWorks(
       onClose={() => setMoving(undefined)}
     />
   );
-  if (state.connection.engine !== true || !state.connection.canManage || machines.length === 0)
-    return { section: null, sheet };
+  if (state.connection.engine !== true || !state.connection.canManage)
+    return { section: null, runsOn: null, sheet };
+  // A person kept from the engine's computer moves no bot: where it works and on what is said.
+  const runs = runsComputer(state.connection);
+  const shown = (
+    <UIText testID="works-on-value" modifiers={[foregroundStyle(c["text-muted"])]}>
+      {value}
+    </UIText>
+  );
+  const runsOnRow = (
+    <HStack spacing={12}>
+      <VStack alignment="leading" spacing={2}>
+        <Words>{RUNS_ON_WORDS.row}</Words>
+        {line ? (
+          <Words color="text-muted" sub>
+            {redact(line)}
+          </Words>
+        ) : null}
+      </VStack>
+      <Spacer />
+      {runsOn ? <Words color="text-muted">{redact(runsOn)}</Words> : null}
+      {runs && (
+        <UIImage
+          systemName="chevron.right"
+          size={13}
+          color={c["text-faint"]}
+          modifiers={[accessibilityHidden()]}
+        />
+      )}
+    </HStack>
+  );
+  const runsOnShown = runs ? (
+    <UIButton
+      testID="profile-runs-on"
+      onPress={() => setMoving(bot.worksOn ?? null)}
+      modifiers={[
+        accessibilityLabel(redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", "))),
+      ]}
+    >
+      {runsOnRow}
+    </UIButton>
+  ) : (
+    runsOnRow
+  );
+  if (machines.length === 0) {
+    const { choices, current } = moveSheet({
+      bot,
+      to: bot.worksOn ?? null,
+      machines,
+      accounts: state.accounts,
+      connection: state.connection,
+      picked: undefined,
+    });
+    const another = choices.some((each) => each.account !== current);
+    return { section: null, runsOn: another ? runsOnShown : null, sheet };
+  }
   const choose = (id: string) => {
     setTries((n) => n + 1);
     if (id === (bot.worksOn ?? HOME)) return;
@@ -115,68 +179,43 @@ export function useWhereItWorks(
         <HStack>
           <Words header>{W.row}</Words>
           <Spacer />
-          <Menu
-            key={tries}
-            testID="works-on"
-            label={
-              <HStack spacing={4}>
-                <UIText testID="works-on-value" modifiers={[foregroundStyle(c["text-muted"])]}>
-                  {value}
-                </UIText>
-                <UIImage systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
-              </HStack>
-            }
-            modifiers={[accessibilityLabel(`${W.row}, ${value}`)]}
-          >
-            {[
-              { id: HOME, name: home, note: W.home },
-              ...machines.map((each) => ({
-                id: each.id,
-                name: each.name,
-                note: machineNote(each),
-              })),
-            ].map((each) => (
-              // A toggle in a menu is a checkable item: its first text the title, its second the
-              // subtitle, which a picker's item drops.
-              <Toggle
-                key={each.id}
-                isOn={each.id === (bot.worksOn ?? HOME)}
-                onIsOnChange={() => choose(each.id)}
-              >
-                <UIText>{redact(each.name)}</UIText>
-                <UIText>{redact(each.note)}</UIText>
-              </Toggle>
-            ))}
-          </Menu>
+          {runs ? (
+            <Menu
+              key={tries}
+              testID="works-on"
+              label={
+                <HStack spacing={4}>
+                  {shown}
+                  <UIImage systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
+                </HStack>
+              }
+              modifiers={[accessibilityLabel(`${W.row}, ${value}`)]}
+            >
+              {[
+                { id: HOME, name: home, note: W.home },
+                ...machines.map((each) => ({
+                  id: each.id,
+                  name: each.name,
+                  note: machineNote(each),
+                })),
+              ].map((each) => (
+                // A toggle in a menu is a checkable item: its first text the title, its second the
+                // subtitle, which a picker's item drops.
+                <Toggle
+                  key={each.id}
+                  isOn={each.id === (bot.worksOn ?? HOME)}
+                  onIsOnChange={() => choose(each.id)}
+                >
+                  <UIText>{redact(each.name)}</UIText>
+                  <UIText>{redact(each.note)}</UIText>
+                </Toggle>
+              ))}
+            </Menu>
+          ) : (
+            shown
+          )}
         </HStack>
-        <UIButton
-          testID="profile-runs-on"
-          onPress={() => setMoving(bot.worksOn ?? null)}
-          modifiers={[
-            accessibilityLabel(
-              redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", ")),
-            ),
-          ]}
-        >
-          <HStack spacing={12}>
-            <VStack alignment="leading" spacing={2}>
-              <Words>{RUNS_ON_WORDS.row}</Words>
-              {line ? (
-                <Words color="text-muted" sub>
-                  {redact(line)}
-                </Words>
-              ) : null}
-            </VStack>
-            <Spacer />
-            {runsOn ? <Words color="text-muted">{redact(runsOn)}</Words> : null}
-            <UIImage
-              systemName="chevron.right"
-              size={13}
-              color={c["text-faint"]}
-              modifiers={[accessibilityHidden()]}
-            />
-          </HStack>
-        </UIButton>
+        {runsOnShown}
         {moved?.botId === bot.id && (
           <Words color="text-muted" testID="moved-note">
             {redact(W.movedNote(bot.name, moved.machine))}
@@ -184,6 +223,7 @@ export function useWhereItWorks(
         )}
       </Section>
     ),
+    runsOn: null,
     sheet,
   };
 }
@@ -223,13 +263,47 @@ export function MoveSheet({
     picked,
   });
   const { chosen } = sheet;
+  const choice = sheet.choices.find((each) => each.account === chosen);
   const canMove = sheet.canMove && !busy;
-  const move = async () => {
-    if (!canMove || chosen === null) return;
+  const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  const provider = binding?.provider;
+  const askOn = state.connection.askFirst?.on;
+  // Said before Move: the bot doesn't run where it can't ask first.
+  const cantAsk = (agent: string) =>
+    askOn && agent !== provider ? moveLine(shown, agent, askOn, shown.name) : null;
+  const yesTo = useYesToChange();
+  const move = async (withoutAsking?: string) => {
+    if (!canMove || choice === undefined) return;
     setBusy(true);
     setError(null);
+    const yes = withoutAsking === undefined ? {} : { withoutAsking };
+    // Another subscription on this computer is the Mac's Runs on (`RunsOnSheet`), which the engine
+    // takes before it has looked at that sign-in; a move between computers is judged on what the
+    // engine found signed in there.
+    const offered = withModelsOf(state.accounts, choice.account);
+    const only = shown.google?.choice !== undefined;
+    const keeps =
+      binding !== undefined &&
+      choice.agent === binding.provider &&
+      !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
     try {
-      await send({ type: "moveBot", botId: bot.id, worksOn: to, account: chosen, stamp });
+      await send(
+        to === null && sheet.same
+          ? {
+              type: "changeBotAccount",
+              botId: bot.id,
+              account: choice.account,
+              provider: choice.agent,
+              model:
+                (keeps ? binding.model : null) ??
+                firstModel(offered, choice.agent, false, only) ??
+                "",
+              effort: keeps ? binding.effort : null,
+              ...yes,
+              stamp,
+            }
+          : { type: "moveBot", botId: bot.id, worksOn: to, account: choice.account, ...yes, stamp },
+      );
       onMoved?.(sheet.name);
       onClose();
     } catch (failure) {
@@ -240,6 +314,10 @@ export function MoveSheet({
     }
   };
   const muted = foregroundStyle(c["text-muted"]);
+  const reads =
+    sheet.same && choice && provider && choice.agent !== provider
+      ? readsEarlier(agentWord(choice.agent))
+      : null;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -265,7 +343,15 @@ export function MoveSheet({
             label: redact(sheet.confirm),
             disabled: !canMove,
             busy,
-            onPress: () => void move(),
+            onPress: () =>
+              choice &&
+              yesTo(
+                state,
+                shown,
+                choice.agent,
+                choice.name,
+                (withoutAsking) => void move(withoutAsking),
+              ),
           }}
         />
         <Host testID="move-bot-body" style={{ flex: 1 }} colorScheme={scheme}>
@@ -280,12 +366,19 @@ export function MoveSheet({
             <Section
               header={
                 <UIText testID="move-bot-lead" modifiers={[muted, font({ textStyle: "body" })]}>
-                  {redact(sheet.lead)}
+                  {redact(sheet.same ? runsOnLead(shown.name) : sheet.lead)}
                 </UIText>
               }
               footer={
-                sheet.states.length > 0 || (error !== null && sheet.away === null) ? (
+                reads !== null ||
+                sheet.states.length > 0 ||
+                (error !== null && sheet.away === null) ? (
                   <VStack alignment="leading" spacing={6}>
+                    {reads !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-reads">
+                        {redact(reads)}
+                      </Words>
+                    ) : null}
                     {sheet.states.map((line) => (
                       <Words key={line} color="text-muted" sub testID="move-bot-state">
                         {redact(line)}
@@ -304,13 +397,20 @@ export function MoveSheet({
               {sheet.choices.map((each) => {
                 const on = each.account === chosen;
                 const where = W.signedInOn(sheet.name);
+                const stops = cantAsk(each.agent);
                 return (
                   <UIButton
                     key={each.account}
                     testID={`move-bot-choice-${each.agent}`}
                     onPress={() => setPicked(each.account)}
                     modifiers={[
-                      accessibilityLabel(redact(`${each.name}, ${where}${on ? ", Selected" : ""}`)),
+                      accessibilityLabel(
+                        redact(
+                          [each.name, where, stops, on ? "Selected" : null]
+                            .filter(Boolean)
+                            .join(", "),
+                        ),
+                      ),
                     ]}
                   >
                     <HStack spacing={12}>
@@ -319,6 +419,11 @@ export function MoveSheet({
                         <Words color="text-muted" sub>
                           {redact(where)}
                         </Words>
+                        {stops !== null && (
+                          <Words color="danger" sub testID="move-bot-cant-ask">
+                            {redact(stops)}
+                          </Words>
+                        )}
                       </VStack>
                       <Spacer />
                       {on ? (
@@ -347,6 +452,7 @@ export function MoveSheet({
  */
 export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: ClawtrateState }) {
   const { redact } = useRuntime();
+  const { c } = useTheme();
   const { connection } = state;
   const [choosing, setChoosing] = useState(false);
   if (bot.needsSubscription !== true) return null;
@@ -360,12 +466,14 @@ export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: Clawtra
         gap: S["space-3"],
         paddingHorizontal: S["space-4"],
         paddingVertical: S["space-2"],
+        // The chat passes under the message box it stands on.
+        backgroundColor: c.bg,
       }}
     >
       <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
         {words}
       </Txt>
-      {connection.canManage && (
+      {connection.canManage && runsComputer(connection) && (
         <Button
           testID="needs-subscription-choose"
           small

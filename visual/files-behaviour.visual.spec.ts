@@ -11,7 +11,7 @@ import {
   settle,
   SIZES,
 } from "./fixture.ts";
-import { FILES, filesPanel, listed, openRow, row } from "./files-helpers.ts";
+import { changedOnStudio, FILES, filesPanel, listed, openRow, row } from "./files-helpers.ts";
 import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -891,5 +891,98 @@ test.describe("on a phone", () => {
     // The rows take touch sizes.
     expect((await row(page, "usage.png").boundingBox())!.height).toBeGreaterThanOrEqual(56);
     await settle(page);
+  });
+});
+
+test.describe("a file the bot changed on another computer", () => {
+  test.use(contextFor(WIDE, "light"));
+  const why = (page: Page) => page.getByTestId("reader-cannot").locator(".reader-why");
+
+  test("#2531: opened from the list, from Pinned, or again with the pane, it says where it is and to ask the bot to send it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await listed(page);
+    await changedOnStudio(page, true);
+    const says = async () => {
+      await expect(why(page)).toHaveText("report.md is on Studio. Ask Otto to send it.");
+      await expect(filesPanel(page)).not.toContainText("workspace");
+    };
+    await openRow(page, "report.md");
+    await says();
+    // The pane closed and opened again shows the file it had open.
+    await page.getByRole("tab", { name: "Details" }).click();
+    await page.getByRole("tab", { name: "Library" }).click();
+    await says();
+    await page.getByRole("button", { name: "Back to this task's files" }).click();
+    await filesPanel(page).getByRole("button", { name: "Pin report.md" }).click();
+    await filesPanel(page)
+      .getByRole("list", { name: "Pinned" })
+      .getByRole("button", { name: /^report\.md/ })
+      .click();
+    await says();
+    const read = (await sent(page)).filter(
+      (each) => each.type === "readTaskFile" && each.path === "report.md",
+    );
+    expect(read).toEqual([]);
+  });
+
+  test("#2531: ...and to update Clawtrate there when it is too old to send files", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await listed(page);
+    await changedOnStudio(page, false);
+    await openRow(page, "report.md");
+    await expect(why(page)).toHaveText("Update Clawtrate on Studio to get files from there.");
+  });
+
+  test("#2531: ...and that it can't be opened here once the bot is back, or where that computer isn't known", async ({
+    page,
+  }) => {
+    for (const [now, where] of [
+      ["back", "Studio"],
+      ["unknown", "another computer"],
+    ] as const) {
+      await openFixture(page, `${FILES}&files=loaded`, "light");
+      await listed(page);
+      await changedOnStudio(page, false, { now });
+      await openRow(page, "report.md");
+      await expect(why(page)).toHaveText(`report.md is on ${where}, so it can't be opened here.`);
+    }
+  });
+
+  test("#2531: of two files with the same name, there and at home, each opens, comes back and is pinned as itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await listed(page);
+    await changedOnStudio(page, true, { alsoAtHome: true });
+    const files = filesPanel(page);
+    const rows = files.locator(".file-row", { hasText: "report.md" });
+    await expect(rows).toHaveCount(2);
+    const reads = async () =>
+      (await sent(page)).filter((each) => each.type === "readTaskFile" && each.path === "report.md")
+        .length;
+    const back = () => page.getByRole("button", { name: "Back to this task's files" }).click();
+    // Studio's is listed first.
+    await rows.nth(0).click();
+    await expect(why(page)).toHaveText("report.md is on Studio. Ask Otto to send it.");
+    expect(await reads()).toBe(0);
+    await back();
+    await expect(rows.nth(0)).toBeFocused();
+    await rows.nth(1).click();
+    await expect.poll(reads).toBe(1);
+    await expect(files).not.toContainText("Studio");
+    await back();
+    await expect(rows.nth(1)).toBeFocused();
+    await files.getByRole("button", { name: "Pin report.md" }).nth(0).click();
+    await expect(files.getByRole("button", { name: "Unpin report.md" })).toHaveCount(1);
+    await expect(files.getByRole("button", { name: "Pin report.md", exact: true })).toHaveCount(1);
+    await files
+      .getByRole("list", { name: "Pinned" })
+      .getByRole("button", { name: /^report\.md/ })
+      .click();
+    await expect(why(page)).toHaveText("report.md is on Studio. Ask Otto to send it.");
   });
 });

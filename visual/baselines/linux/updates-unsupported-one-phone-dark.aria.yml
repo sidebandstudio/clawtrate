@@ -1,5 +1,5 @@
 - region "Updates":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
   - group "Update status": Clawtrate Version 0.1.0 · This build can't check for updates on this system.

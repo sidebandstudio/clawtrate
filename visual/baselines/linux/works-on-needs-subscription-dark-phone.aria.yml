@@ -68,9 +68,10 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
+    - paragraph: Otto is back on this Mac. Its instructions, memory and routines may have been changed on Spare laptop. Check them before you choose a subscription.
     - status
-  - region "Otto needs a subscription on this Mac before it can work there":
-    - paragraph: Otto needs a subscription on this Mac before it can work there
+  - region "Otto needs a subscription on this Mac before it can work":
+    - paragraph: Otto needs a subscription on this Mac before it can work
     - button "Choose…"
   - button "Attach files"
   - textbox "Message Otto": Check the disks again.

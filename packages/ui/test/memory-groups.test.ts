@@ -3,7 +3,15 @@
 
 import type { MemoryEntry } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { memoryGroups, memorySourceLine, rememberedItem } from "../src/memory/memory-groups.ts";
+import {
+  memoryGroups,
+  memorySourceLine,
+  noteName,
+  noteTime,
+  ownNotes,
+  readingStops,
+  rememberedItem,
+} from "../src/memory/memory-groups.ts";
 
 const NOW = new Date(2026, 10, 16, 17, 40).getTime();
 const entry = (id: string, fields: Partial<MemoryEntry>): MemoryEntry => ({
@@ -41,6 +49,24 @@ describe("a bot's memory groups", () => {
     expect(memoryGroups(ITEMS, false).personal).toBeNull();
   });
 
+  it("#5363: the bot's reading stops before the first memory left out, and a conversation's notes only say so when all its own fits", () => {
+    const stops = (out: string[], usesProfile = true) => {
+      const items = ITEMS.map((item) =>
+        out.includes(item.id) ? { ...item, leftOut: true as const } : item,
+      );
+      return [...readingStops(memoryGroups(items, usesProfile))].map((item) => item.id);
+    };
+    expect(stops([])).toEqual([]);
+    expect(stops(["internship"])).toEqual(["internship"]);
+    expect(stops(["internship"], false)).toEqual([]);
+    expect(stops(["short", "trains"])).toEqual(["short"]);
+    expect(stops(["trains", "coast"])).toEqual(["trains", "coast"]);
+    expect(stops(["internship", "mondays", "short", "trains", "coast"])).toEqual([
+      "internship",
+      "mondays",
+    ]);
+  });
+
   it("#3546: says who saved an item and when it last changed", () => {
     const line = (source: MemoryEntry["source"], updatedAt = NOW - 60_000) =>
       memorySourceLine(entry("x", { source, updatedAt }), NAMES, NOW);
@@ -65,5 +91,36 @@ describe("a bot's memory groups", () => {
     // A long item's row title is cut to one short line.
     const long = "a".repeat(80);
     expect(rememberedItem([entry(long, {})], `${"a".repeat(59)}…`, "week")?.text).toBe(long);
+  });
+});
+
+describe("the notes a bot wrote for itself", () => {
+  const note = (path: string, modifiedAt: number | null) => ({ path, hash: "a", modifiedAt });
+
+  it("#5249: are listed newest first, one with no date last, without a conversation's", () => {
+    const files = [
+      note("memory/no-date.md", null),
+      note("memory/old.md", NOW - 9 * 86_400_000),
+      note("memory/tasks/week.md", NOW),
+      note("memory/new.md", NOW - 60_000),
+    ];
+    expect(ownNotes(files).map(({ path }) => path)).toEqual([
+      "memory/new.md",
+      "memory/old.md",
+      "memory/no-date.md",
+    ]);
+  });
+
+  it("#5249: each is called by its file's name, in any language, with its day", () => {
+    expect(noteName("memory/2026-11-16.md")).toBe("2026-11-16");
+    expect(noteName("memory/Reisen/Caf\u00e9 & \u65c5\u884c.md")).toBe(
+      "Reisen/Caf\u00e9 & \u65c5\u884c",
+    );
+    expect(noteName("memory/memory/a.md.md")).toBe("memory/a.md");
+    expect(noteName("memory/to\u202edo.md")).toBe("todo");
+    expect(noteTime(NOW - 60_000, NOW)).toMatch(/^5:39/);
+    expect(noteTime(NOW - 86_400_000, NOW)).toBe("Yesterday");
+    expect(noteTime(new Date(2026, 10, 1).getTime(), NOW)).toBe("Nov 1");
+    expect(noteTime(new Date(2025, 10, 1).getTime(), NOW)).toBe("Nov 1, 2025");
   });
 });

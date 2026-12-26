@@ -41,9 +41,12 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { startEngine, type AwayChild, type SetUpEnd } from "../packages/engine/src/index.ts";
+import type { ComputerHost } from "../packages/engine/src/computer.ts";
+import type { StartUpdate } from "../packages/engine/src/update-calls.ts";
 import type { ChatServiceConfig } from "../packages/engine/src/chat/service-config.ts";
 import type { GoogleOptions } from "../packages/engine/src/connections/accounts.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { freePort } from "../packages/engine/test/ports.ts";
 import { lookingAgents } from "./machine-box.ts";
 
 // Made up: no sign-in page, code or account is real.
@@ -75,9 +78,14 @@ export type SignInHere = {
   stopped: boolean;
   /** The person signs in to `agent` (or the named subscription it was for) on its page, and its program ends. */
   finish(agent: Agent): void;
+  /** The installer of `agent` ends, and its program is on the computer from then on. */
+  installed(agent: Agent): void;
 };
-/** The script a turn plays instead of saying `REPLY`, by its text; undefined for the usual one. */
-export type Play = (text: string) => ScriptStep[] | undefined;
+/**
+ * The script a turn plays instead of saying `REPLY`, by its text and the engine's note ahead of it;
+ * undefined for the usual one.
+ */
+export type Play = (text: string, context?: string) => ScriptStep[] | undefined;
 
 /**
  * `models` lets a check list models for each agent. Each agent uses its default otherwise.
@@ -85,7 +93,9 @@ export type Play = (text: string) => ScriptStep[] | undefined;
  * service behind Slack and Discord, with agents that can be held to only answering. `signInHere` lets a
  * sign-in on this computer start, by a stand-in; without it, one that tries to throws.
  * `namedSignedIn`: whether a named subscription's folder is found signed in before the check signs
- * it in; it is unless false.
+ * it in; it is unless false. `notHere`: agents whose program isn't on the computer until an install
+ * ends (`SignInHere.installed`); the installer is made up, and nothing runs it. `update` stands in
+ * for the program that updates the engine, and `mac` for the Mac its bots may use.
  */
 export async function startAccountsEngine(
   signedIn: Record<Agent, boolean>,
@@ -95,12 +105,18 @@ export async function startAccountsEngine(
     chat,
     signInHere = false,
     namedSignedIn = true,
+    notHere = [],
+    update,
+    mac,
   }: {
     models?: Partial<Record<Agent, readonly AgentModel[]>>;
     google?: GoogleOptions;
     chat?: ChatServiceConfig;
     signInHere?: boolean;
     namedSignedIn?: boolean;
+    notHere?: readonly Agent[];
+    update?: StartUpdate;
+    mac?: ComputerHost;
   } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
@@ -114,6 +130,7 @@ export async function startAccountsEngine(
   const signed = { ...signedIn };
   /** The named subscriptions' folders the check has signed in. */
   const namedIn = new Set<string>();
+  const missing = new Set<string>(notHere);
   const opened: Opened[] = [];
   const asked: SignInAsked[] = [];
   const sessions: SessionGiven[] = [];
@@ -135,14 +152,17 @@ export async function startAccountsEngine(
     }),
     // A named subscription's folder is signed in, unless `namedSignedIn` is false until the check
     // signs it in; the default is as the check says.
-    look: async (input) => ({
-      found: true,
-      signedIn:
-        input.home !== undefined
-          ? namedSignedIn || namedIn.has(input.home)
-          : signed[kind as Agent] === true,
-      ...(models[kind as Agent] ? { models: models[kind as Agent] } : {}),
-    }),
+    look: async (input) =>
+      missing.has(kind)
+        ? { found: false }
+        : {
+            found: true,
+            signedIn:
+              input.home !== undefined
+                ? namedSignedIn || namedIn.has(input.home)
+                : signed[kind as Agent] === true,
+            ...(models[kind as Agent] ? { models: models[kind as Agent] } : {}),
+          },
     async signInLaunch(input) {
       asked.push({ agent: kind, home: input.home, away: input.away === true });
       const command = await programOnPath(kind, input.env);
@@ -181,7 +201,9 @@ export async function startAccountsEngine(
         startTurn(turn) {
           turns.push({ agent: kind, text: turn.text, context: turn.context });
           // The script this turn plays is the last one ready; a check's own takes its place.
-          const played = plays.map((play) => play(turn.text)).find((steps) => steps !== undefined);
+          const played = plays
+            .map((play) => play(turn.text, turn.context))
+            .find((steps) => steps !== undefined);
           if (played !== undefined) script[script.length - 1] = played;
           script.push([{ type: "say", pieces: [REPLY] }]);
           return session.startTurn(turn);
@@ -232,6 +254,10 @@ export async function startAccountsEngine(
         else namedIn.add(folder);
         ended({ code: 0, signal: null, started: true });
       },
+      installed(agent) {
+        missing.delete(agent);
+        ended({ code: 0, signal: null, started: true });
+      },
     };
     here.push(kept);
     return {
@@ -260,8 +286,12 @@ export async function startAccountsEngine(
       ownerSecret: SECRET,
       agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
       env: { PATH: path },
+      // `restart` takes it again: no other test's server is given it meanwhile.
+      port: await freePort(),
       ...(google && { google }),
       ...(chat && { chat }),
+      ...(update && { update }),
+      ...(mac && { computerHost: mac }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
         start: startHere,
@@ -269,6 +299,13 @@ export async function startAccountsEngine(
         platform: "darwin",
         home: join(dir, "person"),
         canRun: () => true,
+        // Never fetched from an agent's maker.
+        fetch: async () => ({
+          ...{ status: 200, location: null, close() {} },
+          body: (async function* () {
+            yield new TextEncoder().encode("#!/bin/sh\nexit 3\n");
+          })(),
+        }),
       },
     } satisfies Parameters<typeof startEngine>[0];
     let engine = await startEngine(started);
@@ -366,6 +403,8 @@ export async function startAccountsEngine(
         owned.push(runtime);
         return serve(page, runtime);
       },
+      /** The owner's host, once `openAsOwner` started it. */
+      ownerHost: () => ownerHost!,
 
       /** Where this engine listens, for the owner's host of another check engine to attach to. */
       address,
@@ -443,7 +482,7 @@ export async function startAccountsEngine(
        */
       async restart() {
         await engine.close();
-        engine = await startEngine({ ...started, port: engine.port });
+        engine = await startEngine(started);
         const { port, engineId } = engine;
         for (const runtime of owned)
           await runtime.reattach({ port, ownerSecret: SECRET, engineId });

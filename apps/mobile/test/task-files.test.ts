@@ -1,10 +1,18 @@
-import { toBase64, type BridgeCommand, type BridgeResultFor, type FileRead } from "@clawtrate/core";
-import { expect, it } from "vitest";
+import {
+  toBase64,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type FileRead,
+  type TaskFileList,
+  type WorkMachine,
+} from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
 import { deferred } from "./fixtures/waits.ts";
 import {
   isHtmlSource,
   outsideSentence,
   previewBody,
+  previewVersion,
   readPreview,
   taskDocumentBytes,
   type FileSelection,
@@ -19,6 +27,7 @@ const file: FileSelection = {
   size: 4,
   updatedAt: 42,
 };
+const otto = { id: "otto", name: "Otto" };
 const bytes = Uint8Array.of(137, 80, 78, 71);
 const image: Extract<FileRead, { status: "content" }> = {
   status: "content",
@@ -70,7 +79,7 @@ it("F-319: collects every byte from the workspace reader the open task allows", 
       command.type === "readWorkspaceFile" ? image : { data: toBase64(bytes.subarray(2)) }
     ) as BridgeResultFor<C>;
   };
-  const result = await readPreview(send, file, "task", "otto", () => true);
+  const result = await readPreview(send, file, "task", otto, undefined, () => true);
   expect(result).toMatchObject({ status: "content", data: bytes });
   expect(commands).toEqual([
     { type: "readWorkspaceFile", botId: "otto", key: "task", path: file.path, size: file.size },
@@ -85,11 +94,80 @@ it("#2531: never reads a file the task changed outside the bot's folder, whateve
     return image as BridgeResultFor<C>;
   };
   const notes: FileSelection = { ...file, source: "task", name: "notes.md", path: "notes.md" };
-  expect(await readPreview(send, { ...notes, outside: true }, "task", "otto", () => true)).toEqual({
+  expect(
+    await readPreview(send, { ...notes, outside: true }, "task", otto, undefined, () => true),
+  ).toEqual({
     status: "failed",
     message: outsideSentence("notes.md"),
   });
   expect(commands).toEqual([]);
+});
+
+describe("a file the task changed on another computer", () => {
+  const studio = { id: "m1", name: "Studio", connected: true, lastSeenAt: 1 };
+  const report: FileSelection = {
+    ...file,
+    source: "task",
+    name: "report.md",
+    path: "report.md",
+    outside: true,
+    worksOn: "m1",
+  };
+  const opened = async (
+    machines: WorkMachine[] | undefined,
+    worksOn: string | undefined,
+  ): Promise<string> => {
+    const send: Parameters<typeof readPreview>[0] = async () => {
+      throw new Error("read");
+    };
+    const read = await readPreview(
+      send,
+      report,
+      "task",
+      { ...otto, worksOn },
+      machines,
+      () => true,
+    );
+    return read?.status === "failed" ? read.message : "";
+  };
+
+  it("#2531: one on a computer the app doesn't know is on another computer", async () => {
+    for (const machines of [undefined, [], [{ ...studio, id: "m2" }]])
+      expect(await opened(machines, "m1")).toBe(
+        "report.md is on another computer, so it can't be opened here.",
+      );
+  });
+
+  it("#2531: once the bot works at home or on a third computer, it is on that one", async () => {
+    for (const now of [undefined, "m2"])
+      expect(await opened([{ ...studio, sendsFiles: false }], now)).toBe(
+        "report.md is on Studio, so it can't be opened here.",
+      );
+  });
+
+  it("#2531: where Clawtrate there is too old to send files, to update it", async () => {
+    expect(await opened([{ ...studio, sendsFiles: false }], "m1")).toBe(
+      "Update Clawtrate on Studio to get files from there.",
+    );
+  });
+
+  it("#2531: to ask the bot to send it", async () => {
+    for (const machine of [studio, { ...studio, sendsFiles: true }])
+      expect(await opened([machine], "m1")).toBe("report.md is on Studio. Ask Otto to send it.");
+  });
+
+  it("#2531: of two files called report.md, each reloads for its own change", () => {
+    const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
+    const list = {
+      files: [
+        { ...row, workspacePath: null, size: null, updatedAt: 2, worksOn: "m1" },
+        { ...row, workspacePath: "report.md", size: 5, updatedAt: 1 },
+      ],
+    } as unknown as TaskFileList;
+    const here: FileSelection = { ...file, source: "task", name: "report.md", path: "report.md" };
+    expect(previewVersion(undefined, list, report)).toBe(JSON.stringify([2, []]));
+    expect(previewVersion(undefined, list, here)).toBe(JSON.stringify([1, []]));
+  });
 });
 
 it("F-449: releases a transfer meant only for Save when there is no preview", async () => {
@@ -105,7 +183,7 @@ it("F-449: releases a transfer meant only for Save when there is no preview", as
     commands.push(command);
     return (command.type === "readWorkspaceFile" ? read : undefined) as BridgeResultFor<C>;
   };
-  const result = await readPreview(send, archive, "task", "otto", () => true);
+  const result = await readPreview(send, archive, "task", otto, undefined, () => true);
   expect(result).toEqual({ status: read.status, facts: read.facts, limit: read.limit });
   expect(commands.slice(1)).toEqual([{ type: "releaseFile", id: "file" }]);
 });
@@ -120,7 +198,7 @@ it("releases a late file transfer and reads no further chunks once the reader le
     ) as BridgeResultFor<C>;
   };
   let current = true;
-  const result = readPreview(send, file, "task", "otto", () => current);
+  const result = readPreview(send, file, "task", otto, undefined, () => current);
   current = false;
   first.resolve(image);
   await expect(result).resolves.toBeNull();
@@ -164,7 +242,7 @@ it("F-242: a workspace file from the bot profile needs no task", async () => {
     commands.push(command);
     return { status: "missing", facts: null } satisfies FileRead as BridgeResultFor<C>;
   };
-  await readPreview(send, file, null, "otto", () => true);
+  await readPreview(send, file, null, otto, undefined, () => true);
   expect(commands).toEqual([
     { type: "readWorkspaceFile", botId: "otto", key: null, path: file.path, size: file.size },
   ]);

@@ -6,7 +6,7 @@ import {
   createEngineSession,
   createStartRecovery,
   engineLink,
-  NOT_CONNECTED,
+  BACK,
   RETRY_FIRST_MS,
   START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { phoneWifiHost, type OwnerEngine } from "../src/host/phone-wifi.ts";
 import { answerOtherComputerCommand, givenSetupLink } from "../src/main/other-computer-commands.ts";
 import {
   deviceNameOf,
@@ -310,7 +311,7 @@ describe("bots on another computer", () => {
     session.dispose();
   });
 
-  it("#4325 #4730 #4176: tells the other computer's engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files, as it pairs and once it is kept", async () => {
+  it("#4325 #4730 #4176 #5153: tells the other computer's engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files and a draft, as it pairs and once it is kept", async () => {
     const other = await otherComputer();
     /** What each socket dialled there said of the files and of the mark, in the order dialled. */
     const said: unknown[] = [];
@@ -324,7 +325,13 @@ describe("bots on another computer", () => {
         socket.send = (data: string) => {
           const { kind, payload } = JSON.parse(data);
           if (kind === "connection.understands")
-            said[index - 1] = [payload.files, payload.progress, payload.mailFiles, payload.t3Code];
+            said[index - 1] = [
+              payload.files,
+              payload.progress,
+              payload.mailFiles,
+              payload.t3Code,
+              payload.drafts,
+            ];
           send(data);
         };
         return socket as unknown as EngineSocket;
@@ -334,8 +341,8 @@ describe("bots on another computer", () => {
     await connectedTo(runtime, "studio");
     expect(dialled).toHaveLength(2);
     expect(said).toEqual([
-      [true, true, true, true],
-      [true, true, true, true],
+      [true, true, true, true, true],
+      [true, true, true, true, true],
     ]);
   });
 
@@ -847,6 +854,10 @@ describe("bots on another computer", () => {
       { kind: "here", current: true },
       { kind: "code", name: "studio", current: false, connected: false, ended: true, bots: [] },
     ]);
+    // Which engine it was is still said, so what was typed for it can go with it (#4124).
+    const { engineId } = (await store.load())!;
+    expect(engineId).toEqual(expect.any(String));
+    expect(runtime.client.state.botHomes?.[1]).toMatchObject({ gatewayId: null, engineId });
     expect(await store.load()).toMatchObject({
       name: "studio",
       device: { id: device!.id, token: "" },
@@ -1094,6 +1105,49 @@ describe("bots on another computer", () => {
     expect(givenSetupLink(" CLAWTRATE://enroll?secret=x\n")).toBe("clawtrate://enroll?");
     expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
+  });
+});
+
+describe("#2112: With Tailscale on this computer", () => {
+  it("discards the route after switching away and back with the same local connection", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+    );
+    const tunnel = { looking: false, working: false, available: true, on: false };
+    const route = Promise.withResolvers<unknown>();
+    const calls: string[] = [];
+    const owner: OwnerEngine = {
+      get state() {
+        return { connection: { ...local.client.state.connection, tunnel } };
+      },
+      async call(kind) {
+        calls.push(kind);
+        return route.promise;
+      },
+      onDevicePaired: () => () => {},
+    };
+    const host = phoneWifiHost(owner, {
+      isLocal: () => runtime.devicesOn()?.client === local.client,
+      subscribe: runtime.client.store.subscribe,
+    });
+    onTestFinished(() => host.stop());
+    const { gatewayId, hello } = local.client.state.connection;
+    const ask = () => host.tailscaleCode(gatewayId!, () => true);
+    const pending = ask();
+    expect(calls).toEqual(["tunnel.on"]);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await runtime.use("this");
+    expect(local.client.state.connection.hello).toBe(hello);
+    route.resolve({ result: "on", host: "homelab.pictures-only.ts.net" });
+    expect(await pending).toEqual({ kind: "failed", reason: "refused" });
+    await runtime.use("other");
+    await connectedTo(runtime, "studio");
+    expect(await ask()).toEqual({ kind: "failed", reason: "refused" });
+    expect(calls).toEqual(["tunnel.on"]);
   });
 });
 
@@ -1567,7 +1621,7 @@ describe("a computer added again while its connection was already gone", () => {
     at.silence();
     const { outcome } = await at.send("Prune the hedge");
     expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
-    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await outcome).toBe(BACK.lost);
     expect(await at.holds("Prune the hedge")).toBe(0);
     await expect.poll(async () => (await at.other.devices()).length).toBe(1);
   });
@@ -1600,7 +1654,7 @@ describe("a computer added again while its connection was already gone", () => {
     const lost = await at.send("Prune the hedge");
     const got = await at.send("Which seeds came?", second);
     expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
-    expect(await lost.outcome).toBe(NOT_CONNECTED);
+    expect(await lost.outcome).toBe(BACK.lost);
     expect(await got.outcome).toBe("unanswered");
     expect(await at.holds("Prune the hedge")).toBe(0);
     expect(await at.holds("Which seeds came?", second)).toBe(1);
@@ -1619,7 +1673,7 @@ describe("a computer added again while its connection was already gone", () => {
     at.held.hello = false;
     for (const go of at.held.go) go();
     expect(await adding).toEqual({ kind: "connected" });
-    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await outcome).toBe(BACK.lost);
   });
 
   it("#4401: a message still comes back when its connection is found gone while the new pairing is being written", async () => {
@@ -1639,7 +1693,7 @@ describe("a computer added again while its connection was already gone", () => {
     );
     write.release();
     expect(await adding).toEqual({ kind: "connected" });
-    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await outcome).toBe(BACK.lost);
     expect(await at.holds("Prune the hedge")).toBe(0);
   });
 
@@ -1673,8 +1727,8 @@ describe("a computer added again while its connection was already gone", () => {
     expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
     await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
     const removing = at.runtime.forget(id);
-    // The message can't be asked about any more: it is never said to be unsent.
-    expect(await outcome).toBe("unanswered");
+    // The message can't be asked about any more: it comes back as one that may have arrived.
+    expect(await outcome).toBe(BACK.unsure);
     at.held.hello = false;
     for (const go of at.held.go) go();
     expect(await removing).toEqual({ state: "removed" });

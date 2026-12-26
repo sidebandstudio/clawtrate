@@ -71,9 +71,16 @@ export function rangeText(rows: string[][], range: CellRange): string {
     .join("\n");
 }
 
-/** A cell in a Markdown table: a pipe escaped, a line break as `<br>`; nothing else changed. */
+/**
+ * A cell in a Markdown table: a pipe escaped, a backslash that would escape what follows it written
+ * twice (#1514), a line break as `<br>`; nothing else changed. A cell's last backslash stands
+ * before the space that ends the cell, and escapes nothing.
+ */
 export const markdownField = (cell: string) =>
-  cell.replaceAll("|", "\\|").replace(/\r\n|\r|\n/g, "<br>");
+  cell
+    .replace(/\\(?=[!-/:-@[-`{-~\r\n])/g, "\\\\")
+    .replaceAll("|", "\\|")
+    .replace(/\r\n|\r|\n/g, "<br>");
 
 /** The heading and `rows` (the rows shown, in their order) as a Markdown table. */
 export function markdownTable(head: string[], rows: string[][]): string {

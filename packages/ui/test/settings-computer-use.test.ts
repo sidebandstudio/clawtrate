@@ -388,10 +388,10 @@ describe("#4657: Settings › Computer use's Mac permissions", () => {
     expect(mac.reads()).toBe(0);
   });
 
-  it("#4657: one the app can't tell shows no state, never Off, and an empty answer shows no group", async () => {
+  it("#4657: one the app can't tell shows no state, never Off, and says so to a screen reader; an empty answer shows no group", async () => {
     const one = await mount(stateOf([PIP]), macOf([{ recording: true }]));
     expect(one.text(one.find("computer-use-accessibility")[0]!)).toBe(
-      `${W.accessibility}${W.accessibilityLine}`,
+      `${W.accessibility}${W.accessibilityLine}${W.unknown(W.accessibility)}`,
     );
     vi.unstubAllGlobals();
     const none = await mount(stateOf([PIP]), macOf([{}]));
@@ -411,8 +411,27 @@ describe("#4657: Settings › Computer use's Mac permissions", () => {
     expect(mac.reads()).toBe(2);
     expect(page.text(page.find("computer-use-recording")[0]!)).toContain(W.on);
     await page.focus();
-    expect(page.find("computer-use-permissions")).toEqual([]);
+    expect(page.text(page.find("computer-use-recording")[0]!)).not.toContain(W.on);
     vi.unstubAllGlobals();
+  });
+
+  it("#5649: a read that fails, the first or a later one, keeps the two rows without On or Off, and the next good one says it again", async () => {
+    const row = (name: string, line: string) => `${name}${line}${W.unknown(name)}`;
+    for (const before of [[], [{ recording: true, accessibility: false }]]) {
+      const mac = macOf([...before, new Error("failed"), { recording: true, accessibility: true }]);
+      const page = await mount(stateOf([PIP]), mac);
+      if (before.length > 0) await page.focus();
+      expect(page.text(page.find("computer-use-recording")[0]!)).toBe(
+        row(W.recording, W.recordingLine),
+      );
+      expect(page.text(page.find("computer-use-accessibility")[0]!)).toBe(
+        row(W.accessibility, W.accessibilityLine),
+      );
+      expect(page.text(page.find("computer-use")[0]!)).not.toContain(W.permissions("this Mac"));
+      await page.focus();
+      expect(page.text(page.find("computer-use-accessibility")[0]!)).toContain(W.on);
+      vi.unstubAllGlobals();
+    }
   });
 });
 

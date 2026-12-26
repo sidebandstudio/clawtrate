@@ -16,13 +16,25 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
 const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
+/** The system's action sheets shown, each with what it offers and how to choose. */
+const sheets = vi.hoisted(
+  () => [] as Array<{ options: Record<string, unknown>; choose: (index: number) => void }>,
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
+  ActionSheetIOS: {
+    showActionSheetWithOptions: (
+      options: Record<string, unknown>,
+      choose: (index: number) => void,
+    ) => sheets.push({ options, choose }),
+    dismissActionSheet: () => {},
+  },
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     announceForAccessibilityWithOptions: vi.fn(),
@@ -156,6 +168,7 @@ const onTask = vi.fn();
 afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
+  sheets.length = 0;
   vi.unstubAllGlobals();
   send.mockReset();
   onBack.mockReset();
@@ -292,6 +305,29 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   expect(onRoutine).toHaveBeenCalledWith(created.id, pip.id);
 });
 
+it("#5956: a weekly routine chooses its day, named in full, with the system's picker, and saves that day", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "createRoutine" ? { status: "saved", routine: makeRoutine() } : EMPTY_RUNS,
+  );
+  await render(fixture({ admin: true, routines: [] }), null);
+  await press("new-routine");
+  await pick("routine-bot-picker", pip.id);
+  await typeText("routine-name", "Weekly review");
+  await typeText("routine-instruction", "Review the week.");
+  await pick("routine-when", "weekly");
+  expect(byId("routine-day").props.label).toBe("Day");
+  expect(byId("routine-day").props.selection).toBe(1);
+  expect(byId("routine-day-1").props.children).toBe("Monday");
+  expect(byId("routine-day-0").props.children).toBe("Sunday");
+  await pick("routine-day", 3);
+  expect(byId("routine-day").props.selection).toBe(3);
+  await press("routine-editor-save");
+  const [created] = send.mock.calls.filter(([c]) => c.type === "createRoutine");
+  expect(created![0]).toMatchObject({
+    input: { schedule: { kind: "cron", expr: expect.stringMatching(/ \* \* 3$/u) } },
+  });
+});
+
 it("F-189: edits an existing routine from its detail screen and sends original and edited fields", async () => {
   const updated = makeRoutine({
     name: "Morning summary",
@@ -335,6 +371,26 @@ it("F-189: edits an existing routine from its detail screen and sends original a
     stamp: { gatewayId: "engine-alder", target: 7 },
   });
   expect(allById("routine-editor")).toHaveLength(0);
+});
+
+it("#3617: someone else's routine opens with its name and words only read, in the Bot row's grey, and why, while its time can change", async () => {
+  const theirs: Routine = { ...initialRoutine, cantReword: true, whose: { name: "Sam" } };
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ routines: [theirs] }), theirs.id);
+  await press("routine-edit");
+  for (const field of ["routine-name", "routine-instruction"]) {
+    expect(off(field), field).toBe(true);
+    expect(modifierOf(byId(field).props, "foregroundStyle"), field).toEqual({
+      type: "hierarchical",
+      style: "secondary",
+    });
+  }
+  expect(off("routine-when")).toBeFalsy();
+  // The page under the sheet says it too.
+  expect(allById("routine-theirs").map(textOf)).toEqual([
+    "Only Sam can change what this routine says or run it now.",
+    "Only Sam can change what this routine says or run it now.",
+  ]);
 });
 
 it("F-189: a refused save explains why, scrubs secrets, and keeps everything typed", async () => {
@@ -469,6 +525,15 @@ it("F-189: offers the Bot as a system choice even with a single bot", async () =
   expect(modifierOf(byId(`routine-bot-${alder.id}`).props, "tag")).toBe(alder.id);
 });
 
+it("#6033: the form tints its pickers with an accent iOS draws in light or dark itself, not the look it opened in", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ admin: true }), null);
+  await press("new-routine");
+  expect(modifierOf(byId("routine-editor").props, "tint")).toEqual({
+    dynamic: { light: themeFor("light").c.accent, dark: themeFor("dark").c.accent },
+  });
+});
+
 it("#3473: New and Edit open as a system sheet with its own bar, titled for what they do, with their fields", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
   await render(fixture({ admin: true }), null);
@@ -487,7 +552,7 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   // The form keeps the app's page colour and tint; Cancel takes the label colour and Save the accent.
   const dark = themeFor("dark").c;
   expect(modifierOf(byId("routine-editor").props, "background")).toBe(dark.bg);
-  expect(modifierOf(byId("routine-editor").props, "tint")).toBe(dark.accent);
+  expect(modifierOf(byId("routine-editor").props, "tint")).toBe(NATIVE_ACCENT);
   expect(modifierOf(stack().props, "tint")).toBe(dark.text);
   expect(modifierOf(byId("routine-editor-save").props, "tint")).toBe(dark.accent);
   expect(byId("routine-name").props.placeholder).toBe("Morning check-in");
@@ -521,6 +586,7 @@ it("#3473: Cancel closes the sheet and sends nothing", async () => {
   await press("new-routine");
   await typeText("routine-name", "Never sent");
   await press("routine-editor-cancel");
+  await act(async () => sheets[0]!.choose(0));
   expect(allById("routine-editor")).toHaveLength(0);
   expect(view!.root.findAllByType(nativeType("Modal"))).toHaveLength(0);
   expect(send.mock.calls.filter(([c]) => c.type === "createRoutine")).toHaveLength(0);
@@ -675,6 +741,8 @@ it("#3473: a failed save shows its banner, and the sheet can't be closed while s
   await press("routine-editor-cancel");
   await act(async () => sheet().props.onRequestClose());
   expect(allById("routine-editor")).toHaveLength(1);
+  // Nothing asks while the save is on its way: the sheet stays until its answer is there.
+  expect(sheets).toHaveLength(0);
 
   await act(async () => pending.resolve({ status: "refused", error: "The scheduler is busy." }));
   expect(textOf(byId("routine-editor-refused"))).toBe(
@@ -682,7 +750,57 @@ it("#3473: a failed save shows its banner, and the sheet can't be closed while s
   );
   expect(byId("routine-editor-save").props.label).toBe("Save");
   expect(off("routine-editor-cancel")).toBe(false);
+  // The change wasn't saved: a swipe asks, as Cancel does.
+  expect(sheet().props.allowSwipeDismissal).toBe(false);
+  await press("routine-editor-cancel");
+  await act(async () => sheets[0]!.choose(0));
+  expect(allById("routine-editor")).toHaveLength(0);
+});
+
+it("#5864: a changed routine, new or not, asks before Cancel or a swipe throws the change away; Keep editing keeps it and Discard closes, and an unchanged one closes at once", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ admin: true }), null);
+  await press("new-routine");
   expect(sheet().props.allowSwipeDismissal).toBe(true);
   await press("routine-editor-cancel");
   expect(allById("routine-editor")).toHaveLength(0);
+  expect(sheets).toHaveLength(0);
+
+  await press("new-routine");
+  await typeText("routine-name", "Garden notes");
+  expect(sheet().props.allowSwipeDismissal).toBe(false);
+  await press("routine-editor-cancel");
+  expect(sheets.map((each) => each.options)).toEqual([
+    {
+      title: "Discard changes?",
+      message: "Your changes to this routine haven't been saved.",
+      options: ["Discard", "Keep editing"],
+      destructiveButtonIndex: 0,
+      cancelButtonIndex: 1,
+      userInterfaceStyle: "dark",
+    },
+  ]);
+  await act(async () => sheets[0]!.choose(1));
+  expect(fieldText("routine-name")).toBe("Garden notes");
+  // A swipe on a sheet that can't be swiped away asks the same.
+  await act(async () => sheet().props.onRequestClose());
+  expect(sheets).toHaveLength(2);
+  await act(async () => sheets[1]!.choose(0));
+  expect(allById("routine-editor")).toHaveLength(0);
+
+  await render(fixture({ admin: true }), initialRoutine.id);
+  await press("routine-edit");
+  await press("routine-editor-cancel");
+  expect(allById("routine-editor")).toHaveLength(0);
+  expect(sheets).toHaveLength(2);
+  await press("routine-edit");
+  await typeText("routine-instruction", "Summarise this week's notes.");
+  await act(async () => sheet().props.onRequestClose());
+  expect(sheets).toHaveLength(3);
+  expect(allById("routine-editor")).toHaveLength(1);
+  await act(async () => sheets[2]!.choose(0));
+  expect(allById("routine-editor")).toHaveLength(0);
+  expect(
+    send.mock.calls.filter(([c]) => c.type === "createRoutine" || c.type === "updateRoutine"),
+  ).toEqual([]);
 });

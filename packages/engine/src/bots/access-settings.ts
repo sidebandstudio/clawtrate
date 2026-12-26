@@ -1,12 +1,16 @@
 // The settings that say what may reach a bot, or what it may do, which it changes for itself from
 // its chat (#3873), as entries of `setting-changes.ts`: which bots may message it, whether it reads
-// About you, and what it does without asking. Less goes at once; more always asks on a card.
+// About you, what it does without asking, and what it asks about before each use (#5129). Less goes
+// at once; more always asks on a card.
 import { cleanText, ruledOut, type AllowedAction } from "@clawtrate/agents";
 import { basename } from "node:path";
 import type { SettingEntry } from "../setting-changes.ts";
+import { settingKey, settingWritten } from "../setting-written.ts";
 import type { StateView } from "../types.ts";
 import type { BotClosedTo } from "../wire/frames.ts";
 import { allowedOfBot, putOnAllowed } from "./allowed.ts";
+import { asksFirstNamed } from "./ask-first.ts";
+import { askedDoing, ownOf, setToHold } from "./ask-words.ts";
 
 const PLACE = "the bot's settings";
 
@@ -21,7 +25,7 @@ const onlyIn = (list: Closed, than: Closed): string[] =>
   leftOut(list).filter((id) => !leftOut(than).includes(id));
 
 /** The most names a sentence gives in full. */
-const NAMES_SHOWN = 3;
+export const NAMES_SHOWN = 3;
 
 const nameOf = (state: StateView, id: string): string => state.bot(id)?.name ?? "a deleted bot";
 
@@ -113,11 +117,14 @@ function doing(action: AllowedAction): Doing {
     };
   }
   if (action.kind === "tool") {
-    const tool = cleanText(action.tool, COMMAND_CHARS);
-    const [before, may] = Object.hasOwn(TOOL_USES, action.tool)
-      ? TOOL_USES[action.tool]!
-      : [`using ${tool}`, `use ${tool}`];
-    return { before, may, back: `${before.charAt(0).toUpperCase()}${before.slice(1)}` };
+    const known = Object.hasOwn(TOOL_USES, action.tool) ? TOOL_USES[action.tool] : undefined;
+    const name = cleanText(action.tool, COMMAND_CHARS);
+    const tool = name === action.tool ? name : `${name}…`;
+    const [before, may] = known ?? [`using ${tool}`, `use ${tool}`];
+    return {
+      ...{ before, may, back: `${before.charAt(0).toUpperCase()}${before.slice(1)}` },
+      ...(known === undefined && tool !== action.tool && { whole: action.tool }),
+    };
   }
   const command = action.command.trim();
   const line = cleanText(command.split("\n")[0]!, COMMAND_CHARS);
@@ -127,6 +134,9 @@ function doing(action: AllowedAction): Doing {
     ...(shown !== action.command && { whole: action.command }),
   };
 }
+
+const isNames = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((each) => typeof each === "string");
 
 export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
   /** The bots it takes no message from: `of` is the bot, the value its `closedTo`. */
@@ -149,6 +159,7 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
           ? `Let ${bot.name} take messages from ${whomAgain(state, of, was, now)}?`
           : `Make ${bot.name} stop taking messages from ${whomNot(state, was, now)}?`,
         ...(whole !== undefined && { whole }),
+        ...(more && { standsFor: letIn(state, of, was, now) }),
       };
     },
   },
@@ -208,6 +219,68 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
           : `${bot.name} may ${may} without asking, as before.`,
         card: `Make ${bot.name} ask again before ${before}${once}?`,
         ...(whole !== undefined && { whole }),
+      };
+    },
+  },
+  /**
+   * One thing it asks the person about before each use: `of` is the bot and that entry
+   * (`asksFirstOf`), the value those of its tools that are on the bot's Ask first list.
+   */
+  "asks-first": {
+    command: "bot.update",
+    place: PLACE,
+    personsOnly: true,
+    read(state, of) {
+      const { botId, patterns } = asksFirstNamed(of);
+      const bot = state.bot(botId);
+      return bot && patterns.filter((each) => bot.askFirst.includes(each));
+    },
+    // Only ever adds: a bot takes nothing off its list, whatever it asks for.
+    write: (of, value) => ({
+      botId: asksFirstNamed(of).botId,
+      edit: { askFirst: { add: value } },
+    }),
+    // The person's Undo takes off what the line put on, and nothing else.
+    putBack(state, of, was, commandId) {
+      const { botId, patterns } = asksFirstNamed(of);
+      const bot = state.bot(botId);
+      if (bot === undefined || !isNames(was)) return { refused: "That bot does not exist." };
+      const added = patterns.filter((each) => !was.includes(each));
+      const askFirst = bot.askFirst.filter((each) => !added.includes(each));
+      return {
+        events: [
+          { kind: "bot.asks-first", payload: { botId, askFirst } },
+          ...settingWritten(state, settingKey("asks-first", of), commandId),
+        ],
+        effects: [],
+      };
+    },
+    words(state, of, from, to) {
+      const { botId, patterns } = asksFirstNamed(of);
+      const bot = state.bot(botId);
+      if (bot === undefined || !isNames(from) || !isNames(to)) return undefined;
+      // More of this one entry, and never less of it or any of another.
+      const adds =
+        to.length > from.length &&
+        from.every((each) => to.includes(each)) &&
+        to.every((each) => patterns.includes(each));
+      if (!adds) return undefined;
+      const doing = cleanText(askedDoing(patterns[0]!), COMMAND_CHARS);
+      // Under the line, in small: the rule it still needs to hold.
+      const holds = setToHold(patterns[0]!, bot.rules, [...bot.askFirst, ...to], bot.name);
+      return {
+        // The engine asks about its own tools at each call; its program is told as a run starts.
+        said: () =>
+          ownOf(patterns[0]!)
+            ? `${bot.name} now asks each time before ${doing}.`
+            : `From its next run, ${bot.name} asks each time before ${doing}.` +
+              (holds === null ? "" : `\n${holds}`),
+        undone:
+          from.length > 0
+            ? `${bot.name}'s Ask first list is as it was before.`
+            : `${doing.charAt(0).toUpperCase()}${doing.slice(1)} was taken off ${bot.name}'s Ask first list.`,
+        // Never shown: it is refused where another change would ask.
+        card: "",
       };
     },
   },

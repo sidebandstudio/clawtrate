@@ -6,6 +6,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -22,13 +24,14 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
-import { Refusal, refusalOf } from "../src/refusal.ts";
+import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
+  ATTEMPT_FILE,
   backFromNewer,
   clearAttempt,
   HOME_LOCK,
@@ -36,6 +39,8 @@ import {
   NewerVersionError,
   openedFor,
   openForStart,
+  readAttempt,
+  readBack,
   readSwitch,
   retireAtCommit,
   retireSwitch,
@@ -44,7 +49,13 @@ import {
   type HomeLock,
   type Opened,
 } from "../src/record-switch.ts";
-import { runBounded, runService, type ServiceRun } from "../src/service.ts";
+import {
+  runBounded,
+  runService,
+  SYSTEMD_UNIT,
+  type ServiceOptions,
+  type ServiceRun,
+} from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
   unpackedMatches,
@@ -62,12 +73,24 @@ import {
   type UpdateOptions,
   type UpdateRun,
 } from "../src/update.ts";
+import { LAST_UPDATE_FILE, readLastUpdate } from "../src/last-update.ts";
+import { outcomeOf } from "../src/update-calls.ts";
+import { lastUpdateOf } from "../src/update-status.ts";
 import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
-import { copyName, KEPT_MS, keptUntil, SWITCH_FILE, WRITTEN_FILE } from "../src/record-copy.ts";
-import { BEFORE_LAST_MIGRATION, createTask, sendMessage, taskIdOf } from "./helpers.ts";
+import {
+  copyName,
+  KEPT_MS,
+  keptUntil,
+  roomFor,
+  SWITCH_FILE,
+  WRITTEN_FILE,
+} from "../src/record-copy.ts";
+import { BEFORE_LAST_MIGRATION, createTask, othersKept, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
+/** The feed and its signature in one file, asked for first; a server without it answers 404. */
+const SIGNED = "https://feed.example/engine/feed.signed";
 const PACKAGE = "https://files.example/engine/package.tar.gz";
 const SYSTEM = "linux-x64";
 /** The team the stand-in `codesign` says signed every Node program. */
@@ -231,20 +254,24 @@ function layout(versions: readonly string[]) {
   return root;
 }
 
+/** What is directly in `folder`, but for what an update leaves about itself (#5167). */
+const names = (folder: string): string[] =>
+  readdirSync(folder)
+    .filter((name) => name !== LAST_UPDATE_FILE)
+    .sort();
+
 /** Every path under `root`, with a link's target, so a change anywhere shows. */
 function tree(root: string, under = ""): string[] {
-  return readdirSync(join(root, under))
-    .sort()
-    .flatMap((name) => {
-      const path = join(under, name);
-      const found = lstatSync(join(root, path));
-      if (found.isSymbolicLink()) return [`${path} -> ${readlinkSync(join(root, path))}`];
-      if (found.isDirectory()) return [`${path}/`, ...tree(root, path)];
-      return [`${path} ${readFileSync(join(root, path), "utf8").length}`];
-    });
+  return names(join(root, under)).flatMap((name) => {
+    const path = join(under, name);
+    const found = lstatSync(join(root, path));
+    if (found.isSymbolicLink()) return [`${path} -> ${readlinkSync(join(root, path))}`];
+    if (found.isDirectory()) return [`${path}/`, ...tree(root, path)];
+    return [`${path} ${readFileSync(join(root, path), "utf8").length}`];
+  });
 }
 
-type Body = Buffer | (() => Response);
+type Body = Buffer | string | (() => Response | Promise<Response>);
 
 interface Stand {
   root: string;
@@ -567,6 +594,15 @@ function engineOn(s: Stand, version: string): string | undefined {
   return version;
 }
 
+/** Stops the engine running now, and lets go of its record and home. */
+function stopEngine(s: Stand): void {
+  s.held?.close();
+  s.held = undefined;
+  s.lock?.release();
+  s.lock = undefined;
+  s.engine = undefined;
+}
+
 /** What an engine of this build does at the end of its closed stretch. */
 function commit(s: Stand, db: DatabaseSync, version: string): void {
   markOpened(db, SCHEMA_VERSION);
@@ -574,16 +610,15 @@ function commit(s: Stand, db: DatabaseSync, version: string): void {
   retireAtCommit(s.home, version, s.root);
 }
 
-/** Installs the service from the layout's running version, as a person would have. */
-async function installService(s: Stand, platform: "linux" | "darwin" = "linux") {
-  const options = s.options();
-  await runService({
+/** `service install`, as a person runs it from the version that `change` names. */
+const serviceInstall = (
+  s: Stand,
+  change: Pick<ServiceOptions, "node" | "entry" | "version"> & Partial<ServiceOptions>,
+) =>
+  runService({
     argv: ["install", "--home", s.home],
-    platform,
+    platform: "linux",
     personHome: join(s.root, ".."),
-    node: options.node,
-    entry: options.entry,
-    version: options.version,
     path: "/usr/bin:/bin",
     env: {},
     unitFolder: s.unitFolder,
@@ -592,12 +627,39 @@ async function installService(s: Stand, platform: "linux" | "darwin" = "linux") 
     user: "person",
     // Set up as a person would have; the watch after starting it is service.test.ts's to check.
     watchMs: 0,
-    starter: s.starter,
+    starter: (command) =>
+      command[2] === "show"
+        ? Promise.resolve({
+            code: 0,
+            stdout: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n",
+            stderr: "",
+          })
+        : s.starter(command),
     ask: () => Promise.reject(new NoEngineError("no socket")),
     stdout: new Writable({ write: (_chunk, _encoding, done) => done() }),
+    ...change,
   });
+
+/** Installs the service from the layout's running version, as a person would have. */
+async function installService(s: Stand, platform: "linux" | "darwin" = "linux") {
+  const { node, entry, version } = s.options();
+  await serviceInstall(s, { platform, node, entry, version, starter: s.starter });
   s.service.length = 0;
 }
+
+/** `feed` and its signature in one file, as the site writes it. */
+const inOne = (feed: Buffer, signed = signature(feed)): Buffer =>
+  Buffer.concat([Buffer.from(`${signed.toString().trimEnd()}\n`), feed]);
+/** `file` with the byte at `at` another one. */
+function changed(file: Buffer, at: number): Buffer {
+  const other = Buffer.from(file);
+  const place = at < 0 ? other.length + at : at;
+  other[place] = other[place] === 0x41 ? 0x42 : 0x41;
+  return other;
+}
+/** One file with a rightly signed feed of `size` bytes. */
+const signedPast = (feed: Buffer, size: number): Buffer =>
+  inOne(Buffer.concat([feed, Buffer.alloc(size - feed.length, 0x20)]));
 
 /** Serves `archive` as the package, with a feed for it signed by the test's key. */
 function serve(s: Stand, archive: Buffer, change: FeedChange = {}) {
@@ -606,6 +668,41 @@ function serve(s: Stand, archive: Buffer, change: FeedChange = {}) {
   s.bodies.set(`${FEED}.sig`, signature(feed));
   s.bodies.set(PACKAGE, archive);
   return feed;
+}
+
+/**
+ * What makes a run of `update` meet a `service install`, run by `version`, before each question to
+ * the engine and before and after each step of the service; and what each of those said.
+ */
+function withInstalls(s: Stand, version: string) {
+  const { ask: answer, node, entry } = s.options([], { version });
+  const said: string[] = [];
+  const ask = async (home: string): Promise<ControlAnswer> => {
+    const given = await answer(home);
+    return given.ok ? given : { ...given, service: true };
+  };
+  const install = () =>
+    serviceInstall(s, { node, entry, version, ask }).then(
+      () => void said.push("ran"),
+      (error: unknown) => void said.push(refusalOf(error as Error)),
+    );
+  const change: Pick<UpdateOptions, "ask" | "service"> = {
+    ask: async (home) => {
+      await install();
+      return ask(home);
+    },
+    service: {
+      unitFolder: s.unitFolder,
+      uid: 501,
+      starter: async (command) => {
+        await install();
+        const ran = await s.starter(command);
+        await install();
+        return ran;
+      },
+    },
+  };
+  return { said, change };
 }
 
 const restarts = (s: Stand) => s.service.filter((command) => command.includes("restart")).length;
@@ -620,14 +717,14 @@ describe("update", () => {
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
     expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
     // 0.9.0 is gone; nothing of the download is left.
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
     expect(readFileSync(join(s.root, "2.0.0", "manifest.json"), "utf8")).toBe(
       '{"version":"2.0.0"}',
     );
     // The version's folder is closed, as an install over SSH makes it.
     expect(lstatSync(join(s.root, "2.0.0")).mode & 0o777).toBe(0o700);
     // The feed, its signature, then the package, in that order and nothing else.
-    expect(s.fetched).toEqual([FEED, `${FEED}.sig`, PACKAGE]);
+    expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`, PACKAGE]);
     expect(restarts(s)).toBe(1);
     expect(s.engine).toBe("2.0.0");
     // The new version's own answer, with nothing of the caller's environment; no codesign on Linux.
@@ -687,7 +784,7 @@ describe("update", () => {
     s.bodies.set(FEED, () => new Response(null, { status: 302, headers: { location: mirror } }));
     s.bodies.set(mirror, feed);
     expect(await s.update(["--json"])).toBeUndefined();
-    expect(s.fetched).toEqual([FEED, mirror, `${FEED}.sig`, PACKAGE]);
+    expect(s.fetched).toEqual([SIGNED, FEED, mirror, `${FEED}.sig`, PACKAGE]);
 
     const t = stand();
     serve(t, archive);
@@ -696,7 +793,96 @@ describe("update", () => {
       () => new Response(null, { status: 302, headers: { location: "http://feed.example/x" } }),
     );
     expect(await t.update(["--json"])).toBe("no-feed");
-    expect(t.fetched).toEqual([FEED]);
+    expect(t.fetched).toEqual([SIGNED, FEED]);
+  });
+
+  it("#5683: reads the feed and its signature from one file, so two of different releases beside it change nothing", async () => {
+    const s = stand();
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(SIGNED, inOne(feed));
+    // As the site's cache can hold them for some minutes: the new feed, the signature before it.
+    s.bodies.set(`${FEED}.sig`, signature(Buffer.from("the feed before")));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(s.fetched).toEqual([SIGNED, PACKAGE]);
+  });
+
+  it("#5683: a feed at another name has no such file beside it, and none is asked for", async () => {
+    const s = stand();
+    const other = "https://feed.example/engine/latest.json";
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(other, feed);
+    s.bodies.set(`${other}.sig`, signature(feed));
+    expect(await s.update(["--json"], { feed: other })).toBeUndefined();
+    expect(s.fetched).toEqual([other, `${other}.sig`, PACKAGE]);
+  });
+
+  it("#5683: takes a feed of the largest size from the one file", async () => {
+    const s = stand();
+    s.bodies.set(SIGNED, signedPast(serve(s, systemPackage("2.0.0")), 16 * 1024));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, PACKAGE]);
+  });
+
+  it("#5683: a redirect to an address with no such file leads to the two as well", async () => {
+    const s = stand();
+    serve(s, systemPackage("2.0.0"));
+    const moved = "https://mirror.example/feed.signed";
+    s.bodies.set(SIGNED, () => new Response(null, { status: 302, headers: { location: moved } }));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, moved, FEED, `${FEED}.sig`, PACKAGE]);
+  });
+
+  describe("#5683: the one file is refused, and the two beside it, though right, are never read", () => {
+    const line = (feed: Buffer) => signature(feed).toString().trimEnd();
+    it.each<[string, (feed: Buffer) => Body, string]>([
+      [
+        "signed by another key",
+        (feed) => inOne(feed, signature(feed, OTHER.privateKey)),
+        "bad-signature",
+      ],
+      ["with one byte of the feed changed", (feed) => changed(inOne(feed), -2), "bad-signature"],
+      [
+        "with one byte of the signature changed",
+        (feed) => changed(inOne(feed), 3),
+        "bad-signature",
+      ],
+      ["with an empty line before the feed", (feed) => `${line(feed)}\n\n${feed}`, "bad-signature"],
+      [
+        "with an empty line before the signature",
+        (feed) => `\n${line(feed)}\n${feed}`,
+        "bad-signature",
+      ],
+      ["with a space after the signature", (feed) => `${line(feed)} \n${feed}`, "bad-signature"],
+      ["cut in the feed", (feed) => inOne(feed).subarray(0, 200), "bad-signature"],
+      ["cut in the signature", (feed) => inOne(feed).subarray(0, 50), "bad-signature"],
+      ["with no line break at all", (feed) => `${line(feed)}${feed}`, "bad-signature"],
+      ["that is empty", () => "", "bad-signature"],
+      ["with a feed past its bound", (feed) => signedPast(feed, 16 * 1024 + 1), "no-feed"],
+      ["past both bounds", (feed) => signedPast(feed, 17 * 1024), "no-feed"],
+      ["the server fails to give", () => () => new Response(null, { status: 503 }), "no-feed"],
+      ["the server refuses", () => () => new Response(null, { status: 403 }), "no-feed"],
+      [
+        "the server says is gone for good",
+        () => () => new Response(null, { status: 410 }),
+        "no-feed",
+      ],
+      ["that never comes", () => () => Promise.reject(new Error("reset")), "no-feed"],
+      [
+        "sent on to plain http",
+        () => () =>
+          new Response(null, { status: 302, headers: { location: "http://feed.example/x" } }),
+        "no-feed",
+      ],
+    ])("%s", async (_which, body, reason) => {
+      const s = stand();
+      s.bodies.set(SIGNED, body(serve(s, systemPackage("2.0.0"))));
+      const before = tree(s.root);
+      expect(await s.update(["--json"])).toBe(reason);
+      expect(s.fetched).toEqual([SIGNED]);
+      expect(s.printed()).toBe("");
+      expect(tree(s.root)).toEqual(before);
+    });
   });
 
   it("takes a package in GNU's format", async () => {
@@ -713,7 +899,7 @@ describe("update", () => {
     expect(await s.update(["--json"])).toBeUndefined();
     expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
     expect(tree(s.root)).toEqual(before);
-    expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+    expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
   });
 
   describe("--check", () => {
@@ -725,7 +911,7 @@ describe("update", () => {
       expect(await s.update(["--check", "--json"])).toBeUndefined();
       expect(JSON.parse(s.printed())).toEqual({ available: "2.0.0", current: "1.0.0" });
       expect(tree(s.root)).toEqual(before);
-      expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+      expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
       expect(s.service).toEqual([]);
     });
 
@@ -1038,7 +1224,7 @@ describe("update", () => {
         expect(readdirSync(outside)).toEqual([]);
         expect(s.service).toEqual([]);
         // Nothing after the signature is read from a feed that did not pass it.
-        if (reason === "bad-signature") expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+        if (reason === "bad-signature") expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
         // An archive's listing is read, and refused, before `tar` sees it.
         const listed = ["climbs", "absolute", "pointing", "pax", "beside", "missing", "magic"];
         if ([...listed, "GNU", "set-", "writable", "Unicode"].some((w) => cause.includes(w))) {
@@ -1225,7 +1411,7 @@ describe("update", () => {
           ),
       );
       const first = s.update(["--json"]);
-      await expect.poll(() => s.fetched.length).toBe(1);
+      await expect.poll(() => s.fetched.length).toBe(2);
       // Its pid, and when its process started.
       expect(readFileSync(join(s.root, UPDATE_LOCK), "utf8")).toBe(
         `${process.pid} ${processStartedAt(process.pid)}\n`,
@@ -1233,7 +1419,7 @@ describe("update", () => {
       await expect(runUpdate(s.options(["--json"]))).rejects.toThrow(
         new Refusal("Another update of this engine is running; nothing is changed.", "busy"),
       );
-      expect(s.fetched).toEqual([FEED]);
+      expect(s.fetched).toEqual([SIGNED, FEED]);
       open();
       expect(await first).toBeUndefined();
       expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
@@ -1265,7 +1451,7 @@ describe("update", () => {
         const held = what === "its pid there" || what === "its pid and its start there";
         expect(await s.update(["--json"]), what).toBe(held ? "busy" : undefined);
         expect(existsSync(lock), what).toBe(held);
-        expect(s.fetched.length, what).toBe(held ? 0 : 2);
+        expect(s.fetched, what).toEqual(held ? [] : [SIGNED, FEED, `${FEED}.sig`]);
         expect(
           readdirSync(s.root).filter((name) => name.startsWith(".update-")),
           what,
@@ -1284,7 +1470,7 @@ describe("update", () => {
       chmodSync(join(s.root, "0.9.0"), 0o500);
       serve(s, systemPackage("2.0.0"));
       expect(await s.update(["--json"])).toBeUndefined();
-      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
     });
 
     it("removes what earlier runs left in the root at the start of a run, following no link", async () => {
@@ -1303,7 +1489,7 @@ describe("update", () => {
       mkdirSync(join(s.root, "1.0.0", ".update-mine"));
       serve(s, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
       expect(await s.update(["--json"])).toBeUndefined();
-      expect(readdirSync(s.root).sort()).toEqual([".other", "1.0.0", "current"]);
+      expect(names(s.root)).toEqual([".other", "1.0.0", "current"]);
       expect(existsSync(join(s.root, "1.0.0", ".update-mine"))).toBe(true);
       expect(readdirSync(outside)).toEqual(["theirs"]);
     });
@@ -1328,7 +1514,7 @@ describe("update", () => {
         }
         serve(s, tarOf(packageItems("2.0.0")));
         expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
-        expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+        expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
       },
     );
   });
@@ -1369,7 +1555,7 @@ describe("update", () => {
       expect(missing).toBe(0);
       expect(read).toBeGreaterThan(0);
       expect(swaps).toBeGreaterThan(100);
-      expect(readdirSync(root).sort()).toEqual(["1.0.0", "2.0.0", "current"]);
+      expect(names(root)).toEqual(["1.0.0", "2.0.0", "current"]);
     });
 
     it("after a crash between the move and the swap, runs on and takes the folder left", async () => {
@@ -1385,6 +1571,24 @@ describe("update", () => {
     });
   });
 
+  it("#4124: while it goes on, service install from the new version never starts the engine once more", async () => {
+    const s = stand();
+    // Its engine says which start it is, and the update waits for one start to hold.
+    s.marks = true;
+    await installService(s);
+    const file = join(s.unitFolder, SYSTEMD_UNIT);
+    const unit = readFileSync(file, "utf8");
+    serve(s, systemPackage("2.0.0"));
+    const { said, change } = withInstalls(s, "2.0.0");
+    expect(await s.update(["--json"], change)).toBeUndefined();
+    expect(s.engine).toBe("2.0.0");
+    expect(restarts(s)).toBe(1);
+    expect(readFileSync(file, "utf8")).toBe(unit);
+    // Refused until the new version answers; then there is nothing left for it to do.
+    expect(said[0]).toBe("busy");
+    expect(new Set(said)).toEqual(new Set(["busy", "ran"]));
+  });
+
   describe("going back", () => {
     it("happens by itself when the new version's engine does not come up", async () => {
       const s = stand();
@@ -1397,7 +1601,7 @@ describe("update", () => {
       // Restarted on the new version, then on the old; the new folder is not kept.
       expect(restarts(s)).toBe(2);
       expect(s.engine).toBe("1.0.0");
-      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
+      expect(names(s.root)).toEqual(["1.0.0", "current"]);
     });
 
     it("says so to a person, naming only the version that ran", async () => {
@@ -1427,6 +1631,31 @@ describe("update", () => {
       expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
       expect(restarts(s)).toBe(2);
       expect(s.engine).toBeUndefined();
+      // #5167: `status` never says that it went through.
+      expect(lastUpdateOf(s.root, s.home)).toMatchObject({ result: "unfinished", to: "2.0.0" });
+    });
+
+    it("#4124: says how to start it with the launcher's whole path, where it is there", async () => {
+      const s = stand();
+      await installService(s);
+      s.up = () => false;
+      serve(s, systemPackage("2.0.0"));
+      const program = "~/.local/bin/clawtrate-engine";
+      await expect(runUpdate(s.options([], { program }))).rejects.toThrow(
+        `To start it: ${program} service install`,
+      );
+    });
+
+    it("#4124: says how to see why an earlier update isn't finished with the whole path too", async () => {
+      const s = stand();
+      await installService(s);
+      mkdirSync(s.home, { recursive: true });
+      // A switch between two versions `current` is on neither of: this run can't finish it.
+      writeSwitch({ from: "0.8.0", to: "0.9.0", kept: undefined, home: s.home, schema: BEFORE });
+      const program = "~/.local/bin/clawtrate-engine";
+      await expect(runUpdate(s.options([], { program }))).rejects.toThrow(
+        `An earlier update of this engine is not finished; nothing is changed. To see why: ${program} status`,
+      );
     });
 
     it("by --back says its own sentences when the version kept does not come up", async () => {
@@ -1468,6 +1697,30 @@ describe("update", () => {
       expect(s.fetched).toEqual([]);
       expect(restarts(s)).toBe(1);
       expect(s.engine).toBe("1.0.0");
+    });
+
+    it("#4124: while it goes on, service install never starts the version it leaves, nor the other one again", async () => {
+      for (const version of ["1.0.0", "2.0.0"]) {
+        const s = stand();
+        await installService(s);
+        serve(s, systemPackage("2.0.0"));
+        expect(await s.update(["--json"])).toBeUndefined();
+        const file = join(s.unitFolder, SYSTEMD_UNIT);
+        const unit = readFileSync(file, "utf8");
+        // The new version stays closed, which `service install` tries again at any other time.
+        s.engine = undefined;
+        s.heldOn = { version: "2.0.0", schema: 1 };
+        s.service.length = 0;
+        const { said, change } = withInstalls(s, version);
+        const back = s.update(["--back", "--json"], { version: "2.0.0", ...change });
+        expect(await back).toBeUndefined();
+        expect(s.engine).toBe("1.0.0");
+        expect(restarts(s)).toBe(1);
+        expect(readFileSync(file, "utf8")).toBe(unit);
+        // Refused while the version it leaves was still closed; the one it went to may be looked at.
+        expect(said[0]).toBe("busy");
+        expect(new Set(said)).toEqual(new Set(version === "1.0.0" ? ["busy", "ran"] : ["busy"]));
+      }
     });
 
     it("refuses no-previous with no version kept", async () => {
@@ -1702,6 +1955,321 @@ const homeFiles = (s: Stand) =>
     )
     .sort();
 
+/** What an app or a bot is answered for `update`, by what its program prints. */
+const told = (s: Stand, change: Partial<UpdateOptions> = {}) =>
+  runUpdate(s.options(["--json"], change)).then(
+    () => outcomeOf(s.printed()),
+    (error: unknown) => outcomeOf(refusalJson(error)),
+  );
+
+describe("#5164: an update that doesn't go through says what was the matter", () => {
+  const FULL = Object.assign(new Error("ENOSPC: no space left on device, write"), {
+    ...{ code: "ENOSPC", syscall: "write" },
+  });
+  const failed = (reason: string) => ({ result: "failed", reason });
+
+  for (const [when, name] of [
+    ["the package is downloaded", "package.tar.gz"],
+    ["it is decompressed", "package.tar"],
+  ] as const)
+    it(`a disk that fills up while ${when} is a full disk, and nothing is changed`, async () => {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      const before = tree(s.root);
+      onTestFinished(() => (switchSeam.beforeWrite = undefined));
+      switchSeam.beforeWrite = (file) => {
+        if (file.endsWith(`/${name}`)) throw FULL;
+      };
+      expect(await told(s)).toEqual(failed("disk-full"));
+      expect(tree(s.root)).toEqual(before);
+      expect([s.engine, s.service]).toEqual(["1.0.0", []]);
+      // Any other error in the same place is the download's or the package's, as before.
+      switchSeam.beforeWrite = (file) => {
+        if (file.endsWith(`/${name}`)) throw new Error("another");
+      };
+      const other = name === "package.tar" ? "bad-package" : "bad-download";
+      expect(await told(s)).toEqual(failed(other));
+      switchSeam.beforeWrite = undefined;
+      expect(await told(s)).toMatchObject({ result: "updated" });
+    });
+
+  it("unpacking that fails is a full disk only where less was free than the package holds", async () => {
+    const s = stand();
+    const archive = systemPackage("2.0.0");
+    serve(s, archive);
+    const holds = gunzipSync(archive).length;
+    const before = tree(s.root);
+    const { run } = s.options();
+    /** `tar` as it ends on a full disk: it says only that it failed. */
+    const stops: UpdateRun = (command, options) =>
+      command[0] === "tar"
+        ? Promise.resolve({ code: 1, stdout: "", stderr: "" })
+        : run(command, options);
+    expect(await told(s, { run: stops, free: () => holds - 1 })).toEqual(failed("disk-full"));
+    // A broken package on a nearly full disk that still had the room for it.
+    expect(await told(s, { run: stops, free: () => holds })).toEqual(failed("bad-package"));
+    const unsaid = () => {
+      throw new Error("The system does not say.");
+    };
+    expect(await told(s, { run: stops, free: unsaid })).toEqual(failed("bad-package"));
+    expect(tree(s.root)).toEqual(before);
+    // One that unpacks whole all the same is used, whatever the system said was free.
+    expect(await told(s, { free: () => 0 })).toMatchObject({ result: "updated" });
+  });
+
+  it("a full disk at any other file is that too, a file that can't be changed is told as that, and an error that is no file's is neither", async () => {
+    for (const [error, reason] of [
+      [FULL, "disk-full"],
+      [Object.assign(new Error("over"), { code: "EDQUOT", syscall: "write" }), "disk-full"],
+      [Object.assign(new Error("no"), { code: "EACCES", syscall: "rename" }), "failed"],
+      [Object.assign(new Error("no"), { code: "ENOENT", syscall: "spawn tar" }), "unexpected"],
+      [new TypeError("A fault of the program's own."), "unexpected"],
+    ] as const) {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      expect(await told(s, { run: () => Promise.reject(error) }), error.message).toEqual(
+        failed(reason),
+      );
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    }
+  });
+
+  it("the terminal says what to do about a full disk and an error that is no file's", async () => {
+    for (const [error, line] of [
+      [
+        FULL,
+        "There is not enough free space on this computer for the update. Make some room, then run this again.",
+      ],
+      [
+        new Error("A fault of the program's own."),
+        "Something went wrong, and the update was not finished. Run this again in a minute.",
+      ],
+    ] as const) {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      const options = s.options([], { run: () => Promise.reject(error) });
+      await expect(runUpdate(options)).rejects.toThrow(line);
+    }
+  });
+});
+
+describe("#5167: what an update leaves about how it ended", () => {
+  const at = expect.any(Number);
+  const MOVED = { from: "1.0.0", to: "2.0.0" };
+  const said = (s: Stand) => lastUpdateOf(s.root, s.home);
+  /** With its service, and 2.0.0 offered. */
+  async function offered() {
+    const s = stand();
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    return s;
+  }
+  /** The run is killed once it has asked for something it never gets; its lock is left. */
+  const killedAt = (s: Stand, change: (reached: () => void) => Partial<UpdateOptions>) =>
+    new Promise<void>((resolve) => void s.update(["--home", s.home, "--json"], change(resolve)));
+  const inDownload = (s: Stand) => (reached: () => void) => {
+    const { fetch } = s.options();
+    const stops: UpdateFetch = (url, init) =>
+      url === PACKAGE ? (reached(), new Promise(() => {})) : fetch(url, init);
+    return { fetch: stops };
+  };
+  const inRestart = (s: Stand) => (reached: () => void) => ({
+    service: {
+      ...{ unitFolder: s.unitFolder, uid: 501 },
+      starter: () => (reached(), new Promise<ServiceRun>(() => {})),
+    },
+  });
+
+  it("#5167: one that went through, with its versions and times and nothing else, for the person alone", async () => {
+    const s = await offered();
+    const before = Date.now();
+    expect(said(s)).toBeUndefined();
+    expect(await s.update(["--home", s.home, "--json"])).toBeUndefined();
+    expect(said(s)).toEqual({ result: "updated", ...MOVED, begunAt: at, endedAt: at });
+    const { begunAt, endedAt } = said(s)!;
+    expect(begunAt).toBeGreaterThanOrEqual(before);
+    expect(endedAt).toBeGreaterThanOrEqual(begunAt!);
+    const file = join(s.root, LAST_UPDATE_FILE);
+    expect(lstatSync(file).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...said(s), home: s.home });
+    expect(readdirSync(s.root).filter((name) => name.startsWith("."))).toEqual([]);
+  });
+
+  it("#5167: one with no service to restart is installed, and going back is told as that", async () => {
+    const s = stand();
+    serve(s, systemPackage("2.0.0"));
+    await s.update(["--json"]);
+    expect(said(s)).toMatchObject({ result: "installed", ...MOVED });
+    await s.update(["--back", "--json"], { version: "2.0.0" });
+    expect(said(s)).toMatchObject({ result: "back", from: "2.0.0", to: "1.0.0", endedAt: at });
+  });
+
+  it("#5167: each reason it didn't go through for, and the step it was at", async () => {
+    const feedOf = (change: FeedChange) => (s: Stand) =>
+      void serve(s, systemPackage("2.0.0"), change);
+    const fails = (error: Error): Partial<UpdateOptions> => ({ run: () => Promise.reject(error) });
+    const error = (code: string, syscall: string) =>
+      Object.assign(new Error(code), { code, syscall });
+    const cases: [string, string, ((s: Stand) => void) | undefined, Partial<UpdateOptions>?][] = [
+      ["no-feed", "look", (s) => s.bodies.clear()],
+      ["bad-signature", "look", (s) => s.bodies.set(`${FEED}.sig`, Buffer.from("no"))],
+      [
+        ...(["bad-feed", "look"] as const),
+        (s) => {
+          s.bodies.set(FEED, Buffer.from("{}"));
+          s.bodies.set(`${FEED}.sig`, signature(Buffer.from("{}")));
+        },
+      ],
+      ["no-file", "look", undefined, { arch: "riscv64" }],
+      ["not-newer", "look", feedOf({ version: "0.9.0" })],
+      ["bad-download", "download", (s) => s.bodies.delete(PACKAGE)],
+      ["bad-package", "check", (s) => serve(s, Buffer.from("no package"))],
+      ["busy", "look", (s) => mkdirSync(join(s.root, ".install-lock"))],
+      ["disk-full", "check", undefined, fails(error("ENOSPC", "write"))],
+      ["failed", "check", undefined, fails(error("EACCES", "rename"))],
+      ["unexpected", "check", undefined, fails(new TypeError("A fault of its own."))],
+    ];
+    for (const [reason, step, arrange, change] of cases) {
+      const s = await offered();
+      arrange?.(s);
+      expect(await s.update(["--home", s.home, "--json"], change), reason).toBe(reason);
+      expect(said(s), reason).toEqual({
+        ...{ result: "failed", reason, step, from: "1.0.0", begunAt: at, endedAt: at },
+        ...(step !== "look" && { to: "2.0.0" }),
+      });
+      expect(JSON.stringify(readLastUpdate(s.root))).not.toMatch(/EACCES|ENOSPC|fault|https/u);
+    }
+    const { s } = await migrating();
+    const { needed } = roomFor(s.home);
+    expect(await s.update(["--json"], { free: () => needed - 5 })).toBe("no-room");
+    expect(said(s)).toMatchObject({ result: "failed", reason: "no-room", step: "check" });
+    expect(said(s)!.missing).toBeGreaterThan(0);
+  });
+
+  it("#5167: one whose new version didn't start is told by the version it went back to", async () => {
+    const s = await offered();
+    s.up = (version) => version === "1.0.0";
+    expect(await s.update(["--home", s.home, "--json"])).toBe("rolled-back");
+    expect(said(s)).toEqual({ result: "rolled-back", ...MOVED, begunAt: at, endedAt: at });
+  });
+
+  it("#5167: one that goes on is running, and once its program is gone it was cut off", async () => {
+    const s = await offered();
+    await killedAt(s, inDownload(s));
+    // The lock names this process, which lives.
+    expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    // Another home of the same program is told that one runs, and nothing of it.
+    expect(lastUpdateOf(s.root, join(s.root, ".."))).toEqual({ result: "running" });
+    // Nor is what an earlier run left, cut off, taken for this one's before it has left its own.
+    const file = join(s.root, LAST_UPDATE_FILE);
+    const own = readFileSync(file, "utf8");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(own), begunAt: 1 }));
+    expect(said(s)).toEqual({ result: "running" });
+    writeFileSync(file, own);
+    // Only looked at: a gone run's lock is left where it is.
+    writeFileSync(join(s.root, UPDATE_LOCK), "1\n");
+    expect(said(s)).toEqual({ result: "cut-off", ...MOVED, begunAt: at });
+    expect(readFileSync(join(s.root, UPDATE_LOCK), "utf8")).toBe("1\n");
+    // The next one takes its place.
+    expect(await s.update(["--home", s.home, "--json"])).toBeUndefined();
+    expect(said(s)).toMatchObject({ result: "updated", ...MOVED });
+  });
+
+  it("#5167: one stopped in its switch is unfinished, also with nothing left of its start, until a run finishes or undoes it", async () => {
+    for (const comesUp of [true, false]) {
+      const s = await offered();
+      await killedAt(s, inRestart(s));
+      s.revive();
+      const { begunAt } = readLastUpdate(s.root)!;
+      expect(said(s)).toEqual({ result: "unfinished", ...MOVED, begunAt });
+      // As an older version left it.
+      const file = join(s.root, LAST_UPDATE_FILE);
+      const kept = readFileSync(file);
+      rmSync(file);
+      expect(said(s)).toEqual({ result: "unfinished", ...MOVED, begunAt: at });
+      writeFileSync(file, kept);
+      s.up = (version) => comesUp || version === "1.0.0";
+      await s.update(["--home", s.home, "--json"]);
+      const result = comesUp ? "updated" : "rolled-back";
+      expect(said(s)).toEqual({ result, ...MOVED, begunAt, endedAt: at });
+    }
+  });
+
+  it("#5167: one killed after its restart, whose engine took over by itself, went through", async () => {
+    const { s } = await migrating();
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update(["--json"]);
+    await s.killed;
+    s.revive();
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(said(s)).toEqual({ result: "updated", ...MOVED, begunAt: at });
+  });
+
+  it("#5167: nothing is said once an install put a version in use, the same one too, or of another home's", async () => {
+    const s = await offered();
+    await s.update(["--home", s.home, "--json"]);
+    expect(lastUpdateOf(s.root, join(s.root, ".."))).toBeUndefined();
+    // As the install script leaves it: `current` alone, made anew.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    swapLink(s.root, "current", "2.0.0");
+    expect(said(s)).toBeUndefined();
+    swapLink(s.root, "current", "1.0.0");
+    expect(said(s)).toBeUndefined();
+  });
+
+  it("#5167: a check, a refused going back and a second run leave it, and finding nothing newer ends a failed one", async () => {
+    const s = await offered();
+    s.bodies.delete(PACKAGE);
+    await s.update(["--home", s.home, "--json"]);
+    const failed = said(s);
+    expect(failed).toMatchObject({ reason: "bad-download" });
+    await s.update(["--check", "--json"]);
+    expect(await s.update(["--back", "--json"])).toBe("no-previous");
+    expect(said(s)).toEqual(failed);
+    writeFileSync(join(s.root, UPDATE_LOCK), `${process.pid}\n`);
+    expect(await s.update(["--home", s.home, "--json"])).toBe("busy");
+    expect(said(s)).toEqual({ result: "running" });
+    s.revive();
+    expect(said(s)).toEqual(failed);
+    serve(s, systemPackage("1.0.0"), { version: "1.0.0" });
+    await s.update(["--home", s.home, "--json"]);
+    expect(said(s)).toBeUndefined();
+    // One that went through stays the last.
+    serve(s, systemPackage("2.0.0"));
+    await s.update(["--home", s.home, "--json"]);
+    const through = said(s);
+    await s.update(["--home", s.home, "--json"], { version: "2.0.0" });
+    expect([through?.result, said(s)]).toEqual(["updated", through]);
+  });
+
+  it("#5167: an update goes through, or is refused, just the same where nothing can be left", async () => {
+    for (const comesUp of [true, false]) {
+      const s = await offered();
+      // Neither written over nor removed.
+      mkdirSync(join(s.root, LAST_UPDATE_FILE, "theirs"), { recursive: true });
+      s.up = (version) => comesUp || version === "1.0.0";
+      expect(await s.update(["--home", s.home, "--json"])).toBe(
+        comesUp ? undefined : "rolled-back",
+      );
+      expect(s.engine).toBe(comesUp ? "2.0.0" : "1.0.0");
+      expect(said(s)).toBeUndefined();
+      expect(readdirSync(s.root).filter((name) => name.startsWith("."))).toEqual([]);
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "#5167: with a program folder it can't write to, an update is refused as before, and nothing is said",
+    async () => {
+      const s = await offered();
+      chmodSync(s.root, 0o500);
+      onTestFinished(() => chmodSync(s.root, 0o700));
+      expect(await s.update(["--home", s.home, "--json"])).toBe("failed");
+      expect(said(s)).toBeUndefined();
+      expect([s.engine, s.service, s.fetched]).toEqual(["1.0.0", [], []]);
+    },
+  );
+});
+
 describe("an update that migrates the record", () => {
   it("50 to 51 failing before it opens: the old engine runs again on the record as it was", async () => {
     const { s, before } = await migrating();
@@ -1715,7 +2283,7 @@ describe("an update that migrates the record", () => {
     expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
     expect(existsSync(join(s.root, "previous"))).toBe(false);
     // 1.0.0 runs on a record it reads, so 2.0.0's folder goes, and the switch is retired.
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
+    expect(names(s.root)).toEqual(["1.0.0", "current"]);
     expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
     const [aside, ...more] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
     expect(more).toEqual([]);
@@ -1781,6 +2349,18 @@ describe("an update that migrates the record", () => {
     }
   });
 
+  it("#5164: says how much room is missing for the copy, and no other word has a number", async () => {
+    const { s } = await migrating();
+    const free = 1024 * 1024;
+    const { needed } = roomFor(s.home);
+    expect(await told(s, { free: () => free })).toEqual({
+      ...{ result: "failed", reason: "no-room", missing: needed - free },
+    });
+    expect(await told(s, { free: () => needed - 1 })).toMatchObject({ missing: 1 });
+    s.bodies.delete(FEED);
+    expect(await told(s)).toEqual({ result: "failed", reason: "no-feed" });
+  });
+
   it("without room for the copy, refuses before anything is switched or restarted", async () => {
     const { s, before } = await migrating();
     const tree0 = tree(s.root);
@@ -1844,7 +2424,7 @@ describe("an engine judged running", () => {
     expect(await s.update(["--json"])).toBe("rolled-back");
     expect(s.engine).toBe("1.0.0");
     expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
+    expect(names(s.root)).toEqual(["1.0.0", "current"]);
   });
 
   it("never rolls back one that migrated and opened to apps, though it then ends again and again", async () => {
@@ -1908,9 +2488,10 @@ describe("after an update that migrated the record", () => {
     expect(await s.update(["--json"])).toBe("not-running");
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
     expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
     // 1.0.0 put its record back, verified, before it failed: that switch is over.
     expect(readSwitch(s.home)).toBeUndefined();
+    expect(lastUpdateOf(s.root, s.home)).toMatchObject({ result: "unfinished", to: "2.0.0" });
   });
 
   it("never lets the old version put back a copy that is not its switch's, and keeps 2.0.0 and the switch", async () => {
@@ -1923,8 +2504,9 @@ describe("after an update that migrated the record", () => {
     expect(await s.update(["--json"])).toBe("not-running");
     expect(s.refusedNewer).toContain("1.0.0");
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
     expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    expect(lastUpdateOf(s.root, s.home)).toMatchObject({ result: "unfinished", to: "2.0.0" });
     s.held?.close();
     s.held = undefined;
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
@@ -1941,7 +2523,7 @@ describe("after an update that migrated the record", () => {
     expect(s.engine).toBe("2.0.0");
     expect(homeFiles(s).filter((name) => name.startsWith("record.after-"))).toEqual([]);
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
     s.held?.close();
     s.held = undefined;
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
@@ -1956,6 +2538,234 @@ describe("after an update that migrated the record", () => {
     expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
     expect(s.engine).toBe("3.0.0");
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
+  });
+});
+
+describe("#5907: an update waits as long as the new version's one start goes on", () => {
+  const MINUTE = 60_000;
+  const UPTO = UPDATE_WAITS.up / MINUTE;
+
+  /**
+   * 1.0.0 with its record, and 2.0.0 offered, which answers nothing after its restart but what
+   * `says` gives, until it commits `commitsAt` minutes later. `pid`: the process the service
+   * manager names then, by its minutes; `null` while none runs, undefined where it says none.
+   */
+  async function long(
+    platform: "linux" | "darwin",
+    {
+      commitsAt = Infinity,
+      pid = () => 200,
+      says = () => undefined,
+      look = () => {},
+    }: {
+      commitsAt?: number;
+      pid?: (minutes: number) => number | null | undefined;
+      says?: (minutes: number) => ControlAnswer | undefined;
+      look?: (minutes: number, s: Stand) => void;
+    } = {},
+  ) {
+    const { s, before } = await migrating(SCHEMA_VERSION, platform);
+    s.slow = (version) => version === "2.0.0";
+    /** When each restart was, by the stand's clock. */
+    const at: number[] = [];
+    const minutes = () => (s.now - at[0]!) / MINUTE;
+    /** How the service's own program says it. */
+    const named = (id: number | null | undefined) =>
+      platform === "linux"
+        ? `LoadState=loaded\nActiveState=${id === null ? "activating" : "active"}\nUnitFileState=enabled\n${id === undefined ? "" : `MainPID=${id ?? 0}\n`}`
+        : `gui/501/dev.clawtrate.engine = {\n\tactive count = 1\n\tstate = ${id === null ? "spawn scheduled" : "running"}\n${id ? `\tpid = ${id}\n` : ""}\tlast exit code = 0\n}\n`;
+    const engine = s.starter;
+    s.starter = (command) => {
+      if (command[2] === "show" || command[1] === "print") {
+        const id = at.length === 0 ? 100 : at.length === 1 ? pid(minutes()) : 300;
+        return Promise.resolve({ code: 0, stdout: named(id), stderr: "" });
+      }
+      if (command.includes("restart") || command[1] === "kickstart") at.push(s.now);
+      return engine(command);
+    };
+    const { ask } = s.options();
+    const update = () =>
+      s.update(["--json"], {
+        // The update's own waits, on the stand's clock.
+        waits: {},
+        ask: (home, waiting) => {
+          if (at.length === 1 && s.settling !== undefined) {
+            look(minutes(), s);
+            if (minutes() < commitsAt) {
+              const said = says(minutes());
+              return said === undefined
+                ? Promise.reject(new NoEngineError("no socket"))
+                : Promise.resolve(said);
+            }
+            commit(s, s.held!, s.settling);
+            s.engine = s.settling;
+            s.settling = undefined;
+          }
+          return ask(home, waiting);
+        },
+      });
+    /** How many minutes after its restart 2.0.0 was given up on. */
+    const gaveUpAfter = () => (at[1]! - at[0]!) / MINUTE;
+    return { s, before, update, minutes, gaveUpAfter };
+  }
+  /** The engine runs on 1.0.0 again, its record as it was. */
+  const back = ({ s, before }: { s: Stand; before: unknown }) => {
+    expect(s.engine).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(heldRows(s)).toEqual(before);
+  };
+  const settling = {
+    ok: false,
+    reason: "settling",
+    version: "2.0.0",
+    start: "start-2",
+  } as ControlAnswer;
+
+  for (const platform of ["linux", "darwin"] as const) {
+    it(`#5907: a start that goes on is waited for past the minute, and the update goes through, on ${platform}`, async () => {
+      for (const commitsAt of [0.5, UPTO + 1, 12, 19]) {
+        const t = await long(platform, { commitsAt });
+        expect(await t.update()).toBeUndefined();
+        expect(t.s.engine).toBe("2.0.0");
+        expect(t.minutes()).toBeGreaterThanOrEqual(commitsAt);
+        expect(t.minutes()).toBeLessThan(commitsAt + 0.1);
+        expect(openedFor(t.s.held!)).toBe(SCHEMA_VERSION);
+      }
+    });
+
+    it(`#5907: once that start has ended, the engine goes back, also when the system began it again, on ${platform}`, async () => {
+      for (const after of [null, 201]) {
+        // Within the minute the wait is what it was: another start may still come up in it.
+        for (const [endsAt, upTo] of [
+          [0.2, UPTO],
+          [5, 5],
+        ] as const) {
+          const t = await long(platform, { pid: (now) => (now < endsAt ? 200 : after) });
+          expect(await t.update()).toBe("rolled-back");
+          expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(upTo);
+          expect(t.gaveUpAfter()).toBeLessThan(upTo + 0.1);
+          back(t);
+        }
+      }
+    });
+
+    it(`#5907: where the system doesn't name the process, a minute is what a start has, and the service's log says so, on ${platform}`, async () => {
+      const t = await long(platform, { pid: () => undefined });
+      const log = join(t.s.home, "service.log");
+      writeFileSync(log, "before\n");
+      expect(await t.update()).toBe("rolled-back");
+      expect(t.gaveUpAfter()).toBe(UPTO);
+      expect(readFileSync(log, "utf8")).toBe(
+        "before\nThe update could not read the engine's process from the service manager, so each start has 60 seconds to come up.\n",
+      );
+      back(t);
+    });
+  }
+
+  it("#5907: a start that comes up after another one ended counts within the minute", async () => {
+    const t = await long("linux", { commitsAt: 0.8, pid: (now) => (now < 0.3 ? 200 : 201) });
+    expect(await t.update()).toBeUndefined();
+    expect(t.s.engine).toBe("2.0.0");
+  });
+
+  it("#5907: a start that never answers has 20 minutes, and one that answered a minute from then", async () => {
+    const silent = await long("linux");
+    expect(await silent.update()).toBe("rolled-back");
+    expect(silent.gaveUpAfter()).toBeGreaterThanOrEqual(20);
+    expect(silent.gaveUpAfter()).toBeLessThan(20.1);
+    back(silent);
+
+    for (const answers of [settling, { ok: true, version: "2.0.0", running: false } as const]) {
+      const t = await long("linux", { says: (now) => (now >= 7 ? answers : undefined) });
+      expect(await t.update()).toBe("rolled-back");
+      expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(7 + UPTO);
+      expect(t.gaveUpAfter()).toBeLessThan(7 + UPTO + 0.1);
+      back(t);
+    }
+  });
+
+  it("#5907: one that holds its record closed after a long start is sent back at once", async () => {
+    const held = { ok: false, reason: "held", version: "2.0.0" } as ControlAnswer;
+    const t = await long("linux", { says: (now) => (now >= 6 ? held : undefined) });
+    expect(await t.update()).toBe("rolled-back");
+    expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(6);
+    expect(t.gaveUpAfter()).toBeLessThan(6.1);
+    back(t);
+  });
+
+  it("#5907: past the minute, two looks without a word of the process don't end the wait, and three in a row do", async () => {
+    // Every two seconds one look, from five minutes on.
+    const without = (looks: number) => (now: number) =>
+      now >= 5 && now < 5 + (looks * 2 - 1) / 60 ? undefined : 200;
+    const goesOn = await long("linux", { commitsAt: 8, pid: without(2) });
+    expect(await goesOn.update()).toBeUndefined();
+    const ends = await long("linux", { commitsAt: 8, pid: without(3) });
+    expect(await ends.update()).toBe("rolled-back");
+    expect(ends.gaveUpAfter()).toBeLessThan(5.2);
+  });
+
+  it("#5907: a computer asleep during the wait has not waited, and both of the update's locks stay new", async () => {
+    let asleep = false;
+    const ages: number[] = [];
+    const t = await long("linux", {
+      commitsAt: 3 * 60,
+      look: (now, s) => {
+        const locks = [UPDATE_LOCK, ".install-lock"].map((name) => join(s.root, name));
+        if (now >= 3 && !asleep) {
+          asleep = true;
+          // Nearly three hours: the clock has moved on, and the locks are as old.
+          s.now += 170 * MINUTE;
+          const then = new Date(Date.now() - 170 * MINUTE);
+          for (const lock of locks) utimesSync(lock, then, then);
+        } else if (now >= 175)
+          ages.push(...locks.map((lock) => Date.now() - statSync(lock).mtimeMs));
+      },
+    });
+    expect(await t.update()).toBeUndefined();
+    expect(t.s.engine).toBe("2.0.0");
+    expect(ages.length).toBeGreaterThan(0);
+    expect(Math.max(...ages)).toBeLessThan(MINUTE);
+  });
+
+  it("#5907: an update killed in its long wait is no longer said to run, though it left its lock and no end", async () => {
+    const results: unknown[] = [];
+    const t = await long("linux", {
+      commitsAt: 9,
+      look: (now, s) => {
+        if (now < 8 || results.length > 0) return;
+        const lock = join(s.root, UPDATE_LOCK);
+        const own = readFileSync(lock, "utf8");
+        results.push(lastUpdateOf(s.root, s.home)?.result);
+        // As a killed run leaves it: the lock names a program that is gone.
+        writeFileSync(lock, "1\n");
+        results.push(lastUpdateOf(s.root, s.home)?.result);
+        writeFileSync(lock, own);
+      },
+    });
+    expect(await t.update()).toBeUndefined();
+    expect(results).toEqual(["running", "unfinished"]);
+  });
+
+  it("#5907: going back waits as long for the version before, which copies the record again", async () => {
+    const t = await long("linux", { pid: () => null });
+    const { ask } = t.s.options();
+    let backAt: number | undefined;
+    const answer = await t.s.update(["--json"], {
+      waits: {},
+      ask: (home, waiting) => {
+        if (t.s.engine === "1.0.0" && restarts(t.s) === 2) {
+          backAt ??= t.s.now;
+          if (t.s.now < backAt + 9 * MINUTE) return Promise.reject(new NoEngineError("no socket"));
+        }
+        // 2.0.0 never answers, as it has ended.
+        return t.s.settling === undefined
+          ? ask(home, waiting)
+          : Promise.reject(new NoEngineError(""));
+      },
+    });
+    expect(answer).toBe("rolled-back");
+    expect(t.s.now - backAt!).toBeGreaterThanOrEqual(9 * MINUTE);
+    back(t);
   });
 });
 
@@ -2051,6 +2861,155 @@ describe("an update that migrates, killed part-way", () => {
   });
 });
 
+describe("an update ended after it put the new version in use, before the restart, asked of the engine that still runs", () => {
+  /** Its run ends as it asks for the restart: 1.0.0 runs on, and nothing is left to download. */
+  async function cutOff(s: Stand) {
+    await new Promise<void>((resolve) => {
+      const starter: Stand["starter"] = () => (resolve(), new Promise(() => {}));
+      const service = { unitFolder: s.unitFolder, uid: 501, starter };
+      void s.update(["--home", s.home, "--json"], { service });
+    });
+    s.revive();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    expect([s.engine, restarts(s)]).toEqual(["1.0.0", 0]);
+    s.bodies.clear();
+    s.fetched.length = 0;
+  }
+  async function ended() {
+    const s = stand();
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    await cutOff(s);
+    return s;
+  }
+
+  it("#5119: the check offers the version already installed, and Update finishes it, with nothing fetched", async () => {
+    const s = await ended();
+    const before = tree(s.root);
+    expect(await s.update(["--check", "--json"])).toBeUndefined();
+    expect(outcomeOf(s.printed())).toEqual({
+      result: "available",
+      current: "1.0.0",
+      newest: "2.0.0",
+    });
+    expect([tree(s.root), s.service]).toEqual([before, []]);
+    expect(await s.update(["--home", s.home, "--json"])).toBeUndefined();
+    expect(outcomeOf(s.printed())).toEqual({ result: "updated", from: "1.0.0", to: "2.0.0" });
+    expect([s.engine, restarts(s)]).toEqual(["2.0.0", 1]);
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+    expect(s.fetched).toEqual([]);
+  });
+
+  it("#5119: when the new version doesn't come up, Update puts the engine back on the one before", async () => {
+    const s = await ended();
+    s.up = (version) => version === "1.0.0";
+    expect(await s.update(["--home", s.home, "--json"])).toBe("rolled-back");
+    expect([s.engine, restarts(s)]).toEqual(["1.0.0", 2]);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readSwitch(s.home)).toBeUndefined();
+  });
+
+  it("#5119: one that changes the record is finished too, or leaves the record as it was", async () => {
+    for (const comesUp of [true, false]) {
+      const { s, before } = await migrating();
+      s.up = (version) => comesUp || version === "1.0.0";
+      await cutOff(s);
+      expect(await s.update(["--home", s.home, "--json"])).toBe(
+        comesUp ? undefined : "rolled-back",
+      );
+      expect(s.engine).toBe(comesUp ? "2.0.0" : "1.0.0");
+      if (comesUp) expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+      else expect(heldRows(s)).toEqual(before);
+      expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
+      expect(s.fetched).toEqual([]);
+    }
+  });
+
+  it("#5119: Update waits for the bots at work before it restarts the engine, and not with now", async () => {
+    for (const now of [false, true]) {
+      const s = await ended();
+      const ask = s.options().ask;
+      /** The restarts and whether an install could begin, at each ask while 1.0.0 runs. */
+      const seen: [number, boolean][] = [];
+      const working: UpdateOptions["ask"] = async (home) => {
+        const answer = await ask(home);
+        if (!answer.ok || answer.version !== "1.0.0") return answer;
+        seen.push([restarts(s), !existsSync(join(s.root, ".install-lock"))]);
+        return { ...answer, turnsRunning: seen.length <= 3 };
+      };
+      const argv = ["--home", s.home, "--json", ...(now ? ["--now"] : [])];
+      expect(await s.update(argv, { ask: working })).toBeUndefined();
+      // The last ask of each is the finishing one's, which holds the installs off.
+      const waited = Array.from({ length: now ? 0 : 4 }, () => [0, true]);
+      expect(seen).toEqual([...waited, [0, false]]);
+      expect([s.engine, restarts(s)]).toEqual(["2.0.0", 1]);
+    }
+  });
+
+  it("#5119: a version an install put in use during that wait stays in use, and nothing restarts", async () => {
+    const s = await ended();
+    const ask = s.options().ask;
+    cpSync(join(s.root, "2.0.0"), join(s.root, "3.0.0"), { recursive: true });
+    const installs: UpdateOptions["ask"] = (home) => {
+      swapLink(s.root, "current", "3.0.0");
+      return ask(home);
+    };
+    expect(await s.update(["--home", s.home, "--json"], { ask: installs })).toBe("busy");
+    expect(readlinkSync(join(s.root, "current"))).toBe("3.0.0");
+    expect([s.engine, restarts(s)]).toEqual(["1.0.0", 0]);
+  });
+
+  it("#5144: such an end is told as cut off, and a file that can't be changed is still told as that", async () => {
+    const s = await ended();
+    expect(outcomeOf(s.printed())).toEqual({ result: "failed", reason: "cut-off" });
+    const t = stand();
+    await installService(t);
+    serve(t, systemPackage("2.0.0"));
+    // Something of another's where `previous` goes: that link can't be changed.
+    mkdirSync(join(t.root, "previous", "theirs"), { recursive: true });
+    const refused = await t.update(["--home", t.home, "--json"]);
+    // As the program writes a refusal.
+    expect(outcomeOf(`${t.printed()}{"refused":"${refused}"}\n`)).toEqual({
+      result: "failed",
+      reason: "failed",
+    });
+  });
+
+  it("#5119: with no update to finish, both say that version runs at the engine's next start", async () => {
+    // As an install leaves it, and as `update --back` does when it is ended there.
+    for (const [from, to] of [
+      ["1.0.0", "2.0.0"],
+      ["2.0.0", "1.0.0"],
+    ] as const) {
+      const s = stand([from, to]);
+      await installService(s);
+      const back = { from, to, kept: undefined, home: s.home, schema: SCHEMA_VERSION };
+      if (to === "1.0.0") writeSwitch(back);
+      swapLink(s.root, "current", to);
+      for (const argv of [["--check"], ["--home", s.home]]) {
+        expect(await s.update([...argv, "--json"])).toBeUndefined();
+        expect(outcomeOf(s.printed())).toEqual({ result: "updated", from, to });
+      }
+      expect(await s.update(["--back", "--json"])).toBe("busy");
+      expect([s.engine, s.service, s.fetched]).toEqual([from, [], []]);
+    }
+  });
+
+  it("#5119: an engine whose link names no version of a release is still not one from a release", async () => {
+    const s = stand();
+    mkdirSync(join(s.root, "2.0.0"));
+    mkdirSync(join(s.root, "mine", "lib"), { recursive: true });
+    for (const name of ["2.0.0", "mine", "gone"]) {
+      swapLink(s.root, "current", name);
+      expect(await s.update(["--check", "--json"])).toBe("not-packaged");
+      expect(await s.update(["--json"])).toBe("not-packaged");
+    }
+    expect(s.fetched).toEqual([]);
+  });
+});
+
 describe("putting the record back", () => {
   it("keeps devices removed and machines ended since, and moves the events' counter on", async () => {
     const { s } = await migrating();
@@ -2109,6 +3068,8 @@ describe("the copy's date", () => {
     const copies = () => homeFiles(s).filter((each) => each.startsWith("record.before-"));
     expect(copies()).toHaveLength(1);
     serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    // The engine stopped: one that runs holds the home, and removes the copy itself.
+    stopEngine(s);
     s.now = MADE + KEPT_MS - 1;
     expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
     expect(copies()).toHaveLength(1);
@@ -2117,6 +3078,107 @@ describe("the copy's date", () => {
     expect(copies()).toEqual([]);
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
   });
+
+  it("#5659: never makes an update run remove the copy a start not finished still needs", async () => {
+    const { s } = await migrating();
+    // 2.0.0 put in use with no switch, as an install does, copies and migrates the record, and
+    // ends before it opens.
+    s.now = MADE;
+    cpSync(join(s.root, "1.0.0"), join(s.root, "2.0.0"), { recursive: true });
+    swapLink(s.root, "current", "2.0.0");
+    s.up = () => false;
+    s.engine = engineOn(s, "2.0.0");
+    const { copy, copyLink } = readAttempt(s.home)!;
+    const others = othersKept(s.home, MADE + KEPT_MS);
+    serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    const there = (names: string[]) => names.filter((name) => existsSync(join(s.home, name)));
+    s.now = MADE + 60 * KEPT_MS;
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([copy, copyLink]);
+    expect(there(others)).toEqual([]);
+    // It opens at last, and is stopped: the next run takes the copy.
+    s.up = () => true;
+    s.engine = engineOn(s, "2.0.0");
+    expect(s.engine).toBe("2.0.0");
+    stopEngine(s);
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([]);
+  });
+});
+
+describe("what --back says of the copy it can't go back to", () => {
+  const MADE = Date.UTC(2026, 11, 16, 9, 15);
+  const DATE = MADE + KEPT_MS;
+  const until = readableDate(DATE);
+  /** 2.0.0 put in use, its start copied and migrated the record at MADE, and ended before it opened. */
+  async function unfinished() {
+    const { s } = await migrating();
+    s.now = MADE;
+    cpSync(join(s.root, "1.0.0"), join(s.root, "2.0.0"), { recursive: true });
+    swapLink(s.root, "current", "2.0.0");
+    swapLink(s.root, "previous", "1.0.0");
+    s.up = () => false;
+    s.engine = engineOn(s, "2.0.0");
+    return s;
+  }
+  async function finished() {
+    const { s } = await migrating();
+    s.now = MADE;
+    expect(await s.update(["--json"])).toBeUndefined();
+    return s;
+  }
+  /** Each state, how it is made, and what is said before the date and once it has passed. */
+  const states: [string, () => Promise<Stand>, string, string | undefined][] = [
+    ["a finished update", finished, ` until ${until}.`, undefined],
+    [
+      "a finished update that left a note nobody can read",
+      async () => {
+        const s = await finished();
+        writeFileSync(join(s.home, ATTEMPT_FILE), "{");
+        return s;
+      },
+      ` until ${until}.`,
+      undefined,
+    ],
+    [
+      "an update not finished",
+      unfinished,
+      `. It stays until this update finishes, and at least until ${until}.`,
+      ". It stays until this update finishes.",
+    ],
+    [
+      "an update whose engine is held closed",
+      async () => {
+        const s = await unfinished();
+        s.heldOn = { version: "2.0.0", schema: SCHEMA_VERSION };
+        s.lock = takeHomeLock(s.home);
+        onTestFinished(() => s.lock?.release());
+        return s;
+      },
+      `. It stays until this update finishes, and at least until ${until}.`,
+      ". It stays until this update finishes.",
+    ],
+  ];
+  for (const [state, make, before, after] of states) {
+    it(`#5659: says how long it stays, by the clock: ${state}`, async () => {
+      const s = await make();
+      const name = copyName(BEFORE, DATE);
+      const said = async (now: number) => {
+        s.now = now;
+        const error = await runUpdate(s.options(["--back"], { version: "2.0.0" })).catch(
+          (refused: unknown) => refused,
+        );
+        expect(existsSync(join(s.home, name))).toBe(true);
+        return (error as Refusal).message;
+      };
+      const refused =
+        "Can't go back to 1.0.0: the update changed the engine's record, and 1.0.0 can't read it now. Nothing is changed; the engine stays on 2.0.0. To move off 2.0.0, update when a newer version is out.";
+      const copy = ` A copy of the record from before the update is kept in ${s.home} as ${name}`;
+      expect(await said(DATE - 1)).toBe(`${refused}${copy}${before}`);
+      const passed = after === undefined ? refused : `${refused}${copy}${after}`;
+      for (const now of [DATE, DATE + 60 * KEPT_MS]) expect(await said(now)).toBe(passed);
+    });
+  }
 });
 
 /** launchd as it is: `print` says a job not loaded is not there, `bootout` of one fails. */
@@ -2193,9 +3255,9 @@ describe("a late commit with the run killed at its second restart", () => {
       // The next run, the program `current` names: nothing to finish, and nothing removed.
       serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
       expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
-      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
       expect(await s.update(["--back", "--json"], { version: "2.0.0" })).toBe("record-newer");
-      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
       s.held?.close();
       s.held = undefined;
       expect(schemaAt(path)).toBe(SCHEMA_VERSION);
@@ -2217,10 +3279,10 @@ describe("a late commit with the run killed at its second restart", () => {
     onTestFinished(() => chmodSync(join(s.home, copyName(BEFORE, KEPT_MS)), 0o600));
     serve(s, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
     expect(await s.update(["--json"], { version: "1.0.0" })).toBe("not-running");
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
     expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
     expect(await s.update(["--back", "--json"], { version: "1.0.0" })).toBe("not-running");
-    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
   });
 });
 
@@ -2258,7 +3320,7 @@ describe("a commit just before the update gives up on it, with `current` still a
       expect(await s.update(["--json"], { version: "2.0.0" })).toBe("no-feed");
       expect(s.engine).toBe("2.0.0");
       expect(readSwitch(s.home)).toBeUndefined();
-      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
       s.held?.close();
       s.held = undefined;
       expect(schemaAt(path)).toBe(SCHEMA_VERSION);
@@ -2288,7 +3350,7 @@ describe("a commit just before the update gives up on it, with `current` still a
       expect(readSwitch(s.home)).toBeUndefined();
       expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
       expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
-      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
       s.held?.close();
       s.held = undefined;
       expect(schemaAt(path)).toBe(SCHEMA_VERSION);
@@ -2495,5 +3557,473 @@ describe("the restart and the bots' turns", () => {
     expect(s.printed()).not.toContain("still working");
     expect(ages).toHaveLength(1);
     expect(ages[0]).toBeLessThan(60_000);
+  });
+});
+
+describe("a switch an update left, with another version put in use since", () => {
+  /**
+   * Puts 3.0.0, which reads `reads`, in use and starts it, as a machines install and its service
+   * restart do: `current` names it, `previous` and the home's notes are left as they were.
+   */
+  function thirdInUse(s: Stand, reads = SCHEMA_VERSION): void {
+    // Once 30 minutes old, the install lock the killed update left is the install's to take over.
+    rmSync(join(s.root, ".install-lock"), { recursive: true, force: true });
+    mkdirSync(join(s.root, "3.0.0", "lib"), { recursive: true });
+    mkdirSync(join(s.root, "3.0.0", "bin"), { recursive: true });
+    writeFileSync(join(s.root, "3.0.0", "lib", "node"), standInNode("3.0.0", reads), {
+      mode: 0o755,
+    });
+    writeFileSync(join(s.root, "3.0.0", "lib", "engine.mjs"), "");
+    s.reads.set("3.0.0", reads);
+    swapLink(s.root, "current", "3.0.0");
+    s.marks = true;
+    s.engine = engineOn(s, "3.0.0");
+    expect(s.engine).toBe("3.0.0");
+    expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+  }
+
+  /** The feed offers `version`, which reads the record as it is. */
+  function offer(s: Stand, version: string): void {
+    s.reads.set(version, SCHEMA_VERSION);
+    serve(s, systemPackage(version, SYSTEM, SCHEMA_VERSION), { version });
+  }
+
+  /** The notes an update keeps in the home, by the pair each names. */
+  const notes = (s: Stand) => ({
+    switch: readSwitch(s.home) && [readSwitch(s.home)!.from, readSwitch(s.home)!.to],
+    back: readBack(s.home) && [readBack(s.home)!.from, readBack(s.home)!.to],
+  });
+
+  /**
+   * An update 1.0.0 to 2.0.0 killed after its restart, 2.0.0 having migrated the record (to
+   * `schema`, or not at all for `BEFORE`) and ended before it committed; then 3.0.0 in use.
+   */
+  async function leftBehind(schema = SCHEMA_VERSION) {
+    const { s, path } = await migrating(schema);
+    s.up = (version) => version !== "2.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update(["--json"]);
+    await s.killed;
+    s.revive();
+    expect(s.engine).toBeUndefined();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    thirdInUse(s);
+    return { s, path };
+  }
+
+  /**
+   * An update 1.0.0 to 2.0.0 whose 2.0.0 committed just as the run gave up on it, the run killed
+   * between the two links that send it back: the switch and its note of going back both there.
+   * With `restarted`, the system then started 2.0.0 again, which retired the switch: the note alone.
+   * Then 3.0.0 in use.
+   */
+  async function sentBack(restarted: boolean) {
+    const { s, path } = await migrating();
+    const ask = s.options().ask;
+    const deaf: UpdateOptions["ask"] = (home) =>
+      s.engine === "2.0.0" ? Promise.reject(new NoEngineError("no socket")) : ask(home);
+    switchSeam.betweenLinks = () => {
+      s.dead = true;
+      s.died();
+      throw new Error("killed");
+    };
+    onTestFinished(() => (switchSeam.betweenLinks = undefined));
+    void s.update(["--json"], { ask: deaf });
+    await s.killed;
+    switchSeam.betweenLinks = undefined;
+    s.revive();
+    expect(readBack(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    if (restarted) {
+      s.engine = engineOn(s, readlinkSync(join(s.root, "current")));
+      expect(s.engine).toBe("2.0.0");
+      expect(readSwitch(s.home)).toBeUndefined();
+    }
+    thirdInUse(s);
+    return { s, path };
+  }
+
+  const cases = [
+    [
+      "SWITCH, the update's new version uncommitted, 3.0.0 reading the same schema",
+      () => leftBehind(),
+    ],
+    [
+      "SWITCH of an update that did not migrate, 3.0.0 migrating to a newer schema than both",
+      () => leftBehind(BEFORE),
+    ],
+    ["SWITCH and BACK, the update's new version committed", () => sentBack(false)],
+    ["BACK alone, the update's new version committed", () => sentBack(true)],
+  ] as const;
+
+  for (const [state, made] of cases) {
+    it(`#312: ${state}: update ends it once 3.0.0 answers committed, and goes on to 4.0.0`, async () => {
+      const { s, path } = await made();
+      expect(notes(s).switch ?? notes(s).back).toEqual(["1.0.0", "2.0.0"]);
+      offer(s, "4.0.0");
+      s.service.length = 0;
+      expect(await s.update(["--json"], { version: "3.0.0" })).toBeUndefined();
+      expect(JSON.parse(s.printed().trim().split("\n").at(-1)!)).toEqual({
+        updated: true,
+        from: "3.0.0",
+        to: "4.0.0",
+      });
+      expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+      expect(s.engine).toBe("4.0.0");
+      expect(restarts(s)).toBe(1);
+      expect(readlinkSync(join(s.root, "current"))).toBe("4.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("3.0.0");
+      expect(names(s.root)).toEqual(["3.0.0", "4.0.0", "current", "previous"]);
+      s.held?.close();
+      s.held = undefined;
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+  }
+
+  it("#312: says to a person that the update left behind is over, and keeps the copy from before it until it expires", async () => {
+    const { s } = await leftBehind();
+    const copy = join(s.home, copyName(BEFORE, KEPT_MS));
+    expect(existsSync(copy)).toBe(true);
+    offer(s, "3.0.0");
+    const tree0 = tree(s.root);
+    s.service.length = 0;
+    expect(await s.update([], { version: "3.0.0" })).toBeUndefined();
+    expect(s.printed()).toContain(
+      "An update to 2.0.0 that did not finish is over: 3.0.0 was put in use since, and is running.",
+    );
+    expect(s.printed()).toContain("This engine is on 3.0.0, the newest version.");
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    expect(s.service).toEqual([]);
+    expect(s.engine).toBe("3.0.0");
+    expect(existsSync(copy)).toBe(true);
+    // Neither 3.0.0 nor `previous` moved; 2.0.0, which neither names, is tidied away.
+    expect(tree0).toContain("2.0.0/");
+    expect(tree(s.root)).toEqual(tree0.filter((line) => !line.startsWith("2.0.0")));
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+  });
+
+  it("#312: --back after it refuses record-newer when the version kept from before can't read the record", async () => {
+    const { s } = await leftBehind();
+    s.service.length = 0;
+    expect(await s.update(["--back", "--json"], { version: "3.0.0" })).toBe("record-newer");
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    expect(s.service).toEqual([]);
+    expect(s.engine).toBe("3.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("3.0.0");
+  });
+
+  it("#312: --back after it goes back to the version kept from before when that one reads the record", async () => {
+    const { s } = await sentBack(false);
+    expect(readlinkSync(join(s.root, "previous"))).toBe("2.0.0");
+    expect(await s.update(["--back", "--json"], { version: "3.0.0" })).toBeUndefined();
+    expect(JSON.parse(s.printed().trim().split("\n").at(-1)!)).toEqual({
+      back: true,
+      from: "3.0.0",
+      to: "2.0.0",
+    });
+    expect(s.engine).toBe("2.0.0");
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("3.0.0");
+  });
+
+  it("#312: an older version put in use again after it refuses the newer record, and moves no link", async () => {
+    const { s, path } = await sentBack(false);
+    offer(s, "3.0.0");
+    expect(await s.update(["--json"], { version: "3.0.0" })).toBeUndefined();
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    // An app at 1.0.0 sets the computer up again: no note sends the engine on to 2.0.0.
+    s.refusedNewer.length = 0;
+    swapLink(s.root, "current", "1.0.0");
+    s.engine = engineOn(s, "1.0.0");
+    expect(s.engine).toBeUndefined();
+    expect(s.refusedNewer).toEqual(["1.0.0"]);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    // 3.0.0 put in use once more opens the record as it left it.
+    swapLink(s.root, "current", "3.0.0");
+    s.engine = engineOn(s, "3.0.0");
+    expect(s.engine).toBe("3.0.0");
+    expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+  });
+
+  /** A refusal that leaves everything as it was: links, folders, notes, copies and the engine. */
+  async function refusedAsBefore(
+    s: Stand,
+    change: Partial<UpdateOptions> = {},
+    argv: readonly string[] = ["--json"],
+  ) {
+    offer(s, "4.0.0");
+    const tree0 = tree(s.root);
+    const files = homeFiles(s);
+    const notes0 = notes(s);
+    const engine = s.engine;
+    s.service.length = 0;
+    s.fetched.length = 0;
+    expect(await s.update(argv, { version: "3.0.0", ...change })).toBe("not-running");
+    expect(s.service).toEqual([]);
+    expect(s.fetched).toEqual([]);
+    expect(s.engine).toBe(engine);
+    expect(notes(s)).toEqual(notes0);
+    expect(homeFiles(s)).toEqual(files);
+    return tree0;
+  }
+
+  /** Stops the engine running now, as an engine that ended does. */
+  const down = (s: Stand) => {
+    s.held?.close();
+    s.held = undefined;
+    s.lock?.release();
+    s.lock = undefined;
+    s.engine = undefined;
+  };
+
+  for (const [state, made] of cases) {
+    it(`#312: ${state}: update and --back still refuse while no engine answers`, async () => {
+      const { s } = await made();
+      down(s);
+      const tree0 = await refusedAsBefore(s);
+      expect(tree(s.root)).toEqual(tree0);
+      expect(await refusedAsBefore(s, {}, ["--back", "--json"])).toEqual(tree0);
+    });
+  }
+
+  it("#312: still refuses while 3.0.0 holds the record closed, or is still settling", async () => {
+    const { s } = await leftBehind();
+    down(s);
+    s.heldOn = { version: "3.0.0", schema: SCHEMA_VERSION };
+    let tree0 = await refusedAsBefore(s);
+    expect(tree(s.root)).toEqual(tree0);
+    s.heldOn = undefined;
+    s.settling = "3.0.0";
+    tree0 = await refusedAsBefore(s);
+    expect(tree(s.root)).toEqual(tree0);
+  });
+
+  it("#312: still refuses an answer from another version, or one that does not say its start finished", async () => {
+    const { s } = await leftBehind();
+    const other: UpdateOptions["ask"] = () =>
+      Promise.resolve({
+        ok: true,
+        version: "2.0.0",
+        start: "start-x",
+        running: true,
+      } as ControlAnswer);
+    let tree0 = await refusedAsBefore(s, { ask: other });
+    expect(tree(s.root)).toEqual(tree0);
+    const unfinished: UpdateOptions["ask"] = () =>
+      Promise.resolve({
+        ok: true,
+        version: "3.0.0",
+        start: "start-x",
+        running: false,
+      } as ControlAnswer);
+    tree0 = await refusedAsBefore(s, { ask: unfinished });
+    expect(tree(s.root)).toEqual(tree0);
+    // An engine from before starts said whether they had finished: a process running is not a commit.
+    s.marks = false;
+    tree0 = await refusedAsBefore(s);
+    expect(tree(s.root)).toEqual(tree0);
+  });
+
+  it("#312: still refuses when an install points current elsewhere while it asks, and keeps a switch that changed", async () => {
+    const { s } = await leftBehind();
+    const ask = s.options().ask;
+    // An app at 1.0.0 sets the computer up again just as the engine answers.
+    const reAdded: UpdateOptions["ask"] = (home) => {
+      swapLink(s.root, "current", "1.0.0");
+      return ask(home);
+    };
+    offer(s, "4.0.0");
+    s.service.length = 0;
+    expect(await s.update(["--json"], { version: "3.0.0", ask: reAdded })).toBe("not-running");
+    expect(s.service).toEqual([]);
+    expect(notes(s)).toEqual({ switch: ["1.0.0", "2.0.0"], back: undefined });
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "3.0.0", "current", "previous"]);
+    swapLink(s.root, "current", "3.0.0");
+    // Another switch written while it asks is never removed for the one it read.
+    const rewritten: UpdateOptions["ask"] = (home) => {
+      writeSwitch({
+        from: "2.0.0",
+        to: "3.0.0",
+        kept: "1.0.0",
+        home: s.home,
+        schema: SCHEMA_VERSION,
+      });
+      return ask(home);
+    };
+    expect(await s.update(["--json"], { version: "3.0.0", ask: rewritten })).toBe("not-running");
+    expect(notes(s)).toEqual({ switch: ["2.0.0", "3.0.0"], back: undefined });
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "3.0.0", "current", "previous"]);
+  });
+});
+
+describe("an install that adds this computer again while an update runs", () => {
+  const INSTALLED_MEANWHILE =
+    "Another version of this engine was installed while this update ran; it stays in use, and nothing more is changed.";
+
+  /**
+   * What adding this computer again from an app does to `<root>`, as `INSTALL_SCRIPT` in
+   * `@clawtrate/machines` does: under its lock, a folder only one run can make, it puts `version`
+   * in place and points `current` at it, and its service install then starts it.
+   */
+  function install(s: Stand, version: string): "installed" | "busy" {
+    const lock = join(s.root, ".install-lock");
+    try {
+      mkdirSync(lock);
+    } catch {
+      return "busy";
+    }
+    mkdirSync(join(s.root, version, "lib"), { recursive: true });
+    mkdirSync(join(s.root, version, "bin"));
+    writeFileSync(join(s.root, version, "lib", "node"), standInNode(version, SCHEMA_VERSION), {
+      mode: 0o755,
+    });
+    writeFileSync(join(s.root, version, "lib", "engine.mjs"), "");
+    swapLink(s.root, "current", version);
+    rmdirSync(lock);
+    s.engine = version;
+    return "installed";
+  }
+
+  /** 1.0.0 in use with 0.9.0 kept before it, its service installed, and 2.0.0 offered. */
+  async function onFirst() {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    const archive = systemPackage("2.0.0");
+    serve(s, archive);
+    return { s, archive };
+  }
+
+  /** The install's 3.0.0 runs, kept on disk, with `previous` as it was and nothing restarted. */
+  function installKept(s: Stand) {
+    expect(readlinkSync(join(s.root, "current"))).toBe("3.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(existsSync(join(s.root, "3.0.0", "lib", "node"))).toBe(true);
+    expect(s.engine).toBe("3.0.0");
+    expect(restarts(s)).toBe(0);
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(existsSync(join(s.root, ".install-lock"))).toBe(false);
+  }
+
+  it("#5069: one that lands during the download stays in use, and the update stops before it switches", async () => {
+    const { s, archive } = await onFirst();
+    let installed: string | undefined;
+    s.bodies.set(PACKAGE, () => {
+      installed = install(s, "3.0.0");
+      return new Response(archive);
+    });
+    await expect(runUpdate(s.options())).rejects.toThrow(new Refusal(INSTALLED_MEANWHILE, "busy"));
+    expect(installed).toBe("installed");
+    installKept(s);
+  });
+
+  it("#5069: one that lands during the wait for bots stays in use, and the update stops before it switches", async () => {
+    const { s } = await onFirst();
+    const ask = s.options().ask;
+    let installed: string | undefined;
+    // A turn runs on 1.0.0 until the install starts 3.0.0, which runs none.
+    const working: UpdateOptions["ask"] = async (home, waiting) => {
+      const answer = await ask(home);
+      if (waiting !== true || !answer.ok || answer.version !== "1.0.0") return answer;
+      installed ??= install(s, "3.0.0");
+      return { ...answer, turnsRunning: true };
+    };
+    await expect(runUpdate(s.options([], { ask: working }))).rejects.toThrow(
+      new Refusal(INSTALLED_MEANWHILE, "busy"),
+    );
+    expect(installed).toBe("installed");
+    expect(s.printed()).toContain("Bots are working");
+    installKept(s);
+  });
+
+  it("#5069: one still under way when the update would switch stops the update, which changes nothing", async () => {
+    const { s } = await onFirst();
+    const lock = join(s.root, ".install-lock");
+    const ask = s.options().ask;
+    const underWay: UpdateOptions["ask"] = (home, waiting) => {
+      if (waiting === true) mkdirSync(lock, { recursive: true });
+      return ask(home);
+    };
+    await expect(runUpdate(s.options([], { ask: underWay }))).rejects.toThrow(
+      new Refusal("An install of this engine is running; nothing is changed.", "busy"),
+    );
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(restarts(s)).toBe(0);
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(existsSync(lock)).toBe(true);
+  });
+
+  it("#5069: one that comes while the update switches is refused, and a lock a gone install left is taken over", async () => {
+    const { s } = await onFirst();
+    const lock = join(s.root, ".install-lock");
+    mkdirSync(lock);
+    const stale = new Date(Date.now() - 31 * 60_000);
+    utimesSync(lock, stale, stale);
+    const tried: string[] = [];
+    const starter = s.starter;
+    s.starter = (command) => {
+      tried.push(install(s, "3.0.0"));
+      return starter(command);
+    };
+    expect(await s.update()).toBeUndefined();
+    expect(tried.length).toBeGreaterThan(0);
+    expect(tried.every((result) => result === "busy")).toBe(true);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+    expect(s.engine).toBe("2.0.0");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("#5069: an update killed while it switches keeps installs out only until the next update run", async () => {
+    const { s } = await onFirst();
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update();
+    await s.killed;
+    const lock = join(s.root, ".install-lock");
+    expect(install(s, "3.0.0")).toBe("busy");
+    s.revive();
+    expect(await s.update([], { version: "2.0.0" })).toBeUndefined();
+    expect(existsSync(lock)).toBe(false);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+  });
+
+  it("#5069: one that comes while a run waits for the version a killed update left is turned away as busy", async () => {
+    const { s } = await onFirst();
+    s.up = (version) => version !== "2.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update();
+    await s.killed;
+    s.revive();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    const ask = s.options().ask;
+    let tried: string | undefined;
+    const waiting: UpdateOptions["ask"] = (home) => {
+      tried ??= install(s, "3.0.0");
+      return ask(home);
+    };
+    expect(await s.update([], { version: "2.0.0", ask: waiting })).toBe("rolled-back");
+    expect(tried).toBe("busy");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(existsSync(join(s.root, "3.0.0"))).toBe(false);
+    expect(existsSync(join(s.root, ".install-lock"))).toBe(false);
+  });
+
+  it("#5069: one put in use just before a run takes the lock stays in use, and its folder stays", async () => {
+    const { s } = await onFirst();
+    switchSeam.beforeInstallLock = () => void install(s, "3.0.0");
+    onTestFinished(() => (switchSeam.beforeInstallLock = undefined));
+    await expect(runUpdate(s.options())).rejects.toThrow(
+      new Refusal(
+        "Another version of this engine is in use now than the one this update started from; nothing more is changed. To look for a newer version: clawtrate-engine update",
+        "busy",
+      ),
+    );
+    expect(s.fetched).toEqual([]);
+    installKept(s);
   });
 });

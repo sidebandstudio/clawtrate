@@ -1,5 +1,5 @@
 // One device-only Keychain item. Older installs kept just the first session here.
-import { PIN_PATTERN, isLoopback } from "@clawtrate/engine-client";
+import { PIN_PATTERN, isLoopback, savedEngineUrl } from "@clawtrate/engine-client";
 import { keptMachine } from "../kept-machine.ts";
 import type { ReadsStore } from "../reads.ts";
 import { itemName, STATE_SERVICE, type KeychainOptions } from "./keychain.ts";
@@ -13,9 +13,22 @@ export type EngineSession = {
   id: string;
   token: string;
   pin?: string;
+  /**
+   * A Wi-Fi session's computer by its own name on the local network (`studio.local`), as its
+   * welcome said it: dialled with the host's port when the host doesn't answer (#5351).
+   */
+  lanName?: string;
+  /**
+   * A Wi-Fi session's computer by the address that last answered, kept while `host` is its name:
+   * the way back once that name changes (#5351).
+   */
+  address?: string;
   name: string;
   engineId?: string;
 };
+
+/** A computer's own name on the local network, as the engine says it (`lan/name.ts`). */
+export const LAN_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/;
 
 /** The part of expo-secure-store the session uses: a read at launch, and writes. */
 export type SessionKeychain = {
@@ -60,7 +73,12 @@ function sessionsIn(value: unknown): EngineSession[] {
       !valid(wifi.token)
     )
       return [];
-    return [{ ...base, pin: wifi.pin, token: wifi.token }];
+    // One kept before the name or the address, or a damaged one, leaves the session without it.
+    const { lanName, address } = value as Partial<EngineSession>;
+    const named = typeof lanName === "string" && LAN_NAME.test(lanName) && { lanName };
+    const beside = typeof address === "string" &&
+      savedEngineUrl(address, false) !== null && { address };
+    return [{ ...base, pin: wifi.pin, token: wifi.token, ...named, ...beside }];
   }
   return "token" in value && valid(value.token) ? [{ ...base, token: value.token }] : [];
 }
@@ -105,9 +123,8 @@ export function createEngineSessions(
   const change = (old?: EngineSession, next?: EngineSession) => {
     const write = writing.then(async () => {
       const saved = read();
-      const index = old
-        ? saved.findIndex((each) => each.host === old.host && each.token === old.token)
-        : -1;
+      // By its token alone: a Wi-Fi session's host moves to the address that last answered.
+      const index = old ? saved.findIndex((each) => each.token === old.token) : -1;
       if (index >= 0) saved.splice(index, 1, ...(next ? [next] : []));
       else if (next) saved.push(next);
       if (!saved.length) await keychain.deleteItemAsync(item, options);

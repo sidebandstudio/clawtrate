@@ -113,6 +113,10 @@ function claudeCode() {
   const running = Promise.withResolvers<ClaudeQuery["options"]>();
   const adapter = new ClaudeAdapter({
     claudePath,
+    startProgram: () => ({
+      ended: Promise.resolve({ code: 0, stdout: "2.1.337 (Claude Code)\n" }),
+      stop() {},
+    }),
     log: () => {},
     run: ({ prompt, options }) => {
       void prompt[Symbol.asyncIterator]()
@@ -670,7 +674,7 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     const [subscription] = receipt.made!;
     const move = { bot: "Bo", subscription, model: "gpt-b" };
     const { card: up, said } = await e.asked("set_bot_model", move);
-    expect(up.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex\u00a0·\u00a0Work');
+    expect(up.prompt).toBe('Move "Bo" to Codex\u00a0·\u00a0Work, with gpt-b');
     const renamed = { subscriptionId: subscription, name: "Office" };
     expect(e.commit("subscription.rename", renamed).receipt.status).toBe("accepted");
     e.answer(up.id, "allow_once");
@@ -679,6 +683,43 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     expect(own.card.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex');
     e.answer(own.card.id, "decline");
     expect(await own.said).toEqual(refused(DECLINED));
+  });
+
+  it("#1649: a card for a move names the bot that moves, and one for a new model alone says no move", async () => {
+    const e = await engine();
+    const home = realpathSync(tempDir("work-"));
+    const { receipt } = e.commit("subscription.add", { agent: "codex", name: "Work", home });
+    const [subscription] = receipt.made!;
+    const asked = async (move: Frame) => {
+      const { card: up, said } = await e.asked("set_bot_model", move);
+      e.answer(up.id, "decline");
+      expect(await said).toEqual(refused(DECLINED));
+      return up.prompt;
+    };
+    const work = "Codex\u00a0·\u00a0Work";
+    // By its id, and the caller itself: each by its name.
+    expect(await asked({ bot: "bo", subscription, model: "default" })).toBe(
+      `Move "Bo" to ${work}, with the model Codex picks`,
+    );
+    expect(await asked({ subscription, model: "gpt-b" })).toBe(`Move "Ada" to ${work}, with gpt-b`);
+    // On the subscription it is on, only the model changes, and each has its name there too.
+    e.commit("bot.update", { botId: "bo", model: "gpt-b" });
+    expect(await asked({ bot: "bo", subscription: "codex", model: "default" })).toBe(
+      'Change what "Bo" runs on: the model Codex picks',
+    );
+    expect(await asked({ subscription: "codex", model: "gpt-b" })).toBe(
+      'Change what "Ada" runs on: gpt-b on Codex',
+    );
+  });
+
+  it("#4320: a Stop closes the card of a bot's move as unanswered, and the bot stays", async () => {
+    const e = await engine();
+    const move = { bot: "Bo", subscription: "codex", model: "gpt-b" };
+    const { card: up, said } = await e.asked("set_bot_model", move);
+    e.commit("turn.stop", { turnId: e.turnId });
+    expect(await said).toEqual(refused(STOPPED));
+    expect(e.requestOf(up.id)).toHaveProperty("unanswered", true);
+    expect(e.record.shell().bots.map(({ model }) => model)).not.toContain("gpt-b");
   });
 
   it("#4345: a new routine's card names the city its time is in", async () => {
@@ -952,7 +993,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
     ],
     ["pause_routine", (e) => ({ routine_id: e.routine }), 'Pause the routine "Tide"'],
     ["remove_routine", (e) => ({ routine_id: e.routine }), 'Remove the routine "Tide"'],
-  ])("#4320: %s asks in full access too, and a no does nothing", async (tool, input, prompt) => {
+  ])("#4320: %s asks in full access; a no or a Stop does nothing", async (tool, input, prompt) => {
     const e = await asksAbout([tool], "full", [], { inMain: true });
     const before = e.record.shell();
     const { card: up, said } = await e.asked(tool, input(e));
@@ -960,9 +1001,26 @@ describe("#4320: a tool a bot asks about before each use", () => {
     expect(up.options.map((option) => option.label)).toEqual(["Allow", "Decline"]);
     e.answer(up.id, "decline");
     expect(await said).toEqual(refused(DECLINED));
+    const again = await e.asked(tool, input(e));
+    e.commit("turn.stop", { turnId: e.turnId });
+    expect(await again.said).toEqual(refused(STOPPED));
+    expect(e.requestOf(again.card.id)).toMatchObject({ status: "closed", unanswered: true });
     const { bots, tasks } = e.record.shell();
     expect([bots.length, tasks.length]).toEqual([before.bots.length, before.tasks.length]);
     expect(e.record.snapshot(e.taskId).messages).toHaveLength(1);
+  });
+
+  it.each([true, false])("#4320: a yes that crosses a Stop is an answer (%s)", async (first) => {
+    const e = await asksAbout(["message_bot"], "full");
+    const yes = await e.asked("message_bot", MESSAGE);
+    const open = await e.asked("message_bot", MESSAGE);
+    if (first) e.answer(yes.card.id, "allow_once");
+    e.commit("turn.stop", { turnId: e.turnId });
+    if (!first) e.answer(yes.card.id, "allow_once");
+    await Promise.all([yes.said, open.said]);
+    expect(e.requestOf(yes.card.id).answer).toEqual({ optionId: "allow_once" });
+    expect(e.requestOf(yes.card.id)).not.toHaveProperty("unanswered");
+    expect(e.requestOf(open.card.id)).toMatchObject({ status: "closed", unanswered: true });
   });
 
   it("#4320: a yes is for that one call, can't be for good, and the same call asks again; other tools don't", async () => {
@@ -1031,12 +1089,13 @@ describe("#4320: a tool a bot asks about before each use", () => {
 
   it.each(ENDS)("#4320: with no answer nothing is done when %s", async (_what, end, told) => {
     const e = await asksAbout(["message_bot"], "full");
-    const { said } = await e.asked("message_bot", MESSAGE);
+    const { card: up, said } = await e.asked("message_bot", MESSAGE);
     expect(e.record.snapshot(e.taskId).task?.status).toBe("waiting");
     end(e);
     if (told === NOT_ANSWERED) await expect(said).rejects.toThrow();
     else expect(await said).toEqual(refused(told));
     expect(e.started()).toEqual([]);
+    await vi.waitFor(() => expect(e.requestOf(up.id)).toHaveProperty("unanswered", true));
   });
 
   it("#4320: the list is kept beside the rules, each written without the other, and a copy or a bot it makes has it", async () => {
@@ -1087,7 +1146,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
   it("#4320: a tool that can't be asked about on the bot's program is refused, in words", async () => {
     const { set } = await asksAbout([]);
     const not = (tool: string) => `"${tool}" is not a tool a bot can ask about before each use.`;
-    for (const tool of ["shell", "Write", "mcp__clawtrate", "mcp__Clawtrate__send_file"])
+    for (const tool of ["Bash", "Write", "mcp__clawtrate", "mcp__Clawtrate__send_file"])
       expect(set([tool]).error).toBe(not(tool));
     for (const tool of own("computer", "send_gmail", "list_tasks"))
       expect(set([tool]).error).toBe(not(tool));

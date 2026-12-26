@@ -5,6 +5,7 @@ import { initialState, type ApprovalCard, type ApprovalMail, type ChatFile } fro
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it } from "vitest";
+import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { mailShown, mailWords } from "../src/cards/mail-words.ts";
 import { MailCardView } from "../src/cards/MailCard.tsx";
@@ -240,6 +241,51 @@ it("#4146: an email refused as its account's sign-in ended says so, and any othe
     line: "Sending was stopped before this email went.",
   });
 });
+
+const asked = "Robin was asked about an email.";
+
+it.each([
+  ["sending", asked],
+  ["sent", asked],
+  ["not-sent", asked],
+  ["unconfirmed", `${asked} Gmail didn't say whether it went.`],
+] as const)(
+  "#3617: someone else's email that is %s has the title its person's card has, over who was asked, and nothing to press",
+  async (mailState, line) => {
+    const card = approvalCard(
+      {
+        ...{ id: "mail-1", turnId: "turn-1", taskId: "t1", kind: "approval" as const },
+        ...{ prompt: asked, options: [{ id: "decline", label: "Don't send" }] },
+        ...{ status: "answered", answer: { optionId: "allow_once" }, createdAt: 12, mailState },
+      },
+      "ada",
+    );
+    const env = {
+      ...{ taskKey: "t1", bot: undefined, bots: [], connected: true },
+      connection: { ...initialState.connection, status: "connected", canApprove: true },
+      runOf: () => undefined,
+      invoke: async () => {},
+    } as unknown as CardEnv;
+    let view!: Renderer;
+    await act(() => {
+      view = create(
+        createElement(
+          CardEnvContext.Provider,
+          { value: env },
+          createElement(ApprovalCardView, { card, domId: "mail" }),
+        ),
+      );
+    });
+    const { root } = view;
+    expect(root.findAll((node) => node.type === "h2")[0]!.children).toEqual([
+      mailWords(mailState, MAIL, "Ada", true).title,
+    ]);
+    const status = root.findAll((node) => node.props.role === "status");
+    expect(status.map((node) => node.children)).toEqual([[line]]);
+    expect(root.findAll((node) => node.type === "button")).toEqual([]);
+    await act(() => view.unmount());
+  },
+);
 
 it("#4348: a card the engine's restart closed unanswered reads Not sent, with nothing to press", async () => {
   // As the engine serves it once it starts again: the turn not taken up yet, the request closed,

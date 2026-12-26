@@ -1,6 +1,7 @@
 // What an upload's header says before it is decoded (AvatarPicker.tsx): a
 // GIF's logical screen counts only once every frame is found inside it.
 import { describe, expect, it } from "vitest";
+import { pictureDimensions } from "@clawtrate/core";
 import { gifSize, imageHeader } from "../src/bots/AvatarPicker.tsx";
 
 const le16 = (n: number) => [n & 255, (n >> 8) & 255];
@@ -73,10 +74,40 @@ describe("a JPEG's size before decoding", () => {
     return new Uint8Array(bytes);
   }
 
+  /**
+   * A JPEG of 9,000 by 2,000 with a marker that has no length near its start. Read as if it had
+   * one, the walk lands in the metadata after it, on what looks like a frame of 16 by 16.
+   */
+  function twoSizes() {
+    const frame = (width: number, height: number) => [
+      ...[0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3],
+      ...new Array(9).fill(0),
+    ];
+    const start = [0xff, 0xd8, 0xff, 0xd0];
+    const metadata = [0xff, 0xe1, 0xff, 0xfd, ...new Array(65_531).fill(0)];
+    // The metadata's own first bytes, 0xFFE1, taken for the length of what comes before.
+    metadata.splice(0xffe1, 19, ...frame(16, 16));
+    return new Uint8Array([...start, ...metadata, ...frame(9000, 2000), 0xff, 0xd9]);
+  }
+
   it("is found after any amount of metadata, given the whole file", () => {
     const whole = jpeg(300 * 1024, 48, 32);
     expect(imageHeader(whole)).toEqual({ width: 48, height: 32 });
     // The first 256 KiB alone don't reach the frame header: the picker then reads the whole file.
     expect(imageHeader(whole.subarray(0, 256 * 1024))).toBeNull();
+  });
+
+  it("#1458: isn't read past a marker that has no length, and is after one more 0xFF", () => {
+    expect(imageHeader(twoSizes())).toBeNull();
+    expect(pictureDimensions("image/jpeg", twoSizes())).toBeUndefined();
+    const whole = jpeg(20, 48, 32);
+    for (const marker of [0x00, 0x01, 0xd0, 0xd7, 0xd8, 0xd9, 0xda]) {
+      const before = new Uint8Array([...whole.subarray(0, 2), 0xff, marker, ...whole.subarray(2)]);
+      expect(imageHeader(before), `marker ${marker}`).toBeNull();
+      expect(pictureDimensions("image/jpeg", before), `marker ${marker}`).toBeUndefined();
+    }
+    const filled = new Uint8Array([...whole.subarray(0, 2), 0xff, 0xff, ...whole.subarray(2)]);
+    expect(imageHeader(filled)).toEqual({ width: 48, height: 32 });
+    expect(pictureDimensions("image/jpeg", filled)).toEqual({ width: 48, height: 32 });
   });
 });

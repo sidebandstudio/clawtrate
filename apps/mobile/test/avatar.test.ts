@@ -216,6 +216,24 @@ describe("the phone's creature motions", () => {
     },
   );
 
+  it("#1810: the blink layer draws only the eyes, each in its place, so a spotted Shellfolk's spots are painted once", () => {
+    // Each mark a shape draws, under the groups it is drawn in, without their other children.
+    const marks = (shape: AvatarShape, above: AvatarShape[] = []): AvatarShape[][] =>
+      shape.kind === "group"
+        ? shape.children.flatMap((child) => marks(child, [...above, { ...shape, children: [] }]))
+        : [[...above, shape]];
+    for (const pose of ["idle", "waiting"] as const) {
+      const choice = { family: "shellfolk", shell: "spotted", color: "sky" } as const;
+      const scene = avatarScene(choice, pose, avatarVariation("pip"));
+      const drawn = marks(scene.root);
+      expect(drawn.some((mark) => mark.some((shape) => shape.part === "spots"))).toBe(true);
+      const { lid, eyes } = avatarLayers(scene, true, false);
+      const layer = eyes && marks(eyes);
+      expect(layer).toEqual(drawn.filter((mark) => mark.some((shape) => shape.part === "eye")));
+      expect(layer?.map((mark) => mark.at(-1))).toContain(lid);
+    }
+  });
+
   it("moves once for an incoming reply or a run end and stays still with Reduce Motion", () => {
     expect(replyMotion(false, null, true)).toBeUndefined();
     expect(replyMotion(true, null, true)).toBe("bob");

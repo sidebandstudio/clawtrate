@@ -3,6 +3,7 @@
 // Every name is the fixture's own: its engine has one phone paired, unless a test says none is.
 
 import { test, type Page } from "@playwright/test";
+import type { BotHome, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -42,6 +43,42 @@ async function computers(page: Page, theme: Theme, paired = true) {
   return settings;
 }
 
+/** Two computers added with a setup code: studio showed another key than its own, mac-mini none. */
+async function withoutTheirKey(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture: fixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    fixture.setState((state) => {
+      const { gatewayId } = state.connection;
+      const { bots, tasksByBot } = state;
+      const away = (name: string, keyFound: "other" | "none"): BotHome => ({
+        id: `home-${name}`,
+        name,
+        kind: "code",
+        current: false,
+        connected: false,
+        gatewayId: `${name}-engine`,
+        bots: [],
+        tasksByBot: {},
+        keyFound,
+      });
+      return {
+        ...state,
+        botHomeId: "home-here",
+        botHomes: [
+          {
+            ...{ id: "home-here", name: "This Mac", kind: "here", current: true, connected: true },
+            ...{ gatewayId, bots, tasksByBot },
+          },
+          away("studio", "other"),
+          away("mac-mini", "none"),
+        ],
+      };
+    });
+  });
+}
+
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
     test.describe(`Settings › Computers ${theme} ${size.name}`, () => {
@@ -64,7 +101,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         expect(lines).toBe(1);
         const paired = settings.getByRole("group", { name: "Paired with this Mac" });
         await expect(paired.getByTestId("settings-your-phone")).toContainText(
-          "Phones and other appsiPhonePaired",
+          "Phones and other computersiPhonePaired",
         );
         await expect(
           page.locator(".sp-title-row").getByRole("button", { name: "Add computer" }),
@@ -81,6 +118,28 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("this-mac-phone-sheet")).toHaveCount(0);
       });
 
+      test("#4551: a computer that didn't show its key says so on its row, and its page says what to do", async ({
+        page,
+      }) => {
+        const settings = await computers(page, theme);
+        await withoutTheirKey(page);
+        const live = settings.getByRole("group", { name: "Where your bots live" });
+        await expect(live).toContainText("Key changed");
+        await expect(live).toContainText("No key");
+        await expect(live.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+        await picture(page, name("key-list"));
+        await live.locator(".mh-open", { hasText: "studio" }).click();
+        const away = settings.getByTestId("machine-away");
+        await expect(away).toContainText("studio shows a new key");
+        await expect(away.getByRole("button", { name: "Paste a setup code" })).toBeVisible();
+        await picture(page, name("key-changed"));
+        await settings.getByRole("button", { name: "Back to Computers" }).click();
+        await live.locator(".mh-open", { hasText: "mac-mini" }).click();
+        await expect(away).toContainText("mac-mini has no key to show");
+        await expect(away).toContainText("clawtrate-engine pair --new-key");
+        await picture(page, name("key-none"));
+      });
+
       test("#4657: with nothing paired, Your iPhone on the list opens this Mac's code sheet in one step", async ({
         page,
       }) => {
@@ -92,7 +151,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("unpaired"));
         await settings.getByTestId("settings-your-phone").click();
         const shown = page.getByTestId("this-mac-phone-sheet");
-        await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();
+        await expect(
+          shown.getByRole("heading", { name: "Connect a phone", exact: true }),
+        ).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(shown).toBeHidden();
         await expect(settings.getByTestId("machine-page")).toBeVisible();

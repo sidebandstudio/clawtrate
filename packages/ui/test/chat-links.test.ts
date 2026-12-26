@@ -85,7 +85,7 @@ describe("Where a chat link leads", () => {
       refusal: LINK_WORDS.noTask("Studio"),
     });
     expect(target(link(HERE, `task=${other}&text=Hi`), undefined)).toEqual({
-      refusal: LINK_WORDS.noTask("this machine"),
+      refusal: LINK_WORDS.noTask("this computer"),
     });
     expect(target(link(STUDIO, "text=Hi&send=1"), homes)).toEqual({ refusal: LINK_WORDS.invalid });
   });

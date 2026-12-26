@@ -3,12 +3,14 @@
 // bot by bot, waiting for the other engine to allow it, and Move again once it stopped. On the
 // engine the bots go to: a person letting a computer that joined it, linked while its move waits,
 // bring at most some of its bots.
-import { MOVE_BOTS_MAX, type EngineMove } from "@clawtrate/core";
+import { MOVE_BOTS_MAX, type EngineMove, type WorkMachine } from "@clawtrate/core";
 import { useId, useState, type ReactNode } from "react";
+import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { WarningIcon } from "../cards/parts.tsx";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
+import { MACHINES_WORDS } from "./machine-words.ts";
 import { joinedTo, MOVE_WORDS as W } from "./move-words.ts";
 import "./first-run.css";
 import "../import/bring.css";
@@ -67,13 +69,15 @@ function Sheet({
 
 /**
  * On this computer, `here` as Settings › Computers names it, while its engine keeps the link to an
- * engine it joined.
+ * engine it joined and says bots can work on another computer. A move that runs, or that stopped
+ * part way, shows whatever it says, and so does an open sheet, until the person closes it.
  */
 export function MoveBotsRow({ here }: { here: string }) {
-  const { connection, engineWork } = useClawtrateState();
+  const { connection, engineWork, botsElsewhere } = useClawtrateState();
   const [open, setOpen] = useState(false);
   const move = engineWork?.move;
-  if (!connection.canManage || !(engineWork?.joined || move?.state === "moving")) return null;
+  const offered = engineWork?.joined && (botsElsewhere || move?.state === "stopped");
+  if (!connection.canManage || !(offered || open || move?.state === "moving")) return null;
   const to = joinedTo(here, engineWork?.computer);
   const line =
     move?.state === "moving"
@@ -140,6 +144,15 @@ function MoveList({ move, to }: { move: EngineMove; to: string }) {
   );
 }
 
+/**
+ * The bots ticked as the sheet opens: every bot, or, while a move goes on or stopped part way, only
+ * its own, as the choice comes back when one of them can't go.
+ */
+export const tickedAtFirst = (
+  move: EngineMove | undefined,
+  bots: readonly { id: string }[],
+): Set<string> => new Set((move && move.state !== "moved" ? move.bots : bots).map((bot) => bot.id));
+
 export function MoveSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
   const { bots, engineWork } = useClawtrateState();
@@ -147,7 +160,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
   const [following, setFollowing] = useState(move && move.state !== "moved" ? move.id : null);
-  const [chosen, setChosen] = useState(() => new Set(bots.map((bot) => bot.id)));
+  const [chosen, setChosen] = useState(() => tickedAtFirst(move, bots));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shown = move?.id === following ? move : undefined;
@@ -165,9 +178,12 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
         else setError(answer.kind === "refused" ? answer.reason : W.startFailed);
       });
   };
-  const errorLine = error && (
+  // One of its bots can't go: the choice again, to take it out.
+  const chooseAgain = shown?.cantGo !== undefined;
+  const why = error ?? (chooseAgain ? shown.reason : null);
+  const errorLine = why && (
     <p className="form-error" role="alert">
-      {error}
+      {why}
     </p>
   );
 
@@ -192,7 +208,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
       </Sheet>
     );
   }
-  if (shown !== undefined) {
+  if (shown !== undefined && !chooseAgain) {
     const left = shown.bots.slice(shown.moved).map((bot) => bot.id);
     return (
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>
@@ -229,7 +245,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   const picked = bots.filter((bot) => chosen.has(bot.id));
   return (
     <Sheet title={W.title} testId="move-bots" onClose={onClose}>
-      <p className="bring-lede">{W.lede(to)}</p>
+      <p className="bring-lede">{W.lede(to, here)}</p>
       {bots.length === 0 ? (
         <p className="other-fine bring-fine">{W.noBots(here)}</p>
       ) : (
@@ -279,11 +295,12 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   );
 }
 
-/** On the engine the bots go to, once a computer has joined it to run bots. */
+/** On the engine the bots go to, once a computer has joined it, while it runs bots on one. */
 export function AllowMovesRow({ here }: { here: string }) {
-  const { connection, workMachines } = useClawtrateState();
+  const { connection, workMachines, botsElsewhere } = useClawtrateState();
   const [open, setOpen] = useState(false);
-  if (!connection.canManage || !workMachines?.length) return null;
+  if (!connection.canManage || !runsComputer(connection)) return null;
+  if (!botsElsewhere || !workMachines?.length) return null;
   return (
     <>
       <OpenRow title={W.allowTitle} line={W.allowRow(here)} onOpen={() => setOpen(true)} />
@@ -293,7 +310,7 @@ export function AllowMovesRow({ here }: { here: string }) {
 }
 
 /** Each computer that joined, connected as the shell says now: a moving one links only to move. */
-function AllowSheet({ here, onClose }: { here: string; onClose: () => void }) {
+export function AllowSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const { workMachines = [] } = useClawtrateState();
   return (
     <Sheet title={W.allowTitle} testId="allow-moves" onClose={onClose}>
@@ -308,7 +325,7 @@ function AllowSheet({ here, onClose }: { here: string; onClose: () => void }) {
   );
 }
 
-function AllowRow({ machine }: { machine: { id: string; name: string; connected: boolean } }) {
+function AllowRow({ machine }: { machine: WorkMachine }) {
   const bridge = useBridge();
   const [count, setCount] = useState("1");
   const [busy, setBusy] = useState(false);
@@ -334,9 +351,13 @@ function AllowRow({ machine }: { machine: { id: string; name: string; connected:
     <li className="fr-row bring-row move-allow" data-testid="allow-machine">
       <div className="fr-grow">
         <p className="fr-name">{machine.name}</p>
-        {allowed !== null && <p className="fr-line">{W.allowed(allowed)}</p>}
+        {machine.twoConnected ? (
+          <p className="fr-line">{MACHINES_WORDS.twoConnected(machine.name)}</p>
+        ) : (
+          allowed !== null && <p className="fr-line">{W.allowed(allowed)}</p>
+        )}
       </div>
-      {machine.connected ? (
+      {machine.twoConnected ? null : machine.connected ? (
         <>
           <input
             type="number"

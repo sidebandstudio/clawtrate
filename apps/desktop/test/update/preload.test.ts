@@ -48,6 +48,8 @@ it("sends only the declared update arguments over IPC", async () => {
     check(...args);
     expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:check");
   }
+  (updates.moveToApplications as (...args: unknown[]) => unknown)("/somewhere/else");
+  expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:move");
   for (const [name, channel, valid] of [
     ["chooseTrack", "track", "nightly"],
     ["download", "download", "opaque-id"],

@@ -1,4 +1,5 @@
 import {
+  botMainConversation,
   reviewOf,
   sameStamp,
   STARTER_BOTS,
@@ -8,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import { accountIdOf, OutcomeUnknownError } from "@clawtrate/engine-client";
 import { useEffect, useRef, useState } from "react";
+import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   starterCommand,
   withStarter,
@@ -19,17 +21,22 @@ import {
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { botListStamp, editStamp } from "../../../../packages/ui/src/stamp.ts";
+import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneAsk } from "../setup-asks.ts";
 import {
   accountPlan,
   botAccounts,
+  createFailedWords,
   drawBotPicture,
+  engineCreate,
   newBotFoot,
   noAccountsOn,
+  offersFreeModels,
   PICTURE_FAILED,
   firstLook,
+  type TriedCreate,
 } from "./new-bot.ts";
 
 export const FIRST_DRAFT = "first-bot";
@@ -66,6 +73,7 @@ function canMake(state: ClawtrateState) {
     connection.engine &&
     connection.canManage &&
     connection.canOperate &&
+    makesBots(state) &&
     discovery.status === "ready" &&
     botListStamp(connection, discovery)
   );
@@ -76,11 +84,13 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const { client, send, drafts, redact, sample, work, simulator } = useRuntime();
   const [draft, setDraft] = useState(() => initial(firstLook(simulator)));
   const [working, setWorking] = useState(false);
-  const [problem, setProblem] = useState<"picture" | "create" | null>(null);
+  /** What the last press's failure says, its picture's or its Create's. */
+  const [problem, setProblem] = useState<string | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [ticked, setTicked] = useState<StarterBotId[]>([]);
   const [progress, setProgress] = useState<Partial<Record<StarterBotId, Row>>>({});
   const interrupted = useRef<Attempt | null>(null);
+  const tried = useRef<TriedCreate | null>(null);
   const pending = useRef(false);
   const shown = !sample && canMake(state);
   const { connection, accounts } = state;
@@ -88,12 +98,21 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
 
   function openChat(attempt: Attempt, botId: string, automatic: boolean) {
     const { text, agent, use } = attempt;
+    tried.current = null;
+    // Kept as a sent message's words are until they are in the chat: if iOS ends the app first,
+    // they come back to the bot's main chat box. `hold` empties that box: words typed there stay.
+    const main = botMainConversation(botId, client.store.get().tasksByBot[botId]).key;
+    const box = drafts.place(connection, main).key;
+    const [typed, chip] = [drafts.get(box), drafts.chip(box)];
+    const held = drafts.hold(box, text);
+    if (typed || chip) drafts.set(box, typed, chip);
     created(botId, {
       botId,
       stamp: use.stamp,
       text,
       state: automatic ? "send" : "unasked",
       firstMessage: true,
+      held,
     });
     const field = drafts.place(connection, FIRST_DRAFT).key;
     if (drafts.get(field) === text) drafts.set(field, "");
@@ -251,7 +270,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         }
       : null;
   if (!shown || state.bots.length) return { first: null, starters };
-  const { on, answering, failed, ready } = botAccounts(state, shown);
+  const { on, shared, answering, failed, ready } = botAccounts(state, shown);
   const agents = new Map<string, (typeof answering)[number]>();
   for (const account of answering) {
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
@@ -261,8 +280,10 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     choices.length === 1 ? choices[0] : choices.find((each) => each.id === draft.account);
   const plan = choice ? accountPlan(accounts, choice.id) : null;
   const name = draft.name.trim();
-  const foot = newBotFoot(accounts.creation, working, problem === "create", !!plan && !!name, on);
+  const foot = newBotFoot(accounts.creation, working, problem, !!plan && !!name, on);
   const machine = on!;
+  // With nothing else to run on, the way on is to choose an agent's free models: never by itself.
+  const free = choices.length ? undefined : shared.find(offersFreeModels);
   let disabled = null;
   if (foot.busy) disabled = foot.label;
   else if (!name) disabled = "Enter a name.";
@@ -282,7 +303,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       try {
         avatar = await drawBotPicture(draft.picture, capture);
       } catch {
-        setProblem("picture");
+        setProblem(PICTURE_FAILED);
         return;
       }
       const now = client.store.get();
@@ -290,7 +311,16 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       const stamp = editStamp(now, shown);
       const use = { ...plan, account: choice.id, stamp };
       attempt = { name, text, agent: uncheckedAgent(choice), use };
-      const { botId } = await send({ type: "createBot", name, avatar, ...use });
+      const asks = now.engineAgents?.find((each) => each.agent === plan.provider)?.canAskFirst;
+      const permissions = asks === false ? "full" : "ask";
+      const made = engineCreate(
+        tried.current,
+        { ...plan, account: choice.id, name, avatar, permissions },
+        draft.picture,
+        stamp,
+      );
+      tried.current = made.tried;
+      const { botId } = await send(made.command);
       const latest = client.store.get();
       if (
         !sameStamp(stamp, latest.connection) ||
@@ -303,10 +333,11 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       interrupted.current = null;
       openChat(attempt, botId, true);
     } catch (error) {
+      if (createOutcome(error) === "refused") tried.current = null;
       const botId = reserved(error);
       if (attempt && (botId || error instanceof OutcomeUnknownError))
         interrupted.current = { ...attempt, botId };
-      setProblem("create");
+      setProblem(createFailedWords(name, error, redact));
     } finally {
       pending.current = false;
       setWorking(false);
@@ -317,12 +348,13 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       ...draft,
       account: choice?.id ?? null,
       choices,
+      free,
       on: machine,
       ready,
       failed,
       working,
       disabled,
-      note: problem === "picture" ? PICTURE_FAILED : foot.note,
+      note: problem === PICTURE_FAILED ? problem : foot.note,
       patch: (change: Partial<typeof draft>) => setDraft((before) => ({ ...before, ...change })),
       submit,
     },

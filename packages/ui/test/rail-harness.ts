@@ -80,11 +80,16 @@ export function setUpRailWorld() {
           dataset: {},
           toggleAttribute: () => {},
           removeAttribute: () => {},
+          hasAttribute: () => false,
         },
         addEventListener: () => {},
         removeEventListener: () => {},
         getElementById: () => ({}),
         querySelector: () => null,
+      };
+      (globalThis as { MutationObserver?: unknown }).MutationObserver = class {
+        observe() {}
+        disconnect() {}
       };
     }
   });
@@ -93,12 +98,53 @@ export function setUpRailWorld() {
     await act(() => {
       for (const tree of trees.splice(0)) tree.unmount();
     });
-    if (!hadDocument) delete (globalThis as { document?: unknown }).document;
+    if (!hadDocument) {
+      delete (globalThis as { document?: unknown }).document;
+      delete (globalThis as { MutationObserver?: unknown }).MutationObserver;
+    }
     if (!hadWindow) delete (globalThis as { window?: unknown }).window;
     if (!hadFrame) delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
     if (prevLocalStorage) Object.defineProperty(globalThis, "localStorage", prevLocalStorage);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   });
+}
+
+/** What each `<details>` the cards drew is watched by, by the element. */
+const watching = new Map<object, () => void>();
+
+/**
+ * The browser's MutationObserver as a card's `<details>` uses it (cards/BotRequests.tsx), for this
+ * file's tests: it hears what `setOpen` changes.
+ */
+export function setUpOpenWatch() {
+  const had = "MutationObserver" in globalThis;
+  beforeAll(() => {
+    if (!had)
+      (globalThis as { MutationObserver?: unknown }).MutationObserver = class {
+        hear: () => void;
+        constructor(hear: () => void) {
+          this.hear = hear;
+        }
+        observe(node: object) {
+          watching.set(node, this.hear);
+        }
+        disconnect() {
+          for (const [node, hear] of watching) if (hear === this.hear) watching.delete(node);
+        }
+      };
+  });
+  afterAll(() => {
+    if (!had) delete (globalThis as { MutationObserver?: unknown }).MutationObserver;
+  });
+}
+
+/**
+ * A `<details>` opened or folded, by the person or as React drew it. The card hears it at once, where
+ * a browser waits for the running task to end. hand-to-engine's #4324 checks cover that order.
+ */
+export function setOpen(node: object, open: boolean) {
+  Object.assign(node, { open });
+  watching.get(node)?.();
 }
 
 export function bridgeFor(me: Peer): ClawtrateBridge {

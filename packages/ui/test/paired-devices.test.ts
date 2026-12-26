@@ -174,7 +174,9 @@ describe("where Paired devices is drawn", () => {
     for (const connection of [base, onBox()]) {
       const html = page(connection);
       expect(html).toContain('data-testid="paired-devices"');
-      expect(html.indexOf("Phones and other apps")).toBeLessThan(html.indexOf("Paired devices"));
+      expect(html.indexOf("Phones and other computers")).toBeLessThan(
+        html.indexOf("Paired devices"),
+      );
     }
   });
 

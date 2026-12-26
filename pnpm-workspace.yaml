@@ -38,9 +38,11 @@ overrides:
   # `^7`; this keeps the lockfile on a fixed 7.x. 7.1 changes only how it runs a command through
   # cmd.exe on Windows.
   "cross-spawn@>=7.0.0 <7.1.0": 7.1.2
-  # ws from 8.0.0 to before 8.23.0 answers a peer's pings without bound while that peer stops
-  # reading, until it runs out of memory (GHSA-37g9-w4hg-h9qr). The one copy in that range came
-  # from @openclaw/gateway-client's Node entry, which only the development gateway loads; it
-  # requires ws's `lib/websocket.js`, `lib/websocket-server.js` and `lib/stream.js` by path,
-  # which 8.23.0 keeps. 8.23.0 is the version this repository already declares.
-  "ws@>=8.0.0 <8.23.0": 8.23.0
+  # ws has its latest security fixes from 8.23.4 on, and from 7.5.16 on in its older line. The one
+  # copy of 8.x that another package brings came from @openclaw/gateway-client's Node entry, which
+  # only the development gateway loads; it requires ws's `lib/websocket.js`,
+  # `lib/websocket-server.js` and `lib/stream.js` by path, which 8.23.4 keeps. 8.23.4 is the
+  # version this repository already declares. Only Metro and React Native's development tools
+  # bring 7.x, every one asking for `^7`.
+  "ws@>=8.0.0 <8.23.4": 8.23.4
+  "ws@>=7.0.0 <7.5.16": 7.5.16

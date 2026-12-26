@@ -2,8 +2,11 @@
 // the app sets it, and the offer of a new chat once one is closed to the person's accounts. A whole
 // engine before stand-ins of the service and of Google. No account, agent program or model.
 import type { AgentCapabilities, ScriptStep } from "@clawtrate/agents";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { CLOSED } from "../src/chat/work.ts";
 import type { ServiceWaiting } from "../src/wire/frames.ts";
 import { CALL_SCOPES, commandScope } from "../src/wire/scopes.ts";
@@ -166,6 +169,65 @@ it("#4187: the app turns real work on and off, for a private conversation of the
   expect(engine.opened.at(-1)).toMatchObject({ answersOnly: true });
 });
 
+it("#5338: runs that the service told won't run are stopped before their places hear another word", async () => {
+  const f = await atWork();
+  const says = () =>
+    f.service.sends.flatMap(({ what }) => (what.as === "status" ? what.status : []));
+  const goesOn = f.write("100.2", "And that", [...page, { type: "pause", ms: 60_000 }]);
+  const { turnId, id: requestId } = await f.card();
+  const waits = f.write("100.1", "Read it", [...page, say("Done.")]);
+  await soon(() => expect(says()).toEqual(["waiting", "waiting"]));
+  f.service.away = true;
+  f.service.cut();
+  await soon(() => expect(f.engine.links()?.reachable).toBe(false));
+  const yes = { turnId, requestId, answer: { optionId: "allow_once" } };
+  expect(await f.engine.ask("command", "request.answer", yes)).toMatchObject({ ok: true });
+  // As the first of them ends, the second one has something new to say.
+  f.service.ready = { late: [waits, goesOn].map((eventId) => ({ linkId: f.linkId, eventId })) };
+  f.service.away = false;
+  await f.engine.call("retry");
+  await soon(() => expect(says()).toEqual(["waiting", "waiting", "done", "done"]));
+  const chats = await Promise.all(f.engine.tasks().map(({ id }) => f.engine.snapshot(id)));
+  expect(chats.map(({ turns }) => turns[0]!.status)).toEqual(["stopped", "stopped"]);
+  expect(f.service.texts()).toEqual([]);
+});
+
+it("#5338: a late message its person started goes on though it was told won't run, and its place hears no more of it than its end", async () => {
+  const f = await atWork();
+  f.service.ahead += 20 * 60_000;
+  f.engine.clock.advance(20 * 60_000);
+  await soon(() => expect(f.service.signedIn).toHaveLength(2));
+  await soon(() => expect(f.engine.links()?.reachable).toBe(true));
+  const sentAt = f.engine.clock.now() - 15 * 60_000;
+  const [started, left] = ["Read it", "And that"].map((text) =>
+    f.service.deliver(f.linkId, { sentAt, text, threadId: "100.1" }),
+  ) as [string, string];
+  const waits = () => f.engine.shell().serviceLinks as { waiting?: { seq: number }[] };
+  await soon(() => expect(waits().waiting).toHaveLength(2));
+  const again = page.map((step) => ({ ...step, id: "again" }) as ScriptStep);
+  f.turns.push([...page, ...again, calendar, say("Done.")]);
+  await f.engine.call("run", { seq: waits().waiting![0]!.seq });
+  await f.card();
+  await soon(() => expect(f.service.sends.at(-1)?.what).toMatchObject({ status: "waiting" }));
+  for (const eventId of [started, left]) f.service.frame({ t: "late", linkId: f.linkId, eventId });
+  await soon(() => expect(waits().waiting).toEqual([]));
+  const before = f.service.sends.length;
+  await f.answer("allow_once");
+  await soon(async () => expect((await f.card()).id).toBe("again"));
+  await f.answer("allow_once");
+  await soon(async () => {
+    const { messages } = await f.engine.snapshot(f.engine.tasks()[0]!.id);
+    expect(JSON.stringify(messages)).toContain("Done.");
+    expect(JSON.stringify(messages)).not.toContain("And that");
+  });
+  await soon(() => expect(f.service.texts()).toEqual(["Done."]));
+  await soon(() => expect(f.service.sends.at(-1)?.what).toMatchObject({ status: "done" }));
+  // Each names the question, so that the service refuses it.
+  for (const { eventId } of f.service.sends.slice(before))
+    expect([started, left]).toContain(eventId);
+  expect(f.service.sends.filter(({ what }) => what.as === "offer")).toHaveLength(1);
+});
+
 it("#4187: no bot, no device of someone else's and none that may only use the bots turns real work on", async () => {
   const service = await chatService();
   let input: Frame = {};
@@ -215,6 +277,119 @@ it("#4187: after a restart the first message there does real work, before anythi
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   expect(again.opened).toMatchObject([{ asksEveryTime: true, ownFolderOnly: true }]);
 });
+
+it("#5882: the service's address alone offers no work from direct messages, and nothing turns it on", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, { config: { origin: service.origin } });
+  const linkId = await engine.link();
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ direct: true }]));
+  expect(engine.links()?.links).toMatchObject([{ offers: [], use: null }]);
+  await expect(engine.call("use", { linkId, on: true })).rejects.toThrow("isn't yours to change");
+  service.deliver(linkId, { threadId: "100.1", text: "What is on today?" });
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  expect(engine.opened).toMatchObject([{ answersOnly: true }]);
+});
+
+it("#5882: work allowed before is off in a build that offers none, and stays off in one that does", async () => {
+  const service = await chatService();
+  const first = await chatEngine(service);
+  const linkId = await first.link();
+  await first.call("use", { linkId, on: true });
+  await soon(() => expect(first.links()?.links[0]?.use).toBe("on"));
+  service.deliver(linkId, { threadId: "100.1", text: "What is on today?" });
+  await soon(() => expect(service.texts()).toHaveLength(1));
+  expect(first.opened).toMatchObject([{ asksEveryTime: true }]);
+  await first.close();
+
+  const { clock, home } = first;
+  const without = await chatEngine(service, { home, clock, config: { origin: service.origin } });
+  await soon(() => expect(without.links()?.reachable).toBe(true));
+  expect(without.links()?.links).toMatchObject([{ id: linkId, offers: [], use: null }]);
+  service.deliver(linkId, { threadId: "100.1", text: "And tomorrow?" });
+  await soon(() => expect(service.texts()).toHaveLength(2));
+  expect(without.opened).toMatchObject([{ answersOnly: true }]);
+  // Not in the chat that had the bot's tools.
+  expect(without.tasks()).toHaveLength(2);
+  await without.close();
+
+  const again = await chatEngine(service, { home, clock });
+  await soon(() => expect(again.links()?.reachable).toBe(true));
+  expect(again.links()?.links).toMatchObject([{ offers: ["use"], use: "off" }]);
+});
+
+it.each([
+  // The service takes back the message that waited behind the run. Without one its own run fails.
+  ["with the service", (origin: string) => ({ origin }), ["stopped"]],
+  ["with no service", () => null, ["failed", "stopped"]],
+])(
+  "#5882: work that ran, waited or was to start doesn't go on in a build that offers none, %s, nor after it",
+  async (_name, config, ended) => {
+    const service = await chatService();
+    const first = await chatEngine(service, {
+      answer: () => [say("Looking."), { type: "pause", ms: 60_000 }],
+    });
+    const linkId = await first.link();
+    await first.call("use", { linkId, on: true });
+    service.ahead += 20 * 60_000;
+    first.clock.advance(20 * 60_000);
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(first.links()?.reachable).toBe(true));
+
+    // Two came late, each with a file. The person starts one, and its file is on its way.
+    let release = (): void => {};
+    const held = new Promise<undefined>((resolve) => (release = () => resolve(undefined)));
+    const asked: string[] = [];
+    service.filing = (method) => (asked.push(method), held);
+    const sentAt = first.clock.now() - 15 * 60_000;
+    for (const id of ["F1", "F2"]) {
+      service.files.set(id, "Nine boats.");
+      const files = [{ id, name: "plan.txt", type: "text/plain", size: 11 }];
+      const late = { files, sentAt, threadId: `200.${id.slice(1)}` };
+      await service.got(service.deliver(linkId, late));
+    }
+    await soon(() => expect(first.links()?.waiting).toHaveLength(2));
+    const late = first.links()!.waiting!;
+    expect(late).toMatchObject([{ stands: "start" }, { stands: "start" }]);
+    await first.call("run", { seq: late[0]!.seq });
+    await soon(() => expect(asked).toEqual(["GET"]));
+    // One runs, and one waits behind it.
+    service.deliver(linkId, { threadId: "100.1", sentAt: first.clock.now() });
+    await soon(() => expect(first.opened).toMatchObject([{ asksEveryTime: true }]));
+    service.deliver(linkId, { threadId: "100.1", sentAt: first.clock.now() });
+    const chats = (engine: typeof first) =>
+      Promise.all(engine.tasks().map(({ id }) => engine.snapshot(id)));
+    const turns = async (engine: typeof first) =>
+      (await chats(engine)).flatMap((chat) => chat.turns.map(({ status }) => status)).toSorted();
+    await soon(async () => expect(await turns(first)).toEqual(["queued", "running"]));
+    await soon(async () => {
+      const said = (await chats(first)).flatMap(({ messages }) => messages.map(({ text }) => text));
+      expect(said).toContain("Looking.");
+    });
+
+    // The engine ends with no warning, and the next one is a build that offers no work.
+    const home = join(tempDir("chat-work-"), "home");
+    cpSync(first.home, home, { recursive: true });
+    await first.close();
+    release();
+    asked.length = 0;
+    const { clock } = first;
+    const without = await chatEngine(service, { home, clock, config: config(service.origin) });
+    await soon(async () => expect(await turns(without)).toEqual(ended));
+    for (const { seq } of late) await expect(without.call("run", { seq })).rejects.toThrow();
+    expect(without.opened).toEqual([]);
+    await without.close();
+
+    const again = await chatEngine(service, { home, clock });
+    await soon(() => expect(again.links()?.reachable).toBe(true));
+    expect(again.links()).toMatchObject({ links: [{ use: "off" }], waiting: [] });
+    for (const { seq } of late)
+      await expect(again.call("run", { seq })).rejects.toThrow("already settled");
+    service.deliver(linkId, { threadId: "100.1", sentAt: clock.now() });
+    await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+    expect(again.opened).toMatchObject([{ answersOnly: true }]);
+    expect(asked).toEqual([]);
+  },
+);
 
 it("#4187: the app is told that the agent's program needs an update first, and can't turn it on before", async () => {
   const service = await chatService();
@@ -269,7 +444,7 @@ it("#4187: in Discord only what was sent in the app's own direct messages does r
   const at = discord();
   const service = await chatService();
   const engine = await chatEngine(service, {
-    config: { origin: service.origin, discordKey: at.key },
+    config: { origin: service.origin, discordKey: at.key, work: true },
   });
   const linkId = await engine.link(DISCORD_DIRECT.placeId);
   await engine.call("use", { linkId, on: true });
@@ -432,6 +607,26 @@ it("#4187: an answer to be read first waits in Clawtrate for its person alone, a
   );
 });
 
+it("#5721: that an answer waits to be read first is said again as the same once its line was cut", async () => {
+  const f = await atWork();
+  const said = () =>
+    f.service.sends.filter(
+      ({ eventId, what }) =>
+        eventId !== undefined && what.as === "status" && what.status === "waiting",
+    );
+  f.service.sending = () => (said().length === 1 ? "silent" : { outcome: "posted" });
+  f.write("100.1", "What is on today?", [calendar, say("Harbour lunch.")]);
+  await f.answer("answer_first");
+  await soon(() => expect(said()).toHaveLength(1));
+  f.service.cut();
+  await soon(() => expect(f.engine.links()?.reachable).toBe(false));
+  f.engine.clock.advance(60_000);
+  await soon(() => expect(said()).toHaveLength(2));
+  const [first, again] = said();
+  expect(again!.sendId).toBe(first!.sendId);
+  expect(again!.at).toBe(first!.at);
+});
+
 it("#4187: the app is told why a later answer in the chat waits too", async () => {
   const f = await atWork();
   f.write("100.1", "What is on today?", [calendar, say("Harbour lunch.")]);
@@ -456,12 +651,9 @@ it("#4187: an answer to be read first whose post nobody confirmed is told as tha
   await f.answer("answer_first");
   await soon(async () => expect(await f.engine.waiting()).toHaveLength(1));
   const [{ reply, seq }] = (await f.engine.waiting()) as [ServiceWaiting];
-  f.service.sending = ({ what }) => (what.as === "post" ? "lost" : { outcome: "posted" });
+  f.service.sending = ({ what }) => (what.as === "post" ? "unknown" : { outcome: "posted" });
   const post = { seq, digest: reply!.digest };
   expect(await f.engine.call("post", post)).toEqual({ outcome: "uncertain" });
-  await soon(() => expect(f.engine.links()?.reachable).toBe(false));
-  f.engine.clock.advance(5_000);
-  await soon(() => expect(f.engine.links()?.reachable).toBe(true));
   await expect(f.engine.call("again", { seq })).rejects.toThrow("already settled");
   expect(f.service.texts()).toEqual(["Harbour lunch."]);
 });

@@ -1,8 +1,11 @@
 // This device's credentials go to the system's secure storage through Electron's
-// safeStorage (docs/decisions.md, "This device's credentials in secure storage"). On macOS it keeps one
+// safeStorage (docs/decisions.md, "Pairing and tasks across an update" and "Paired computers in
+// Windows secure storage"). On macOS it keeps one
 // encryption key in the login Keychain, under the app's name and readable
 // without a prompt only by this app's signature, and returns ciphertext the
-// host stores in its data folder. It ships with Electron, so no native module
+// host stores in its data folder. On Windows it keeps that key in the app's data
+// folder (`Local State`), sealed by DPAPI for the signed-in account, so any program running as
+// that account can open it. It ships with Electron, so no native module
 // is added, and nothing passes a secret through a command line, as the
 // `security` tool would. The async calls are the ones Electron 45 keeps.
 //
@@ -55,10 +58,10 @@ export function keychainCheckName(
 }
 
 /**
- * Whether this launch keeps credentials in secure storage: a person's app on macOS
- * (`production`), or a packaged launch check under its own Keychain name. A development
- * build and every other automated run keep their data folder's files and never touch
- * the Keychain; Windows' DPAPI is left to its own change. Such a host has no full access.
+ * Whether this launch keeps credentials in secure storage: a person's app on macOS or Windows
+ * (`production`), or a packaged launch check under its own Keychain name on macOS. A development
+ * build and every other automated run keep their data folder's files and never touch the
+ * Keychain or DPAPI. Such a host has no full access.
  */
 export function usesSecureStorage(
   launch: { kind: string },
@@ -69,6 +72,7 @@ export function usesSecureStorage(
   // Chromium's mock Keychain keeps its key in memory: a record sealed under it can't be
   // opened after exit, so nothing may move there.
   if (mockKeychain) return false;
+  if (platform === "win32") return launch.kind === "production" && keychainCheck === null;
   return platform === "darwin" && (launch.kind === "production" || keychainCheck !== null);
 }
 

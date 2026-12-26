@@ -1,6 +1,6 @@
-// The real `Bonjour`: `@homebridge/ciao`'s responder, in this process. Made only by the program's
-// entry and the app's engine process; tests never make it. The package is loaded at the first
-// publish, not before: nothing of it runs in an engine whose local network was never turned on.
+// The real `Bonjour`: `@homebridge/ciao`'s responder, in this process. No launch gives it to an engine
+// until an app looks for one this way (`LanSetUp`); tests never make it. The package is loaded at the
+// first publish, not before: nothing of it runs in an engine whose local network was never turned on.
 // (Its entry registers `source-map-support` for the process when it loads.)
 import type * as CiaoModule from "@homebridge/ciao";
 import type { Bonjour } from "./bonjour.ts";

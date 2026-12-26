@@ -112,10 +112,11 @@
       - textbox "Type your own answer"
       - button "Send this answer" [disabled]
     - status
-  - text: Otto asked you a question
+  - text: Otto asked a question. What you type here answers it.
   - button "Review"
   - button "Attach files"
-  - textbox "Message Otto": Send the plan
-  - button "Send"
+  - textbox "Type your answer, or pick one above": Send the plan
+  - 'button "How to send: Answer"': Answer
+  - button "Send answer"
   - status: Stopped
 - status

@@ -7,6 +7,7 @@
 // waits on a mark (`data-playing`) and the video's own state, never on a time. The media are made
 // here from ffmpeg's gradients (visual/assets/moving/make.sh).
 import { test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import {
   contextFor,
   enableExtended,
@@ -505,9 +506,7 @@ test.describe("moving wallpaper behaviour", () => {
         .getByRole("group", { name: "Framing", exact: true })
         .getByRole("button", { name: "Full", exact: true })
         .click();
-      await sheet(page)
-        .getByRole("combobox", { name: "Atmosphere" })
-        .selectOption({ label: "Rain" });
+      await pickFrom(sheet(page).getByRole("button", { name: /^Atmosphere: / }), "Rain");
       await sheet(page).getByRole("button", { name: "Save copy", exact: true }).click();
       await expect(sheet(page)).toHaveCount(0);
       await escapeSettings(page);

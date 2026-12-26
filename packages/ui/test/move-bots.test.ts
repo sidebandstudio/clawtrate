@@ -3,6 +3,7 @@
 // each refusal. Every name is made up.
 import {
   initialState,
+  type Bot,
   type ClawtrateBridge,
   type ConnectionState,
   type EngineMove,
@@ -24,7 +25,7 @@ import {
 } from "../../engine/src/move.ts";
 import { WORK_HELD } from "../../engine/src/work.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { MoveBotsRow, MoveSheet } from "../src/setup/MoveBots.tsx";
+import { MoveBotsRow, MoveSheet, tickedAtFirst } from "../src/setup/MoveBots.tsx";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -48,12 +49,19 @@ const connection: ConnectionState = {
   engine: true,
 };
 
-function drawn(element: React.ReactElement, engineWork?: EngineWork, canManage = true) {
+function drawn(
+  element: React.ReactElement,
+  engineWork?: EngineWork,
+  canManage = true,
+  bots = initialState.bots,
+) {
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
     getState: () => ({
       ...initialState,
       connection: { ...connection, canManage },
+      botsElsewhere: true as const,
+      bots,
       ...(engineWork && { engineWork }),
     }),
     subscribe: () => () => {},
@@ -115,6 +123,33 @@ describe("Move bots on this computer", () => {
     }
   });
 
+  it("#2531: a move one of its bots can't join shows the choice again, its bots ticked, with why and what to take out", () => {
+    const bot = (id: string, name: string): Bot => ({
+      ...{ id, name, emoji: null, avatarUrl: null, theme: null, model: null, isDefault: false },
+    });
+    const reason = `${words(OTHER_DISK)} None of the bots moved. Take Pip out to move the others.`;
+    const sheet = drawn(
+      createElement(MoveSheet, { here, onClose() {} }),
+      { ...joined, move: move({ state: "stopped", reason, cantGo: "pip" }) },
+      true,
+      [bot("wren", "Wren"), bot("finn", "Finn"), bot("pip", "Pip")],
+    );
+    expect(sheet).toContain(`role="alert">${reason}</p>`);
+    expect(sheet.match(/checked=""/g)).toHaveLength(2);
+    expect(sheet).toMatch(/data-off=""[^>]*>(?:(?!<\/li>).)*Finn/);
+    expect(sheet).toContain("Move 2 bots");
+    expect(sheet).not.toContain("Move again");
+  });
+
+  it("#2531: a sheet opened over a move ticks that move's bots and no other, before one of them can't go too", () => {
+    const here = [{ id: "wren" }, { id: "finn" }, { id: "pip" }];
+    const all = new Set(["wren", "finn", "pip"]);
+    expect(tickedAtFirst(undefined, here)).toEqual(all);
+    expect(tickedAtFirst(move({ state: "moved", moved: 2 }), here)).toEqual(all);
+    for (const change of [{}, { state: "stopped" }, { state: "stopped", cantGo: "pip" }] as const)
+      expect(tickedAtFirst(move(change), here)).toEqual(new Set(["wren", "pip"]));
+  });
+
   it("F-713 #4464: a bot removed on the computer this one joined after it left here says so, and is not shown as moved", () => {
     const otto = { id: "otto", name: "Otto", removedThere: true as const };
     const sheet = drawn(createElement(MoveSheet, { here, onClose() {} }), {
@@ -168,12 +203,23 @@ describe("Move bots on this computer", () => {
     expect(went).toContain("This Mac has no bots to move.");
   });
 
+  it("#5966: Move bots says before it starts that skills stay on this computer, and only a skill's instructions can go", () => {
+    const choose = (at: string, work: EngineWork) =>
+      drawn(createElement(MoveSheet, { here: at, onClose() {} }), work);
+    expect(choose(here, joined)).toContain(
+      "Bots go to office, with their chats and memory. Their skills stay on this Mac; only a skill's instructions can go along.</p>",
+    );
+    expect(choose("studio", { joined: true })).toContain(
+      "Bots go to the computer studio joined, with their chats and memory. Their skills stay on studio; only a skill's instructions can go along.</p>",
+    );
+  });
+
   it("F-713 #4489: Move bots names this computer and the one it joined, as their engines named them, from any device", () => {
     const sheet = (at: string, work: EngineWork) =>
       drawn(createElement(MoveSheet, { here: at, onClose() {} }), work);
     // Seen from another device, this computer is named too.
     const choose = sheet("studio", joined);
-    expect(choose).toContain("Bots go to office, with their chats, memory and skills.");
+    expect(choose).toContain("Bots go to office, with their chats and memory.");
     expect(choose).toContain(
       "Each bot keeps its folder on studio, and runs there whenever studio is connected to office. Its routines stay on. Then allow it on office, in its Settings › Computers.",
     );

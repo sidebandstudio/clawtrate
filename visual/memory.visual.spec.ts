@@ -62,7 +62,12 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
     }) => {
       const memory = await openMemory(page);
       const headings = memory.getByRole("heading", { level: 4 });
-      await expect(headings).toHaveText(["About you", "Otto remembers", "This conversation"]);
+      await expect(headings).toHaveText([
+        "About you",
+        "Otto remembers",
+        "This conversation",
+        "Notes",
+      ]);
       await expect(memory.getByText("Shared with every bot that uses your profile.")).toBeVisible();
       const about = group(page, "About you")
         .getByRole("listitem")
@@ -81,6 +86,77 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(memory.getByText(/\.md\b/)).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-items-${size.name}.png`);
+    });
+
+    test("#5249: last are the notes the bot wrote for itself, newest first, and one opens to be read", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      const notes = group(page, "Notes");
+      await expect(notes.getByText("Files Otto wrote for itself.")).toBeVisible();
+      await expect(notes.getByRole("button")).toHaveText([
+        "meeting-notes5:40 PM",
+        "Caf\u00e9 & market daysFri",
+      ]);
+      const row = notes.getByRole("button", { name: "Caf\u00e9 & market days" });
+      await row.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-notes-${size.name}.png`);
+
+      await row.click();
+      // The reader the bot's other files open in, with nothing that changes the note.
+      const note = page.getByTestId("note-page").getByTestId("file-reader");
+      await expect(
+        note.getByRole("heading", { name: "Caf\u00e9 & market days", exact: true }),
+      ).toBeFocused();
+      await expect(note.getByRole("listitem")).toHaveText([
+        "Bread before nine",
+        "Coffee at the corner, cash only",
+      ]);
+      await expect(note.getByRole("tab")).toHaveText(["Preview", "Source"]);
+      await expect(note.getByRole("textbox")).toHaveCount(0);
+      await expect(memory).toBeHidden();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-note-${size.name}.png`);
+      await note.getByRole("button", { name: "Back to memory" }).click();
+      await expect(row).toBeFocused();
+      // Its key goes back to memory too, not to the chat before.
+      await row.press("Enter");
+      await expect(note).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+BracketLeft");
+      await expect(note).toHaveCount(0);
+      await expect(row).toBeFocused();
+    });
+
+    test("#5249: a note that can't be read says why and is read again, and a bot with none has no Notes", async ({
+      page,
+    }) => {
+      await openMemory(page);
+      await page.evaluate(() => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        let refused = false;
+        fixture.invoke = async (command) => {
+          if (command.type === "listMemory")
+            return { files: [], notesError: null, truncated: false };
+          if (command.type !== "readWorkspaceFile" || refused) return invoke(command);
+          refused = true;
+          return { status: "failed", message: "The machine did not answer in time." };
+        };
+      });
+      await group(page, "Notes").getByRole("button", { name: "market days" }).click();
+      const note = page.getByTestId("note-page");
+      await expect(note.getByText("The machine did not answer in time.")).toBeVisible();
+      await note.getByRole("button", { name: "Try again" }).click();
+      await expect(note.getByText("Bread before nine")).toBeVisible();
+
+      // Read again after it: with every note gone meanwhile, the page's heading has the focus.
+      await note.getByRole("button", { name: "Back to memory" }).click();
+      const memory = page.getByTestId("memory-page");
+      await expect(memory.getByText(OLD_ITEM)).toBeVisible();
+      await expect(group(page, "Notes")).toHaveCount(0);
+      await expect(memory.getByRole("heading", { level: 3 })).toBeFocused();
     });
 
     test("F-211: a file the engine couldn't read says so in its own group, and the others stay usable", async ({
@@ -117,6 +193,48 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(group(page, "This conversation").getByRole("listitem")).toHaveCount(2);
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-unread-${size.name}.png`);
+    });
+
+    test("#5363: a memory too long for the bot says so at the top, and shows after which memory its reading stops", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      // Otto's own memory is past the limit: its last item and every conversation's notes are cut.
+      await page.evaluate((last) => {
+        type Listed = { items: Array<{ scope: string; text: string }>; unread: unknown[] };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & {
+          invoke(command: { type: string }): Promise<unknown>;
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "listMemoryItems") return answer;
+          const { items, unread } = answer as Listed;
+          const cut = (item: Listed["items"][number]) =>
+            item.text === last || item.scope === "task";
+          return {
+            items: items.map((item) => (cut(item) ? { ...item, leftOut: true } : item)),
+            unread,
+          };
+        };
+      }, BOT_ITEM);
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      await expect(
+        memory.getByText(
+          "This is too long for Otto to read at once. It reads the first part and misses the rest. Preview context",
+        ),
+      ).toBeVisible();
+      await expect(memory.getByText("Otto reads up to here.")).toHaveCount(1);
+      const own = group(page, "Otto remembers").getByRole("listitem");
+      await expect(own.nth(0)).toContainText(OLD_ITEM);
+      await expect(own.nth(1)).toHaveText("Otto reads up to here.");
+      await expect(own.nth(2)).toContainText(BOT_ITEM);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-too-long-${size.name}.png`);
+      await memory.getByRole("button", { name: "Preview context" }).click();
+      await expect(page.getByRole("heading", { name: "Preview context" })).toBeFocused();
     });
 
     test("F-211: a connection that only reads sees the items and no controls", async ({ page }) => {

@@ -37,17 +37,19 @@ export const ENGINE_SEND_LIMITS: SendLimits = {
 
 /**
  * The computer the engine's bots run on, as the app says it. The engine's owner is on that
- * computer: "this Mac" or "this PC". A paired app is on another, said by its name, which `shown` may
- * shorten.
+ * computer: "this Mac" or "this PC". A paired app, or an owner's that is `away` on another device
+ * (`EngineClientOptions.here` false), is on another, said by its name, which `shown` may shorten.
  */
 export function computerOf(
   frame: Pick<Welcome, "scopes" | "computer">,
   shown: (name: string) => string = (name) => name,
+  away = false,
 ): string {
   const { computer } = frame;
   if (computer === undefined) return "this computer";
   // A name of nothing would read "Not on ".
-  if (!frame.scopes.includes("owner")) return shown(computer.host.trim()) || "this computer";
+  if (away || !frame.scopes.includes("owner"))
+    return shown(computer.host.trim()) || "this computer";
   if (computer.os.startsWith("macOS")) return "this Mac";
   if (computer.os.startsWith("Windows")) return "this PC";
   return "this computer";
@@ -74,10 +76,11 @@ export function welcomed(
   now: number,
   sendLimits: SendLimits | null = null,
   shown?: (name: string) => string,
+  away = false,
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   // Said again by each welcome: one that says nothing of it leaves none from before.
-  const { google: _before, ...held } = connection;
+  const { google: _before, askFirst: _asked, ...held } = connection;
   const google = googleOf(frame);
   return {
     ...held,
@@ -93,7 +96,9 @@ export function welcomed(
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,
     routineRestore: frame.routineRestore === true,
+    sendsAtReset: frame.sendsAtReset === true,
     routineGuards: frame.routineGuards === true,
+    checksBots: frame.checksBots === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
     virtualScreen: frame.virtualScreen === true && frame.scopes.includes("manage"),
@@ -107,13 +112,24 @@ export function welcomed(
     unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
     botEdits: frame.botEdits === true,
+    ...(frame.askFirst && {
+      askFirst: {
+        tools: [...frame.askFirst.tools],
+        on: Object.fromEntries(
+          Object.entries(frame.askFirst.on).map(([agent, kinds]) => [agent, [...kinds]]),
+        ),
+      },
+    }),
     queueSends: frame.queueSends === true,
     handTo: operate && frame.handTo !== undefined,
     library: frame.library === true,
     libraryOwn: frame.libraryOwn === true,
     canAnswer: operate,
     canApprove: operate,
-    canManage: frame.scopes.includes("manage"),
+    // On the same engine it only reads until the shell says otherwise, so nothing shows in between.
+    canManage:
+      frame.scopes.includes("manage") &&
+      !(connection.onlyReads === true && connection.gatewayId === frame.engineId),
     error: null,
     retryAt: null,
     connectedAt: now,
@@ -121,7 +137,7 @@ export function welcomed(
     paired: true,
     engine: true,
     sendLimits,
-    computer: computerOf(frame, shown),
+    computer: computerOf(frame, shown, away),
     // In full: it is compared and kept. The screens say the address when the engine gives no name.
     gatewayName: frame.computer?.host.trim() || null,
   };
@@ -143,17 +159,27 @@ export const DEVICE_NAME_ERROR: ConnectionError = {
 /**
  * A refusal is not retried: the person has to act. `as` says who the client spoke for: a device
  * pairing with a code, whose code was not taken, or a device with a session, whose credential is
- * refused only once the session has ended; either is paired again.
+ * refused only once the session has ended; either is paired again. A device whose person was
+ * removed (`removed`) isn't: only a new invite lets them back in.
  */
 export function refusal(
   reason: RefusedReason,
   as: "owner" | "pairing" | "device" = "owner",
+  removed = false,
 ): ConnectionError {
   if (as === "pairing" && reason === "credential") {
     return {
       code: PAIR_CODE_REFUSED,
       message: "The engine didn't take this code: it is wrong, used or expired. Ask for a new one.",
       hint: null,
+    };
+  }
+  if (reason === "revoked" && removed) {
+    return {
+      code: DEVICE_SESSION_ENDED,
+      message: "You no longer have access here. An Owner removed you.",
+      hint: null,
+      removed,
     };
   }
   if (reason === "revoked" || (as === "device" && reason === "credential")) {

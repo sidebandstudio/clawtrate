@@ -4,6 +4,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { briefWords } from "./brief-words.ts";
+import { answerFileChange } from "./handed.ts";
 import { seedBot } from "./seed.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { CREW, MOORINGS, SAID, startScriptEngine } from "./script-engine.ts";
@@ -80,7 +81,7 @@ test("#3747: a bot made in New bot as it opens asks before its first change, on 
     const approval = page.getByTestId("approval-card");
     await expect(approval).toContainText("plan.md");
     await expect(transcript.getByText(SAID.tidied)).toHaveCount(0);
-    await approval.getByRole("button", { name: "Allow", exact: true }).click();
+    await answerFileChange(page, "Allow");
     await expect(transcript.getByText(SAID.tidied)).toBeVisible();
   } finally {
     await own.stop();

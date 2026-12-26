@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { shownStamp } from "../../../packages/ui/src/stamp.ts";
 import { drawsAsPicture } from "../src/presentation/sent-files.ts";
 import { loadSentPicture } from "../src/sent-pictures.ts";
-import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
+import { handedOverFiles } from "../src/transcript.ts";
 import { said } from "./fixtures/run-model.ts";
 
 const MB = 1024 * 1024;
@@ -27,7 +27,7 @@ it("#3358: a bot's picture over 5 MB is its file row on the iPhone; one up to 5 
       picture("unknown", null),
     ],
   });
-  const { shown } = splitBotFiles(handedOverFiles(reply));
+  const shown = handedOverFiles(reply);
   expect(shown.map((file) => [file.artifactId, file.picture !== undefined])).toEqual([
     ["small", true],
     ["big", false],

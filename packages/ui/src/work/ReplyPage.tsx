@@ -93,6 +93,7 @@ export function ReplyPageView({
             type="button"
             className="icon-button"
             aria-label="Close preview"
+            data-closes-larger={expanded ? "" : undefined}
             onClick={onClose}
           >
             <CloseIcon aria-hidden="true" />

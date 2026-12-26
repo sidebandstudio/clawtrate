@@ -16,7 +16,8 @@ import {
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
-import { restartingOn } from "./engine-update.ts";
+import { engineRestarting, restartingOn } from "./engine-update.ts";
+import { stripState } from "./gateway-state.ts";
 
 /**
  * Where the shell is after a connection problem: "dropped" from the moment the
@@ -108,7 +109,7 @@ export function taskSyncAfter(previous: TaskSync | null, state: ClawtrateState):
 }
 
 export type Strip = {
-  tone: "warn" | "danger" | "off";
+  tone: "danger" | "off";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
   /** The state in fewer words, for the one-pane layout. */
@@ -116,8 +117,9 @@ export type Strip = {
   /** The explanation after the middle dot; it shortens first. */
   more: string | null;
   /**
-   * The gateway's own words for the failure, behind the strip's "Gateway's message" disclosure:
-   * never the headline, and never in the strip's own text.
+   * The failure's own words, behind the strip's "Details" disclosure: never the headline. When
+   * they are the explanation itself, as "Can't reach…"'s error is, the disclosure is offered only
+   * while the strip leaves the explanation out.
    */
   detail?: string | null;
   action: "retry" | "reload" | "reconnect" | null;
@@ -140,7 +142,7 @@ export function stripFor(
   const { connection, discovery } = state;
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
   // The engine's own update restarts it: the drop is expected, so nothing to retry.
-  if (connection.status !== "connected" && state.engineUpdate?.phase === "restarting")
+  if (engineRestarting(state))
     return {
       tone: "off",
       text: restartingOn(on ?? machineName(connection)),
@@ -148,22 +150,22 @@ export function stripFor(
       action: null,
       countdown: false,
     };
-  switch (connection.status) {
-    case "reconnecting":
+  switch (stripState(connection)) {
     case "connecting":
       return {
-        tone: "warn",
+        tone: "off",
         text: connection.gatewayName ? `Reconnecting to ${connection.gatewayName}` : "Reconnecting",
         more: "showing saved messages",
         action: "retry",
         countdown: true,
       };
-    case "error":
+    case "offline":
       return {
         tone: "danger",
         text: `Can't reach ${on ?? gatewayTitle(connection)}`,
         ...(!connection.gatewayName && on === undefined && { short: "Can't reach the gateway" }),
         more: connection.error?.message ?? "showing saved messages",
+        detail: connection.error?.message ?? null,
         action: "retry",
         countdown: false,
       };
@@ -225,7 +227,7 @@ export function stripText(strip: Strip, seconds: number | null): string {
 }
 
 /**
- * The gateway's message as the disclosure shows it, or null when there is none to show: every
+ * The failure's message as the disclosure shows it, or null when there is none to show: every
  * credential this host holds scrubbed out of the whole message first, so a bound can't cut one
  * in two and leave part of it, then the desktop's rules (`detailText`).
  */
@@ -233,11 +235,8 @@ export function stripDetail(strip: Strip, redact: (text: string) => string): str
   return strip.detail ? detailText(redact(strip.detail)) || null : null;
 }
 
-/** The disclosure's name, as the desktop's: its button and its panel. */
-export const STRIP_DETAIL_LABEL = "Gateway's message";
-/** The same on the engine (`on`, its machine). */
-export const detailLabel = (on?: string) =>
-  on === undefined ? STRIP_DETAIL_LABEL : `Message from ${on}`;
+/** The disclosure's name, for its button and its panel, as on Usage's limits error. */
+export const STRIP_DETAIL_LABEL = "Details";
 
 /** The strip's height at the usual text size (visual-language.md, section 11), in points. */
 export const STRIP_HEIGHT = 34;

@@ -1,0 +1,237 @@
+// What a bot's Rules page says of its Ask first list (`packages/ui/src/bots/rule-words.ts`) and a bot
+// says too when it adds to its own (`tools/access-settings.ts`), once for both; so too why a bot
+// can't go to a computer whose Clawtrate can't ask yet, and what its chat says once it has moved
+// here from one. It imports nothing, so an app reads it without Node.
+
+export interface OwnTool {
+  readonly tools: readonly string[];
+  readonly title: string;
+  readonly detail: string;
+  /** "Codex can't ask before …" */
+  readonly doing: string;
+}
+/** How a bot's rules and its Ask first list name the engine's own tools. */
+export const OWN = "mcp__clawtrate__";
+const COMMANDS_APART = "Only Clawtrate's own tool for it, not commands.";
+/** The engine's own tools, as a person says them; the routines' six are one. */
+export const OWN_TOOLS: readonly OwnTool[] = [
+  {
+    tools: ["message_bot"],
+    title: "Message another bot",
+    detail: "Starts a task with that bot.",
+    doing: "messaging another bot",
+  },
+  {
+    tools: ["start_task"],
+    title: "Start a task",
+    detail: "A new task of its own.",
+    doing: "starting a task",
+  },
+  {
+    tools: ["make_bot"],
+    title: "Make a bot",
+    detail: "A new bot with a job of its own.",
+    doing: "making a bot",
+  },
+  {
+    tools: [
+      "schedule_check_in",
+      "pause_routine",
+      "resume_routine",
+      "change_routine_schedule",
+      "change_routine_message",
+      "remove_routine",
+    ],
+    title: "Change routines",
+    detail: "Makes, changes, pauses, resumes or removes one.",
+    doing: "changing routines",
+  },
+  {
+    tools: ["send_file"],
+    title: "Send you a file",
+    detail: "A file from its folder, in the chat.",
+    doing: "sending you a file",
+  },
+  {
+    tools: ["send_to_t3_thread"],
+    title: "Send to a T3 Code thread",
+    detail: COMMANDS_APART,
+    doing: "sending to a T3 Code thread",
+  },
+  {
+    tools: ["start_t3_thread"],
+    title: "Start a T3 Code thread",
+    detail: COMMANDS_APART,
+    doing: "starting a T3 Code thread",
+  },
+];
+
+/** The engine's own tool `pattern` is one of, or undefined for any other. */
+export const ownOf = (pattern: string): OwnTool | undefined =>
+  pattern.startsWith(OWN)
+    ? OWN_TOOLS.find((each) => each.tools.includes(pattern.slice(OWN.length)))
+    : undefined;
+
+/** A tool server's name and, for one tool, the tool's, with its underscores as spaces. */
+export function partsOf(pattern: string): { server: string; tool: string | null } {
+  const rest = pattern.slice("mcp__".length);
+  const at = rest.indexOf("__");
+  const server = at === -1 ? rest : rest.slice(0, at);
+  return { server, tool: at === -1 ? null : rest.slice(at + 2).replaceAll("_", " ") };
+}
+
+/** Programs and the web in a line on asking before them, in the words of the chat's rows. */
+export const ASKED_BEFORE: Readonly<Record<string, string>> = {
+  shell: "running programs",
+  web: "using the web",
+};
+/** What a line on why `pattern` can't be asked about names: "can't ask before running programs". */
+const askedBefore = (pattern: string): string =>
+  ASKED_BEFORE[pattern] ?? "each use of a connected tool";
+
+/** What a bot asks before, in full: "messaging another bot", "using mail", "using mail to send". */
+export function askedDoing(pattern: string): string {
+  const known = ownOf(pattern)?.doing ?? ASKED_BEFORE[pattern];
+  if (known !== undefined) return known;
+  const { server, tool } = partsOf(pattern);
+  return tool === null ? `using ${server}` : `using ${server} to ${tool}`;
+}
+
+/** What to update before `pattern` can be asked about; `there`, on the computer `name` works on. */
+export function updateFirst(
+  pattern: string,
+  now: "needs-update" | "needs-update-there",
+  program: string,
+  there: boolean,
+  name: string,
+): string {
+  const on = ` on the computer ${name} works on`;
+  const what = now === "needs-update-there" ? `Clawtrate${on}` : `${program}${there ? on : ""}`;
+  return `To be asked before ${askedBefore(pattern)}, update ${what}.`;
+}
+
+/** Why the bot `name` can't be asked about `pattern`, which its program asks about. */
+export function cantAskWhy(
+  pattern: string,
+  now: false | "needs-update" | "needs-update-there",
+  program: string,
+  there: boolean,
+  name: string,
+): string {
+  if (now !== false) return updateFirst(pattern, now, program, there, name);
+  const cant = `${program} can't ask before ${askedBefore(pattern)}.`;
+  // Codex asks before commands only all at once, as it asks before changes.
+  return pattern === "shell" && program === "Codex"
+    ? `${cant} With Ask before changes on, it asks before a command that changes something.`
+    : cant;
+}
+
+/**
+ * Why the bot `name` can't work on `computer` yet: Clawtrate there can't ask about `patterns` of its
+ * Ask first list, which its program would. Up to two are named.
+ */
+export function tooOldToAskLine(
+  computer: string,
+  patterns: readonly string[],
+  name: string,
+): string {
+  const what =
+    patterns.length > 2 ? `everything on ${name}'s list` : patterns.map(askedDoing).join(" and ");
+  return `Clawtrate on ${computer} is too old to ask first about ${what}. Update it there, then choose it.`;
+}
+
+/** A computer, to whoever isn't told its name. */
+export const ANOTHER_COMPUTER = "another computer";
+
+/**
+ * What the main chat of the bot `name` says once it has moved here from the computer `from`, where
+ * that has a name: whether it asks before changes, or that its program (`decides`) decides that;
+ * whether it has rules, and how many of its routines are on.
+ */
+export function botMovedLine(
+  name: string,
+  {
+    from,
+    permissions,
+    decides,
+    rules,
+    routines,
+  }: {
+    from?: string;
+    permissions: "full" | "ask";
+    decides?: string;
+    rules?: true;
+    routines: number;
+  },
+): string {
+  const moved = from === undefined ? "." : ` from ${from}, and keeps working there.`;
+  const on =
+    routines === 0
+      ? null
+      : routines === 1
+        ? "one of its routines is on"
+        : `${routines} of its routines are on`;
+  const has = rules ? "has rules of its own" : null;
+  if (decides !== undefined) {
+    const more = [has && `${name} ${has}`, on?.replace("its", `${name}'s`)].filter(Boolean);
+    const said = more.join(", and ");
+    const rest = said === "" ? "" : ` ${said.charAt(0).toUpperCase()}${said.slice(1)}.`;
+    return `${name} moved here${moved} ${decides} decides by itself when it asks.${rest}`;
+  }
+  const asks = permissions === "ask" ? "It asks before changes" : "It works without asking";
+  const rest =
+    on === null ? (has === null ? "" : ` and ${has}`) : `, ${has ? `${has}, ` : ""}and ${on}`;
+  return `${name} moved here${moved} ${asks}${rest}.`;
+}
+
+/** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */
+export const FILE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+export const ONLY_FILES_LABEL = "Only these files";
+
+type Rules = { readonly deny: readonly string[]; readonly writeOnly?: unknown } | null | undefined;
+
+/**
+ * For something on the list that the bot's program asks about, while the bot may change any file:
+ * what it still needs to hold, Only these files alone or asking before programs too. Null once it
+ * holds, and for Clawtrate's own tools.
+ */
+function stillNeeds(
+  pattern: string,
+  rules: Rules,
+  askFirst: readonly string[],
+): "files" | "files-and-programs" | null {
+  const deny = rules?.deny ?? [];
+  const writesHeld =
+    rules?.writeOnly !== undefined || FILE_TOOLS.every((tool) => deny.includes(tool));
+  if (pattern.startsWith(OWN) || writesHeld) return null;
+  const shellHeld = pattern === "shell" || deny.includes("shell") || askFirst.includes("shell");
+  return shellHeld ? "files" : "files-and-programs";
+}
+
+/** What `stillNeeds` answers, as the Rules page says it under the entry. */
+export function holdsOnce(
+  pattern: string,
+  rules: Rules,
+  askFirst: readonly string[],
+  name: string,
+): string | null {
+  const needs = stillNeeds(pattern, rules, askFirst);
+  if (needs === null) return null;
+  return `Holds once ${name} has ${ONLY_FILES_LABEL}${needs === "files" ? "" : " and asks before running programs"}.`;
+}
+
+/** The same under a line in the chat, which has no page around it: so it says where to go. */
+export function setToHold(
+  pattern: string,
+  rules: Rules,
+  askFirst: readonly string[],
+  name: string,
+): string | null {
+  const needs = stillNeeds(pattern, rules, askFirst);
+  if (needs === null) return null;
+  return `For this to hold, set ${ONLY_FILES_LABEL} in ${name}'s Rules${needs === "files" ? "" : ", and have it ask before running programs"}.`;
+}
+
+/** What a bot on Claude Code loses while its program asks about something on the list. */
+export const hooksOffLine = (name: string): string =>
+  `Hooks you set up in Claude Code don't run for ${name} while it asks first, so only you can answer.`;

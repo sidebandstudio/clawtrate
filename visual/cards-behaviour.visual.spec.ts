@@ -4,7 +4,7 @@
 // These checks are the cards themselves, Raw included: they open with "Show commands" on
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, NOW, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
@@ -302,6 +302,35 @@ test.describe("approval cards", () => {
       decision: "allow-always",
       expiresInDays: null,
     });
+  });
+
+  test("#103: Cmd/Ctrl+Enter an input method takes in the days field allows nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=approval-routine", "light");
+    await recordCommands(page);
+    const card = approvalCard(page);
+    await card.getByRole("button", { name: "Always allow…" }).click();
+    const days = card.getByRole("group", { name: "Always allow" }).getByLabel("Number of days");
+    await days.fill("");
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "3", selectionStart: 1, selectionEnd: 1 });
+    for (const windowsVirtualKeyCode of [229, 13])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode,
+        modifiers: mac ? 4 : 2,
+      });
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    await expect(days).toBeFocused();
+    await cdp.send("Input.insertText", { text: "3" });
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(card.locator(".tag")).toHaveText("Always allowed");
+    expect((await sent(page)).at(-1)).toMatchObject({ decision: "allow-always", expiresInDays: 3 });
   });
 
   test("F-167: a routine's grant takes whole days from 1 to 3650", async ({ page }) => {
@@ -656,18 +685,15 @@ test.describe("approval cards", () => {
     await expect(panel.locator("pre")).toHaveText(/^Nov 16/);
   });
 
-  test("F-163: a request this device can read but not answer has no decisions and offers Request access", async ({
+  test("F-163: a request this device can read but not answer has no decisions", async ({
     page,
   }) => {
     await openFixture(page, "commands=show&scene=approval-readonly", "light");
-    await recordCommands(page);
     const card = approvalCard(page);
     await expect(
       card.getByText("You can read this request but not answer it from this device."),
     ).toBeVisible();
     await expect(card.getByRole("button", { name: /Allow|Deny/ })).toHaveCount(0);
-    await card.getByRole("button", { name: "Request access" }).click();
-    expect(await sent(page)).toEqual([{ type: "requestAccess" }]);
   });
 
   test("F-163: on a connection without approval access neither the shortcut nor anything else sends a decision", async ({
@@ -1043,6 +1069,46 @@ test.describe("question cards", () => {
     await expect(card).not.toHaveAttribute("aria-busy", "true");
     await awayAndBack();
     await expect(field).toHaveValue("");
+  });
+
+  test("#5578: a held key sends no answer to a question, from an option, the typed field or the shortcut, and a new press does", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-single", "light");
+    await recordCommands(page);
+    const answers = async () =>
+      (await sent(page)).filter((command) => command.type === "answerQuestion");
+    await questionCard(page).getByRole("radio").first().focus();
+    for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    const field = questionCard(page).getByPlaceholder("Type your own answer");
+    await field.fill("Two weeks");
+    await repeatsAlone(page, "Enter");
+    await repeatsAlone(page, "Enter", true);
+    await settle(page);
+    expect(await answers()).toEqual([]);
+    await expect(field).toHaveValue("Two weeks");
+    await field.press("Enter");
+    await expect.poll(answers).toHaveLength(1);
+  });
+
+  test("#5578: a held Enter sends no answer to a late question, and a new one does", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=late-question-needs", "light");
+    await recordCommands(page);
+    const answers = async () =>
+      (await sent(page)).filter((command) => command.type === "answerLateQuestion");
+    const card = page.getByTestId("late-question-card");
+    await card.getByRole("radio").first().focus();
+    for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    const field = card.getByPlaceholder("Type your own answer");
+    await field.fill("Ten days");
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    expect(await answers()).toEqual([]);
+    await expect(field).toHaveValue("Ten days");
+    await field.press("Enter");
+    await expect.poll(answers).toHaveLength(1);
   });
 
   test("F-303: ⌘↵ in a single question's typed field sends the answer once", async ({ page }) => {
@@ -1505,6 +1571,7 @@ test.describe("Messaged cards", () => {
   test("F-125: with reduced motion a Message from line keeps its words and nothing on it moves", async ({
     page,
   }) => {
+    await page.clock.setFixedTime(NOW);
     await page.goto("/?scene=received-working&theme=light&motion=reduce");
     await page.locator(".app").waitFor();
     const line = page.getByTestId("received-card").locator(":scope > summary");

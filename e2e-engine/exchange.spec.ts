@@ -1,6 +1,8 @@
 // "Open full exchange" (#4326) on the engine in the real app: two bots going back and forth in one
 // task, read whole from the engine's record beside the conversation. The engine and its scripted
 // agents are stop-handoffs-engine.ts's: a recipient told to "hold" works until the check lets it go.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { BridgeClientMessage } from "../packages/core/src/index.ts";
 import {
@@ -144,4 +146,69 @@ test("#4326: an exchange that can't be read says so and Try again reads it; Open
   const received = page.getByTestId("received-card");
   await expect(received).toHaveAttribute("open", "");
   await expect(received).toContainText("the harbour gate");
+});
+
+test("#4223: a file opened in the exchange stays open when a file asked for before it is found", async ({
+  page,
+}) => {
+  test.slow();
+  const pip = await e.bot("Pip");
+  await e.bot("June");
+  writeFileSync(join(e.folder(pip), "notes.txt"), "Low water at 6:12.\n");
+  // So long a conversation opens without its first messages.
+  for (let n = 1; n <= 51; n += 1) {
+    const sent = await e.wire.command("message.send", {
+      taskId: e.mainTask(pip),
+      text: `Entry ${n}`,
+    });
+    expect(sent.ok).toBe(true);
+  }
+  await expect.poll(() => e.turns.length, { timeout: 60_000 }).toBe(51);
+
+  /** The files of that name, asked for by the press and not answered yet. */
+  let answer: (() => void) | null = null;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (command.type !== "listHandedFiles" || !command.named) return server.send(message);
+      const older = { artifactId: "older", name: "report.csv", mimeType: "text/csv" };
+      const value = { files: [{ ...older, sizeBytes: 25, seq: 1 }], total: 1 };
+      answer = () => ws.send(JSON.stringify({ type: "result", id, ok: true, value }));
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  await openMain(page, e, "Pip");
+  await send(
+    page,
+    "Steps: message June and wait with notes.txt about the harbour gate; reply June knows the gate.",
+  );
+  await expect(said(page, "June knows the gate.")).toHaveCount(1, { timeout: 30_000 });
+  await ask(page, "the north pier", "June knows the pier.");
+  await expect(said(page, "June knows the pier.")).toHaveCount(1, { timeout: 30_000 });
+  await send(page, '> Quoting "report.csv", row 2:\n> Pears\n\nSteps: reply See row 3.');
+  const open = page.getByTestId("transcript").getByRole("button", {
+    name: "Open report.csv at row 3",
+  });
+  await expect(open).toBeVisible({ timeout: 30_000 });
+  await expect(said(page, "Entry 1")).toHaveCount(0);
+
+  const card = cards(page).first();
+  await card.locator(":scope > summary").click();
+  await card.getByRole("button", { name: "Open full exchange" }).click();
+  await expect(rows(page)).toHaveCount(4);
+  await open.click();
+  await expect.poll(() => answer !== null).toBe(true);
+  // A newer choice, in the exchange, while the older one is still looked for.
+  await view(page)
+    .getByRole("button", { name: /^notes\.txt.*Open in the/ })
+    .click();
+  await expect(view(page).locator(".artifact-reader")).toContainText("Low water at 6:12.");
+  answer!();
+  // What the answer would have opened is on the page once it has drawn twice.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+  await expect(view(page).locator(".artifact-reader")).toContainText("Low water at 6:12.");
 });

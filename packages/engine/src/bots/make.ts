@@ -3,20 +3,34 @@
 // client's. Whether the person asked is read from the record, never from what the message says.
 import type { DatabaseSync } from "node:sqlite";
 import { cleanText } from "@clawtrate/agents";
+import { MAX_BOT_JOB_CHARS, type BotTeamPress } from "@clawtrate/core";
 import type {
   Command,
   Decider,
+  Decision,
   NewEvent,
   Payload,
   Projector,
   StateView,
   StoredEvent,
 } from "../types.ts";
+import {
+  CANT_MAKE_FROM,
+  googleReadIn,
+  markGoogleRead,
+  mayUseGoogleOn,
+} from "../connections/google-models.ts";
+import { settingWritten } from "../setting-written.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { chatOfTurn } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
-import { BOT_DECIDERS, stoppingRemoval } from "./record.ts";
+import { botProposed, suggestedIn } from "./bot-proposal.ts";
+import { deletedBy } from "./deleted.ts";
+import { BOT_DECIDERS, createBot, stoppingRemoval, type BotRow } from "./record.ts";
+import { ownSkillKey } from "./skill-changes.ts";
+import { receiptProjector } from "./team-proposal.ts";
+import type { TaskLine } from "../wire/frames.ts";
 
 /**
  * A bot a person made is at depth 0, and a bot made by a bot is one deeper than its maker. A bot
@@ -42,18 +56,26 @@ export interface BotMake {
 }
 
 /** What a make says in its maker's task once its bot is made (`said`, with `line`), or fails. */
-interface MadeLine {
+export interface MadeLine {
   said: string;
   failed: string;
   line: Payload;
 }
 
+/** A suggestion's card, with the bot made from it. */
+type Suggestion = BotTeamPress & {
+  taskId: string;
+  receipt: NonNullable<Extract<TaskLine, { kind: "bot-proposed" }>["receipt"]>;
+};
+
 export interface MakeView {
   botMake(id: string): BotMake | undefined;
   /** The make of `botId` and the line it has yet to say, until it says it. */
   unsaidMake(botId: string): (BotMake & { said: MadeLine }) | undefined;
-  /** Whether a bot was made in the turn. */
+  /** Whether a bot was made in the turn, with `make_bot`: a copy isn't one. */
   madeInTurn(turnId: string): boolean;
+  /** The card of the suggestion a person made this very bot from (`bot-proposal.ts`). */
+  suggestionOf(bot: Pick<Bot, "id" | "createdAt">): Suggestion | undefined;
   /** How far down a chain of bots made by bots the bot is: 0 for one no bot made. */
   madeDepth(botId: string): number;
   /** The bots `makerId` made that are not removed and that no person has used. */
@@ -90,7 +112,25 @@ export function makeView(db: DatabaseSync): MakeView {
       return { ...makeOf(row), said: JSON.parse(String(row.line_json)) as MadeLine };
     },
     madeInTurn: (turnId) =>
-      db.prepare("SELECT 1 FROM bot_makes WHERE turn_id = ?").get(turnId) !== undefined,
+      db
+        .prepare(
+          `SELECT 1 FROM bot_makes
+           WHERE turn_id = ? AND json_extract(line_json, '$.line.copyOf') IS NULL`,
+        )
+        .get(turnId) !== undefined,
+    suggestionOf({ id, createdAt }) {
+      const row = db
+        .prepare(
+          `SELECT id, task_id, line_json FROM messages
+           WHERE json_extract(line_json, '$.kind') = 'bot-proposed'
+             AND json_extract(line_json, '$.receipt.botId') = ?
+             AND json_extract(line_json, '$.receipt.createdAt') = ?`,
+        )
+        .get(id, createdAt);
+      if (row === undefined) return undefined;
+      const { proposalId, receipt } = JSON.parse(String(row.line_json)) as Suggestion;
+      return { messageId: String(row.id), taskId: String(row.task_id), proposalId, receipt };
+    },
     madeDepth: (botId) =>
       Number(db.prepare("SELECT depth FROM bot_makes WHERE bot_id = ?").get(botId)?.depth ?? 0),
     unusedMade(makerId) {
@@ -155,6 +195,8 @@ const NOT_ASKED =
   '"Ask me again in a new message."';
 const SETTLING = "Your own settings are being changed; try again in a moment.";
 const ONE_A_TURN = "You have already made a bot in this turn; one turn makes at most one.";
+export const ONE_SUGGESTED =
+  "You have already suggested a bot in this turn; one turn suggests at most one. Its card is in this chat.";
 const CHAIN_FULL =
   `You were made by a bot, down a chain of ${MAX_MADE_CHAIN} bots each made by the one ` +
   "before, the most there may be: you cannot make another.";
@@ -162,13 +204,59 @@ const TOO_MANY =
   `You have made ${MAX_UNUSED_MADE} bots that the person has not used yet, the most a bot may. ` +
   "The person can remove one or talk to it first.";
 const NO_JOB = "A new bot needs a job: say what it is for.";
+/** New bot's own limit: what is suggested opens there whole, never cut. */
+const JOB_TOO_LONG = `The person reads the job before they make the bot: say it in at most ${MAX_BOT_JOB_CHARS} characters.`;
 const NOTHING_TO_UNDO = "That bot has been removed already, so there is nothing to undo.";
 /** A bot's name as a line shows it: one line, cut to a name's length. */
 export const nameInLine = (name: string): string => cleanText(name, LINE_NAME_CHARS);
 /** Why the undo of a make is refused once a person has used the bot, named as it is now. */
 const usedRefusal = (name: string): string =>
   `${nameInLine(name)} has been used since it was made, so this can't be undone. Remove it instead.`;
-const BUSY = "That bot is being changed or removed. Try again in a moment.";
+export const BUSY = "That bot is being changed or removed. Try again in a moment.";
+
+/** Why the bot `makerId` makes no more bots now: how deep it is, or how many wait to be used. */
+export function makesNoMore(state: StateView, makerId: string): string | undefined {
+  if (state.madeDepth(makerId) >= MAX_MADE_CHAIN) return CHAIN_FULL;
+  return state.unusedMade(makerId) >= MAX_UNUSED_MADE ? TOO_MANY : undefined;
+}
+
+/**
+ * What makes the bot of `created` one the bot `maker` made in the turn `turnId` of the task `taskId`:
+ * its main chat is from the person whose words asked for it, and its line in that task, with
+ * `line`'s words, is said once its folder is made or failed: never that a bot was made that wasn't.
+ * What was read of a Google account in that task counts as read by the new bot.
+ */
+export function madeBy(
+  state: StateView,
+  { maker, taskId, turnId }: { maker: BotRow; taskId: string; turnId: string },
+  created: Exclude<Decision, { refused: string }>,
+  { line, ...words }: MadeLine,
+  newId: () => string,
+): Decision {
+  const bot = created.events[0]?.payload.bot as Bot | undefined;
+  if (bot === undefined) throw new Error("A new bot is reserved first.");
+  const subscription = created.events[0]?.payload.subscription ?? bot.agent;
+  const on = { ...bot, subscription: String(subscription), worksOn: null };
+  if (state.googleReadIn(taskId).length > 0 && !mayUseGoogleOn(state, on)) {
+    return { refused: CANT_MAKE_FROM };
+  }
+  const makeId = newId();
+  const shown = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, ...line, undone: false };
+  const said: MadeLine = { ...words, line: shown };
+  const made = { makeId, botId: bot.id, makerId: maker.id, taskId, turnId, messageId: newId() };
+  const depth = state.madeDepth(maker.id) + 1;
+  return {
+    ...created,
+    events: [
+      ...created.events.map((event) =>
+        event.kind === "task.created"
+          ? { ...event, payload: { ...event.payload, ...chatOfTurn(state, turnId) } }
+          : event,
+      ),
+      { kind: "bot.made", payload: { ...made, depth, said } },
+    ],
+  };
+}
 
 export const MAKE_DECIDERS: Record<string, Decider> = {
   /**
@@ -177,7 +265,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
    * otherwise, and the job given, with a line in the maker's task. Only from the maker's main
    * task, in a turn a client's message started, one a turn, within the chain and the ceiling.
    * `asks`: the run still asks after its maker's Ask before changes was turned off for the next one
-   * (`stop-asking.ts`), and so does what it makes.
+   * (`stop-asking.ts`), and so does what it makes. In a chat that read a Google account it makes
+   * nothing: it suggests the bot, by the same limits (`bot-proposal.ts`).
    */
   "bot.make"(state, command, newId) {
     const { botId, taskId, name, job } = command.payload;
@@ -193,9 +282,9 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     // The settings it copies are the settled ones, never one side of a change still being made.
     if (maker.pending > 0) return { refused: SETTLING };
     if (state.madeInTurn(turn.id)) return { refused: ONE_A_TURN };
-    const depth = state.madeDepth(maker.id) + 1;
-    if (depth > MAX_MADE_CHAIN) return { refused: CHAIN_FULL };
-    if (state.unusedMade(maker.id) >= MAX_UNUSED_MADE) return { refused: TOO_MANY };
+    if (suggestedIn(state, turn)) return { refused: ONE_SUGGESTED };
+    const full = makesNoMore(state, maker.id);
+    if (full !== undefined) return { refused: full };
     if (typeof job !== "string" || job.trim() === "") return { refused: NO_JOB };
     // Its name goes into a line in the task.
     if (typeof name === "string" && NOT_ONE_LINE.test(name)) {
@@ -207,12 +296,25 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     const permissions = command.payload.asks === true ? "ask" : maker.permissions;
     const subscription = state.newBotSubscription(agent) ?? maker.subscription;
     const payload = { name, job, agent, subscription, model, effort, fast, permissions };
+    // Every other bot is told a bot's job, whatever it runs on, so from such a chat it is only
+    // suggested, and a person makes it. New bot is where they hear that its name is taken.
+    const suggests = state.googleReadIn(task.id).length > 0;
     const create = BOT_DECIDERS["bot.create"] as Decider;
-    const made$ = create(state, { ...command, payload }, newId);
+    const made$ = suggests
+      ? createBot(state, { ...command, payload }, newId, true)
+      : create(state, { ...command, payload }, newId);
     if ("refused" in made$) return made$;
     // Its model is the maker's, so its choice is the maker's as kept, not one made now.
     const [reserved, ...others] = made$.events;
     if (reserved === undefined) throw new Error("A new bot is reserved first.");
+    const bot = reserved.payload.bot as Bot;
+    if (suggests) {
+      const words = cleanText(job, Infinity);
+      if (words === "") return { refused: NO_JOB };
+      if ([...words].length > MAX_BOT_JOB_CHARS) return { refused: JOB_TOO_LONG };
+      const event = botProposed(state, task, { name: bot.name, job: words }, newId);
+      return { events: [event], effects: [] };
+    }
     const created = {
       ...made$,
       events: [
@@ -231,33 +333,18 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
             ...(maker.macViewOnly && { macViewOnly: true }),
           },
         },
-        // Its main chat is from the person whose words asked for it.
-        ...others.map((event) =>
-          event.kind === "task.created"
-            ? { ...event, payload: { ...event.payload, ...chatOfTurn(state, turn.id) } }
-            : event,
-        ),
+        ...others,
       ],
     };
-    const bot = reserved.payload.bot as Bot;
-    const makeId = newId();
-    const messageId = newId();
-    const made = { makeId, botId: bot.id, makerId: maker.id, taskId: task.id, turnId: turn.id };
     // What the new bot was told, for the person to see: data, never followed.
     const shown = cleanText(job, LINE_JOB_CHARS);
     const jobCut = shown !== cleanText(job, Infinity);
-    const line = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, job: shown, jobCut };
-    // Said only once the bot's folder is made, or failed: never that a bot was made that wasn't.
-    const said: MadeLine = {
+    const words = {
       said: `${maker.name} made ${bot.name}.`,
       failed: `${maker.name} couldn't make ${bot.name}.`,
-      line: { ...line, undone: false },
+      line: { job: shown, jobCut },
     };
-    const events: NewEvent[] = [
-      ...created.events,
-      { kind: "bot.made", payload: { ...made, messageId, depth, said } },
-    ];
-    return { ...created, events };
+    return madeBy(state, { maker, taskId: task.id, turnId: turn.id }, created, words, newId);
   },
 
   /**
@@ -276,16 +363,26 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (state.usedByPerson(row.id)) return { refused: usedRefusal(row.name) };
     if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
     // A turn another bot's message or its own check-in started is stopped.
-    return stoppingRemoval(state, row, command.at, { makeId: make.id });
+    const by = deletedBy(state, command);
+    return stoppingRemoval(state, row, command.at, { makeId: make.id, ...by });
   },
 
-  /** The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. */
+  /**
+   * The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. `skill`: the
+   * one added, changed or put back from the bot's archive, whose lines lose their Undo.
+   */
   "bot.file.written"(state, command) {
-    const { botId } = command.payload;
-    if (typeof botId !== "string" || state.madeDepth(botId) === 0) {
-      return { events: [], effects: [] };
-    }
-    return { events: [{ kind: "bot.touched", payload: { botId } }], effects: [] };
+    const { botId, skill } = command.payload;
+    if (typeof botId !== "string") return { events: [], effects: [] };
+    return {
+      events: [
+        ...(typeof skill === "string"
+          ? settingWritten(state, ownSkillKey(botId, skill), command.id)
+          : []),
+        ...(state.madeDepth(botId) === 0 ? [] : [{ kind: "bot.touched", payload: { botId } }]),
+      ],
+      effects: [],
+    };
   },
 };
 
@@ -323,6 +420,7 @@ export function madeLine(
 export const MAKE_PROJECTORS: Record<string, Projector> = {
   "bot.made"(db, event) {
     const { makeId, botId, makerId, taskId, turnId, messageId, depth, said } = event.payload;
+    markGoogleRead(db, String(botId), googleReadIn(db, String(taskId)));
     db.prepare(
       `INSERT INTO bot_makes (id, bot_id, maker_id, task_id, turn_id, message_id, depth, line_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -348,6 +446,7 @@ export const MAKE_PROJECTORS: Record<string, Projector> = {
       event.taskId,
     );
   },
+  "bot.proposal.receipt": receiptProjector,
   "bot.touched"(db, event) {
     db.prepare("UPDATE bots SET client_changed = 1 WHERE id = ?").run(String(event.payload.botId));
   },

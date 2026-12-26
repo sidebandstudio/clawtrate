@@ -10,6 +10,8 @@ import {
   STATUS_SCRIPT,
   TUNNEL_OFF_SCRIPT,
   TUNNEL_ON_SCRIPT,
+  UPDATE_NOW_SCRIPT,
+  UPDATE_SCRIPT,
 } from "../src/scripts.ts";
 import type { Looked, ReleasePackage } from "../src/transport.ts";
 
@@ -54,6 +56,8 @@ export const PAIR = scriptCommand(PAIR_SCRIPT, []);
 export const PHONE_PAIR = scriptCommand(PHONE_PAIR_SCRIPT, []);
 export const TUNNEL_OFF = scriptCommand(TUNNEL_OFF_SCRIPT, []);
 export const UNINSTALL = scriptCommand(SERVICE_UNINSTALL_SCRIPT, []);
+export const UPDATE_NOW = scriptCommand(UPDATE_NOW_SCRIPT, []);
+export const UPDATE = scriptCommand(UPDATE_SCRIPT, []);
 export const REMOVE = scriptCommand(REMOVE_SCRIPT, []);
 
 export const ENGINE_ID = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";

@@ -9,6 +9,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
 import { OpenSettings } from "./settings-close.ts";
+import { TitleHome } from "./TitleHome.tsx";
 import "./team-chat.css";
 
 /** The faces a heading has room for, more where it doesn't say who leads. The sheet has every bot. */
@@ -83,10 +84,7 @@ export function TeamHeading({
         {machine === undefined ? (
           <bdi className="title-pill-name">{team.name}</bdi>
         ) : (
-          <span className="title-pill-home">
-            <bdi className="title-pill-name">{team.name}</bdi>
-            <bdi className="title-pill-machine">{machine}</bdi>
-          </span>
+          <TitleHome name={team.name} home={machine} />
         )}
         {/* In an open chat every answer has its bot's name over it. */}
         {chat.route === "lead" && <span className="title-pill-task">{leads}</span>}

@@ -3,18 +3,19 @@
 // VoiceOver, focus and hover; what a row does is the page's.
 
 import {
-  cloneElement,
   createContext,
-  isValidElement,
   useContext,
   useId,
+  type ComponentProps,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { LogoShapes } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import codexColor from "../assets/codex-color.svg";
+import { atStart } from "../format.ts";
 import { BackIcon, CheckIcon, ChevronIcon } from "../icons.tsx";
 import "../bots/bots.css";
 import "./parts.css";
@@ -25,42 +26,64 @@ import "./parts.css";
  */
 export const PageActionSlot = createContext<HTMLElement | null | undefined>(undefined);
 
+/** The page's heading, for a sheet whose own button may go with it (`Dialog`'s `fallbackFocus`). */
+export const PAGE_TITLE: RefObject<HTMLElement | null> = {
+  get current() {
+    return document.querySelector<HTMLElement>("#b-section-title");
+  },
+};
+
 /**
- * The title row: the way back, the page's mark and title, what the frame puts beside it, and the
- * page's actions at its end. A page inside a section (`backTo`, that section's name) has its way
- * back above the title, named by the section, in place of the arrow beside it.
+ * The way back of the engine's pages, `TitleRow`'s `back`: "‹ Computers", above the title. `name` is
+ * the page it leads to; a computer's as `homeInside` names it. One too long for its line is cut.
+ */
+export function BackTo({
+  name,
+  label = `Back to ${name}`,
+  ...button
+}: {
+  name: string;
+  label?: string;
+  "data-b"?: string;
+} & Pick<ComponentProps<"button">, "onClick" | "disabled">) {
+  return (
+    <button
+      type="button"
+      className="icon-button b-back"
+      data-variant="quiet"
+      aria-label={label}
+      title={label}
+      {...button}
+    >
+      <BackIcon />
+      <span>{atStart(name)}</span>
+    </button>
+  );
+}
+
+/**
+ * The title row: the way back above it, the page's mark and title, what the frame puts beside it,
+ * and the page's actions at its end.
  */
 export function TitleRow({
   back,
-  backTo,
   mark,
   title,
   actions,
   actionRef,
   children,
 }: {
+  /** A `BackTo`. */
   back: ReactNode;
-  backTo?: string | undefined;
   mark?: ReactNode;
   title: ReactNode;
   actions?: ReactNode;
   actionRef: Ref<HTMLSpanElement>;
   children?: ReactNode;
 }) {
-  const above =
-    backTo !== undefined && isValidElement<{ children?: ReactNode }>(back) ? back : null;
   return (
-    <header className="b-section-head sp-title-row" data-backline={above ? "" : undefined}>
-      {above
-        ? cloneElement(above, {
-            children: (
-              <>
-                <BackIcon />
-                <span>{backTo}</span>
-              </>
-            ),
-          })
-        : back}
+    <header className="b-section-head sp-title-row">
+      {back}
       <h3 id="b-section-title" tabIndex={-1}>
         {mark && (
           <span className="sp-title-mark" aria-hidden="true">
@@ -230,13 +253,19 @@ export function SettingsRow({
   line,
   info,
   testId,
+  beside,
   children,
-}: RowLook & { children?: ReactNode }) {
+}: RowLook & {
+  /** A small choice before the control; under the row's words where the column is narrow. */
+  beside?: ReactNode;
+  children?: ReactNode;
+}) {
   const id = useId();
   return (
     <div className="sp-row" data-testid={testId}>
       <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} info={info} />
+      {beside && <span className="sp-beside">{beside}</span>}
       {children !== undefined && children !== null && <span className="sp-value">{children}</span>}
     </div>
   );
@@ -254,11 +283,14 @@ export function SettingsOpenRow({
   line,
   value,
   onOpen,
+  off = false,
   testId,
   page,
 }: Omit<RowLook, "info"> & {
   value?: ReactNode;
   onOpen: () => void;
+  /** It opens nothing for now, and keeps the keyboard if it had it. */
+  off?: boolean;
   /** What it opens, for the frame to put focus back on this row on the way back. */
   page?: string | undefined;
 }) {
@@ -272,7 +304,8 @@ export function SettingsOpenRow({
       data-testid={testId}
       aria-labelledby={value ? `${id}-title ${id}-value` : `${id}-title`}
       aria-describedby={line ? `${id}-line` : undefined}
-      onClick={onOpen}
+      aria-disabled={off || undefined}
+      onClick={off ? undefined : onOpen}
     >
       <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} />
@@ -331,6 +364,7 @@ export function SettingsSwitchRow({
   busy = false,
   describedBy,
   beside,
+  switchRef,
 }: RowLook & {
   /** A small choice before the switch; under the row's words where the column is narrow. */
   beside?: ReactNode;
@@ -340,6 +374,8 @@ export function SettingsSwitchRow({
   busy?: boolean | undefined;
   /** More that describes the switch, such as its "i" card's id. */
   describedBy?: string | undefined;
+  /** The switch, where the keyboard may be put once what it was on beside or under it has gone. */
+  switchRef?: Ref<HTMLButtonElement> | undefined;
 }) {
   const id = useId();
   const described = [line ? `${id}-line` : null, describedBy ?? null].filter(Boolean).join(" ");
@@ -349,6 +385,7 @@ export function SettingsSwitchRow({
       <RowWords id={id} title={title} line={line} info={info} />
       {beside && <span className="sp-beside">{beside}</span>}
       <button
+        ref={switchRef}
         type="button"
         className="b-switch"
         role="switch"

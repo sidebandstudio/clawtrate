@@ -32,9 +32,12 @@ export const MARK_WORDS = {
   /** Where `sudo` asks for no password, or there is none. */
   unconfirmable:
     "This computer can't confirm who its owner is, so no device can be marked as yours here.",
+  /** Where `sudo` asks for a password that the bots' account, no administrator, doesn't have. */
+  notAdministrator:
+    "The bots' account on this computer isn't an administrator, so no device can be marked as yours here.",
   /** `pair --mine` without `sudo`. */
-  needsSudo:
-    "Run it with sudo, as this computer's administrator: sudo clawtrate-engine pair --mine",
+  needsSudo: (program: string) =>
+    `Run it with sudo, as this computer's administrator: sudo ${program} pair --mine`,
   /** `pair --mine` with anything but `--home`. */
   mineAlone: "--mine can only be given with --home.",
   /** The engine's refusals of `device.owner.ask` and of a mark with a code. */

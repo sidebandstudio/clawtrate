@@ -11,13 +11,26 @@
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 //
-// This file imports only `NOT_ONE_LINE`, from the agents' text, and the types of a bot's rules, from
-// the agents' rules; neither imports anything: an app can take the frames and what they carry
-// without Node.
+// This file and `service-call.ts` import only from the agents' text and the agents' rules, and
+// neither of those imports anything: an app can take the frames and what they carry without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import type { AllowedAction, AskKind, BotRules, RuleStatuses } from "@clawtrate/agents/rules";
+import type {
+  AllowedAction,
+  AskKind,
+  BotRules,
+  NamedAllowed,
+  RuleStatuses,
+} from "@clawtrate/agents/rules";
+import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
+
+export {
+  MAX_SERVICE_ADDRESS_CHARS,
+  MAX_SERVICE_NAME_CHARS,
+  serviceOfCall,
+  type ServiceCall,
+} from "./service-call.ts";
 
 export type {
   AllowedAction,
@@ -83,6 +96,10 @@ export interface Task {
    * another model. As it was when this was sent.
    */
   cantChange?: true;
+  /** With a team, to everyone but the person whose chat it is: they read it and write nothing. */
+  cantWrite?: true;
+  /** Whose chat it is, with `cantWrite`; none on a device that is nobody's, which writes nowhere. */
+  whose?: PersonShown;
   /** With a team, to a Member: they can't delete the chat, their own either. */
   cantDelete?: true;
 }
@@ -103,6 +120,11 @@ export interface SettingChange {
   undoneText?: string;
   /** The command of a newer write of the same setting, by anyone: the line's Undo is gone. */
   replacedBy?: string;
+  /**
+   * Only on a change of a setting an app keeps on its own device (`app-settings.ts`): whether that
+   * device is the person's this is sent to, who alone may undo it, whatever else they may change.
+   */
+  yours?: boolean;
 }
 
 export interface Message {
@@ -155,12 +177,15 @@ export interface Message {
   line: TaskLine | null;
   /** A missed run of `checkInId`. Separate from `line` so apps that hide unknown lines show `text`. */
   missedRun?: {
-    kind: "routine-missed";
+    /** `routine-plan-out`: its bot's plan was used up; an app that doesn't know it shows `text`. */
+    kind: "routine-missed" | "routine-plan-out";
     name: string;
     dueAt: number;
     timeZone: string;
     /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
     wallAt: number;
+    /** With `routine-plan-out`: the plan by its id, what it was called then, and when it resets. */
+    plan?: { id: string; name: string; until: number };
   };
   /**
    * On the line that says its bot has used its runs for the day: how many those were. Separate from
@@ -242,8 +267,13 @@ export interface Message {
    * app from before shows `text`, the whole sentence, without Undo.
    */
   change?: SettingChange;
-  /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
+  /**
+   * The emoji a person put on it, in the order they were added; empty for none. Never the bot's. With
+   * a team, only this connection's own person's.
+   */
   reactions: string[];
+  /** With a team, everyone's, each emoji once with who gave it; absent when it has none. */
+  reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
   quotes?: MessageQuote[];
@@ -296,10 +326,22 @@ export interface Message {
    */
   brief?: Brief;
   /**
-   * With a team, on a message a person sent: who. None on one from a device nobody was given. Only
-   * its own sender is offered to try it again.
+   * With a team, on a message a person sent: who. One from a device nobody marked is nobody known
+   * (`unknown`) to everyone, while others use the engine too. Only its own sender is offered to try
+   * it again.
    */
   from?: PersonShown;
+  /**
+   * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
+   * the person's own. Also on one with no `from`, where the label over the message before it stands
+   * for it too. An app from before this leaves it alone.
+   */
+  writerUnknown?: true;
+  /**
+   * On a message in the person's place of a chat brought over from another app: how its run ended
+   * wasn't kept.
+   */
+  broughtOver?: true;
   /** With a team, to a Member: it isn't theirs to cancel, take back, send now, delete or unlink. */
   cantChange?: true;
   /**
@@ -344,8 +386,18 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   use: "off" | "on" | "codex" | null;
   /** Its program is too old for `use`: it can't be turned on, and nothing works there, till updated. */
   needsUpdate?: true;
-  /** Whether the bot may read the channel: no engine offers it yet. */
-  read: null;
+  /**
+   * Whether the bot may read the last messages of its linked public Slack channel, or of the thread
+   * a message is in, when that needs them (`serviceLinks.read`). `asking`: Slack is open in the
+   * browser for its permission. Null in any other place, for a bot on another computer, and where
+   * the channel service can't.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
+   * Why turning it on last changed nothing. `other-account`: someone else's account at Slack was
+   * used. Only on this connection's person's own, until they turn it on or off again.
+   */
+  readEnded?: "expired" | "admin" | "refused" | "other-account";
   /**
    * Why it doesn't answer there. `moved`: its person linked the place from another engine.
    * `ended`: the service has it no more and said no reason. `cleanup`: unlinked here, and the
@@ -377,7 +429,7 @@ export type ServiceLinking =
       laterIgnored: boolean;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
-  /** `appId`: the app's own id at Slack, when the person signed in there for this link. */
+  /** `appId`: the app's own id at the service, when the person signed in there for this link. */
   | { step: "linked"; service: ChatService; linkId: string; appId?: string }
   | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
 
@@ -387,8 +439,8 @@ export interface ShellServiceLinks {
   /** Whether the engine and the channel service reach each other now. */
   reachable: boolean;
   links: ServiceLink[];
-  /** Each bot that can't be linked: `codex`, its agent can't be held to only answering. */
-  cannotLink: { botId: string; why: "codex" | "other" }[];
+  /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
+  cannotLink: { botId: string; why: BotAgent | "other" }[];
   linking: ServiceLinking | null;
   /**
    * What waits for the person this shell is for, or is going out for them, with no word of it:
@@ -463,6 +515,8 @@ export interface ServiceWaiting {
    * them for a request there ends that. A new chat always does.
    */
   readFirst?: { accounts: string[]; canAllow?: true };
+  /** Its bot was given the last messages of the channel, or of the message's thread, to write it. */
+  read?: "channel" | "thread";
 }
 
 /** A brief's sections, in the order they are read. */
@@ -1003,6 +1057,11 @@ export const LINK_TWICE = "A thread is linked twice.";
 export const LINK_OWN_TASK = "A message can't link its own thread.";
 /** Why a routine's run that came due at its bot's weekly limit is skipped (`skipped-run-limit`). */
 export const WEEK_SKIPPED = "Its bot had used its tokens for the week.";
+/**
+ * How the reason ends when a routine's run is skipped because its bot's plan was used up, after the
+ * plan's name (`skipped-run-limit` too): "Claude Code was used up."
+ */
+export const PLAN_SKIPPED = " was used up.";
 /** Why a task archived since it was linked, or linked as it is, is not read. */
 export const LINK_ARCHIVED = "That thread is archived.";
 /** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
@@ -1038,7 +1097,8 @@ export interface ChangedPart {
  * The last change of a part of what a bot goes by, as `bot.changes` answers the owner, newest
  * first; empty to anyone else. Only changes made with a team are kept. `by` is absent when it isn't
  * known who made it. With `run` it was found as a run ended, and nobody is known to have made it:
- * `run.by` is who started that run, absent when it isn't known.
+ * `run.by` is who started that run, absent when it isn't known. With `outside` it was found to have
+ * changed while no run of the bot went, and nobody is known to have made it.
  */
 export interface BotChange extends ChangedPart {
   at: number;
@@ -1046,6 +1106,20 @@ export interface BotChange extends ChangedPart {
   removed?: true;
   by?: PersonShown;
   run?: { by?: PersonShown };
+  outside?: true;
+  /** For nobody known, the device it came from: its name now, or the last one kept once it is gone. */
+  device?: string;
+}
+
+/**
+ * What Claude Code kept of "Always allow" in the bot's own folder (`bot.kept-always`): the texts as
+ * its settings file has them, in its order, and the hash a removal is held to. `more`: a repository
+ * above the folder may hold others.
+ */
+export interface KeptAlways {
+  rules: string[];
+  hash: string;
+  more?: true;
 }
 
 /** What a `bot-changed` line says of some changes: whose, what, and when the first and last was. */
@@ -1056,6 +1130,8 @@ export interface BotChangesSaid {
   others?: number;
   /** Some of it is from nobody known. */
   unknown?: true;
+  /** All of it is, and came from this one device: its name then. */
+  device?: string;
   /** Each kind once: of several skills or files, only how many (`count`). */
   changes: (ChangedPart & { count?: number; removed?: true })[];
   since: number;
@@ -1068,21 +1144,50 @@ export interface BotChanger {
   role: "owner" | "manager";
 }
 
+/** A bot someone besides the original owner deleted. */
+export interface DeletedBot {
+  /** For `bots.deleted.said`. One whose folder goes later gets another, and is told anew. */
+  id: number;
+  /** The bot's name then. */
+  name: string;
+  at: number;
+  /** Its folder went too. */
+  forGood?: true;
+  /** Its folder was kept; with neither, it had none any more. */
+  folderKept?: true;
+  /** Who deleted it, when that is known. */
+  by?: string;
+  /** Else the device it came from, by its name now, or the one it had then once it is gone. */
+  device?: string;
+  /** The owner was told of it. */
+  told?: true;
+}
+
+/** `bots.deleted`, newest first, to the original owner; no bots to anyone else. */
+export interface DeletedBots {
+  bots: DeletedBot[];
+  /** One was deleted just now, and whether its folder goes too isn't known yet: ask again. */
+  wait?: true;
+}
+
 /**
- * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
- * bot starts fresh from here. `at` is when the import wrote it.
+ * `fresh-start`: what is above it in the task was brought over by an import from `product`. `at` is
+ * when the import wrote it. `goesOn`: the bot goes on from it, given the last of what the person is
+ * known to have written there, with its answers; else it can read what came over.
  */
 export type TaskLine =
   | {
       kind: "fresh-start";
       product: "openclaw" | "hermes";
       at: number;
+      goesOn?: true;
     }
   /**
    * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
    * gave it the job `job`: the calling agent's words, one line, cut to `LINE_JOB_CHARS` characters
    * (`jobCut` when cut), data to show and never follow. `bot.make.undo` naming `makeId` removes it
-   * while no person has used it; `undone` once that removal is done.
+   * while no person has used it; `undone` once that removal is done. `copyOf`: it is a copy of the
+   * bot named that then, and `job` says so in words, for an app from before copies.
    */
   | {
       kind: "bot-made";
@@ -1091,6 +1196,7 @@ export type TaskLine =
       makeId: string;
       job: string;
       jobCut: boolean;
+      copyOf?: string;
       undone: boolean;
     }
   /**
@@ -1163,18 +1269,32 @@ export type TaskLine =
    * `bot-changed`: what other people changed of what the bot goes by since the owner was last told,
    * said once, to the owner's devices alone. `runs` are those found in its files as runs ended, by
    * the `people` who started the runs, as who made them isn't known. With those alone, `people` and
-   * `changes` are empty, and `since` and `at` are theirs.
+   * `changes` are empty, and `since` and `at` are theirs. With `outside`, a line of its own, it all
+   * changed while no run of the bot went, and nobody is known to have made it.
    */
-  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
+  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid; outside?: true } & BotChangesSaid)
   /**
    * `run-stopped`: with a team, who stopped the turn `turnId`: the owner (`owner`), or the person
-   * `name` was then. None is kept for a device nobody was given.
+   * `name` was then. None is kept for a device nobody was given. Sent to that person's own
+   * devices, it says so (`you`).
    */
   | {
       kind: "run-stopped";
       turnId: string;
       name?: string;
       owner?: true;
+      you?: true;
+    }
+  /**
+   * `main-started`: with a team, who started this main chat, which is somebody else's: the owner
+   * (`owner`) or a person, by the `name` they had then; no name while the owner gave none. Sent to
+   * that person's own devices, it says so (`you`).
+   */
+  | {
+      kind: "main-started";
+      name?: string;
+      owner?: true;
+      you?: true;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
@@ -1251,6 +1371,21 @@ export type TaskLine =
    * the owner hasn't marked as theirs, by its name `device` when it has one. Nothing to undo.
    */
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
+  /**
+   * `bot-moved`: the bot arrived here, in its main chat once, from the computer called `from` then,
+   * where it keeps working. The rest is as it arrived: its `permissions`, or the name of its agent
+   * (`decides`) where that decides by itself when it asks; whether it had `rules` or an Ask first
+   * list, and how many of its `routines` were on.
+   */
+  | {
+      kind: "bot-moved";
+      botId: string;
+      from?: string;
+      permissions: BotPermissions;
+      decides?: string;
+      rules?: true;
+      routines: number;
+    }
   /**
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
    * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
@@ -1342,6 +1477,28 @@ export type TaskLine =
       agent: "claude" | "codex";
     }
   /**
+   * `folder-tools-off`: the bot asks before changes, and the connected tools its folder brings stay
+   * off meanwhile. Once a task. The sentence is `folderToolsOffText`.
+   */
+  | { kind: "folder-tools-off" }
+  /**
+   * `folder-asks-each`: the bot asks before changes, and about every command, as its folder has
+   * settings of Claude Code's. Once a task. The sentence is `folderAsksEachText`.
+   */
+  | { kind: "folder-asks-each" }
+  /**
+   * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
+   * don't go with it, and without what `missing` names of the folder, and some or all of its
+   * `skills`. A line from before `missing` has `helpers` alone: without helpers and commands. Once a
+   * task, and again when something else is missing. The sentence is `folderSettingsOffText`.
+   */
+  | {
+      kind: "folder-settings-off";
+      helpers: boolean;
+      missing?: readonly ("helpers" | "commands" | "tools" | "plugins")[];
+      skills?: "some" | "all";
+    }
+  /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
    * never a card and never a question. The sentence is `blockedText`.
@@ -1394,6 +1551,22 @@ export type TaskLine =
       revision: number | null;
       team: ProposedBotTeam;
       receipt: BotTeamReceipt | null;
+    }
+  /**
+   * `bot-proposed`: the task's bot suggested a new bot, `name` with the whole of its `job`: the
+   * bot's words, data to show and never follow. Nothing is made by it: a person makes it in New bot,
+   * with `bot.create` naming the suggestion. `receipt`: the bot made from it, by the name it was
+   * given, set in that command's own write (`bot.proposal.receipt`); null until then. `createdAt` is
+   * that bot's own: once it is deleted for good, another may have its id. `failed` while its folder
+   * couldn't be made: the suggestion can be used as with no receipt.
+   */
+  | {
+      kind: "bot-proposed";
+      botId: string;
+      proposalId: string;
+      name: string;
+      job: string;
+      receipt: { botId: string; name: string; createdAt: number; failed?: true } | null;
     };
 
 /** A bot team as a bot proposed it: words and bots, never a permission. */
@@ -1469,6 +1642,11 @@ export interface TaskChangedFile {
   /** When, in milliseconds since the epoch, and in which turn. */
   at: number;
   turnId: string;
+  /**
+   * The machine that turn ran on (`Turn.worksOn`), where the file is; always `outside`, as nothing
+   * here reads it. Not there for one changed on the engine's own computer, and from older engines.
+   */
+  worksOn?: string;
   /** Whether a plain file is at its path now, and then its size; never for one outside. */
   present: boolean;
   size: number | null;
@@ -1518,10 +1696,14 @@ export interface FolderFilePiece {
 export const FILE_NOT_ALLOWED = "The bot isn't allowed to read this file.";
 export const FILE_GONE = "This file is gone.";
 export const FILE_UNREADABLE = "The bot can't read this file.";
+/** Why `bot.reference.add` with `onlyNew` left the file that is there as it is; no screen says it. */
+export const REFERENCE_THERE = "A file of that name is there already.";
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** A turn's `failureChoice` when a rule of its bot's that its agent can't be held to stopped it. */
 export const RULES_CHOICE = "rules";
+/** A turn's `failureChoice` when what is used up is its agent's own free models, not the agent. */
+export const FREE_MODELS_CHOICE = "free-models";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -1651,15 +1833,17 @@ export interface Turn {
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
-   * what to do instead of sending the same again: a conversation too long to go on, or rules of the
-   * bot's to change. An app that doesn't read it there shows that line under its Details.
+   * what to do instead of sending the same again: a conversation too long to go on, rules of the
+   * bot's to change, or a model to change (`google`). An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
    * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
    * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
-   * can't be held to stopped it: what to change is the bot's rules. Not there for any other failure.
+   * can't be held to stopped it: what to change is the bot's rules. For `usage-limit`,
+   * `FREE_MODELS_CHOICE` when it is the limit of the agent's own free models. Not there for any
+   * other failure.
    */
   failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
@@ -1699,7 +1883,8 @@ export interface Turn {
   /**
    * For a turn that stopped on a usage limit, the retry a person asked for: `at`, when it is
    * queued; `scheduled` until then, `queued` once its own turn is (`retryTurnId`, whose own status
-   * says how it went), `cancelled` with `why`. Not there for a turn with none.
+   * says how it went), `cancelled` with `why`. Not there for a turn with none. One that sends the
+   * message again as a new one (`message.at-reset`) is `queued`, with no `retryTurnId`, once sent.
    */
   retry?: TurnRetry;
   /** On a retry's own turn: the failed turn it tries again. Its message is that turn's. */
@@ -1714,8 +1899,8 @@ export interface Turn {
 /**
  * Why a retry was cancelled before its turn began: a new message in its task, a Stop, its bot
  * moved to another subscription, cancelled by a person, a later turn in its task, its bot unable to
- * run on its subscription then, its turn, task or bot gone, or another folder confirmed in its
- * subscription's place.
+ * run on its subscription then, its turn, task or bot gone, another folder confirmed in its
+ * subscription's place, or the engine not running when its time came (`message.at-reset`).
  */
 export type RetryWhy =
   | "message"
@@ -1725,7 +1910,8 @@ export type RetryWhy =
   | "not-latest"
   | "not-runnable"
   | "gone"
-  | "folder";
+  | "folder"
+  | "missed";
 
 export interface TurnRetry {
   at: number;
@@ -1859,11 +2045,18 @@ export interface WorkItem {
    */
   engineTool?: string;
   /**
+   * On a call of a connected service's tool, or of what a service offers: which one, and what of it
+   * (`serviceOfCall`). None on any other item, on one whose program doesn't say where the service's
+   * name ends, or from an engine before it said so.
+   */
+  service?: ServiceCall;
+  /**
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
    * For a saved Gmail draft, who it is to: the first address and how many others. None on a failed
-   * call, or a tool without such a record, with two exceptions: a sign-in names its agent from its
-   * start, and a failed draft that Gmail may have saved all the same keeps who it is to.
+   * call, or a tool without such a record, with three exceptions: a sign-in and an install name their
+   * agent from the start, a list of T3 Code's threads with no project names T3 Code from the start,
+   * and a failed draft that Gmail may have saved all the same keeps who it is to.
    */
   engineTitle?: string;
   /**
@@ -1871,6 +2064,12 @@ export interface WorkItem {
    * `remember` does for an item the file already holds. Nothing of it is the call's to undo.
    */
   existed?: true;
+  /**
+   * On a failed `save_gmail_draft`, with a team, to everyone but the person whose account it is:
+   * Gmail may have saved the draft all the same. It is in the place of `engineTitle`, which says who
+   * the draft is to and goes to its person alone.
+   */
+  mayBeSaved?: true;
   /**
    * On an item that completed: the files the person gave the bot that it read, where its agent's
    * program said it read them and each was still what they gave. None where the program said nothing
@@ -1962,6 +2161,8 @@ export interface RequestAction {
   macControl?: "asked" | "given";
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
+  /** A draft a bot asks to save in Gmail (`save_gmail_draft`). Its kind is `access`. */
+  draft?: DraftSave;
   /** Only this consent card also asks to install the app on the engine's Mac. */
   installClawtrate?: true;
   /** An answer alone does not establish that access was granted. */
@@ -2029,6 +2230,21 @@ export interface MailSend {
   signInEnded?: true;
 }
 
+/**
+ * One draft exactly as it would be saved: every field the tool takes, and nothing else. A connection
+ * is sent it as an email is (`mail`), and only when its app says it shows one too (`drafts` in
+ * `connection.understands`); any other is sent the request without it.
+ */
+export interface DraftSave {
+  /** The connected account it is saved on, as the engine has its address. */
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  /** Its plain text, whole. */
+  body: string;
+}
+
 export interface AgentRequest {
   id: string;
   turnId: string;
@@ -2040,7 +2256,8 @@ export interface AgentRequest {
   status: string;
   /**
    * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
-   * "Always allow", and `standing: true` when the engine answered it from such an answer before,
+   * "Always allow", with `on`, the machine's id, for one given in a turn on a machine bots work on,
+   * and `standing: true` when the engine answered it from such an answer before,
    * without asking: no card shows for that one.
    */
   answer: unknown;
@@ -2065,15 +2282,36 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * While it was open, the person's connected accounts were closed for its chat: a yes to it closes
+   * none (`closesAccounts` is gone), and the card that asked for one of them is closed.
+   */
+  accountsClosed?: true;
+  /**
+   * On the engine's card for a computer to add: where `ssh` goes for it. Never sent as this field:
+   * the owner's own devices have it as the last line of `prompt`, and no other connection is sent it.
+   */
+  address?: string;
   /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
   ruleAsked?: true;
+  /**
+   * A question whose answer the agent's program says is a secret, such as a key: an app keeps what
+   * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
+   */
+  secret?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
+  /**
+   * With a team, on the card of an email to everyone but the person whose account it is, once it no
+   * longer waits: what became of the email, and nothing else of it. `not-sent` for every way it
+   * didn't go. Never kept: it is read from the email's own state as the card is sent.
+   */
+  mailState?: Extract<MailState, "sending" | "sent" | "not-sent" | "unconfirmed">;
   /**
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
    * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't
    * say it shows them (`t3Code` in `connection.understands`) is offered no yes, and none is taken
-   * from it.
+   * from it. With a team also an open card about a connected account, for everyone but its person.
    */
   byOwner?: true;
   /** On the engine's card for a message to T3 Code: whether a yes sends it or starts a thread with it. */
@@ -2096,9 +2334,10 @@ export interface AgentRequest {
   /**
    * With a team, on an open one, and without one on an open email or card only the owner may allow
    * (`byOwner`): whether the engine takes an answer to it, or a yes, from this connection, and
-   * whether it takes a no or a skip. As it was when this was sent.
+   * whether it takes a no or a skip. As it was when this was sent. `team`: with a team, so it may
+   * wait for someone else; without it, it waits for the one person, on each of their devices.
    */
-  you?: { answer: boolean; decline: boolean };
+  you?: { answer: boolean; decline: boolean; team?: true };
   /**
    * On an open question, when words typed as the answer here would end what its bot may do with
    * this person's connected accounts in this chat, for good. Choosing one of its options doesn't.
@@ -2121,6 +2360,54 @@ export interface PersonShown {
   owner?: true;
   /** The person this connection's device belongs to. */
   you?: true;
+  /** Nobody known: a message came from a device nobody marked. It says nothing else then. */
+  unknown?: true;
+}
+
+/** An emoji on a message and who gave it, in the order they did (`Message.reactedBy`). */
+export interface MessageReactions {
+  emoji: string;
+  by: PersonShown[];
+}
+
+/** Someone in `people.list`: the original owner has no `id`, and no name until they gave one. */
+export interface PersonListed {
+  id?: string;
+  name?: string;
+  /** The original owner, whose role never changes. */
+  owner?: true;
+  role: "owner" | "manager" | "member";
+  /** The person who asks. */
+  you?: true;
+  /** The person who asks may add a device for them: the owner's own is a code that names nobody. */
+  addsDevice?: true;
+  /** Their devices here, by when each joined: the owner's are those they marked. */
+  devices: { id: string; name: string }[];
+}
+
+/** An open code for a person: another device of someone here, or someone new. */
+export interface InviteListed {
+  codeId: string;
+  expiresAt: number;
+  /** Who it is for: someone new is in `people` by this id once they joined. */
+  personId: string;
+  /** For someone new alone. */
+  name?: string;
+  role?: PersonListed["role"];
+  /** Made by the person who asks. */
+  mine?: true;
+}
+
+/** What `people.list` answers. */
+export interface PeopleList {
+  /** The original owner first, then the others in the order they joined. */
+  people: PersonListed[];
+  /** A Manager is given those they made alone. */
+  invites: InviteListed[];
+  /** What the one who asks may do: whom they may invite, and whether they change the people here. */
+  may: { invites: readonly PersonListed["role"][]; change: boolean };
+  /** To the original owner: how many devices from before anyone joined aren't marked as theirs. */
+  unmarked?: number;
 }
 
 /** Why a message to another bot didn't go, when it was for the files it carries. */
@@ -2242,13 +2529,6 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   copilot: true,
 };
 
-/**
- * A turn's line when its agent, one the person signs in to in a terminal of their own, refused it
- * for want of a sign-in: what to run there. The command is the agent's own (`signInCommand`).
- */
-export const signInNeededLine = (agent: KnownAgent): string =>
-  `${AGENT_NAMES[agent]} isn't signed in for this model. Run ${SIGN_IN_COMMANDS[agent]} in Terminal, then try again.`;
-
 /** Each known kind's own sign-in, as a person runs it on the engine's computer. */
 export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
   claude: "claude auth login",
@@ -2277,6 +2557,33 @@ export const toolsShadowedText = (bot: string, program: string): string =>
   `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
   `Rename or remove that server in ${program}'s settings.`;
 
+/** A `folder-tools-off` line's sentence, of the task's bot. */
+export const folderToolsOffText = (bot: string): string =>
+  `${bot}'s folder brings connected tools of its own. They stay off while ${bot} asks first.`;
+
+/** A `folder-asks-each` line's sentence, of the task's bot. */
+export const folderAsksEachText = (bot: string): string =>
+  `${bot} asks about every command, because its folder has Claude Code settings of its own.`;
+
+/** A `folder-settings-off` line's sentence, of the task's bot. */
+export function folderSettingsOffText(
+  bot: string,
+  {
+    helpers,
+    missing = helpers ? ["helpers", "commands"] : [],
+    skills,
+  }: Extract<TaskLine, { kind: "folder-settings-off" }>,
+): string {
+  const parts: string[] = missing.map((part) => (part === "tools" ? "connected tools" : part));
+  const some = skills === "some" && parts.length === 0 ? "some of " : "";
+  if (skills) parts.push(skills === "all" || some ? "skills" : "some of its skills");
+  const all = parts.join(", ").replace(/, (?=[^,]*$)/u, " and ");
+  return (
+    `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
+    `without them${all && `, and without ${some}the folder's ${all}`}.`
+  );
+}
+
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];
@@ -2297,7 +2604,7 @@ export interface BotEdit {
   /** Only to an engine whose welcome says `askFirst`: one from before it refuses the edit. */
   askFirst?: { add?: string[]; remove?: string[] };
   closedTo?: { add?: string[]; remove?: string[] };
-  allowed?: { remove: AllowedAction[] };
+  allowed?: { remove: NamedAllowed[] };
 }
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
@@ -2347,6 +2654,8 @@ export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
 export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.";
 /** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
+/** Why `bot.update` with `effortWas` is refused: the effort is no longer the one the menu showed. */
+export const BOT_EFFORT_CHANGED = "That bot's effort changed since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
 export const MAC_OWN_WINDOW = "Clawtrate can't be used through the screen. Use it on this device.";
 
@@ -2411,6 +2720,10 @@ export interface MemoryEntry {
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
+  /** With a team, in the notes of a chat that isn't theirs who asks: they can't change it. */
+  cantChange?: true;
+  /** The size limit cuts it, or leaves it out, when the bot's next turn starts (#5363). */
+  leftOut?: true;
   /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
   file: string;
   text: string;
@@ -2464,6 +2777,7 @@ export interface BotReferences {
     id: string;
     scope: MemoryScope;
     taskId?: string;
+    cantChange?: true;
     text: string;
     from: ReferenceOrigin;
     updatedAt: number;
@@ -2517,6 +2831,26 @@ export interface MemoryChange {
   differs?: "link" | "formatting" | "both";
 }
 
+/** What `bot.update` takes into a bot's `askFirst` now, by its program and where it works. */
+export interface CanAsk {
+  /**
+   * Those of the welcome's `askFirst.tools` that can't, by name; absent when they all can. A bot
+   * isn't given some where it works, and a program that can't be held to any has them all here.
+   */
+  without?: string[];
+  /**
+   * Whether its connected tools can, such as those `ShellBot.tools` names, and with them `shell`
+   * and `web`, which its agent's program asks about too. "needs-update": once that program is
+   * updated where it works. "needs-update-there": once Clawtrate is, there.
+   */
+  connected: boolean | "needs-update" | "needs-update-there";
+  /**
+   * Where its connected tools can, but `shell` and `web` can't until Clawtrate is updated on the
+   * computer it works on. Absent: they go with `connected`.
+   */
+  shellAndWeb?: "needs-update-there";
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** Creation sequence, zero for bots predating account history. */
@@ -2543,6 +2877,16 @@ export interface ShellBot {
   membersCantChat?: "needs-update";
   /** With a team, to a Member: they can't start a new main chat. An ordinary new chat they can. */
   cantStartMain?: true;
+  /**
+   * Of the rule that only bots on some models can use a Google account, for a viewer that manages
+   * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
+   * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
+   * same of each agent none of whose models it can have. `access`, for the owner alone: why
+   * its access can't be turned on, on the model it has now. With a team, only the person whose
+   * accounts these are is told why; anyone else, that it can't. Absent where neither holds, and
+   * from an older engine.
+   */
+  google?: { choice?: string; agents?: Partial<Record<BotAgent, string>>; access?: string };
   /** Null is the agent's own default. */
   model: string | null;
   /**
@@ -2555,6 +2899,11 @@ export interface ShellBot {
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
   permissions: BotPermissions;
+  /**
+   * What it works without while it asks before changes, as a sentence for its settings; there only
+   * where its agent's program leaves something out for that.
+   */
+  asksWithout?: string;
   /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
   closedTo?: BotClosedTo;
   /**
@@ -2591,9 +2940,11 @@ export interface ShellBot {
    * none); there only when it has any. They never let it do more than its other settings.
    */
   askFirst?: string[];
+  /** What can go on that list now, to a connection with `manage`; absent from an older engine. */
+  canAsk?: CanAsk;
   /**
    * What it does without asking, each as a person answered "Always allow" for it; there only when
-   * it has any. `bot.update` with `allowed` only takes some away.
+   * it has any. `bot.update` with `allowed` only takes some away. Never sent to a Member.
    */
   allowed?: AllowedAction[];
   /**
@@ -2601,6 +2952,13 @@ export interface ShellBot {
    * them, not in them, as an app sends an action back whole to take it away.
    */
   allowedAt?: (number | null)[];
+  /**
+   * With `allowed`, while any was given on a machine bots work on: that machine's id, in the same
+   * order, null for one given on the engine's own computer. Each counts only where it was given. An
+   * app sends it back as the action's `on`, null too, to take that one away. Only to a connection
+   * with `manage`, as `worksOn` is.
+   */
+  allowedOn?: (string | null)[];
   /**
    * The agent programs (`claude`) told "always" themselves for this bot, by an app from
    * before the engine kept the list. They may still go by it; `allowed` doesn't say what. Absent
@@ -2651,6 +3009,8 @@ export interface ShellBot {
    * until a `bot.update` or `bot.relocate` names one.
    */
   needsSubscription?: true;
+  /** There only for a bot whose move here from a machine hasn't ended, beside `needsSubscription`. */
+  arriving?: true;
 }
 
 /**
@@ -2821,8 +3181,11 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   startsHere?: true;
   /** Null until a session on it has reported them, and with a team always to a Member. */
   limits: SubscriptionLimits | null;
-  /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
-  out: { until: number | null } | null;
+  /**
+   * Set while a turn on it last stopped on a usage limit; `until` when that limit resets. `skips`
+   * while a routine that comes due on it is skipped for that.
+   */
+  out: { until: number | null; skips?: true } | null;
   /**
    * A named one's own models, as an agent's row has them: those its program gave at the last look
    * that listed them, which a bot on it runs on ahead of its agent's; empty when it gave none,
@@ -2833,6 +3196,8 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   modelsListed: boolean;
   /** When that list was read; null while there is no list. */
   modelsAt: number | null;
+  /** None of the models a bot on it can run on may be used with a Google account (`ShellBot.google`). */
+  noGoogle?: true;
 }
 
 /**
@@ -2843,8 +3208,9 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
  * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
  * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
  * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
- * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
- * a sign-in: `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
+ * the last finished look gave; with none, or with `not-found` once the program is there but could
+ * not be looked at, the row is `unchecked`, and offers neither an install nor a sign-in:
+ * `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
  * `unknown`: the program is there and the look finished, but nothing it gave says whether it is
  * signed in. A listed sign-in method, a model list, an answer to a handshake or a model that runs
  * without one never counts as signed in; `not-found` says only that the program was not found.
@@ -2945,6 +3311,12 @@ export interface ShellModel {
   defaultEffort: string | null;
   /** The program says this model can run in its faster, costlier mode. */
   fast: boolean;
+  /** What to know before choosing it, a line in Clawtrate's own words: one of OpenCode's free models. */
+  note?: string;
+  /** The same beside the agent's own pick while that is this model: which one it picks can change. */
+  pickNote?: string;
+  /** A bot on it can't use a Google account (`ShellBot.google`). */
+  noGoogle?: true;
 }
 
 /** The most models an agent's list holds; the rest are cut. */
@@ -2969,10 +3341,48 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
+   * With `unknown` only: the program isn't signed in, and all it can run are its own free models.
+   * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
+   */
+  freeModels?: "offered" | "chosen";
+  /**
    * The program's version as the last finished look learned it (Claude Code's `--version`), one
    * line; not there when the look learns none, as Codex's does not.
    */
   version?: string;
+  /**
+   * What the program is too old for: any bot (`runs`), or one that asks before changes (`asks`).
+   * Not there for one that runs both, or whose version isn't known.
+   */
+  programNeeds?: "runs" | "asks";
+  /** With `programNeeds`: `agent.update` can update the program where it is. */
+  canUpdate?: true;
+  /** With `canUpdate`: chats the person had in the program itself won't show there after it. */
+  updateLosesChats?: true;
+  /** With `programNeeds`: what a person runs to update it, where that is known. */
+  updateCommand?: string;
+  /**
+   * With `programNeeds`: Homebrew's own formula put it there, and that one now has only a version
+   * no bot runs on, so there is no command.
+   */
+  homebrewAhead?: true;
+  /**
+   * With `programNeeds` and none of those three: only the person can update the copy, the way they
+   * installed it, and this is the version it needs. An engine from before this field says nothing
+   * then.
+   */
+  updateTo?: string;
+  /** Update was pressed, and waits for the bots at work on the program here to finish. */
+  updateWaits?: true;
+  /** While that update runs, with `installing`, which an app from before this field goes by. */
+  updating?: true;
+  /** An update failed, and since then the program doesn't start. */
+  updateBroke?: true;
+  /**
+   * The first number of the program's version, when it is a later one than any tried: no bot runs
+   * on it yet, and nothing else of the program was looked at. Not there for any other.
+   */
+  programUntried?: number;
   /**
    * The models the program gave at the last look that listed them, kept in the record; empty
    * when it gave none, which `modelsListed` false says.
@@ -2992,15 +3402,30 @@ export interface ShellAgent {
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
+  /**
+   * How this engine starts the sign-in of an agent for which `canSignIn` stays false, so that an app
+   * that doesn't know this field goes on showing `signInCommand`: `page` with `agent.sign-in`, whose
+   * page opens on this computer, or by a code from another one; `code` with `agent.sign-in.away`
+   * alone, on this computer too. Not there for Claude Code and Codex, or where it can't start one.
+   */
+  signsInBy?: "page" | "code";
+  /**
+   * The kinds of account the person chooses one of first, which `agent.sign-in.away` then has to
+   * name as `account`; not there for an agent that isn't told.
+   */
+  signInAccounts?: ("google" | "github" | "builder-id")[];
   /** The one line an install runs on this computer, as text to show; null with none for it. */
   installCommand: string | null;
   /** The one command a person runs to sign in on this computer, as text to show. */
   signInCommand: string | null;
-  /** While the installer the engine started runs; not while it fetches or looks first. */
+  /**
+   * While an installer runs that the engine started, not while it fetches or looks first; on Linux
+   * also one from before the engine started again.
+   */
   installing: boolean;
   /**
-   * A start of an install is on record, older than the engine's hold, and no program is found:
-   * one that did not finish. The person can run `installCommand` by hand.
+   * A start of an install is on record, no installer runs any more (on macOS: it is older than the
+   * engine's hold), and no program is found. The person can run `installCommand` by hand.
    */
   installUnfinished: boolean;
   /** While the sign-in program the engine started runs. */
@@ -3042,6 +3467,11 @@ export interface EngineSettings {
    * off, as it starts.
    */
   t3Code?: true;
+  /**
+   * The person said to use OpenCode's free models on this computer, once told what may happen to
+   * their chats there. Absent until then.
+   */
+  freeModels?: true;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */
@@ -3072,10 +3502,27 @@ export interface ShellTask extends Task {
    */
   asking?: ShellAsking;
   /**
-   * While it is `failed` because its latest run's machine disconnected before that run's end was
-   * known (`machine-away`): a notification says only that.
+   * With a team, while it waits only for someone other than this connection's person. Its `status`
+   * is then `running` while its run goes on, else `idle`, with no `asking` and no `waitingFor`: an
+   * app from before this counts it as nothing that waits for them either.
+   */
+  waitsForOthers?: true;
+  /**
+   * While it is `failed`, or its `lastRun` is, because that run's machine disconnected before its
+   * end was known (`machine-away`): a notification says only that.
    */
   cutOff?: true;
+  /**
+   * While it is `failed` on a plan's limit and that run's message waits to go again at the reset
+   * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
+   */
+  waitsForReset?: true;
+  /**
+   * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
+   * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
+   * An app from before it ignores it.
+   */
+  lastRun?: { turnId: string; status: "finished" | "failed"; asks?: true };
   /**
    * The machine bots work on its next queued run is bound to, by its session's id, to a connection
    * with `manage` alone (`Shell.machines`): that run waits for it there, and runs nowhere else.
@@ -3101,10 +3548,21 @@ export interface ShellTask extends Task {
   /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
   routine?: ShellRoutine;
   /**
+   * How its routine's last run ended, whatever lines came since, in the task it ended in while that
+   * is unread to someone. Absent once the person wrote there after it, when it was stopped or how
+   * it ended isn't known (`cutOff`), and from an engine before it.
+   */
+  routineRun?: ShellRoutineRun;
+  /**
    * While its bot waits because someone uses the keyboard or mouse of the engine's Mac. Never in
    * the record, so a restart ends it. An app from before it ignores it.
    */
   personAtMac?: true;
+  /**
+   * While its bot's message waits because OpenCode still loads the tools the person added to it.
+   * Never in the record, so a restart ends it. An app from before it ignores it.
+   */
+  loadsTools?: true;
   /**
    * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
    * Never in the record, so a restart ends it. An app from before it ignores it.
@@ -3140,6 +3598,17 @@ export interface ShellRoutine {
   deleted?: true;
 }
 
+/** A routine's run that ended: a skipped or missed one never began. */
+export interface ShellRoutineRun {
+  /** Its check-in's id. */
+  id: string;
+  endedAt: number;
+  /** It failed; absent when it finished. */
+  failed?: true;
+  /** The routine writes the person a brief. */
+  brief?: true;
+}
+
 /** The most open requests a task's `openRequests` lists; past it the list is left out. */
 export const OPEN_REQUESTS_MAX = 16;
 
@@ -3150,8 +3619,15 @@ export interface ShellOpenRequest {
 }
 
 /**
+ * The prefix of the id of a card on which a bot asks to change one of Clawtrate's own settings. Its
+ * words are the engine's: what is asked, then in some what a yes allows, on a line of its own.
+ */
+export const SETTING_CARD = "tool-setting:";
+
+/**
  * The longest request words a waiting task's `asking` carries, one line, cut at a word. A question
- * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows. A web
+ * to the owner alone (`byOwner`, or an `ownerOnly` one in lines) and a setting's card in lines
+ * (`SETTING_CARD`) keep two: what is asked, then what a yes allows. A web
  * address a bot asks to open is cut in its middle, never in its site.
  */
 export const ASKING_PROMPT_MAX_CHARS = 240;
@@ -3487,7 +3963,15 @@ export interface HelpAnswer {
      */
     elsewhere?: true;
   };
-  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
+  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt"> & {
+    /**
+     * The run was sent for another computer than the engine's, wherever its bot works now. Absent
+     * from an engine before it.
+     */
+    elsewhere?: boolean;
+    /** That computer's name, to a connection with `manage` alone, while the engine still has it. */
+    computer?: string;
+  };
 }
 
 export const googleScopes = [
@@ -3602,14 +4086,64 @@ export interface DeviceMarkAccess {
  * on an older build. Only one signed in there runs a bot there.
  */
 export interface ShellMachine extends DeviceSummary {
-  agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+  agents?: {
+    agent: BotAgent;
+    state: Exclude<AgentState, "looking">;
+    /**
+     * What that agent asks about before each use on a newer Clawtrate, by kind (`AskKind`), and not
+     * on the one there; absent for none, and from older engines.
+     */
+    tooOldToAsk?: string[];
+  }[];
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
+  /**
+   * Whether a bot there can send a file from there (`MachineHub.sendsFiles`), as it last said, also
+   * while it is away. Absent until it has said since this engine started, and from older engines.
+   */
+  sendsFiles?: boolean;
+  /**
+   * The mark of the models its programs last said they list, also while it is away: another once
+   * they change, when a client asks for them again (`machine.models`). They are not in the shell,
+   * which goes out with every change. Absent while it has said none, and from older engines.
+   */
+  modelsMark?: string;
+}
+
+/**
+ * The models each program on a machine lists, as `machine.models` answers, with their mark: null,
+ * and no agents, while it has said none.
+ */
+export interface MachineModels {
+  mark: string | null;
+  agents: { agent: BotAgent; models: ShellModel[] }[];
+}
+
+/**
+ * How a shell's `tasks`, only those made or changed since the shell before it on the same
+ * connection, go into the list the client holds: without `gone` and what `tasks` has anew, the held
+ * ones keep their order, and each of `tasks` stands at its place of `at`, the first being 0.
+ */
+export interface ShellChanges {
+  /** How many shells came since the whole one, this one with it: a client that missed one sees it. */
+  nth: number;
+  /** The place of each of `tasks` in the new list, rising. */
+  at: number[];
+  /** The tasks no longer listed. */
+  gone: string[];
+  /**
+   * The listed tasks in which a run ended or a request opened since the shell before, when there
+   * are any: one can stand there as it did, or be new, and the person is told of it all the same.
+   */
+  news?: string[];
+  /** How many tasks the new list has. A client that comes to another number, or missed one, follows again. */
+  of: number;
 }
 
 /**
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
- * message first, without their messages; and the bots.
+ * message first, without their messages; and the bots. A run's step that changed no file sends none,
+ * so a task's `updatedAt` and `lastSequence` can be behind it.
  */
 export interface Shell {
   /** The last event sequence this state reflects. */
@@ -3646,14 +4180,32 @@ export interface Shell {
    */
   machines?: ShellMachine[];
   /**
+   * Bots here can work on such a machine: with remote turns on, to a connection with `manage`. An app
+   * offers another computer for them only after this; absent from an engine that runs none there, and
+   * from one before it.
+   */
+  botsElsewhere?: true;
+  /**
    * Whether a Member could chat with any bot here, to a connection with `manage`, with a team or
    * without; absent from an engine before it. A Member's own bots go by `cantChat`.
    */
   membersCanChat?: boolean;
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
+  /** With a team, to a Member and any device that is nobody's: no bot is made from here. */
+  cantMakeBots?: true;
+  /**
+   * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
+   * refused every other change. Its app offers none.
+   */
+  onlyReads?: true;
+  /**
+   * This connection may read `people.list`; absent from an engine that has the people of a shared
+   * engine off, and to anyone who may not. Another number says that the list may read otherwise now.
+   */
+  people?: number;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
-  tunnel?: ShellTunnel;
+  tunnel?: ShellTunnel | DeviceTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
   lan?: ShellLan;
   /**
@@ -3679,6 +4231,24 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /**
+   * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
+   * shows the limit and who may change it. Absent for everyone else, and from an older engine.
+   */
+  cantSetTurnLimit?: true;
+  /**
+   * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
+   * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app
+   * offers none of them. A device that is nobody's is told `onlyReads` instead, and one that waits to
+   * be marked this.
+   */
+  cantRunComputer?: true;
+  /**
+   * With a team, to every connection but the original owner's: bringing bots over from another
+   * program, the Undo of what a bot added or changed for the owner, and a code for a phone, are
+   * theirs alone.
+   */
+  ownersAlone?: true;
 }
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
@@ -3720,8 +4290,8 @@ export interface ShellWork {
 
 /**
  * A move of this engine's bots to the engine this computer joined. They go one at a time in the
- * order given, and a move stops at the first that can't: `moved` counts those whose move ended,
- * having gone, been removed there or been left for the original computer to finish.
+ * order given, each still here checked before the first of those leaves, and a move stops at the
+ * first that can't: `moved` counts those whose move ended, having gone, been removed there or been left for the original computer to finish.
  */
 export interface ShellMove {
   /** Made for each `bots.move`, which answers it. */
@@ -3746,6 +4316,11 @@ export interface ShellMove {
   waitsForAllow?: true;
   /** Why it stopped, in the engine's words. */
   reason?: string;
+  /**
+   * The bot of several that can't go, which stopped it before any still here had left: the others
+   * go once it is taken out.
+   */
+  cantGo?: string;
 }
 
 /**
@@ -3761,6 +4336,12 @@ export type LanReason = "port-taken" | "no-certificate" | "key-unreadable" | "fa
  */
 export const lanPortTaken = (port: number): string =>
   `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
+
+/** Why no code for the local network is made while the engine doesn't listen there; told as above. */
+export const LAN_NO_ADDRESS = "This computer has no address on the local network now.";
+
+/** Why no phone's code is made while neither Tailscale nor the local network has an address; told as above. */
+export const NO_PHONE_HOST = "No phone can reach this computer yet.";
 
 /**
  * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
@@ -3797,11 +4378,15 @@ export type TunnelReason =
  * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
  * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
  * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
- * with the command that removes it by hand.
+ * with the command that removes it by hand. `offPending` while an add the engine made was turned
+ * off before it was seen: not on yet, and not certainly off, until the engine removes it once it
+ * shows or forgets it once its wait is over. Only to the owner, who alone may turn it on and off;
+ * a device gets `DeviceTunnel`.
  */
 export interface ShellTunnel {
   looking: boolean;
   working: boolean;
+  offPending?: true;
   available: boolean;
   reason?: TunnelReason;
   on: boolean;
@@ -3809,6 +4394,17 @@ export interface ShellTunnel {
   ours?: boolean;
   command: string;
   leftover?: { httpsPort: number; command: string };
+}
+
+/**
+ * What a device is sent of Tailscale on the engine's computer: whether it is on and available.
+ * `reason` is one word for every reason, there only once a look found it not available: apps tell
+ * that by it from a look that failed or hasn't ended.
+ */
+export interface DeviceTunnel {
+  on: boolean;
+  available: boolean;
+  reason?: "unavailable";
 }
 
 export interface Sharing {
@@ -3828,6 +4424,11 @@ export interface DeviceSummary {
   /** Whether a socket of it is open now. */
   connected: boolean;
   /**
+   * A machine's alone: two computers have connected on its join, so nothing new starts there until
+   * it is removed. Absent otherwise.
+   */
+  twoConnected?: true;
+  /**
    * A device's alone: when it last sent the engine anything but the keep-alive `ping`, since the
    * engine started; absent before then.
    */
@@ -3835,10 +4436,31 @@ export interface DeviceSummary {
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
   /**
+   * To a device of the owner's that manages the others: this other one is marked as the owner's, and
+   * the one asking may take that back (`device.owner.unmark`).
+   */
+  mayUnmark?: true;
+  /**
+   * With a team, whose it is, for someone else's than the owner's: by name, and `you` for the
+   * person who asks.
+   */
+  person?: PersonShown;
+  /** Beside `person`: who made the code it joined with, as the person who asks is told of them. */
+  by?: PersonShown;
+  /**
+   * With a team: the engine refuses this connection the device's new name and, unless `mayRemove`
+   * stands beside it, its removal.
+   */
+  cantChange?: true;
+  /** Beside `cantChange`: another device of the person who asks, which they may remove. */
+  mayRemove?: true;
+  /**
    * To that owner alone: they may say the device is theirs, as it is nobody's yet. `team` with a
    * team, where that lets it do more than approve their emails.
    */
   mayMark?: "alone" | "team";
+  /** Beside `mayMark`: it joined once there was a team, and is shown nothing until they say so. */
+  waits?: true;
   /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
   iphone?: true;
   /**
@@ -3853,6 +4475,8 @@ export interface DeviceSummary {
  * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
  * the engine's computer itself; `pin` is there for a code for the local network. `key` is the pin of
  * the engine's own key, for a device to check however it reaches it; an older engine gives none.
+ * `waitsForMark` is there when a device that joins with it now is shown nothing until the owner
+ * marks it as theirs.
  */
 export interface DeviceCode {
   code: string;
@@ -3861,6 +4485,7 @@ export interface DeviceCode {
   host: string | null;
   pin?: string;
   key?: string;
+  waitsForMark?: true;
 }
 
 /**
@@ -3886,14 +4511,57 @@ export interface BotPurged {
 }
 
 /**
+ * What became of one `bot.create` or `bot.duplicate`, by its command's own id (`bot.created`): made,
+ * still being made, refused or failed with why (`copy` as in `BotPurged`), made and removed since,
+ * or none yet. None yet is never final: the command may still arrive.
+ */
+export type BotCreated =
+  | { state: "made"; botId: string }
+  | { state: "making" }
+  | { state: "refused"; refused: string; copy?: undefined }
+  | { state: "refused"; copy: NonNullable<BotPurged["copy"]> }
+  | { state: "removed" }
+  | { state: "none" };
+
+/**
  * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
- * carries them (#3873): an action, and for one about a computer that app's own id for it. The app
- * decides what it does, and answers with `computers.answer`.
+ * carries them (#3873): an action, and for one about a computer that app's own id for it. A rename
+ * has the name, null for the computer's own, and its Undo the name that must still stand, `was`. An
+ * add has the name the app's own list gave of a computer it finds, `found`, and where the person was
+ * asked first, the `address` the app gave of it for the card. A removal has the `kind` of computer
+ * it is, which says what a removal does. An app on another computer is sent `ask-add` or
+ * `ask-remove` with the name the bot gave, `found`, for a removal of a computer it listed also with
+ * its own id for it, `computer`, and `withdraw` with that request's own id once
+ * nobody waits for it. The app decides what it does, and answers with `computers.answer`.
  */
 export interface ComputersRequest {
   requestId: string;
   action: string;
   computer?: string;
+  name?: string | null;
+  was?: string | null;
+  found?: string;
+  address?: string;
+  kind?: string;
+}
+
+/**
+ * What a bot asked of the settings the app keeps on its own device, sent to the one app the
+ * person's message came from, when it said it carries them (`appSettings`, #3873): to `read` them,
+ * to `set` one to the value the bot gave, or for an Undo to `put-back` its `value` while `was`, as
+ * that app keeps both, still stands. Or to `check` for an update of the app itself, or `download`
+ * it. Or to `open`: to offer the person, in the chat `of`, the page where they add their key for the
+ * speech service `value`, and to say what came of it. The app decides what it does, and answers with
+ * `app-settings.answer`.
+ */
+export interface AppSettingsRequest {
+  requestId: string;
+  do: "read" | "set" | "put-back" | "check" | "download" | "open";
+  setting?: string;
+  value?: string;
+  was?: string;
+  /** The bot or chat whose setting it is, by its id; the chat a read is asked in. */
+  of?: string;
 }
 
 /** The most characters of a device's name. */
@@ -3960,8 +4628,12 @@ export type ClientFrame =
    * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
    * and always its turns at work and its open requests.
    */
-  /** With `botTeams`, after a welcome that has it, each shell carries the bot teams too. */
-  | { t: "follow"; stream: "shell"; botTeams?: true }
+  /**
+   * With `botTeams`, after a welcome that has it, each shell carries the bot teams too. With
+   * `changes`, after a welcome that has `shellChanges`, the first shell is whole and each later one
+   * has only the tasks that changed (`ShellChanges`). A follow sent again starts with a whole one.
+   */
+  | { t: "follow"; stream: "shell"; botTeams?: true; changes?: true }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -3979,7 +4651,8 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * `undo-blocked`, an Undo on a bot's routine line that something made since is in the way of, which
  * works again once that is deleted, so the line keeps its Undo; `undo-unfinished`, an Undo of a
  * bot's own setting whose file or record failed, which may work when pressed again, so its line
- * keeps Undo too. A client reads this, never the sentence; one that knows no kind reads the
+ * keeps Undo too; `undo-unknown`, an Undo whose answer never came, so it may have gone through: its
+ * sentence stands by itself, and pressing again is safe. A client reads this, never the sentence; one that knows no kind reads the
  * sentence as before.
  */
 export type ConnectionRefusal =
@@ -3994,6 +4667,7 @@ export type RefusalKind =
   | "active-run"
   | "undo-blocked"
   | "undo-unfinished"
+  | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
@@ -4033,8 +4707,12 @@ export type ServerFrame =
        * once with Undo. An engine without it deletes for good, and an app confirms first.
        */
       routineRestore?: true;
+      /** A message a used-up plan stopped can go again at the reset (`message.at-reset`). */
+      sendsAtReset?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
+      checksBots?: true;
       /**
        * A call can be started here (`call.start`) and said in (`call` on `message.send`). An app
        * offers a call only after this welcome. An engine with calls off leaves it out, refuses a
@@ -4068,8 +4746,9 @@ export type ServerFrame =
       botEdits?: true;
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
-       * `on` says for a bot on each agent program whether it can ask about those (`own`) and about
-       * the connected ones its `tools` list (`connected`). A program not there can't.
+       * `on` says for a bot on each agent program whether it can ask about those (`own`), the
+       * connected ones its `tools` list (`connected`), running commands (`shell`) and going online
+       * (`web`). A program not there can't, and an engine from before lists neither of the last two.
        */
       askFirst?: { tools: string[]; on: Readonly<Record<string, readonly AskKind[]>> };
       /**
@@ -4093,6 +4772,8 @@ export type ServerFrame =
        * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
        */
       botTeams?: { proposals?: true; open?: true };
+      /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
+      shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -4131,9 +4812,10 @@ export type ServerFrame =
       /**
        * Only to a device that came in over the local network: the port the engine listens on there,
        * the pin of its key, and every private address of the computer now, the first the one a link
-       * names. A device dials another of them, or the address Bonjour gives, when one stops answering.
+       * names; and `name`, the computer's own name there (`studio.local`), where it has one. A device
+       * dials another address, or that name, when one stops answering.
        */
-      lan?: { port: number; pin: string; addresses: string[] };
+      lan?: { port: number; pin: string; addresses: string[]; name?: string };
       /**
        * The pin of the engine's own key, whatever way the device came in: one paired before links
        * carried it may keep it now, and reach the engine by `/key` from then on. Absent from an
@@ -4159,6 +4841,8 @@ export type ServerFrame =
       reason: RefusedReason;
       /** To a machine whose session has ended: this engine, and that session. */
       ended?: { engineId: string; machineId: string };
+      /** With `revoked`, to a device whose person was removed: only a new invite lets them back in. */
+      removed?: true;
       /**
        * With `credential`, to a device whose code is right and still good: it needs a yes, no device
        * may give one, and the bots' account isn't an administrator, who could let it in with the
@@ -4209,7 +4893,8 @@ export type ServerFrame =
       connectionId?: string;
       botIds?: string[];
     }
-  | ({ t: "shell" } & Shell)
+  /** With `changed`, `tasks` holds only the tasks that changed since the shell before it. */
+  | ({ t: "shell"; changed?: ShellChanges } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
       t: "task.snapshot";
@@ -4253,8 +4938,21 @@ export type ServerFrame =
    * is connected on the engine's own computer, where a mark is taken back.
    */
   | { t: "device.marked"; deviceId: string; name: string; app: boolean }
+  /**
+   * With a team, a device joined as someone here, by a code `by` made: to the connections of each
+   * other device of theirs. One not connected then is sent it after its next `welcome`, for each
+   * that joined since it was last seen and is still here; so it can come twice.
+   */
+  | { t: "device.joined"; deviceId: string; name: string; by: PersonShown }
+  /**
+   * With a team, the other devices here of the person whose device this is, by id: after its
+   * `welcome`, and once any device has ended. What an app says of one that isn't among them goes.
+   */
+  | { t: "device.others"; deviceIds: string[] }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
+  /** The same way, to the one app the person's message came from (`app-settings.ts`). */
+  | ({ t: "app-settings.request" } & AppSettingsRequest)
   | { t: "pong" }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };
@@ -4302,9 +5000,12 @@ export function decodeClientFrame(text: string): ClientFrame {
       return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
     case "follow": {
       if (frame.stream === "shell") {
-        const teams = frame.botTeams === true;
-        exactKeys(frame, ["t", "stream", ...(teams ? ["botTeams"] : [])]);
-        return { t: "follow", stream: "shell", ...(teams && { botTeams: true as const }) };
+        const asks = {
+          ...(frame.botTeams === true && { botTeams: true as const }),
+          ...(frame.changes === true && { changes: true as const }),
+        };
+        exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);
+        return { t: "follow", stream: "shell", ...asks };
       }
       const optional = ["after", "limit"].filter((key) => key in frame);
       exactKeys(frame, ["t", "stream", "taskId", ...optional]);

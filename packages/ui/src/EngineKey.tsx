@@ -1,33 +1,34 @@
 // The engine's own key, which devices check, is gone or can't be read: what a screen that needs it
-// says, and Make a new key, which asks first. Only the person at this computer has one made here;
-// for another computer the sentence names it, and how a new one is made there.
-import type { ConnectionState, HostInfo, KeyMissing } from "@clawtrate/core";
+// says, and Make a new key, which asks first. One that can't be read is asked for once more by Try
+// again, the main button, and Make a new key stands under its sentence (#5752). Only the person at
+// this computer has one made here; for another computer the sentence names it, and how a new one is
+// made there.
+import type {
+  BackgroundEngineAnswer,
+  BotHome,
+  ConnectionState,
+  EngineKeyRenewal,
+  HostInfo,
+  KeyMissing,
+} from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { backgroundShown, drawnOf } from "./background-engine.ts";
 import { Dialog } from "./bots/Dialog.tsx";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
 
-const THERE =
-  "make a new key there, in Clawtrate or with clawtrate-engine pair --new-key in Terminal";
-const IN_TERMINAL = "make a new key with clawtrate-engine pair --new-key in Terminal";
-/** This Mac's own app stays connected: it knows its engine without the key. */
-const OTHERS = "Phones and other computers that check the old one must then be connected again.";
+/** Each page that says these words makes the code itself, once there is a key. */
+const THERE = `make a new key there, in Clawtrate or with ${ENGINE_PROGRAM} pair --new-key in Terminal. Then make a new code here.`;
 
 export const KEY_WORDS = {
   here: { gone: KEY_GONE, unreadable: KEY_UNREADABLE },
   there: {
     gone: (name: string) =>
-      `${name} lost the key your devices check. To add a device, ${THERE}. Devices that check the old one must then be connected again.`,
+      `${name} lost the key your devices check. To add a device, ${THERE} Devices that check the old key must then be connected again.`,
     unreadable: (name: string) =>
-      `Clawtrate can't read the key your devices check on ${name}. Restart ${name} first. If that doesn't help, ${THERE}; every device then has to be added again.`,
-  },
-  /** This Mac's background engine: the app isn't its owner, so only Terminal makes its key again. */
-  background: {
-    gone: () =>
-      `This Mac lost the key your devices check. To add a device, ${IN_TERMINAL}. ${OTHERS}`,
-    unreadable: () =>
-      `Clawtrate can't read the key your devices check on this Mac. Restart this Mac first. If that doesn't help, ${IN_TERMINAL}. ${OTHERS}`,
+      `Clawtrate can't read the key your devices check on ${name}. Restart ${name} first. If that doesn't help, ${THERE} Every device then has to be added again.`,
   },
   make: "Make a new key",
   title: "Make a new key?",
@@ -36,8 +37,13 @@ export const KEY_WORDS = {
   failed: "Couldn't make a new key. Press Try again.",
   byHand: (here: string) =>
     `Clawtrate can't move the old key. Run this in Terminal on ${here}, then press Try again.`,
+  /** On this Mac's background engine, whose folder is the default one. */
+  oldKey:
+    "Clawtrate isn't allowed to move the old key. An administrator of this Mac has to move the folder “lan” out of the folder “.clawtrate-engine” in your home folder. Then press Try again.",
   copy: "Copy command",
   tryAgain: "Try again",
+  /** Before the sentence of a key that still can't be read after Try again. */
+  again: "Tried again, with the same result.",
   cancel: "Cancel",
 } as const;
 
@@ -52,19 +58,40 @@ export const ownsEngine = (
   connection.scopes.includes("owner") &&
   !connection.otherComputer?.current;
 
-type KeyAsk = "asking" | "busy" | "failed" | { command: string };
+/** Whether Make a new key works here: on the app's own engine, or this Mac's background engine. */
+export const makesKeyHere = (
+  info: Pick<HostInfo, "kind"> | null | undefined,
+  connection: ConnectionState,
+  botHomes: readonly BotHome[] | undefined,
+): boolean => ownsEngine(info, connection) || backgroundShown(connection, botHomes);
 
-/** Make a new key's question; `onMade` once there is one, for what needed it to be tried again. */
+type KeyAsk = "asking" | "busy" | "failed" | { command: string } | { line: string };
+
+/** What an answer that made no key leaves the question at. */
+const notMade = (answer: EngineKeyRenewal | BackgroundEngineAnswer): KeyAsk => {
+  if (answer.kind === "by-hand") return { command: answer.command };
+  if (answer.kind === "old-key") return { line: KEY_WORDS.oldKey };
+  return "message" in answer ? { line: answer.message } : "failed";
+};
+
+/**
+ * Make a new key's question, for the engine whose bots are in use: the app's own, or this Mac's
+ * background engine. `onMade` once there is one, for what needed it to be tried again. `after`: what
+ * has the keyboard once it closes, where the button that opened it goes.
+ */
 export function MakeNewKey({
   here,
   onMade,
   onClose,
+  after,
 }: {
   here: string;
   onMade?: () => void;
   onClose: () => void;
+  after?: RefObject<HTMLElement | null>;
 }) {
   const bridge = useBridge();
+  const { connection, botHomes } = useClawtrateState();
   const [state, setState] = useState<KeyAsk>("asking");
   // Once it was closed, a key made meanwhile goes on with nothing.
   const open = useRef(false);
@@ -75,11 +102,15 @@ export function MakeNewKey({
   const make = () => {
     if (state === "busy") return;
     setState("busy");
-    bridge.invoke({ type: "engineKeyRenew" }).then(
+    const { backgroundEngine: engine } = connection;
+    const asked: Promise<EngineKeyRenewal | BackgroundEngineAnswer> =
+      engine !== undefined && backgroundShown(connection, botHomes)
+        ? bridge.invoke({ type: "backgroundEngineNewKey", drawn: drawnOf(engine) })
+        : bridge.invoke({ type: "engineKeyRenew" });
+    asked.then(
       (answer) => {
         if (!open.current) return;
-        if (answer.kind !== "made")
-          return setState(answer.kind === "by-hand" ? { command: answer.command } : "failed");
+        if (answer.kind !== "made" && answer.kind !== "done") return setState(notMade(answer));
         onClose();
         onMade?.();
       },
@@ -92,6 +123,7 @@ export function MakeNewKey({
       labelledBy="new-key-title"
       describedBy="new-key-line"
       onClose={onClose}
+      fallbackFocus={after}
       testId="new-key"
       role="alertdialog"
     >
@@ -112,16 +144,24 @@ export function MakeNewKeyBody({
   onCancel: () => void;
   onMake: () => void;
 }) {
-  const byHand = typeof state === "object" ? state.command : null;
+  const byHand = typeof state === "object" && "command" in state ? state.command : null;
+  const stop =
+    state === "failed"
+      ? KEY_WORDS.failed
+      : typeof state !== "object"
+        ? null
+        : "line" in state
+          ? state.line
+          : KEY_WORDS.byHand(here);
   return (
     <div className="b-confirm">
       <h2 id="new-key-title" tabIndex={-1}>
         {KEY_WORDS.title}
       </h2>
       <p id="new-key-line">{KEY_WORDS.line}</p>
-      {(state === "failed" || byHand !== null) && (
+      {stop !== null && (
         <p className="phone-stop" role="alert" data-testid="new-key-stop">
-          {byHand === null ? KEY_WORDS.failed : KEY_WORDS.byHand(here)}
+          {stop}
         </p>
       )}
       {byHand !== null && <CommandLine command={byHand} label={KEY_WORDS.copy} />}
@@ -147,5 +187,19 @@ export function MakeNewKeyBody({
   );
 }
 
+/** Why the key stops a screen; `again` once Try again found it as unreadable as before. */
+export type KeyStop = KeyMissing & { again?: true };
+
+/** Whether what stopped a screen is a key that is there and can't be read. */
+export const keyUnreadable = (stop: unknown): stop is KeyStop & { why: "unreadable" } => {
+  const { kind, why } = (stop ?? {}) as Partial<KeyMissing>;
+  return kind === "no-key" && why === "unreadable";
+};
+
+/** `answer`, to an ask made while the screen said `before`: marked when the key still can't be read. */
+export const askedAgain = <T extends object>(before: unknown, answer: T): T & { again?: true } =>
+  keyUnreadable(before) && keyUnreadable(answer) ? { ...answer, again: true } : answer;
+
 /** A problem that is the engine's key, on this computer: its sentence. */
-export const keyLine = ({ why }: KeyMissing): string => KEY_WORDS.here[why];
+export const keyLine = ({ why, again }: KeyStop): string =>
+  again ? `${KEY_WORDS.again} ${KEY_WORDS.here[why]}` : KEY_WORDS.here[why];

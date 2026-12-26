@@ -10,7 +10,7 @@ import {
   type ProviderLimit,
   type ProviderLimits,
 } from "@clawtrate/core";
-import { isOffered, type ShellSubscription } from "@clawtrate/engine/wire";
+import { isOffered, type ShellBot, type ShellSubscription } from "@clawtrate/engine/wire";
 import { accountIdOf, AGENT_NAMES } from "./accounts.ts";
 
 /** A window, with how long it is: what the engine has beyond what the screens read. */
@@ -47,7 +47,14 @@ function labelOf(minutes: number | undefined): string {
   return `${minutes}-minute`;
 }
 
-function limitOf(subscription: ShellSubscription): SubscriptionLimit {
+/**
+ * Whether how much of each subscription is used is this person's to see: with a team, a Member's
+ * shell has no limits (null, as before a session reported any) and marks every bot `cantStartMain`.
+ */
+export const toldLimits = (bots: readonly Pick<ShellBot, "cantStartMain">[]): boolean =>
+  !bots.some((bot) => bot.cantStartMain === true);
+
+function limitOf(subscription: ShellSubscription, told: boolean): SubscriptionLimit {
   const { limits } = subscription;
   const windows: SubscriptionWindow[] = [];
   // A window is kept only with a percentage the agent gave.
@@ -74,6 +81,7 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
     account: accountIdOf(subscription),
     ...(limits?.none ? { none: true as const } : {}),
     ...(limits?.ended ? { endedAt: limits.seenAt } : {}),
+    ...(limits === null && !told ? { notTold: true as const } : {}),
     subscription: subscription.id,
     plan: limits?.plan ?? null,
     seenAt: limits?.seenAt ?? null,
@@ -84,10 +92,11 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
 export function limitsOf(
   subscriptions: readonly ShellSubscription[],
   offers: (agent: unknown) => boolean = isOffered,
+  told = true,
 ): SubscriptionLimits {
   // Only the agents the engine offers: one a newer engine has of another is never listed here.
   const offered = subscriptions.filter((each) => offers(each.agent));
-  const providers = offered.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
+  const providers = offered.slice(0, MAX_LIMIT_PROVIDERS).map((each) => limitOf(each, told));
   // The figures are as of the oldest time any of them was seen. With no figures, the screens say
   // the time of every subscription, so one never read leaves it out (#2211).
   const seen = providers.flatMap((each) => (each.seenAt === null ? [] : [each.seenAt]));
@@ -106,12 +115,13 @@ export function foldUsage(
   state: ClawtrateState,
   subscriptions: readonly ShellSubscription[],
   offers: (agent: unknown) => boolean = isOffered,
+  told = true,
 ): ClawtrateState {
-  const { providers, ...rest } = limitsOf(subscriptions, offers);
+  const { providers, ...rest } = limitsOf(subscriptions, offers, told);
   const limits: ProviderLimits = {
     ...rest,
     providers: providers.map(
-      ({ provider, displayName, windows, error, account, none, endedAt }) => ({
+      ({ provider, displayName, windows, error, account, none, endedAt, notTold }) => ({
         provider,
         displayName,
         windows: windows.map(({ label, usedPercent, resetAt, readAt }) => ({
@@ -124,6 +134,7 @@ export function foldUsage(
         ...(account === undefined ? {} : { account }),
         ...(none ? { none } : {}),
         ...(endedAt === undefined ? {} : { endedAt }),
+        ...(notTold ? { notTold } : {}),
       }),
     ),
   };

@@ -1,0 +1,18 @@
+- heading "Clawtrate for Mac" [level=1]
+- paragraph: Free and open source for macOS 13 or later. Signed with a Developer ID and notarized by Apple.
+- paragraph: "Your bots run on your own plan: a paid Claude plan, or any ChatGPT plan."
+- link "Download for Mac":
+  - /url: __CLAWTRATE_ARM64_ZIP__
+- paragraph: Open the zip, then drag Clawtrate to Applications before you open it. From Downloads it can't update itself.
+- paragraph: For Macs with an M-series chip, most since late 2020.
+- paragraph:
+  - link "Have an Intel Mac? Download this version.":
+    - /url: __CLAWTRATE_X64_ZIP__
+  - text: In the Apple menu, open About This Mac to see which chip you have.
+- link "Mac beta __CLAWTRATE_BETA_VERSION__":
+  - /url: __CLAWTRATE_RELEASE_PAGE__
+- link "Install in Terminal":
+  - /url: "#terminal"
+- link "iPhone on TestFlight":
+  - /url: https://testflight.apple.com/join/eHGeScRV
+- img "A mint Claw and its headphones arrive in a flight case."

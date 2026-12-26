@@ -6,16 +6,17 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import type { DirectCall } from "../server.ts";
 import type { TurnClock } from "../turns/runner.ts";
-import type { ShellTunnel, TunnelReason } from "../wire/frames.ts";
+import type { DeviceTunnel, ShellTunnel, TunnelReason } from "../wire/frames.ts";
 import {
   addArgs,
   addCommand,
@@ -49,6 +50,11 @@ export const TUNNEL_HOST_FRESH_MS = 10_000;
  * forgotten after (an add cut by its deadline may still finish).
  */
 export const TUNNEL_ADD_WAIT_MS = 2 * 60_000;
+/**
+ * While an add turned off before it was seen stays on record, how often the engine looks again by
+ * itself: it removes the entry if it shows, until `TUNNEL_ADD_WAIT_MS` after the add.
+ */
+export const TUNNEL_OFF_LOOK_MS = 5_000;
 /** The HTTPS ports an entry may be added on, in order: the first that serves nothing. */
 export const TUNNEL_PORTS = [443, 8443, 10_000] as const;
 /** The file in the engine's home that holds what the engine added, and any entry left from before. */
@@ -66,12 +72,39 @@ export type TunnelRun = { found: false } | { found: true; code: number | null; s
  */
 export interface TunnelStarter {
   run(args: readonly string[], signal: AbortSignal): Promise<TunnelRun>;
-  /** This computer's system; Tailscale is looked for on macOS and Linux only. */
+  /** This computer's system; Tailscale is looked for on macOS, Linux and Windows only. */
   platform?: NodeJS.Platform;
 }
 
 /** Where the macOS app keeps its command line, when `tailscale` is not on the PATH. */
 const MAC_APP_PROGRAM = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/**
+ * Tailscale's command line on Windows, by its full path: where Tailscale's installer puts it, in
+ * the 64-bit Program Files folder the environment names (`ProgramW6432`, else `ProgramFiles`).
+ * Never a folder on the PATH, nor the working folder, which Windows searches first for a bare name.
+ * Undefined when that folder is not a full path on a drive, or when the program, or any folder on
+ * the way to it, is not there or is a link or a junction.
+ */
+export function windowsTailscale(env: Readonly<Record<string, string>>): string | undefined {
+  const named = (name: string) =>
+    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+  const folder = named("PROGRAMW6432") || named("PROGRAMFILES");
+  if (folder === undefined || !/^[a-z]:\\/i.test(folder)) return undefined;
+  const program = win32.join(win32.normalize(folder), "Tailscale", "tailscale.exe");
+  const parts = program.split("\\");
+  try {
+    // From the first folder under the drive to the program itself; Node says a junction is a link.
+    for (let end = 2; end <= parts.length; end++) {
+      const entry = lstatSync(parts.slice(0, end).join("\\"));
+      if (entry.isSymbolicLink() || (end < parts.length ? !entry.isDirectory() : !entry.isFile()))
+        return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return program;
+}
 
 /** Runs `program` with `args`, its standard output read and nothing else of it. */
 function runProgram(
@@ -85,6 +118,8 @@ function runProgram(
       env: { ...env },
       stdio: ["ignore", "pipe", "ignore"],
       shell: false,
+      // No console window flashes up from the app, which has none of its own.
+      windowsHide: true,
       signal,
     });
     const chunks: Buffer[] = [];
@@ -105,13 +140,20 @@ function runProgram(
   });
 }
 
-/** The real starter: `tailscale` on `env`'s PATH, else the macOS app's own. Tests never call it. */
+/**
+ * The real starter: on Windows, `windowsTailscale` alone, looked for again at each command; else
+ * `tailscale` on `env`'s PATH, else the macOS app's own. Tests give it a made-up environment.
+ */
 export const tailscaleStarter = (
   env: Readonly<Record<string, string>>,
   platform: NodeJS.Platform = process.platform,
 ): TunnelStarter => ({
   platform,
   async run(args, signal) {
+    if (platform === "win32") {
+      const program = windowsTailscale(env);
+      return program === undefined ? { found: false } : runProgram(program, args, env, signal);
+    }
     const ran = await runProgram("tailscale", args, env, signal);
     if (ran.found || platform !== "darwin") return ran;
     return runProgram(MAC_APP_PROGRAM, args, env, signal);
@@ -128,6 +170,8 @@ interface Added {
   target: string;
   confirmed: boolean;
   writtenAt: number;
+  /** Turned off before it was seen: removed if it shows exactly, and never taken for on. */
+  off?: true;
 }
 
 type Looked =
@@ -148,8 +192,12 @@ export type TunnelOffAnswer =
   | { result: "off"; removed: false; entry: "none" | "gone" | "changed" }
   /** An entry serves the engine that it did not add: it is removed only by hand, with `command`. */
   | { result: "off"; removed: false; entry: "not-ours"; command: string }
-  /** `slow`: `TUNNEL_REQUEST_MS` passed; a remove under way then may still be done. */
-  | { result: "failed"; reason: TunnelReason | "slow" };
+  /**
+   * `slow`: `TUNNEL_REQUEST_MS` passed; a remove under way then may still be done. `pending`: an
+   * add the engine made is not seen yet, so nothing is removed now. It stays on record as turned
+   * off, and the engine removes it if it shows by `TUNNEL_ADD_WAIT_MS` after the add.
+   */
+  | { result: "failed"; reason: TunnelReason | "slow" | "pending" };
 
 export interface TunnelOptions {
   starter: TunnelStarter;
@@ -165,7 +213,10 @@ export interface TunnelOptions {
 export interface Tunnel {
   /** The engine listens on `port`: the entry serves it. */
   listening(port: number): void;
+  /** What the owner is shown. */
   shell(): ShellTunnel;
+  /** What a device is shown. */
+  deviceShell(): DeviceTunnel;
   /** `listener` is called when what `shell` shows has changed. */
   subscribe(listener: () => void): () => void;
   /** A client follows the shell: a look, unless one ended in the last `TUNNEL_FOLLOW_LOOK_MS`. */
@@ -188,7 +239,7 @@ const hostOf = (name: string, httpsPort: number): string =>
   httpsPort === 443 ? name : `${name}:${httpsPort}`;
 
 const isAdded = (value: unknown): value is Added => {
-  const { httpsPort, target, confirmed, writtenAt } = (value ?? {}) as Partial<Added>;
+  const { httpsPort, target, confirmed, writtenAt, off } = (value ?? {}) as Partial<Added>;
   return (
     Number.isInteger(httpsPort) &&
     httpsPort! > 0 &&
@@ -196,19 +247,24 @@ const isAdded = (value: unknown): value is Added => {
     typeof target === "string" &&
     target.length <= 200 &&
     typeof confirmed === "boolean" &&
-    typeof writtenAt === "number"
+    typeof writtenAt === "number" &&
+    (off === undefined || off === true)
   );
 };
 
 /**
  * What the record at `path` holds. A path that is a link or not a plain file, or what can't be
- * read, holds nothing.
+ * read, holds nothing. Windows has no `O_NOFOLLOW`: there a link is refused before the open, and
+ * a file opened that is not the one seen there is refused after it.
  */
 export function readTunnelRecord(path: string): Added[] {
   let fd: number | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    if (!fstatSync(fd).isFile()) return [];
+    const seen = lstatSync(path, { bigint: true });
+    if (!seen.isFile()) return [];
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== seen.dev || opened.ino !== seen.ino) return [];
     const value = JSON.parse(readFileSync(fd, "utf8")) as { added?: unknown };
     return Array.isArray(value.added) ? value.added.filter(isAdded) : [];
   } catch {
@@ -240,6 +296,10 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const stopped = (): boolean => closed() || limit?.aborted === true;
   /** One look, add or remove at a time. */
   let queue: Promise<unknown> = Promise.resolve();
+  /** The engine's next look of its own, while an add turned off waits on record. */
+  let following: (() => void) | undefined;
+  /** How many adds turned off before they were seen have been removed since the start. */
+  let withdrawn = 0;
 
   const target = (): string => `http://127.0.0.1:${port ?? 0}`;
   const ours = (added: Added): boolean =>
@@ -247,6 +307,22 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const read = (): Added[] => readTunnelRecord(recordPath);
   const ownRecord = (): Added | undefined => read().find(ours);
   const leftovers = (): Added[] => read().filter((added) => !ours(added));
+  /**
+   * Whether an add is inside its wait: `TUNNEL_ADD_WAIT_MS` from its write, by this engine's clock.
+   * One written ahead of that clock (a clock set back) has no age that can be told, and is not.
+   */
+  const inWait = (added: Added): boolean => {
+    const age = clock.now() - added.writtenAt;
+    return age >= 0 && age < TUNNEL_ADD_WAIT_MS;
+  };
+  /**
+   * Turn off counts on an add not seen yet only inside its wait, whatever happened since: the engine
+   * stopped, Tailscale unable to answer, a record it couldn't write, or an older engine in between.
+   */
+  const offAsked = (): boolean => {
+    const own = ownRecord();
+    return own?.off === true && inWait(own);
+  };
 
   /**
    * Writes the record whole: a new file made only where nothing is (a stale temporary file is
@@ -294,7 +370,11 @@ export function createTunnel(options: TunnelOptions): Tunnel {
 
   const shell = (): ShellTunnel => {
     const looked = last?.looked;
-    const flags = { looking: last === undefined || asked !== undefined, working };
+    const flags = {
+      looking: last === undefined || asked !== undefined,
+      working,
+      ...(offAsked() && { offPending: true as const }),
+    };
     const leftover = leftovers()[0];
     const left =
       leftover === undefined
@@ -323,6 +403,11 @@ export function createTunnel(options: TunnelOptions): Tunnel {
           command,
           ...left,
         };
+  };
+  const deviceShell = (): DeviceTunnel => {
+    const { on, available, reason } = shell();
+    const known = reason !== undefined && reason !== "failed";
+    return { on, available, ...(known && { reason: "unavailable" as const }) };
   };
   let lastShown = JSON.stringify(shell());
   const changed = (): void => {
@@ -365,7 +450,8 @@ export function createTunnel(options: TunnelOptions): Tunnel {
 
   /** Asks Tailscale for its version, its state and what it serves; nothing of what it prints is kept. */
   const query = async (): Promise<Looked> => {
-    if (platform !== "darwin" && platform !== "linux") return no("not-supported");
+    if (platform !== "darwin" && platform !== "linux" && platform !== "win32")
+      return no("not-supported");
     const version = await run(VERSION_ARGS);
     if (!version.found) return no("not-found");
     if (version.code !== 0) return no("failed");
@@ -394,7 +480,10 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     if (!looked.available) return;
     const before = read();
     const now = clock.now();
-    const after = before.flatMap((added): Added[] => {
+    const after = before.flatMap((each): Added[] => {
+      // A Turn off past its add's wait counts for nothing.
+      const { off: _asked, ...unmarked } = each;
+      const added = each.off === true && !inWait(each) ? unmarked : each;
       if (exactAt(looked, added)) return [ours(added) ? { ...added, confirmed: true } : added];
       const waiting = !added.confirmed && now - added.writtenAt < TUNNEL_ADD_WAIT_MS;
       return waiting ? [added] : [];
@@ -402,16 +491,38 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     if (JSON.stringify(after) !== JSON.stringify(before)) write(after);
   };
 
+  /**
+   * An add turned off before it was seen, seen now exactly as it was added: removed, then looked at
+   * again. Either way it stays on record without `off`: forgotten once it is not seen, and shown on
+   * while its remove failed. An entry at its port that differs in any way is left as it is.
+   */
+  const withdraw = async (looked: Looked): Promise<Looked> => {
+    const own = ownRecord();
+    // The wait is checked again here, after the look's commands.
+    if (own === undefined || !offAsked() || !exactAt(looked, own)) return looked;
+    await run(removeArgs(own.httpsPort));
+    if (stopped()) return looked;
+    const after = await query();
+    if (stopped()) return looked;
+    if (after.available && !after.served.has(own.httpsPort)) withdrawn += 1;
+    const { off: _asked, ...kept } = own;
+    write([...read().filter((each) => !ours(each)), kept]);
+    settle(after);
+    return after;
+  };
+
   /** A look, then the record put right and the shell told. */
   const look = async (): Promise<Looked> => {
-    const looked = await query();
+    let looked = await query();
     // A look cut short is not taken for what is there.
     if (stopped()) return looked;
     try {
       settle(looked);
+      looked = await withdraw(looked);
     } catch {
       // The record could not be written: it stays as it was, and the next look tries again.
     }
+    if (stopped()) return looked;
     last = { looked, at: clock.now() };
     changed();
     return looked;
@@ -423,6 +534,19 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     const next = queue.then(turn, turn);
     queue = next.catch(() => {});
     return next;
+  };
+
+  /** While an add turned off waits on record, a look of the engine's own every `TUNNEL_OFF_LOOK_MS`. */
+  const followOff = (): void => {
+    if (following !== undefined || closed() || port === undefined) return;
+    // Its wait may have run out since the last look told the shell.
+    if (!offAsked()) return changed();
+    following = clock.after(TUNNEL_OFF_LOOK_MS, () => {
+      following = undefined;
+      // Past the add's wait nothing more is looked at, and the shell drops `offPending`.
+      if (offAsked()) void inTurn(look).then(followOff, followOff);
+      else changed();
+    });
   };
 
   const askedLook = (): Promise<Looked | typeof CLOSING> => {
@@ -439,6 +563,12 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   };
 
   const turnOn = async (): Promise<TunnelOnAnswer> => {
+    // The newer wish wins: an add turned off before it was seen is the person's own again.
+    const asked = ownRecord();
+    if (asked?.off === true) {
+      const { off: _asked, ...kept } = asked;
+      write([...read().filter((each) => !ours(each)), kept]);
+    }
     const before = await look();
     if (!before.available) return { result: "failed", reason: before.reason };
     const already = serving(before);
@@ -488,9 +618,15 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     const own = ownRecord();
     if (own === undefined || !exactAt(before, own)) {
       const now = own === undefined ? undefined : before.served.get(own.httpsPort);
-      const waiting = own !== undefined && !own.confirmed;
-      // An add not seen yet stays on record for the look to settle; any other is forgotten.
-      if (own !== undefined && !waiting) write(read().filter((each) => !ours(each)));
+      const waiting = own !== undefined && !own.confirmed && inWait(own);
+      // An add not seen yet stays on record, turned off, for a later look to remove if it shows;
+      // any other is forgotten.
+      if (own !== undefined) {
+        const others = read().filter((each) => !ours(each));
+        write(waiting ? [...others, { ...own, off: true }] : others);
+      }
+      if (waiting) followOff();
+      const removedBefore = withdrawn;
       const looked = await look();
       if (stopped()) return { result: "failed", reason: "failed" };
       const entry = serving(looked);
@@ -503,6 +639,13 @@ export function createTunnel(options: TunnelOptions): Tunnel {
         };
       }
       if (own === undefined) return { result: "off", removed: false, entry: "none" };
+      if (waiting) {
+        // Not off while the add may still show: the shell says it is pending until it is settled.
+        if (offAsked()) return { result: "failed", reason: "pending" };
+        if (withdrawn > removedBefore) return { result: "off", removed: true };
+        // It showed, and is still there after its remove.
+        if (ownRecord() !== undefined) return { result: "failed", reason: "failed" };
+      }
       return { result: "off", removed: false, entry: now === undefined ? "gone" : "changed" };
     }
     await run(removeArgs(own.httpsPort));
@@ -566,8 +709,11 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     listening(given) {
       port = given;
       changed();
+      // An add turned off before an earlier close is still looked for.
+      followOff();
     },
     shell,
+    deviceShell,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -586,17 +732,21 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     callers: {
       "tunnel.on": call(turnOn),
       "tunnel.off": call(turnOff),
-      async "tunnel.look"() {
+      async "tunnel.look"(_payload, _signal, caller) {
         if (closed() || port === undefined) return CLOSING;
         // A look a moment ago is answered as it is, with nothing started.
         if (last === undefined || clock.now() - last.at >= TUNNEL_LOOK_AGAIN_MS) {
           await askedLook();
         }
-        return closed() ? CLOSING : { value: { tunnel: shell() } };
+        if (closed()) return CLOSING;
+        const tunnel = caller?.deviceId === undefined ? shell() : deviceShell();
+        return { value: { tunnel } };
       },
     },
     close() {
       closing.abort();
+      following?.();
+      following = undefined;
     },
   };
 }

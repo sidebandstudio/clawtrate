@@ -87,7 +87,6 @@ describe("#4320: the web rule covers every tool that goes online", () => {
     const refuse = (tool: string, deny: string[]) => ruleRefusal({ deny }, "/tmp/bot", tool, {});
     expect(refuse("NewTool", ["web"])).toEqual({ what: "using NewTool", rule: "no web" });
     expect(refuse("WebFetch", ["web"])).toEqual({ what: "using the web", rule: "no web" });
-    expect(refuse("NewTool", ["shell"])).toBeUndefined();
     // Workflow, REPL and Config are blocked for what the engine can't see, and named the same way.
     for (const tool of ["Workflow", "REPL", "Config"]) {
       expect(refuse(tool, ["web"]), tool).toEqual({ what: `using ${tool}`, rule: "no web" });
@@ -96,6 +95,20 @@ describe("#4320: the web rule covers every tool that goes online", () => {
     for (const tool of ["mcp__clawtrate__remember", "mcp__mail__send"]) {
       expect(refuse(tool, ["web"]), tool).toBeUndefined();
     }
+  });
+
+  it("a tool Clawtrate doesn't know follows the rule on running programs too, by its name", () => {
+    const refuse = (tool: string, deny: string[]) => ruleRefusal({ deny }, "/tmp/bot", tool, {});
+    expect(refuse("NewTool", ["shell"])).toEqual({ what: "using NewTool", rule: "no shell" });
+    expect(refuse("Bash", ["shell"])).toEqual({ what: "running commands", rule: "no shell" });
+    expect(refuse("NewTool", ["Write", "mcp__mail"])).toBeUndefined();
+  });
+
+  it("the rule on running programs covers no known tool but the shell's own", () => {
+    const known = [...BUILTIN_TOOL_NAMES, ...WEB_TOOLS, ...SOMETIMES_ONLINE.keys(), ...LOCAL_TOOLS];
+    const servers = ["mcp__clawtrate__remember", "mcp__mail__send", "mcp__claude-in-chrome__find"];
+    const covered = [...known, ...servers].filter((tool) => denyingRule(["shell"], tool, {}));
+    expect([...new Set(covered)].sort()).toEqual(["Bash", "Monitor", "PowerShell"]);
   });
 
   it("#4320: covers each tool that goes online, its browser and its cloud sessions, and no tool that stays on the machine", () => {

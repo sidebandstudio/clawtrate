@@ -5,6 +5,7 @@
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   ALLOWED_LIST_CHARS,
+  type AgentCapabilities,
   ScriptedAgent,
   type RequestAction,
   type ScriptStep,
@@ -77,9 +78,9 @@ const ask = (id: string, action: RequestAction, ruleAsked?: true): ScriptStep =>
   ...(ruleAsked && { ruleAsked }),
 });
 
-async function engineWith(turns: ScriptStep[][]) {
+async function engineWith(turns: ScriptStep[][], capabilities: Partial<AgentCapabilities> = {}) {
   const home = join(tempDir("engine-always-allow-"), "home");
-  const agent = new ScriptedAgent({ turns });
+  const agent = new ScriptedAgent({ turns, capabilities });
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
@@ -127,6 +128,48 @@ describe("#3705: Always allow on the engine", () => {
     expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
     const shown = await snapshotWhen(peer, taskId, turnsEnded(2));
     expect((shown.requests as Frame[]).at(-1)).toMatchObject({ answer: { optionId: "decline" } });
+  });
+
+  it("#5080: a command the bot asks about before each use can't be allowed for good, and a yes is for that one call", async () => {
+    const said: ScriptStep = { type: "say", pieces: ["Done."] };
+    const { peer, taskId, send, bot } = await engineWith([[ask("asked", GIT_STATUS, true), said]]);
+    await send("Check the repo");
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
+      ok: false,
+      reason: "That approval can't be allowed for good.",
+    });
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once" })).toMatchObject({ ok: true });
+    const shown = await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect((shown.requests as Frame[]).at(-1)).toMatchObject({
+      ruleAsked: true,
+      answer: { optionId: "allow_once" },
+    });
+    expect((await bot()).allowed).toBeUndefined();
+  });
+
+  it('#5080: with "git status" on the bot\'s Always allow list and commands on Ask first, a card still opens', async () => {
+    const said: ScriptStep = { type: "say", pieces: ["Done."] };
+    const { peer, botId, taskId, send, bot } = await engineWith(
+      [
+        [ask("first", GIT_STATUS), said],
+        [ask("again", GIT_STATUS, true), said],
+      ],
+      { askFirst: true, asksShellAndWeb: true },
+    );
+    // Set first, as a change to the list opens a new session, which the script would start over.
+    const edit = { askFirst: { add: ["shell"] } };
+    expect(await command(peer, "bot.update", { botId, edit })).toMatchObject({ ok: true });
+    await send("Check the repo");
+    await answerOpen(peer, taskId, { optionId: "allow_once", always: true });
+    await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect((await bot()).allowed).toEqual([{ kind: "command", command: "git status" }]);
+    await send("Check it again");
+    const shown = await snapshotWhen(peer, taskId, (each) => asking(each) || turnsEnded(2)(each));
+    expect((shown.requests as Frame[]).at(-1)).toMatchObject({
+      id: "again",
+      status: "open",
+      ruleAsked: true,
+    });
   });
 
   it("#3705: Always allow lets only that exact action through next time, and Remove brings the card back", async () => {
@@ -222,6 +265,98 @@ describe("#3705: Always allow on the engine", () => {
     const shown = await snapshotWhen(peer, taskId, (s) => asking(s) || turnsEnded(1)(s));
     expect(shown.requests).toMatchObject([{ id: "send", status: "open" }]);
     expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
+  });
+
+  it("#5080: reading what tool servers offer is never on the list of what a bot does without asking, and its card comes", async () => {
+    const { engine, home, botId, taskId } = await engineWith([]);
+    await engine.close();
+    const tools = [
+      "ListMcpResourcesTool",
+      "McpEvents",
+      "ReadMcpResourceDirTool",
+      "ReadMcpResourceTool",
+    ];
+    const search = { kind: "tool", tool: "WebSearch" };
+    const status = { kind: "command", command: "git status" };
+    const kept = [search, ...tools.map((tool) => ({ kind: "tool", tool })), status];
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    try {
+      db.prepare("UPDATE bots SET allowed_json = ?, allowed_at_json = ? WHERE id = ?").run(
+        JSON.stringify(kept),
+        JSON.stringify([1, 2, 3, 4, 5, 6]),
+        botId,
+      );
+    } finally {
+      db.close();
+    }
+    // Asked by the server's name, and by the tool's own.
+    const asks = [
+      ask("now", { kind: "tool", tool: "mcp__mail" }),
+      ...tools.map((tool) => ask(tool, { kind: "tool", tool, exact: true })),
+    ];
+    const agent = new ScriptedAgent({
+      turns: asks.map((each) => [each, { type: "say", pieces: ["Done."] }]),
+    });
+    const restarted = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map([["claude", agent]]),
+      env: {},
+    });
+    onTestFinished(() => restarted.close());
+    const peer = await owner(restarted.port);
+    const bot = async () => {
+      peer.send({ t: "follow", stream: "shell" });
+      const shell = await until(peer, (each) => each.t === "shell");
+      peer.send({ t: "unfollow", stream: "shell" });
+      return (shell.bots as Frame[]).find((each) => each.id === botId)!;
+    };
+    expect(await bot()).toMatchObject({ allowed: [search, status], allowedAt: [1, 6] });
+    for (const [n] of asks.entries()) {
+      await command(peer, "message.send", { taskId, text: "Read it" });
+      expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
+      await snapshotWhen(peer, taskId, turnsEnded(n + 1));
+    }
+    // What a person takes off keeps the times of the rest.
+    expect(await command(peer, "bot.update", { botId, allowed: [status] })).toMatchObject({
+      ok: true,
+    });
+    expect(await bot()).toMatchObject({ allowed: [status], allowedAt: [6] });
+  });
+
+  it("#5080: a server's name on that list answers no card for what the server offers to read", async () => {
+    const { engine, home, botId, taskId } = await engineWith([]);
+    await engine.close();
+    const kept = ["mcp__shelf__say", "mcp__shelf"].map((tool) => ({ kind: "tool", tool }));
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    try {
+      const update = db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?");
+      expect(update.run(JSON.stringify(kept), botId).changes).toBe(1);
+    } finally {
+      db.close();
+    }
+    const note: RequestAction = { kind: "tool", tool: "mcp__shelf" };
+    const agent = new ScriptedAgent({
+      turns: [note, { ...note, exact: true } as const].map((action, n) => [
+        ask(`note-${n}`, action),
+        { type: "say", pieces: ["Done."] },
+      ]),
+    });
+    const restarted = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map([["claude", agent]]),
+      env: {},
+    });
+    onTestFinished(() => restarted.close());
+    const peer = await owner(restarted.port);
+    for (const n of [1, 2]) {
+      await command(peer, "message.send", { taskId, text: "Read the note" });
+      const always = { optionId: "allow_once", always: true };
+      expect(await answerOpen(peer, taskId, always)).toMatchObject({ ok: false });
+      expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
+      await snapshotWhen(peer, taskId, turnsEnded(n));
+    }
   });
 
   it("#3705: a rule still wins over an allowed action, and the list is never added to by bot.update", async () => {

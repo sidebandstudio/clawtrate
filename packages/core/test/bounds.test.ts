@@ -33,6 +33,7 @@ import {
   RUN,
   STEP,
 } from "../src/state-bounds.ts";
+import { MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
 import type { ClawtrateState } from "../src/types.ts";
 import { ENGINE_ROW_TITLE_CHARS, engineRowTitle, type Step } from "../src/runs.ts";
 
@@ -288,6 +289,22 @@ it("#4202: a line of a bot's own job keeps the engine's 300 characters whole, wh
   }
 });
 
+it("#5686: the line of a suggested bot keeps its 80-character name and the longest job New bot holds whole, before and after", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const engineLine = {
+      kind: "bot-proposed",
+      botId: "ada",
+      proposalId: "f3b1c2d4-0000-4000-8000-000000000001",
+      name: each.repeat(80),
+      job: each.repeat(MAX_BOT_JOB_CHARS),
+      receipt: null,
+    };
+    const answered = { ...engineLine, receipt: { botId: "maple", name: each.repeat(80) } };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }, { engineLine: answered }] });
+    expect(kept.items.map((item) => item.engineLine)).toEqual([engineLine, answered]);
+  }
+});
+
 it("#4144: the line of Ask before changes turned off keeps an 80-character device name whole", () => {
   for (const each of ["B", '"', "\\", "👍"]) {
     const by = { by: "device", device: each.repeat(80) };
@@ -295,6 +312,22 @@ it("#4144: the line of Ask before changes turned off keeps an 80-character devic
     const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
     expect(kept.items[0]?.engineLine).toEqual(engineLine);
   }
+});
+
+it("#2531: the line of a bot that moved here keeps an 80-character computer name whole, with the rest of it", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const has = { permissions: "ask", rules: true, routines: 2 };
+    const engineLine = { kind: "bot-moved", botId: "ada", from: each.repeat(80), ...has };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
+it("#2990: the line of a bot that moved here keeps the name of the agent that decides when it asks", () => {
+  const has = { permissions: "ask", decides: "Kiro", routines: 0 };
+  const engineLine = { kind: "bot-moved", botId: "ada", ...has };
+  const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+  expect(kept.items[0]?.engineLine).toEqual(engineLine);
 });
 
 it("#4657: a bot's level on its Mac, and its line, card and request that name it, are kept", () => {

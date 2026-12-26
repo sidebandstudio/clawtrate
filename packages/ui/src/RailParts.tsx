@@ -180,14 +180,11 @@ export function NewTaskButton({
       data-testid="new-task-row"
       aria-label={label}
       title={label}
-      // One gesture, one task: a double-click's second click and a held key's repeats
-      // belong to the same activation, whenever the first create was answered.
+      // One gesture, one task: a double-click's second click belongs to the same activation, whenever
+      // the first create was answered. A held key's repeats press nothing (held-keys.ts).
       onClick={(event) => {
         if (event.detail > 1) return;
         onNew();
-      }}
-      onKeyDown={(event) => {
-        if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
       }}
       // Nor does its second press take focus back from the new task's composer.
       onMouseDown={(event) => {

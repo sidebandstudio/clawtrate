@@ -105,7 +105,7 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
   it("a started call is Started, delivery not established, with the recipient from the arguments", () => {
     const [card] = select(startSend()).botMessages;
     expect(card).toMatchObject({
-      id: "tool:c1",
+      id: "run-s:tool:c1",
       state: "started",
       text: "Please list three colours.",
       recipient: {

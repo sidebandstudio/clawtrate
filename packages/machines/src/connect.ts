@@ -12,7 +12,9 @@ import {
 } from "./scripts.ts";
 import {
   SOCKET_PATH_LIMIT,
+  type ConnectFailed,
   type ConnectResult,
+  type PairCode,
   type PhoneCodeResult,
   type StopSignal,
   type Transport,
@@ -39,6 +41,29 @@ export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
+ * Whether `status` on the box itself says that no engine runs there, none is starting and no update
+ * goes on, whose engine may not answer yet. False for everything else, SSH that doesn't get in
+ * included. `onCheck` and an abort are as in `connect`.
+ */
+export async function saysStopped(
+  transport: Transport,
+  name: string,
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
+): Promise<boolean> {
+  const { signal, onCheck } = options;
+  const box = boxNamed(transport, name);
+  if (box === null) return false;
+  const status = await box.run(
+    scriptCommand(STATUS_SCRIPT, []),
+    callOptions(STATUS_TIMEOUT_MS, signal, onCheck),
+  );
+  answered(status, onCheck);
+  const said = isWhole(status) && status.code !== 255 ? lastJsonObject(status.stdout) : null;
+  const update = said?.lastUpdate as { result?: unknown } | null | undefined;
+  return said?.running === false && said.starting !== true && update?.result !== "running";
+}
+
+/**
  * `onCheck` hears each page Tailscale SSH asks the person to verify at, and null once the call
  * that asked has come back whole, as its check was answered, before its answer is read.
  *
@@ -47,7 +72,8 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  * `forward`. Either way the forward is closed and no code is returned. A forward that ends before
  * `connected` is returned is never handed on, and the code made for it is dropped.
  *
- * `code: false`, for a caller that has a code: none is made.
+ * `code: false`, for a caller that has a code: none is made. Over streams none is, until the caller
+ * asks (`ConnectRoute`).
  */
 export async function connect(
   transport: Transport,
@@ -89,28 +115,9 @@ export async function connect(
   };
   const ended = forward.ended.then(droppedNow, droppedNow);
 
-  // Every way out but `connected` closes the forward, a rejection or an abort included.
-  let handed = false;
-  try {
-    stopIfAborted(signal);
-    if (!isSocketPath(forward.socketPath)) return { state: "connect-failed", at: "forward" };
-    // `ended`'s handler has its turn first: a forward that had already ended gets no code made.
-    await null;
-    if (dropped) return { state: "connect-failed", at: "forward" };
-    const connected = {
-      state: "connected",
-      socketPath: forward.socketPath,
-      enginePort,
-      ended: forward.ended,
-      close: () => forward.close(),
-      engineId,
-      version,
-    } as const;
-    if (options.code === false) {
-      stopIfAborted(signal);
-      handed = true;
-      return { ...connected, code: "", expiresAt: "" };
-    }
+  const lost = { state: "connect-failed", at: "forward" } as const;
+  /** `pair` on the box: its code, once every part of the answer is checked, or why there is none. */
+  const makeCode = async (): Promise<(PairCode & { state: "made" }) | ConnectFailed> => {
     // Raced against the forward's end. A pairing command left running when the forward ends is
     // stopped, its code dropped and its rejection handled here.
     const pairing = stopper(signal);
@@ -123,7 +130,7 @@ export async function connect(
     if (pair !== null) answered(pair, onCheck);
     if (pair === null || dropped) {
       pairing.stop(new Error("The forward ended."));
-      return { state: "connect-failed", at: "forward" };
+      return lost;
     }
     const paired = isWhole(pair) && pair.code === 0 ? lastJsonObject(pair.stdout) : null;
     const code = typeof paired?.code === "string" ? paired.code : "";
@@ -131,9 +138,11 @@ export async function connect(
     // The engine that made the code must be the one the forward leads to: the one `status` said.
     const pairPort = typeof paired?.port === "number" ? portOf(String(paired.port)) : null;
     const pairEngine = typeof paired?.engineId === "string" ? paired.engineId : "";
+    const key = typeof paired?.key === "string" ? paired.key : "";
     if (
       !CODE_PATTERN.test(code) ||
       !EXPIRES_PATTERN.test(expiresAt) ||
+      (paired?.key !== undefined && !KEY_PATTERN.test(key)) ||
       pairPort !== enginePort ||
       !ENGINE_ID_PATTERN.test(pairEngine) ||
       pairEngine !== engineId
@@ -141,9 +150,42 @@ export async function connect(
       return { state: "connect-failed", at: "pair" };
     }
     stopIfAborted(signal);
-    // Nothing above waits after the race, so `dropped` is as it was read there.
+    return { state: "made", code, expiresAt, ...(key !== "" && { key }) };
+  };
+
+  // Every way out but `connected` closes the forward, a rejection or an abort included.
+  let handed = false;
+  try {
+    stopIfAborted(signal);
+    const { socketPath, dial } = forward;
+    if (socketPath !== null && !isSocketPath(socketPath)) return lost;
+    // `ended`'s handler has its turn first: a forward that had already ended gets no code made.
+    await null;
+    if (dropped) return lost;
+    const connected = {
+      state: "connected",
+      enginePort,
+      ended: forward.ended,
+      close: () => forward.close(),
+      engineId,
+      version,
+    } as const;
+    if (socketPath === null) {
+      stopIfAborted(signal);
+      handed = true;
+      return { ...connected, socketPath, dial, pair: makeCode };
+    }
+    if (options.code === false) {
+      stopIfAborted(signal);
+      handed = true;
+      return { ...connected, socketPath, code: "", expiresAt: "" };
+    }
+    const made = await makeCode();
+    if (made.state !== "made") return made;
+    if (dropped) return lost;
     handed = true;
-    return { ...connected, code, expiresAt };
+    const { state: _, ...code } = made;
+    return { ...connected, socketPath, ...code };
   } finally {
     if (!handed) await forward.close();
   }
@@ -158,8 +200,8 @@ const HTTPS_PORT = 443;
  * kept from an earlier `pair --host`). The engine's refusals, as `pair --json` prints them
  * (`{ refused }`, exit 1), read here: `tunnel` (Tailscale is not there, not signed in, too slow or
  * refused the entry) and `no-address` (no host) are `no-phone`, as is a code for no host
- * (`host: null`); `no-engine` is `not-running`; `key-gone` and `key-unreadable` are `no-key`, with
- * `why`. Every other word (`busy`, `root`, `platform`,
+ * (`host: null`); `no-engine` is `not-running`; `key-gone` and `key-unreadable` are `no-key`, and
+ * `mark-unconfirmable` and `mark-not-administrator` are `no-mark`, each with `why`. Every other word (`busy`, `root`, `platform`,
  * `settings`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
  * gives is `<name>` or `<name>:<port>`, as its tunnel writes it: 443 when no port is given.
  * The code is returned in `made` alone; the caller shows it and keeps it nowhere. `made` carries
@@ -189,6 +231,9 @@ export async function phoneCode(
     if (said?.refused === "tunnel" || said?.refused === "no-address") return { state: "no-phone" };
     if (said?.refused === "key-gone") return { state: "no-key", why: "gone" };
     if (said?.refused === "key-unreadable") return { state: "no-key", why: "unreadable" };
+    if (said?.refused === "mark-unconfirmable") return { state: "no-mark", why: "unconfirmable" };
+    if (said?.refused === "mark-not-administrator")
+      return { state: "no-mark", why: "not-administrator" };
     return { state: "phone-code-failed", at: "pair" };
   }
   if (said?.host === null) return { state: "no-phone" };
@@ -213,6 +258,7 @@ export async function phoneCode(
     phone,
     ...(codeId !== "" && { codeId }),
     ...(key !== "" && { key }),
+    ...(said?.waitsForMark === true && { waitsForMark: true }),
   };
 }
 

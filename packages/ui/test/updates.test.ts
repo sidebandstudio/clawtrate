@@ -10,7 +10,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { filledUpdate, Updates, showUpdateFooter } from "../src/Updates.tsx";
+import { filledUpdate, shownUpdateAction, Updates, showUpdateFooter } from "../src/Updates.tsx";
+import { updateEntry } from "../src/update-entry.ts";
 import { versionLabel } from "../src/version-label.ts";
 import {
   attemptLine,
@@ -56,6 +57,7 @@ function render(
         pending: pending ?? s.pendingTrack,
         snapshot: s,
         localChoice: null,
+        computer: { name: "this Mac", own: true },
         working: false,
         message: null,
         retryRead: async () => {},
@@ -65,6 +67,7 @@ function render(
         download: async () => {},
         setBackgroundDownload: async () => {},
         setIdleInstall: async () => {},
+        moveToApplications: async () => {},
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -316,6 +319,147 @@ it.each(restartFailures)("F-231: explains the installer refusal %s", (reason, li
   expect(unavailable.html).toContain(line);
   const spoken = unavailable.html.match(/role="status">([^<]*)</)?.[1];
   expect(spoken?.split(line)).toHaveLength(2);
+});
+it("#5946: an all-users Windows copy opens Updates with the installer page instead of Download or Restart", () => {
+  const install = { kind: "unavailable-in-this-build", reason: "windows-all-users" } as const;
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  for (const state of [snapshot.state, offered, verified]) {
+    const { actions, html } = render(state, { install, backgroundDownload: true });
+    expect(html).toContain("Installed for everyone on this PC");
+    expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+    expect(html).toContain(
+      'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
+    );
+    expect(html).not.toMatch(/background-download|Restart to Update|Ready to install/);
+    expect(actions).not.toContain("Download");
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  }
+  const shared = { ...snapshot, state: offered, install };
+  expect(updateEntry(shared)?.press).toBe("updates");
+  expect(filledUpdate(shownUpdateAction(shared, null))).toBe("app");
+  const current = render({ kind: "nothing-newer" }, { install });
+  expect(current.html).toContain("Open download page");
+  expect(current.html).not.toContain('data-variant="primary"');
+  expect(current.actions).toEqual(["Check for updates"]);
+  const personal = render(offered);
+  expect(personal.actions).toEqual(["Download"]);
+  expect(personal.html).not.toContain("Open download page");
+});
+const failedRegistration = {
+  kind: "unavailable-in-this-build",
+  reason: "windows-registration-failed",
+} as const;
+it("#5946: a failed Windows check with an update offers both a retry and the installer", () => {
+  const state = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  const { actions, html } = render(state, { install: failedRegistration });
+  expect(actions).toEqual(["Try again"]);
+  expect(html).not.toContain("update-source-fact");
+  expect(html).toContain(
+    "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet.",
+  );
+  expect(html).toContain("Install the update yourself");
+  expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+  expect(html).toContain(
+    'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
+  );
+  expect(html).not.toMatch(/Installed for everyone|Restart to Update/);
+  expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+    "Open download page",
+  );
+});
+it("#5946: a failed Windows check without a known update offers a retry alone", () => {
+  for (const state of [
+    snapshot.state,
+    { kind: "nothing-newer" },
+    { kind: "failed", stage: "check", reason: "unreachable" },
+  ] as const) {
+    const { actions, html } = render(state, { install: failedRegistration });
+    expect(actions).toEqual(["Try again"]);
+    expect(html).toContain("Clawtrate couldn't check how it's installed on this PC.");
+    expect(html).not.toMatch(
+      /can't download the update yet|Installed for everyone|Install the update yourself|Open download page/,
+    );
+    expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+      "Try again",
+    );
+  }
+});
+it("#309: a copy refused for a quote in its folder says to run the new installer by hand", () => {
+  const steps =
+    "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.";
+  const failed = render({
+    kind: "handoff-failed",
+    version: "1.1.0",
+    reason: "windows-folder-quote",
+  });
+  expect(failed.html).toContain(steps);
+  expect(failed.actions).toEqual(["Check for updates"]);
+  // A new check finds the update, and the copy stays refused, so it offers no Download.
+  const install = { kind: "unavailable-in-this-build", reason: "windows-folder-quote" } as const;
+  const offer = render(
+    { kind: "offered", version: "1.1.0", offerId: "shown", releaseDate: "2026-11-01" },
+    { install },
+  );
+  expect(offer.actions).toEqual(["Check for updates"]);
+  expect(offer.html).toContain(steps);
+  // The others involve another copy or a machine-wide install, or Clawtrate can't confirm where
+  // the installer would write, so they don't say it.
+  for (const [reason] of restartFailures)
+    expect(render({ kind: "handoff-failed", version: "1.1.0", reason }).html).not.toMatch(
+      /download\/windows|run it/,
+    );
+});
+it("#5730: a copy macOS runs from its hidden place offers the move, and no update it can't install", () => {
+  const title = "Clawtrate can't update itself from where it is now.";
+  const hidden = { kind: "unavailable-in-this-build", reason: "mac-translocated" } as const;
+  const finder = { ...hidden, reason: "mac-translocated-finder" } as const;
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  // There from the first moment, whatever the last check said.
+  for (const state of [{ kind: "not-checked" }, { kind: "nothing-newer" }, offered] as const) {
+    const { html, actions } = render(state, { install: hidden });
+    expect(actions).toEqual(["Check for updates", "Move to Applications"]);
+    expect(html).toContain(title);
+    expect(html).toContain("Move it to Applications.");
+    expect(html).not.toMatch(/Ready to install|background-download|macOS updater refused/);
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  }
+  // Only the person can: no button, and no way out but Finder.
+  const { html, actions } = render(offered, { install: finder });
+  expect(actions).toEqual(["Check for updates"]);
+  expect(html).toContain(title);
+  expect(html).toContain("Quit Clawtrate and drag it to Applications in Finder.");
+  expect(shownUpdateAction({ ...snapshot, install: hidden }, null)).toBe("Move to Applications");
+  expect(filledUpdate("Move to Applications")).toBe("app");
+  expect(shownUpdateAction({ ...snapshot, install: finder }, null)).toBe("Check for updates");
+});
+it("#5730: once somebody moved it to Applications while it was open, the row says to quit and open it", () => {
+  const install = {
+    kind: "unavailable-in-this-build",
+    reason: "mac-in-applications",
+  } as const;
+  const { html, actions } = render({ kind: "nothing-newer" }, { install });
+  expect(actions).toEqual(["Check for updates", "Quit and open"]);
+  expect(html).toContain("Clawtrate is in Applications now.");
+  expect(html).toContain("Quit and open it again to finish.");
+  expect(html).not.toMatch(/can't update itself|Move|background-download/);
+  expect(shownUpdateAction({ ...snapshot, install }, null)).toBe("Quit and open");
+  expect(filledUpdate("Quit and open")).toBe("app");
 });
 it("doesn't call restart unavailable when it is offered or still possible", () => {
   const install = { kind: "restart-available", offerId: "shown" } as const;
@@ -774,6 +918,7 @@ it("Settings › Updates as cards: one card, this build and its action first; Cr
           whatsNew: { coming: [{ version: "1.1.0", items: ["New (#2)"] }], running: ["Old (#1)"] },
         },
         localChoice: null,
+        computer: { name: "this Mac", own: true },
         working: false,
         message: null,
         retryRead: async () => {},
@@ -783,6 +928,7 @@ it("Settings › Updates as cards: one card, this build and its action first; Cr
         download: async () => {},
         setBackgroundDownload: async () => {},
         setIdleInstall: async () => {},
+        moveToApplications: async () => {},
       }),
     ),
   ).replaceAll("&#x27;", "'");

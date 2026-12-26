@@ -64,14 +64,14 @@ it("#3612: the day of a missed run follows the routine's calendar across the clo
     missedRunWords(
       { ...line, dueAt: Date.parse("2026-03-08T05:30Z"), wallAt: Date.parse("2026-03-08T00:30Z") },
       Date.parse("2026-03-09T04:10Z"),
-      "Studio",
+      "Studio was away",
     ),
   ).toBe("“Water the seedlings” didn't run yesterday: Studio was away at 12:30 AM.");
   // Just over 24 hours later, it is still Sunday in New York.
-  expect(missedRunWords(line, Date.parse("2026-11-02T04:50Z"), "Studio")).toBe(
+  expect(missedRunWords(line, Date.parse("2026-11-02T04:50Z"), "Studio was away")).toBe(
     "“Water the seedlings” didn't run today: Studio was away at 12:30 AM.",
   );
-  expect(missedRunWords(line, Date.parse("2026-11-02T05:00Z"), "Studio")).toBe(
+  expect(missedRunWords(line, Date.parse("2026-11-02T05:00Z"), "Studio was away")).toBe(
     "“Water the seedlings” didn't run yesterday: Studio was away at 12:30 AM.",
   );
 });
@@ -283,10 +283,10 @@ it("#3612: a week ago is a weekday and older misses use the date", () => {
     wallAt: Date.UTC(2026, 11, 12, 7, 30),
     timeZone: NY,
   } as const;
-  expect(missedRunWords(line, Date.UTC(2026, 11, 19, 12), "Studio")).toBe(
+  expect(missedRunWords(line, Date.UTC(2026, 11, 19, 12), "Studio was away")).toBe(
     "“A_B” didn't run Saturday: Studio was away at 7:30 AM.",
   );
-  expect(missedRunWords(line, Date.UTC(2026, 11, 20, 12), "Studio")).toBe(
+  expect(missedRunWords(line, Date.UTC(2026, 11, 20, 12), "Studio was away")).toBe(
     "“A_B” didn't run Dec 12: Studio was away at 7:30 AM.",
   );
 });
@@ -302,8 +302,8 @@ it("#3612: an unknown zone or unreadable instant uses the recorded local date an
   } as const;
   const now = Date.UTC(2026, 11, 13, 12);
   const words = "“A_B” didn't run Dec 12: Studio was away at 7:30 AM.";
-  expect(missedRunWords(line, now, "Studio")).toBe(words);
-  expect(missedRunWords({ ...line, dueAt: null, timeZone: NY }, now, "Studio")).toBe(
+  expect(missedRunWords(line, now, "Studio was away")).toBe(words);
+  expect(missedRunWords({ ...line, dueAt: null, timeZone: NY }, now, "Studio was away")).toBe(
     "“A_B” didn't run yesterday: Studio was away at 7:30 AM.",
   );
 });
@@ -317,7 +317,7 @@ it("#3612: the engine's recorded day and clock win when the viewer's zone rules 
     dueAt: Date.UTC(2026, 11, 17, 4, 30),
     wallAt: Date.UTC(2026, 11, 17, 0, 30),
   } as const;
-  expect(missedRunWords(line, Date.UTC(2026, 11, 18, 12), "Studio")).toBe(
+  expect(missedRunWords(line, Date.UTC(2026, 11, 18, 12), "Studio was away")).toBe(
     "“A_B” didn't run yesterday: Studio was away at 12:30 AM.",
   );
 });

@@ -1,14 +1,7 @@
-// What the Computer tab says about where a task's work runs, and what it did
-// there (docs/design/work-pane.md, sections 16 and 19): three facts kept apart
-// (the target an approval proposed, the machine a command's own result names,
-// and the bot's setting), each node's record read now, and the task's recent
-// actions and commands from its steps. Nothing here is kept in the state:
-// `readMachine` reads the gateway and returns; the rest are views over a
-// transcript.
+// What the Computer tab says about what a task's work did (docs/design/work-pane.md, sections 16
+// and 19): the task's recent actions and commands from its steps. Nothing here is kept in the
+// state: these are views over a transcript.
 
-import { callFromStep } from "./action-feed.ts";
-import { screenControlRefusal } from "./actions.ts";
-import { type CommandPlace } from "./machines.ts";
 import type { Run, Step } from "./runs.ts";
 import type { Transcript } from "./types.ts";
 
@@ -46,29 +39,6 @@ export function browserUse(transcript: Pick<Transcript, "runs"> | undefined): {
     }
   }
   return { used, active };
-}
-
-/**
- * Whether a `computer` call is running on the gateway's own computer now, in any task read here:
- * a call that names a node or an environment, in its arguments or its result, runs on that
- * computer instead. (A later call keeps the computer an earlier one chose without naming it.)
- */
-export function computerWorking(
-  transcripts: Readonly<Record<string, Pick<Transcript, "runs">>>,
-): boolean {
-  return Object.values(transcripts).some((transcript) =>
-    transcript.runs.some((run) =>
-      run.steps.some(
-        (step) =>
-          step.toolName === "computer" &&
-          (step.status === "running" || step.status === "waiting") &&
-          typeof step.details?.nodeId !== "string" &&
-          step.args?.target !== "node" &&
-          typeof step.args?.node !== "string" &&
-          typeof step.args?.environmentId !== "string",
-      ),
-    ),
-  );
 }
 
 /**
@@ -114,88 +84,3 @@ export function recentActions(
   }
   return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 }
-
-/**
- * The task's newest finished browser call, when it failed: its step and the reason the gateway
- * gave (`reason` reads it, as the step's card does). Null when the newest one succeeded, or the
- * task has none. Only a call whose result the gateway confirmed counts: one a stopped run closed
- * without an answer (`unknown`) hides nothing before it.
- */
-export function browserFailure(
-  transcript: Pick<Transcript, "runs"> | undefined,
-  reason: (step: Step, run: Run) => string,
-): { stepId: string; reason: string } | null {
-  let newest: { step: Step; run: Run; at: number } | null = null;
-  for (const run of transcript?.runs ?? [])
-    for (const step of run.steps) {
-      if (!isBrowser(step) || (step.status !== "done" && step.status !== "failed")) continue;
-      const at = step.endedAt ?? step.startedAt ?? 0;
-      if (!newest || at >= newest.at) newest = { step, run, at };
-    }
-  if (!newest || newest.step.status !== "failed") return null;
-  return { stepId: newest.step.id, reason: reason(newest.step, newest.run) };
-}
-
-/**
- * Whether the task's newest finished `computer` call is one the gateway refused because the
- * screen driver it chose can't run (`screenControlRefusal`, #1780). A later call that did
- * anything else ends it.
- */
-export function screenControlRefusalOf(
-  transcript: Pick<Transcript, "runs"> | undefined,
-): "gateway" | "node" | null {
-  let newest: { step: Step; run: Run; at: number } | null = null;
-  for (const run of transcript?.runs ?? [])
-    for (const step of run.steps) {
-      if (step.toolName !== "computer" || (step.status !== "done" && step.status !== "failed"))
-        continue;
-      const at = step.endedAt ?? step.startedAt ?? 0;
-      if (!newest || at >= newest.at) newest = { step, run, at };
-    }
-  return newest ? screenControlRefusal(callFromStep(newest.step, newest.run)) : null;
-}
-
-// The gateway's records, read now ----------------------------------------------------------
-
-export type NodeStats = {
-  cpuCount: number | null;
-  loadAverage: number | null;
-  memoryTotalBytes: number | null;
-  memoryFreeBytes: number | null;
-  diskTotalBytes: number | null;
-  diskAvailableBytes: number | null;
-  updatedAtMs: number | null;
-};
-
-export type NodeRecord = {
-  nodeId: string;
-  name: string | null;
-  connected: boolean;
-  lastSeenAtMs: number | null;
-  lastSeenReason: string | null;
-  stats: NodeStats | null;
-};
-
-export type MachineFacts = {
-  /**
-   * Where the bot's commands are set to run, as the gateway reads its settings
-   * (`readCommandPlace`): the bot's own over every bot's; null when unreadable.
-   * Unset and `auto` are not resolved: the gateway chooses for each command.
-   */
-  setting: CommandPlace | null;
-  /**
-   * Each node named by the setting or the evidence: its record; `unknown`
-   * when the list couldn't be read (never "not connected"); `not-listed` when
-   * the gateway's list does not hold it.
-   */
-  nodes: Record<string, NodeRecord | "unknown" | "not-listed">;
-  /** Other bots set to run commands on each named node, by node. */
-  sharedWith: Record<string, string[]>;
-  /**
-   * The gateway's own desktop, when it has one configured: `computer.status` as asked, its answer
-   * kept, so a failed prepare carries the reason the prepare gave; a prepare refused or never
-   * answered is one that failed, with its error.
-   */
-  desktop: { available: boolean; error: string | null } | null;
-  readAt: number;
-};

@@ -11,7 +11,7 @@
 
 import { MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
-import { pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
+import { ignoreSafeArea, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import {
   useContext,
@@ -55,6 +55,7 @@ import {
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -101,6 +102,10 @@ export function Search({
   const systemField = useRef<SearchBarCommands>(null);
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
+  // The bar's Close ends the search first, and the bar grows back over the scopes before the pop
+  // slides the page out: hidden from Close on, they never show through its field (#3220).
+  const [closing, setClosing] = useState(false);
+  const closed = useRef(false);
   // "Show all" and the result being opened belong to one generation.
   const [shown, setShown] = useState<ReadonlySet<GroupId>>(() => new Set());
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -192,6 +197,8 @@ export function Search({
         tintColor: c.accent,
         textColor: c.text,
         onChangeText: ({ nativeEvent: { text } }) => {
+          // Close empties the field as it ends the search; the page slides out with what it found.
+          if (closed.current) return;
           // The system field has no length limit of its own.
           if (text.length > MAX_SEARCH_QUERY_CHARS)
             systemField.current?.setText(text.slice(0, MAX_SEARCH_QUERY_CHARS));
@@ -199,7 +206,13 @@ export function Search({
         },
         // The search key hides the keyboard and opens nothing: the engine was asked on the pause.
         onSearchButtonPress: () => systemField.current?.blur(),
-        onCancelButtonPress: () => cancel.current(),
+        onCancelButtonPress: () => {
+          closed.current = true;
+          setClosing(true);
+          // A frame later, once the hidden row is drawn: going in the same commit takes the page
+          // out of React before it is, and iOS slides the page out as it last was.
+          requestAnimationFrame(() => cancel.current());
+        },
       },
     });
   }, [bar, search, c]);
@@ -465,7 +478,6 @@ export function Search({
               autoCapitalize="none"
               textContentType="none"
               clearButtonMode="while-editing"
-              keyboardAppearance={scheme}
               style={{
                 flex: 1,
                 minHeight: TOUCH.searchField,
@@ -480,7 +492,12 @@ export function Search({
       )}
       <ClockRow
         testID="search-scope-row"
-        style={{ paddingHorizontal: S["space-3"], paddingVertical: S["space-2"] }}
+        pointerEvents={closing ? "none" : "auto"}
+        accessibilityElementsHidden={closing}
+        style={[
+          { paddingHorizontal: S["space-3"], paddingVertical: S["space-2"] },
+          closing && { opacity: 0 },
+        ]}
       >
         <Host matchContents={{ vertical: true }} colorScheme={scheme}>
           <Picker
@@ -490,7 +507,13 @@ export function Search({
               if (scope !== now_.scope) void Haptics.selectionAsync().catch(() => {});
               search.choose(scope);
             }}
-            modifiers={[pickerStyle("segmented"), tint(c.accent)]}
+            modifiers={[
+              pickerStyle("segmented"),
+              tint(c.accent),
+              // The frame keeps the row clear of the vertical bar. UIKit also gives the bar's inset to
+              // the list beside the chat, which never reaches it, and that would narrow the control.
+              ignoreSafeArea({ regions: "container", edges: "horizontal" }),
+            ]}
           >
             {SCOPES.map((scope) => (
               <UIText key={scope.id} modifiers={[tag(scope.id)]}>
@@ -599,7 +622,9 @@ function Row({
   onPress: () => void;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
+  const { open } = row;
   const bot = row.botId === null ? undefined : state.bots.find((each) => each.id === row.botId);
   const time = row.time ? (
     <Txt size={S["text-xs"]} color="text-faint" numberOfLines={stack ? undefined : 1}>
@@ -659,6 +684,7 @@ function Row({
       testID={`search-option-${redact(row.key)}`}
       accessibilityRole="button"
       accessibilityLabel={row.spoken}
+      onPressIn={() => (open.kind === "bot" || open.kind === "task") && prepareChat(runtime, open)}
       onPress={() => onPress()}
       style={({ pressed }) => ({
         minHeight: TOUCH.searchRow,

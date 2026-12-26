@@ -13,7 +13,6 @@ const PHONE = SIZES.find((size) => size.phone)!;
 
 const SCENES = [
   { rows: "F-068", scene: "composer" },
-  { rows: "F-456", scene: "access-denied" },
   { rows: "F-471", scene: "queued-refused" },
 ];
 

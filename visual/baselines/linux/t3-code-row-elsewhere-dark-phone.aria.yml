@@ -1,5 +1,5 @@
 - region "Connections":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Connections" [level=3]
   - button "Activity"
   - button "Add app"
@@ -14,5 +14,6 @@
   - group "Get started":
     - heading "Get started" [level=4]
     - button "Set up a task": Set up a task Choose a job and review the access it needs.
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status

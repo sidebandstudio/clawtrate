@@ -1,6 +1,8 @@
-// Dialling an engine through a forward's Unix socket, as a machine reached over SSH is dialled:
-// `ssh -L` holds the socket on this computer, and leads it to the engine's port on the machine.
+// Dialling an engine through what a machine reached over SSH is held by: the forward's Unix socket,
+// which `ssh -L` leads to the engine's port on the machine, or on Windows a stream of its own.
 
+import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { WebSocket } from "ws";
 
@@ -14,4 +16,30 @@ export function throughSocket(socketPath: string, url: string): EngineSocket {
   return new WebSocket(`ws+unix://${socketPath}:${pathname}`, {
     headers: { host },
   }) as unknown as EngineSocket;
+}
+
+/**
+ * The same through the stream `dial` opens, which is all it connects by: `url` gives only its `Host`
+ * and path. It ends when it isn't open after `limitMs`. `opened`: once the engine answered in it.
+ */
+export function throughStream(
+  dial: () => object,
+  url: string,
+  limitMs: number,
+  opened: () => void,
+): EngineSocket {
+  const { hostname, port } = new URL(url);
+  const socket = new WebSocket(url, {
+    // Node's HTTP client takes any duplex stream here; `ws` declares only a socket.
+    createConnection: () => dial() as Duplex as Socket,
+    // The engine compares the port too, where a URL leaves out the one its scheme has anyway.
+    headers: { host: `${hostname}:${port || 80}` },
+  });
+  const late = setTimeout(() => socket.terminate(), limitMs);
+  socket.once("close", () => clearTimeout(late));
+  socket.once("open", () => {
+    clearTimeout(late);
+    opened();
+  });
+  return socket as unknown as EngineSocket;
 }

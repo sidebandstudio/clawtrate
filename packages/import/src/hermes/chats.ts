@@ -19,7 +19,9 @@ import type {
   Skipped,
   SourceId,
 } from "../types.ts";
+import { markSame } from "../writers.ts";
 import { HERMES_WHY, fromDatabase, record, text } from "./why.ts";
+import { isDirect, writerIn } from "./writers.ts";
 
 const PAGE = 200;
 const DB = "state.db";
@@ -102,6 +104,8 @@ function listChats(
     "ended_at",
     "source",
     "chat_type",
+    "session_key",
+    "origin_json",
     "parent_session_id",
     "archived",
   ];
@@ -115,7 +119,12 @@ function listChats(
     profile,
     path,
     owner,
-    columns: select(messageColumns, ["tool_call_id", "tool_calls", "tool_name"]),
+    columns: select(messageColumns, [
+      "tool_call_id",
+      "tool_calls",
+      "tool_name",
+      "platform_message_id",
+    ]),
     have: messageColumns,
     ...(gaveUp === undefined ? {} : { gaveUp }),
   };
@@ -127,6 +136,7 @@ function listChats(
     const source = text(row.source);
     const chatType = text(row.chat_type);
     const parentKey = text(row.parent_session_id);
+    const writer = writerIn(row);
     const chat: OpenClawChat = {
       source: { ...owner, session: key },
       from: "database",
@@ -137,7 +147,8 @@ function listChats(
       ...(source === undefined ? {} : { origin: { source, ...(chatType ? { chatType } : {}) } }),
       ...(parentKey === undefined ? {} : { parentKey }),
       ...(Number(row.archived) === 1 ? { archived: true } : {}),
-      messages: () => readMessages({ ...reading, key, skipped: chat.skipped }),
+      messages: () =>
+        readMessages({ ...reading, key, writer, direct: isDirect(row), skipped: chat.skipped }),
       skipped: [],
     };
     return chat;
@@ -151,6 +162,8 @@ type Reading = {
   columns: string;
   have: Set<string>;
   key: string;
+  writer: ReturnType<typeof writerIn>;
+  direct: boolean;
   skipped: Skipped[];
   gaveUp?: GaveUp;
 };
@@ -205,6 +218,7 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
 
 async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { have } = reading;
+  const marked = reading.direct ? markSame() : undefined;
   // Hermes orders by display slot only when every row it shows has one (timeline.py).
   let indexed = have.has("display_order") && have.has("display_identity");
   if (indexed) {
@@ -231,7 +245,12 @@ async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
     for (const row of rows) {
       after = Number(row.sort_key);
       yielded += 1;
-      yield toMessage(row, { ...reading.owner, session: reading.key, seq: Number(row.first_id) });
+      const source = { ...reading.owner, session: reading.key, seq: Number(row.first_id) };
+      const message = toMessage(row, source);
+      let writer = row.role === "user" ? reading.writer?.(row) : undefined;
+      // One with no words of its own isn't brought over.
+      if (writer && marked && message.text.trim() !== "") writer = marked(writer);
+      yield { ...message, ...(writer && { writer }) };
     }
     if (rows.length < PAGE) break;
   }

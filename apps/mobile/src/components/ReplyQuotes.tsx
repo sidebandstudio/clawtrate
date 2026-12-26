@@ -3,10 +3,10 @@
 // person's sent message, each a bar that jumps back to the passage in its reply.
 
 import { MAX_QUOTE_CHARS, QUOTE_CUT_WORDS, type ReplyQuote } from "@clawtrate/core";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import type { HeldQuote } from "../../../../packages/ui/src/quotes.ts";
-import { QUOTE_WORDS } from "../reply-quotes.ts";
+import { QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -65,7 +65,7 @@ function DraftQuote({
   onEdit: (comment: string) => void;
   onRemove: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const { redact } = useRuntime();
   const comment = quote.reply?.comment ?? "";
   const bot = redact(quote.title);
@@ -123,7 +123,6 @@ function DraftQuote({
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel="Edit comment"
-          keyboardAppearance={scheme}
           onChangeText={onEdit}
           style={{
             fontFamily: FONTS.regular,
@@ -208,6 +207,171 @@ export function SentReplyQuotes({
           </View>
         );
       })}
+    </View>
+  );
+}
+
+/**
+ * In-place quote comment card docked above the keyboard while the quoted words stay highlighted in
+ * the conversation above (#5845). Keeps any existing draft intact; Cancel leaves the reader in place.
+ */
+export function InlineQuoteBar({
+  bot,
+  passage,
+  sends,
+  canUse,
+  onAdd,
+  onKeep,
+  onSend,
+  onCancel,
+}: {
+  bot: string;
+  passage: Passage;
+  sends: boolean;
+  canUse?: (() => boolean) | undefined;
+  onAdd: (comment: string) => boolean;
+  /** Where an unsent comment and its passage wait once the bar goes. */
+  onKeep: (comment: string) => void;
+  /** Why it didn't go, or null once sent; `shown` says whether this bar is still there. */
+  onSend: (comment: string, shown: () => boolean) => Promise<string | null>;
+  onCancel: () => void;
+}) {
+  const { c } = useTheme();
+  const [comment, setComment] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // A comment typed here is kept with its passage (`onKeep`) if the bar goes while it holds it, as
+  // when the chat is left (#5864). Cancel, Add to draft and Send end it.
+  const unsent = useRef<(() => void) | null>(null);
+  useEffect(() => () => unsent.current?.(), []);
+
+  return (
+    <View style={{ paddingHorizontal: S["space-3"], paddingBottom: S["space-2"] }}>
+      <View
+        testID="inline-quote-bar"
+        style={{
+          backgroundColor: c["bg-raised"],
+          borderRadius: S["radius-lg"],
+          borderWidth: 1,
+          borderColor: c["border-strong"],
+          padding: 10,
+          gap: S["space-2"],
+        }}
+      >
+        <View
+          testID="quote-excerpt"
+          accessible
+          accessibilityLabel={`${bot}: ${passage.text}`}
+          style={{
+            borderLeftWidth: 2,
+            borderLeftColor: c["accent-line"],
+            paddingLeft: S["space-2"],
+          }}
+        >
+          <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
+            {bot}
+          </Txt>
+          <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+            {passage.text}
+          </Txt>
+        </View>
+        {note && (
+          <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
+            {note}
+          </Txt>
+        )}
+        <TextInput
+          testID="quote-comment"
+          autoFocus
+          multiline
+          value={comment}
+          // The bar closes once it is sent: words typed meanwhile would go with it.
+          editable={!sending}
+          maxLength={MAX_QUOTE_CHARS}
+          placeholder={QUOTE_WORDS.comment}
+          placeholderTextColor={c["text-faint"]}
+          accessibilityLabel="Comment"
+          onChangeText={(text) => {
+            setComment(text);
+            unsent.current = text.trim() ? () => onKeep(text) : null;
+          }}
+          style={{
+            maxHeight: 84,
+            fontFamily: FONTS.regular,
+            fontSize: TOUCH.bodyText,
+            lineHeight: lineHeight(TOUCH.bodyText),
+            color: c.text,
+            borderRadius: S["radius-md"],
+            borderWidth: 1,
+            borderColor: c.border,
+            paddingHorizontal: S["space-3"],
+            paddingVertical: 6,
+          }}
+        />
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            justifyContent: "flex-end",
+            alignItems: "center",
+            gap: S["space-2"],
+          }}
+        >
+          <Button
+            testID="quote-cancel"
+            label="Cancel"
+            variant="quiet"
+            disabled={sending}
+            style={{ minHeight: TOUCH.taskRow }}
+            onPress={() => {
+              unsent.current = null;
+              onCancel();
+            }}
+          />
+          <Button
+            testID="quote-add"
+            label={QUOTE_WORDS.add}
+            variant="primary"
+            disabled={sending}
+            style={{ minHeight: TOUCH.taskRow }}
+            onPress={() => {
+              if (canUse?.() === false) return;
+              if (!onAdd(comment)) return setNote(QUOTE_WORDS.full);
+              unsent.current = null;
+              onCancel();
+            }}
+          />
+          {sends && (
+            <Button
+              testID="quote-send"
+              label={QUOTE_WORDS.send}
+              disabled={sending}
+              style={{ minHeight: TOUCH.taskRow }}
+              onPress={() => {
+                if (canUse?.() === false) return;
+                setSending(true);
+                setNote(null);
+                const kept = unsent.current;
+                unsent.current = null;
+                void onSend(comment, () => mounted.current).then((refused) => {
+                  if (!mounted.current) return;
+                  setSending(false);
+                  if (refused === null) return onCancel();
+                  unsent.current = kept;
+                  setNote(refused);
+                });
+              }}
+            />
+          )}
+        </View>
+      </View>
     </View>
   );
 }

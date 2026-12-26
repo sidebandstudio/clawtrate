@@ -1,7 +1,7 @@
 // What a bot team's open chat says (#4322), in words: who asked whom, who is at work, and what a
 // screen reader hears as that changes. Each from the engine's record, a bot by its own name.
 import type { TeamAtWork, TeamMember, TeamMemberState } from "@clawtrate/core";
-import { joinNames } from "../bots/SettingsFoot.tsx";
+import { joinNames } from "../format.ts";
 import { HANDED_WORDS } from "../cards/HandedCard.tsx";
 
 /** The most faces one line shows before it counts the rest. */

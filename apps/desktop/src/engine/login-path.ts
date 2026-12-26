@@ -26,7 +26,7 @@ export type RunProgram = (
  * Homebrew JDK is reachable only through the JAVA_HOME a profile sets.
  */
 const NAMES = ["PATH", "__MISE_DIFF", "FNM_MULTISHELL_PATH", "JAVA_HOME"] as const;
-const SHELL_TIMEOUT_MS = 5_000;
+export const SHELL_TIMEOUT_MS = 5_000;
 const DEBUG_TRAP_SHELLS = new Set(["bash", "zsh", "sh", "ksh", "ksh93"]);
 
 const nonEmpty = (value: string | null | undefined): string | undefined =>
@@ -47,14 +47,16 @@ export function loginShells(
 }
 
 /** The command a login shell runs to print each name's value between its own two markers. */
-function captureCommand(shell: string): string {
-  const capture = NAMES.map((name) =>
-    [
-      `printf '%s\\n' '${startMarker(name)}'`,
-      `printenv ${name} || true`,
-      `printf '%s\\n' '${endMarker(name)}'`,
-    ].join("; "),
-  ).join("; ");
+export function captureCommand(shell: string, names: readonly string[] = NAMES): string {
+  const capture = names
+    .map((name) =>
+      [
+        `printf '%s\\n' '${startMarker(name)}'`,
+        `printenv ${name} || true`,
+        `printf '%s\\n' '${endMarker(name)}'`,
+      ].join("; "),
+    )
+    .join("; ");
   // A DEBUG trap that echoes each command (into a terminal title, say) would print the markers.
   return DEBUG_TRAP_SHELLS.has(basename(shell).toLowerCase())
     ? `(trap - DEBUG) 2>/dev/null && trap - DEBUG; ${capture}`
@@ -62,9 +64,12 @@ function captureCommand(shell: string): string {
 }
 
 /** The values the capture printed; a name unset or empty is left out. */
-function capturedValues(output: string): Partial<Record<string, string>> {
+export function capturedValues(
+  output: string,
+  names: readonly string[] = NAMES,
+): Partial<Record<string, string>> {
   const values: Partial<Record<string, string>> = {};
-  for (const name of NAMES) {
+  for (const name of names) {
     const start = output.indexOf(startMarker(name));
     if (start === -1) continue;
     const from = start + startMarker(name).length;

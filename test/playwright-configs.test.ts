@@ -2,6 +2,7 @@
 // run's output folder when it starts, so no suite's folder may hold another's.
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixturePort } from "../tools/fixture-port.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -10,6 +11,8 @@ describe("the Playwright configurations", () => {
     vi.stubEnv("CLAWTRATE_E2E_RUN", "aabbccdd");
     vi.stubEnv("CLAWTRATE_PLAYWRIGHT_SPEC", undefined);
     vi.stubEnv("CLAWTRATE_PLAYWRIGHT_SHARD", undefined);
+    // The visual config names its port there.
+    vi.stubEnv("CLAWTRATE_FIXTURE_PORT", undefined);
   });
 
   afterEach(() => {
@@ -28,6 +31,19 @@ describe("the Playwright configurations", () => {
     expect(engineWorkers({}, ["-g", "chat"], 8, 32 * gb)).toBe(1);
     for (const arg of ["--grep=chat", "--shard=2/6", "--last-failed", "--ui", "--debug"])
       expect(engineWorkers({}, [arg], 8, 32 * gb), arg).toBe(1);
+  });
+
+  it("#5713: on CI an engine check waits long enough for a machine that stands still for some seconds", async () => {
+    for (const [ci, timeout] of [
+      ["true", 15_000],
+      ["", 5_000],
+    ] as const) {
+      vi.resetModules();
+      vi.stubEnv("CI", ci);
+      const { default: config } = await import("../playwright.engine.config.ts");
+      expect(config.expect?.timeout).toBe(timeout);
+      expect(config.timeout).toBeGreaterThan(2 * timeout);
+    }
   });
 
   it("#4002: each worker and its replacement use the same engine for the screen and files", async () => {
@@ -80,5 +96,27 @@ describe("the Playwright configurations", () => {
       for (const b of folders)
         if (a !== b) expect(`${b}/`.startsWith(`${a}/`), `${a} holds ${b}`).toBe(false);
     expect(new Set(folders).size).toBe(folders.length);
+  });
+
+  it("#5688: the visual tests are served on a port of the checkout's own, and in CI on 5341", async () => {
+    vi.stubEnv("CLAWTRATE_VISUAL_LIGHT", undefined);
+    const served = async (env: Record<string, string | undefined>) => {
+      vi.resetModules();
+      for (const name of ["CI", "CLAWTRATE_FIXTURE_PORT"]) vi.stubEnv(name, env[name]);
+      const { default: config } = await import("../playwright.visual.config.ts");
+      const port = Number(process.env.CLAWTRATE_FIXTURE_PORT);
+      // The tests, the wait for the server and the server itself, by the environment, agree.
+      expect(config.use!.baseURL).toBe(`http://127.0.0.1:${port}`);
+      expect(config.webServer).toMatchObject({ url: `http://127.0.0.1:${port}/` });
+      return port;
+    };
+    const own = await served({});
+    expect(own).toBe(fixturePort(ROOT, {}));
+    expect(own).toBeGreaterThanOrEqual(20_000);
+    expect(own).toBeLessThan(30_000);
+    expect(fixturePort(`${ROOT}-2`, {})).not.toBe(own);
+    expect(await served({ CI: "true" })).toBe(5341);
+    expect(await served({ CLAWTRATE_FIXTURE_PORT: "6000" })).toBe(6000);
+    expect(await served({ CI: "true", CLAWTRATE_FIXTURE_PORT: "6000" })).toBe(6000);
   });
 });

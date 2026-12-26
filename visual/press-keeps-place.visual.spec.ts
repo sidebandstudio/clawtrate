@@ -1,0 +1,144 @@
+// A press right after an answer does what it was meant to (#5668): the pointer goes down on a control,
+// the working line under it goes, and the pointer comes up on the same control. In a chat that follows
+// its end all above that line would come down by it, and the browser makes no click of a pointer that
+// comes up beside where it went down. Pressed near its top edge, a control that moved is missed. The
+// button is let go only once the line is gone, whatever the machine's speed. Measured, with no
+// pictures. The chats are the fixture's (cards.ts, bot-pages.ts), a later run added to each.
+import { test, type Locator, type Page } from "@playwright/test";
+import type { TranscriptItem } from "../packages/core/src/index.ts";
+import { newRun } from "../packages/core/src/runs.ts";
+import { BUDGET } from "../tools/budget-page.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
+
+const AT = NOW.getTime();
+const LATER = "run-later";
+/** The later run: its answer is written, and only its working line is still to go. */
+const RUN = {
+  ...newRun(LATER, { state: "running", origin: "gateway", bound: true }, AT),
+  text: "I'll look at it next.",
+  textComplete: true,
+};
+/** More than a screen of messages before the chat's own. */
+const EARLIER = Array.from({ length: 16 }, (_, n): TranscriptItem => ({
+  ...{ id: `earlier-${n}`, messageId: `m-earlier-${n}`, role: "user", model: null },
+  timestamp: AT - 3_600_000 + n * 1000,
+  blocks: [{ kind: "text", text: `Shelf ${n + 1} is painted.` }],
+}));
+
+const transcript = (page: Page) => page.getByTestId("transcript");
+const workingLine = (page: Page) => transcript(page).locator(".status-line");
+/** How tall what the chat holds is, and how much empty room is left under it in the view. */
+const measured = (page: Page) =>
+  transcript(page).evaluate((element) => {
+    const inner = element.firstElementChild!.getBoundingClientRect();
+    return { height: inner.height, room: element.getBoundingClientRect().bottom - inner.bottom };
+  });
+const followsEnd = (page: Page) =>
+  expect.poll(async () => (await measured(page)).room).toBeLessThanOrEqual(1);
+
+/** The chat `key`, more than a screen long and at its end, with the later run at work in it. */
+async function working(page: Page, key: string) {
+  await page.evaluate(
+    ({ key, run, earlier }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const chat = state.transcripts[key]!;
+        const next = { ...chat, items: [...earlier, ...chat.items], runs: [...chat.runs, run] };
+        return { ...state, transcripts: { ...state.transcripts, [key]: next } };
+      });
+    },
+    { key, run: RUN, earlier: EARLIER },
+  );
+  await expect(workingLine(page)).toHaveCount(1);
+  await settle(page);
+  await followsEnd(page);
+  expect(await transcript(page).evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
+}
+
+/** Presses `control`, the later run ending and its working line going before the button is up. */
+async function pressAsTheLineGoes(
+  page: Page,
+  key: string,
+  control: Locator,
+  /** Until what the press has said has been heard. */
+  heard = async () => {},
+) {
+  await expect(control).toBeInViewport({ ratio: 1 });
+  const box = (await control.boundingBox())!;
+  const before = await measured(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + 3);
+  await page.mouse.down();
+  await heard();
+  await page.evaluate(
+    ({ key, id }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const chat = state.transcripts[key]!;
+        const runs = chat.runs.map((run) =>
+          run.id === id ? { ...run, state: "completed" as const, endedAt: Date.now() } : run,
+        );
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, runs } } };
+      });
+    },
+    { key, id: LATER },
+  );
+  await expect(workingLine(page)).toHaveCount(0);
+  await settle(page);
+  // The line took more room than the control has above the pointer: moved by it, it is missed.
+  expect(before.height - (await measured(page)).height).toBeGreaterThan(4);
+  await page.mouse.up();
+}
+
+test.describe("a press as the working line goes", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  for (const [motion, query] of [
+    ["", ""],
+    [", with reduced motion", "&motion=reduce"],
+  ])
+    test(`#5668: Allow pressed as an answer ends allows, and the chat follows its end again${motion}`, async ({
+      page,
+    }) => {
+      const key = "agent:otto:transcode-cache";
+      await openFixture(page, `scene=approval-run-ended${query}`);
+      await working(page, key);
+      const allow = page
+        .getByTestId("approval-card")
+        .getByRole("button", { name: "Allow once", exact: true });
+      await pressAsTheLineGoes(page, key, allow);
+      const decisions = () =>
+        page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.flatMap(
+            (command) => (command.type === "resolveApproval" ? [command.decision] : []),
+          ),
+        );
+      await expect.poll(decisions).toEqual(["allow-once"]);
+      await followsEnd(page);
+    });
+
+  test("#5668: a switch on a bot's page pressed as an answer ends is set, and the chat follows its end again", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed`);
+    const surface = page.getByTestId("interactive-page").frameLocator("iframe");
+    const toggle = surface.getByRole("switch", { name: BUDGET.toggle });
+    await expect(surface.locator("#left")).toHaveText(BUDGET.left.off);
+    await working(page, "agent:otto:disk-space");
+    // Started again if its row was drawn anew.
+    await expect(surface.locator("#left")).toHaveText(BUDGET.left.off);
+    // The app hears what the page's frame says in its order: once it has this, it has the press.
+    await page.evaluate(() =>
+      window.addEventListener("message", ({ data }) => {
+        if (data?.afterPress) document.documentElement.dataset.afterPress = "";
+      }),
+    );
+    await pressAsTheLineGoes(page, "agent:otto:disk-space", toggle, async () => {
+      await surface.locator("body").evaluate(() => parent.postMessage({ afterPress: true }, "*"));
+      await expect(page.locator("html[data-after-press]")).toHaveCount(1);
+    });
+    await expect(toggle).toBeChecked();
+    await expect(surface.locator("#left")).toHaveText(BUDGET.left.on);
+    await followsEnd(page);
+  });
+});

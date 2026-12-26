@@ -158,7 +158,8 @@ async function engine() {
         if (frame.t !== "task.events") continue;
         for (const event of frame.events as Frame[]) seen.push(event);
       }
-    })();
+      // It reads until the connection closes.
+    })().catch(() => {});
   };
   onTestFinished(() => close());
   await start();

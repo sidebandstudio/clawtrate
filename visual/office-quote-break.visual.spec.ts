@@ -14,6 +14,7 @@ import {
   para,
   run,
   table,
+  trailContactsDocx,
   zip,
 } from "../packages/ui/test/docx-fixtures.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -146,6 +147,27 @@ async function send(page: Page, words: string) {
 }
 
 for (const size of [WIDE, PHONE]) {
+  test.describe(`Word contacts at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1517: the email address stays selectable when a large picture is omitted", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=artifact-word&${OTTO_DISK}&panel=closed&access=write`, "dark");
+      await handOver(page, trailContactsDocx());
+      await show(page);
+      await expect(doc(page).getByRole("link")).toHaveCount(0);
+      await expect(doc(page).getByRole("img")).toHaveCount(0);
+      await settle(page);
+      await expect(reader(page).getByRole("region", { name: NAME })).toHaveScreenshot(
+        `word-contacts-dark-${size.name}.png`,
+      );
+      const contact = doc(page).getByText("Trail crew (crew@trails.example)", { exact: true });
+      await quote(page, contact);
+      await expect(chips(page).last()).toContainText("crew@trails.example");
+    });
+  });
+
   test.describe(`Word comments at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
     test("F-650: a note below a long paragraph comes into view and closing returns to its number", async ({

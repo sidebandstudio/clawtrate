@@ -1,6 +1,6 @@
 - status
 - region "Allowed without asking":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Allowed without asking" [level=3]
   - paragraph: Nothing yet. When you answer Always allow, it shows here.
   - status

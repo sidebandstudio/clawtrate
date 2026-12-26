@@ -19,6 +19,7 @@ import type {
   AgentLimits,
   AgentSession,
   LimitWindow,
+  NoticeEvent,
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
@@ -26,6 +27,7 @@ import type {
   TokensUsed,
   TurnChoice,
   TurnEndedEvent,
+  TurnFailure,
   TurnFile,
   TurnInput,
 } from "../adapter.ts";
@@ -34,6 +36,8 @@ import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
 import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
+import { homeOf } from "../paths.ts";
+import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
 import { addTokens, NO_TOKENS } from "../usage.ts";
@@ -47,7 +51,9 @@ import {
   limitedQueryOptions,
   queryOptions,
   refusedOption,
+  startedKept,
   startedLimited,
+  startsByVersion,
   ticketHookOutput,
   TOOL_SERVER_NAME,
   type QueryCallbacks,
@@ -55,7 +61,21 @@ import {
   type RunQuery,
 } from "./launch.ts";
 import { readClaudeLimits } from "./limits.ts";
+import {
+  folderChangedLine,
+  folderLook,
+  FolderSettingsError,
+  type FolderSetup,
+  folderSkillName,
+  inWorktree,
+  isFolderSkill,
+  NOTHING_SET,
+  startsAlike,
+} from "./plain.ts";
 import { AsyncQueue } from "./queue.ts";
+import { isLookName, mayStartAnother } from "./looks-settings.ts";
+import { TheirHooks } from "./their-hooks.ts";
+import { asksEveryTimeOn, goodFor, skillCommandsOn, worktreesOn } from "./version.ts";
 import { conversationUsed, loopUsed } from "./usage.ts";
 import type { Clock } from "../clock.ts";
 
@@ -68,10 +88,32 @@ export const CHANGE_DEADLINE_MS = 30_000;
  * because the program ended is its end, not a refusal.
  */
 export const REFUSAL_SETTLE_MS = 200;
+/** How long a look at the bot's folder may take, and then a change that holds the program. */
+export const LOOK_MS = 5000;
+/** How long a call waits for hooks set up in Claude Code of which one may run in the background. */
+export const THEIR_HOOKS_WAIT_MS = 500;
+/** What a turn ends with when its program can't go on as the bot's folder is now. */
+const FOLDER_CHANGED: TurnFailure = {
+  kind: "other",
+  message: folderChangedLine(true),
+  folderChanged: true,
+};
+/** The same when it can't be held to what the turn starts with. */
+const UPDATE_TO_ASK: TurnFailure = {
+  kind: "other",
+  message: "Update Claude Code to use Ask before changes.",
+};
+/** The same where it works in a git worktree, which that program is too old for. */
+const UPDATE_FOR_WORKTREE: TurnFailure = { ...UPDATE_TO_ASK, tooOldToAsk: true };
+/** Said when a call of a bot that asks ran with no answer that lets it. */
+const NOT_CHECKED: TurnFailure = {
+  kind: "other",
+  message:
+    "Claude Code took a step without checking with Clawtrate first, so this run was stopped. Send your message again. If it happens again, update Claude Code.",
+  notChecked: true,
+};
 /** The model Claude Code names on a message it made itself, such as its own error's. */
 const OWN_MESSAGE_MODEL = "<synthetic>";
-/** Why a limited session gives no answer when its program doesn't say it started as one. */
-const NOT_LIMITED = "Claude Code did not say it started with nothing to act with.";
 /** What a limited session's answer says in place of the account's address. */
 const ADDRESS_LEFT_OUT = "(address left out)";
 /** An address by its usual characters. Each part is bounded, so a long run of letters costs little. */
@@ -113,6 +155,8 @@ interface Turn {
   readonly messages: SDKUserMessage[];
   /** Uuids of this turn's messages that no result has answered yet, in the order sent. */
   outstanding: string[];
+  /** Claude Code reported a prompt of this turn as queued and has not started it yet. */
+  queued: boolean;
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
   begun: boolean;
   stopping: boolean;
@@ -152,12 +196,30 @@ interface ProgramTask {
   helper: string | undefined;
 }
 
+/** The version the program said it is, when it said one. */
+interface Said {
+  readonly said: string | undefined;
+}
+
 export interface SessionDeps {
   readonly executable: string;
   readonly run: RunQuery;
   readonly log: (line: string) => void;
   readonly newUuid: () => string;
   readonly clock: Clock;
+  /**
+   * How the program is started where the bot asks and its folder isn't plain (`plain.ts`), or
+   * where it asks every time.
+   */
+  readonly strict?: FolderSetup;
+  /** What the program said when it was asked its version for the first start; none when it wasn't. */
+  readonly version?: Said;
+  /** Asks the program its version now; none when it says none. */
+  readonly readVersion: () => Promise<string | undefined>;
+  /**
+   * How it would be started now. Fails with `FolderSettingsError` when that can't be told.
+   */
+  readonly heldFolder?: () => Promise<FolderSetup>;
   /** Gives each call of the engine's tool its ticket; `CLAUDE_ENGINE_TICKETS` when not given. */
   readonly engineTickets?: boolean;
 }
@@ -191,6 +253,17 @@ export class ClaudeSession implements AgentSession {
   /** Opened on a stored conversation that Claude Code has not yet confirmed. */
   #resuming: boolean;
   #missing = false;
+  /** Whether the program as it was last started has said anything. */
+  #heard = false;
+  /** Why the program ended when it had said nothing, while and once it is asked its version. */
+  #early: Promise<TurnFailure> | undefined;
+  /** What the bot's folder sets up, as last looked at, and as it was when the program started. */
+  #setup: FolderSetup;
+  #started: FolderSetup = NOTHING_SET;
+  /** What the program said its version is, asked for its last start; none when it wasn't asked. */
+  #version: Said | undefined;
+  /** What was last said of the folder's settings, as JSON. */
+  #setupSaid: string | undefined;
   /** Opened on a stored conversation that has not turned out gone: it holds what was said. */
   #resumed: boolean;
   /** The model, effort and speed Claude Code was last told; a new start is given them. */
@@ -208,10 +281,17 @@ export class ClaudeSession implements AgentSession {
   readonly #engineToolsSaid = new Set<string>();
   /** The agent sessions whose model has been said: none is said again. */
   readonly #modelSaid = new Set<string>();
-  /** The program of an `answersOnly` session said it started as one: its answer may be given. */
-  #limited = false;
+  /**
+   * The program of an `answersOnly` session, or of one kept to the bot's folder, said it started as
+   * one: what it does may be taken.
+   */
+  #fits = false;
   /** The address of the account the program is signed in to, once it has said. */
   #address: string | undefined;
+  /** What the hooks set up in the program say of the calls under way. */
+  readonly #theirs = new TheirHooks();
+  /** The calls the program said it makes, by their `tool_use_id`, until each has its result. */
+  readonly #called = new Set<string>();
   /** The tasks this program said it runs and has not said ended, by Claude Code's own id. */
   readonly #tasks = new Map<string, ProgramTask>();
   /**
@@ -219,10 +299,17 @@ export class ClaudeSession implements AgentSession {
    * started with none: nothing they ask or do is taken, on a later turn either.
    */
   readonly #pastHelpers = new Set<string>();
+  /**
+   * Task notices seen outside a begun turn and not yet paired with an untagged empty zero-turn
+   * result or cleared when a turn starts.
+   */
+  #taskNotices = 0;
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
     this.#deps = deps;
+    this.#setup = deps.strict ?? NOTHING_SET;
+    this.#version = deps.version;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
       this.#asks.blocked(id),
@@ -238,6 +325,22 @@ export class ClaudeSession implements AgentSession {
       input.asksEveryTime,
       input.ownFolderOnly,
       connectedAsks(input),
+      asksBeforeChanges(input) || asksForAll(input)
+        ? {
+            look: (cwd) => this.#inTime(folderLook(input.cwd, input.env, cwd), "late"),
+            skillName: (name) => folderSkillName(name, this.#started.skills),
+            isOwnSkill: (name) => this.#inTime(isFolderSkill(input.cwd, input.env, name), false),
+            hold: () => this.#hold(),
+            holds: () => this.#fitsFolder(),
+            worktrees: () => this.#worktrees(),
+            needsNewer: (cwd) => this.#needsNewer(cwd),
+            answeredElsewhere: () => this.#answeredElsewhere(),
+            startsAnother: (programs, cwd) => this.#startsAnother(programs, cwd),
+            theirs: (signal) => this.#theirs.of(signal, () => this.#waitedForTheirs()),
+          }
+        : undefined,
+      deps.strict !== undefined,
+      homeOf(input.env),
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -271,6 +374,7 @@ export class ClaudeSession implements AgentSession {
       id: input.turnId,
       messages: [],
       outstanding: [],
+      queued: false,
       begun: false,
       stopping: false,
       choosing: false,
@@ -285,6 +389,18 @@ export class ClaudeSession implements AgentSession {
     this.#limit = undefined;
     this.#translator.lastError = undefined;
     this.#emit({ type: "turn_started", turnId: turn.id });
+    if (this.#early !== undefined) {
+      const failure = await this.#early;
+      return this.#turn === turn ? this.#over(failure) : undefined;
+    }
+    if (asksBeforeChanges(this.#input) || asksForAll(this.#input)) {
+      turn.choosing = true;
+      const refused = await this.#fitFolder(turn, input);
+      turn.choosing = false;
+      if (this.#turn !== turn) return;
+      if (turn.stopping || this.#early !== undefined) return turn.ended;
+      if (refused !== undefined) return this.#folderChanged(turn, refused);
+    }
     if (input.choice !== undefined) {
       turn.choosing = true;
       const changed = await this.#change(input.choice, turn);
@@ -292,7 +408,7 @@ export class ClaudeSession implements AgentSession {
       // Stopped, closed or ended by the program's end meanwhile.
       if (this.#turn !== turn) return;
       // Its prompt never goes: this returns once the turn has ended, as for one stopped at once.
-      if (turn.stopping) return turn.ended;
+      if (turn.stopping || this.#early !== undefined) return turn.ended;
       if (changed === "refused") {
         // Claude Code would not take it; its words are not passed on.
         return this.#endTurn(turn, { outcome: "failed", failure: { kind: "model_refused" } });
@@ -311,6 +427,242 @@ export class ClaudeSession implements AgentSession {
     const message = this.#message(forConversation(input, this.#resumed));
     if (this.#resumed && input.history !== undefined) turn.given = { uuid: message.uuid!, input };
     this.#push(turn, message);
+  }
+
+  /** Whether Claude Code says `/name` runs one of its own commands (see `#offered`). */
+  async #isProgramsOwn(name: string, turn: Turn): Promise<boolean> {
+    if (!KEPT_OWN_COMMANDS.claude!.includes(name)) return false;
+    const late = this.#deps.clock.sleep(CHANGE_DEADLINE_MS);
+    await Promise.race([this.#initialized, this.#queryEnded, turn.ended, late]);
+    const { rows, names, skills } = this.#offers;
+    const named = (rows ?? []).filter((row) => row?.name === name);
+    const own =
+      named.length > 0 ? named : (rows ?? []).filter((row) => row?.aliases?.includes(name));
+    // Of two rows with one name, Claude Code runs the one it marks.
+    if (rows?.some((row) => row?.builtin === true)) return own.some((row) => row.builtin === true);
+    return (own.length === 1 || names?.includes(name) === true) && !skills.includes(name);
+  }
+
+  /** What `looked` says, or `late` when it takes too long. */
+  #inTime<T>(looked: Promise<T>, late: T): Promise<T> {
+    return Promise.race([looked, this.#deps.clock.sleep(LOOK_MS).then(() => late)]);
+  }
+
+  /**
+   * Looks at the bot's folder for a turn that begins, and starts the program again in the same
+   * conversation when it is to be started otherwise now. Gives why the bot can't work, if it can't.
+   */
+  async #fitFolder(turn: Turn, input: TurnInput): Promise<TurnFailure | undefined> {
+    let starts = true;
+    let held = true;
+    if (asksBeforeChanges(this.#input)) {
+      const name = input.command === true ? /^\s*\/(\S+)/u.exec(input.text)?.[1] : undefined;
+      starts =
+        name === undefined ||
+        (await this.#isProgramsOwn(name, turn)) ||
+        (await this.#asks.startsWith(name));
+      held = await this.#asks.held(this.#input.cwd);
+    }
+    const again = await this.#lookAgain();
+    if (typeof again === "object") return again;
+    if (this.#turn !== turn || turn.stopping) return undefined;
+    if (again) this.#startAgain(turn);
+    else if (!starts) return UPDATE_TO_ASK;
+    else if (!held) return this.#cantHold();
+    if (this.#turn === turn) this.#saySetup();
+    return undefined;
+  }
+
+  /** Whether the program is to be started again for what the folder sets up now, or why it can't. */
+  async #lookAgain(): Promise<boolean | TurnFailure> {
+    if (!this.#holdsFolder()) return false;
+    try {
+      this.#setup = (await this.#deps.heldFolder?.()) ?? NOTHING_SET;
+    } catch (error) {
+      return error instanceof FolderSettingsError
+        ? { kind: "other", message: error.message }
+        : FOLDER_CHANGED;
+    }
+    if (startsAlike(this.#setup, this.#started)) return false;
+    return asksEveryTimeOn(await this.#readVersion()) || (await this.#cantHold());
+  }
+
+  /** Why the program can't go on in the bot's folder. */
+  async #cantHold(): Promise<TurnFailure> {
+    return (await this.#needsNewer(this.#input.cwd)) ? UPDATE_FOR_WORKTREE : FOLDER_CHANGED;
+  }
+
+  /** Whether a call in `cwd` runs in a git worktree, on a program known to be too old for that. */
+  async #needsNewer(cwd: string): Promise<boolean> {
+    const { cwd: folder, env } = this.#input;
+    const looked = inWorktree(folder, env, cwd).catch(() => false);
+    if (!(await this.#inTime(looked, false))) return false;
+    const version = await this.#deps.readVersion();
+    return goodFor(version) !== undefined && !worktreesOn(version);
+  }
+
+  /** Whether the program that runs is new enough to work in a git worktree. */
+  async #worktrees(): Promise<boolean> {
+    return worktreesOn(this.#version?.said ?? (await this.#deps.readVersion()));
+  }
+
+  /** Asks the program its version, right before a start that goes by it. */
+  async #readVersion(): Promise<string | undefined> {
+    this.#version = { said: await this.#deps.readVersion() };
+    return this.#version.said;
+  }
+
+  /** Whether what the bot's folder sets up is looked at, and only the person's answers count. */
+  #holdsFolder(): boolean {
+    return this.#asks.strict || asksForAll(this.#input);
+  }
+
+  /** Whether the running program has nothing of the bot's folder that can't be held to an answer. */
+  async #fitsFolder(): Promise<boolean | "late"> {
+    try {
+      const { without } = (await this.#deps.heldFolder?.()) ?? NOTHING_SET;
+      return without.every((source) => this.#started.without.includes(source));
+    } catch (error) {
+      return error instanceof FolderSettingsError && error.refusal === "unchecked" && "late";
+    }
+  }
+
+  /** Says once what the folder's settings mean for the bot: the one thing that matters most. */
+  #saySetup() {
+    if (asksForAll(this.#input)) return;
+    const { missing, skillsOut: skills, servers } = this.#setup;
+    const mark = [...(missing ?? []), ...(skills ? [`${skills}-skills`] : [])].join() || "none";
+    const notice: NoticeEvent["notice"] | undefined =
+      missing !== undefined
+        ? { kind: "folder_settings_off", helpers: false, mark, missing, ...(skills && { skills }) }
+        : this.#asks.strict && servers.length > 0
+          ? { kind: "folder_tools_off" }
+          : this.#asks.folderAsks
+            ? { kind: "folder_asks_each" }
+            : undefined;
+    const said = JSON.stringify(notice);
+    if (notice === undefined || said === this.#setupSaid) return;
+    this.#setupSaid = said;
+    this.#emit({ type: "notice", notice });
+  }
+
+  /** Starts the program again for the folder as last looked at, in the same conversation. */
+  #startAgain(turn: Turn) {
+    const query = this.#query;
+    const conversation = this.#state.agentSessionId;
+    this.#query = null;
+    this.#prompts.end();
+    query?.close();
+    this.#resuming = conversation !== undefined;
+    this.#resumed = conversation !== undefined;
+    this.#fits = false;
+    if (asksBeforeChanges(this.#input)) this.#asks.startedStrict();
+    try {
+      this.#start(conversation);
+    } catch {
+      return this.#finish();
+    }
+    // What was steered in meanwhile.
+    turn.queued = false;
+    turn.outstanding = [];
+    for (const message of turn.messages.splice(0)) this.#push(turn, message);
+  }
+
+  /** Has only the person's answers count in the program, running or not yet; whether that holds. */
+  async #hold(): Promise<boolean | "late"> {
+    if (!asksEveryTimeOn(await this.#deps.readVersion())) return false;
+    const taken = this.#query?.applyFlagSettings({ disableAllHooks: true }).then(
+      () => true,
+      () => false,
+    );
+    // First that, whatever the look says. Without a program yet, it is started so (`queryOptions`).
+    const held = taken === undefined || (await this.#inTime(taken, false));
+    const fits = await this.#fitsFolder();
+    return fits === true ? held : fits;
+  }
+
+  /**
+   * Whether a hook set up in Claude Code may answer what it asks here. Asked for each call, as a
+   * setting can change while the program runs. Yes when it doesn't say, or not in time.
+   */
+  async #answeredElsewhere(): Promise<boolean> {
+    // None of them runs there (`queryOptions`).
+    if (connectedAsks(this.#input).length > 0) return false;
+    const hooks = await this.#hooksThere();
+    return hooks?.some((hook) => hook?.event === "PermissionRequest") ?? true;
+  }
+
+  /** The hooks set up in the program; undefined when it doesn't list them in time. */
+  async #hooksThere() {
+    const listing = this.#query?.getHooksListing?.().catch(() => undefined);
+    const hooks = listing && (await this.#inTime(listing, undefined))?.hooks;
+    return Array.isArray(hooks) ? hooks : undefined;
+  }
+
+  /**
+   * How long a call waits for the hooks set up in the program: until each has ended, unless one of
+   * them may run in the background, which may never end and which the program doesn't wait for.
+   */
+  async #waitedForTheirs(): Promise<void> {
+    const hooks = await this.#hooksThere();
+    const passing = (hook: NonNullable<typeof hooks>[number]) =>
+      hook?.event === "PreToolUse" && hook.runsInBackground === true;
+    if (hooks !== undefined && !hooks.some(passing)) return new Promise(() => {});
+    await this.#deps.clock.sleep(THEIR_HOOKS_WAIT_MS);
+  }
+
+  /** Whether one of `programs` may start another for a look. Yes when that isn't known in time. */
+  async #startsAnother(programs: ReadonlySet<string>, cwd: string): Promise<boolean> {
+    if (!programs.has("git") && !programs.has("rg")) return false;
+    // A command has what Claude Code's settings add to the environment, as they are now.
+    const asked = this.#query?.getSettings?.().catch(() => undefined);
+    const settings = asked && (await this.#inTime(asked, undefined));
+    if (settings?.effective === undefined) return true;
+    const env = Object.fromEntries(
+      [this.#input.env, settings.effective.env ?? {}]
+        .flatMap((each) => Object.entries(each))
+        .filter(([name]) => isLookName(name)),
+    );
+    return this.#inTime(mayStartAnother(programs, env, cwd), true);
+  }
+
+  /**
+   * Whether every call of a bot that asks which now gave its result had been let through here. The
+   * run ends at the first that hadn't, with whatever else the program does, and says so.
+   */
+  #checked(message: SDKMessage): boolean {
+    if (this.#input.permissionMode !== "ask" || this.#input.answersOnly === true) return true;
+    if (message.type === "assistant") {
+      for (const block of message.message.content)
+        if (block.type === "tool_use") this.#called.add(block.id);
+      return true;
+    }
+    if (message.type !== "user" || !Array.isArray(message.message.content)) return true;
+    return message.message.content.every(
+      (block) =>
+        block.type !== "tool_result" ||
+        this.#gaveResult(block.tool_use_id) ||
+        !this.#called.delete(block.tool_use_id) ||
+        // Refused, called off or failed: what didn't run has no answer to wait for.
+        !(this.#asks.ranUnasked(block.tool_use_id) && block.is_error !== true),
+    );
+  }
+
+  #gaveResult(toolUseId: string): void {
+    this.#theirs.ended(
+      toolUseId,
+      [...this.#called].some((id) => id !== toolUseId),
+    );
+  }
+
+  /** Ends the turn and the program: the next turn opens one for the bot's folder as it is then. */
+  #folderChanged(turn: Turn | null, failure = FOLDER_CHANGED) {
+    this.#stopRun(turn, failure);
+  }
+
+  #stopRun(turn: Turn | null, failure: TurnFailure) {
+    if (turn) this.#endTurn(turn, { outcome: "failed", failure });
+    void this.close();
   }
 
   /**
@@ -385,7 +737,7 @@ export class ClaudeSession implements AgentSession {
         this.#endTask(turn, id);
       }
       // Nothing reached Claude Code yet: it has nothing to answer for the turn.
-      if (turn.choosing) {
+      if (turn.choosing || this.#early !== undefined) {
         turn.answered = true;
         this.#settle(turn);
       } else if (turn.begun) this.#interrupt();
@@ -444,13 +796,29 @@ export class ClaudeSession implements AgentSession {
           ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer, within)
           : answer;
       },
-      beforeTool: (hookInput) =>
-        this.#asks.beforeTool(
-          input.ownFolderOnly === true
-            ? this.#turnOf(hookInput.agent_id)
-            : (this.#turn?.id ?? null),
+      beforeTool: async (hookInput, _id, { signal }) => {
+        const turnId = this.#turnOf(hookInput.agent_id);
+        const within = this.#within(hookInput.agent_id);
+        if (hookInput.hook_event_name === "PreToolUse") this.#theirs.starts(hookInput.tool_use_id);
+        const answer = await this.#asks.beforeTool(
+          input.ownFolderOnly === true ? turnId : (this.#turn?.id ?? null),
           hookInput,
-        ),
+          { turnId, within, signal },
+        );
+        if (this.#asks.needsNewer) this.#stopRun(this.#turn, UPDATE_FOR_WORKTREE);
+        return answer;
+      },
+      beforeAsking: async (hookInput) => this.#asks.beforeAsking(hookInput),
+      // The bot's folder is looked at before the next call, as a call can have changed it.
+      ...(asksBeforeChanges(input) && {
+        afterTool: async (hookInput: HookInput) => {
+          if ("tool_use_id" in hookInput && hookInput.tool_use_id !== undefined)
+            this.#gaveResult(hookInput.tool_use_id);
+          if (this.#asks.ranOther(hookInput)) this.#stopRun(this.#turn, NOT_CHECKED);
+          await this.#asks.held(hookInput.cwd).catch(() => {});
+          return {};
+        },
+      }),
       ...((this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer?.ticket
         ? {
             ticketTool: async (hookInput: HookInput) =>
@@ -465,18 +833,24 @@ export class ClaudeSession implements AgentSession {
       stderr,
     };
     const { executable } = this.#deps;
+    const strict = this.#holdsFolder() ? this.#setup : undefined;
+    this.#started = strict ?? NOTHING_SET;
     const options =
       input.answersOnly === true
         ? limitedQueryOptions(input, executable, stderr)
-        : queryOptions(input, executable, callbacks);
+        : queryOptions(input, executable, callbacks, strict, skillCommandsOn(this.#version?.said));
     this.#prompts = new AsyncQueue<SDKUserMessage>();
     this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
       this.#asks.blocked(id),
     );
     this.#answering = null;
     this.#stderr = "";
+    this.#heard = false;
+    this.#early = undefined;
     // What a program runs ends with it; a new one says what it runs from its start.
     this.#tasks.clear();
+    this.#theirs.clear();
+    this.#taskNotices = 0;
     const waits = input.beforeActing !== undefined || input.answersOnly === true;
     const prompt = waits ? this.#deliver(this.#prompts) : this.#prompts;
     const query = this.#deps.run({ prompt, options });
@@ -549,6 +923,7 @@ export class ClaudeSession implements AgentSession {
     try {
       for await (const message of query) {
         if (this.#query !== query) return;
+        this.#heard = true;
         this.#handle(message);
       }
     } catch {
@@ -562,14 +937,20 @@ export class ClaudeSession implements AgentSession {
     const stamp = stampOf(message);
     if (stamp.length > 0) this.#answering = this.#owner(stamp);
     const turn = this.#turn;
+    if (turn && !turn.begun && this.#queued(turn, message)) turn.queued = true;
     if (turn && !turn.begun && this.#took(turn, message)) {
       turn.begun = true;
+      turn.queued = false;
+      this.#taskNotices = 0;
       if (turn.stopping) this.#interrupt();
     }
-    if (this.#input.answersOnly === true && this.#withholds(message)) return;
+    if (this.#withholds(message, stamp)) return;
+    this.#theirs.took(message);
+    if (!this.#checked(message)) return this.#stopRun(this.#turn, NOT_CHECKED);
     if (message.type === "system" && message.subtype === "init") {
       this.#resuming = false;
       const servers = toolServersOf(message.mcp_servers);
+      if (this.#holdsFolder() && this.#folderServerOn(servers)) return this.#folderChanged(turn);
       const server = servers.find((entry) => entry.name === TOOL_SERVER_NAME);
       if (server?.status === "failed") {
         this.#deps.log(`Claude Code could not reach tool server "${TOOL_SERVER_NAME}"`);
@@ -608,7 +989,7 @@ export class ClaudeSession implements AgentSession {
     }
     if (message.type === "result") return this.#result(message, stamp);
     if (message.type === "assistant") this.#answeredBy(message);
-    if (turn && this.#answering !== "ended") {
+    if (turn && this.#answering !== "ended" && !turn.queued) {
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
   }
@@ -637,21 +1018,31 @@ export class ClaudeSession implements AgentSession {
   /**
    * Of a limited session, takes the first frame itself: nothing in it is the bot's to show or the
    * engine's to resume. When that frame says the program has something to act with, or an answer
-   * comes before it, the turn ends with none and the program is ended.
+   * comes before it, the turn ends with none and the program is ended. So it is in a session kept to
+   * the bot's folder when that frame, of a later turn too, says it has a tool that isn't on its list
+   * nor the engine's own; one that fits goes on to the engine.
    */
-  #withholds(message: SDKMessage): boolean {
+  #withholds(message: SDKMessage, stamp: readonly string[]): boolean {
+    const limited = this.#input.answersOnly === true;
+    if (!limited && this.#input.ownFolderOnly !== true) return false;
     if (message.type === "system" && message.subtype === "init") {
-      this.#limited = startedLimited(message, this.#offers.rows ?? []);
-      if (this.#limited) return true;
+      this.#fits = limited
+        ? startedLimited(message, this.#offers.rows ?? [])
+        : startedKept(message, engineServer(this.#input)?.name);
+      if (this.#fits) return limited;
     } else {
+      const ignored =
+        message.type === "result" && this.#unrelatedResult(this.#turn, message, stamp) !== false;
       const answers =
         message.type === "assistant" ||
         message.type === "stream_event" ||
-        (message.type === "result" && !message.is_error);
-      if (this.#limited || !answers) return false;
+        (message.type === "result" && !message.is_error && !ignored);
+      if (this.#fits || !answers) return false;
     }
     if (this.#turn) {
-      const failure = { kind: "other", message: NOT_LIMITED } as const;
+      const failure = limited
+        ? ({ kind: "other", notLimited: true } as const)
+        : ({ kind: "other", notKept: true } as const);
       this.#endTurn(this.#turn, { outcome: "failed", failure });
     }
     void this.close();
@@ -684,7 +1075,8 @@ export class ClaudeSession implements AgentSession {
         ? []
         : [
             {
-              name: row.name,
+              // Of a skill of the folder's the name it has there, however it was given.
+              name: this.#nameThere(row.name),
               kind: skills.has(row.name) ? "skill" : "command",
               description: row.description,
               hint: row.argumentHint,
@@ -701,6 +1093,21 @@ export class ClaudeSession implements AgentSession {
     this.#emit({ type: "commands", commands });
   }
 
+  /** `name`, without the plugin's before it for a skill of the folder's that was given as one. */
+  #nameThere(name: string): string {
+    const plugin = folderSkillName(name, this.#started.skills);
+    return plugin === name ? name : name.slice(name.indexOf(":") + 1);
+  }
+
+  /** Whether a tool server the bot's folder brings started, where they stay off. */
+  #folderServerOn(servers: readonly ToolServer[]): boolean {
+    return servers.some(
+      ({ name, status, source }) =>
+        status !== "disabled" &&
+        (source === undefined ? this.#setup.servers.includes(name) : source === "project"),
+    );
+  }
+
   /** Reports the tools the first frame lists and its tool servers, when they differ from the last report. */
   #tools(given: unknown, servers: readonly ToolServer[]) {
     // A frame that lists none says nothing of them.
@@ -711,7 +1118,10 @@ export class ClaudeSession implements AgentSession {
     const tools = [
       ...new Set([
         ...names.filter((name) => !own(name)),
-        ...servers.flatMap(({ name }) => (name === engine ? [] : [`mcp__${name}`])),
+        // One with two underscores in its name would read as a tool of another server.
+        ...servers
+          .filter(({ name }) => name !== engine && ruleKind(`mcp__${name}`) === "server")
+          .map(({ name }) => `mcp__${name}`),
       ]),
     ];
     const shown = JSON.stringify(tools);
@@ -784,6 +1194,12 @@ export class ClaudeSession implements AgentSession {
     return "ended";
   }
 
+  /** Whether Claude Code reports one of `turn`'s messages as queued before starting it. */
+  #queued(turn: Turn, message: SDKMessage): boolean {
+    const queued = queuedUuidOf(message);
+    return queued !== undefined && turn.outstanding.includes(queued);
+  }
+
   /**
    * Whether this frame shows Claude Code has taken the turn's prompt: a frame stamped with one of
    * its uuids, or, from a Claude Code that stamps nothing, the first reply from the model. A hook's
@@ -791,8 +1207,36 @@ export class ClaudeSession implements AgentSession {
    */
   #took(turn: Turn, message: SDKMessage): boolean {
     if (this.#answering === turn) return true;
-    if (this.#answering !== null) return false;
+    if (this.#answering !== null || turn.queued) return false;
     return message.type === "assistant" || message.type === "stream_event";
+  }
+
+  /**
+   * Whether an unstamped result is not for `turn`: an empty zero-turn result from an earlier task
+   * notice before `turn` began, a non-human origin result that folded no user message in, a success
+   * result while `turn`'s prompt is still queued, or a success result before `turn` began while
+   * user work is still queued (`queued_turn_count > 0`).
+   */
+  #unrelatedResult(
+    turn: Turn | null,
+    result: SDKResultMessage,
+    stamp: readonly string[],
+  ): "task_notice" | "other" | false {
+    if (stamp.length > 0 || this.#answering === "ended") return false;
+    if ((!turn || !turn.begun) && this.#taskNotices > 0 && isEmptyZeroTurnSuccess(result)) {
+      return "task_notice";
+    }
+    if (
+      result.origin !== undefined &&
+      result.origin.kind !== "human" &&
+      result.origin.kind !== "unclassified"
+    ) {
+      return "other";
+    }
+    if (!turn || result.subtype !== "success" || result.is_error) return false;
+    if (!turn.begun && turn.queued) return "other";
+    if (!turn.begun && hasQueuedTurns(result)) return "other";
+    return false;
   }
 
   /**
@@ -801,9 +1245,9 @@ export class ClaudeSession implements AgentSession {
    * consumed, a steer folded in between tool rounds included), but leaves them out on a zeroed or
    * failed-delivery result and from older Claude Codes. Such a result, with several messages
    * outstanding, is counted for one only when it is `error_during_execution`, the result of a
-   * turn cut short, after which the next message runs as a turn of its own with its own result.
-   * Any other kind ends the turn: a steer folded into a turn gets no result of its own, and
-   * waiting for one would wait for ever.
+   * turn cut short, after which the next message runs as a turn of its own with its own result,
+   * or when `queued_turn_count` says another user turn still waits. Any other kind ends the turn:
+   * a steer folded into a turn gets no result of its own, and waiting for one would wait for ever.
    */
   #result(result: SDKResultMessage, stamp: readonly string[]) {
     if (this.#resuming && isNotFound(result)) {
@@ -812,11 +1256,21 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     const answering = this.#answering;
-    this.#answering = null;
     const turn = this.#turn;
+    const unrelated = this.#unrelatedResult(turn, result, stamp);
+    if (unrelated !== false) {
+      if (unrelated === "task_notice") this.#taskNotices -= 1;
+      return;
+    }
+    this.#answering = null;
     if (!turn) return;
     // The result of a message of an ended turn, such as a steer that ran after a stop.
-    if (stamp.length > 0 ? answering !== turn : answering === "ended") return;
+    if (stamp.length > 0 ? answering !== turn : answering === "ended") {
+      if (stamp.length === 0 && this.#taskNotices > 0 && isEmptyZeroTurnSuccess(result)) {
+        this.#taskNotices -= 1;
+      }
+      return;
+    }
     this.#used(turn, result);
     if (turn.stopping) {
       // First what ends with the turn: past the wait, one of those still counted would end the program.
@@ -824,10 +1278,16 @@ export class ClaudeSession implements AgentSession {
       turn.answered = true;
       return this.#settle(turn);
     }
+    const moreQueued = result.subtype === "success" && !result.is_error && hasQueuedTurns(result);
     if (stamp.length > 0) {
       turn.outstanding = turn.outstanding.filter((uuid) => !stamp.includes(uuid));
-    } else if (result.subtype === "error_during_execution" && turn.outstanding.length > 1) {
+    } else if (
+      (result.subtype === "error_during_execution" || moreQueued) &&
+      turn.outstanding.length > 1
+    ) {
       turn.outstanding.shift();
+    } else if (moreQueued) {
+      return;
     } else {
       turn.outstanding = [];
     }
@@ -867,43 +1327,83 @@ export class ClaudeSession implements AgentSession {
       this.#emit({ type: "session", status: "ready", conversationGone: true });
       this.#prompts.end();
       if (this.#state.status === "closed") return;
-      try {
-        this.#start(undefined);
-      } catch {
-        return this.#finish();
-      }
-      if (turn) {
-        turn.begun = false;
-        turn.outstanding = [];
-        // The turn's own message, now with the conversation so far, which the new one holds none
-        // of; still under its uuid, as it was never answered.
-        const { given } = turn;
-        turn.given = undefined;
-        const messages = turn.messages
-          .splice(0)
-          .map((each) =>
-            given !== undefined && each.uuid === given.uuid
-              ? { ...this.#message(given.input), uuid: each.uuid }
-              : each,
-          );
-        for (const message of messages) this.#push(turn, message);
-      }
+      const looks = asksBeforeChanges(this.#input) || asksForAll(this.#input);
+      if (looks || startsByVersion(this.#input)) void this.#lookThenStart(turn);
+      else this.#startAnew(turn);
       return;
     }
     this.#finish();
   }
 
+  /** Starts the program again, once what its start goes by is looked at: its folder, its version. */
+  async #lookThenStart(turn: Turn | null) {
+    if (turn) turn.choosing = true;
+    const held = !asksBeforeChanges(this.#input) || (await this.#asks.held(this.#input.cwd));
+    const again = await this.#lookAgain();
+    // Asked already where the folder has it start otherwise.
+    if (again === false && startsByVersion(this.#input)) await this.#readVersion();
+    const unheld = again === false && !held ? await this.#cantHold() : undefined;
+    if (turn) turn.choosing = false;
+    if (this.#state.status === "closed") return;
+    if (typeof again === "object") return this.#folderChanged(this.#turn, again);
+    if (unheld !== undefined) return this.#folderChanged(this.#turn, unheld);
+    if (again && asksBeforeChanges(this.#input)) this.#asks.startedStrict();
+    this.#startAnew(this.#turn);
+  }
+
+  /** Starts the program on a conversation that begins, with the messages `turn` had sent. */
+  #startAnew(turn: Turn | null) {
+    try {
+      this.#start(undefined);
+    } catch {
+      return this.#finish();
+    }
+    if (turn) {
+      turn.begun = false;
+      turn.queued = false;
+      turn.outstanding = [];
+      // The turn's own message, now with the conversation so far, which the new one holds none
+      // of; still under its uuid, as it was never answered.
+      const { given } = turn;
+      turn.given = undefined;
+      const messages = turn.messages
+        .splice(0)
+        .map((each) =>
+          given !== undefined && each.uuid === given.uuid
+            ? { ...this.#message(given.input), uuid: each.uuid }
+            : each,
+        );
+      for (const message of messages) this.#push(turn, message);
+    }
+  }
+
   #finish() {
     this.#prompts.end();
     this.#tasks.clear();
+    if (refusedOption(this.#stderr)) return this.#over({ kind: "model_refused" });
+    if (this.#heard || this.#turn?.stopping || refusalNow(this.#input) !== undefined)
+      return this.#over({ kind: "process_ended" });
+    // Nothing reached the model. An old one ends so, and only then is a version asked that the start
+    // didn't go by.
+    const ended = (version: string | undefined): TurnFailure => ({
+      kind: "process_ended",
+      ...(goodFor(version) === "nothing" && { tooOld: true }),
+    });
+    if (this.#version !== undefined) return this.#over(ended(this.#version.said));
+    const early = this.#deps.readVersion().then(ended);
+    this.#early = early;
+    void early.then((failure) => {
+      // Too old with no turn yet: the next one says so.
+      const waits = this.#turn === null && "tooOld" in failure;
+      if (this.#early === early && !waits) this.#over(failure);
+    });
+  }
+
+  /** Ends the turn, if one goes on, with `failure`, and the session. */
+  #over(failure: TurnFailure) {
     const turn = this.#turn;
-    if (turn) {
-      const kind = refusedOption(this.#stderr) ? "model_refused" : "process_ended";
-      this.#endTurn(
-        turn,
-        turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: { kind } },
-      );
-    }
+    if (turn)
+      this.#endTurn(turn, turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure });
     this.#emit({ type: "session", status: "closed" });
   }
 
@@ -1002,6 +1502,7 @@ export class ClaudeSession implements AgentSession {
         return true;
       }
       case "task_notification":
+        if (turn === null || !turn.begun) this.#taskNotices += 1;
         this.#taskEnded(message.task_id);
         return true;
       case "background_tasks_changed": {
@@ -1089,6 +1590,7 @@ export class ClaudeSession implements AgentSession {
   #endTurn(turn: Turn, ending: Ending) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    this.#taskNotices = 0;
     this.#endHelpers();
     this.#foregroundEnded();
     for (const message of turn.messages) this.#endedUuids.add(message.uuid!);
@@ -1097,6 +1599,8 @@ export class ClaudeSession implements AgentSession {
     for (const event of this.#open.settle(turn.id)) this.#emit(event);
     this.#emit({ type: "turn_ended", turnId: turn.id, ...ending } as TurnEndedEvent);
     turn.end();
+    // Its calls were refused for the folder as it is now: the next turn opens the program anew.
+    if (this.#asks.unheld) void this.close();
   }
 
   /** Every string a person reads has the secrets taken out. Nothing follows the closed event. */
@@ -1116,7 +1620,16 @@ export class ClaudeSession implements AgentSession {
 interface ToolServer {
   readonly name: string;
   readonly status?: unknown;
+  readonly source?: unknown;
 }
+
+/** Whether the bot asks before changes of its own setting, and isn't held to more than that. */
+export const asksBeforeChanges = (input: OpenSessionInput): boolean =>
+  input.permissionMode === "ask" && input.asksEveryTime !== true && input.answersOnly !== true;
+
+/** Whether it asks before each thing it does, for work that came from elsewhere. */
+export const asksForAll = (input: OpenSessionInput): boolean =>
+  input.permissionMode === "ask" && input.asksEveryTime === true && input.answersOnly !== true;
 
 /** The first frame's tool servers, each an object with a name; anything else is left out. */
 function toolServersOf(given: unknown): ToolServer[] {
@@ -1150,4 +1663,27 @@ function isNotFound(result: SDKResultMessage): boolean {
     result.startup_failure_reason === "resume_target_not_found" ||
     result.errors.some((error) => error.startsWith(NOT_FOUND))
   );
+}
+
+function queuedUuidOf(message: SDKMessage): string | undefined {
+  const frame = message as unknown as Record<string, unknown>;
+  return frame.type === "command_lifecycle" &&
+    frame.state === "queued" &&
+    typeof frame.command_uuid === "string"
+    ? frame.command_uuid
+    : undefined;
+}
+
+function isEmptyZeroTurnSuccess(result: SDKResultMessage): boolean {
+  return (
+    result.subtype === "success" &&
+    !result.is_error &&
+    result.num_turns === 0 &&
+    result.result === "" &&
+    result.local_command === undefined
+  );
+}
+
+function hasQueuedTurns(result: SDKResultMessage): boolean {
+  return typeof result.queued_turn_count === "number" && result.queued_turn_count > 0;
 }

@@ -1,6 +1,6 @@
 - status
 - region "Bot teams":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Bot teams" [level=3]
   - button "Describe a team"
   - button "New team"

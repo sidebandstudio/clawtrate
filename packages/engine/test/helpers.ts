@@ -1,17 +1,39 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
+import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** A search went through every message for each page before `SEARCH_ORDER_MIGRATION`. */
+export const BEFORE_SEARCH_ORDER = "DROP INDEX messages_by_time;";
+/** No record kept who made the code a device joined with before `MADE_BY_MIGRATION`. */
+export const BEFORE_MADE_BY = `${BEFORE_SEARCH_ORDER} ALTER TABLE devices DROP COLUMN made_by;`;
+/** Every mark was the chat's own, for everyone, before its migration (`UNREAD_CHATS_MIGRATION`). */
+export const BEFORE_UNREAD_CHATS = `${BEFORE_MADE_BY} DROP TABLE unread_chats;`;
+/** No record kept whose a routine of several people's words is before `KEPT_FOR_MIGRATION`. */
+export const BEFORE_KEPT_FOR = `${BEFORE_UNREAD_CHATS} ALTER TABLE check_ins DROP COLUMN kept_for;`;
+/**
+ * No record kept the bots others deleted, or which device a bot was changed from, before its
+ * migration (`DELETED_BOTS_MIGRATION`).
+ */
+export const BEFORE_DELETED_BOTS = `${BEFORE_KEPT_FOR} DROP TABLE deleted_bots;
+  ALTER TABLE bot_changes DROP COLUMN device_id;
+  ALTER TABLE bot_changes DROP COLUMN device_name;
+  ALTER TABLE bot_changes DROP COLUMN devices_differ;`;
+/** No bot could read its linked Slack channel before its migration (`CHANNEL_READ_MIGRATION`). */
+export const BEFORE_CHANNEL_READ = `${BEFORE_DELETED_BOTS}
+  ALTER TABLE chat_links DROP COLUMN reads;
+  ALTER TABLE chat_events DROP COLUMN read_of; ALTER TABLE chat_events DROP COLUMN read_at;
+  ALTER TABLE chat_events DROP COLUMN read_count; ALTER TABLE chat_events DROP COLUMN read_last;`;
 /** No record kept who changed what of a bot before its migration (`BOT_CHANGES_MIGRATION`). */
-export const BEFORE_BOT_CHANGES =
-  "DROP TABLE bot_changes; ALTER TABLE turns DROP COLUMN files_before;";
+export const BEFORE_BOT_CHANGES = `${BEFORE_CHANNEL_READ}
+  DROP TABLE bot_changes; ALTER TABLE turns DROP COLUMN files_before;`;
 /** No message kept a bot's change to a setting beside its sentence before `SETTING_LINES_MIGRATION`. */
 export const BEFORE_SETTING_LINES = `${BEFORE_BOT_CHANGES}
   DROP INDEX messages_by_change; ALTER TABLE messages DROP COLUMN change_json;`;
@@ -85,7 +107,7 @@ export const BEFORE_PEOPLE = `${BEFORE_RUN_USE} DROP TABLE people; ALTER TABLE d
   DROP INDEX tasks_by_person; ALTER TABLE tasks DROP COLUMN person_id;
   ALTER TABLE requests DROP COLUMN answered_by; ALTER TABLE files DROP COLUMN person_id;`;
 /** A person of the team, a stand-in written into the row: with one, the engine has a team. */
-export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 0): void {
+export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 1): void {
   db.prepare("INSERT INTO people (id, name, role, added_at) VALUES (?, ?, ?, ?)").run(
     id,
     id,
@@ -93,13 +115,17 @@ export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt
     addedAt,
   );
 }
-/** A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after. */
+/**
+ * A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after.
+ * Nobody's is from before the team, unless `joinedAt` says otherwise.
+ */
 export function addDevice(
   record: EngineRecord,
   db: DatabaseSync,
   person: string | null,
   scopes: Scope[],
   ownerDevice = false,
+  joinedAt = person === null ? 0 : Date.now(),
 ): string {
   const token = randomBytes(32).toString("base64url");
   const id = randomUUID();
@@ -111,7 +137,7 @@ export function addDevice(
     scopes,
     tokenHash: createHash("sha256").update(token).digest("hex"),
     host: null,
-    createdAt: Date.now(),
+    createdAt: joinedAt,
     lastSeenAt: Date.now(),
     claimed: true,
     pushAddress: null,
@@ -226,7 +252,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_CHANGES;
+export const BEFORE_LAST_MIGRATION = BEFORE_SEARCH_ORDER;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -588,6 +614,36 @@ export function recordAt(raw: DatabaseSync, version: number): void {
   raw.exec("DETACH kept; PRAGMA foreign_keys = ON");
 }
 
+/**
+ * Clears in `raw` what a newer engine writes on its own that a release at schema `version` never
+ * did, so `recordAt` takes the record back as that release kept it: when a waited reply was given,
+ * who named a task, in its row and in the event that made it, and T3 Code's switch, which
+ * `settings.set` writes as off. Each only where this engine's record has it and that schema
+ * doesn't.
+ */
+export function asReleaseWrote(raw: DatabaseSync, version: number): void {
+  const target = new DatabaseSync(":memory:");
+  try {
+    migrateTo(target, version);
+    const has = (db: DatabaseSync, table: string, column: string) =>
+      db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !==
+      undefined;
+    /** Clears `table.column` where only this engine's record has it; whether it did. */
+    const cleared = (table: string, column: string) => {
+      if (!has(raw, table, column) || has(target, table, column)) return false;
+      raw.exec(`UPDATE "${table}" SET "${column}" = NULL`);
+      return true;
+    };
+    cleared("handoffs", "given_at");
+    cleared("settings", "t3_code");
+    if (cleared("tasks", "title_person"))
+      raw.exec(`UPDATE events SET payload_json = json_remove(payload_json, '$.titledBy')
+        WHERE json_extract(payload_json, '$.titledBy') IS NOT NULL`);
+  } finally {
+    target.close();
+  }
+}
+
 /** Open this test's record without adding a bot. Only a new file gets the empty schema. */
 export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
   if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
@@ -650,3 +706,27 @@ export const taskIdOf = (result: ReturnType<typeof createTask>): string => {
   if (taskId == null) throw new Error("no task was created");
   return taskId;
 };
+
+/**
+ * Another copy of the record in `home`, with its private second name, and a record set aside, both
+ * kept until `until` and on the list of files written, as a copy that couldn't be removed when the
+ * next was made stays there. Returns their names.
+ */
+export function othersKept(home: string, until: number): string[] {
+  const [copy, aside] = [copyName(1, until), asideName(2, until)];
+  const link = `.record-copy-id-${randomBytes(6).toString("hex")}`;
+  for (const name of [copy, aside]) writeFileSync(join(home, name), "kept");
+  linkSync(join(home, copy), join(home, link));
+  const idOf = (name: string): string => {
+    const { dev, ino, mtimeNs, size } = lstatSync(join(home, name), { bigint: true });
+    return `${dev}:${ino}:${mtimeNs}:${size}`;
+  };
+  const list = JSON.parse(readFileSync(join(home, WRITTEN_FILE), "utf8")) as { written: object[] };
+  list.written.push(
+    { name: link, until, kind: "link", id: idOf(link) },
+    { name: copy, until, kind: "copy", link, id: idOf(copy) },
+    { name: aside, until, kind: "aside", id: idOf(aside) },
+  );
+  writeFileSync(join(home, WRITTEN_FILE), JSON.stringify(list));
+  return [copy, aside, link];
+}

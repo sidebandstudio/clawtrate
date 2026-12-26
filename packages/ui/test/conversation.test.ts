@@ -61,7 +61,7 @@ describe("the status strip (visual-language.md, section 11)", () => {
   it("counts down while reconnecting, for reconnecting and connecting alike", () => {
     for (const status of ["reconnecting", "connecting"] as const) {
       expect(stripFor(state(status), "dropped", null)).toMatchObject({
-        tone: "warn",
+        tone: "busy",
         countdown: true,
         action: "retry",
       });
@@ -151,14 +151,14 @@ describe("the status strip (visual-language.md, section 11)", () => {
       }
       const unknown = {
         ...gaveUp,
-        gaveUp: { why: "host-unknown" as const, runOnce: "ssh homelab" },
+        gaveUp: { why: "host-unknown" as const },
       };
       expect(
         stripFor(engine("reconnecting", { wait: unknown }), "dropped", null, "unreached"),
       ).toMatchObject({
-        text: "homelab isn't one of your known SSH hosts yet",
-        more: "Run ssh homelab once in Terminal and accept it, then press Try again.",
-        action: "tryAgain",
+        text: "homelab is waiting for your OK",
+        more: null,
+        action: "computer",
       });
       // Back: the strip catches up as before, and the scene is gone.
       expect(stripFor(engine("connected"), "dropped", null, "opening")).toMatchObject({

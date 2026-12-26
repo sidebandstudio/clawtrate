@@ -49,7 +49,8 @@ test("#3561: the agent gets exactly the previewed start text, each memory scope 
     ["bot", "MEMORY.md"],
     ["task", `memory/tasks/${taskId}.md`],
   ]);
-  expect(context.loads.map((file) => file.name)).toEqual(["AGENTS.md"]);
+  // It asks before changes, so its program loads nothing of the folder itself.
+  expect(context.loads).toEqual([]);
 
   // Its memory changed, so the next turn opens a new session with it.
   const before = own.instructions.length;

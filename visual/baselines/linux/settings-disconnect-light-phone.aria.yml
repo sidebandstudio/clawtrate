@@ -1,6 +1,6 @@
 - status
 - region "OpenAI · Work":
-  - button "Back to accounts"
+  - button "Back to accounts": Accounts
   - heading "OpenAI · Work" [level=3]
   - term: Provider
   - definition: OpenAI

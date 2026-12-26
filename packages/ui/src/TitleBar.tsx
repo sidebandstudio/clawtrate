@@ -7,12 +7,19 @@ import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
 import { useClawtrateSelector } from "./bridge.tsx";
+import { updatedElsewhere, updateName, type EngineResult } from "./engine-update.ts";
 import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { keepWorkingLine, restartCapability, restartStopsLine } from "./update-restart.ts";
+import {
+  OR_LEAVE_IT,
+  keepWorkingLine,
+  restartCapability,
+  restartStopsLine,
+  misplacedLines,
+} from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
-import { EngineUpdate, useEngineResult } from "./Updates.tsx";
+import { ConfirmMove, EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
 import "./styles/titlebar.css";
 
@@ -62,8 +69,8 @@ const PANEL_LINES = 4;
 
 /**
  * The update's panel under the button: the version, how far behind this copy is, the newest
- * lines of what it adds, and one button, Download or Restart. A light-dismiss popover: Escape
- * or a press outside closes it, and focus goes back to the button.
+ * lines of what it adds, and one button: Download, Restart, Move to Applications or
+ * Quit and open. A light-dismiss popover: Escape or a press outside closes it, and focus goes back to the button.
  */
 function UpdatePanel({
   id,
@@ -73,16 +80,21 @@ function UpdatePanel({
   result,
   reading,
   onRestart,
+  onDownload,
+  onMove,
 }: {
   id: string;
   engineOnly: boolean;
   shown: boolean;
   onShown: (shown: boolean) => void;
-  result: string | null;
+  result: EngineResult | null;
   reading: Reading;
   onRestart: (offerId: string) => void;
+  onDownload: (offerId: string) => void;
+  onMove: () => void;
 }) {
   const s = reading.snapshot;
+  const misplaced = s && misplacedLines(s.install);
   const state = s?.state;
   const capability = s && restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
@@ -92,6 +104,7 @@ function UpdatePanel({
   // Read again as runs start and end, while the panel is open too.
   const keepWorkingNow = useClawtrateSelector(keepWorkingLine);
   const stopsNow = useClawtrateSelector(restartStopsLine);
+  const there = useClawtrateSelector(({ connection }) => updatedElsewhere(connection));
   const keepWorking = capability && keepWorkingNow;
   const stops = capability && stopsNow;
   return (
@@ -100,7 +113,7 @@ function UpdatePanel({
       popover="auto"
       className="update-panel"
       role="dialog"
-      aria-label={app ? undefined : "Engine update"}
+      aria-label={app ? undefined : updateName(result ? result.there : there)}
       aria-labelledby={app ? `${id}-title` : undefined}
       tabIndex={app ? undefined : -1}
       data-testid="update-panel"
@@ -126,21 +139,39 @@ function UpdatePanel({
           )}
           <div className="update-panel-foot">
             {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
-            {stops && <p className="update-panel-keep">{stops}</p>}
+            {stops && (
+              <p className="update-panel-keep">
+                {stops}
+                {s.installsByItself && ` ${OR_LEAVE_IT}`}
+              </p>
+            )}
+            {misplaced && (
+              <p className="update-panel-keep update-panel-move">
+                {`${misplaced.title} ${misplaced.line}`}
+              </p>
+            )}
             <button
               ref={action}
               type="button"
               className="button"
               data-variant="primary"
-              aria-disabled={reading.working || undefined}
+              aria-disabled={reading.working || (misplaced && reading.moving) || undefined}
               onClick={(event) => {
+                // The panel stays up while Clawtrate copies itself: its button says so.
+                if (misplaced) return reading.moving ? undefined : onMove();
                 if (reading.working) return;
                 (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
                 if (capability) onRestart(capability.offerId);
-                else if (state.kind === "offered") void reading.download(state.offerId);
+                else if (state.kind === "offered") onDownload(state.offerId);
               }}
             >
-              {capability ? "Restart" : "Download"}
+              {misplaced
+                ? reading.moving && misplaced.button !== "Quit and open"
+                  ? "Moving…"
+                  : misplaced.button
+                : capability
+                  ? "Restart"
+                  : "Download"}
             </button>
           </div>
         </>
@@ -152,7 +183,7 @@ function UpdatePanel({
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the panel, as do "Engine update", "Updating engine…" and "Engine update waiting".
+ * to Update" open the panel, as do "Update Devbox", "Updating Devbox…" and "Devbox update waiting".
  * Restarting the app can't be pressed. Every other state opens Updates. Restart asks first only
  * while something unsent would be lost: a message, a file or a passage.
  */
@@ -171,16 +202,21 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmMove, setConfirmMove] = useState(false);
   const [openPanel, setOpenPanel] = useState<string | null>(null);
   const result = useEngineResult(openPanel !== null);
   const entry = updateEntry(
     reading.snapshot,
     reading.pending,
     // A check made from its open panel that finds no newer engine still says so there.
-    (!!reading.engine && (!reading.engineNewest || openPanel === "engine")) || reading.engineFailed,
+    (!!reading.engine &&
+      !reading.engineKept &&
+      (!reading.engineNewest || openPanel === "engine")) ||
+      reading.engineFailed,
     reading.engineUpdating,
     result !== null,
     reading.engineWaits,
+    reading.computer,
   );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
@@ -194,6 +230,15 @@ export function UpdateButton({
     restartAsked.current = false;
     if (reading.message) onOpenUpdates();
   }, [reading.working, reading.message, onOpenUpdates]);
+  // The Windows check can rule out Download after the person presses it in the panel.
+  const downloadAsked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!downloadAsked.current || reading.working) return;
+    const offerId = downloadAsked.current;
+    downloadAsked.current = null;
+    if (s?.state.kind === "offered" && s.state.offerId === offerId && entry?.press === "updates")
+      onOpenUpdates();
+  }, [reading.working, s, entry?.press, onOpenUpdates]);
   const engineOnly = !!entry?.state.startsWith("engine");
   const panelKey = entry?.press === "panel" ? (engineOnly ? "engine" : entry.state) : null;
   if (openPanel && panelKey !== openPanel) setOpenPanel(null);
@@ -213,7 +258,7 @@ export function UpdateButton({
         data-tone={entry.tone}
         data-shape={round ? "round" : undefined}
         aria-label={entry.name}
-        title={round ? entry.text : undefined}
+        title={entry.full ?? (round ? entry.text : undefined)}
         aria-disabled={entry.press === "none" || undefined}
         popoverTarget={panelled ? panel : undefined}
         style={panelled ? ({ anchorName: `--${panel}` } as CSSProperties) : undefined}
@@ -244,7 +289,27 @@ export function UpdateButton({
           result={result}
           id={panel}
           reading={reading}
+          onMove={() => {
+            if (waitingMessages) setConfirmMove(true);
+            else void reading.moveToApplications();
+          }}
+          onDownload={(offerId) => {
+            downloadAsked.current = offerId;
+            void reading.download(offerId);
+          }}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
+        />
+      )}
+      {confirmMove && s && (
+        <ConfirmMove
+          install={s.install}
+          fallbackFocus={button}
+          details={waitingMessages}
+          onCancel={() => setConfirmMove(false)}
+          onAction={() => {
+            setConfirmMove(false);
+            void reading.moveToApplications();
+          }}
         />
       )}
       {confirming && s.state.kind === "verified" && (
@@ -252,7 +317,7 @@ export function UpdateButton({
           fallbackFocus={button}
           title="Restart to update?"
           action="Restart"
-          text={`Restart asks Clawtrate to install version ${s.state.version} and reopen.${capability.completesOnQuit ? " If macOS stages the update, it can install the next time Clawtrate quits." : ""}`}
+          text={`Clawtrate closes, installs version ${s.state.version} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {
@@ -266,25 +331,27 @@ export function UpdateButton({
 }
 
 /**
- * Says each new state of the update button once, politely, wherever the
- * button is shown. Progress is left to Settings → Updates.
+ * Says each new state of the update button once, politely, wherever the button is shown, and again
+ * for another computer in the same state. Progress is left to Settings → Updates.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   const entry = updateEntry(
     reading.snapshot,
     reading.pending,
-    (!!reading.engine && !reading.engineNewest) || reading.engineFailed,
+    (!!reading.engine && !reading.engineKept && !reading.engineNewest) || reading.engineFailed,
     reading.engineUpdating,
     false,
     reading.engineWaits,
+    reading.computer,
   );
-  const state = entry?.state ?? null;
-  const [said, setSaid] = useState<{ state: string | null; text: string }>({
-    state,
-    text: "",
-  });
-  if (said.state !== state)
-    setSaid({ state, text: entry ? entry.name.replace(/\. Open Updates$/, "") : "" });
+  // An engine's words are the same until its state or its computer changes.
+  const now = entry ? (entry.full ?? entry.state) : null;
+  const [said, setSaid] = useState<{ of: string | null; text: string }>({ of: now, text: "" });
+  if (said.of !== now)
+    setSaid({
+      of: now,
+      text: entry ? (entry.full ?? entry.name.replace(/\. Open Updates$/, "")) : "",
+    });
   return (
     <span className="visually-hidden" role="status" data-testid="update-announcer">
       {said.text}

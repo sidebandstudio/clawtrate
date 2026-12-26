@@ -1,0 +1,9 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 2:00 AM
+  - paragraph: "“Nightly backup check” didn't run Wednesday: this Mac was asleep or Clawtrate was closed at 7:30 AM."
+  - paragraph:
+    - text: "“Nightly backup check” didn't run today: this Mac was asleep or Clawtrate was closed at 7:30 AM."
+    - 'button "Run now: Nightly backup check"': Run now
+  - status

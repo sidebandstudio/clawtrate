@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - status:
-    - text: Engine updated to 0.1.0.
+    - text: Clawtrate on Devbox updated to 0.1.0.
     - button "Dismiss"
   - button "Routines"
   - button "Devbox, running."

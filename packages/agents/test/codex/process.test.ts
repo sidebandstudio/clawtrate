@@ -37,7 +37,7 @@ describe("Codex's program over a real child process", () => {
   });
 
   it("reports the program's end when it is stopped", async () => {
-    const program = spawnCodex(codexLaunch({ cwd: HERE, instructions: "", env }, FAKE));
+    const program = spawnCodex(codexLaunch({ cwd: HERE, instructions: "", env }, { path: FAKE }));
     const exited = new Promise<ProgramExit>((resolve) => program.transport.onExit(resolve));
     program.stop();
     expect(await exited).toEqual({ status: "cancelled" });
@@ -120,7 +120,7 @@ describe("the child process transport", () => {
     const collect = (error: unknown) => uncaught.push(error);
     process.on("uncaughtException", collect);
     try {
-      const program = spawnCodex(codexLaunch({ cwd: HERE, instructions: "", env }, FAKE));
+      const program = spawnCodex(codexLaunch({ cwd: HERE, instructions: "", env }, { path: FAKE }));
       const delivered = new Promise<unknown>((resolve) =>
         program.transport.onFrame((frame) => {
           resolve(frame);

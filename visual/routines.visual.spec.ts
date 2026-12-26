@@ -6,6 +6,7 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page, phone: boolean) => Promise<void> };
 
@@ -35,7 +36,7 @@ const SCENES: Scene[] = [
     query: ON,
     ready: async (page, phone) => {
       await routines(page, phone);
-      await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+      await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     },
   },
   { name: "page", query: ON, ready: routinePage("Morning digest") },

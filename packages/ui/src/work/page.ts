@@ -87,43 +87,59 @@ const at = (text: string, index: number, word: string) =>
   text.slice(index, index + word.length).toLowerCase() === word;
 
 /**
- * A style with every `@import` and every `url()` that isn't a `data:` address or a local SVG fragment taken out (a
- * `url()` becomes `none`), in one pass: each character is looked at once and never again. A
- * `url(` that never closes takes the rest of the style with it; an `@import` takes everything
- * to its `;`. Escaped forms (`u\rl(`) are the frame policy's to refuse, not this.
+ * A style with every `@import` and every `url()` that isn't a `data:` address or a local SVG
+ * fragment taken out (a `url()` becomes `none`, an `@import` a space), in one pass: each character
+ * is looked at once and never again. A `url(` that never closes takes the rest of the style with
+ * it; an `@import` takes everything to its `;`. Inside a comment either ends where the comment
+ * does, so the rules after it stay (#1417); a comment's marks in a string only end them sooner.
+ * Escaped forms (`u\rl(`) are the frame policy's to refuse, not this.
  */
 export function cleanStyle(css: string, meter: Meter): string {
   let out = "";
   let from = 0;
   let index = 0;
+  let comment = false;
   const spend = (count: number) => {
     meter.left -= count;
     if (meter.left < 0) throw new WorkSpent();
   };
+  /** Whether `*` and `/`, or `/` and `*`, stand at `place`. */
+  const pair = (place: number, first: number, second: number) =>
+    css.charCodeAt(place) === first && css.charCodeAt(place + 1) === second;
+  /** Where what starts at `start` ends: at `mark`, or at the end of the comment it is in. */
+  const endOf = (start: number, mark: number) => {
+    let end = start;
+    while (end < css.length && css.charCodeAt(end) !== mark && !(comment && pair(end, 42, 47)))
+      end++;
+    spend(end - index);
+    return { end, closed: css.charCodeAt(end) === mark };
+  };
   while (index < css.length) {
     spend(1);
     const char = css.charCodeAt(index);
+    if (comment ? pair(index, 42, 47) : pair(index, 47, 42)) {
+      spend(1);
+      comment = !comment;
+      index += 2;
+      continue;
+    }
     // Only "@" and "u"/"U" can start what is taken out; anything else is passed over.
     if (char === 64 && at(css, index, "@import")) {
-      out += css.slice(from, index);
-      let end = index + 7;
-      while (end < css.length && css.charCodeAt(end) !== 59) end++;
-      spend(end - index);
-      index = from = Math.min(end + 1, css.length);
+      out += `${css.slice(from, index)} `;
+      const { end, closed } = endOf(index + 7, 59);
+      index = from = closed ? end + 1 : end;
       continue;
     }
     if ((char === 117 || char === 85) && at(css, index, "url(")) {
       out += css.slice(from, index);
-      let end = index + 4;
-      while (end < css.length && css.charCodeAt(end) !== 41) end++;
-      spend(end - index);
+      const { end, closed } = endOf(index + 4, 41);
       const inside = css
         .slice(index + 4, end)
         .trim()
         .replace(/^['"]/, "")
         .trimStart();
-      out += end < css.length && keptAddress(inside) ? css.slice(index, end + 1) : "none";
-      index = from = Math.min(end + 1, css.length);
+      out += closed && keptAddress(inside) ? css.slice(index, end + 1) : "none";
+      index = from = closed ? end + 1 : end;
       continue;
     }
     index++;

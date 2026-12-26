@@ -86,4 +86,12 @@ describe("#4187: the way to Slack or Discord and back", () => {
     expect(opened).toEqual([]);
     expect(at.receive(back("r"))).toBeNull();
   });
+
+  it("#5428: a page the system can't open is refused in the app's own words, without its address", async () => {
+    const { page } = pages();
+    const at = new ServicePages(async (url) => {
+      throw new Error(`Failed to open: ${url} (0x800401F5)`);
+    });
+    await expect(at.open(page("engine.one"))).rejects.toThrow(/^That page can't be opened\.$/);
+  });
 });

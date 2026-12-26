@@ -6,6 +6,7 @@
 
 import type { Bot, Task } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
 import { foldNeedsYou, needsYouRows, settledAfter, type ListedRow } from "./fold.ts";
@@ -57,7 +58,7 @@ export function NeedsYou({
   useEffect(() => {
     if (!asked) return;
     const list = listRef.current;
-    // Not on a device that waits to be let in, which stands above.
+    // Not on a device that waits to be let in or a change to the computers, which stand above.
     const first =
       list?.querySelector<HTMLElement>(".rail-need[data-kind]:not([data-settled])") ??
       list?.querySelector<HTMLElement>(".rail-need");
@@ -67,10 +68,12 @@ export function NeedsYou({
     ...open.map((row) => ({ ...row, settled: false })),
     ...held.settled.map((row) => ({ ...row, settled: true })),
   ];
-  // The devices that wait to be let in come first and never fold away.
+  // The devices that wait to be let in, and a change to the computers, come first and never fold away.
   const { requests, ask } = useJoinQuestion();
-  if (rows.length === 0 && requests.length === 0) return null;
-  const waiting = requests.length + open.length;
+  const computer = useComputerQuestion();
+  const above = requests.length + (computer.ask === null ? 0 : 1);
+  if (rows.length === 0 && above === 0) return null;
+  const waiting = above + open.length;
   const { shown, hidden, folds } = foldNeedsYou(rows, unfolded);
   const choose = (row: ListedRow) => {
     if (row.settled)
@@ -94,6 +97,7 @@ export function NeedsYou({
         {requests.map((request) => (
           <JoinRow key={request.id} request={request} onAsk={ask} />
         ))}
+        {computer.ask !== null && <ComputerRow ask={computer.ask} onOpen={computer.open} />}
         {shown.map((row) => {
           const words = needsYouWords(row, row.settled, on);
           return (

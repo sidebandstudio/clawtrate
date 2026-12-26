@@ -6,8 +6,21 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { MAX_FEED_BYTES } from "@clawtrate/engine/desktop-transfer";
-import { feedSignatureValid, readWindowsFeed } from "../../src/main/update/windows-feed.ts";
-import { bytes, engineFor, feedServer, payload, tempDir, type FeedServer } from "./harness.ts";
+import {
+  feedSignatureValid,
+  MAX_SIGNATURE_BYTES,
+  readWindowsFeed,
+  signedFeed,
+} from "../../src/main/update/windows-feed.ts";
+import {
+  bytes,
+  engineFor,
+  feedServer,
+  payload,
+  tempDir,
+  type FeedServer,
+  type Handler,
+} from "./harness.ts";
 
 function keyPair() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -64,12 +77,22 @@ function serveBytes(body: Buffer, options: { by?: typeof release; signed?: Buffe
   server.route("/windows/feed.json.sig", bytes(Buffer.from(signature.toString("base64") + "\n")));
 }
 
-const signatureOf = (body: Buffer) =>
-  Buffer.from(sign(null, body, release.privateKey).toString("base64"));
+/** What a check asks for where the server has no `feed.signed`. */
+const TWO = ["/windows/feed.signed", "/windows/feed.json", "/windows/feed.json.sig"];
 
-const windowsEngine = (currentVersion = "0.2.0") =>
+const sign64 = (body: Buffer, by: typeof release) =>
+  Buffer.from(sign(null, body, by.privateKey).toString("base64"));
+const signatureOf = (body: Buffer) => sign64(body, release);
+const oneFile = (feed: Buffer) => signedFeed(feed, signatureOf(feed));
+
+const answering =
+  (status: number, headers = {}): Handler =>
+  (_request, response) =>
+    void response.writeHead(status, headers).end();
+
+const windowsEngine = (currentVersion = "0.2.0", feed = "feed.json") =>
   engineFor(server, join(dir.path, "updates"), {
-    feedAddress: `${server.origin}/windows/feed.json`,
+    feedAddress: `${server.origin}/windows/${feed}`,
     platform: "win32",
     arch: "x64",
     track: "nightly",
@@ -91,6 +114,7 @@ it("#4005: a Windows check takes a feed signed by a release key and keeps the in
   expect(ready).toMatchObject({ kind: "ready", version: "0.3.0" });
   if (ready.kind === "ready") expect(readFileSync(ready.path).equals(file.body)).toBe(true);
   expect(server.requests).toEqual([
+    "/windows/feed.signed",
     "/windows/feed.json",
     "/windows/feed.json.sig",
     "/Clawtrate-0.3.0-win-x64.exe",
@@ -113,7 +137,7 @@ it.each([
     });
     expect(engine.newer).toBeNull();
     expect(await engine.download()).toMatchObject({ kind: "failed" });
-    expect(server.requests).toEqual(["/windows/feed.json", "/windows/feed.json.sig"]);
+    expect(server.requests).toEqual(TWO);
   },
 );
 
@@ -227,7 +251,7 @@ it.each(["0.3.0", "0.4.0"])(
     const { engine } = windowsEngine(running);
     expect(await engine.check()).toEqual({ kind: "up-to-date", latest: "0.3.0" });
     expect(await engine.download()).toEqual({ kind: "up-to-date", latest: "0.3.0" });
-    expect(server.requests).toEqual(["/windows/feed.json", "/windows/feed.json.sig"]);
+    expect(server.requests).toEqual(TWO);
   },
 );
 
@@ -254,4 +278,95 @@ it("#4005: a feed signature is one base64 Ed25519 signature, with at most a fina
   for (const bad of [good + "\n\n", " " + good, good.slice(0, -2), ""])
     expect(feedSignatureValid(feed, Buffer.from(bad), [release.pem])).toBe(false);
   expect(feedSignatureValid(feed, Buffer.from(good), ["not a key"])).toBe(false);
+});
+
+/** The feed that names the test's installer, as its exact bytes, served as two files. */
+function twoFiles(): Buffer {
+  const file = payload();
+  const feed = Buffer.from(
+    JSON.stringify(windowsFeed({ size: file.body.length, sha512: file.sha512 })),
+  );
+  serveBytes(feed);
+  return feed;
+}
+
+it("#5696: a Windows check reads the feed and its signature from one file, so two of different releases beside it change nothing", async () => {
+  const feed = twoFiles();
+  server.route("/windows/feed.signed", bytes(oneFile(feed)));
+  // As the site's cache can hold them for some minutes: the new feed, the signature before it.
+  server.route("/windows/feed.json.sig", bytes(signatureOf(Buffer.from("the feed before"))));
+  const { engine } = windowsEngine();
+  expect(await engine.check()).toMatchObject({ kind: "available", version: "0.3.0" });
+  expect(server.requests).toEqual(["/windows/feed.signed"]);
+});
+
+it.each<[string, (feed: Buffer) => Buffer | Handler, Record<string, unknown>]>([
+  [
+    "signed by another key",
+    (feed) => signedFeed(feed, sign64(feed, other)),
+    { cause: "feed-signature-refused" },
+  ],
+  [
+    "with one byte changed",
+    (feed) => Buffer.from(oneFile(feed).toString().replace("0.3.0", "0.3.1")),
+    { cause: "feed-signature-refused" },
+  ],
+  [
+    "cut in the feed",
+    (feed) => oneFile(feed).subarray(0, 200),
+    { cause: "feed-signature-refused" },
+  ],
+  [
+    "cut in the signature",
+    (feed) => oneFile(feed).subarray(0, 50),
+    { cause: "feed-signature-refused" },
+  ],
+  ["with no signature", (feed) => feed, { cause: "feed-signature-refused" }],
+  ["that is empty", () => Buffer.alloc(0), { cause: "feed-signature-refused" }],
+  [
+    "with a feed past its limit",
+    (feed) => oneFile(Buffer.concat([feed, Buffer.alloc(MAX_FEED_BYTES + 1 - feed.length, " ")])),
+    { cause: "too-large" },
+  ],
+  [
+    "past both limits",
+    () => Buffer.alloc(MAX_SIGNATURE_BYTES + MAX_FEED_BYTES + 1, " "),
+    { cause: "too-large" },
+  ],
+  ["the server refuses", () => answering(403), { cause: "http-status", status: 403 }],
+  ["the server says is gone for good", () => answering(410), { cause: "http-status", status: 410 }],
+  [
+    "sent on to another address",
+    () => answering(302, { location: "/windows/feed.json" }),
+    { cause: "redirect-refused", status: 302 },
+  ],
+  ["cut off on the way", () => (request) => request.socket.destroy(), { cause: "unreachable" }],
+  ["the server fails to give", () => answering(503), { cause: "http-status", status: 503 }],
+])(
+  "#5696: one file %s offers nothing, and the two beside it, though right, are never read",
+  async (_which, served, failed) => {
+    const answer = served(twoFiles());
+    server.route("/windows/feed.signed", Buffer.isBuffer(answer) ? bytes(answer) : answer);
+    const { engine } = windowsEngine();
+    expect(await engine.check()).toEqual({ kind: "failed", stage: "check", ...failed });
+    expect(engine.newer).toBeNull();
+    expect(server.requests).toEqual(["/windows/feed.signed"]);
+  },
+);
+
+it("#5696: a Windows feed of any other name has no such file beside it, and none is asked for", async () => {
+  const feed = twoFiles();
+  server.route("/windows/trial.json", bytes(feed));
+  server.route("/windows/trial.json.sig", bytes(signatureOf(feed)));
+  const { engine } = windowsEngine("0.2.0", "trial.json");
+  expect(await engine.check()).toMatchObject({ kind: "available" });
+  expect(server.requests).toEqual(["/windows/trial.json", "/windows/trial.json.sig"]);
+});
+
+it("#5696: takes a Windows feed of the largest size from the one file", async () => {
+  const feed = twoFiles();
+  const largest = Buffer.concat([feed, Buffer.alloc(MAX_FEED_BYTES - feed.length, " ")]);
+  server.route("/windows/feed.signed", bytes(oneFile(largest)));
+  const { engine } = windowsEngine();
+  expect(await engine.check()).toMatchObject({ kind: "available" });
 });

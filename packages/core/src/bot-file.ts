@@ -29,8 +29,6 @@ export const MAX_BOT_FILE_TEXT_CHARS = 256;
 export const MAX_BOT_FILE_INSTRUCTION_BYTES = 2_097_152;
 /** A file's picture, as its `data:` URL: what Clawtrate keeps of a picture. */
 export const MAX_BOT_FILE_PICTURE_CHARS = 32_768;
-/** The picture's decoded width and height, at most: the size Clawtrate sends a picture at. */
-export const MAX_BOT_FILE_PICTURE_SIDE = 128;
 /** What the bot is for, in characters (code points): a bot's job (`MAX_BOT_JOB_CHARS`). */
 export const MAX_BOT_FILE_JOB_CHARS = 400;
 /** Files the owner gave the bot, at most (the engine's `REFERENCE_FILES_MAX`). */
@@ -64,7 +62,13 @@ export type BotFile = {
   references?: BotFileGiven[];
 };
 
-export type BotFileRead = { ok: true; file: BotFile } | { ok: false; reason: string };
+/** Why a bot's picture isn't in its file, or isn't taken from one. */
+export type PictureLost = "unread" | "too-large";
+
+/** `without`: only its picture can't be used, and this is the rest of it. */
+export type BotFileRead =
+  | { ok: true; file: BotFile }
+  | { ok: false; reason: string; without?: { file: BotFile; lost: PictureLost } };
 
 // The characters a job never holds (`cleanJob`): control characters, and those that change a
 // line's direction or hide in it.
@@ -242,13 +246,16 @@ export function rasterType(bytes: Uint8Array): (typeof PICTURE_TYPES)[number] | 
   return null;
 }
 
+/** A picture in the file itself, not at an address. */
+const INLINE = /^data:/i;
+
 /**
  * A picture's own check, before it is shown: an inline `data:` URL of one of the four types,
  * within its bound, whose base64 decodes and whose first bytes are of the type it names. An outside
- * address is refused unopened. The page decodes it afterwards and bounds its sides.
+ * address is refused unopened. The page draws it again small afterwards.
  */
 export function pictureProblem(value: string): string | null {
-  if (!/^data:/i.test(value))
+  if (!INLINE.test(value))
     return "This file's picture is at an outside address. A Clawtrate file requires an inline raster picture.";
   if (value.length > MAX_BOT_FILE_PICTURE_CHARS)
     return `Its picture is longer than ${MAX_BOT_FILE_PICTURE_CHARS.toLocaleString("en-US")} characters.`;
@@ -267,7 +274,8 @@ export function pictureProblem(value: string): string | null {
 
 /**
  * Read a Clawtrate file, in order. The first check that fails refuses the file with its reason,
- * and nothing in it is used.
+ * and nothing in it is used. One refused only for its picture says what the rest of it is, for an
+ * import that leaves the picture out.
  */
 export function readBotFile(bytes: Uint8Array): BotFileRead {
   const refuse = (reason: string): BotFileRead => ({ ok: false, reason });
@@ -350,6 +358,10 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
     if (!read.ok) return refuse(read.reason);
     fields[field] = read.value;
   }
+  // Both are one line, as the review's field shows them and the engine keeps them.
+  const oneLine = (value: string) => value.replace(/\s*[\n\r\u2028\u2029]\s*/g, " ").trim();
+  const name = oneLine(fields.name!);
+  const label = oneLine(fields.label ?? "") || null;
   const model = fields.model ?? null;
   if (model !== null) {
     if (model.includes("@"))
@@ -386,24 +398,33 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
     return refuse(`Its picture is ${kind(bot.picture)}, not text.`);
   // 6. The picture.
   const picture = typeof bot.picture === "string" ? bot.picture : null;
-  if (picture !== null) {
-    const problem = pictureProblem(picture);
-    if (problem) return refuse(problem);
-  }
-  return {
-    ok: true,
-    file: {
-      writtenBy: fields.writtenBy ?? null,
-      name: fields.name!,
-      label: fields.label ?? null,
-      picture,
-      model,
-      effort: fields.effort ?? null,
-      job,
-      instructions: files,
-      ...(references.length > 0 ? { references } : {}),
-    },
+  const file: BotFile = {
+    writtenBy: fields.writtenBy ?? null,
+    name,
+    label,
+    picture,
+    model,
+    effort: fields.effort ?? null,
+    job,
+    instructions: files,
+    ...(references.length > 0 ? { references } : {}),
   };
+  const problem = picture === null ? null : pictureProblem(picture);
+  if (picture === null || problem === null) return { ok: true, file };
+  if (!INLINE.test(picture)) return refuse(problem);
+  const lost = picture.length > MAX_BOT_FILE_PICTURE_CHARS ? "too-large" : "unread";
+  return { ok: false, reason: problem, without: { file: { ...file, picture: null }, lost } };
+}
+
+/**
+ * The bytes of a file read before, with `picture` in place of its own, or with none. The rest is
+ * as it was, written without spaces: with no picture it is never larger than the file read.
+ */
+export function withPicture(bytes: Uint8Array, picture: string | null): Uint8Array {
+  const root = JSON.parse(utf8Strict(bytes)!) as { bot: { picture?: string } };
+  if (picture === null) delete root.bot.picture;
+  else root.bot.picture = picture;
+  return utf8Bytes(JSON.stringify(root));
 }
 
 /** The bytes of a Clawtrate file for these values, unchecked: their count is the file's size. */

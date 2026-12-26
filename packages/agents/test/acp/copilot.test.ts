@@ -218,7 +218,7 @@ describe("a Copilot session", () => {
   );
 
   it("sends a command it names as harmless, and words that only mention one", async () => {
-    const named = { ...COPILOT, commandsInText: ["compact"] };
+    const named: AcpAgent = { ...COPILOT, ownCommands: { only: ["compact"] } };
     for (const [agent, text] of [
       [named, "/Compact"],
       [COPILOT, "/tmp/notes.txt is broken"],
@@ -234,7 +234,7 @@ describe("a Copilot session", () => {
     const acp = scriptedCopilot("2.0.0");
     const adapter = new AcpAdapter({ agent: COPILOT, version: "1", start: () => acp.process });
     await expect(adapter.openSession(BASE)).rejects.toThrow(
-      "GitHub Copilot reports version 2.0.0; only GitHub Copilot 1.x is supported here",
+      "This bot can't run on GitHub Copilot 2 yet. Let this bot run on something else.",
     );
   });
 });

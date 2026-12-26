@@ -4,6 +4,7 @@ import {
   NO_FAST_MODE,
   halfWords,
   type Bot,
+  type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
   type Task,
@@ -228,6 +229,75 @@ it("F-242: a repeated read joins the first, a changed selection drops it, and a 
   expect(stale).not.toHaveBeenCalled();
 });
 
+it("#1378: a profile under another page or left asks for nothing, lets the reads queued behind it go on, and reads once when shown again", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    runtime.mockReturnValue({ client, send: refuse, redact: String, redactExcerpt: String });
+    const reader = createProfileReader();
+    // Another profile's settings read is out: this one's queues behind it.
+    const elsewhere = () => {
+      const held = deferred<void>();
+      void reader(
+        "settings",
+        "elsewhere",
+        () => true,
+        () => held.promise,
+      );
+      return held;
+    };
+    const draw = (visible: boolean) =>
+      act(async () => {
+        const tree = createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(BotProfile, {
+            bot: client.state.bots[0]!,
+            state: client.state,
+            stamp,
+            left: 0,
+            reader,
+            visible,
+            onBack: vi.fn(),
+            onRoutines: vi.fn(),
+            onUsage: vi.fn(),
+            onFiles: vi.fn(),
+            onDelete: vi.fn(),
+          }),
+        );
+        if (view) view.update(tree);
+        else view = create(tree);
+      });
+    const settings = vi.mocked(client.readProfileSettings);
+
+    let held = elsewhere();
+    await draw(true);
+    expect(settings).not.toHaveBeenCalled();
+    await draw(false);
+    const next = vi.fn(async () => "next");
+    const after = reader("settings", "otto", () => true, next);
+    await act(async () => held.resolve());
+    await expect(after).resolves.toBe("next");
+    expect(settings).not.toHaveBeenCalled();
+    await draw(true);
+    await act(() => until(() => settings.mock.calls.length === 1));
+    await draw(false);
+    await draw(true);
+    expect(settings).toHaveBeenCalledTimes(1);
+
+    held = elsewhere();
+    await pull(view!.root);
+    expect(client.refreshProfileBot).toHaveBeenCalledTimes(2);
+    await act(async () => view!.unmount());
+    view = undefined;
+    await act(async () => held.resolve());
+    expect(settings).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => view?.unmount());
+  }
+});
+
 it("F-211: a refused read of the notes says only that they couldn't load, never the refusal's words", () => {
   expect(profileIssue("Refused with private detail", "notes")).toBe("Couldn't load notes.");
 });
@@ -245,9 +315,12 @@ it.each(["ask", "full"] as const)(
         { value: themeFor("dark") },
         createElement(ProfileRules, {
           agent: "claude",
+          decides: undefined,
           name: "Pip",
           bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
           shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
+          offer: undefined,
+          t3Code: false,
         }),
       ),
     );
@@ -267,6 +340,73 @@ it.each(["ask", "full"] as const)(
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
       permissions === "full" ? `Removed. ${off}` : "Pip asks again next time",
     );
+  },
+);
+
+it.each([
+  ["kiro", "Kiro decides by itself when it asks, whatever is on this list.", "Removed"],
+  [
+    "claude",
+    "Pip never asks: Ask before changes is off.",
+    "Removed. Pip never asks: Ask before changes is off.",
+  ],
+] as const)(
+  "#5801: a bot's Rules on %s says what is allowed without asking in the Mac's words",
+  async (agent, lead, removed) => {
+    const { client, open } = fixture(true);
+    const action = { kind: "command", command: "git status" } as const;
+    client.store.update((state) => ({
+      ...state,
+      bots: [{ ...state.bots[0]!, permissions: "full", allowed: [action] }],
+      accounts: {
+        ...state.accounts,
+        bindings: [{ botId, provider: agent, model: null } as BotBinding],
+      },
+      engineAgents: [
+        { agent: "kiro", canAskFirst: false },
+        { agent: "claude", canAskFirst: true },
+      ] as NonNullable<ClawtrateState["engineAgents"]>,
+    }));
+    const send = vi.fn(async (command: BridgeCommand) =>
+      command.type === "listWorkspace"
+        ? { entries: [] }
+        : command.type === "removeAllowedAction"
+          ? undefined
+          : refuse(command),
+    );
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    const stamp = await open();
+    const view = await mount(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot: client.state.bots[0]!,
+          state: client.state,
+          stamp,
+          opensOn: "rules",
+          left: 0,
+          reader: createProfileReader(),
+          visible: true,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+          onDelete: vi.fn(),
+        }),
+      ),
+    );
+    expect(JSON.stringify(view.toJSON())).toContain(`You answered Always allow for these. ${lead}`);
+    await act(async () =>
+      view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
+    );
+    expect(send).toHaveBeenLastCalledWith({
+      type: "removeAllowedAction",
+      action,
+      botId,
+      stamp,
+    });
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(removed);
   },
 );
 
@@ -724,6 +864,14 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
 
     await press((node) => String(spoken(node)).startsWith("memory/review.md, "));
     await act(() => until(() => tree().includes("Review notes.")));
+    // #1649: a note opened from the profile's own list keeps its path as its title.
+    expect(
+      view!.root
+        .findAll(
+          (node) => node.type === ("View" as never) && node.props.accessibilityRole === "header",
+        )
+        .at(-1)!.props.accessibilityLabel,
+    ).toBe("memory/review.md");
     await backDetail();
     await press((node) => spoken(node) === "Demo, On · Find notes");
     await act(() =>
@@ -903,8 +1051,8 @@ async function checkProfileEffort(available: boolean) {
       expect(send.mock.calls.filter(([c]) => c.type === "setBotEffort")).toEqual([]);
     }
     await draw();
-    // #2805: the phone has no picker for a bot's model, so its row reads as information: a muted
-    // name, as read-only rows have, and nothing to press.
+    // #2805: over a gateway the phone has no picker for a bot's model, so its row reads as
+    // information: a muted name, as read-only rows have, and nothing to press.
     const modelRow = hosts("profile-model-value")[0]!;
     expect(modifierOf(modelRow.findByType("Text" as never).props, "foregroundStyle")).toBe(
       themeFor("light").c["text-muted"],
@@ -924,6 +1072,7 @@ async function checkProfileEffort(available: boolean) {
       provider: "demo",
       model: "one",
       effort: "high",
+      shownEffort: null,
       stamp,
     });
     // The profile reads its settings again once the save is answered.
@@ -1204,6 +1353,110 @@ it("#3451 #3540: a bot's effort is the system's menu of its levels, in the syste
   } finally {
     if (view) await act(async () => view!.unmount());
     client.stop();
+  }
+});
+
+/**
+ * Pip's profile, drawn from the store as it changes, with its effort menu on `low` and the bot's
+ * own effort, as the store's binding has it, in its settings read.
+ */
+async function effortMenu() {
+  const { client, open } = fixture(true);
+  const setEffort = (effort: string) =>
+    client.store.update((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        bindings: [{ botId, provider: "demo", model: "one", effort } as BotBinding],
+      },
+    }));
+  setEffort("low");
+  client.readProfileSettings.mockImplementation(async () => ({
+    ...SETTINGS,
+    effort: { text: client.store.get().accounts.bindings[0]!.effort!, cut: false },
+  }));
+  client.readProfileModel.mockResolvedValue({
+    provider: "demo",
+    id: "one",
+    name: "Demo One",
+    available: true,
+    levels: ["low", "medium", "high"],
+    defaultLevel: null,
+    supportsFast: false,
+  });
+  const send = vi.fn(async (command: BridgeCommand) =>
+    command.type === "setBotEffort" ? undefined : refuse(command),
+  );
+  runtime.mockReturnValue({
+    client,
+    send,
+    redact: (s: string) => s,
+    redactExcerpt: (s: string) => s,
+  });
+  const stamp = await open();
+  function Live() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(BotProfile, {
+      bot: state.bots[0]!,
+      state,
+      stamp,
+      left: 0,
+      reader: createProfileReader(),
+      visible: true,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+      onDelete: vi.fn(),
+    });
+  }
+  let view: ReactTestRenderer | undefined;
+  await act(async () => {
+    view = create(
+      createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+    );
+  });
+  const picker = () => view!.root.findAll((n) => n.type === ("Picker" as never))[0];
+  await act(() => until(() => picker()?.props.selection === "low"));
+  return {
+    client,
+    setEffort,
+    picker: () => picker()!,
+    sent: () => send.mock.calls.filter(([command]) => command.type === "setBotEffort"),
+    end: async () => {
+      await act(async () => view!.unmount());
+      client.stop();
+    },
+  };
+}
+
+it("#1707: the effort menu reads again when another device changes the effort, and sends the effort it showed", async () => {
+  const { setEffort, picker, sent, end } = await effortMenu();
+  try {
+    await act(async () => setEffort("medium"));
+    await act(() => until(() => picker()?.props.selection === "medium"));
+    await act(async () => picker().props.onSelectionChange("high"));
+    expect(sent()).toEqual([[expect.objectContaining({ effort: "high", shownEffort: "medium" })]]);
+  } finally {
+    await end();
+  }
+});
+
+it("#1707: an effort pressed after the connection changed sends nothing", async () => {
+  const { client, picker, sent, end } = await effortMenu();
+  try {
+    const press = picker().props.onSelectionChange;
+    // Pressed before the profile is drawn again for the new connection.
+    await act(async () => {
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: 2_000 },
+      }));
+      press("high");
+    });
+    expect(sent()).toEqual([]);
+  } finally {
+    await end();
   }
 });
 

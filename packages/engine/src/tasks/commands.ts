@@ -1,10 +1,15 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
+import { chatPerson } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
-import { goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
+import { googleChoiceRefused } from "../connections/google-models.ts";
+import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
+import { senderOf } from "../turns/sender.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { MAX_TASKS_AT_ONCE } from "./at-rest.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
+import { marksOf } from "./marks.ts";
 import type {
   Command,
   Decider,
@@ -31,7 +36,8 @@ const isSpace = (grapheme: string | undefined): boolean =>
  * boundary when that keeps at least half of `max`; in the word otherwise.
  */
 export function cutAtWord(text: string, max: number): string {
-  const chars = graphemes(text);
+  // One more than fits says that it is cut: a long text isn't read to its end for that.
+  const chars = graphemes(text, max + 1);
   if (chars.length <= max) return text;
   let end = max - 1;
   if (!isSpace(chars[end])) {
@@ -117,6 +123,22 @@ function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effe
   return { events, effects };
 }
 
+const archivedNow = (state: StateView, taskId: string): NewEvent[] => [
+  { kind: "task.archived", taskId, payload: {} },
+  ...notifySender(state, taskId, "archived"),
+];
+
+const restoredNow = (state: StateView, taskId: string): NewEvent[] => [
+  { kind: "task.restored", taskId, payload: {} },
+  ...notifySender(state, taskId, "open"),
+];
+
+/** The tasks a command names, each once; undefined for anything but a list of at most the most. */
+function tasksOf({ taskIds }: Command["payload"]): string[] | undefined {
+  if (!Array.isArray(taskIds) || taskIds.length > MAX_TASKS_AT_ONCE) return undefined;
+  return taskIds.every((id) => typeof id === "string") ? [...new Set(taskIds)] : undefined;
+}
+
 /** What a person does to a task. Each is in the scope table. */
 export const TASK_DECIDERS: Record<string, Decider> = {
   "task.rename"(state, command) {
@@ -163,6 +185,15 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (Object.entries(change).every(([key, value]) => task[key as keyof Task] === value)) {
       return NOTHING;
     }
+    const bot = "model" in change ? state.bot(task.botId) : undefined;
+    if (bot !== undefined) {
+      const chosen = { ...bot, model: (change.model as string | null) ?? bot.model };
+      const held = googleChoiceRefused(state, command, bot, chosen, {
+        ...bot,
+        model: task.model ?? bot.model,
+      });
+      if (held !== undefined) return { refused: held };
+    }
     return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },
 
@@ -180,11 +211,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     const unread = flag(command, "unread");
     if (unread === undefined) return { refused: "Say whether it is unread." };
-    if (unread === task.unread) return NOTHING;
+    // The engine's own mark is for the person whose chat it is.
+    const team = state.team();
+    const person =
+      command.from === undefined ? chatPerson(state, task.id) : marksOf(team, senderOf(command));
+    if (person === undefined) return NOTHING;
+    const was = person === null ? task.unread : state.unreadOf(person).has(task.id);
+    if (unread === was) return NOTHING;
     if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
-    const payload = { unread, ...(byPerson ? { byPerson } : {}) };
+    const speaker = person === null ? { owner: true } : { person };
+    const payload = { unread, ...(byPerson ? { byPerson } : {}), ...(team && { speaker }) };
     return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };
   },
 
@@ -208,20 +246,16 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       .pendingRetries({ taskId: task.id })
       .filter((retry) => retry.state === "scheduled")
       .map((retry) => cancelled(retry, "stop"));
-    const closed = open.map((request): NewEvent => ({
-      kind: "request.closed",
-      taskId: task.id,
-      payload: { turnId: request.turnId, requestId: request.id },
-    }));
-    const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
+    const closed = open.map(
+      (request): NewEvent =>
+        closedUnanswered(request) ?? {
+          kind: "request.closed",
+          taskId: task.id,
+          payload: { turnId: request.turnId, requestId: request.id },
+        },
+    );
     return {
-      events: [
-        ...stopped.events,
-        ...retries,
-        ...closed,
-        archived,
-        ...notifySender(state, task.id, "archived"),
-      ],
+      events: [...stopped.events, ...retries, ...closed, ...archivedNow(state, task.id)],
       effects: stopped.effects,
     };
   },
@@ -230,13 +264,32 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt === null) return NOTHING;
-    return {
-      events: [
-        { kind: "task.restored", taskId: task.id, payload: {} },
-        ...notifySender(state, task.id, "open"),
-      ],
-      effects: [],
-    };
+    return { events: restoredNow(state, task.id), effects: [] };
+  },
+
+  /**
+   * Archives those of the tasks that are at rest now (`at-rest.ts`), whatever an app counted
+   * before, and leaves the others, stopping nothing. The receipt's `made` are the ids archived, for
+   * an Undo of exactly those with the time it was taken.
+   */
+  "tasks.archive"(state, command) {
+    const named = tasksOf(command.payload);
+    if (named === undefined) return { refused: "Name the tasks." };
+    const made = state.atRest(named, command.at);
+    return { events: made.flatMap((id) => archivedNow(state, id)), effects: [], made };
+  },
+
+  /**
+   * Restores those of the tasks archived at `archivedAt`, when `tasks.archive` took them: not one
+   * restored since, nor one archived again. `made` are their ids.
+   */
+  "tasks.restore"(state, command) {
+    const named = tasksOf(command.payload);
+    const { archivedAt } = command.payload;
+    if (named === undefined || !Number.isSafeInteger(archivedAt))
+      return { refused: "Name the tasks and when they were archived." };
+    const made = named.filter((id) => state.task(id)?.archivedAt === archivedAt);
+    return { events: made.flatMap((id) => restoredNow(state, id)), effects: [], made };
   },
 
   "task.delete"(state, command) {

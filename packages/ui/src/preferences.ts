@@ -47,8 +47,13 @@ export type BubbleChoice = (typeof BUBBLE_CHOICES)[number][0];
 /** A device switch as a server draws it: off, its default, with nothing stored read. */
 const offOnServer = (): boolean => false;
 
-/** A device switch's hook, and a way to hear it change in the same change, before anything draws. */
+/**
+ * A device switch's hook, its value and its write outside a view, which says whether this device
+ * kept it, and a way to hear it change in the same change, before anything draws.
+ */
 type DeviceSwitch = (() => [boolean, (shown: boolean) => void]) & {
+  get(): boolean;
+  set(shown: boolean): boolean;
   onChange(heard: (shown: boolean) => void): () => void;
 };
 
@@ -68,6 +73,15 @@ function deviceSwitch(key: string): DeviceSwitch {
     }
     return value;
   };
+  const set = (next: boolean): boolean => {
+    const was = read();
+    const kept = next ? "show" : null;
+    writePreference(key, kept);
+    value = next;
+    if (was !== next) for (const heard of changes) heard(next);
+    for (const listener of listeners) listener();
+    return readPreference(key) === kept;
+  };
   function useDeviceSwitch(): [boolean, (shown: boolean) => void] {
     const shown = useSyncExternalStore(
       (listener) => {
@@ -77,16 +91,12 @@ function deviceSwitch(key: string): DeviceSwitch {
       read,
       offOnServer,
     );
-    const choose = useCallback((next: boolean) => {
-      const was = read();
-      writePreference(key, next ? "show" : null);
-      value = next;
-      if (was !== next) for (const heard of changes) heard(next);
-      for (const listener of listeners) listener();
-    }, []);
+    const choose = useCallback((next: boolean) => void set(next), []);
     return [shown, choose];
   }
   return Object.assign(useDeviceSwitch, {
+    get: read,
+    set,
     onChange(heard: (shown: boolean) => void) {
       changes.add(heard);
       return () => {

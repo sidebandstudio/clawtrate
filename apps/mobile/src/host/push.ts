@@ -27,9 +27,14 @@ export type PushSystem = {
 export type Briefs = {
   /** The key the engine seals briefs to, as `device.push.set` takes it: made the first time. */
   key(): Promise<{ p256dh: string; auth: string }>;
-  /** What the extension titles a notification with: `{ engineId, names: { [botId]: name } }`. */
-  names(json: string): Promise<void>;
-  /** The key and the names go, so no brief sealed before can be read. */
+  /**
+   * What the extension titles an engine's notifications with, beside every other paired engine's:
+   * `{ engineId, names: { [botId]: name } }`.
+   */
+  names(engineId: string, json: string): Promise<void>;
+  /** A removed engine's names go. */
+  forgetNames(engineId: string): Promise<void>;
+  /** The key and every engine's names go, so no brief sealed before can be read. */
   forget(): Promise<void>;
 };
 

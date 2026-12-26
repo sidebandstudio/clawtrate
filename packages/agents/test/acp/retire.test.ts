@@ -5,7 +5,7 @@
 import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent, OpenSessionInput } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
@@ -462,7 +462,7 @@ describe("a retired program that has not ended yet", () => {
     await agents[0]!.next(SET);
     clock.pass(ANSWER_WAIT_MS);
     await first;
-    await flush();
+    await vi.waitFor(() => expect(agents).toHaveLength(2));
     const init = await agents[1]!.next("initialize");
     left = true;
     init.answer({

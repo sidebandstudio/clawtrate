@@ -10,6 +10,7 @@ import { DiagramRefused } from "./sequence.ts";
 import {
   circle,
   type Colours,
+  decoded,
   LINE_HEIGHT,
   line,
   type Measure,
@@ -31,6 +32,7 @@ export type ShapeKind =
   | "diamond"
   | "hexagon"
   | "lean"
+  | "leanBack"
   | "flag";
 export type FlowNode = { id: string; label: string[]; shape: ShapeKind; group: number | null };
 export type FlowEdge = {
@@ -61,7 +63,7 @@ const SHAPES: Array<[string, string, ShapeKind]> = [
   ["((", "))", "circle"],
   ["{{", "}}", "hexagon"],
   ["[/", "/]", "lean"],
-  ["[\\", "\\]", "lean"],
+  ["[\\", "\\]", "leanBack"],
   ["[", "]", "rect"],
   ["(", ")", "round"],
   ["{", "}", "diamond"],
@@ -89,7 +91,7 @@ const LINKS: Array<[string, Link]> = [
 const labelOf = (raw: string): string[] => {
   let inner = raw.trim();
   if (inner.length >= 2 && inner.startsWith('"') && inner.endsWith('"')) inner = inner.slice(1, -1);
-  return inner.split(/<br\s*\/?>/i).map((part) => part.trim());
+  return inner.split(/<br\s*\/?>/i).map((part) => decoded(part.trim()));
 };
 
 /** Read a flowchart's source, its first statement `flowchart` or `graph` with a direction. */
@@ -235,6 +237,8 @@ const TITLE = LINE_HEIGHT + 6;
 const titleHeight = (lines: string[]) => lines.length * LINE_HEIGHT + 6;
 /** How far a node's loop to itself reaches out of its side. */
 const LOOP = 22;
+/** The longest mark at an edge's end: an arrow's head. */
+const MARK = 10;
 /** The most room between two rows, for edges that cross far between them. */
 const MOST_ROW_GAP = 56;
 
@@ -270,9 +274,7 @@ function sizeOf(node: FlowNode, measure: Measure): { w: number; h: number } {
   const textH = node.label.length * LINE_HEIGHT;
   const reach = lineReach(node.label.length);
   const w =
-    textW +
-    2 * PAD +
-    (node.shape === "subroutine" || node.shape === "lean" || node.shape === "flag" ? 16 : 0);
+    textW + 2 * PAD + (["subroutine", "lean", "leanBack", "flag"].includes(node.shape) ? 16 : 0);
   const h = textH + 2 * PAD;
   if (node.shape === "diamond") {
     // Every line's corners inside |x|/a + |y|/b <= 1: the smallest diamond of the heights tried.
@@ -764,25 +766,28 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
   const meetAt = new Map<number, number>();
   const spread = (
     node: number,
-    ends: Array<{ chain: number; toward: number }>,
+    ends: Array<{ chain: number; next: number; far: number }>,
     into: Map<number, number>,
   ) => {
-    ends.sort((a, b) => a.toward - b.toward || a.chain - b.chain);
+    ends.sort((a, b) => vertices[a.next]!.cross - vertices[b.next]!.cross || a.chain - b.chain);
     const size = across ? sizes[node]!.h : sizes[node]!.w;
-    // A diamond's or a circle's edges leave and meet it at its point, as a person draws them.
+    // A diamond's or a circle's edges leave and meet it at its point, as a person draws them: only
+    // those between the same two boxes lie side by side.
     const pointed = nodes[node]!.shape === "diamond" || nodes[node]!.shape === "circle";
-    const step = ends.length > 1 && !pointed ? Math.min(14, (size * 0.6) / (ends.length - 1)) : 0;
-    ends.forEach((each, at) =>
-      into.set(each.chain, centreOf(node) + (at - (ends.length - 1) / 2) * step),
-    );
+    for (const each of ends) {
+      const beside = pointed ? ends.filter((other) => other.far === each.far) : ends;
+      const between = beside.length - 1;
+      const step = between > 0 ? Math.min(14, (size * (pointed ? 0.3 : 0.6)) / between) : 0;
+      into.set(each.chain, centreOf(node) + (beside.indexOf(each) - between / 2) * step);
+    }
   };
   nodes.forEach((_, n) => {
-    const leaving: Array<{ chain: number; toward: number }> = [];
-    const meeting: Array<{ chain: number; toward: number }> = [];
+    const leaving: Array<{ chain: number; next: number; far: number }> = [];
+    const meeting: Array<{ chain: number; next: number; far: number }> = [];
     chains.forEach((chain, at) => {
       if (chain.length < 2) return;
-      if (chain[0] === n) leaving.push({ chain: at, toward: vertices[chain[1]!]!.cross });
-      if (chain.at(-1) === n) meeting.push({ chain: at, toward: vertices[chain.at(-2)!]!.cross });
+      if (chain[0] === n) leaving.push({ chain: at, next: chain[1]!, far: chain.at(-1)! });
+      if (chain.at(-1) === n) meeting.push({ chain: at, next: chain.at(-2)!, far: chain[0]! });
     });
     spread(n, leaving, leaveAt);
     spread(n, meeting, meetAt);
@@ -915,22 +920,14 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     if (!across) {
       const x = box.x + box.w;
       const y = box.y + box.h / 2;
-      edge.points = [
-        [x, y - 8],
-        [x + LOOP, y - 8],
-        [x + LOOP, y + 8],
-        [x, y + 8],
-      ];
+      const side = (at: number) => outlineAt(box, [box.x + box.w / 2, at], [x, at]);
+      edge.points = [side(y - 8), [x + LOOP, y - 8], [x + LOOP, y + 8], side(y + 8)];
       edge.label = own ? { x: x + LOOP + 4, y: y - h / 2, w, h, lines: own } : null;
     } else {
       const x = box.x + box.w / 2;
       const y = box.y + box.h;
-      edge.points = [
-        [x + 8, y],
-        [x + 8, y + LOOP],
-        [x - 8, y + LOOP],
-        [x - 8, y],
-      ];
+      const side = (at: number) => outlineAt(box, [at, box.y + box.h / 2], [at, y]);
+      edge.points = [side(x + 8), [x + 8, y + LOOP], [x - 8, y + LOOP], side(x - 8)];
       edge.label = own ? { x: x - w / 2, y: y + LOOP + 4, w, h, lines: own } : null;
     }
   });
@@ -970,15 +967,15 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     w: box.w + 2 * by,
     h: box.h + 2 * by,
   });
-  layout.edges.forEach((edge, at) => {
-    if (edge.from === edge.to) return;
+  /** What an edge keeps clear of. */
+  const obstaclesOf = (edge: FlowLayout["edges"][number]): Box[] => {
     const ends = [vertices[edge.from]!.path, vertices[edge.to]!.path];
-    const obstacles: Box[] = [
+    return [
       ...layout.nodes.flatMap((box, n) =>
         n === edge.from || n === edge.to ? [] : [grown(box, 4)],
       ),
-      ...layout.edges.flatMap((other, o) =>
-        o !== at && other.label ? [grown(other.label, 2)] : [],
+      ...layout.edges.flatMap((other) =>
+        other !== edge && other.label ? [grown(other.label, 2)] : [],
       ),
       ...frames.flatMap((frame, g) =>
         frame && !ends.some((path) => path.includes(g)) ? [frame] : [],
@@ -998,6 +995,10 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
           : [],
       ),
     ];
+  };
+  for (const edge of layout.edges) {
+    if (edge.from === edge.to) continue;
+    const obstacles = obstaclesOf(edge);
     const own = edge.label ? grown(edge.label, 1) : null;
     const pts = edge.points;
     for (let i = 2; i < pts.length - 2;) {
@@ -1007,7 +1008,7 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
         pts.splice(i, 1);
       else i += 1;
     }
-  });
+  }
   // Clip each edge's ends to the boxes it joins. No two of its points are one, so each end has a
   // direction for its arrow.
   const apart = (a: [number, number], b: [number, number], by: number) =>
@@ -1019,9 +1020,19 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
     const from = layout.nodes[edge.from]!;
     const to = layout.nodes[edge.to]!;
     const pts = distinct(edge.points);
-    pts[0] = clip(from, from.shape, pts[1]!);
-    pts[pts.length - 1] = clip(to, to.shape, pts[pts.length - 2]!);
-    edge.points = distinct(pts);
+    pts[0] = clip(from, pts[1]!);
+    pts[pts.length - 1] = clip(to, pts[pts.length - 2]!);
+    edge.points = pts;
+    // A bend on an end goes, and one nearer it than its mark is long where the way on is clear.
+    for (const [end, bend, on] of [
+      [0, 1, 2],
+      [-1, -2, -3],
+    ] as const) {
+      const [a, b, c] = [pts.at(end)!, pts.at(bend)!, pts.at(on)];
+      if (!c || apart(a, b, MARK)) continue;
+      if (!apart(a, b, 0.5) || obstaclesOf(edge).every((box) => !crosses(box, a, c)))
+        pts.splice(bend, 1);
+    }
   }
   // Subgraphs: around everything inside them, nested ones within, a title along the top at the
   // first place no line runs under and no label lies, the frame made longer when it must be.
@@ -1103,26 +1114,37 @@ export function layoutFlowchart(chart: Flowchart, measure: Measure): FlowLayout 
 }
 
 /** Where a line from a box's centre toward `toward` leaves the box's shape. */
-function clip(box: Box, shape: ShapeKind, toward: [number, number]): [number, number] {
+function clip(box: Box & { shape: ShapeKind }, toward: [number, number]): [number, number] {
   const cx = box.x + box.w / 2;
   const cy = box.y + box.h / 2;
   const dx = toward[0] - cx;
   const dy = toward[1] - cy;
   if (dx === 0 && dy === 0) return [cx, cy];
-  if (shape === "circle") {
-    const r = box.w / 2;
-    const length = Math.hypot(dx, dy);
-    return [cx + (dx / length) * r, cy + (dy / length) * r];
-  }
-  if (shape === "diamond") {
-    const t = 1 / (Math.abs(dx) / (box.w / 2) + Math.abs(dy) / (box.h / 2));
-    return [cx + dx * t, cy + dy * t];
-  }
   const t = Math.min(
     dx === 0 ? Infinity : box.w / 2 / Math.abs(dx),
     dy === 0 ? Infinity : box.h / 2 / Math.abs(dy),
   );
-  return [cx + dx * t, cy + dy * t];
+  return outlineAt(box, [cx, cy], [cx + dx * t, cy + dy * t]);
+}
+
+/** Where the way from `from`, inside a box's outline as it is drawn, to `to` leaves it. */
+function outlineAt(
+  box: Box & { shape: ShapeKind },
+  from: [number, number],
+  to: [number, number],
+): [number, number] {
+  const at = (t: number): [number, number] => [
+    from[0] + (to[0] - from[0]) * t,
+    from[1] + (to[1] - from[1]) * t,
+  ];
+  let within = 0;
+  let past = 1;
+  for (let step = 0; step < 20; step += 1) {
+    const middle = (within + past) / 2;
+    if (inShape(box, ...at(middle))) within = middle;
+    else past = middle;
+  }
+  return at(past);
 }
 
 // The check: as a person would look at the picture ---------------------------------------------
@@ -1164,10 +1186,30 @@ function outlineOf(node: Box & { shape: ShapeKind }): Array<[number, number]> | 
         [x + w - 10, y + h],
         [x, y + h],
       ];
+    case "leanBack":
+      return [
+        [x, y],
+        [x + w - 10, y],
+        [x + w, y + h],
+        [x + 10, y + h],
+      ];
     default:
       return null;
   }
 }
+
+/** A curve across a box at `at`, bent six up or down, as a drum's top and bottom are drawn. */
+const curveOf = ({ x, w }: Box, at: number, down: number): Array<[number, number]> =>
+  Array.from({ length: 13 }, (_, i) => {
+    const t = (i / 12) * Math.PI;
+    return [x + w / 2 - (w / 2) * Math.cos(t), at + down * 6 * Math.sin(t)];
+  });
+
+/** A drum's outline: a box with a curved top and bottom. */
+const drumOf = (box: Box) => [
+  ...curveOf(box, box.y + 6, -1),
+  ...curveOf(box, box.y + box.h - 6, 1).reverse(),
+];
 
 /** Whether a point lies inside a polygon. */
 function inPolygon(points: Array<[number, number]>, px: number, py: number): boolean {
@@ -1209,6 +1251,13 @@ function inOutline(node: Box & { shape: ShapeKind }, px: number, py: number): bo
   }
 }
 
+/** Whether a point lies inside a node's outline, whatever lines are drawn inside it. */
+function inShape(node: Box & { shape: ShapeKind }, px: number, py: number): boolean {
+  if (node.shape === "subroutine") return inside(node, px, py);
+  if (node.shape === "cylinder") return inPolygon(drumOf(node), px, py);
+  return inOutline(node, px, py);
+}
+
 /** Points around a box's edge, a pixel out, two pixels apart. */
 function around(box: Box): Array<[number, number]> {
   const out: Array<[number, number]> = [];
@@ -1224,14 +1273,21 @@ const inside = (box: Box, x: number, y: number, slack = 0) =>
 const overlap = (a: Box, b: Box) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** Whether a segment passes through a box's inside, from its middle points. */
-function crosses(box: Box, a: [number, number], b: [number, number]): boolean {
-  const steps = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
-  for (let at = 1; at < steps; at += 1) {
-    const t = at / steps;
-    if (inside(box, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 2)) return true;
+/** Whether a segment passes through a box, more than two in from its edge. */
+export function crosses(box: Box, a: [number, number], b: [number, number]): boolean {
+  let enters = 0;
+  let leaves = 1;
+  for (const [from, to, low, high] of [
+    [a[0], b[0], box.x + 2, box.x + box.w - 2],
+    [a[1], b[1], box.y + 2, box.y + box.h - 2],
+  ] as const) {
+    if (low >= high || (from === to && (from <= low || from >= high))) return false;
+    if (from === to) continue;
+    const [one, two] = [(low - from) / (to - from), (high - from) / (to - from)];
+    enters = Math.max(enters, Math.min(one, two));
+    leaves = Math.min(leaves, Math.max(one, two));
   }
-  return false;
+  return enters < leaves;
 }
 
 /**
@@ -1390,21 +1446,20 @@ export function drawFlowchart(layout: FlowLayout, colours: Colours, label: strin
       case "hexagon":
       case "flag":
       case "lean":
+      case "leanBack":
         parts.push(polygon(outlineOf(node)!, style));
         break;
       case "circle":
         parts.push(circle({ cx, cy, r: w / 2, ...style }));
         break;
       case "cylinder": {
-        // A drum: a box with a curved top and bottom, as polylines.
-        const arc = (top: number, sign: number): Array<[number, number]> =>
-          Array.from({ length: 13 }, (_, at) => {
-            const t = (at / 12) * Math.PI;
-            return [cx - (w / 2) * Math.cos(t), top + sign * 6 * Math.sin(t)];
-          });
         parts.push(
-          polygon([...arc(y + 6, -1), ...arc(y + h - 6, 1).reverse()], style),
-          polyline(arc(y + 6, 1), { stroke: colours.outline, "stroke-width": 1.2, fill: "none" }),
+          polygon(drumOf(node), style),
+          polyline(curveOf(node, y + 6, 1), {
+            stroke: colours.outline,
+            "stroke-width": 1.2,
+            fill: "none",
+          }),
         );
         break;
       }

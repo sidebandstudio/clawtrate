@@ -346,7 +346,7 @@ describe.skipIf(!ENABLED)("real GitHub Copilot, scripted model, no account", () 
   };
 
   it("without the guard, a message of /allow-all stops Copilot asking", async () => {
-    const { commandsInText: _guard, ...unguarded } = COPILOT;
+    const unguarded: AcpAgent = { ...COPILOT, ownCommands: { asWritten: "to see it run" } };
     const { first, asked, made } = await afterAllowAll(unguarded);
     expect(first).toMatchObject({ outcome: "finished" });
     expect({ asked, made }).toEqual({ asked: false, made: true });
@@ -392,7 +392,7 @@ describe.skipIf(!ENABLED)("real GitHub Copilot, scripted model, no account", () 
     return { first, reached, asked: asked !== undefined, made };
   };
 
-  const { commandsInText: _guard, ...unguarded } = COPILOT;
+  const unguarded: AcpAgent = { ...COPILOT, ownCommands: { asWritten: "to see it run" } };
   /** Every character Copilot trims ahead of a command: each one JavaScript's `\s` matches. */
   const TRIMMED = [
     0x9, 0xa, 0xb, 0xc, 0xd, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
@@ -473,7 +473,7 @@ describe.skipIf(!ENABLED)("real GitHub Copilot, scripted model, no account", () 
   );
 
   it("reads a message that starts with a path as words, and the next command still asks", async () => {
-    const { commandsInText: _guard, ...unguarded } = COPILOT;
+    const unguarded: AcpAgent = { ...COPILOT, ownCommands: { asWritten: "to see it run" } };
     model.replies.push({ say: "Looking." }, makes("made.txt"), { say: "Done." });
     const cwd = folder();
     const { session, heard } = await start({ cwd, permissionMode: "ask" }, unguarded);

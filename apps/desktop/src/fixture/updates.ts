@@ -133,7 +133,27 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   // `signed=1`: a build that can install updates itself, in any state.
   const supportsRestart =
     kind === "ready" || kind === "offered" || kind === "inspecting" || params.get("signed") === "1";
+  // `place=hidden`: macOS runs this copy from its hidden place; `place=finder`: and only the person
+  // can move it to Applications; `place=arrived`: the person did, while it was open.
+  // On Windows, all-users needs a new installer. registration-failed lets the person retry.
+  // download=registration-failed gives that same answer after a press in the update panel.
+  const place = params.get("place");
+  let registrationFailed = place === "registration-failed";
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
+    if (place === "all-users")
+      return { kind: "unavailable-in-this-build", reason: "windows-all-users" };
+    if (registrationFailed && state.kind === "offered")
+      return { kind: "unavailable-in-this-build", reason: "windows-registration-failed" };
+    if (place === "hidden" || place === "finder" || place === "arrived")
+      return {
+        kind: "unavailable-in-this-build",
+        reason:
+          place === "hidden"
+            ? "mac-translocated"
+            : place === "finder"
+              ? "mac-translocated-finder"
+              : "mac-in-applications",
+      };
     if (kind === "inspection-failed" && state.kind === "verified")
       return {
         kind: "unavailable-in-this-build",
@@ -203,6 +223,8 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
         : null,
     install: installFor(initialState),
     idleInstall: true,
+    // `leave=on`: the update also installs by itself.
+    ...(params.get("leave") === "on" && { installsByItself: true as const }),
     ...(params.get("build") === "1" && { build: FIXTURE_BUILD }),
   };
   /**
@@ -295,9 +317,17 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       publish({ idleInstall: on });
       return reply("accepted");
     },
+    // The copy goes on until the app is gone; `move=ends`: nothing moved.
+    moveToApplications: () =>
+      params.get("move") === "ends" ? Promise.resolve() : new Promise(() => {}),
     download: async (id) => {
       if (snapshot.pendingTrack) return reply("busy");
       if (snapshot.state.kind !== "offered" || snapshot.state.offerId !== id) return reply("stale");
+      if (!registrationFailed && params.get("download") === "registration-failed") {
+        registrationFailed = true;
+        publish({});
+        return reply("invalid");
+      }
       // `download=hold`: the transfer runs and its request stays unanswered, as a long one does.
       if (params.get("download") === "hold") {
         publish({ state: { ...states.downloading, version: snapshot.state.version } });

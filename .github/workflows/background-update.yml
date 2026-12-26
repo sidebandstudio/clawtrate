@@ -1,0 +1,159 @@
+name: Background update
+
+# The check of an update beside a background engine (docs/development/releases.md, "Check an update
+# beside a background engine"). By hand only, with two published versions:
+#
+#   gh workflow run background-update.yml -f from=<version> -f to=<version> [-f rehearse=true]
+#
+# On GitHub-hosted Macs that are discarded afterwards, `from`'s engine is installed as a service,
+# with a stand-in agent, and `from`'s app is opened beside it. The app connects to that engine,
+# updates itself to `to` with its own Update button, and has to come back on the same engine as the
+# same device, with the same bot and chat and no question on the screen, while the engine never
+# stops (check.ts). In the `first` round the app is the engine's first device; in `let-in` it is
+# let back in by a second device. The run passes only when both rounds do.
+#
+# `rehearse` tries only the update and the presses, in one round of its own. It never passes: its
+# verdict is `rehearsed`, and its name, its notice and its summary say that nothing else was checked.
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The published release installed first
+        type: string
+        required: true
+      to:
+        description: The release its app must be offered and update to
+        type: string
+        required: true
+      rehearse:
+        description: Try only the update. Nothing else is checked, and the run never passes the check
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+run-name: ${{ inputs.rehearse && 'Rehearsal of the background' || 'Background' }} update ${{ inputs.from }} to ${{ inputs.to }}
+
+jobs:
+  rounds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      from: ${{ steps.pick.outputs.from }}
+      to: ${{ steps.pick.outputs.to }}
+      rounds: ${{ steps.pick.outputs.rounds }}
+    steps:
+      - id: pick
+        env:
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          REHEARSE: ${{ inputs.rehearse }}
+        run: |
+          from=${FROM#v}
+          to=${TO#v}
+          for version in "$from" "$to"; do
+            case "$version" in *[!0-9A-Za-z.-]* | '') echo "not a version: '$version'"; exit 1 ;; esac
+          done
+          if [ "$from" = "$to" ]; then echo "from and to are the same version"; exit 1; fi
+          rounds='["first","let-in"]'
+          if [ "$REHEARSE" = "true" ]; then rounds='["rehearse"]'; fi
+          {
+            echo "from=$from"
+            echo "to=$to"
+            echo "rounds=$rounds"
+          } >> "$GITHUB_OUTPUT"
+
+  update:
+    needs: rounds
+    strategy:
+      fail-fast: false
+      matrix:
+        round: ${{ fromJSON(needs.rounds.outputs.rounds) }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    # Each round's own answer. A round run again gives a new one, and the summary reads that.
+    outputs:
+      first: ${{ steps.answer.outputs.first }}
+      let-in: ${{ steps.answer.outputs.let-in }}
+      rehearse: ${{ steps.answer.outputs.rehearse }}
+    env:
+      FROM: ${{ needs.rounds.outputs.from }}
+      TO: ${{ needs.rounds.outputs.to }}
+      ROUND: ${{ matrix.round }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: sw_vers && uname -m && echo "OUT=$RUNNER_TEMP/background-update" >> "$GITHUB_ENV"
+      - name: Make a disposable keychain the default
+        run: node .github/scripts/test-keychain.ts
+      - name: Install the app where install.sh puts it
+        run: |
+          dir="$RUNNER_TEMP/app"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 --max-time 600 -o "$dir/Clawtrate.zip" \
+            "https://github.com/sidebandstudio/clawtrate/releases/download/v$FROM/Clawtrate-$FROM-mac-arm64.zip"
+          ditto -x -k "$dir/Clawtrate.zip" "$dir/unpacked"
+          test ! -e /Applications/Clawtrate.app
+          ditto "$dir/unpacked/Clawtrate.app" /Applications/Clawtrate.app
+          codesign --verify --deep --strict --verbose=2 /Applications/Clawtrate.app
+          spctl --assess --type execute --verbose=2 /Applications/Clawtrate.app
+      - name: Run the background update check
+        run: |
+          node e2e-packaged/background-update/check.ts --app /Applications/Clawtrate.app \
+            --from "$FROM" --to "$TO" --round "$ROUND" --out "$OUT"
+      # Only beside a round that failed at something it checked: the check left its details then.
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          if [ ! -d "$OUT/details" ]; then exit 0; fi
+          launchctl print "gui/$(id -u)/dev.clawtrate.engine" > "$OUT/details/launchctl.txt" 2>&1 || true
+          find "$HOME/.clawtrate-engine" -maxdepth 1 -name '*.log' -exec cp {} "$OUT/details/" \; || true
+          log show --last 45m --info --style compact --predicate \
+            'process BEGINSWITH "Clawtrate" OR process == "ShipIt"' > "$OUT/details/unified-log.txt" 2>&1 || true
+          find "$HOME/Library/Logs/DiagnosticReports" -iname '*Clawtrate*' -exec cp {} "$OUT/details/" \; || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: background-update-${{ matrix.round }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/background-update/
+          retention-days: 7
+      - if: always()
+        id: answer
+        run: echo "$ROUND=$(jq -c '{verdict, why, system}' "$OUT/result.json")" >> "$GITHUB_OUTPUT"
+
+  # One answer for the run. It fails when a round failed or left no result.
+  summary:
+    needs: [rounds, update]
+    if: always() && needs.rounds.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Summarize
+        env:
+          FROM: ${{ needs.rounds.outputs.from }}
+          TO: ${{ needs.rounds.outputs.to }}
+          REHEARSE: ${{ inputs.rehearse }}
+          FIRST: ${{ needs.update.outputs.first }}
+          LET_IN: ${{ needs.update.outputs.let-in }}
+          REHEARSAL: ${{ needs.update.outputs.rehearse }}
+        run: node e2e-packaged/background-update/summary.ts
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: background-update-summary
+          path: background-update-summary.json
+          if-no-files-found: error
+          retention-days: 30

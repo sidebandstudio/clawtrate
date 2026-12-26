@@ -16,8 +16,11 @@ import {
   type BotAgent,
   type ShellAgent,
   type ShellModel,
+  type ShellSubscription,
 } from "../wire/frames.ts";
 import { botAddRefusal, subscriptionName, type Subscription } from "../subscriptions/record.ts";
+import { clockTime } from "../checkins/commands.ts";
+import { usableTimeZone } from "../situation.ts";
 import { effortOn, shownList } from "../agents/models.ts";
 
 /** What a model id names for the agent's own choice, as the app's model menus name it. */
@@ -66,7 +69,7 @@ const need = (context: ToolContext): ToolPrograms =>
   context.programs ?? refuse(SUBSCRIPTION_REFUSALS.noPrograms);
 
 /** An engine call as the app sends it: its value, or its refusal in the engine's own words. */
-async function called(
+export async function called(
   programs: ToolPrograms,
   kind: string,
   payload: Record<string, unknown>,
@@ -78,7 +81,7 @@ async function called(
   return "refused" in answered ? refuse(answered.refused) : answered.value;
 }
 
-const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefined =>
+export const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefined =>
   programs.list().find((each) => each.agent === agent);
 
 /**
@@ -86,9 +89,27 @@ const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefin
  * agent's sign-in here, and `sign_in_agent` would take this turn's words. Else the person signs it
  * in, as from a routine's run, a paired device, or for an agent signed in from Terminal.
  */
-const opensSignIn = (context: ToolContext, programs: ToolPrograms, subscription: Subscription) =>
-  agentRow(programs, subscription.agent)?.canSignIn === true &&
-  signInOpens(subscription.agent, subscription.id, context);
+export const opensSignIn = (
+  context: ToolContext,
+  programs: ToolPrograms,
+  subscription: Pick<Subscription, "agent" | "id">,
+) => {
+  const row = agentRow(programs, subscription.agent);
+  return (
+    (row?.canSignIn === true || row?.signsInBy === "page") &&
+    signInOpens(subscription.agent, subscription.id, context)
+  );
+};
+
+/**
+ * Where the person signs a subscription of `agent` in: from Settings, on the bot's computer where
+ * an app on another one can't sign it in (a Windows engine's), as the shell shows that app.
+ */
+export const signInPlace = (programs: ToolPrograms, agent: BotAgent): string =>
+  agentRow(programs, agent)?.canSignIn === true &&
+  programs.list(true).find((each) => each.agent === agent)?.canSignIn !== true
+    ? "the person signs it in from Settings on the bot's computer"
+    : "the person signs it in from Settings";
 
 /** The models the agent's own subscription's last look listed; null where it listed none. */
 function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellModel[] | null {
@@ -115,9 +136,11 @@ export function ownListed(
 const modelsOf = (context: ToolContext, programs: ToolPrograms, subscription: Subscription) =>
   ownListed(context, programs, subscription) ?? agentListed(programs, subscription.agent) ?? [];
 
-/** A model as these tools name it: its id, then its name. */
-const modelWords = (model: Pick<ShellModel, "id" | "name">) =>
-  model.name === model.id ? model.id : `${model.id} (${model.name})`;
+/** A model as these tools name it: its id, then its name and what to know before choosing it. */
+const modelWords = ({ id, name, note }: Pick<ShellModel, "id" | "name" | "note">) => {
+  const more = [...(name === id ? [] : [name]), ...(note === undefined ? [] : [note])];
+  return more.length === 0 ? id : `${id} (${more.join("; ")})`;
+};
 
 /**
  * What a subscription's models are, in a sentence: the agent's own choice first where a turn can
@@ -137,8 +160,24 @@ function signInWords(state: string | undefined, plan: string | undefined): strin
   return "not checked yet";
 }
 
-/** Each subscription the bots can run on, with its sign-in, its models and the bots on it. */
+/** Why no bot is moved to a subscription now, though it is signed in: its folder, or its limit. */
+function heldWords({ homeChanged, out }: Pick<ShellSubscription, "homeChanged" | "out">): string {
+  if (homeChanged)
+    return " Its folder moved or changed, so nothing starts on it: don't move a bot to it.";
+  if (out === null) return "";
+  const zone = usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const until = out.until === null ? "" : ` until ${clockTime(out.until, zone)}`;
+  return ` At its usage limit${until}: don't move a bot to it.`;
+}
+
+/**
+ * Each subscription the bots can run on, with its sign-in, its usage limit while it is at it, its
+ * models and the bots on it.
+ */
 function listed(context: ToolContext, programs: ToolPrograms): string {
+  const now = new Map(
+    context.record.shell((context.now ?? Date.now)()).subscriptions.map((each) => [each.id, each]),
+  );
   const { subscriptions, bots } = context.record.view((state) => ({
     subscriptions: state.subscriptions(),
     bots: state.bots().filter((bot) => bot.status === "ready"),
@@ -149,6 +188,7 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
   );
   const lines = shown.map((subscription) => {
     const signIn = programs.signInOf(subscription);
+    const held = now.get(subscription.id);
     const row = agentRow(programs, subscription.agent);
     const state = subscription.isDefault ? row?.state : signIn?.state;
     const plan = subscription.isDefault ? row?.plan : signIn?.plan;
@@ -166,7 +206,8 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
     return (
       `- ${subscriptionName(subscription)}, agent ${AGENT_NAMES[subscription.agent]}, ` +
       `id ${subscription.id}: ` +
-      `${signInWords(state, plan)}. ${modelsSentence(subscription.agent, models)} ` +
+      `${signInWords(state, plan)}.${held === undefined ? "" : heldWords(held)} ` +
+      `${modelsSentence(subscription.agent, models)} ` +
       `Bots on it: ${on.length === 0 ? "none" : on.join(", ")}.`
     );
   });
@@ -179,8 +220,9 @@ export const listSubscriptions = defineTool({
     "Lists the subscriptions the bots can run on, as Settings › Providers (called " +
     "Subscriptions in the iPhone app and older apps) shows them, after " +
     "the same look at the agents' programs: each one's agent, name and id, whether it is signed " +
-    "in, the models it offers (each model's id, then its name) and the bots on it with their " +
-    "models. Use its ids with set_bot_model and refresh_models.",
+    "in, whether it is at its usage limit, the models it offers (each model's id, then its name " +
+    "and, for some, what the person should know before it is chosen: say so when you suggest it) " +
+    "and the bots on it with their models. Use its ids with set_bot_model and refresh_models.",
   input: {},
   async run(_input, context) {
     const programs = need(context);
@@ -229,8 +271,11 @@ function moveOf(
   const model = chosen === null ? null : chosen.id;
   const effort = effortOn(chosen ?? own, row.effort);
   const moving = to.id !== row.subscription || to.agent !== row.agent;
+  // One chosen on another subscription doesn't count as chosen here (`whyNotRunnable`) until it is
+  // chosen again.
+  const counts = model === null || row.modelSubscription === row.subscription;
   // It takes no effort: one that would change alone is no change asked for.
-  if (!moving && model === row.model) {
+  if (!moving && model === row.model && counts) {
     return { unchanged: `${row.name} already runs on that: nothing changed.` };
   }
   return {
@@ -255,7 +300,8 @@ export const setBotModel = defineTool({
     `its model ids, or ${OWN_CHOICE} for the agent's own choice where list_subscriptions offers ` +
     "it. Its effort stays when the new model takes it. A bot that asks before changes isn't moved " +
     "to an agent that can't be held to it: only the person can do that. The task shows a line " +
-    "saying what changed, and the person can undo it. " +
+    "saying what changed, and the person can undo it. Choosing again what the bot is set to " +
+    "already, where that choice no longer counted, adds no line. " +
     "Then it reads the bot back and returns what it runs on now, and whether that subscription " +
     "is signed in, or why it was refused.",
   input: {
@@ -273,6 +319,12 @@ export const setBotModel = defineTool({
     if ("refused" in move) return move.refused;
     return "payload" in move ? context.refusal("bot.update", move.payload) : undefined;
   },
+  // Another model on the same subscription goes at once, with Undo.
+  mustAsk(input, context) {
+    if (context.checks?.asks(context) !== true) return false;
+    const move = moveOf(input, context);
+    return "payload" in move && "subscription" in move.payload;
+  },
   async run(input, context) {
     const programs = need(context);
     const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
@@ -283,6 +335,7 @@ export const setBotModel = defineTool({
     const result = context.commit("bot.update", move.payload);
     const { row } = move;
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    context.checks?.repaired(context, (bot) => bot.id === row.id);
     // Read back from the record, and the subscription's sign-in as its last look found it.
     const now = context.record.view((state) => {
       const bot = state.bot(row.id);
@@ -311,7 +364,7 @@ export const setBotModel = defineTool({
         : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} can't answer until ` +
           (opensSignIn(context, programs, subscription)
             ? "it is signed in: open its sign-in page with sign_in_agent."
-            : "the person signs it in from Settings.");
+            : `${signInPlace(programs, subscription.agent)}.`);
     return `${runsOn} ${ready}`;
   },
 });
@@ -407,7 +460,7 @@ export const addSubscription = defineTool({
     "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
     "turn, in a turn their own message started. It isn't signed in yet: its answer says whether " +
     "to open its sign-in page with sign_in_agent in the same turn, where the person signs in, or " +
-    "the person signs it in from Settings. It moves no bot and doesn't change where new bots " +
+    "where the person signs it in. It moves no bot and doesn't change where new bots " +
     "start; once it is signed in, set_bot_model " +
     "moves a bot onto it. The task shows a line saying you added it, and the person can undo it " +
     "until it is signed in or a bot runs on it. Returns its name and id once it is added, or why " +
@@ -460,7 +513,7 @@ export const addSubscription = defineTool({
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     const signIn = opensSignIn(context, programs, added)
       ? `open its sign-in page now with sign_in_agent, agent ${added.agent} and subscription ${added.id}`
-      : "the person signs it in from Settings";
+      : signInPlace(programs, added.agent);
     return (
       `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
       `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`

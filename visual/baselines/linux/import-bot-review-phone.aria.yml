@@ -82,11 +82,10 @@
     - text: Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.
     - button "About Personality"
   - group:
-    - text: Settings · 3 to write
+    - text: Settings · 2 to write
     - list:
       - listitem: "Model: openai/gpt-5.5-mini · Will be written"
       - listitem: "How hard it thinks: low · Will be written"
-      - listitem: "Fallback list: none · Will be written"
   - group: Not created · a Clawtrate file never carries these
   - contentinfo:
     - button "Cancel"

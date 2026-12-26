@@ -10,7 +10,9 @@ import type {
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { repairFor } from "@clawtrate/core";
 
+import { runsComputer } from "./access.ts";
 import { waitsForBots } from "./engine-update.ts";
+import { botsElsewhere, machineName } from "./format.ts";
 import { downloadBlocked, handoffLocked, restartCapability } from "./update-restart.ts";
 
 type Reading = {
@@ -18,6 +20,8 @@ type Reading = {
   localChoice: UpdateTrack | null;
   working: boolean;
   message: string | null;
+  /** Clawtrate copies itself to Applications (#5730). */
+  moving?: boolean;
 };
 
 type Command =
@@ -218,6 +222,13 @@ export class UpdateReading {
       (reply) => this.accept(reply.snapshot),
       () => {},
     );
+  moveToApplications = async () => {
+    if (this.value.moving) return;
+    this.set({ moving: true });
+    // The host says itself why nothing moved.
+    await this.host.moveToApplications().catch(() => {});
+    this.set({ moving: false });
+  };
   setIdleInstall = (on: boolean) =>
     this.host.setIdleInstall(on).then(
       (reply) => this.accept(reply.snapshot),
@@ -277,18 +288,22 @@ export function useDesktopUpdateSnapshot(
   const reading = useSyncExternalStore(store.subscribe, store.get, store.get);
   useEffect(() => store.connect(), [store]);
   const engine = engineBehind(connection, reading.snapshot, info);
-  const phase = engineUpdate?.phase;
+  // Who may not update the engine still sees that it is older, and nothing to do about it.
+  const engineKept = !runsComputer(connection);
+  const phase = engineKept ? undefined : engineUpdate?.phase;
   // A wait for the bots can still be ended or hurried from the panel.
   const engineUpdating = phase === "updating" || phase === "restarting";
   const engineWaits = engineUpdating && waitsForBots(engineUpdate);
   // A timeout can leave us disconnected, without a version to compare or a way back
   // to the explanation in the panel unless the failure itself keeps the button up.
-  const engineFailed = repairFor(engineUpdate) === "failed";
+  const engineFailed = !engineKept && repairFor(engineUpdate) === "failed";
   // Older than the app, and still the newest there is: its check found nothing to update to.
   const engineNewest = phase === "current";
   return {
     ...reading,
+    computer: { name: machineName(connection), own: !botsElsewhere(connection) },
     ...(engine && { engine }),
+    ...(engineKept && { engineKept }),
     ...(engineUpdating && { engineUpdating }),
     ...(engineWaits && { engineWaits }),
     ...(engineFailed && { engineFailed }),
@@ -301,5 +316,6 @@ export function useDesktopUpdateSnapshot(
     chooseTrack: store.chooseTrack,
     setBackgroundDownload: store.setBackgroundDownload,
     setIdleInstall: store.setIdleInstall,
+    moveToApplications: store.moveToApplications,
   };
 }

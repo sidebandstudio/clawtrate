@@ -1,28 +1,41 @@
 // Settings › Computers: the computers that joined the engine in use to run its bots, as its shell
-// carries them (`workMachines`). Each row names the bots that work there and says Connected, or
-// when the engine last heard from it; its page lists those bots and ends in Remove, whose sheet says
-// which bots need a subscription chosen on the engine's computer. Add a computer makes the code
-// another computer joins with.
+// carries them (`workMachines`). Each row names the bots that work there and says Connected, when
+// the engine last heard from it, or that two computers have connected as it; its page lists those
+// bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
+// computer. Add a computer makes the code another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { runsComputer } from "../access.ts";
+import { decidesItself } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
-import { backgroundShown } from "../background-engine.ts";
+import { requestBotSettings } from "../bots/settings-request.ts";
+import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { clockTime } from "../format.ts";
-import { KEY_WORDS, keyLine, MakeNewKey, ownsEngine } from "../EngineKey.tsx";
+import { clockTime, hereOf } from "../format.ts";
+import {
+  askedAgain,
+  KEY_WORDS,
+  keyLine,
+  keyUnreadable,
+  MakeNewKey,
+  makesKeyHere,
+} from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
+import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
-import { MACHINES_WORDS as W } from "./machine-words.ts";
+import { ENGINE_PROGRAM, MACHINES_WORDS as W } from "./machine-words.ts";
 import { lastSeen } from "./PairedDevices.tsx";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
-  machine.connected
-    ? { tone: "ok", word: W.connectedWord }
-    : { word: lastSeen(machine.lastSeenAt) };
+  machine.twoConnected
+    ? { word: `${W.twoConnected(machine.name)}.` }
+    : machine.connected
+      ? { tone: "ok", word: W.connectedWord }
+      : { word: lastSeen(machine.lastSeenAt) };
 
 /** The bots that work on `machine`, in the app's order. */
 function useBotsOn(machine: WorkMachine) {
@@ -42,7 +55,10 @@ function State({ tone, word }: { tone?: "ok"; word: string }) {
 /** A computer that runs the bots, as the list shows it after the computer they live on. */
 export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () => void }) {
   const state = workState(machine);
+  const { botsElsewhere } = useClawtrateState();
   const names = useBotsOn(machine).map((bot) => bot.name);
+  // "No bots work here yet" is said only where one could.
+  const bots = names.length > 0 || botsElsewhere === true;
   return (
     <div className="settings-card-row mh-row" data-machine="work">
       <span className="other-mark" aria-hidden="true">
@@ -51,41 +67,59 @@ export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () 
       <button type="button" className="mh-open" onClick={onOpen}>
         <span className="settings-card-title">{machine.name}</span>
         <small>
-          {W.workHere(names)}
-          <span className="mh-sub">
-            {" "}
+          {bots && W.workHere(names)}
+          <span className={machine.twoConnected ? "mh-sub mh-sub-own" : "mh-sub"}>
+            {bots && " "}
             <span className="mh-sub-word">
-              {"· "}
+              {bots && !machine.twoConnected && "· "}
               <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
               {state.word}
             </span>
           </span>
         </small>
       </button>
-      <span className="mh-end">
-        <State {...state} />
-      </span>
+      {/* A sentence stands under the name at every width, whole. */}
+      {!machine.twoConnected && (
+        <span className="mh-end">
+          <State {...state} />
+        </span>
+      )}
       <ChevronIcon className="mh-chev" aria-hidden="true" />
     </div>
   );
 }
 
-/** Its page: its state, the bots that work there, and Remove. */
+/** Its page: its state, the bots that work there, each opening its own settings, and Remove. */
 export function WorkPage({
   machine,
   home,
   onRemove,
+  onClose,
 }: {
   machine: WorkMachine;
   home: string;
   onRemove: () => void;
+  /** Leaves Settings, for a bot's own. */
+  onClose: () => void;
 }) {
   const bots = useBotsOn(machine);
+  const { botsElsewhere, connection, engineAgents, accounts } = useClawtrateState();
+  const decides = (botId: string) => {
+    const agent = accounts.bindings.find((each) => each.botId === botId)?.provider;
+    return agent && decidesItself(engineAgents, agent) ? agentWord(agent) : undefined;
+  };
   return (
     <div className="settings-cards mh-cards" data-testid="work-machine-page">
       <div className="facts settings-card">
         <div className="settings-card-row">
-          {machine.connected ? (
+          {machine.twoConnected ? (
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">
+                {W.twoConnected(machine.name)}.
+              </span>
+              <small>{W.twoConnectedLine(machine.name, hereOf(connection))}</small>
+            </span>
+          ) : machine.connected ? (
             <State tone="ok" word={W.connectedWord} />
           ) : (
             <span className="settings-card-text">
@@ -95,37 +129,56 @@ export function WorkPage({
           )}
         </div>
       </div>
-      <h4 className="b-group">{W.botsHere}</h4>
-      <div className="facts settings-card" data-testid="work-machine-bots">
-        {bots.length === 0 ? (
-          <div className="settings-card-row">
-            <small>{W.noBotsHere}</small>
+      {(bots.length > 0 || botsElsewhere) && (
+        <>
+          <h4 className="b-group">{W.botsHere}</h4>
+          <div className="facts settings-card" data-testid="work-machine-bots">
+            {bots.length === 0 ? (
+              <div className="settings-card-row">
+                <small>{W.noBotsHere}</small>
+              </div>
+            ) : (
+              bots.map((bot) => {
+                const line = W.botLine(bot.permissions, bot.routinesOn, decides(bot.id));
+                return (
+                  <div key={bot.id} className="settings-card-row mh-row">
+                    <button
+                      type="button"
+                      className="mh-open"
+                      onClick={() => {
+                        onClose();
+                        requestBotSettings(bot.id, "settings");
+                      }}
+                    >
+                      <span className="settings-card-title">{bot.name}</span>
+                      {line && <small>{line}</small>}
+                    </button>
+                  </div>
+                );
+              })
+            )}
           </div>
-        ) : (
-          bots.map((bot) => (
-            <div key={bot.id} className="settings-card-row">
-              <span className="settings-card-title">{bot.name}</span>
-            </div>
-          ))
-        )}
-      </div>
-      <button
-        type="button"
-        className="button mh-remove"
-        data-tone="danger"
-        data-size="sm"
-        onClick={onRemove}
-      >
-        {W.removeCode(machine.name, home)}
-      </button>
+        </>
+      )}
+      {runsComputer(connection) && (
+        <button
+          type="button"
+          className="button mh-remove"
+          data-tone="danger"
+          data-size="sm"
+          onClick={onRemove}
+        >
+          {W.removeCode(machine.name, home)}
+        </button>
+      )}
     </div>
   );
 }
 
 /**
  * Remove: it takes effect at once, while the computer is away too, and chooses no subscription.
- * Every bot that works there needs one chosen on the engine's computer: nothing a bot ran on there
- * counts as chosen here (`machine.gone`).
+ * Every bot that works there needs one chosen on the engine's computer: nothing chosen before
+ * counts (`machine.gone`).
  */
 export function WorkRemoveSheet({
   machine,
@@ -139,16 +192,22 @@ export function WorkRemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const { botsElsewhere } = useClawtrateState();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const rows = useBotsOn(machine);
+  // With no bot there and none that could be, it stops nothing: the title says it all.
   const line =
     rows.length === 0
-      ? W.noBotsThere(machine.name, home)
+      ? botsElsewhere && W.noBotsThere(machine.name, home)
       : `${W.needSubscription(
           rows.map((row) => row.name),
           home,
-        )} ${W.foldersStay(rows.length, machine.name)}`;
+        )} ${
+          machine.twoConnected
+            ? W.foldersOnBoth(rows.length)
+            : W.foldersStay(rows.length, machine.name)
+        }`;
   const remove = () => {
     if (busy) return;
     setBusy(true);
@@ -166,16 +225,17 @@ export function WorkRemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="work-remove-title"
-      describedBy="work-remove-line"
+      describedBy={line ? "work-remove-line" : undefined}
       onClose={onClose}
       testId="work-machine-remove"
+      fallbackFocus={PAGE_TITLE}
       role="alertdialog"
     >
       <div className="b-confirm">
         <h2 id="work-remove-title" tabIndex={-1}>
           {W.removeCodeTitle(machine.name, home)}
         </h2>
-        <p id="work-remove-line">{line}</p>
+        {line && <p id="work-remove-line">{line}</p>}
         {rows.length > 0 && (
           <div className="facts settings-card mh-work-bots" data-testid="work-remove-bots">
             {rows.map((row) => (
@@ -212,20 +272,31 @@ export function WorkRemoveSheet({
   );
 }
 
-/** The command the joining computer runs, with what the code came with; null with no address. */
-const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
-  code.host === null
+/**
+ * The command the joining computer runs, with what the code came with; null with no address. The
+ * engine's key goes with the address, which an earlier `work join` reads without it; in quotes, as a
+ * shell may read `#` as its own.
+ */
+const joinCommand = ({ host, engineId, pin, key }: Extract<WorkCode, { kind: "made" }>) =>
+  host === null
     ? null
-    : `clawtrate-engine work on && clawtrate-engine work join --address wss://${code.host} --engine ${code.engineId}${code.pin ? ` --pin ${code.pin}` : ""}`;
+    : `${ENGINE_PROGRAM} work on && ${ENGINE_PROGRAM} work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
 
 /**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use
- * it there; then setting one up over SSH, as before.
+ * it there; then setting one up over SSH, as before. `homeAtStart` is `home` at the head of a sentence.
  */
-export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
+export function AddPage({
+  home,
+  homeAtStart,
+  onSsh,
+}: {
+  home: string;
+  homeAtStart: string;
+  onSsh: () => void;
+}) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
-  const keyWords = KEY_WORDS[backgroundShown(connection, botHomes) ? "background" : "there"];
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
@@ -233,19 +304,23 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
   const make = () => {
     if (asking) return;
     setAsking(true);
+    // What stopped the last ask goes while this one runs, so the same answer is said again.
+    setCode(null);
     bridge
       .invoke({ type: "workCode" })
       .catch(() => ({ kind: "failed" }) as const)
       .then((answer) => {
         setAsking(false);
-        setCode(answer);
+        setCode(askedAgain(code, answer));
       });
   };
   const made = code?.kind === "made" ? code : null;
   const command = made && joinCommand(made);
   const noKey = code?.kind === "no-key" ? code : null;
   // Only the person at the engine's own computer makes its key again.
-  const makesKey = noKey !== null && ownsEngine(bridge.info, connection);
+  const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
+  const unreadable = makesKey && keyUnreadable(noKey);
+  const main = useRef<HTMLButtonElement>(null);
   return (
     <div className="settings-cards mh-cards" data-testid="add-computer">
       <div className="facts settings-card" data-testid="work-code">
@@ -255,7 +330,11 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
             {code?.kind === "failed" ? (
               <small role="alert">{W.codeFailed}</small>
             ) : noKey ? (
-              <small role="alert">{makesKey ? keyLine(noKey) : keyWords[noKey.why](home)}</small>
+              <small role="alert">
+                {makesKey
+                  ? keyLine(noKey)
+                  : KEY_WORDS.there[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
+              </small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
@@ -267,13 +346,27 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
               type="button"
               className="button"
               data-variant="primary"
+              ref={main}
               aria-disabled={asking || undefined}
-              onClick={makesKey && !asking ? () => setAskingKey(true) : make}
+              onClick={makesKey && !unreadable ? () => setAskingKey(true) : make}
             >
-              {asking ? W.making : makesKey ? KEY_WORDS.make : code ? W.tryAgain : W.makeCode}
+              {asking
+                ? W.making
+                : makesKey && !unreadable
+                  ? KEY_WORDS.make
+                  : code
+                    ? W.tryAgain
+                    : W.makeCode}
             </button>
           )}
         </div>
+        {unreadable && (
+          <div className="settings-card-row other-actions">
+            <button type="button" className="button" onClick={() => setAskingKey(true)}>
+              {KEY_WORDS.make}
+            </button>
+          </div>
+        )}
         {made && (
           <div className="settings-card-row mh-work-code">
             <div className="fr-code" data-face="code">
@@ -288,9 +381,10 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
               </button>
             </div>
             {command === null ? (
-              <small>{W.noAddress(home)}</small>
+              <small>{W.noAddress(homeAtStart)}</small>
             ) : (
               <>
+                <small>{W.controls(home)}</small>
                 <small>{W.joinThere}</small>
                 <Code line={command} />
               </>
@@ -310,6 +404,7 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
       {askingKey && (
         <MakeNewKey
           here={connection.computer ?? "this Mac"}
+          after={main}
           onMade={make}
           onClose={() => setAskingKey(false)}
         />

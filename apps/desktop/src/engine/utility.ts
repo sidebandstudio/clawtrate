@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
-  ciaoBonjour,
   defaultWorkHome,
   FILE_NOT_REMOVED_LINE,
   ownEnvironment,
@@ -75,6 +74,8 @@ export interface EngineHeld {
   /** For a copy the disk had no room for: the bytes it needed, and the bytes free. */
   needed?: number;
   free?: number;
+  /** The record couldn't be put back, as its copy is gone (`failing`): it is as this version changed it. */
+  copyGone?: true;
 }
 
 /**
@@ -147,11 +148,8 @@ export type FromThisComputer = Pick<
   | "clock"
 >;
 
-/** The local network, listened on, and Bonjour loaded, only once the person turns it on from the app. */
-export const realLan = (platform: NodeJS.Platform): LanSetUp => ({
-  bonjour: ciaoBonjour(),
-  platform,
-});
+/** The local network, listened on only once the person turns it on from the app. */
+export const realLan = (platform: NodeJS.Platform): LanSetUp => ({ platform });
 
 /**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
@@ -189,12 +187,13 @@ export function fromThisComputer(
  * sent it: never its message. Undefined for any other failure.
  */
 function heldOf(error: unknown): EngineHeld | undefined {
-  const { code, why, failures, detail, room } = (error ?? {}) as {
+  const { code, why, failures, detail, room, copyGone } = (error ?? {}) as {
     code?: unknown;
     why?: unknown;
     failures?: unknown;
     detail?: unknown;
     room?: { needed?: unknown; free?: unknown };
+    copyGone?: unknown;
   };
   if (code !== "ENGINE_HELD" || (why !== "failing" && why !== "no-copy")) return undefined;
   const whole = (value: unknown): value is number => Number.isSafeInteger(value);
@@ -205,6 +204,7 @@ function heldOf(error: unknown): EngineHeld | undefined {
     ...(whole(failures) && { failures }),
     ...(typeof detail === "string" && detail !== "" && { reason: detail.slice(0, 500) }),
     ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
+    ...(copyGone === true && { copyGone }),
   };
 }
 

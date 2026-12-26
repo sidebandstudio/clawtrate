@@ -71,7 +71,7 @@ const saved = (command: BridgeCommand) => ({ status: "saved", routine: { ...tide
 describe("a pause or resume, with Undo", () => {
   it("a pause is said in the notice with Undo; Undo resumes it, and only then is it felt as put back", async () => {
     const view = await actionsWith(saved);
-    await act(() => view.actions().setEnabled(tides, false));
+    await act(async () => void (await view.actions().setEnabled(tides, false)));
     expect(view.notices).toEqual([
       expect.objectContaining({
         tone: "info",
@@ -98,7 +98,7 @@ describe("a pause or resume, with Undo", () => {
   it("Undo of a resume puts back a routine that came over with its bot as it was", async () => {
     const view = await actionsWith(saved);
     const brought = { ...tides, enabled: false, pausedReason: "imported" as const };
-    await act(() => view.actions().setEnabled(brought, true));
+    await act(async () => void (await view.actions().setEnabled(brought, true)));
     expect(view.notices[0]!.text).toBe("Resumed “Tide check”");
     await act(async () => {
       view.notices[0]!.action!.onSelect();
@@ -118,7 +118,7 @@ describe("a pause or resume, with Undo", () => {
     const view = await actionsWith((command) =>
       refuse ? { status: "refused", error: "That routine does not exist." } : saved(command),
     );
-    await act(() => view.actions().setEnabled(tides, false));
+    await act(async () => void (await view.actions().setEnabled(tides, false)));
     refuse = true;
     await act(async () => {
       view.notices[0]!.action!.onSelect();

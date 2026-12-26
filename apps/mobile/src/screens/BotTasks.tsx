@@ -32,6 +32,7 @@ import { BackButton, Top } from "../components/Top.tsx";
 import { Button, Name, Txt, UnreadDot } from "../components/ui.tsx";
 import { COMPOSER_WORDS } from "../presentation/composer.ts";
 import { TASKS_FAILED, tasksForBotList, taskRows, unreadSeenOnPhone } from "../lists.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -76,7 +77,8 @@ export function BotTasks({
 }) {
   const indicators = useSidePaneIndicators(besideChat, true);
   const { c } = useTheme();
-  const { redact, drafts } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, drafts } = runtime;
   const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = state.tasksByBot[bot.id] ?? [];
@@ -298,6 +300,7 @@ export function BotTasks({
                     busy: row.regenerating || actions.busy(row.task.key),
                   }}
                   {...held}
+                  onPressIn={() => prepareChat(runtime, { botId: bot.id, key: row.task.key })}
                   onPress={() => {
                     if (swiped !== null) return setSwiped(null);
                     if (row.task.isMain) onOpenMain?.();

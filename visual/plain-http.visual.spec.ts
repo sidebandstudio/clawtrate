@@ -5,6 +5,7 @@
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 test.use(
   contextFor(
@@ -33,7 +34,7 @@ test("F-189: without crypto.randomUUID, as over plain HTTP, New routine opens an
   const editor = page.getByTestId("routine-editor");
   await page.getByTestId("routines-view").getByTestId("new-routine").click();
   await expect(editor.getByRole("heading", { name: "New routine" })).toBeVisible();
-  await editor.getByLabel("Bot").selectOption({ label: "Pip" });
+  await pickFrom(editor.getByLabel("Bot"), "Pip");
   await editor.getByLabel("Name").fill("Weekly reading list");
   await editor.getByLabel("Instruction").fill("List the three articles worth reading first.");
   await editor.getByRole("button", { name: "Create routine", exact: true }).click();

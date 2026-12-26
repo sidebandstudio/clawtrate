@@ -1,6 +1,7 @@
 // One JSON object a line over a child process's standard input and output.
 
-import { spawn as nodeSpawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn as nodeSpawn } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { stopThenKill } from "../name.ts";
 import type { AgentTransport, ProgramExit } from "../transport.ts";
 import type { CodexLaunch } from "./launch.ts";
@@ -9,6 +10,8 @@ import type { CodexLaunch } from "./launch.ts";
 export interface CodexProcess {
   readonly transport: AgentTransport;
   stop(): void;
+  /** Each JSON line of its error output, for a launch that has it read (`CodexLaunch.traces`). */
+  onTrace?(listener: (line: unknown) => void): void;
 }
 
 /**
@@ -28,6 +31,9 @@ export const childEnded = (exit: ProgramExit): boolean =>
  */
 export const MAX_LINE_CHARS = 256 * 1024 * 1024;
 
+/** The longest line of the program's error output read, in characters. */
+const MAX_TRACE_CHARS = 64 * 1024;
+
 /**
  * How long the end of a program that ended by itself waits, after its exit, for its output to
  * close. Its output is read within a millisecond of its exit: only a program it started that holds
@@ -39,10 +45,11 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
   const child = spawn(launch.command, [...launch.args], {
     cwd: launch.cwd,
     env: launch.env,
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: ["pipe", "pipe", launch.traces ? "pipe" : "ignore"],
     ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-  });
+  }) as ChildProcessByStdio<Writable, Readable, Readable | null>;
   const frameListeners = new Set<(frame: unknown) => void>();
+  const traceListeners = new Set<(line: unknown) => void>();
   const exitListeners = new Set<(exit: ProgramExit) => void>();
   let exited: ProgramExit | null = null;
   let stopped = false;
@@ -135,7 +142,22 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
     pieces.push(chunk.slice(start));
   });
 
+  // Codex's own lines are short: a longer one is let go, whatever it says.
+  let trace = "";
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+    const lines = (trace + chunk).split("\n");
+    trace = lines.pop()!.slice(0, MAX_TRACE_CHARS);
+    for (const line of lines) {
+      if (!line.startsWith("{") || line.length > MAX_TRACE_CHARS) continue;
+      guarded(() => {
+        const said: unknown = JSON.parse(line);
+        for (const listener of traceListeners) listener(said);
+      });
+    }
+  });
+
   return {
+    onTrace: (listener) => void traceListeners.add(listener),
     transport: {
       send(frame) {
         if (!exited) child.stdin.write(`${JSON.stringify(frame)}\n`);

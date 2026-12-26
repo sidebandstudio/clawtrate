@@ -14,6 +14,7 @@ import {
   OTTO_DISK,
   picture,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 import { endThemeQuestion, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
@@ -296,3 +297,60 @@ for (const rate of [6, 30]) {
     expect(await still()).toEqual(first);
   });
 }
+
+test.describe("theme command and a held key 1440 dark", () => {
+  test.use(contextFor(WIDE, "dark"));
+  const sentNothing = async (page: Page) =>
+    expect(
+      await page.evaluate(() =>
+        (
+          window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+        ).clawtrateFixture.sent.filter((command) => command.type === "sendMessage"),
+      ),
+    ).toEqual([]);
+
+  test("#103: Enter still held on /theme changes nothing, and a new press opens Appearance", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE, "dark");
+    const field = page.getByTestId("composer-input");
+    await field.fill("/theme");
+    await expect(page.getByRole("option", { name: /theme/, selected: true })).toBeVisible();
+    // Repeats with no first press, as when the key went down before the words were there.
+    const cdp = await page.context().newCDPSession(page);
+    const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+    for (let count = 0; count < 3; count++)
+      await cdp.send("Input.dispatchKeyEvent", {
+        ...enter,
+        type: "keyDown",
+        text: "\r",
+        autoRepeat: true,
+      });
+    await cdp.send("Input.dispatchKeyEvent", { ...enter, type: "keyUp" });
+    await settle(page);
+    const settings = settingsPage(page);
+    await expect(settings).toHaveCount(0);
+    await expect(field).toHaveValue("/theme");
+    await expect(field).toBeFocused();
+    await sentNothing(page);
+    await page.keyboard.press("Enter");
+    await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
+    await expect(field).toHaveValue("");
+    await sentNothing(page);
+  });
+
+  test("#103: Shift+Enter still held on /theme adds lines", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    const field = page.getByTestId("composer-input");
+    await field.fill("/theme");
+    await expect(page.getByRole("option", { name: /theme/, selected: true })).toBeVisible();
+    await page.keyboard.down("Shift");
+    for (let count = 0; count < 3; count++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await page.keyboard.up("Shift");
+    await settle(page);
+    await expect(field).toHaveValue("/theme\n\n\n");
+    await expect(settingsPage(page)).toHaveCount(0);
+    await sentNothing(page);
+  });
+});

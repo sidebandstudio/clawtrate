@@ -12,20 +12,20 @@
       - strong: No bots
   - status
   - button "Routines"
-  - button "Studio-MacBook-Pro-Upstairs-Office-Desk2, running."
+  - button "Studio-Upstairs-Office-Beside-The-Window, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
   - heading "Set up your first bot" [level=1]
   - button "Get started"
-  - text: Bots on another computer? Use Studio-MacBook-Pro-Upstairs-Office-Desk2 to work with them.
+  - text: Bots on another computer? Use Studio-Upstairs-Office-Beside-The-Window to work with them.
   - button "Connect"
   - status
 - dialog "Where your bots live":
   - heading "Where your bots live" [level=2]
-  - text: Studio-MacBook-Pro-Upstairs-Office-Desk2
+  - text: Studio-Upstairs-Office-Beside-The-Window
   - heading "What your bots run on" [level=3]
-  - text: On Studio-MacBook-Pro-Upstairs-Office-Desk2
+  - text: On Studio-Upstairs-Office-Beside-The-Window
   - list:
     - listitem:
       - paragraph: Claude Code
@@ -33,7 +33,7 @@
       - button "Sign in"
     - listitem:
       - paragraph: Codex
-      - paragraph: Your ChatGPT plan. Not on Studio-MacBook-Pro-Upstairs-Office-Desk2.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on Studio-Upstairs-Office-Beside-The-Window.
       - button "Set up"
   - button "Skip for now"
   - button "Start" [disabled]

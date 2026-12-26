@@ -107,6 +107,7 @@ export function askableKey({ connection, accounts }: ClawtrateState): string {
     connection.gatewayId,
     connection.connectedAt,
     connection.status,
+    connection.onlyReads === true,
     accounts.readAt,
   ]);
 }
@@ -115,6 +116,8 @@ export function askableKey({ connection, accounts }: ClawtrateState): string {
 export async function readAskableSubscriptions(
   bridge: ClawtrateBridge,
 ): Promise<AskableSubscriptions | null> {
+  // A device nobody marked asks none: the engine refuses it.
+  if (bridge.getState().connection.onlyReads) return null;
   try {
     const answer = await bridge.invoke({ type: "listAskableSubscriptions" });
     if (!plainObject(answer)) return null;

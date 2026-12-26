@@ -1,7 +1,7 @@
 // The engine on Bonjour while it listens on the local network: `_clawtrate._tcp` on its port, with
-// only the engine's id in the TXT record, which nothing authenticates. A device finds the engine's
+// only the engine's id in the TXT record, which nothing authenticates. A device can find the engine's
 // address again this way and still checks the key it pinned. Behind `Bonjour` so tests publish
-// nothing; the real one (`ciao.ts`) is given only by a person's own launch.
+// nothing; no launch gives the real one (`ciao.ts`) until an app looks for it.
 
 /** The service type: `_clawtrate._tcp`. */
 export const BONJOUR_TYPE = "clawtrate";

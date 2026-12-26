@@ -2,7 +2,7 @@ import { cloneElement, useState, type ComponentProps, type ReactElement } from "
 import { View, useWindowDimensions, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { graphemeSegments } from "unicode-segmenter/grapheme";
 import { rowWidths } from "../presentation/row-widths.ts";
-import { S } from "../theme/index.ts";
+import { S, stacked } from "../theme/index.ts";
 import type { Txt } from "./ui.tsx";
 
 type RowText = ReactElement<ComponentProps<typeof Txt>>;
@@ -105,7 +105,10 @@ export function PriorityRow({
   );
 }
 
-/** Leave room for the time, then let the task title truncate in the space it has. */
+/**
+ * Leave room for the time, then let the task title truncate in the space it has. From the
+ * accessibility sizes the title wraps whole on lines of its own and the time goes under it.
+ */
 export function TaskTitleRow({
   name,
   pin,
@@ -119,24 +122,25 @@ export function TaskTitleRow({
   gap: number;
   belowName?: ReactElement | null;
 }) {
+  const stack = stacked(useWindowDimensions().fontScale);
+  const title = stack ? name : cloneElement(name, { numberOfLines: 1, ellipsizeMode: "tail" });
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap }}>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         {pin ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
             {pin}
-            {cloneElement(name, {
-              numberOfLines: 1,
-              ellipsizeMode: "tail",
-              style: [name.props.style, { flexShrink: 1 }],
+            {cloneElement(title, {
+              style: [title.props.style, stack ? { flex: 1 } : { flexShrink: 1 }],
             })}
           </View>
         ) : (
-          cloneElement(name, { numberOfLines: 1, ellipsizeMode: "tail" })
+          title
         )}
         {belowName}
+        {stack && time}
       </View>
-      {time && cloneElement(time, { style: [time.props.style, { flexShrink: 0 }] })}
+      {!stack && time && cloneElement(time, { style: [time.props.style, { flexShrink: 0 }] })}
     </View>
   );
 }

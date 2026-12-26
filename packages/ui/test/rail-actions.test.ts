@@ -74,6 +74,30 @@ describe("the rail's sections and task states", () => {
     ).toEqual({ pins: ["a"], hidden: ["b"], order: ["c"], sections: [{ name: "W", bots: ["d"] }] });
   });
 
+  it("#2532: a task whose computer disconnected shows it until it is opened, never as failed", () => {
+    const cut = task("agent:o:c", { status: "failed", cutOff: true, updatedAt: 5 });
+    expect(taskState(cut, {}, null)).toBe("disconnected");
+    expect(taskState(cut, { [cut.key]: 5 }, null)).toBeNull();
+    expect(taskState(cut, {}, cut.key)).toBeNull();
+    expect(summarize([cut], {}, null).state).toBe("disconnected");
+    const failed = task("agent:o:f", { status: "failed", updatedAt: 4 });
+    expect(summarize([cut, failed], {}, null).state).toBe("failed");
+  });
+
+  it("#5349: a run that failed while an earlier question waits shows on its row, and its bot still waits", () => {
+    const asking = { requestId: "q", kind: "question" as const, prompt: "Which?", createdAt: 1 };
+    const waits = { status: "waiting" as const, asking };
+    const after = (status: "done" | "failed", more = {}) =>
+      task("agent:o:w", { ...waits, lastRun: { id: "r2", status }, ...more });
+    expect(taskState(after("failed"), {}, null)).toBe("failed");
+    expect(summarize([after("failed")], {}, null).state).toBe("waiting");
+    expect(taskState(after("done"), {}, null)).toBe("waiting");
+    expect(taskState(after("failed", { cutOff: true }), {}, null)).toBe("waiting");
+    // A later run asks now.
+    const live = { asking: { ...asking, live: true as const } };
+    expect(taskState(after("failed", live), {}, null)).toBe("waiting");
+  });
+
   it("F-057: a stopped task shows its mark until it is opened; a queued one shows its own; the avatar takes stopped, not queued", () => {
     const stopped = task("agent:o:s", { status: "stopped", updatedAt: 5 });
     const queued = task("agent:o:q", { status: "queued" });

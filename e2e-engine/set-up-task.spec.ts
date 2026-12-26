@@ -13,6 +13,7 @@ import { expect, test } from "@playwright/test";
 import { signInGoogle } from "../apps/desktop/src/host/google.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 import { ScriptedAgent } from "../packages/agents/src/index.ts";
 import { createEngineClient, type EngineSocket } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
@@ -115,8 +116,8 @@ test("#4249: setting up a task turns on what it listed for one bot on one accoun
 
     const card = page.getByTestId("connections-task");
     const press = (name: string) => card.getByRole("button", { name, exact: true }).click();
-    const bot = card.getByRole("combobox", { name: "Bot" });
-    const address = card.getByRole("combobox", { name: "Account" });
+    const bot = card.getByRole("button", { name: /^Bot: / });
+    const address = card.getByRole("button", { name: /^Account: / });
     const said = page.getByTestId("access-said");
     const row = (ability: string) => card.getByTestId(`task-${ability}`);
     const begin = async (job: string, to: "Wren" | "Moss") => {
@@ -124,15 +125,15 @@ test("#4249: setting up a task turns on what it listed for one bot on one accoun
         await page.getByRole("button", { name: "Back to Connections" }).click();
       await page.getByRole("button", { name: "Set up a task", exact: true }).click();
       await press(job);
-      await bot.selectOption({ label: to });
-      await address.selectOption({ label: DESK });
+      await pickFrom(bot, to);
+      await pickFrom(address, DESK);
       await press("Review access");
     };
 
     // The bot whose chat is open is chosen first. Wren gets the two the job needs, on desk alone.
     await page.getByRole("button", { name: "Set up a task", exact: true }).click();
     await press("Prepare email drafts");
-    await expect(bot).toHaveValue(moss);
+    await expect(bot).toHaveAccessibleName("Bot: Moss");
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
     await begin("Prepare email drafts", "Wren");

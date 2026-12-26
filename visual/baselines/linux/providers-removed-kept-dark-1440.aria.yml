@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Providers":
   - heading "Providers" [level=3]
@@ -44,11 +42,11 @@
   - group "Bots":
     - heading "Bots" [level=4]
     - button "main Claude Code"
-    - button "Juniper Claude Code"
-    - button "Marlow Claude Code · Work"
-    - button "Otto Claude Code"
-    - button "Pip Codex"
-    - button "Quartermaster of the Family Calendar and Errands Claude Code"
+    - button "Juniper Claude Code": Juniper research Claude Code
+    - button "Marlow Claude Code · Work": Marlow editing Claude Code · Work
+    - button "Otto Claude Code": Otto home server operations Claude Code
+    - button "Pip Codex": Pip planning Codex
+    - button "Quartermaster of the Family Calendar and Errands Claude Code": Quartermaster of the Family Calendar and Errands household logistics Claude Code
   - button "View all usage"
   - status
 - status

@@ -1,9 +1,9 @@
 // Linking a thread in a message, against a real engine in this process: the tasks of the
 // composer's chips, named on the send, are linked; the text is never read for a link.
-import { refusedTaskId, withThreadLinks, type LinkedThread } from "@clawtrate/core";
+import { HELD_MARK, refusedTaskId, withThreadLinks, type LinkedThread } from "@clawtrate/core";
 import { LINK_ARCHIVED, LINK_GONE, LINK_OWN_TASK, LINK_TOO_MANY } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
-import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { bot, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
 /** A bot with a task to write in and `count` more to link, named "Bed 1", "Bed 2", … */
 async function tasks(count: number) {
@@ -60,6 +60,24 @@ describe("a thread linked in a message, on the engine", () => {
       me.client.record(key)?.messages.find((message) => message.id === messageId),
     );
     expect(sent.links).toEqual([{ taskId: others[0], name: "Bed 1", state: "open" }]);
+  });
+
+  it("#1894: a linked task's title goes into the message with this device's credential hidden", async () => {
+    const { me, key, others } = await tasks(1);
+    await me.client.command("task.rename", { taskId: others[0]!, title: `Bed ${SECRET} plan` });
+    await until(me.client, (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .some((task) => task.key === others[0] && task.title !== "Bed 1"),
+    );
+    const linked = await chips(me, others);
+    // A yes or no, so no credential is printed when it fails.
+    expect(linked[0]?.title === `Bed ${HELD_MARK} plan`).toBe(true);
+    await send(me, key, "Look at this", linked);
+    const sent = sends(me).at(-1) as { text: string; links?: string[] };
+    expect(sent.links).toEqual(others);
+    expect(sent.text.startsWith("Look at this\n\n[Bed plan](clawtrate://thread/")).toBe(true);
+    expect(sent.text.includes(SECRET)).toBe(false);
   });
 
   it("is refused in the engine's words when the task is archived, and nothing is sent", async () => {

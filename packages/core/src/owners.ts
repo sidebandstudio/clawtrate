@@ -18,7 +18,6 @@
 // only its keys, since the state already counts the objects.
 
 import { MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
-import { MAX_DESKTOP_BUFFER, MAX_DESKTOP_PENDING } from "./desktop.ts";
 import {
   MAX_FILE_TRANSFERS,
   MAX_PENDING_SAVES,
@@ -26,12 +25,6 @@ import {
   MAX_TRANSFER_BYTES,
 } from "./files.ts";
 import { MAX_OPENED_PICTURES, MAX_PICTURE_BYTES, MAX_WAITING_PICTURE_OPENS } from "./pictures.ts";
-import {
-  MAX_COMPUTER_PANES,
-  MAX_FRAME_BYTES,
-  MAX_INPUT_TEXT,
-  MAX_QUEUED_INPUTS,
-} from "./computer.ts";
 import { MAX_STORE_LISTENERS } from "./store.ts";
 import {
   MAX_FILE_NAME_CHARS,
@@ -91,21 +84,6 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: ID + Math.ceil(MAX_TRANSFER_BYTES / 3) * 4 + 4 * N,
     row: "fileTransfers",
   },
-  // Each viewer's Computer tab, apart from the state (`computer.ts`): its ids, the view's ticket
-  // until the stream opens, the stream's socket, the newest frame not yet drawn, the lease's
-  // generation, the input waiting to go out, an answer waiting behind a release, and timers.
-  // Queued text counts as JSON would write it: up to six characters (`\uXXXX`) for each typed one.
-  "computer.lives": {
-    max: MAX_COMPUTER_PANES,
-    each:
-      8 * ID +
-      12 * N +
-      Math.ceil(MAX_FRAME_BYTES / 3) * 4 +
-      MAX_QUEUED_INPUTS * (6 * MAX_INPUT_TEXT + 4 * N),
-    row: "computer",
-    opaque:
-      "a viewer's live part: one frame of at most `MAX_FRAME_BYTES`, at most `MAX_QUEUED_INPUTS` inputs of at most `MAX_INPUT_TEXT`, a socket and timer handles",
-  },
 };
 
 /**
@@ -122,7 +100,6 @@ export const CLIENT_PARTS: Record<string, string> = {
   foreignRaw: "RawTable",
   store: "ObservableStore",
   fileTransfers: "FileTransfers",
-  computer: "ComputerViews",
 };
 
 /** The files waiting for a message (`AttachmentStore`); their content is `uploads`. */
@@ -167,25 +144,6 @@ export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
   },
 };
 /**
- * The gateway's computer in each viewer's Computer tab (`DesktopView`, `desktop.ts`): the stream's
- * bytes the viewer hasn't read, and the viewer's bytes until the stream opens, each counted as
- * one value of its whole bound, in base64, as a read carries it.
- */
-export const DESKTOP_VIEW_OWNERS: Record<string, Owner> = {
-  chunks: {
-    max: 1,
-    each: Math.ceil(MAX_DESKTOP_BUFFER / 3) * 4,
-    row: "computer",
-    opaque: "the stream's unread bytes, at most `MAX_DESKTOP_BUFFER` in all",
-  },
-  pending: {
-    max: 1,
-    each: Math.ceil(MAX_DESKTOP_PENDING / 3) * 4,
-    row: "computer",
-    opaque: "the viewer's bytes before the stream opens, at most `MAX_DESKTOP_PENDING` in all",
-  },
-};
-/**
  * The collection fields of each class whose instances the host keeps, from
  * the registry: what a class's source may declare. A field not named here is
  * found by the source scan.
@@ -195,7 +153,6 @@ export function ownerClassFields(): Record<string, string[]> {
     AttachmentStore: new Set(Object.keys(ATTACHMENT_OWNERS)),
     PendingSaves: new Set(Object.keys(SAVE_OWNERS)),
     OpenedPictures: new Set(Object.keys(OPENED_PICTURE_OWNERS)),
-    DesktopView: new Set(Object.keys(DESKTOP_VIEW_OWNERS)),
   };
   for (const path of Object.keys(CLIENT_OWNERS)) {
     const parts = path.split(".");
@@ -241,7 +198,6 @@ export function ownerRows(): Record<string, number> {
   add(ATTACHMENT_OWNERS, 1);
   add(SAVE_OWNERS, 1);
   add(OPENED_PICTURE_OWNERS, 1);
-  add(DESKTOP_VIEW_OWNERS, MAX_COMPUTER_PANES);
   add(UPDATE_PREFERENCE_OWNERS, 1);
   return rows;
 }

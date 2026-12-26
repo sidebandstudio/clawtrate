@@ -13,6 +13,7 @@ import {
   type OutgoingMessage,
   type QuestionCard,
   type Run,
+  type Step,
   type Task,
   type Transcript,
   type TranscriptBlock,
@@ -20,7 +21,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { answerTarget } from "../src/question-drafts.ts";
 import { homeModel, taskRows } from "../src/lists.ts";
-import { accessWords, phoneAccess, shownCommand } from "../src/presentation/access.ts";
+import { accessWords, phoneAccess } from "../src/presentation/access.ts";
 import { composerView } from "../src/presentation/composer.ts";
 import { outgoingRow, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
 import {
@@ -319,6 +320,74 @@ describe("a question the gateway doesn't send this connection (conversation.md 7
   });
 });
 
+it("#5781 #5802: two runs that both ask on call_1 each show their own question in their own place", () => {
+  // Run A asked first and waited past the gateway's wait; run B, going on now, asks on the same id.
+  const asked = {
+    questions: [
+      { id: "route", question: "Which route should I plan?", options: ["Lake loop", "Ridge"] },
+    ],
+    timeoutSeconds: 30,
+  };
+  const ask = (id: string, fields: Partial<Step>) =>
+    toolStep("call_1", "ask_user", {
+      id,
+      args: asked,
+      argsText: stepText(JSON.stringify(asked)),
+      ...fields,
+    });
+  const items = [
+    user("u1", "Plan Saturday", 0),
+    message("assistant", "a1:1", [callBlock("call_1", "ask_user", asked)], { runId: "run-a" }),
+    user("u2", "And Sunday?", 2),
+    message("assistant", "b1:3", [callBlock("call_1", "ask_user", asked)], { runId: "run-b" }),
+  ];
+  const runs = [
+    run("completed", {
+      id: "run-a",
+      anchorItemId: items[0]!.id,
+      steps: [
+        ask("tool:a", {
+          status: "done",
+          startedAt: 1_000,
+          endedAt: 31_000,
+          result: stepText("No answer"),
+          details: { status: "no_answer" },
+        }),
+      ],
+    }),
+    run("waiting", {
+      id: "run-b",
+      origin: "gateway",
+      anchorItemId: items[2]!.id,
+      steps: [ask("tool:b", { startedAt: 40_000 })],
+    }),
+  ];
+  const sunday = card({ id: askUserQuestionId("run-b", "call_1"), runId: "run-b" });
+  const late = "late:run-a:call_1";
+  const placed = (rows: ChatShownRow[]) =>
+    rows.map((row) =>
+      row.kind === "late-question" ? row.id : row.kind === "question" ? row.card.runId : row.kind,
+    );
+  // A connection that is sent questions: run B's card at its call, run A's late card at its own.
+  expect(placed(rowsOf(transcript({ items, runs, questions: [sunday] })))).toEqual([
+    "user",
+    late,
+    "run-line",
+    "user",
+    "run-b",
+    "running",
+  ]);
+  // One that isn't: run B's call takes the place of its card, beside run A's late card.
+  expect(placed(rowsOf(transcript({ items, runs }), NOT_SENT))).toEqual([
+    "user",
+    late,
+    "run-line",
+    "user",
+    "asked",
+    "running",
+  ]);
+});
+
 describe("the card opening a task brings into view", () => {
   it("is the oldest pending card it can be answered from", () => {
     expect(cardToShow(transcript())).toBeNull();
@@ -393,6 +462,14 @@ describe("a folded card (F-113, F-302)", () => {
     expect(noteOf({ state: "completed", outcomeKnown: false })).toBe(CLOSED_UNKNOWN);
     expect(noteOf({ state: "completed", outcomeKnown: true })).toBe("Closed: the run ended");
     expect(CLOSED_UNKNOWN).toBe("Closed: how it ended isn't known");
+  });
+
+  it("#4187: closed with the person's accounts, says that the chat can't use them any more", () => {
+    const closed = card({ status: "closed", raw: { kind: "approval", accountsClosed: true } });
+    for (const state of ["running", "completed"] as const)
+      expect(settledLines(closed, { state, outcomeKnown: true })[0]!.note).toBe(
+        "This chat can't use your accounts any more.",
+      );
   });
 });
 
@@ -499,7 +576,7 @@ describe("the access line for answering", () => {
     ...extra,
   });
 
-  it("while the connection writes but can't answer, says so in the desktop card's words with Request access", () => {
+  it("while the connection writes but can't answer, says so in the desktop card's words", () => {
     const writes = connection();
     expect(phoneAccess(writes)).toBe("writes");
     expect(accessWords(writes)).toBeNull();
@@ -507,45 +584,8 @@ describe("the access line for answering", () => {
     expect(accessWords(writes, "Otto", "answer")).toEqual({
       lead: "You can read this question but not answer it from this device.",
       rest: "",
-      action: "Request access",
     });
-    // A full pairing asks for nothing more.
-    expect(accessWords(connection({ fullPairing: true }), undefined, "answer")).toEqual({
-      lead: "You can read this question but not answer it from this device.",
-      rest: "",
-      action: null,
-    });
-  });
-
-  it("then follows the request as the composer's line does, and goes once it answers", () => {
-    const waiting = connection({
-      upgrade: {
-        ...initialState.connection.upgrade,
-        status: "pending",
-        approveCommand: "openclaw devices approve 1",
-      },
-    });
-    expect(accessWords(waiting, undefined, "answer")).toMatchObject({
-      lead: "Waiting for the gateway's owner.",
-    });
-    expect(shownCommand(waiting, (text) => text, "answer")).toBe("openclaw devices approve 1");
-    expect(shownCommand(waiting, (text) => text)).toBeNull();
     expect(accessWords(connection({ canAnswer: true }), undefined, "answer")).toBeNull();
-  });
-
-  it("approved, and connected again having asked for answering without it, may ask again", () => {
-    const approved = (gatewayRequestedScopes: string[]) =>
-      connection({
-        gatewayRequestedScopes,
-        upgrade: { ...initialState.connection.upgrade, status: "approved" },
-      });
-    expect(phoneAccess(approved(["operator.read", "operator.write"]), "answer")).toBe("approved");
-    const less = approved(["operator.read", "operator.write", "operator.questions"]);
-    expect(phoneAccess(less, "answer")).toBe("granted-less");
-    expect(accessWords(less, undefined, "answer")).toMatchObject({
-      lead: "You can read this question but not answer it from this device.",
-      action: "Request again",
-    });
   });
 });
 

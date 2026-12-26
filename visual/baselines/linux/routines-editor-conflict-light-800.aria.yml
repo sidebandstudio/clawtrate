@@ -107,20 +107,13 @@
         - /placeholder: What should Marlow do each time?
         - text: Summarise the notes I added yesterday, and list anything I need to answer today.
       - text: Repeats
-      - combobox "Repeats":
-        - option "Every day"
-        - option "Weekdays" [selected]
-        - option "Weekly"
-        - option "Choose days"
-        - option "Every few hours or minutes"
-        - option "Once"
+      - 'button "Repeats: Weekdays"': Weekdays
       - text: Time New York
       - textbox "Time": 08:00
       - slider "Time of day": "480"
       - paragraph: Next run · Tue Nov 17 at 8:00 AM
       - text: Time zone
-      - combobox "Time zone":
-        - option "Auto-detect (New York)"
+      - 'button "Time zone: New York"': New York
       - group: More
     - button "Cancel"
 - status

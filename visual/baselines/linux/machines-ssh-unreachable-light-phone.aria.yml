@@ -1,6 +1,6 @@
 - status
 - region "homelab Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "homelab Your bots" [level=3]
   - status: Can't reach homelab. Check that the computer is online.
   - button "Try again"

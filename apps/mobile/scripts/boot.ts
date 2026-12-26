@@ -66,8 +66,8 @@ export const within =
  * goes on past that means a boot that stuck, as one did for over 6 minutes in run 46157878102.
  * The appearance command took 76 s to 3 min 33 s in run 46161865658 and 3 min 47 s in that job;
  * on main it and the install after it took 48 s to 4 min 47 s together (19 jobs). A shutdown and
- * the delete after it took at most 3 min 37 s in run 46153027597. So the appearance command and a
- * shutdown get 6.
+ * the delete after it took at most 3 min 37 s in run 46153027597. So the appearance command, the
+ * locale writes, a `simctl list` and a shutdown get 6.
  */
 function limit(args: string[]): number {
   switch (args[0]) {
@@ -81,17 +81,22 @@ function limit(args: string[]): number {
 }
 
 /**
- * How long the whole boot may take, from its first step to the command's last run. The install
- * runs after it, outside it. A job that recovers must still end within the iPhone job's 180-minute
- * limit, and job 4 took 107 to 116 minutes on recent runs. The boot and the wait together took at
- * most 7 min 34 s on main and 3 minutes in run 46161865658. So the longest recovery on the figures
- * above boots for 7 min 30 s, waits 6 minutes until the wait is stopped, shuts down for
- * 3 min 37 s, boots and waits for 7 min 34 s, and runs the appearance command for 3 min 47 s:
- * 28 min 28 s. Thirty leaves 1 min 32 s to spare, and the recovery would still fit if the
- * appearance command took all of main's 4 min 47 s for it and the install (29 min 28 s). One from
+ * How long the whole boot may take, from its first step to the last command's last run: the
+ * appearance command, the two locale writes, and the `simctl list` that reads the device's state
+ * when launchd refuses one. The install runs after it, outside it. A job that recovers must still
+ * end within the iPhone job's 180-minute limit, and job 4 took 107 to 116 minutes on recent runs.
+ * The boot and the wait together took at most 7 min 34 s on main and 3 minutes in run 46161865658.
+ * In the 62 jobs of runs 51380024925, 51444622508, 51519268725 and 51621865062 the two writes
+ * took at most 1 min 2 s together, and a `simctl list` at most 10 s. So the longest recovery on
+ * the figures above boots for 7 min 30 s, waits 6 minutes until the wait is stopped, shuts down
+ * for 3 min 37 s, boots and waits for 7 min 34 s, runs the appearance command for 3 min 47 s and
+ * the writes for 1 min 2 s: 29 min 30 s. Thirty leaves 30 s to spare. It would not fit if the
+ * appearance command took all of main's 4 min 47 s for it and the install (30 min 30 s). One from
  * a device found shutting down, whose wait takes as long as that shutdown, takes
- * 7:34 + 3:47 + 3:37 + 7:34 + 3:47 = 26 min 19 s. A boot more that also has a stopped appearance
- * command may not fit at these figures, and then fails saying the budget ran out.
+ * 7:34 + 3:47 + 3:37 + 7:34 + 3:47 + 1:02 = 27 min 21 s. One whose last write launchd refused
+ * also runs the writes and a `simctl list` before its shutdown: 28 min 33 s. A boot more that
+ * also has a stopped command may not fit at these figures, and then fails saying the budget ran
+ * out.
  */
 const BUDGET_MS = 30 * 60_000;
 

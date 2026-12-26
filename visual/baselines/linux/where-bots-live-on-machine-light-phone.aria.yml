@@ -18,7 +18,7 @@
       - button "Sign in"
     - listitem:
       - paragraph: Codex
-      - paragraph: Your ChatGPT plan. Not on homelab.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on homelab.
       - button "Set up"
   - button "Skip for now"
   - button "Start" [disabled]

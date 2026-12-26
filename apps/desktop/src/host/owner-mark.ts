@@ -115,6 +115,7 @@ export function ownMarkHost(
   return {
     async read(caller) {
       const none: OwnMark = { kind: "none" };
+      const unread: OwnMark = { kind: "none", unread: true };
       const was = here();
       if (!caller() || was === null) return none;
       let answer: Record<string, unknown>;
@@ -122,11 +123,12 @@ export function ownMarkHost(
         answer = fieldsOf(await was.at.client.call("device.owner.get", {}));
       } catch {
         // An engine from before it, too: nothing is offered.
-        return none;
+        return unread;
       }
-      if (!caller() || !still(was)) return none;
+      if (!caller()) return none;
+      if (!still(was)) return unread;
       if (answer.mine === true) return { kind: "mine" };
-      if (answer.mine !== false) return none;
+      if (answer.mine !== false) return unread;
       if (answer.terminal === "yes") return { kind: "offered", by: "terminal" };
       if (answer.app === true) return { kind: "offered", by: "app" };
       return answer.terminal === "unconfirmable" || answer.terminal === "not-administrator"

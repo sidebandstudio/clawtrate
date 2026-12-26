@@ -19,6 +19,9 @@ describe("parseBridgeCommand for search", () => {
       query: "e",
       offset: 50,
     });
+    const after = { at: 5, id: "m-1" };
+    const older = { type: "searchMessages", query: "disk", botId: null, readsOn: true, after };
+    expect(parseBridgeCommand(older)).toEqual(older);
     const refused = (command: unknown) => {
       try {
         parseBridgeCommand(command);
@@ -31,6 +34,8 @@ describe("parseBridgeCommand for search", () => {
       "invalid search",
     );
     expect(refused({ type: "searchMessages", query: "", botId: null })).toBe("invalid search");
+    for (const wrong of [{ at: -1, id: "m-1" }, { at: 5 }, "m-1"])
+      expect(refused({ ...older, after: wrong })).toMatch(/^invalid search/);
     expect(
       refused({
         type: "searchMessages",

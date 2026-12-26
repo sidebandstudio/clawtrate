@@ -82,6 +82,34 @@ for (const [platform, end] of [
   });
 }
 
+for (const [platform, own] of [
+  ["darwin", true],
+  ["linux", false],
+  ["win32", false],
+] as const) {
+  it(`#5294: a preview on ${platform} ${own ? "keeps its browser out of the keychain" : "gives its browser no Mac switch"}`, async ({
+    onTestFinished,
+  }) => {
+    spawn.mockReset();
+    spawn.mockImplementation(() => {
+      throw new Error("no browser");
+    });
+    vi.stubGlobal(
+      "process",
+      Object.create(process, { platform: { value: platform }, getuid: { value: () => 1000 } }),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const page = { frame: "", worker: "", page: "", width: 360, offset: 0, dark: true, check: "" };
+    await expect(previewInChrome("() => ({})", page, new AbortController().signal)).rejects.toThrow(
+      "Could not capture the page",
+    );
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn.mock.calls[0]![1].includes("--use-mock-keychain")).toBe(own);
+  });
+}
+
 it("#3202: a failed preview identifies both browser failures without exposing the page", async ({
   onTestFinished,
 }) => {

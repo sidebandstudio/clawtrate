@@ -6,6 +6,11 @@ import { defineTool, refuse, runningTurn } from "./tool.ts";
 /** A question offers at most this many options. */
 export const MAX_QUESTION_OPTIONS = 6;
 
+/** What the bot is told when its routine's next run is due while it waits, or before it asks again. */
+const NEXT_RUN_DUE =
+  "Nobody answered before this routine's next run, which is starting now. Don't wait or ask " +
+  "again. Finish what you can, then say what's missing and what you need to know.";
+
 export const askQuestion = defineTool({
   name: "ask_question",
   description:
@@ -24,6 +29,7 @@ export const askQuestion = defineTool({
   },
   async run({ question, options = [] }, context) {
     const turnId = runningTurn(context);
+    if (context.gaveWay?.(turnId)) return NEXT_RUN_DUE;
     const requestId = `ask-${randomUUID()}`;
     const choices = options.map((label, index) => ({ id: `option-${index + 1}`, label }));
     const answer = await context.awaitAnswer(turnId, requestId, () => {
@@ -38,6 +44,8 @@ export const askQuestion = defineTool({
       return opened.events.length > 0;
     });
     if (answer === undefined) {
+      if (context.gaveWay?.(turnId))
+        return `${NEXT_RUN_DUE} The question stays open; its answer will come as a new message.`;
       return "You stopped waiting. The question stays open; its answer will come as a new message.";
     }
     if ("text" in answer) return `The person answered: ${answer.text}`;

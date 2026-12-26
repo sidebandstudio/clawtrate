@@ -1,0 +1,133 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Marlow. Show details.": Marlow
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Marlow" [level=1]
+    - text: Fri, Nov 13 1:40 PM
+    - group "Marlow":
+      - heading "Friday brief" [level=2]
+      - heading "Needs you" [level=3]
+      - list:
+        - listitem: The DNS blocklist update failed twice and still shows failed. [1]
+      - heading "Overnight" [level=3]
+      - list:
+        - listitem: "Otto finished last night's backup check: 410 GB, in line with last week. [2]"
+      - paragraph: "Read 1 bot's work since the last brief: 3 tasks and 1 failed task."
+      - list:
+        - listitem: DNS blocklist review
+        - listitem: Weekly backup check
+    - toolbar "Actions for Marlow's message":
+      - button "Add a reaction to Marlow's message"
+      - button "Reply in a thread to Marlow's message"
+      - button "More for Marlow's message"
+    - text: Sat, Nov 14 1:40 PM
+    - article "Saturday brief":
+      - text: Marlow · Saturday, Nov 14 · 1:40 PM
+      - heading "Saturday brief" [level=2]
+      - paragraph:
+        - text: Read nothing.
+        - button "About what it read"
+      - region "Needs you":
+        - heading "Needs you" [level=3]
+        - paragraph: Nothing needs you.
+    - toolbar "Actions for Marlow's message":
+      - button "Add a reaction to Marlow's message"
+      - button "Reply in a thread to Marlow's message"
+      - button "More for Marlow's message"
+    - text: Yesterday 1:40 PM
+    - article "Sunday brief":
+      - text: Marlow · Sunday, Nov 15 · 1:40 PM
+      - heading "Sunday brief" [level=2]
+      - paragraph:
+        - text: "Read 2 bots' work since the last brief: 2 tasks."
+        - button "About what it read"
+      - region "Needs you":
+        - heading "Needs you" [level=3]
+        - paragraph: Nothing needs you.
+      - region "Overnight":
+        - heading "Overnight" [level=3]
+        - list:
+          - listitem:
+            - button "Otto cleared 38 GB of old transcodes from the media box."
+          - listitem:
+            - button "Pip planned next week's dinners around what is in the fridge."
+    - toolbar "Actions for Marlow's message":
+      - button "Add a reaction to Marlow's message"
+      - button "Reply in a thread to Marlow's message"
+      - button "More for Marlow's message"
+    - text: Today 1:40 PM
+    - article "Monday brief":
+      - text: Marlow · Monday, Nov 16 · 1:40 PM
+      - heading "Monday brief" [level=2]
+      - paragraph:
+        - text: "Read 3 bots' work since the last brief: 20 of 21 tasks, 1 question waiting, 1 failed task and 1 routine due today."
+        - button "About what it read"
+      - region "Needs you":
+        - heading "Needs you 2" [level=3]
+        - paragraph: Otto asks whether to keep two copies of last night's backup or one.
+        - button "Answer"
+        - button "1 source"
+        - paragraph: The DNS blocklist update failed twice and still shows failed.
+        - button "Open task"
+        - button "1 source"
+      - region "Today":
+        - heading "Today" [level=3]
+        - list:
+          - listitem:
+            - button "9:40 PM Otto checks free space on the media box."
+          - listitem:
+            - button "Before the installer visits, the five questions and the quote to check are ready."
+      - region "Overnight":
+        - heading "Overnight" [level=3]
+        - list:
+          - listitem:
+            - 'button "Otto finished last night''s backup check: 412 GB, in line with last week."'
+          - listitem:
+            - button "Juniper compared three library e-book apps; Pip planned the week around the library run."
+      - region "Repeat this brief":
+        - heading "Repeat this brief" [level=3]
+        - button "Close"
+        - text: Bot
+        - 'button "Bot: Marlow" [expanded]': Marlow
+        - menu "Bot":
+          - menuitemradio "main"
+          - menuitemradio "Juniper"
+          - menuitemradio "Marlow" [checked]
+          - menuitemradio "Otto"
+          - menuitemradio "Pip"
+          - menuitemradio "Quartermaster of the Family Calendar and Errands"
+        - text: Delivered to
+        - group "Delivered to":
+          - text: This chat
+          - button "Phone notification" [pressed]
+        - text: Days
+        - group "Days":
+          - button "Monday" [pressed]: M
+          - button "Tuesday" [pressed]: T
+          - button "Wednesday" [pressed]: W
+          - button "Thursday" [pressed]: T
+          - button "Friday" [pressed]: F
+          - button "Saturday": S
+          - button "Sunday": S
+        - text: Time
+        - textbox "Time": 13:40
+        - 'button "Time zone: New York"': New York
+        - paragraph: First brief tomorrow at 1:40 PM New York, from Marlow to this chat and your phone.
+        - button "Turn on"
+    - toolbar "Actions for Marlow's message":
+      - button "Add a reaction to Marlow's message"
+      - button "Reply in a thread to Marlow's message"
+      - button "More for Marlow's message"
+    - text: Today 4:56 PM
+    - group "You":
+      - paragraph: Can you tighten the intro of the newsletter draft?
+    - group "Marlow":
+      - paragraph: Tightened the intro and cut about 80 words.
+    - status
+  - button "Attach files"
+  - textbox "Message Marlow"
+  - button "Send" [disabled]
+  - status
+- status

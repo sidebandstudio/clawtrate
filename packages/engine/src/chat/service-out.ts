@@ -1,7 +1,8 @@
 // A bot's answer on its way to Slack or Discord (#4187): in as many posts as it needs, in order,
 // each at most once. Every post has an id of its own, written down before it is sent, and the
-// service takes an id once. So after a cut or a restart each post is known to be there, known not
-// to be, or uncertain, and an uncertain one is never sent again.
+// service takes an id once. A post whose answer was lost is asked for again under the same id, and
+// the service says what became of it. After that, or a restart, each post is known to be there, known
+// not to be, or uncertain, and an uncertain one is never sent again.
 import {
   CHAT_PART_MAX,
   chatLength,
@@ -76,6 +77,8 @@ export interface ChatOutOptions {
   failed: (linkId: string, why: string) => void;
   /** A post is there, so the link can post. */
   went: (linkId: string) => void;
+  /** What stands with an answer its bot wrote after a read there (`reading.ts`); else empty. */
+  written: (seq: number) => string;
 }
 
 /** One post of a reply: some of its words, or files. */
@@ -88,16 +91,18 @@ const digestOfPiece = (piece: Piece): string =>
 export function postedOf(
   { audience, files, service, text }: Pick<ChatReply, "audience" | "files" | "service" | "text">,
   alone: boolean,
+  written: string,
 ): { text: string; go: TaskFile[]; stay: TaskFile[] } {
   const { go, stay } = filesGoing(service, alone, files);
   // Said to its person alone; for a place others read, the card said it.
-  const said = stay.length > 0 && (alone || audience === "private") ? staysLine(stay) : "";
-  return { text: [withoutTables(text), said].filter(Boolean).join("\n\n"), go, stay };
+  const said =
+    alone || audience === "private" ? [written, stay.length > 0 ? staysLine(stay) : ""] : [];
+  return { text: [withoutTables(text), ...said].filter(Boolean).join("\n\n"), go, stay };
 }
 
 /** A reply in the posts it takes. */
-function piecesOf(reply: ChatReply, alone: boolean): Piece[] {
-  const { go, text } = postedOf(reply, alone);
+function piecesOf(reply: ChatReply, alone: boolean, written: string): Piece[] {
+  const { go, text } = postedOf(reply, alone, written);
   const { service } = reply;
   const parts = splitAnswer(text, CHAT_PART_MAX[service], (part) => chatLength(service, part));
   return [
@@ -166,7 +171,7 @@ export class ChatOut {
   /** `ChatOptions.post`: every post that isn't there yet, after what its thread still has to say. */
   readonly post: ChatPost = (reply, { seq, holds }) => {
     const { db } = this.#options;
-    const pieces = piecesOf(reply, this.#options.alone(seq));
+    const pieces = piecesOf(reply, this.#options.alone(seq), this.#options.written(seq));
     transaction(db, () => {
       const had = db.prepare("SELECT part, digest, state FROM chat_posts WHERE seq = ?").all(seq);
       if (had.length === 0) {
@@ -187,9 +192,15 @@ export class ChatOut {
             "UPDATE chat_posts SET send_id = ?, state = 'written', why = NULL WHERE seq = ? AND part = ?",
           ).run(randomUUID(), seq, Number(part));
     });
+    // Its own alone: once a press came too late, the next one writes the answer's posts anew.
+    const rows = db
+      .prepare(
+        "SELECT send_id, part FROM chat_posts WHERE seq = ? AND state = 'written' ORDER BY part",
+      )
+      .all(seq);
     const thread = JSON.stringify([reply.linkId, reply.threadId]);
     const next = (this.#threads.get(thread) ?? Promise.resolve()).then(() =>
-      this.#parts(reply, seq, pieces, holds),
+      this.#parts(reply, seq, pieces, rows, holds),
     );
     const settled = next.catch(() => {});
     this.#threads.set(thread, settled);
@@ -203,6 +214,7 @@ export class ChatOut {
     { eventId, linkId, service, taskId, threadId }: ChatReply,
     seq: number,
     pieces: readonly Piece[],
+    rows: readonly Record<string, unknown>[],
     holds: () => boolean,
   ): Promise<boolean | "ended"> {
     const { alone, clock, db, files, socket, token } = this.#options;
@@ -213,11 +225,6 @@ export class ChatOut {
         sendId,
       );
     };
-    const rows = db
-      .prepare(
-        "SELECT send_id, part FROM chat_posts WHERE seq = ? AND state = 'written' ORDER BY part",
-      )
-      .all(seq);
     const until = clock.now() + CHAT_HOLD_MS;
     let ended = false;
     for (const row of rows) {
@@ -227,18 +234,21 @@ export class ChatOut {
       let what: ChatSend["what"] | undefined =
         "text" in piece ? { as: "post", ...piece } : undefined;
       let sent: ChatSendOutcome | "unsent" = "unsent";
+      /** The call whose answer was lost. From then on only the same one may go. */
+      let lost: Omit<ChatSend, "t" | "id" | "kind"> | undefined;
       while (sent === "unsent") {
-        const reach = await socket.within(until - clock.now());
+        // Nobody may be left to come back for once it may no longer go.
+        const reach = holds() && (await socket.within(until - clock.now()));
         // Read again at the last moment: from here to the send nothing else runs.
         if (!holds()) {
-          ended = true;
+          ended = lost === undefined;
           break;
         }
-        if (!reach) break;
+        if (!reach || (lost !== undefined && clock.now() >= until)) break;
         const reply = token(seq);
         // Without the address that this person alone sees, it would go to everyone there.
         if (alone(seq) && (reply === undefined || clock.now() >= reply.until)) {
-          sent = { outcome: "failed", why: "too-late" };
+          if (lost === undefined) sent = { outcome: "failed", why: "too-late" };
           break;
         }
         const to = { sendId, at: clock.now(), threadId: threadId! };
@@ -248,6 +258,7 @@ export class ChatOut {
           sent = posted(
             await files.give(linkId, taskId, file!, {
               ...to,
+              eventId,
               ...(reply && { reply: reply.token }),
             }),
           );
@@ -268,15 +279,26 @@ export class ChatOut {
           continue;
         }
         put(sendId, "sending");
-        sent = await this.send({
+        const call = lost ?? {
           ...to,
           eventId,
           linkId,
           ...(reply && { reply: reply.token }),
+          ...(piece === pieces.at(-1) && { last: true as const }),
           what: what!,
-        });
-        if (sent === "unsent") put(sendId, "written");
+        };
+        const result = await socket.ask({ kind: "send", ...call });
+        if (result === "lost") {
+          lost = call;
+          continue;
+        }
+        // Refused before the service looked at the id: that says nothing of the first time.
+        if (lost !== undefined && result !== "unsent" && !result.ok) break;
+        sent = outcomeOf(result);
+        if (sent === "unsent" && lost === undefined) put(sendId, "written");
       }
+      // It may have arrived, and nobody said.
+      if (sent === "unsent" && lost !== undefined) sent = { outcome: "uncertain" };
       if (sent === "unsent") break;
       put(sendId, sent.outcome, sent.outcome === "failed" ? sent.why : null);
       if (sent.outcome === "failed") this.#options.failed(linkId, sent.why);

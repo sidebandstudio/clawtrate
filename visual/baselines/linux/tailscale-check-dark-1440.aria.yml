@@ -41,7 +41,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "studio, still connecting to studio. Last synced at 5:35 PM."
+  - button "studio, connecting. Last synced at 5:35 PM."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

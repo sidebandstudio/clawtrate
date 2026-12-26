@@ -4,7 +4,6 @@
 // OpenClaw 2026.10.6 reported on a development gateway (docs/research/session-origins.md).
 
 import { describe, expect, it } from "vitest";
-import { parseBridgeCommand } from "../src/bridge.ts";
 import { isOtherToolSession } from "../src/origins.ts";
 /** A task made in Clawtrate: `sessions.create` with no key, by an operator. */
 const CLAWTRATE = "agent:pip:dashboard:ac860166-3144-4c7f-8eb0-b6ad6caeca92";
@@ -81,17 +80,5 @@ describe("F-563: which sessions another tool opened, from the row alone", () => 
     ]) {
       expect(isOtherToolSession(row), JSON.stringify(row)).toBe(false);
     }
-  });
-});
-
-describe("F-563: Show sessions from other tools", () => {
-  it("F-563: the bridge takes the setting only as true or false", () => {
-    expect(parseBridgeCommand({ type: "setShowOtherToolSessions", on: true })).toEqual({
-      type: "setShowOtherToolSessions",
-      on: true,
-    });
-    expect(() => parseBridgeCommand({ type: "setShowOtherToolSessions", on: "yes" })).toThrow(
-      "invalid other tools setting",
-    );
   });
 });

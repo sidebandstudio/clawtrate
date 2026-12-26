@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { endedWithout, saidEnd } from "../e2e-packaged/engine-real-update/last-update.ts";
 import { roundVerdict, runVerdict } from "../e2e-packaged/engine-real-update/summary.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -119,5 +120,30 @@ describe("the busy round", () => {
     expect(offered).toBeLessThan(turn);
     // The offer is asked for once, for both rounds.
     expect(check.split("await offer(").length - 1).toBe(1);
+  });
+});
+
+describe("how the updater ended without the new version", () => {
+  const asked = 1_000;
+  const run = { from: "0.2.1", home: "/h", begunAt: 1_500, endedAt: 1_900, result: "failed" };
+  const left = (more: object) => JSON.stringify({ ...run, ...more });
+
+  it("is read from its own note with the reason and the step, so the check stops at once and says why", () => {
+    const end = endedWithout(left({ reason: "no-room", step: "download", missing: 5 }), asked)!;
+    expect(saidEnd(end)).toBe("failed, no-room, at download");
+    expect(saidEnd(endedWithout(left({ result: "rolled-back", to: "0.2.2" }), asked)!)).toBe(
+      "rolled-back",
+    );
+  });
+
+  it.each([
+    ["no note", undefined],
+    ["a cut one", "{"],
+    ["one that holds nothing", "null"],
+    ["an earlier run's", left({ begunAt: 999, reason: "no-feed", step: "look" })],
+    ["a run still going", JSON.stringify({ from: "0.2.1", begunAt: 1_500 })],
+    ["one that went well", left({ result: "updated", to: "0.2.2" })],
+  ])("isn't said of %s", (_which, text) => {
+    expect(endedWithout(text, asked)).toBeUndefined();
   });
 });

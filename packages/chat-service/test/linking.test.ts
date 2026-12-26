@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
 import { LINES, PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest, type StandInEngine } from "./stand-ins.ts";
-import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
+import { ANA, createWorld, FACE, ORIGIN, TEAM, TEAM_NAME, type World } from "./world.ts";
 
 let world: World;
 beforeEach(async () => void (world = await createWorld()));
@@ -136,7 +136,7 @@ describe("linking", () => {
     expect(finished).toMatchObject({
       ok: true,
       value: {
-        workspace: "Team",
+        workspace: TEAM_NAME,
         // The way to that person's conversation with the app.
         appId: "A0CLAWTRATE",
         places: [
@@ -330,7 +330,7 @@ describe("linking", () => {
       expect(world.slack.of("oauth.v2.access")).toEqual([]);
     });
 
-    it("#4187: is refused for a link that isn't this engine's own conversation at Slack", async () => {
+    it("#4187: is refused for a link that isn't this engine's own conversation", async () => {
       const engine = await world.engine();
       const other = await world.engine();
       await world.link(engine);
@@ -338,7 +338,6 @@ describe("linking", () => {
       await world.post(world.event(world.mention("here")));
       await engine.seen("place");
       await engine.call(channel(value.request));
-      await world.linkDiscord(other, "800000000000000001");
       const refused = { ok: false, why: "refused" };
       expect(await other.call({ kind: "channel", linkId: "link-9" })).toMatchObject(refused);
       expect(await other.call({ kind: "channel", linkId: "link-1" })).toMatchObject(refused);

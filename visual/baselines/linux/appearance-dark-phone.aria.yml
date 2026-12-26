@@ -1,6 +1,6 @@
 - status
 - region "Appearance":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Appearance" [level=3]
   - radiogroup "Appearance":
     - radio "System"

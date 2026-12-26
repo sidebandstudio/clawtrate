@@ -1,5 +1,6 @@
 /* A bot team a bot proposed (TeamProposal.tsx): a card in the card family's look, with a row for
-   each bot, and one line once it is saved. The Lead mark is the Bot teams page's own. */
+   each bot, and one line once it is saved. The Lead mark is the Bot teams page's own. A bot one
+   suggested (BotProposal.tsx) has the same look. */
 
 .team-card-head {
   display: flex;
@@ -88,4 +89,12 @@
   margin: var(--space-3) 0;
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+/* A suggested bot's job (BotProposal.tsx): the start of it, as New bot has it whole. */
+.bot-card-job {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }

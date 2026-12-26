@@ -10,6 +10,9 @@ public final class ClawtratePreviewModule: Module {
   private var activeID: String?
   private var preparing: (operation: BlockOperation, promise: Promise)?
   private let files = PreviewPreparation()
+  // Both thumbnail functions run here, so a cancel always finds a request made before it.
+  private let thumbnailQueue = DispatchQueue(label: "clawtrate.preview.thumbnails", qos: .userInitiated)
+  private var thumbnails: [String: QLThumbnailGenerator.Request] = [:]
 
   public func definition() -> ModuleDefinition {
     Name("ClawtratePreview")
@@ -73,7 +76,7 @@ public final class ClawtratePreviewModule: Module {
       PictureBudget.pixels(base64, mime: mime)
     }
 
-    AsyncFunction("thumbnail") { (name: String, base64: String, promise: Promise) in
+    AsyncFunction("thumbnail") { (id: String, name: String, base64: String, promise: Promise) in
       guard let type = UTType(filenameExtension: (name as NSString).pathExtension.lowercased()),
         type == .pdf || (type.conforms(to: .image) && type != .svg),
         let copy = try? PreviewCopy(name: name, base64: base64)
@@ -82,12 +85,20 @@ public final class ClawtratePreviewModule: Module {
         fileAt: copy.url, size: CGSize(width: 44, height: 44),
         scale: 2, representationTypes: .thumbnail
       )
+      self.thumbnails[id] = request
+      // A cancelled request ends here too, with no image.
       QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { result, _ in
+        self.thumbnailQueue.async { self.thumbnails[id] = nil }
         copy.remove()
         let png = result?.uiImage.pngData()?.base64EncodedString()
         promise.resolve(png)
       }
-    }
+    }.runOnQueue(thumbnailQueue)
+
+    AsyncFunction("cancelThumbnail") { (id: String) in
+      guard let request = self.thumbnails.removeValue(forKey: id) else { return }
+      QLThumbnailGenerator.shared.cancel(request)
+    }.runOnQueue(thumbnailQueue)
   }
 
   private func presenter() -> UIViewController? {

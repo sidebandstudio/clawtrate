@@ -219,5 +219,23 @@ export async function transcribe(
   }
 }
 
+/** How long a new key's try may take: the person waits for it in the sheet. */
+const TRY_MS = 20_000;
+
+/**
+ * A new key, tried once by the request a dictation makes, with a second of silence: what a dictation
+ * would meet, or null for a key that works. That a service hears no words in it is no problem.
+ */
+export async function keyProblem(
+  service: SpeechServiceId,
+  key: string,
+  signal: AbortSignal,
+  send: Carry,
+): Promise<Problem | null> {
+  const silence = { service, language: null, samples: [Buffer.alloc(BYTES_A_SECOND)] };
+  const answer = await transcribe(silence, key, signal, { send, waitMs: TRY_MS });
+  return "problem" in answer ? answer.problem : null;
+}
+
 export const problemSentence = (service: SpeechServiceId, problem: Problem) =>
   REQUEST_PROBLEMS[problem](SPEECH_SERVICES[service].name);

@@ -9,6 +9,7 @@ import {
   type ServiceLinkPlace,
   type ServiceLinksState,
 } from "@clawtrate/core";
+import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 
 export const SERVICE_NAMES: Record<ChatServiceName, string> = {
@@ -17,6 +18,7 @@ export const SERVICE_NAMES: Record<ChatServiceName, string> = {
 };
 
 const EXPIRED = { title: "The time ran out", line: "Nothing was linked." };
+const ADMIN = "Your Slack admin has to approve Clawtrate first";
 
 export const SERVICE_WORDS = {
   /** Said before the service opens, as `docs/engine-v2.md` gives it. */
@@ -36,12 +38,11 @@ export const SERVICE_WORDS = {
     discord: "Ask a bot in another Discord channel.",
   },
   transit:
-    "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
   add: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
   more: (service: ChatServiceName) => `Manage ${SERVICE_NAMES[service]}`,
-  workspace: { slack: "Slack workspace", discord: "Discord server" },
-  unnamedWorkspace: { slack: "A Slack workspace", discord: "A Discord server" },
-  directDiscord: "Direct messages in Discord",
+  workspace: "Slack workspace",
+  unnamedWorkspace: "A Slack workspace",
   links: "Links",
   canDo: "What a linked bot can do",
   answerName: "Answer from its own files",
@@ -74,23 +75,32 @@ export const SERVICE_WORDS = {
   filesDirectLine: (service: ChatServiceName) =>
     `Up to ${CHAT_FILE_MAX_BYTES[service] / 1024 / 1024} MB each, both ways, in your direct messages.`,
   faceName: "Use its own name",
-  faceLine: {
-    slack: "Answers in Slack carry the bot's name.",
-    discord: "Answers in Discord come from Clawtrate and say the bot's name.",
-  },
-  /** From the person's own conversation in Slack: it waits for a mention in the channel. */
+  /** Slack alone: Discord shows every answer as Clawtrate's. */
+  faceLine: "Answers in Slack carry the bot's name.",
+  /** From the person's own conversation: it waits for a mention or the command in the channel. */
   linkChannel: "Link a channel",
-  linkChannelAsking: "Asking Slack…",
+  linkChannelAsking: (service: ChatServiceName) => `Asking ${SERVICE_NAMES[service]}…`,
   readName: "Read channel",
   readLine: (place: string) =>
     `The last messages in ${place}, only when you ask something that needs them.`,
   /** Before Slack's own page opens. */
   askRead: (bot: string, place: string) => `Let ${bot} read ${place}?`,
   /** What Slack will ask, and what the switch means: in the question, and behind the "i". */
-  readMeans: (place: string) => [
-    `Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only ${place}.`,
+  readMeans: (bot: string, place: string) => [
+    `Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. ${bot} reads only ${place}: its last messages, and only when you ask something that needs them.`,
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
   ],
+  /** Behind the "i" alone, after those. */
+  readMore: (bot: string, place: string) =>
+    `Once ${bot} has read ${place} in a chat, it can't use your accounts there. Turning this off stops the reading at once. Slack keeps the permission until Clawtrate is removed there.`,
   readAsking: "Waiting for Slack in your browser",
+  /** Why it is still off after a try to turn it on. */
+  readEnded: {
+    expired: `${EXPIRED.title}, so it's still off.`,
+    admin: `${ADMIN}.`,
+    refused: "Couldn't turn it on.",
+    "other-account": "That was another Slack account, so it's still off.",
+  },
   readOff: (bot: string, place: string) => `${bot} no longer reads ${place}`,
   chooseName: "Choose channel",
   chooseLine: "Only this channel is linked.",
@@ -216,14 +226,13 @@ export const SERVICE_WORDS = {
   lateReturn:
     "That was too late, so nothing new was linked. To link a bot, start again here with Add app.",
   unlinked: "Unlinked. Linking again starts over.",
-  adminTitle: "Your Slack admin has to approve Clawtrate first",
+  adminTitle: ADMIN,
   adminLine: "No link was made. Once they approve it, press Add to Slack again.",
-  noBots: "Your bots run on Codex. Not available here yet.",
+  noBots: (agents: string) => `Your bots run on ${agents}. Not available here yet.`,
   noBotsNow: "None of your bots can be linked right now.",
-  cannot: {
-    codex: "Runs on Codex. Not available here yet.",
-    other: "Not available right now.",
-  },
+  /** Under a bot's name: the agent it runs on, unless something else keeps it from being linked. */
+  cannot: (agent: string | undefined) =>
+    agent === undefined ? "Not available right now." : `Runs on ${agent}. Not available here yet.`,
   pickLabel: (service: ChatServiceName) => `Which bot answers in ${SERVICE_NAMES[service]}`,
   answersNow: "answers now",
   canUse: (bot: string) => `${bot} can answer from its own files.`,
@@ -251,7 +260,7 @@ export const SERVICE_WORDS = {
   mentionAdd: "If Slack says Clawtrate isn't in the channel, press Add Them.",
   signedInAs: "Signed in to Discord as",
   place: "Place",
-  openInSlack: "Open in Slack",
+  openIn: (service: ChatServiceName) => `Open in ${SERVICE_NAMES[service]}`,
   laterIgnored: "A later mention was ignored.",
   linkedTitle: (bot: string) => `${bot} is linked`,
   linkedDirect: (bot: string, service: ChatServiceName) =>
@@ -281,22 +290,25 @@ export const askUseMeans = (bot: string, service: ChatServiceName): string[] => 
   ...SERVICE_WORDS.toolsMeans(bot, service).slice(1),
 ];
 
-/** Where a page's links are: the workspace or server by name, or the person's own Discord messages. */
-export function workspaceTitle(
-  link: Pick<ServiceLinkPlace, "service" | "workspace" | "direct">,
-): string {
-  if (link.workspace !== null) return link.workspace;
-  return link.service === "discord" && link.direct
-    ? SERVICE_WORDS.directDiscord
-    : SERVICE_WORDS.unnamedWorkspace[link.service];
+/** Where a page's links are: the Slack workspace, or the places in Discord, of any server. */
+export function whereWords(links: readonly ServiceLink[], now = Date.now()): string {
+  const [first] = links;
+  if (first?.service === "slack") return first.workspace ?? SERVICE_WORDS.unnamedWorkspace;
+  const places = links
+    .filter((each) => !each.direct)
+    .map((each) => `${placeName(each, now)}${inServer(each, links)}`);
+  if (links.some((each) => each.direct)) places.unshift("Direct messages");
+  else if (first?.place === null) places[0] = capital(places[0]!);
+  return places.length > 2 ? `${places[0]} and ${places.length - 1} more` : places.join(" and ");
 }
 
 /** Why no bot can be linked, or null when one can. */
 export function noBotsLine(state: ServiceLinksState, bots: readonly { id: string }[]) {
   const why = bots.map((bot) => state.cannotLink.find((each) => each.botId === bot.id)?.why);
   if (why.some((each) => each === undefined)) return null;
-  return why.length > 0 && why.every((each) => each === "codex")
-    ? SERVICE_WORDS.noBots
+  const agents = [...new Set(why.map((each) => ENGINE_AGENT_NAMES[each!]))];
+  return agents.length > 0 && agents.every((each) => each !== undefined)
+    ? SERVICE_WORDS.noBots(new Intl.ListFormat("en").format(agents))
     : SERVICE_WORDS.noBotsNow;
 }
 
@@ -333,22 +345,60 @@ type Named = Pick<ServiceLinkPlace, "place" | "direct"> &
 const linkedWhen = (at: number, now: number) =>
   daysAgo(at, now) === 0 ? `at ${clockTime(at)}` : `on ${listDay(at, now)} at ${clockTime(at)}`;
 
-/** A place whose name the service didn't give, in a sentence: a linked channel by when it was. */
+/** A channel whose name the service didn't give, in a sentence: a linked one by when it was. */
 const unnamed = (link: Named, now: number) =>
-  link.direct
-    ? "a direct message"
-    : link.linkedAt === undefined
-      ? "a channel"
-      : `the channel ${link.by ?? "you"} linked ${linkedWhen(link.linkedAt, now)}`;
+  link.linkedAt === undefined
+    ? "a channel"
+    : `the channel ${link.by ?? "you"} linked ${linkedWhen(link.linkedAt, now)}`;
 
 /** The place a link answers in, as its row's title: "#rota", or the person's conversation. */
 export function placeTitle(link: ServiceLink, now = Date.now()): string {
   if (link.place !== null) return link.place;
-  if (link.service === "slack" && link.direct)
+  if (link.direct)
     return link.by === null
       ? "Your direct messages with Clawtrate"
       : `${link.by}'s direct messages with Clawtrate`;
   return capital(unnamed(link, now).replace(/^the /, ""));
+}
+
+/** The channel's server in Discord, only where that tells it from another of the same name beside it. */
+function inServer(link: ServiceLink, beside: readonly ServiceLink[]): string {
+  const { id, place, service, workspace } = link;
+  if (service !== "discord" || place === null || workspace === null) return "";
+  const twins = beside.filter((each) => each.id !== id && each.place === place);
+  return twins.length > 0 &&
+    twins.every((each) => each.workspace !== workspace && each.workspaceId !== link.workspaceId)
+    ? ` in ${workspace}`
+    : "";
+}
+/** What tells a place from another of the same name beside it, after that name: when it was linked. */
+function linkedApart(link: ServiceLink, beside: readonly ServiceLink[], now: number): string {
+  const title = placeTitle(link, now);
+  const twin = beside.some((each) => each.id !== link.id && placeTitle(each, now) === title);
+  // One the service gave no name for says so already.
+  return twin && (link.direct || link.place !== null)
+    ? `, linked ${linkedWhen(link.linkedAt, now)}`
+    : "";
+}
+
+/** `placeTitle`, told from the others beside it: "#general in Bandsite", by its server or its time. */
+export const placeTitleBeside = (
+  link: ServiceLink,
+  beside: readonly ServiceLink[],
+  now = Date.now(),
+): string => `${placeTitle(link, now)}${inServer(link, beside) || linkedApart(link, beside, now)}`;
+
+/** `placeWords`, told from the others beside it. A server's name says by itself that it is Discord. */
+export function placeWordsBeside(
+  link: ServiceLink,
+  beside: readonly ServiceLink[],
+  withWorkspace = false,
+  now = Date.now(),
+): string {
+  const server = inServer(link, beside);
+  return server
+    ? `${placeName(link, now)}${server}`
+    : `${placeWords(link, withWorkspace)}${linkedApart(link, beside, now)}`;
 }
 
 /**
@@ -359,32 +409,39 @@ export const placeName = (link: Named, now = Date.now()): string =>
   link.place ?? unnamed(link, now);
 
 /**
- * The place in a sentence: "your Slack messages", "#rota in Discord". With the workspace, as an
+ * The place in a sentence: "your Slack messages", "#rota in Discord". With a named workspace, as an
  * unlink names it: "your Slack messages in Harbour Press".
  */
 export function placeWords(
   link: Named & Pick<ServiceLinkPlace, "service" | "workspace">,
   withWorkspace = false,
 ): string {
-  if (link.service === "slack" && link.direct)
-    return withWorkspace && link.workspace !== null
-      ? `your Slack messages in ${link.workspace}`
-      : "your Slack messages";
+  if (link.direct) {
+    const messages = `your ${SERVICE_NAMES[link.service]} messages`;
+    return withWorkspace && link.workspace !== null ? `${messages} in ${link.workspace}` : messages;
+  }
   return `${placeName(link)} in ${SERVICE_NAMES[link.service]}`;
 }
 
 /** What is said once a move is made. */
 export function movedWords(
-  link: Named & Pick<ServiceLinkPlace, "service" | "workspace">,
+  link: ServiceLink,
+  beside: readonly ServiceLink[],
   from: string,
   to: string,
 ): string {
-  if (link.service === "slack" && link.direct)
-    return `Your Slack messages now go to ${to}, not ${from}.`;
-  return `${capital(placeWords(link))} now goes to ${to}, not ${from}.`;
+  if (link.direct)
+    return `Your ${SERVICE_NAMES[link.service]} messages now go to ${to}, not ${from}.`;
+  const server = inServer(link, beside);
+  const where = server ? `${placeName(link)}${server}` : placeWords(link);
+  return `${link.place === null ? capital(where) : where} now goes to ${to}, not ${from}.`;
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The engine's refusals that say no more than the note, the row or the card of an ended linking. */
+const OVER = ["Nothing was linked.", "This can't be finished any more. Start again."];
+export const onlySaysOver = (refusal: string): boolean => OVER.includes(refusal);
 
 /** The note a row keeps once linking ended with nothing linked. */
 export function endedNote(linking: ServiceLinking | null, service: ChatServiceName): string | null {

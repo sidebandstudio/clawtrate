@@ -91,6 +91,40 @@ it.each([
   },
 );
 
+it("#5730: a signed Mac build that runs from macOS's hidden place downloads nothing by itself", async () => {
+  vi.stubGlobal("__CLAWTRATE_SIGNED_MAC__", true);
+  const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+  const dir = tempDir();
+  try {
+    const service = await startDesktopUpdates({
+      version: "1.0.0",
+      packaged: true,
+      platform: "darwin",
+      arch: "arm64",
+      changed() {},
+      store: { get: async () => null, set: async () => {} },
+      downloadDir: join(dir.path, "updates"),
+      misplaced: "mac-translocated",
+    });
+    expect(service.get().install).toEqual({
+      kind: "unavailable-in-this-build",
+      reason: "mac-translocated",
+    });
+    expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
+    // The person moved it to Applications while it was open.
+    const before = service.get();
+    service.misplaced("mac-in-applications");
+    expect(service.get()).toMatchObject({
+      revision: before.revision + 1,
+      state: before.state,
+      install: { kind: "unavailable-in-this-build", reason: "mac-in-applications" },
+    });
+    service.shutdown();
+  } finally {
+    dir.remove();
+  }
+});
+
 it.each([
   { tracks: [] },
   { tracks: ["stable"] },
@@ -159,8 +193,38 @@ it.each([undefined, "AB".repeat(32)])(
   },
 );
 
+it("#308: a Windows build signed after packaging keeps Restart unavailable pending the installed trial", async () => {
+  const flags = updateDefines({ CLAWTRATE_WINDOWS_SIGNING: "after-packaging" }, new Date());
+  vi.stubGlobal("__CLAWTRATE_SIGNED_WINDOWS__", JSON.parse(flags.__CLAWTRATE_SIGNED_WINDOWS__!));
+  const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+  const dir = tempDir();
+  try {
+    const service = await startDesktopUpdates({
+      version: "1.0.0",
+      packaged: true,
+      platform: "win32",
+      arch: "x64",
+      downloadDir: join(dir.path, "updates"),
+      store: { get: async () => null, set: async () => {} },
+      changed() {},
+      quitAfterLaunch() {},
+    });
+    expect(service.get().install).toEqual({
+      kind: "unavailable-in-this-build",
+      reason: "windows-install-pending-trial",
+    });
+  } finally {
+    dir.remove();
+  }
+});
+
 it("#4005: a packaged unsigned Windows x64 build installs, checking its feed with the release keys", async () => {
   vi.stubGlobal("__CLAWTRATE_NIGHTLY_UPDATE_FEED__", "https://windows.invalid/feed.json");
+  const shell = await import("../../src/main/private-update-directory.ts");
+  const probe = vi.spyOn(shell, "runUpdatePowerShell").mockResolvedValue({
+    stdout: "absent\r\n",
+    stderr: "",
+  });
   const { UPDATE_KEYS } = await import("../../../../packages/engine/src/update-keys.ts");
   const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
   const { UpdateEngine } = await import("../../src/main/update/engine.ts");
@@ -195,8 +259,61 @@ it("#4005: a packaged unsigned Windows x64 build installs, checking its feed wit
     // The packaged build checks the feed's signature with the release keys; a development
     // build checks for nothing.
     expect(keys).toEqual([UPDATE_KEYS]);
+    expect(probe).toHaveBeenCalledOnce();
   } finally {
     dir.remove();
     vi.restoreAllMocks();
   }
 });
+
+it.each([
+  ["all\r\n", "windows-all-users"],
+  ["", "windows-registration-failed"],
+  [null, "windows-registration-failed"],
+] as const)(
+  "#5946: the first update check reads the Windows registration and reports %j as %s",
+  async (answer, reason) => {
+    vi.stubGlobal("__CLAWTRATE_UPDATE_FEED__", "https://windows.invalid/feed.json");
+    const shell = await import("../../src/main/private-update-directory.ts");
+    const probe = vi.spyOn(shell, "runUpdatePowerShell");
+    if (answer === null) probe.mockRejectedValue(Error("Unreadable registration"));
+    else probe.mockResolvedValue({ stdout: answer, stderr: "" });
+    const { startDesktopUpdates, WINDOWS_INSTALL_KEY } =
+      await import("../../src/main/update/build-info.ts");
+    const { UpdateEngine } = await import("../../src/main/update/engine.ts");
+    vi.spyOn(UpdateEngine.prototype, "check").mockResolvedValue({
+      kind: "failed",
+      stage: "check",
+      cause: "unreachable",
+    });
+    const dir = tempDir();
+    try {
+      const service = await startDesktopUpdates({
+        version: "1.0.0",
+        packaged: true,
+        platform: "win32",
+        arch: "x64",
+        downloadDir: join(dir.path, "updates"),
+        store: { get: async () => null, set: async () => {} },
+        changed() {},
+      });
+      expect(probe).not.toHaveBeenCalled();
+      await service.check("stable", service.get().revision);
+      const [script, values, timeout, signal] = probe.mock.calls[0]!;
+      expect(timeout).toBe(60_000);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(script).toContain("OpenBaseKey('LocalMachine','Registry64')");
+      expect(script).toContain("GetValue('InstallLocation'");
+      expect(values.CLAWTRATE_UPDATE_KEY).toBe(WINDOWS_INSTALL_KEY);
+      await vi.waitFor(() =>
+        expect(service.get().install).toEqual({ kind: "unavailable-in-this-build", reason }),
+      );
+      if (reason === "windows-all-users")
+        expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
+      service.shutdown();
+    } finally {
+      dir.remove();
+      vi.restoreAllMocks();
+    }
+  },
+);

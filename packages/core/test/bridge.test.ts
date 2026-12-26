@@ -4,6 +4,104 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#4223: asks for the files of one name sent before a message, both named or neither", () => {
+    const stamp = { gatewayId: "engine-a", target: 1 };
+    const command = { type: "listHandedFiles", key: "agent:pip:main", stamp };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    const named = { title: "report.csv", before: "m1" };
+    expect(parseBridgeCommand({ ...command, named: { ...named, more: 1 } })).toEqual({
+      ...command,
+      named,
+    });
+    const until = { ...command, named: { ...named, until: "m2" } };
+    expect(parseBridgeCommand(until)).toEqual(until);
+    expect(() => parseBridgeCommand({ ...command, named: { title: "report.csv" } })).toThrow(
+      "invalid message id",
+    );
+    expect(() => parseBridgeCommand({ ...command, named: { before: "m1" } })).toThrow(
+      "invalid file name",
+    );
+  });
+
+  it("#5364: asks for the settled tasks after one, by when it was settled and its key", () => {
+    const command = { type: "listArchived", botId: "ada" };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    const after = { archivedAt: 5, key: "task-1" };
+    const next = { ...command, after };
+    expect(parseBridgeCommand({ ...next, after: { ...after, title: "Notes" } })).toEqual(next);
+    expect(() => parseBridgeCommand({ ...command, after: "task-1" })).toThrow("invalid place");
+    expect(() => parseBridgeCommand({ ...command, after: { key: "task-1" } })).toThrow(
+      "invalid place",
+    );
+    expect(() => parseBridgeCommand({ ...command, after: { archivedAt: 5 } })).toThrow(
+      "invalid task",
+    );
+  });
+
+  it("#3873: takes a yes or a no to the question a bot elsewhere brought up, for one question", () => {
+    const command = { type: "answerComputerAsk", askId: "ask-1", yes: true };
+    expect(parseBridgeCommand({ ...command, name: "pi" })).toEqual(command);
+    expect(() => parseBridgeCommand({ ...command, yes: "yes" })).toThrow("invalid answer");
+    expect(() => parseBridgeCommand({ ...command, askId: "" })).toThrow("invalid question id");
+  });
+
+  it("#4124: a press on this Mac's bots carries every state and offer their card can draw", () => {
+    const drawn = [
+      ...["open", "starting", "held", "stopped", "gone", "too-old", "too-new", "no-answer"].map(
+        (state) => ({ state, offer: "let-in" }),
+      ),
+      ...[
+        "device-removed",
+        "computer-removed",
+        "session-unreadable",
+        "no-secure-storage",
+        "unfinished",
+        "sharing-off",
+        "opened-without",
+        "let-in",
+      ].map((offer) => ({ state: "open", offer })),
+    ];
+    for (const each of drawn)
+      for (const app of ["on", "beside"]) {
+        const command = { type: "backgroundEngineConnect", drawn: { ...each, app }, sharing: true };
+        expect(parseBridgeCommand(command)).toEqual(command);
+      }
+    // Each of these carries only what was drawn: no version, path or port gets past here.
+    for (const type of [
+      "backgroundEngineStart",
+      "backgroundEngineUpdate",
+      "backgroundEngineNewKey",
+      "backgroundEngineSharingOff",
+    ]) {
+      const command = { type, drawn: { state: "stopped", app: "on" } };
+      const more = { version: "9.9.9", path: "/tmp/x", args: ["--home", "/tmp/x"], port: 1 };
+      expect(
+        parseBridgeCommand({ ...command, ...more, drawn: { ...command.drawn, ...more } }),
+      ).toEqual(command);
+    }
+    // Let devices in names one of two ways, and nothing of either.
+    const letIn = { type: "backgroundEngineLetIn", drawn: { state: "open", app: "on" } };
+    for (const way of ["tailscale", "wifi"])
+      expect(parseBridgeCommand({ ...letIn, way, port: 1, host: "other.example" })).toEqual({
+        ...letIn,
+        way,
+      });
+    for (const way of [undefined, "tunnel-on", "", ["wifi"], { port: 1 }])
+      expect(() => parseBridgeCommand({ ...letIn, way })).toThrow("invalid way");
+    // Go back names the version on its button, or none.
+    const back = { type: "backgroundEngineBack", drawn: { state: "held", app: "on" } };
+    for (const to of ["1.9.0", null])
+      expect(parseBridgeCommand({ ...back, to, path: "/tmp/x" })).toEqual({ ...back, to });
+    for (const to of [undefined, 1, ["1.9.0"]])
+      expect(() => parseBridgeCommand({ ...back, to })).toThrow("invalid version");
+    const press = { type: "backgroundEngineRemove", drawn: { state: "open", app: "on" } };
+    expect(parseBridgeCommand(press)).toEqual(press);
+    for (const offer of ["toString", "", 1])
+      expect(() => parseBridgeCommand({ ...press, drawn: { ...press.drawn, offer } })).toThrow(
+        "invalid offer",
+      );
+  });
+
   it("#3889: the bridge rejects retired gateway setup commands", () => {
     for (const command of [
       { type: "connectDevGateway" },
@@ -18,6 +116,24 @@ describe("parseBridgeCommand", () => {
       { type: "setupCloseRemoval" },
     ])
       expect(() => parseBridgeCommand(command), command.type).toThrow("unknown command");
+  });
+
+  it("#2990: the yes to an agent that decides when it asks goes with the change it was given for", () => {
+    const stamp = { gatewayId: "engine", target: 1 };
+    for (const command of [
+      {
+        ...{ type: "changeBotAccount", botId: "otto", account: "kiro:kiro", provider: "kiro" },
+        ...{ model: "default", effort: null, stamp },
+      },
+      { type: "moveBot", botId: "otto", worksOn: "mini", account: "kiro:kiro", stamp },
+      { type: "undoRunsOn", botId: "otto", changeId: "c1", stamp },
+    ]) {
+      expect(parseBridgeCommand(command)).toEqual(command);
+      const yes = { ...command, withoutAsking: "kiro" };
+      expect(parseBridgeCommand(yes)).toEqual(yes);
+      for (const withoutAsking of [true, "", null, { agent: "kiro" }])
+        expect(() => parseBridgeCommand({ ...command, withoutAsking })).toThrow();
+    }
   });
 
   it("#3348: only an explicit Allow can carry the Mac installation choice", () => {
@@ -364,6 +480,29 @@ describe("parseBridgeCommand for a bot's lists", () => {
         expect(() => parseBridgeCommand({ ...change, seen })).toThrow("invalid");
     }
   });
+
+  it("#2531: takes an allowed action off by itself, with the computer it was allowed on when it names one", () => {
+    const action = { kind: "command", command: "git status" };
+    const remove = { type: "removeAllowedAction", botId: "otto", action, stamp };
+    const there = { ...remove, action: { ...action, on: "studio" } };
+    expect(parseBridgeCommand(remove)).toStrictEqual(remove);
+    expect(parseBridgeCommand(there)).toStrictEqual(there);
+    for (const wrong of [{ on: 1 }, { on: null }, { path: "/notes.md" }])
+      expect(() => parseBridgeCommand({ ...remove, action: { ...action, ...wrong } })).toThrow(
+        "invalid",
+      );
+  });
+
+  it("#4320: takes what goes on and off a bot's Ask first list, alone or with its rules, and refuses a wrong one", () => {
+    const list = { type: "setBotAskFirst", botId: "otto", add: ["mcp__mail"], remove: [], stamp };
+    expect(parseBridgeCommand({ ...list, more: 1 })).toStrictEqual(list);
+    const both = { type: "setBotRules", botId: "otto", rules, unask: ["mcp__mail"], stamp };
+    expect(parseBridgeCommand(both)).toStrictEqual(both);
+    for (const wrong of ["mcp__mail", [1], Array(65).fill("mcp__mail"), null]) {
+      expect(() => parseBridgeCommand({ ...list, remove: wrong })).toThrow("invalid");
+      expect(() => parseBridgeCommand({ ...both, unask: wrong })).toThrow("invalid");
+    }
+  });
 });
 
 describe("parseBridgeCommand for a bot's daily run limit", () => {
@@ -444,6 +583,36 @@ describe("parseBridgeCommand for routines", () => {
       parseBridgeCommand({ type: "readRoutineHistory", botId: "", offset: 0 }),
     ).toThrow();
   });
+
+  it("#5365: a routine's old runs are read by its id, and settled and reopened by a list no longer than an engine takes", () => {
+    const read = { type: "readOldRuns", id: "daily" };
+    expect(parseBridgeCommand({ ...read, extra: 1 })).toEqual(read);
+    expect(() => parseBridgeCommand({ ...read, id: "" })).toThrow();
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const settle = { type: "archiveTasks", keys: ["one", "two"], stamp };
+    const undo = { type: "restoreTasks", archived: [{ keys: ["one"], at: 5 }], stamp };
+    for (const command of [settle, undo])
+      expect(parseBridgeCommand({ ...command, stop: true })).toEqual(command);
+    for (const keys of [undefined, "one", ["one", 2], Array(5001).fill("one")]) {
+      expect(() => parseBridgeCommand({ ...settle, keys })).toThrow();
+      expect(() => parseBridgeCommand({ ...undo, archived: [{ keys, at: 5 }] })).toThrow();
+    }
+    for (const archived of [undefined, "one", [null], [{ keys: ["one"] }]])
+      expect(() => parseBridgeCommand({ ...undo, archived })).toThrow();
+    for (const command of [settle, undo])
+      expect(() => parseBridgeCommand({ ...command, stamp: undefined })).toThrow();
+  });
+
+  it("#5463: the routines nobody opens are read together, and one is kept on by its id, on the list it was shown from", () => {
+    expect(parseBridgeCommand({ type: "readUnreadRoutines", id: "daily" })).toEqual({
+      type: "readUnreadRoutines",
+    });
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const keep = { type: "keepRoutine", id: "daily", listedOn: 2, stamp };
+    expect(parseBridgeCommand({ ...keep, enabled: false })).toEqual(keep);
+    for (const wrong of [{ id: "" }, { listedOn: undefined }, { stamp: undefined }])
+      expect(() => parseBridgeCommand({ ...keep, ...wrong })).toThrow();
+  });
 });
 
 describe("parseBridgeCommand for a reaction", () => {
@@ -466,9 +635,6 @@ describe("parseBridgeCommand for the live conversation", () => {
   const key = "agent:otto:disk-space";
 
   it("accepts the conversation commands and normalizes their fields", () => {
-    expect(parseBridgeCommand({ type: "requestAccess", scopes: ["operator.admin"] })).toEqual({
-      type: "requestAccess",
-    });
     expect(parseBridgeCommand({ type: "sendMessage", key, text: "hi", mode: "steer" })).toEqual({
       type: "sendMessage",
       key,
@@ -524,6 +690,13 @@ describe("parseBridgeCommand for the live conversation", () => {
       key,
       stepId: "tool:call_1",
     });
+  });
+
+  it("#5760: a step's whole read may name its run, checked as an id", () => {
+    const read = { type: "readStepRaw", key, stepId: "tool:call_1", runId: "run-2" };
+    expect(parseBridgeCommand(read)).toEqual(read);
+    expect(() => parseBridgeCommand({ ...read, runId: 2 })).toThrow("invalid run id");
+    expect(() => parseBridgeCommand({ ...read, runId: "a\u0000b" })).toThrow("invalid run id");
   });
 
   it("rejects malformed conversation commands", () => {

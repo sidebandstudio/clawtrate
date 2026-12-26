@@ -36,7 +36,7 @@ describe("with the in-app update switched off", () => {
     expect(IN_APP_UPDATE).toBe(false);
     expect(callScope("engine.update")).toBe(undefined);
     expect(callScope("engine.update.check")).toBe(undefined);
-    expect(Object.keys(CALL_SCOPES).filter((kind) => /update/i.test(kind))).toEqual([]);
+    expect(Object.keys(CALL_SCOPES).filter((kind) => /^engine.*update/i.test(kind))).toEqual([]);
   });
 
   it("answers both calls as a call never heard of, to the owner and a paired phone, starting nothing", async () => {

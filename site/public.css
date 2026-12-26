@@ -154,11 +154,50 @@ svg {
 .i-claude {
   color: #de7954;
 }
-.i-discord {
-  color: #8790ff;
+/* Each service's own file, unchanged (icons.txt). Where a mark has two, the white one stands on a dark
+   background: in the dark theme, and in what is dark in both. */
+:root,
+.channel-ui,
+.channels,
+.out-link {
+  --discord: url("assets/logos/discord-white.svg");
+  --github: url("assets/logos/github-white.svg");
 }
-[data-theme="light"] .i-discord {
-  color: #5865f2;
+[data-theme="light"] {
+  --discord: url("assets/logos/discord-blurple.svg");
+  --github: url("assets/logos/github-black.svg");
+}
+/* On paper and in a high-contrast mode the background isn't the page's own. */
+@media print, (forced-colors: active) and (prefers-color-scheme: light) {
+  :root,
+  .channel-ui,
+  .channels,
+  .out-link {
+    --discord: url("assets/logos/discord-blurple.svg");
+    --github: url("assets/logos/github-black.svg");
+  }
+}
+@media (forced-colors: active) and (prefers-color-scheme: dark) {
+  :root {
+    --discord: url("assets/logos/discord-white.svg");
+    --github: url("assets/logos/github-white.svg");
+  }
+}
+.i-discord,
+.i-github,
+.i-slack {
+  display: inline-block;
+  background: center / contain no-repeat;
+  print-color-adjust: exact;
+}
+.i-discord {
+  background-image: var(--discord);
+}
+.i-github {
+  background-image: var(--github);
+}
+.i-slack {
+  background-image: url("assets/logos/slack.svg");
 }
 [hidden] {
   display: none !important;
@@ -518,9 +557,6 @@ svg {
 .byo a .ico {
   width: 21px;
   height: 21px;
-}
-:is([data-theme="light"], :root) .channels .i-discord {
-  color: #8992ff;
 }
 .jobs,
 .own {
@@ -1527,7 +1563,7 @@ summary::-webkit-details-marker {
   padding: 20px 25px;
   border-bottom: 1px solid #37393b;
 }
-.channel-top span {
+.channel-top span:not(.ico) {
   margin-left: auto;
   font-size: 16px;
   color: var(--uimuted);
@@ -1621,9 +1657,6 @@ summary::-webkit-details-marker {
 .discord-ui .handle {
   background: #363968;
   color: #d0d3ff;
-}
-.discord-ui .i-discord {
-  color: #a3acff;
 }
 .backtask {
   color: var(--mint-ink);
@@ -2372,12 +2405,7 @@ summary::-webkit-details-marker {
   flex-wrap: wrap;
   margin-top: 32px;
 }
-.build:hover {
-  background: var(--hover);
-}
-.builds:not([data-lead]) .build,
-.builds[data-lead="arm"] [data-arch="arm"],
-.builds[data-lead="x86"] [data-arch="x86"] {
+.build {
   background: var(--mint);
   color: var(--mint-ink);
   font-weight: 660;
@@ -2386,12 +2414,24 @@ summary::-webkit-details-marker {
   background: #84f4de;
   color: #061c17;
 }
-[data-chip] {
+.first-open {
   margin-top: 18px;
+  max-width: 43ch;
+}
+.get-mac .own-plan {
+  margin-top: 14px;
+  color: var(--soft);
+  max-width: 43ch;
+}
+.build-for,
+.build-other {
+  margin-top: 14px;
   color: var(--sub);
   font-size: var(--small);
   max-width: 43ch;
-  min-height: 2.9em;
+}
+.build-other a {
+  color: var(--link);
 }
 .mac-refs {
   gap: 5px 22px;

@@ -17,16 +17,20 @@ export function desktopServices(
     // A copy: a page may listen anew while it is told.
     for (const listener of [...changed]) listener();
   };
-  const ask = async (command: string, ...args: unknown[]) => {
+  const asked = async (
+    command: string,
+    ...args: unknown[]
+  ): Promise<Omit<ServicesAnswer, "now">> => {
     const answer: ServicesAnswer | null = await ipc.invoke(
       "clawtrate:speech-services",
       command,
       ...args,
     );
-    if (!answer) return REFUSED;
-    take(answer.now);
-    return answer.problem;
+    if (answer) take(answer.now);
+    return answer ?? { problem: REFUSED };
   };
+  const ask = async (command: string, ...args: unknown[]) =>
+    (await asked(command, ...args)).problem;
   ipc.on("clawtrate:speech-services", (_event, now: SpeechServices) => take(now));
   void ask("read");
   return {
@@ -37,7 +41,14 @@ export function desktopServices(
         changed.delete(listener);
       };
     },
-    use: async (service, key) => (pressed() ? ask("use", service, key) : REFUSED),
+    async use(service, key) {
+      if (!pressed()) return { used: false, says: REFUSED };
+      const { problem, used = false } = await asked("use", service, key);
+      return { used, says: problem };
+    },
+    stopUse: () => void ask("stop-use"),
+    onAsked: (id) => void ask("on-asked", id),
+    closeAsked: (id) => void ask("close-asked", id),
     leave: (dictation) => ask("leave", dictation),
     disconnect: () => ask("disconnect"),
   };

@@ -135,6 +135,7 @@ describe("F-033: search on the engine leaves routines out", () => {
       "bots",
       "tasks",
       "messages",
+      "older",
       "files",
       "links",
       "settings",

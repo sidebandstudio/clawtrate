@@ -2,7 +2,10 @@
 // sheet's costs along its dates, a value shown under the pointer, and a table with nothing to
 // chart. Dark, at 1440 and phone width, its choices also at 320; then the values stepped through with the arrow keys. The
 // tables are made up (apps/desktop/src/fixture/bot-tables.ts, packages/ui/test/xlsx-fixtures.ts).
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
+import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -11,17 +14,52 @@ const NARROW = { name: "320", width: 320, height: 568, phone: true };
 
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const chart = (page: Page) => reader(page).getByTestId("table-chart");
+/** The column the bars or the line go by. */
+const column = (page: Page) =>
+  chart(page).getByRole("button", { name: /^(By category|Along the horizontal axis): / });
 const box = (page: Page) => reader(page).getByTestId("chart-box");
 
-/** The scene, a file of it open in the reader, and its chart shown. */
+/** Two hundred trails with names of a usual length: more bars than fit, and labels wider than one. */
+const TRAILS = ["Ridge over the quarry", "Lake car park", "Fern gully", "Summit by the old road"];
+const MANY_TRAILS = [
+  "trail,km out,km back,day",
+  ...Array.from(
+    { length: 200 },
+    (_, row) => `${TRAILS[row % 4]} ${row + 1},${row % 23},${row % 17},${row + 1}`,
+  ),
+  "",
+].join("\n");
+
+/** The trail log read as `text` instead, by the fixture's own answer with its bytes replaced. */
+async function readAs(page: Page, text: string) {
+  await page.evaluate(
+    ([log, text]) => {
+      const w = window as unknown as { clawtrateFixture: ClawtrateBridge };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (async (command: BridgeCommand) => {
+        const answer = await invoke(command as never);
+        if (command.type !== "readChatFile") return answer;
+        const read = answer as { transfer?: { data: string; chunks: number } };
+        if (!read.transfer || read.transfer.chunks !== 1 || atob(read.transfer.data) !== log)
+          return answer;
+        return { ...read, bytes: text.length, transfer: { ...read.transfer, data: btoa(text) } };
+      }) as ClawtrateBridge["invoke"];
+    },
+    [TRAIL_LOG, text] as const,
+  );
+}
+
+/** The scene, a file of it open in the reader, and its chart shown; the log read as `text` instead. */
 async function chartOf(
   page: Page,
   scene: string,
   name: string,
   body: "table" | "xlsx",
   theme: "dark" | "light" = "dark",
+  text?: string,
 ) {
   await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
+  if (text !== undefined) await readAs(page, text);
   const opener = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(name, { exact: true }) })
@@ -45,7 +83,7 @@ for (const size of [WIDE, PHONE]) {
         "aria-checked",
         "true",
       );
-      await expect(chart(page).getByRole("combobox")).toHaveValue("0");
+      await expect(column(page)).toHaveAccessibleName("By category: leg");
       await expect(
         chart(page).getByRole("button", { name: "km values", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
@@ -53,6 +91,10 @@ for (const size of [WIDE, PHONE]) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`chart-bars-dark-${size.name}.png`);
+      await column(page).click();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`chart-columns-dark-${size.name}.png`);
     });
 
     test("F-640: a value shown under the pointer matches its baseline", async ({ page }) => {
@@ -70,13 +112,76 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await chartOf(page, "artifact-sheet", "trail-budget.xlsx", "xlsx");
       await chart(page).getByRole("radio", { name: "Line" }).click();
-      await expect(chart(page).getByRole("combobox")).toHaveValue("3");
+      await expect(column(page)).toHaveAccessibleName("Along the horizontal axis: Ordered");
       await chart(page).getByRole("button", { name: "Cost values", exact: true }).click();
       await chart(page).getByRole("button", { name: "Count values", exact: true }).click();
       await expect(box(page).locator("path.chart-line")).toHaveCount(1);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`chart-line-dark-${size.name}.png`);
+    });
+
+    test("#1584: more bars than fit stay apart and scroll sideways, the scale and the value shown in view", async ({
+      page,
+    }) => {
+      await chartOf(page, "artifact-table", "trail-log.csv", "table", "dark", MANY_TRAILS);
+      const bars = box(page).locator("rect.chart-mark");
+      const [first, second] = [await bars.nth(0).boundingBox(), await bars.nth(1).boundingBox()];
+      expect(first!.width).toBeGreaterThanOrEqual(3.9);
+      expect(second!.x).toBeGreaterThan(first!.x + first!.width);
+      const scroll = box(page).locator(".chart-scroll");
+      const scrolled = () => scroll.evaluate((element) => element.scrollLeft);
+      expect(
+        await scroll.evaluate((element) => element.scrollWidth - element.clientWidth),
+      ).toBeGreaterThan(0);
+      expect(await scrolled()).toBe(0);
+      const tip = box(page).getByTestId("chart-tip");
+      // The first label is whole: inside the box, and under the scale's end, not behind it.
+      const label = box(page).locator(".chart-svg > text.chart-tick").first();
+      const edge = (await box(page).boundingBox())!;
+      const words = (await label.boundingBox())!;
+      const scale = (await box(page).locator(".chart-scale svg").boundingBox())!;
+      expect(words.x).toBeGreaterThanOrEqual(edge.x);
+      expect(words.y).toBeGreaterThanOrEqual(scale.y + scale.height - 1);
+      // Over the scale, the pointer names no value.
+      await page.mouse.move(scale.x + scale.width / 2, scale.y + scale.height / 2);
+      await expect(tip).toHaveCount(0);
+      await page.mouse.move(scale.x + scale.width + 20, scale.y + scale.height / 2);
+      await expect(tip).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expect(tip).toHaveCount(0);
+      // The last value by the keys: its bar, the scale and what it says are in the box.
+      await box(page).focus();
+      await page.keyboard.press("End");
+      await expect.poll(scrolled).toBeGreaterThan(0);
+      const at = (await box(page).boundingBox())!;
+      for (const inside of [
+        box(page).locator("rect.chart-on"),
+        box(page).locator(".chart-scale svg"),
+        box(page).locator(".chart-svg > text.chart-tick").last(),
+        tip,
+      ]) {
+        const its = (await inside.boundingBox())!;
+        expect(its.x).toBeGreaterThanOrEqual(at.x - 0.5);
+        expect(its.x + its.width).toBeLessThanOrEqual(at.x + at.width + 0.5);
+      }
+      // What it says is on two lines, beside its bar.
+      const says = (await tip.boundingBox())!;
+      const on = (await box(page).locator("rect.chart-on").boundingBox())!;
+      expect(says.height).toBeLessThan(80);
+      expect(says.y + says.height).toBeLessThanOrEqual(at.y + at.height);
+      expect(on.x - (says.x + says.width)).toBeGreaterThanOrEqual(0);
+      expect(on.x - (says.x + says.width)).toBeLessThan(16);
+      // The pointer names the bar it is on, scrolled as the chart is.
+      const last = (await box(page).locator("rect.chart-on").boundingBox())!;
+      const said = await tip.textContent();
+      await page.keyboard.press("Home");
+      await expect.poll(scrolled).toBe(0);
+      await page.keyboard.press("End");
+      await page.mouse.move(last.x + last.width / 2, at.y + at.height / 2);
+      await expect(tip).toHaveText(said!);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`chart-dense-dark-${size.name}.png`);
     });
 
     test("F-640: a table with nothing to chart says so, and matches its baseline", async ({
@@ -102,14 +207,24 @@ test.describe("table chart 320", () => {
     await chartOf(page, "artifact-table", "trail-log.csv", "table");
     // "By" on screen; its full name says which axis. The toggles are named as the values drawn.
     await expect(chart(page).getByText("By", { exact: true })).toBeVisible();
-    await expect(chart(page).getByRole("combobox", { name: "By category" })).toHaveValue("0");
+    await expect(column(page)).toHaveAccessibleName("By category: leg");
+    // A press on "By" puts the keyboard in the choice, and opens nothing.
+    await chart(page).getByText("By", { exact: true }).click();
+    await expect(column(page)).toBeFocused();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    // Escape closes its list and not the chart.
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitemradio", { name: "leg", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(column(page)).toBeFocused();
     const values = chart(page).getByRole("group", { name: "Values drawn" }).getByRole("button");
     await expect(values).toHaveText(["km", "climb_m"]);
     await expect(values.first()).toHaveAccessibleName("km values");
     await expect(values.nth(1)).toHaveAccessibleName("climb_m values");
     // Every choice whole, within the pane's width.
     const width = page.viewportSize()!.width;
-    for (const control of await chart(page).locator(".chart-controls :is(button, select)").all()) {
+    for (const control of await chart(page).locator(".chart-controls button").all()) {
       const at = (await control.boundingBox())!;
       expect(at.x).toBeGreaterThanOrEqual(0);
       expect(at.x + at.width).toBeLessThanOrEqual(width);
@@ -121,7 +236,7 @@ test.describe("table chart 320", () => {
     await chart(page).getByRole("radio", { name: "Line" }).click();
     await expect(chart(page).getByText("Along", { exact: true })).toBeVisible();
     await expect(
-      chart(page).getByRole("combobox", { name: "Along the horizontal axis" }),
+      chart(page).getByRole("button", { name: /^Along the horizontal axis: / }),
     ).toBeVisible();
   });
 });
@@ -142,6 +257,32 @@ test.describe("table chart light", () => {
 
 test.describe("table chart behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1584: long lines are told apart by their dashes, in the chart and in its legend", async ({
+    page,
+  }) => {
+    await chartOf(page, "artifact-table", "trail-log.csv", "table", "dark", MANY_TRAILS);
+    // Bars first: each swatch of the legend has its bars' own pattern.
+    await chart(page).getByRole("button", { name: "km back values", exact: true }).click();
+    const paint = (selector: string) =>
+      chart(page)
+        .locator(selector)
+        .evaluateAll((all) => all.map((each) => getComputedStyle(each).fill));
+    const swatches = await paint(".chart-legend rect");
+    expect(new Set(swatches).size).toBe(2);
+    expect(new Set(await paint("rect.chart-mark"))).toEqual(new Set(swatches));
+    // Two lines along the days, one whole and one dashed.
+    const dashes = (selector: string) =>
+      chart(page)
+        .locator(selector)
+        .evaluateAll((all) => all.map((each) => getComputedStyle(each).strokeDasharray));
+    await chart(page).getByRole("radio", { name: "Line" }).click();
+    await pickFrom(column(page), "day");
+    await chart(page).getByRole("button", { name: "km out values", exact: true }).click();
+    await expect(chart(page).locator(".chart-legend li")).toHaveText(["km out", "km back"]);
+    expect(await dashes(".chart-svg path.chart-line")).toEqual(["none", "8px, 6px"]);
+    expect(await dashes(".chart-legend path.chart-line")).toEqual(["none", "8px, 6px"]);
+  });
 
   test("F-640: the arrow keys step through the values, the filter and sort are the chart's too, and the table is one press away", async ({
     page,

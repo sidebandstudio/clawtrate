@@ -33,12 +33,18 @@ export function useThemeEditor(name: string, dirty: () => boolean, close: () => 
 export const THEME_DOTS = ["sidebar", "canvas", "second", "accent"] as const;
 export const DESIGNER_HOST = storeHost();
 
-/** A gallery or palette choice applies both sides. False means it lasts for this session. */
-export function chooseTheme(bridge: ClawtrateBridge, id: string, side?: Mode): boolean {
+/** Uses the theme, both sides unless `side`, with no press. False means it lasts for this session. */
+export function applyTheme(bridge: ClawtrateBridge, id: string, side?: Mode): boolean {
   const kept = appearanceStore().chooseTheme(id, side);
   // Park New's draft, but a pick must never interrupt a running design.
   const session = designerSession(bridge);
   if (!session.get().asking) session.refine(DESIGNER_HOST);
+  return kept;
+}
+
+/** A gallery or palette choice applies both sides. False means it lasts for this session. */
+export function chooseTheme(bridge: ClawtrateBridge, id: string, side?: Mode): boolean {
+  const kept = applyTheme(bridge, id, side);
   haptic("align");
   return kept;
 }

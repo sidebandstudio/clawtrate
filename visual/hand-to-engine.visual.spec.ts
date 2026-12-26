@@ -9,7 +9,7 @@ import type { ClawtrateState, MenuRow, Transcript } from "../packages/core/src/i
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const MINUTE = 60_000;
@@ -453,12 +453,52 @@ test.describe("A message sent straight to another bot", () => {
     expect(sent).toMatchObject({ key: TASK, text: ASK, handTo: "marlow", attachmentIds: [] });
   });
 
+  test("#5578: a held Enter or Space allows nothing Marlow asks for in Otto's card, and a new press does", async ({
+    page,
+  }) => {
+    await onOtto(page, "approval");
+    const decided = () =>
+      page.evaluate(() =>
+        (window as unknown as Host).invoked.filter((each) => each.type === "resolveApproval"),
+      );
+    for (const decision of ["allow-always", "allow-once"]) {
+      await card(page).locator(`[data-decision="${decision}"]`).focus();
+      for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    }
+    await settle(page);
+    expect(await decided()).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect.poll(decided).toMatchObject([{ key: MARLOW_TASK, decision: "allow-once" }]);
+  });
+
   test("#4324: a card the person folded stays folded when Marlow asks again", async ({ page }) => {
     await onOtto(page, "question");
     await expect(card(page)).toHaveAttribute("open", "");
     await card(page).locator(":scope > summary").click();
     await expect(card(page)).not.toHaveAttribute("open");
     await marlowAsks(page, false);
+    await expect(card(page)).toContainText("Working");
+    await marlowAsks(page, true);
+    await expect(card(page).locator(":scope > summary")).toContainText("Waiting for you");
+    await expect(card(page)).not.toHaveAttribute("open");
+  });
+
+  test("#4324: a card folded just as Marlow goes on stays folded when Marlow asks again", async ({
+    page,
+  }) => {
+    await onOtto(page, "question");
+    await expect(card(page)).toHaveAttribute("open", "");
+    // The engine's change lands before the browser's toggle event for the fold, every time.
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('[data-testid="handed-card"] > summary')!.click();
+      (window as unknown as Host).clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          marlow: state.tasksByBot.marlow!.map(({ waitingFor: _, ...task }) => task),
+        },
+      }));
+    });
     await expect(card(page)).toContainText("Working");
     await marlowAsks(page, true);
     await expect(card(page).locator(":scope > summary")).toContainText("Waiting for you");

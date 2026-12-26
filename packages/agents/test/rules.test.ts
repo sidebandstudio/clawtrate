@@ -1,4 +1,3 @@
-import { linkSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
@@ -17,11 +16,12 @@ import { saysTools } from "../src/codex/rpc.ts";
 import { CodexAdapter } from "../src/codex/adapter.ts";
 import type { StartProgram } from "../src/name.ts";
 import { ProgramNotFoundError } from "../src/find.ts";
-import { ruleRefusal, WRITE_TOOLS } from "../src/rule-check.ts";
+import { WRITE_TOOLS } from "../src/rule-check.ts";
 import {
   type AllowedAction,
   allowedOf,
   ALLOWED_MAX_CHARS,
+  allowedNamed,
   type BotRules,
   checkAllowed,
   checkRules,
@@ -37,7 +37,8 @@ import {
   ruleStatuses,
   unenforced,
 } from "../src/rules.ts";
-import type { AgentEvent, AgentSession, ReplayOptions, WorkItemEvent } from "../src/index.ts";
+import { COMMAND_MAX_CHARS } from "../src/settings-files.ts";
+import type { AgentSession, ReplayOptions, WorkItemEvent } from "../src/index.ts";
 import {
   closed,
   ended,
@@ -53,23 +54,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
     throw new Error("a test reached the Agent SDK's real query");
   },
 }));
-
-/** A bot's folder with a habit log, a notes folder, and links and a second name leading out. */
-function botFolder() {
-  const root = tempDir("bot-rules-");
-  const folder = join(root, "planner");
-  const outside = join(root, "elsewhere");
-  mkdirSync(join(folder, "notes"), { recursive: true });
-  mkdirSync(join(folder, ".claude"), { recursive: true });
-  mkdirSync(outside);
-  writeFileSync(join(folder, "habits.md"), "");
-  writeFileSync(join(folder, "bot.json"), "{}");
-  writeFileSync(join(outside, "secret.txt"), "");
-  symlinkSync(outside, join(folder, "notes", "out"));
-  symlinkSync(outside, join(folder, "linked"));
-  linkSync(join(outside, "secret.txt"), join(folder, "notes", "second.txt"));
-  return { folder, outside };
-}
 
 describe("#3548: a bot's rules as a person sets them", () => {
   it("#3548: takes tool patterns and paths in the bot's folder, and refuses anything else", () => {
@@ -156,154 +140,22 @@ describe("#3548: a bot's rules as a person sets them", () => {
   });
 });
 
-describe("#3548: a call checked against a bot's rules", () => {
-  it("#3548: lets a write to a listed file or below a listed folder through, and nothing else", () => {
-    const { folder, outside } = botFolder();
-    const rules: BotRules = { deny: [], writeOnly: ["habits.md", "notes", "linked"] };
-    const write = (path: string, cwd?: string) =>
-      ruleRefusal(rules, folder, "Write", { file_path: path, content: "x" }, cwd)?.what;
-    expect(write(join(folder, "habits.md"))).toBeUndefined();
-    expect(write("habits.md")).toBeUndefined();
-    expect(write(join(folder, "notes", "new", "today.md"))).toBeUndefined();
-    expect(ruleRefusal(rules, folder, "Write", { file_path: "bot.json" })).toEqual({
-      what: "changing bot.json",
-      rule: "only habits.md, notes, linked",
-    });
-    expect(write(join(folder, ".claude", "settings.json"))).toBe(
-      `changing ${join(".claude", "settings.json")}`,
-    );
-    expect(write(join(outside, "secret.txt"))).toBe("changing a file outside its folder");
-    // `..` in the text, a link inside a listed folder, a listed link out, and a second name.
-    expect(write(join(folder, "notes", "..", "bot.json"))).toBe("changing bot.json");
-    expect(write(join(folder, "notes", "..", "..", "elsewhere", "secret.txt"))).toBe(
-      "changing a file outside its folder",
-    );
-    expect(write(join(folder, "notes", "out", "secret.txt"))).toBe(
-      "changing a file outside its folder",
-    );
-    expect(write(join(folder, "linked", "secret.txt"))).toBe("changing a file outside its folder");
-    expect(write(join(folder, "notes", "second.txt"))).toBe(
-      `changing ${join("notes", "second.txt")}`,
-    );
-    // A relative path is read from where the program says it is.
-    expect(write("today.md", join(folder, "notes"))).toBeUndefined();
-    expect(ruleRefusal(rules, folder, "Edit", {})?.what).toBe("changing files");
-    expect(ruleRefusal(rules, folder, "NotebookEdit", { notebook_path: "x.ipynb" })?.what).toBe(
-      "changing x.ipynb",
-    );
-    // An empty list changes nothing at all.
-    expect(
-      ruleRefusal({ deny: [], writeOnly: [] }, folder, "Write", { file_path: "habits.md" }),
-    ).toEqual({ what: "changing habits.md", rule: "no file changes" });
-    // A tool that writes no file is not a file rule's to refuse.
-    expect(
-      ruleRefusal(rules, folder, "Read", { file_path: join(outside, "secret.txt") }),
-    ).toBeUndefined();
-  });
-
-  it("#3548: names the denied tool in plain words and the rule that denied it, before any file rule", () => {
-    const { folder } = botFolder();
-    const rules: BotRules = { deny: ["mcp__mail__send", "shell"], writeOnly: [] };
-    expect(ruleRefusal(rules, folder, "mcp__mail__send", { to: "x" })).toEqual({
-      what: "using mail's send",
-      rule: "no mcp__mail__send",
-    });
-    expect(ruleRefusal(rules, folder, "mcp__mail__read", {})).toBeUndefined();
-    expect(ruleRefusal(rules, folder, "Bash", { command: "ls" })).toEqual({
-      what: "running commands",
-      rule: "no shell",
-    });
-  });
-});
-
 describe("#3548: Claude Code's hook holds a bot's rules", () => {
-  const hook = (
-    cwd: string,
-    tool_name: string,
-    tool_input: Record<string, unknown>,
-    more: Record<string, unknown> = {},
-  ) =>
-    ({
-      hook_event_name: "PreToolUse",
-      session_id: "s",
-      transcript_path: "/nowhere",
-      cwd,
-      tool_name,
-      tool_input,
-      tool_use_id: "toolu_1",
-      ...more,
-    }) as HookInput;
-  const denied = (reason: string, event = "PreToolUse") => ({
-    hookSpecificOutput: {
-      hookEventName: event,
-      permissionDecision: "deny",
-      permissionDecisionReason: reason,
-    },
-  });
-
-  it("#3548: denies what the rules deny without asking, in the mode that never asks", async () => {
-    const { folder } = botFolder();
-    const events: AgentEvent[] = [];
-    const rules: BotRules = { deny: ["mcp__mail__send", "shell"], writeOnly: ["habits.md"] };
-    const asks = new Asks(
-      (event) => events.push(event),
-      false,
-      undefined,
-      folder,
-      undefined,
-      rules,
-    );
-    expect(await asks.beforeTool("turn-1", hook(folder, "mcp__mail__send", { to: "x" }))).toEqual(
-      denied("Not allowed for this bot: using mail's send."),
-    );
-    expect(asks.blocked("toolu_1")).toEqual({
-      what: "using mail's send",
-      rule: "no mcp__mail__send",
-    });
-    expect(asks.blocked("toolu_1")).toBeUndefined();
-    expect(await asks.beforeTool("turn-1", hook(folder, "mcp__mail__read", {}))).toEqual({});
-    expect(
-      await asks.beforeTool("turn-1", hook(folder, "Write", { file_path: join(folder, "x.md") })),
-    ).toEqual(denied("Not allowed for this bot: changing x.md."));
-    expect(
-      await asks.beforeTool(
-        "turn-1",
-        hook(folder, "Edit", { file_path: join(folder, "habits.md") }),
-      ),
-    ).toEqual({});
-    // A sub-agent's call, and a skill's own command, meet the same rules.
-    const sub = hook(folder, "Bash", { command: "curl example.invalid" }, { agent_id: "a1" });
-    expect(await asks.beforeTool("turn-1", sub)).toEqual(
-      denied("Not allowed for this bot: running commands."),
-    );
-    const skill = {
-      ...hook(folder, "Bash", { command: "ls" }),
-      hook_event_name: "PreSkillShellCommand",
-    };
-    expect(await asks.beforeTool("turn-1", skill as HookInput)).toEqual(
-      denied("Not allowed for this bot: running commands.", "PreSkillShellCommand"),
-    );
-    // Nothing was put to the person.
-    expect(events).toEqual([]);
-  });
-
-  it("#3548: refuses a write to the bot's own settings files once it has rules, whatever they allow", async () => {
-    const { folder } = botFolder();
+  // By Windows' limit this command isn't too long, so the case isn't in `rules.windows.test.ts`.
+  it("#6034: refuses a command that takes too many look-ups to check", async () => {
+    const folder = tempDir("bot-rules-");
     const asks = new Asks(() => {}, false, undefined, folder, undefined, { deny: ["web"] });
-    expect(
-      await asks.beforeTool(
-        "turn-1",
-        hook(folder, "Write", { file_path: join(folder, ".mcp.json") }),
-      ),
-    ).toEqual(denied("Not allowed for this bot: changing this bot's settings files."));
-    // Without rules, the mode that never asks leaves them alone, as before.
-    const open = new Asks(() => {}, false, undefined, folder);
-    expect(
-      await open.beforeTool(
-        "turn-1",
-        hook(folder, "Write", { file_path: join(folder, ".mcp.json") }),
-      ),
-    ).toEqual({});
+    const deep = Array.from({ length: 300 }, (_, n) => `${n}${"/a".repeat(20)}/bot.json`).join(" ");
+    expect(deep.length).toBeLessThan(COMMAND_MAX_CHARS - 10);
+    // From a folder below the bot's own: each word is looked up from both.
+    const input = {
+      ...{ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere" },
+      ...{ cwd: join(folder, "notes"), tool_name: "Bash", tool_input: { command: `rm ${deep}` } },
+      tool_use_id: "toolu_1",
+    } as HookInput;
+    const said = await asks.beforeTool("turn-1", input);
+    expect(JSON.stringify(said)).toContain("a command too long to check. Split it up.");
+    expect(asks.blocked("toolu_1")?.what).toBe("a command too long to check");
   });
 
   it("#4320: Claude Code is told to ask about the connected tools a bot asks about, in full access and in a conversation taken up again", () => {
@@ -319,6 +171,7 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(asking).toMatchObject({ permissionMode: "bypassPermissions", resume: "s-1" });
     expect(asking.settings).toEqual({
       fastMode: false,
+      disableAllHooks: true,
       permissions: { ask: ["mcp__mail__send", "mcp__docs"] },
     });
     expect(asking.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
@@ -329,6 +182,35 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(start(["mcp__mail"], { ownFolderOnly: true }).settings).toMatchObject({
       permissions: { ask: ["mcp__mail"], blockReadsOutsideWorkingDirectories: true },
     });
+  });
+
+  it("#5080: Claude Code is told to ask before each command by its shell's tools, and the hook alone asks before going online", () => {
+    const callbacks = {
+      canUseTool: async () => ({ behavior: "allow" as const }),
+      beforeTool: async () => ({}),
+      stderr: () => {},
+    };
+    const start = (askFirst: string[]) =>
+      queryOptions(
+        { cwd: "/tmp/bot", instructions: "", env: {}, askFirst },
+        "/bin/claude",
+        callbacks,
+      );
+    const both = start(["shell", "mcp__mail__send", "web"]);
+    expect(both.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      permissions: { ask: ["Bash", "PowerShell", "Monitor", "mcp__mail__send"] },
+    });
+    expect(both.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    const web = start(["web"]);
+    expect(web.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      permissions: { ask: [] },
+    });
+    expect(web.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    expect(web.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
   });
 
   it("#3548: installs the hook in every mode for a bot with rules, and only then outside asking", () => {
@@ -344,6 +226,37 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(ruled.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
     expect(queryOptions(input, "/bin/claude", callbacks).hooks).toBeUndefined();
   });
+
+  it.each([
+    { deny: ["shell"], commands: false },
+    { deny: ["web", "Bash"], commands: false },
+    { deny: ["PowerShell"], commands: false },
+    { deny: ["Monitor"], commands: true },
+    { deny: ["web"], commands: true },
+    { deny: ["Read"], commands: true },
+    { deny: [], writeOnly: ["habits.md"], commands: true },
+    { commands: true },
+  ])(
+    "#5080: a bot's rules hold for files a message names and commands in a skill: $deny",
+    ({ commands, ...rules }) => {
+      const { env, settings } = queryOptions(
+        {
+          ...{ cwd: "/tmp/bot", instructions: "", env: {} },
+          ...(rules.deny && { rules: { ...rules, deny: rules.deny } }),
+        },
+        "/bin/claude",
+        { canUseTool: async () => ({ behavior: "allow" as const }), stderr: () => {} },
+      );
+      expect(settings).toEqual({
+        fastMode: false,
+        ...(!commands && { disableSkillShellExecution: true }),
+      });
+      expect(env).toEqual({
+        CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+        ...(rules.deny && { CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" }),
+      });
+    },
+  );
 
   it("#3548: marks a call the rules blocked with what it would have done and the rule", () => {
     const blocked = { what: "using mail's send", rule: "no mcp__mail__send" };
@@ -1226,5 +1139,19 @@ describe("#3705: an action allowed for good", () => {
       "refused",
     );
     expect(checkAllowed({ kind: "command" }, [one])).toHaveProperty("refused");
+  });
+
+  it("#2531: an action is named with the computer where it was given, and an app that names none can still remove it", () => {
+    const here: AllowedAction = { kind: "command", command: "ls" };
+    const there: AllowedAction = { ...here, on: "studio" };
+    expect(allowedNamed([there, here], here)).toEqual([here]);
+    expect(allowedNamed([there, here], there)).toEqual([there]);
+    expect(allowedNamed([there], here)).toEqual([there]);
+    expect(allowedNamed([there, here], { ...here, on: null })).toEqual([here]);
+    expect(allowedNamed([there], { ...here, on: null })).toEqual([]);
+    expect(allowedNamed([here], there)).toEqual([]);
+    expect(allowedNamed([here], null)).toEqual([]);
+    expect(checkAllowed([here], [there])).toEqual([there]);
+    expect(checkAllowed([there], [here])).toHaveProperty("refused");
   });
 });

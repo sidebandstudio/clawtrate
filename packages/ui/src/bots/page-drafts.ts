@@ -1,12 +1,13 @@
 // What a person typed on a page of a bot's Settings and hasn't saved (#4228): its Knowledge page, a
-// memory being written, a new skill and a skill being changed in Settings › Skills. It is a draft like a message's, kept by the same code in the
-// same place (`writeDraft`), by engine and bot, and for as long: until it is saved, emptied or
-// cancelled, or the bot is deleted here. The page draws the draft from here, so one saved after its
-// page closed is gone when the page is back, and one refused is still there.
+// memory being written, a new skill and a skill being changed in Settings › Skills. It is a draft
+// like a message's, kept by the same code in the same place (`writeDraft`), by engine and bot, and
+// for as long: until it is saved, emptied or cancelled, or the bot is deleted here. The page draws
+// the draft from here, so one saved after its page closed is gone when the page is back, and one
+// refused is still there.
 
 import type { ConnectionState } from "@clawtrate/core";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { draftKeys, readDraft, writeDraft } from "../kept-drafts.ts";
+import { draftKeys, dropDrafts, onDropped, readDraft, writeDraft } from "../kept-drafts.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 const PAGES = ["knowledge", "memory", "about-you", "skill", "shared-skill", "skill-edit"] as const;
@@ -19,8 +20,8 @@ export type DraftKind<T> = {
   blank: T;
   /** Whether the person typed anything: a draft with nothing typed is let go with its page. */
   typed(draft: T): boolean;
-  /** A draft that stays in this window's memory only, as a message's files do. */
-  inMemory?(draft: T): boolean;
+  /** What of a draft is kept in the browser's storage, when that isn't all of it: null for none. */
+  stored?(draft: T): T | null;
   /** A kept draft as this page wrote it, or null for anything else. */
   parse(value: Record<string, unknown>): T | null;
 };
@@ -44,9 +45,11 @@ function draftAt<T>(key: string, kind: DraftKind<T>): T {
   return draft ?? kind.blank;
 }
 
-/** What is kept of a draft in the browser's storage: nothing for one not typed, or in memory only. */
-const wordsOf = <T>(kind: DraftKind<T>, draft: T) =>
-  kind.typed(draft) && kind.inMemory?.(draft) !== true ? JSON.stringify(draft) : "";
+/** What is kept of a draft in the browser's storage: nothing for one not typed. */
+const wordsOf = <T>(kind: DraftKind<T>, draft: T) => {
+  const stored = kind.stored ? kind.stored(draft) : draft;
+  return stored !== null && kind.typed(stored) ? JSON.stringify(stored) : "";
+};
 
 function keep<T>(key: string, kind: DraftKind<T>, was: T, draft: T): void {
   kept.set(key, draft);
@@ -135,14 +138,44 @@ const watch = (read: () => void) => {
 /** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */
 export function forgetPageDrafts(engineId: string | null, botId: string): void {
   const scope = draftScopeOf({ engine: true, gatewayId: engineId, gatewayUrl: null });
-  for (const page of PAGES) {
-    const key = keyOf(scope, botId, page);
-    // A skill's own page is kept by the bot and the skill's name.
-    for (const each of [key, ...draftKeys(`${key}/`), ...kept.keys()]) {
-      if (each !== key && !each.startsWith(`${key}/`)) continue;
-      kept.delete(each);
-      writeDraft(each, "");
-    }
-  }
-  for (const read of [...readers]) read();
+  // A skill's own page is kept by the bot and the skill's name.
+  const own = PAGES.map((page) => keyOf(scope, botId, page));
+  dropDrafts((key) => own.some((page) => key === page || key.startsWith(`${page}/`)));
 }
+
+/** Drops the change typed over a bot's own skill that was removed: a later one may have its name. */
+export function forgetSkillEdit(engineId: string | null, botId: string, skill: string): void {
+  const at = `engine:${engineId}|skill-edit:${botId}/${skill}`;
+  dropDrafts((key) => key === at);
+}
+
+/**
+ * Whether the skill read now is another one than the change was begun on, made since under the same
+ * name: a change is kept by the name alone. One alike in its text takes the change as well.
+ */
+export const anotherSkill = (
+  began: { made?: string | undefined; revision: string },
+  now: { made?: string | undefined; revision: string },
+): boolean =>
+  began.made !== undefined &&
+  now.made !== undefined &&
+  now.made !== began.made &&
+  now.revision !== began.revision;
+
+/** Drops the changes typed over skills of `engineId` that aren't there: `there` is asked of each key. */
+export function forgetSkillEdits(engineId: string, there: (of: string) => boolean): void {
+  const start = `engine:${engineId}|skill-edit:`;
+  dropDrafts((key) => key.startsWith(start) && !there(key.slice(start.length)));
+}
+
+/** The bots of `engineId` with something typed on a page of theirs and kept. */
+export function botsTypedFor(engineId: string): Set<string> {
+  const page = new RegExp(`^[^|]*\\|(?:${PAGES.join("|")}):([^/]+)`);
+  const keys = draftKeys(`engine:${engineId}|`);
+  return new Set(keys.flatMap((key) => page.exec(key)?.[1] ?? []));
+}
+
+onDropped((which) => {
+  for (const key of [...kept.keys()]) if (which(key)) kept.delete(key);
+  for (const read of [...readers]) read();
+});

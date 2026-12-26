@@ -1,0 +1,6 @@
+- region "Take Office off your computers. Needs approval.":
+  - heading "Take Office off your computers" [level=2]
+  - paragraph: Its bots keep working there. Clawtrate on Studio no longer shows them.
+  - paragraph: This can't be undone, but you can add Office again with a new code.
+  - button "Allow"
+  - button "Don't allow"

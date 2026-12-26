@@ -16,7 +16,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { Note } from "../bots/parts.tsx";
+import { Note, Select } from "../bots/parts.tsx";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf } from "./draft.ts";
@@ -36,10 +36,6 @@ import { ROUTINE_SAID, UNDO } from "./words.ts";
  */
 export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
   return connection.routineRestore === true;
-}
-
-export function canManage(connection: ConnectionState): boolean {
-  return connection.status === "connected" && connection.canManage;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -71,7 +67,7 @@ export function useRoutineActions(
   const bridge = useBridge();
   /** A switch turned and not yet confirmed: the value it shows meanwhile. */
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  /** A pause or resume that failed, said under its row. */
+  /** A pause or resume that failed, said under its row and on its page. */
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [runs, setRuns] = useState<Record<string, RunNote>>({});
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -97,6 +93,7 @@ export function useRoutineActions(
   const putNote = (id: string, value: string | null) => setNotes((all) => assign(all, id, value));
   const putRun = (id: string, value: RunNote | null) => setRuns((all) => assign(all, id, value));
 
+  /** Whether the engine confirmed it. */
   const setEnabled = useCallback(
     async function setRoutineEnabled(
       routine: Routine,
@@ -104,7 +101,7 @@ export function useRoutineActions(
       undoing = false,
       /** An Undo's: the change it undoes, so it does nothing once another has superseded it. */
       ifChange?: string | null,
-    ): Promise<void> {
+    ): Promise<boolean> {
       putPending(routine.id, enabled);
       if (!undoing) haptic("align");
       putNote(routine.id, null);
@@ -142,8 +139,10 @@ export function useRoutineActions(
                 void setRoutineEnabled({ ...routine, enabled }, !enabled, true, result.change),
             },
           });
+        return result.status === "saved";
       } catch (error) {
         failed(`Couldn't ${word}: ${errorText(error)}`);
+        return false;
       } finally {
         putPending(routine.id, null);
       }
@@ -151,8 +150,9 @@ export function useRoutineActions(
     [bridge, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
+  /** Whether the run started. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false) => {
+    async (routine: Routine, pastWeek = false): Promise<boolean> => {
       putRun(routine.id, { status: "starting" });
       let result: RoutineRunNow;
       try {
@@ -170,7 +170,7 @@ export function useRoutineActions(
         putRun(routine.id, null);
         queued.current.add(routine.id);
         announce(`Queued ${routine.name}`);
-        return;
+        return true;
       }
       putRun(
         routine.id,
@@ -191,6 +191,7 @@ export function useRoutineActions(
           setTimeout(() => putRun(routine.id, null), 4000),
         );
       }
+      return false;
     },
     [bridge, announce, listedOn, gatewayId, target, connectedAt],
   );
@@ -255,7 +256,7 @@ export function routineEntries(
         void actions.setEnabled(routine, !routine.enabled);
       },
     });
-  if (want("run"))
+  if (want("run") && !routine.cantReword)
     entries.push({
       kind: "item",
       label: routine.enabled ? "Run now" : "Run once now",
@@ -312,6 +313,16 @@ export function RunNoteLine({ note, paused }: { note: RunNote | undefined; pause
       data-tone={note.status === "failed" ? "danger" : undefined}
     >
       {runNoteWords(note, paused)}
+    </p>
+  );
+}
+
+/** Under the page's header: why a pause or resume failed, as its row says it. */
+export function SwitchNoteLine({ note }: { note: string | undefined }) {
+  if (note === undefined) return null;
+  return (
+    <p className="r-hint r-run-note" role="alert" data-testid="switch-note" data-tone="danger">
+      {note}
     </p>
   );
 }
@@ -739,21 +750,21 @@ function ZoneDialog({
           )}
           <div className="r-field">
             <label htmlFor="r-zone">Time zone</label>
-            <select
-              className="b-select"
-              id="r-zone"
-              data-b-focus=""
+            <Select
+              label="Time zone"
+              labelShown={false}
+              field={{ id: "r-zone", "data-b-focus": "" }}
               value={zone}
               disabled={busy || !!result}
-              onChange={(event) => setZone(event.target.value)}
-            >
-              <option value="auto">Auto-detect ({zoneCity(viewerZone())})</option>
-              {Intl.supportedValuesOf("timeZone").map((each) => (
-                <option key={each} value={each}>
-                  {zoneCity(each)} ({each})
-                </option>
-              ))}
-            </select>
+              choices={[
+                { value: "auto", label: `Auto-detect (${zoneCity(viewerZone())})` },
+                ...Intl.supportedValuesOf("timeZone").map((each) => ({
+                  value: each,
+                  label: `${zoneCity(each)} (${each})`,
+                })),
+              ]}
+              onChoose={setZone}
+            />
           </div>
           <p className="r-hint">
             {changes.length > 0

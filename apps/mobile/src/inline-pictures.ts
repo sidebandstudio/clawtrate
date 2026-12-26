@@ -9,6 +9,8 @@ export function createInlinePictures() {
   type Row = { pixels: number; granted: boolean; change: (() => void) | null };
   const rows: Row[] = [];
   const recent = new Map<string, CheckedPicture>();
+  // A picture that failed stays failed when its row unmounts offscreen, until Try again.
+  const failed = new Map<string, string>();
   const queue = new Set<() => Promise<void>>();
   let reading = false;
 
@@ -99,7 +101,11 @@ export function createInlinePictures() {
     forget: (key: string) => {
       recent.delete(key);
     },
-    clear: () => recent.clear(),
+    failed,
+    clear: () => {
+      recent.clear();
+      failed.clear();
+    },
   };
 }
 

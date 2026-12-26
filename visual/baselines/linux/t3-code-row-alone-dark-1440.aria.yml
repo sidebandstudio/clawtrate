@@ -4,4 +4,7 @@
     - heading "Connected apps" [level=4]
     - text: T3 Code Lets every bot read your T3 Code threads, write in them and start new ones.
     - switch "T3 Code" [checked]
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
   - status

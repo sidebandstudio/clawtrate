@@ -4,27 +4,31 @@
 // across the accounts. An account whose identity isn't confirmed offers nothing. A switch acts as it
 // is pressed.
 
-import type {
-  Bot,
-  BotChanger,
-  ChatServiceName,
-  GoogleAbility,
-  GoogleAccount,
-  GoogleOffer,
-  GoogleRemoval,
-  GoogleRemovalQuestion,
-  HelloStamp,
+import {
+  botMainConversationKey,
+  type Bot,
+  type BotChanger,
+  type ChatServiceName,
+  type GoogleAbility,
+  type GoogleAccount,
+  type GoogleOffer,
+  type GoogleRemoval,
+  type GoogleRemovalQuestion,
+  type HelloStamp,
 } from "@clawtrate/core";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BACKGROUND_WORDS } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
-import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
+import { HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
+import { DeletedBots } from "../bots/DeletedBots.tsx";
+import { addLinkWords } from "../link-words.ts";
+import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import { chatBotId } from "../selection.ts";
-import { SettingsPage } from "../settings/parts.tsx";
+import { BackTo, SettingsPage } from "../settings/parts.tsx";
 import {
   AccountPage,
   AccountsDialog,
@@ -57,7 +61,15 @@ import {
   type Missing,
   type TaskFailed,
 } from "./task-words.ts";
-import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
+import {
+  ABILITY_WORDS,
+  ACCESS_WORDS,
+  accountState,
+  allowedFor,
+  changeFailed,
+  holds,
+  sendOf,
+} from "./words.ts";
 import "./connections.css";
 import "./connect.css";
 
@@ -89,6 +101,8 @@ type Over =
   | null;
 /** An account Remove all didn't take from a bot, or got no answer about, and what is said of it. */
 type NotRemoved = { botId: string; accountId: string; text: string };
+/** The choice of a bot that is gone, until the person makes another: no bot has this id. */
+const GONE = "";
 /** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
 type Scope = { accountId: string; botId?: string };
 
@@ -138,6 +152,7 @@ export function useConnectionsSection({
   onServiceShown,
   notYet,
   t3Code,
+  openBot,
 }: {
   bots: readonly Bot[];
   back: ReactNode;
@@ -149,10 +164,13 @@ export function useConnectionsSection({
   /** This Mac's background bots can't use accounts yet: that line is all it has. */
   notYet: boolean;
   t3Code: T3CodeSetting;
+  /** Opens a bot's chat, in place of Settings; null where there is none to open. */
+  openBot: ((botId: string) => void) | null;
 }): SectionView {
   const bridge = useBridge();
   const land = useLanding();
   const state = useClawtrateState();
+  const { people } = state;
   const accounts = state.connections?.accounts ?? NO_ACCOUNTS;
   const reviewed = state.connections?.reviewed ?? 0;
   const { gatewayId, target, hello } = state.connection;
@@ -184,9 +202,11 @@ export function useConnectionsSection({
         accounts.find((each) => each.state === "connected" && each.confirmed) ??
         accounts[0])
       : undefined;
-  // The bot chosen stays while the page is open, whatever changes.
+  // The bot chosen stays while the page is open, whatever changes. Once it's gone (`GONE`) no other
+  // takes its place under a switch, nor a later one of its id: the person chooses. With no bot yet
+  // (null), the first to come is the one.
   const [botId, setBotId] = useState<string | null>(null);
-  const bot = bots.find((each) => each.id === botId) ?? bots[0];
+  const bot = botId === null ? bots[0] : bots.find((each) => each.id === botId);
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
@@ -202,13 +222,15 @@ export function useConnectionsSection({
   const adds = connects || offersServices;
   /** Where the bot answers in Slack or Discord. */
   const placesOf = (id: string) =>
-    services.places.filter((place) => place.bots.some((each) => each.id === id));
+    services.places
+      .filter((place) => place.bots.some((each) => each.id === id))
+      .map((place) => ({ ...place, where: place.whereBot(id) }));
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
-  // account is sent, or the account leaves the list; moving between pages never clears it. One from
-  // setting up a task has what was `asked`: a dropped connection leaves it, so it is said once the
-  // account is back, and it goes once all of that is on.
+  // account is sent, or the account leaves the list; moving between pages never clears it, and a
+  // dropped connection leaves it, so it is said once the account is back. One from setting up a
+  // task has what was `asked`, and goes once all of that is on.
   const [answers, setAnswers] = useState<
     Readonly<
       Record<
@@ -228,6 +250,8 @@ export function useConnectionsSection({
   const leaves = useRef(new Map<string, number>());
   const listed = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
+    // No list, as on a dropped connection, doesn't mean an account left.
+    if (accounts === NO_ACCOUNTS) return;
     const now = new Set(accounts.map((each) => each.id));
     for (const was of listed.current)
       if (!now.has(was)) leaves.current.set(was, (leaves.current.get(was) ?? 0) + 1);
@@ -236,7 +260,7 @@ export function useConnectionsSection({
       const kept = Object.entries(held).filter(([of, { botId: to, asked }]) => {
         if (!asked || to === undefined) return now.has(of);
         const on = accounts.find((each) => each.id === of);
-        if (!on) return accounts.length === 0;
+        if (!on) return false;
         const allowed = allowedFor(on, to);
         return asked.some((ability) => !allowed.includes(ability));
       });
@@ -315,14 +339,14 @@ export function useConnectionsSection({
   // A disconnected account can take with it what opened the question, "…" too, which has the keyboard
   // back by then: the list has the account so only after the answer. Once it does, and the question
   // has tried to give the keyboard back, one left nowhere goes where Remove's does.
-  const [endedAt, setEndedAt] = useState<string | null>(null);
+  const [ended, setEnded] = useState<GoogleAccount | null>(null);
   const endedListed =
-    endedAt !== null && accounts.find((each) => each.id === endedAt)?.state === "disconnected";
+    ended !== null && accounts.find((each) => each.id === ended.id)?.state === "disconnected";
   useEffect(() => {
     if (!endedListed) return;
-    setEndedAt(null);
-    requestAnimationFrame(() => requestAnimationFrame(() => land(endedAt)));
-  }, [endedAt, endedListed, land]);
+    setEnded(null);
+    requestAnimationFrame(() => requestAnimationFrame(() => land(ended.id)));
+  }, [ended, endedListed, land]);
 
   // A bot that's gone takes its page with it: the list, with the keyboard on its title if the page
   // held it.
@@ -335,6 +359,33 @@ export function useConnectionsSection({
     if (shown && (now === null || now === document.body))
       document.querySelector<HTMLElement>("#b-section-title")?.focus();
   }, [botGone, shown]);
+
+  // On an account's page the first bot to come is the one chosen where there was none, and a choice
+  // whose bot is gone is let go. That is said once, as soon as the page shows it with nothing over
+  // it: a card over the page keeps what is said behind it from being heard.
+  const first = bots[0]?.id;
+  const permits = shown && account !== undefined && !accountState(account, offer);
+  const goneSaid = useRef(true);
+  useEffect(() => {
+    if (account === undefined) return;
+    if (botId === null) {
+      if (first !== undefined) setBotId(first);
+    } else if (botId !== GONE) {
+      if (bot) return;
+      goneSaid.current = false;
+      setBotId(GONE);
+    } else if (permits && over === null && !goneSaid.current) {
+      goneSaid.current = true;
+      announce(first === undefined ? ACCESS_WORDS.noBots : ACCESS_WORDS.botGone);
+    }
+  }, [account, botId, bot, first, permits, over, announce]);
+  // Another engine has its own accounts and bots: its list, with nothing chosen on the one before.
+  useMachineChange(useLastVerified(state.connection), () => {
+    setPage({ page: "list" });
+    setOver(null);
+    setBotId(null);
+    setByBotOwn(null);
+  });
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
   useEffect(() => {
@@ -645,20 +696,21 @@ export function useConnectionsSection({
     // After the card gave the keyboard back to what opened it.
     requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
   };
-  const removalCame = (accountId: string, kind: GoogleRemoval["kind"]) => {
+  const removalCame = (of: GoogleAccount, kind: GoogleRemoval["kind"]) => {
     setOver(null);
     const words = removalEnded(kind);
     if (!words) return;
     if (words.tone === "ok") announce(words.text);
     // That an account is disconnected, its page says itself.
-    if (kind !== "disconnected") setCame({ accountId, ...words });
-    if (kind === "disconnected" || kind === "removed-here") setEndedAt(accountId);
+    if (kind !== "disconnected") setCame({ accountId: of.id, ...words });
+    if (kind === "disconnected" || kind === "removed-here") setEnded(of);
   };
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
     if (busy || !account) return;
     setOver(null);
     setCame(null);
+    setEnded(null);
     setBusy(true);
     const question = await bridge
       .invoke({
@@ -671,7 +723,7 @@ export function useConnectionsSection({
       .catch((): GoogleRemovalQuestion => ({ kind: "failed" }));
     setBusy(false);
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
-    else removalCame(account.id, "failed");
+    else removalCame(account, "failed");
   };
   const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
     <SignInDialog
@@ -710,18 +762,7 @@ export function useConnectionsSection({
       foot: null,
     };
 
-  const crumb = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${ACCESS_WORDS.section}`}
-      onClick={() => go({ page: "list" })}
-    >
-      <BackIcon />
-      {ACCESS_WORDS.section}
-    </button>
-  );
+  const crumb = <BackTo name={ACCESS_WORDS.section} onClick={() => go({ page: "list" })} />;
 
   if (services.page) return services.page;
 
@@ -754,7 +795,6 @@ export function useConnectionsSection({
     return {
       title: ACCESS_WORDS.activity,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: <ActivityFilter bots={bots} value={of} onChange={setFilter} />,
       body: (
         <ActivityPage
@@ -774,11 +814,17 @@ export function useConnectionsSection({
     const disconnects = !!account && canDisconnect(account, offer);
     // "…" only when it holds something: an account to choose or add, or something to do with this.
     const more = accounts.length > 1 || canRemove || connects || signsIn || disconnects;
+    // While a disconnect asked for here tells Google, the page stays as it was: only Google's answer
+    // says what is left there.
+    const before =
+      over !== null && typeof over === "object" && "disconnect" in over
+        ? over.disconnect.account
+        : ended;
+    const shownAccount = account?.revokePending && before?.id === account.id ? before : account;
     return {
       title: ACCESS_WORDS.google,
       mark: <GoogleMark size={26} tile />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: more && (
         <MoreButton
           buttonRef={moreButton}
@@ -789,7 +835,7 @@ export function useConnectionsSection({
       body: (
         <>
           <AccountPage
-            account={account}
+            account={shownAccount}
             accounts={accounts}
             bots={bots}
             bot={bot}
@@ -840,7 +886,7 @@ export function useConnectionsSection({
             <DisconnectConfirm
               {...over.disconnect}
               fallbackFocus={moreButton}
-              onEnded={(kind) => removalCame(over.disconnect.account.id, kind)}
+              onEnded={(kind) => removalCame(over.disconnect.account, kind)}
             />
           )}
         </>
@@ -857,7 +903,6 @@ export function useConnectionsSection({
       title: pageBot.name,
       mark: <Avatar bot={pageBot} className="cx-bot-face" />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       body: (
         <>
           <BotPage
@@ -910,8 +955,23 @@ export function useConnectionsSection({
     offersServices && accounts.length === 0 && !connects
       ? (state.connection.computer ?? "this computer")
       : undefined;
-  const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
-    <GetStarted onOpen={() => setOver("task")} />
+  // Its chat opens with the question begun, in a message box that holds nothing; nothing is sent.
+  const askedBot = bots.find((each) => each.id === cameFrom) ?? bots[0];
+  const askBot =
+    openBot !== null && gatewayId !== null && state.connection.canOperate && askedBot !== undefined
+      ? () => {
+          const taskKey = botMainConversationKey(askedBot.id, state.tasksByBot[askedBot.id]);
+          addLinkWords({ gatewayId, taskKey, text: TASK_WORDS.otherAsk, onlyEmpty: true });
+          openBot(askedBot.id);
+        }
+      : null;
+  const hasJobs = bots.length > 0 && jobsFor(accounts, offer).length > 0;
+  const starts = (hasJobs || askBot !== null) && (
+    <GetStarted
+      onTask={hasJobs ? () => setOver("task") : null}
+      onAsk={askBot}
+      foot={t3Alone ? undefined : ACCESS_WORDS.listNote}
+    />
   );
   return {
     title: ACCESS_WORDS.section,
@@ -989,6 +1049,8 @@ export function useConnectionsSection({
             )}
           </div>
         )}
+        {/* With Settings › People they stand at its foot (`deletedPlace`). */}
+        {people === undefined && <DeletedBots />}
         {over === "task" && (
           <SetUpTaskDialog
             accounts={accounts}
@@ -1016,7 +1078,7 @@ export function useConnectionsSection({
           />
         )}
         {signInCard}
-        {services.refused}
+        {services.refused(by === "app" || t3Alone)}
         {t3.refused}
         {over === null && services.card}
       </>

@@ -15,10 +15,6 @@
 - separator "Sidebar width"
 - status:
   - heading "Your bots on this Mac aren't running" [level=2]
-  - paragraph: "To start them, restart this Mac. Or run this in Terminal:"
-- code: ~/.local/bin/clawtrate-engine service install
-- button "Copy command"
-- status
-- button "Try again"
+- button "Start"
 - button "Open without them"
 - status

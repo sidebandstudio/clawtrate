@@ -1,7 +1,7 @@
-// An agent the person sets up by hand, OpenCode, on the engine's first-run page: listed once it is
-// on the computer, and until then folded under More agents, which starts closed; signed out, its
-// row says what to run, shows that command with Copy, and offers Check again, never Sign in;
-// there, ready. Which agents fold, and when one moves up, is `foldedAgents`.
+// OpenCode on the engine's first-run page: listed once it is on the computer, and until then folded
+// under More agents, which starts closed; with only its free models, ready once the person has
+// chosen them; signed out, its row offers Check again, never Sign in, with its own command under
+// Other ways; there, ready. Which agents fold, and when one moves up, is `foldedAgents`.
 import type { ClawtrateBridge, EngineAgent } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -40,13 +40,14 @@ const page = (
   state: EngineAgent["state"],
   first: boolean,
   others: { claude?: EngineAgent["state"]; codex?: EngineAgent["state"] } = {},
+  more: Partial<EngineAgent> = {},
 ) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(FirstRun, {
         agents: [
-          row("opencode", state),
+          { ...row("opencode", state), ...more },
           row("codex", others.codex ?? "ready"),
           row("claude", others.claude ?? "ready"),
         ],
@@ -80,11 +81,17 @@ describe("OpenCode on the first-run page", () => {
     expect(html).not.toContain(W.moreAgents);
   });
 
-  it("signed out: its own sign-in to run, with Copy and Check again, and no Sign in", () => {
-    const shown = openCodeRow(page("not-signed-in", true))!;
-    expect(shown).toContain(W.signInByHand);
-    expect(shown).toContain("opencode");
-    expect(shown).toContain("login");
+  it("#5467: signed out, with no free models listed: it says so with Check again, no Sign in, and its own command under Other ways, closed", () => {
+    const shown = openCodeRow(page("not-signed-in", true))!.replaceAll("&#x27;", "'");
+    expect(shown).toContain("Couldn't load the free models.");
+    expect(shown).not.toMatch(/<details[^>]* open/);
+    expect(shown).toContain(
+      "To use another provider, run this command in Terminal, then press Check again.",
+    );
+    const other = shown.indexOf(W.otherWays);
+    expect(other).toBeGreaterThan(-1);
+    expect(shown.indexOf("<code>")).toBeGreaterThan(other);
+    expect(shown.slice(other)).toContain("login");
     expect(shown).toContain(`>${W.checkAgain}<`);
     expect(shown).not.toContain(`>${W.signIn}<`);
   });
@@ -105,6 +112,132 @@ describe("OpenCode on the first-run page", () => {
       html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
     expect(start(page("unknown", true, none))).not.toMatch(/^<button[^>]* disabled/);
     expect(start(page("not-signed-in", true, none))).toMatch(/^<button[^>]* disabled/);
+  });
+});
+
+describe("OpenCode with only its free models", () => {
+  const shown = (freeModels: "offered" | "chosen", opened: "opencode" | null = null) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [{ ...row("opencode", "unknown"), canInstall: true, freeModels }],
+          accounts: [],
+          computer: "this Mac",
+          first: true,
+          opened,
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    );
+  const start = (html: string) =>
+    html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
+
+  it("#5467: not chosen, it is never ready: Set up opens what choosing them means, and no bot can start", () => {
+    const closed = shown("offered");
+    expect(openCodeRow(closed)).toContain(`>${W.setUp}<`);
+    expect(openCodeRow(closed)).not.toContain(`>${W.ready}<`);
+    expect(start(closed)).toMatch(/^<button[^>]* disabled/);
+    const open = shown("offered", "opencode");
+    expect(open).toContain(W.freeModelsLine.replaceAll("'", "&#x27;"));
+    expect(open).toContain(`>${W.useFreeModels}</button>`);
+    expect(open.indexOf("<code>")).toBeGreaterThan(open.indexOf(W.otherWays));
+  });
+
+  it("#5467: chosen, it is ready, and says that it uses them", () => {
+    const html = shown("chosen", "opencode");
+    expect(openCodeRow(html)).toContain(`>${W.ready}<`);
+    expect(openCodeRow(html)).toContain(W.usesFreeModels.replaceAll("'", "&#x27;"));
+    expect(html).not.toContain(W.freeModelsLine.replaceAll("'", "&#x27;"));
+    expect(start(html)).not.toMatch(/^<button[^>]* disabled/);
+  });
+});
+
+describe("OpenCode no bot runs on yet", () => {
+  it("#5467: is never ready, says so with its number, and has Check again", () => {
+    for (const state of ["ready", "not-signed-in", "unknown"] as const) {
+      const shown = openCodeRow(page(state, true, {}, { programUntried: 2 }))!;
+      expect(shown).toContain("OpenCode 2 doesn't work with Clawtrate yet.".replace("'", "&#x27;"));
+      expect(shown).toContain(`>${W.checkAgain}<`);
+      for (const no of [W.ready, W.installed, W.setUp, W.useFreeModels, "<code>"])
+        expect(shown, `${state} ${no}`).not.toContain(no);
+    }
+  });
+});
+
+describe("OpenCode too old for any bot", () => {
+  it("#5467: is never ready, whatever else is known of it, says to update it, and has Check again", () => {
+    for (const [state, freeModels] of [
+      ["ready", undefined],
+      ["not-signed-in", undefined],
+      ["unknown", "offered"],
+      ["unknown", "chosen"],
+      ["unknown", undefined],
+    ] as const) {
+      const agent: EngineAgent = {
+        ...{ ...row("opencode", state), programNeeds: "runs" },
+        ...(freeModels && { freeModels }),
+      };
+      const html = renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(FirstRun, {
+            ...{ agents: [agent], accounts: [], computer: "this Mac", first: true },
+            ...{ onStart: () => {}, onClose: () => {} },
+          }),
+        }),
+      );
+      const shown = openCodeRow(html)!;
+      expect(shown).toContain("Update OpenCode on this Mac to use it.");
+      expect(shown).toContain(`>${W.checkAgain}<`);
+      for (const no of [W.ready, W.installed, W.setUp, W.useFreeModels, "<code>"])
+        expect(shown, `${state} ${no}`).not.toContain(no);
+      const start = html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
+      expect(start).toMatch(/^<button[^>]* disabled/);
+    }
+  });
+
+  it("#5467: too old only for one that asks, it is ready", () => {
+    const html = page("ready", false, {}, { programNeeds: "asks" });
+    expect(openCodeRow(html)).toContain(`>${W.ready}<`);
+  });
+});
+
+describe("Kiro and GitHub Copilot, signed out", () => {
+  const shown = (agent: "kiro" | "copilot", signsInBy?: "page" | "code") => {
+    const signedOut: EngineAgent = {
+      ...row(agent, "not-signed-in"),
+      canSignIn: false,
+      signInCommand: `${agent} login`,
+      ...(signsInBy === undefined ? {} : { signsInBy }),
+    };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [signedOut],
+          accounts: [],
+          computer: "this Mac",
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    );
+    return html.slice(html.indexOf(`data-agent="${agent}"`));
+  };
+
+  it("#5467: has Sign in and no command where the engine starts it; its command where it can't", () => {
+    for (const [agent, by] of [
+      ["kiro", "code"],
+      ["copilot", "page"],
+    ] as const) {
+      expect(shown(agent, by), agent).toContain(`>${W.signIn}<`);
+      expect(shown(agent, by), agent).not.toContain("<code>");
+      // An engine from before it says nothing of a way.
+      expect(shown(agent), agent).toContain(W.signInByHand);
+      expect(shown(agent), agent).not.toContain(`>${W.signIn}<`);
+    }
   });
 });
 
@@ -153,4 +286,19 @@ describe("More agents", () => {
     // Found at the next look: it moves up, whatever was seen before.
     expect(foldedAgents(rows({ kiro: "ready" }), { kiro: false })).toEqual([]);
   });
+});
+
+it("#5255: with no program on the computer, the welcome says which plans bots run on; with one there, or a look still going, it doesn't", () => {
+  const none = { claude: "not-found", codex: "not-found" } as const;
+  expect(page("not-found", true, none)).toContain(W.leadNone);
+  expect(page("not-found", true, none)).not.toContain(W.lead);
+  for (const html of [
+    page("not-found", true, { ...none, codex: "not-signed-in" }),
+    page("ready", true, none),
+    page("looking", true, none),
+    page("not-found", true, { ...none, claude: "unchecked" }),
+  ]) {
+    expect(html).toContain(W.lead);
+    expect(html).not.toContain(W.leadNone);
+  }
 });

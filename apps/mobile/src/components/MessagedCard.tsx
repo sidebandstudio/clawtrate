@@ -32,6 +32,7 @@ import {
   type RawSource,
 } from "../presentation/messaged.ts";
 import { useMachine } from "../machine.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -153,7 +154,7 @@ function rawContent(
   if (source.kind === "incoming") return source.content;
   if (!cards) return { state: "unavailable", reason: rawPlace(on).failed };
   return callRaw(
-    cards.rawState(source.stepId, panel),
+    cards.rawState(source.stepId, panel, source.runId),
     { toolName: source.toolName, startedAt: source.startedAt, endedAt: source.endedAt },
     source.ids,
     source.error,
@@ -178,7 +179,7 @@ export function MessagedCard({
 }: {
   view: MessagedView;
   found?: FoundCard | undefined;
-  /** What its open state is kept under: the call's id, as its action card's (`viewKeys.call`). */
+  /** What its open state is kept under: its call's, as its action card's (`messagedKey`). */
   viewKey: string;
   taskKey: string;
   /** What reads a call's Raw (`useActionCards`). */
@@ -194,7 +195,8 @@ export function MessagedCard({
   onOpen: ((target: OpenTarget) => void) | null;
 }) {
   const { c } = useTheme();
-  const { redact, engine } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, engine } = runtime;
   const on = useMachine();
   const { fontScale } = useWindowDimensions();
   const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, false);
@@ -210,7 +212,7 @@ export function MessagedCard({
   // While Raw shows and nothing is kept for it, it is asked for, as an action's Raw is.
   const loading = shown?.state === "loading";
   useEffect(() => {
-    if (loading && view.raw.kind === "call") cards?.ask(view.raw.stepId, panel);
+    if (loading && view.raw.kind === "call") cards?.ask(view.raw.stepId, panel, view.raw.runId);
   }, [loading, view.raw, cards, panel]);
   useEffect(() => {
     if (rawOpen && cards) return () => cards.release(panel);
@@ -457,6 +459,7 @@ export function MessagedCard({
                 testID="messaged-open"
                 accessibilityRole="button"
                 accessibilityLabel={go.spoken}
+                onPressIn={() => prepareChat(runtime, go)}
                 onPress={() => onOpen({ botId: go.botId, key: go.key, runId: go.runId })}
                 style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
               >

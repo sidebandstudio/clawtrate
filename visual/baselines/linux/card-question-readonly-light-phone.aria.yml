@@ -10,5 +10,4 @@
     - listitem:
       - radio "Delete it now" [disabled]
   - paragraph: You can read this question but not answer it from this device.
-  - button "Request access"
   - button "Raw"

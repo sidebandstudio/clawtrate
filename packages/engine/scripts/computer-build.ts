@@ -2,6 +2,8 @@
 // Ordinary commands must never pick up either setting from their parent.
 export const PROOF_FLAG = "CLAWTRATE_MAC_COMPUTER_PROOF";
 export const PROOF_ORIGIN = "CLAWTRATE_MAC_PROOF_ORIGIN";
+/** Reserved for a dedicated Windows computer use trial build. No build reads it yet. */
+export const WINDOWS_TRIAL = "CLAWTRATE_WINDOWS_COMPUTER_TRIAL";
 
 /** Only a dedicated packaging entry receives the selected trial as an argument. */
 export type ComputerTrial = Readonly<{
@@ -20,4 +22,6 @@ export function computerDefines(team: string | null | undefined) {
 export function requireOrdinaryBuild(env: NodeJS.ProcessEnv): void {
   if (Object.hasOwn(env, PROOF_FLAG) || Object.hasOwn(env, PROOF_ORIGIN))
     throw new Error("An ordinary build cannot inherit a Mac computer use trial.");
+  if (Object.hasOwn(env, WINDOWS_TRIAL))
+    throw new Error("An ordinary build cannot inherit a Windows computer use trial.");
 }

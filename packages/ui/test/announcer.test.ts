@@ -3,6 +3,8 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   initialState,
+  MAX_MARKDOWN_NESTING,
+  quotedMessage,
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -81,6 +83,7 @@ vi.stubGlobal("document", {
 });
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
+const { nestingOf } = await import("../src/work/artifact.ts");
 
 const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const juniper = { id: "juniper", name: "Juniper", role: "", status: "idle" } as unknown as Bot;
@@ -233,7 +236,6 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
       connection: state.connection,
       online: true,
       current: true,
-      granted: false,
       machine: "engine-a",
     }),
   });
@@ -383,6 +385,108 @@ describe("the conversation's live region when a bot is deleted", () => {
     await show(view([juniper, otto], juniper, true));
     await show(view([juniper, otto], otto, false));
     expect(region()).toBe("Juniper is working");
+  });
+});
+
+describe("#1408: a message that can't be drawn", () => {
+  const drawn = (id: string) => tree!.root.findAllByProps({ "data-testid": id });
+  /** The conversation with a reply whose brief can't be read, and `change` on the person's message. */
+  const broken = (change: Record<string, unknown> = {}) => {
+    const element = view([otto], otto, { reply: "Three *things* today." });
+    for (const item of state.transcripts["t-otto"]!.items)
+      Object.assign(item, item.role === "assistant" ? { routineBrief: {} } : change);
+    return element;
+  };
+  const texts = () =>
+    tree!.root
+      .findAll((node) => typeof node.props.children === "string")
+      .map((node) => node.props.children);
+
+  it("#1408: shows as its plain text and says so, and the rest of the chat is drawn", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await show(broken());
+    expect(drawn("message-plain")).toHaveLength(1);
+    expect(texts()).toContain("Three *things* today.");
+    expect(texts()).toContain("Read it");
+    // Whole again once it can be drawn.
+    await show(view([otto], otto, { reply: "Three things tomorrow." }));
+    expect(drawn("message-plain")).toHaveLength(0);
+    expect(texts()).toContain("Three things tomorrow.");
+  });
+
+  it("#1408: quoted code and a draft's card are never Markdown, so however deep they nest the message is drawn", async () => {
+    const code = "int copy(char **to, const char **from, char *last);\n".repeat(20).trim();
+    const text = quotedMessage(
+      [{ title: "copy.c", where: "lines 1–20", text: code, cut: false }],
+      "Why?",
+    );
+    const draft = `Here it is.\n\nDraft message for WhatsApp\nTo: Sam\n${code}\nEnd draft`;
+    for (const each of [text, draft]) expect(nestingOf(each)).toBeGreaterThan(MAX_MARKDOWN_NESTING);
+    const element = view([otto], otto, { reply: draft });
+    for (const item of state.transcripts["t-otto"]!.items)
+      if (item.role === "user")
+        item.blocks = item.blocks.map((block) =>
+          block.kind === "text" ? { ...block, text } : block,
+        );
+    await show(element);
+    expect(drawn("message-plain")).toHaveLength(0);
+    expect(drawn("sent-quote")).toHaveLength(1);
+    expect(drawn("draft-card")).toHaveLength(1);
+    // The words around them still count.
+    await show(view([otto], otto, { reply: `${"> ".repeat(500)}deep\n\n${draft}` }));
+    expect(drawn("message-plain")).toHaveLength(1);
+  });
+
+  for (const [kind, words, field] of [
+    ["approval", "Otto needs your approval", "expiresAt"],
+    ["question", "Otto asked you a question", "error"],
+  ] as const)
+    it(`#1408: an ${kind} card that can't be drawn says who waits, and Try again draws it`, async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.stubGlobal("requestAnimationFrame", () => 0);
+      const element = view([otto], otto, kind);
+      const { approvals, questions } = state.transcripts["t-otto"]!;
+      const card = kind === "approval" ? approvals[0]! : questions[0]!;
+      let broken = true;
+      // Read by the card alone.
+      Object.defineProperty(card, field, {
+        get: () => {
+          if (broken) throw new Error("can't be read");
+          return null;
+        },
+      });
+      await show(element);
+      expect(drawn("request-not-drawn")).toHaveLength(1);
+      expect(tree!.root.findAllByProps({ role: "alert" })).toHaveLength(1);
+      for (const line of [words, "Couldn't show this part"]) expect(texts()).toContain(line);
+      const again = () => {
+        const [button] = tree!.root.findAll(({ props }) => props.children === "Try again");
+        return act(() => (button!.props.onClick as () => void)());
+      };
+      await again();
+      expect(drawn("request-not-drawn")).toHaveLength(1);
+      broken = false;
+      await again();
+      expect(drawn("request-not-drawn")).toHaveLength(0);
+      expect(drawn(`${kind}-card`)).toHaveLength(1);
+    });
+
+  it("#1408: an approval whose title can't be read leaves the chat, which says who waits", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const element = view([otto], otto, "approval");
+    Object.assign(state.transcripts["t-otto"]!.approvals[0]!, { allowedDecisions: null });
+    await show(element);
+    expect(drawn("request-not-drawn")).toHaveLength(1);
+    expect(texts()).toContain("Read it");
+    expect(drawn("needs-you")).toHaveLength(1);
+    expect(texts()).toContain("Otto needs your approval");
+  });
+
+  it("#1408: a quote that can't be drawn leaves the message it is on", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await show(broken({ quotes: [null] }));
+    expect(drawn("part-not-drawn")).toHaveLength(1);
+    expect(texts()).toContain("Read it");
   });
 });
 

@@ -33,7 +33,8 @@ function Wrap({ children }: { children: ReactNode }) {
 /**
  * A card a press was taken on is its receipt, wherever it is in the chat, as the engine keeps it on
  * the card: what that press wrote, never what the routines say now. Of the rest, only the newest
- * proposal in a chat is a card; an earlier one says what it proposed.
+ * proposal in a chat is a card; an earlier one says what it proposed, and so does any in another
+ * person's chat, where nobody else has it turned on.
  */
 export function BriefProposal({
   line,
@@ -48,7 +49,7 @@ export function BriefProposal({
   if (!env) return null;
   const name = env.bots.find((each) => each.id === line.botId)?.name ?? bot;
 
-  const summary = proposalSummary(line, name, env.transcript.items);
+  const summary = proposalSummary(line, name, env.othersChat ? [] : env.transcript.items);
   if (summary)
     return (
       <Wrap>

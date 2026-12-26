@@ -140,7 +140,7 @@ async function shows(
       shown: true,
       ...from,
     });
-    return createElement(Fragment, null, refused, card);
+    return createElement(Fragment, null, refused(true), card);
   };
   await act(() => {
     tree = create(createElement(BridgeProvider, { bridge, children: createElement(List) }));

@@ -81,12 +81,7 @@
   - text: Name
   - textbox "Name": Ink
   - text: What is it for?
-  - combobox "Choose a job":
-    - option "Write my own" [selected]
-    - option "Inbox triage"
-    - option "Meeting prep"
-    - option "Research"
-    - option "Daily brief"
+  - 'button "Choose a job: Write my own"': Write my own
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - group:

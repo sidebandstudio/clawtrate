@@ -1,0 +1,16 @@
+- dialog "Connect to another computer":
+  - heading "Connect to another computer" [level=2]
+  - button "Close"
+  - paragraph: Paste the setup code or link from the computer your bots run on.
+  - textbox "Setup code"
+  - button "Paste"
+  - status
+  - text: "Clawtrate is open on that computer On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code. You can sign in to it over SSH No code needed. Clawtrate connects for you."
+  - button "Connect over SSH"
+  - group:
+    - text: Other ways
+    - paragraph:
+      - text: In a terminal there, run
+      - code: ~/.local/bin/clawtrate-engine pair
+      - text: and copy the link it prints.
+  - button "Connect" [disabled]

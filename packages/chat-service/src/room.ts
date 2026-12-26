@@ -6,13 +6,15 @@ import type {
   ChatFace,
   ChatFileSend,
   ChatGot,
+  ChatRead,
+  ChatReadCall,
   ChatSend,
   ChatSendOutcome,
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
 import type { Seal } from "./crypto.ts";
-import type { Heard, ListenerCall } from "./listener/protocol.ts";
+import type { Deleted, Heard, ListenerCall } from "./listener/protocol.ts";
 import type { CallAnswer } from "./slack.ts";
 
 /** A room's own small store. Each call is done, and lasting, when it returns. */
@@ -28,7 +30,13 @@ export interface Kept {
 export interface Settings {
   /** The service's own origin, https on every real host. */
   origin: string;
-  slack?: { clientId: string; clientSecret: string; signingSecret: string };
+  slack?: {
+    clientId: string;
+    clientSecret: string;
+    signingSecret: string;
+    /** A bot may read its linked channel, where its person lets it. Absent, nobody is offered it. */
+    reads?: true;
+  };
   discord?: {
     applicationId: string;
     publicKey: string;
@@ -48,6 +56,8 @@ export interface Parts {
   engine(id: string): EnginePort;
   installation(id: string): InstallationPort;
   listener: ListenerPort;
+  /** For a test that can't wait as long as `CHAT_PRESS_MS`. */
+  pressMs?: number | undefined;
   /** What everybody together has used of the host's day. */
   day: { full(): Promise<boolean> };
 }
@@ -60,9 +70,19 @@ export interface RoomHost {
 
 /**
  * What came of a delivery: the engine's own word, or why it has none. `spent`: the engine may ask
- * for nothing more today, so no answer could come.
+ * for nothing more today, so no answer could come. `held`: a question that waits for its computer
+ * (`InstallationPort.held`). `ended` and `taken-back`: one that waited and won't run, because its
+ * person stopped it or deleted it.
  */
-export type Delivered = ChatGot["result"] | "away" | "silent" | "not-linked" | "spent";
+export type Delivered =
+  | ChatGot["result"]
+  | "away"
+  | "silent"
+  | "not-linked"
+  | "spent"
+  | "held"
+  | "ended"
+  | "taken-back";
 
 export type ChatRemoved = Extract<ChatDelivery, { kind: "removed" }>;
 
@@ -82,6 +102,9 @@ export interface LinkRequest {
 /** Whether something runs once the engine took it. */
 export const begins = (delivery: ChatDelivery): boolean =>
   "text" in delivery || (delivery.kind === "press" && delivery.press === "new-chat");
+/** A press on Post or Don't post, which settles the answer on a card. */
+export const settles = (delivery: ChatDelivery) =>
+  delivery.kind === "press" && (delivery.press === "post" || delivery.press === "dont");
 /** Something an engine is at work on: ids, and where its sign stands. Never a word of it. */
 export interface Run {
   linkId: string;
@@ -92,18 +115,38 @@ export interface Run {
   alone?: true;
   /** Its person has read that the computer can't be reached. */
   told?: true;
+  /** Its answer is there (`ChatSend.last`), and the engine hasn't said yet that it's over. */
+  whole?: true;
 }
+
+/** One that waits for its computer, with the address it is answered at, which is in memory alone. */
+export type HeldRun = Run & { reply?: string };
+/** A question as its service names it when it is deleted: by its event, or by when it was sent. */
+export type Question = { eventId: string } | { sentAt: number };
 
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
-  /** The link is over at its installation. */
-  ended(removed: ChatRemoved): Promise<void>;
+  /** The link is over at its installation. What still waited for its computer, which won't run. */
+  ended(removed: ChatRemoved): Promise<HeldRun[]>;
+  /** Its person deleted a question there. Nothing changes unless it still waits for its computer. */
+  takeBack(linkId: string, question: Question): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
   revoked(service: ChatServiceName, workspaceId: string): Promise<void>;
-  /** The first place of a request. `later`: the person has mentioned the app in another one since. */
-  placeSeen(request: string, place: ChatServicePlace, at: number, later: boolean): Promise<void>;
+  /**
+   * The first place of a request. `later`: the person has mentioned the app in another one since.
+   * `name` is passed on and kept nowhere here.
+   */
+  placeSeen(
+    request: string,
+    place: ChatServicePlace,
+    at: number,
+    later: boolean,
+    name: string,
+  ): Promise<void>;
+  /** Slack doesn't let the app read this link's channel any more. */
+  readOver(linkId: string): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
   /** The installation a file of this link is read from or goes to, or null. */
   fileOf(linkId: string, fileId: string | null): Promise<string | null>;
@@ -126,11 +169,14 @@ export interface InstallationPort {
     /** Slack's sign-in. Discord gives none that is kept. */
     token?: string;
     botUserId?: string;
+    appId?: string | null;
     senderId: string;
     workspaceId: string;
     engineId: string;
     request: string;
     until: number;
+    /** To turn Read channel on, and not to link a place. */
+    reads?: true;
   }): Promise<ChatServicePlace | null>;
   /** Holds it for one more request of someone whose own link here is this engine's; else false. */
   hold(given: {
@@ -153,9 +199,22 @@ export interface InstallationPort {
    */
   end(engineId: string, linkId: string, runs: Run[]): Promise<{ revoking: string } | null>;
   release(engineId: string, request: string): Promise<void>;
+  /**
+   * Lets this link's channel be read, after `senderId` allowed it. The channel's name, null when it
+   * isn't a public channel the app is in, or false when this isn't the link's own person.
+   */
+  readOn(engineId: string, linkId: string, senderId: string): Promise<string | false | null>;
+  /** At once, also for a read whose answer isn't there yet. */
+  readOff(engineId: string, linkId: string): Promise<void>;
+  read(engineId: string, call: ChatReadCall): Promise<ChatRead>;
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
   /** The engine can't be reached: a line in the place of this one's sign. */
   away(engineId: string, run: Run): Promise<void>;
+  /**
+   * What to show of a question that waits for its computer. `held`: that it does, once that takes a
+   * while. `running`: the sign that its bot works. Anything else is what came of it.
+   */
+  held(engineId: string, run: HeldRun, now: Delivered): Promise<void>;
   /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
   slackEvent(envelope: unknown, full: boolean): Promise<void>;
   slackAction(payload: unknown, full: boolean): Promise<void>;
@@ -167,6 +226,8 @@ export interface InstallationPort {
   ): Promise<object | null>;
   /** A mention or a direct message, from the listener. Taken once it returns. */
   discordHeard(message: Heard, full: boolean): Promise<void>;
+  /** One of those was deleted, says the listener. */
+  discordDeleted(message: Deleted): Promise<void>;
   /** The person took the app away at the service, at this time. */
   removed(at: number): Promise<void>;
   /** Where a file named by a delivery is read, for the one request that asks. */

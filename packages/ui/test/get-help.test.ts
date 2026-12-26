@@ -2,13 +2,10 @@
 // words behind its "i" only; the repair offered only while the connection or a restart isn't
 // fine; and "Get help" beside a connection failure's Try again.
 import {
-  botChecks,
-  helpChecks,
-  initialAccountsState,
   initialState,
   type ClawtrateBridge,
   type ClawtrateState,
-  type ConnectionState,
+  type HelpCheck,
   type HelpState,
   type HostInfo,
 } from "@clawtrate/core";
@@ -18,30 +15,40 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { HelpSheet, repairOffered } from "../src/GetHelp.tsx";
 
-const URL = "ws://127.0.0.1:19940";
 const info: HostInfo = { kind: "desktop", version: "test" };
 const ORIGIN = { gatewayId: "gw-a", target: 1 };
 
-const down: ConnectionState = {
-  ...initialState.connection,
-  status: "reconnecting" as const,
-  gatewayUrl: URL,
-  gatewayId: "gw-a",
-  target: 1,
-  serverVersion: "2026.10.6",
-  error: { code: "UNAVAILABLE", message: "connect ECONNREFUSED [removed]", hint: null },
-};
-const up: ConnectionState = { ...down, status: "connected", error: null };
+const said = (
+  id: HelpCheck["id"],
+  outcome: HelpCheck["outcome"],
+  line: string,
+  more: Partial<HelpCheck> = {},
+): HelpCheck => ({ id, outcome, line, reason: "", source: "", words: null, ...more });
 
-const helpFor = (connection: ConnectionState, answered: boolean): HelpState => ({
+/** A gateway's checks: its address unreachable, its connection open but unread, or answered. */
+const DOWN = [
+  said("connection", "problem", "This device can't reach your gateway.", {
+    reason: "The last attempt to connect got no greeting. Clawtrate keeps trying by itself.",
+    source: "This device's attempts to connect to the gateway it was given.",
+    words: "connect ECONNREFUSED [removed]",
+  }),
+];
+const UNREAD = [
+  said(
+    "connection",
+    "unknown",
+    "The connection is open, but no read was made, so its outcome is unknown.",
+  ),
+];
+const UP = [
+  said("connection", "ok", "Your gateway answered."),
+  said("restart", "ok", "No restart or approval is waiting."),
+];
+
+const helpFor = (checks: HelpCheck[]): HelpState => ({
   status: "ready",
   origin: ORIGIN,
-  checks: helpChecks({
-    connection,
-    origin: ORIGIN,
-    read: answered ? { kind: "answered", gatewayId: "gw-a" } : { kind: "not-sent" },
-    setup: undefined,
-  }),
+  checks,
   repair: null,
   checkedAt: 1,
   subject: null,
@@ -80,14 +87,14 @@ describe("F-688: how the last attempt failed, and the recent attempts", () => {
       },
     ];
     const help: HelpState = {
-      ...helpFor(down, false),
-      checks: helpChecks({
-        connection: down,
-        origin: ORIGIN,
-        read: { kind: "not-sent" },
-        setup: undefined,
-        lastConnectFailure: "not-listening",
-      }),
+      ...helpFor([
+        said("connection", "problem", "Nothing is listening at your gateway's address.", {
+          reason:
+            "This device's last attempt to connect was refused: nothing at that address accepted the connection.",
+          causes:
+            "OpenClaw may not be running there, or a forward to another computer, such as an SSH tunnel, may have stopped.",
+        }),
+      ]),
       attempts,
     };
     const html = render(createElement(HelpSheet, { onClose: () => {} }), help);
@@ -110,14 +117,14 @@ describe("F-688: how the last attempt failed, and the recent attempts", () => {
     expect(list).toContain("Asked to connect · AUTH_TOKEN_MISMATCH · close 1000");
     expect(html.split("ECONNREFUSED ·").length).toBe(2);
     // No attempts kept: no disclosure.
-    const none = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
+    const none = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(DOWN));
     expect(none).not.toContain("help-attempts");
   });
 });
 
 describe("F-653: the Get help panel", () => {
   it("F-653: each check is one line, and its reason, its source and the gateway's words are behind its information button only", () => {
-    const html = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(DOWN));
     expect(html).toContain("This device can&#x27;t reach your gateway.");
     expect(html).toContain("About This device can&#x27;t reach your gateway.");
     // The card is in the page, hidden until its button opens it.
@@ -134,14 +141,14 @@ describe("F-653: the Get help panel", () => {
   });
 
   it("F-653: the repair is offered while the connection isn't fine, and not once everything answers", () => {
-    expect(repairOffered(helpFor(down, false))).toBe(true);
-    expect(repairOffered(helpFor(up, false))).toBe(true);
-    expect(repairOffered(helpFor(up, true))).toBe(false);
-    const restarting = helpFor({ ...up, restart: "restarting" }, true);
+    expect(repairOffered(helpFor(DOWN))).toBe(true);
+    expect(repairOffered(helpFor(UNREAD))).toBe(true);
+    expect(repairOffered(helpFor(UP))).toBe(false);
+    const restarting = helpFor([UP[0]!, said("restart", "waiting", "OpenClaw is restarting.")]);
     expect(repairOffered(restarting)).toBe(true);
-    const offered = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(down, false));
+    const offered = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(DOWN));
     expect(offered).toContain("Reconnect and check again");
-    const fine = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(up, true));
+    const fine = render(createElement(HelpSheet, { onClose: () => {} }), helpFor(UP));
     expect(fine).not.toContain("Reconnect and check again");
     expect(fine).toContain("Your gateway answered.");
     expect(fine).toContain("Check again");
@@ -153,14 +160,12 @@ describe("F-653: the Get help panel", () => {
         render(createElement(HelpSheet, { onClose: () => {} }), help),
       )?.[1];
     expect(says(null)).toBe("Checking…");
-    expect(says({ ...helpFor(down, false), status: "repairing" })).toBe(
-      "Reconnecting to your gateway…",
-    );
-    expect(says({ ...helpFor(up, true), repair: "restored" })).toBe("Your gateway answers again.");
-    expect(says({ ...helpFor(down, false), repair: "not-restored" })).toBe(
+    expect(says({ ...helpFor(DOWN), status: "repairing" })).toBe("Reconnecting to your gateway…");
+    expect(says({ ...helpFor(UP), repair: "restored" })).toBe("Your gateway answers again.");
+    expect(says({ ...helpFor(DOWN), repair: "not-restored" })).toBe(
       "Clawtrate couldn&#x27;t reach your gateway again.",
     );
-    expect(says({ ...helpFor(up, true), repair: "other-gateway" })).toContain(
+    expect(says({ ...helpFor(UP), repair: "other-gateway" })).toContain(
       "A different gateway answered",
     );
   });
@@ -170,14 +175,12 @@ describe("F-653: the Get help panel", () => {
       /data-testid="help-status">(.*?)<\/p>/.exec(
         render(createElement(HelpSheet, { onClose: () => {} }), help),
       )?.[1];
-    const unconfirmed = says({ ...helpFor(up, true), repair: "unconfirmed" });
+    const unconfirmed = says({ ...helpFor(UP), repair: "unconfirmed" });
     expect(unconfirmed).toBe(
       "A gateway answers, but Clawtrate couldn&#x27;t tell whether it&#x27;s the one you asked about.",
     );
     expect(unconfirmed).not.toContain("answers again");
-    expect(
-      says({ ...helpFor({ ...down, status: "disconnected" }, false), repair: "disconnected" }),
-    ).toBe(
+    expect(says({ ...helpFor(DOWN), repair: "disconnected" })).toBe(
       "You disconnected from this gateway, so Help didn&#x27;t reconnect. Choose Reconnect in Settings to connect again.",
     );
   });
@@ -186,21 +189,19 @@ describe("F-653: the Get help panel", () => {
 describe("F-654: Get help on a bot's failure", () => {
   /** The panel about Otto, its account's sign-in refused on the last attempt. */
   const aboutOtto = (): HelpState => ({
-    ...helpFor(up, true),
+    ...helpFor(UP),
     subject: { botId: "otto", run: { key: "agent:otto:main", runId: "run-1" } },
     checks: [
-      ...helpFor(up, true).checks,
-      ...botChecks({
-        botId: "otto",
-        accounts: { ...initialAccountsState, status: "error" },
-        attempt: {
-          state: "failed",
-          beforeReply: true,
-          cause: "other",
-          reason: "auth",
-          timedOut: false,
-          words: "Couldn't sign in to the AI service.",
-        },
+      ...UP,
+      said("account", "unknown", "Clawtrate couldn't read this bot's accounts.", {
+        fix: "read-again",
+      }),
+      said("sign-in", "problem", "This account needs you to sign in again.", { fix: "connect" }),
+      said("model", "unknown", "Clawtrate couldn't read this bot's accounts.", {
+        fix: "read-again",
+      }),
+      said("attempt", "problem", "The provider refused the last attempt's sign-in.", {
+        words: "Couldn't sign in to the AI service.",
       }),
     ],
   });

@@ -63,7 +63,7 @@
       - button "Show all 8 bots": All 8 bots
   - status
   - button "Routines"
-  - button "This Mac, connecting to this Mac."
+  - button "This Mac, connecting."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

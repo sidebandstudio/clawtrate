@@ -3,13 +3,14 @@
 // own tool events as the engine reads them. No state claims more than an
 // event established, and the app makes no connection to T3 Code.
 
-import type {
-  Bot,
-  BotMessageCard,
-  InterSessionMessage,
-  Run,
-  T3CodeCard,
-  Task,
+import {
+  runWaits,
+  type Bot,
+  type BotMessageCard,
+  type InterSessionMessage,
+  type Run,
+  type T3CodeCard,
+  type Task,
 } from "@clawtrate/core";
 import {
   useContext,
@@ -59,6 +60,7 @@ import {
   type MessagedKey,
 } from "./model.ts";
 import { CUT_WORDS } from "../message-words.ts";
+import { actionKey } from "../actions/view-state.ts";
 import { WorkLinksContext } from "../work/links.tsx";
 import { CardExchangeReader, type CardExchange } from "./exchange.ts";
 import { losesWords } from "./kept-words.ts";
@@ -195,7 +197,7 @@ export function BotMessageCardView({
   const landed = useLanded(LIVE_STATES.has(shown));
   const first = firstLineOf(card.text);
   const openExchange = useContext(WorkLinksContext)?.openExchange;
-  const { ref, open, onToggle } = useOpenWhile(waiting, env.taskKey, `messaged:${card.id}`);
+  const { ref, open } = useOpenWhile(waiting, env.taskKey, `messaged:${card.id}`);
   const [exchange, setExchange] = useState<CardExchange | null>(null);
   const { asked, reply, more = false } = exchange ?? {};
   // Said of a folded card too, so it opens on this and not on a line the answer then replaces.
@@ -322,13 +324,13 @@ export function BotMessageCardView({
       open={open}
       data-target="bot"
       data-call={card.toolCallId ?? undefined}
+      data-call-run={card.runId}
       data-state={shown}
       data-connection={lost ? "lost" : undefined}
       data-live={line.live ? "" : undefined}
       data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="messaged-card"
-      onToggle={onToggle}
     >
       <LineSummary
         bot={recipientBot}
@@ -528,7 +530,9 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
   // The ordinary step this call was drawn as until the engine had its record, as the reader left it.
   const handover = useStepHandover();
   const [handed] = useState(() =>
-    card.toolCallId ? handover?.stateOf(card.toolCallId) : undefined,
+    card.toolCallId
+      ? handover?.stateOf(actionKey({ id: card.toolCallId, runId: card.runId }))
+      : undefined,
   );
   const key = T3_KEYS[card.state];
   const [open, setOpen] = useState(handed?.open === true);
@@ -553,6 +557,7 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
       className="card messaged"
       data-target="t3code"
       data-call={card.toolCallId ?? undefined}
+      data-call-run={card.runId}
       data-state={key}
       data-connection={lost ? "lost" : undefined}
       id={domId}
@@ -644,11 +649,14 @@ export function ReceivedCardView({
   const sender = botFor(env.bots, senderId, senderName);
   const me = env.bot?.name ?? "This bot";
   const state = receivedState(run);
-  const [mark, word, tone] = RECEIVED_STATES[state];
+  const [mark, stateWord, tone] = RECEIVED_STATES[state];
+  const waits = state === "waiting" && run ? runWaits(run, env.transcript) : undefined;
+  const word = waits ?? stateWord;
   const first = firstLineOf(message.text);
   const lost = env.connection.status !== "connected";
   const pending = receivedPending(state, run, env.transcript.approvals, env.transcript.questions);
-  const line = receivedLine(state, lost);
+  const at = receivedLine(state, lost);
+  const line = { ...at, word: waits ?? at.word };
   const landed = useLanded(line.inFlight);
   const id = `received-${message.itemId.replace(/[^\w-]/g, "_")}`;
 
@@ -679,7 +687,9 @@ export function ReceivedCardView({
         )}
         {state !== "queued" && state !== "working" && (
           <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
-            <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>
+            <p className="exchange-note">
+              {receivedNote(state, me, pending?.kind ?? null, run, waits)}
+            </p>
           </NoteItem>
         )}
       </ol>

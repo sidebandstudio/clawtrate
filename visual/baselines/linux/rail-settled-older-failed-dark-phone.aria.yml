@@ -1,0 +1,168 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "More for Otto"
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+              - button "More for Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+              - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+              - button "More for Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+              - button "More for Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled" [expanded]
+              - list "Otto's settled tasks":
+                - listitem:
+                  - button "Reopen Check 1 of the disks": Check 1 of the disks
+                - listitem:
+                  - button "Reopen Check 2 of the disks": Check 2 of the disks
+                - listitem:
+                  - button "Reopen Check 3 of the disks": Check 3 of the disks
+                - listitem:
+                  - button "Reopen Check 4 of the disks": Check 4 of the disks
+                - listitem:
+                  - button "Reopen Check 5 of the disks": Check 5 of the disks
+                - listitem:
+                  - button "Reopen Check 6 of the disks": Check 6 of the disks
+                - listitem:
+                  - button "Reopen Check 7 of the disks": Check 7 of the disks
+                - listitem:
+                  - button "Reopen Check 8 of the disks": Check 8 of the disks
+                - listitem:
+                  - button "Reopen Check 9 of the disks": Check 9 of the disks
+                - listitem:
+                  - button "Reopen Check 10 of the disks": Check 10 of the disks
+                - listitem:
+                  - button "Reopen Check 11 of the disks": Check 11 of the disks
+                - listitem:
+                  - button "Reopen Check 12 of the disks": Check 12 of the disks
+                - listitem:
+                  - button "Reopen Check 13 of the disks": Check 13 of the disks
+                - listitem:
+                  - button "Reopen Check 14 of the disks": Check 14 of the disks
+                - listitem:
+                  - button "Reopen Check 15 of the disks": Check 15 of the disks
+                - listitem:
+                  - button "Reopen Check 16 of the disks": Check 16 of the disks
+                - listitem:
+                  - button "Reopen Check 17 of the disks": Check 17 of the disks
+                - listitem:
+                  - button "Reopen Check 18 of the disks": Check 18 of the disks
+                - listitem:
+                  - button "Reopen Check 19 of the disks": Check 19 of the disks
+                - listitem:
+                  - button "Reopen Check 20 of the disks": Check 20 of the disks
+                - listitem:
+                  - button "Reopen Check 21 of the disks": Check 21 of the disks
+                - listitem:
+                  - button "Reopen Check 22 of the disks": Check 22 of the disks
+                - listitem:
+                  - button "Reopen Check 23 of the disks": Check 23 of the disks
+                - listitem:
+                  - button "Reopen Check 24 of the disks": Check 24 of the disks
+                - listitem:
+                  - button "Reopen Check 25 of the disks": Check 25 of the disks
+                - listitem:
+                  - button "Reopen Check 26 of the disks": Check 26 of the disks
+                - listitem:
+                  - button "Reopen Check 27 of the disks": Check 27 of the disks
+                - listitem:
+                  - button "Reopen Check 28 of the disks": Check 28 of the disks
+                - listitem:
+                  - button "Reopen Check 29 of the disks": Check 29 of the disks
+                - listitem:
+                  - button "Reopen Check 30 of the disks": Check 30 of the disks
+                - listitem:
+                  - button "Reopen Check 31 of the disks": Check 31 of the disks
+                - listitem:
+                  - button "Reopen Check 32 of the disks": Check 32 of the disks
+                - listitem:
+                  - button "Reopen Check 33 of the disks": Check 33 of the disks
+                - listitem:
+                  - button "Reopen Check 34 of the disks": Check 34 of the disks
+                - listitem:
+                  - button "Reopen Check 35 of the disks": Check 35 of the disks
+                - listitem:
+                  - button "Reopen Check 36 of the disks": Check 36 of the disks
+                - listitem:
+                  - button "Reopen Check 37 of the disks": Check 37 of the disks
+                - listitem:
+                  - button "Reopen Check 38 of the disks": Check 38 of the disks
+                - listitem:
+                  - button "Reopen Check 39 of the disks": Check 39 of the disks
+                - listitem:
+                  - button "Reopen Check 40 of the disks": Check 40 of the disks
+                - listitem:
+                  - button "Reopen Check 41 of the disks": Check 41 of the disks
+                - listitem:
+                  - button "Reopen Check 42 of the disks": Check 42 of the disks
+                - listitem:
+                  - button "Reopen Check 43 of the disks": Check 43 of the disks
+                - listitem:
+                  - button "Reopen Check 44 of the disks": Check 44 of the disks
+                - listitem:
+                  - button "Reopen Check 45 of the disks": Check 45 of the disks
+                - listitem:
+                  - button "Reopen Check 46 of the disks": Check 46 of the disks
+                - listitem:
+                  - button "Reopen Check 47 of the disks": Check 47 of the disks
+                - listitem:
+                  - button "Reopen Check 48 of the disks": Check 48 of the disks
+                - listitem:
+                  - button "Reopen Check 49 of the disks": Check 49 of the disks
+                - listitem:
+                  - button "Reopen Check 50 of the disks": Check 50 of the disks
+                - alert: Couldn't read the settled tasks. Clawtrate isn't connected.
+                - listitem:
+                  - button "Show 50 more"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "More for Juniper"
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "More for Marlow"
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "More for Pip"
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "More for Quartermaster of the Family Calendar and Errands"
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- status

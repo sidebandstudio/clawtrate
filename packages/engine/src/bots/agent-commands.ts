@@ -4,8 +4,10 @@
 // until a session reports again. A report of the list as kept writes nothing; `commands_rev` goes
 // up each time the list differs.
 import type { DatabaseSync } from "node:sqlite";
-import { agentCommands, isCommandName, type AgentCommand } from "@clawtrate/agents";
+import { agentCommands, isCommandName, isPromptOff, type AgentCommand } from "@clawtrate/agents";
+import { settingWritten } from "../setting-written.ts";
 import type { Decider, Payload, Projector, Reader, StateView } from "../types.ts";
+import { ownSkillKey, skillGone } from "./skill-changes.ts";
 
 /** What the list was reported under: the bot's agent and subscription. */
 export const underOf = (agent: string, subscription: string): string =>
@@ -14,14 +16,15 @@ export const underOf = (agent: string, subscription: string): string =>
 /**
  * What a report of the list a session of the bot gave, under the agent and subscription it was
  * opened with, changes: the list to keep, or nothing when it is the one kept already or comes from
- * a session of a setup the bot no longer has.
+ * a session of a setup the bot no longer has. A prompt of a tool server its rules turn off is left out.
  */
 export function commandsReported(state: StateView, report: Payload): Payload | undefined {
   const { botId, agent, subscription, commands } = report;
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || bot.subscription !== subscription) return;
   const under = underOf(bot.agent, bot.subscription);
-  const listed = agentCommands(commands);
+  const deny = bot.rules?.deny ?? [];
+  const listed = agentCommands(commands).filter(({ name }) => !isPromptOff(deny, name));
   const kept = state.keptCommands(bot.id);
   if (kept?.under === under && kept.commands === JSON.stringify(listed)) return;
   return { botId: bot.id, under, commands: listed };
@@ -45,7 +48,11 @@ export const BOT_COMMANDS_DECIDERS: Record<string, Decider> = {
     }
     const touched = state.madeDepth(botId) > 0 ? [{ kind: "bot.touched", payload: { botId } }] : [];
     return {
-      events: [{ kind: "bot.skill.archived", payload: { botId, name } }, ...touched],
+      events: [
+        skillGone(botId, name),
+        ...settingWritten(state, ownSkillKey(botId, name), command.id),
+        ...touched,
+      ],
       effects: [],
     };
   },
@@ -106,11 +113,13 @@ export const BOT_COMMANDS_READERS: Record<string, Reader> = {
 
 /**
  * Whether `text` runs one of the listed entries: it starts with a "/" and a listed name, followed
- * by nothing or a space. Such a message goes to the agent as the person wrote it.
+ * by nothing or a space. Such a message goes to the agent as the person wrote it. A prompt of a tool
+ * server the bot's rules turn off is never run, also while the list still has it.
  */
 export function runsCommand(state: StateView, botId: string, text: string): boolean {
   const name = /^\/(\S+)(?:\s|$)/u.exec(text)?.[1];
   if (!isCommandName(name)) return false;
+  if (isPromptOff(state.bot(botId)?.rules?.deny ?? [], name)) return false;
   const commands = state.keptCommands(botId)?.commands;
   return (
     !!commands && (JSON.parse(commands) as AgentCommand[]).some((entry) => entry.name === name)

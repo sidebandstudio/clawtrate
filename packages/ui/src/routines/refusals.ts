@@ -2,7 +2,7 @@
 // A moved target (`changed`) and another gateway at the same address (`gateway`) are both a
 // connection that changed since the screen was opened; only `admin` is about access.
 
-import type { RoutineRestore, RoutineWrite, WeekLimitRefused } from "@clawtrate/core";
+import type { RoutineKeep, RoutineRestore, RoutineWrite, WeekLimitRefused } from "@clawtrate/core";
 import { ROUTINE_SAID } from "./words.ts";
 
 export type NotSentReason = "admin" | "offline" | "gateway" | "changed";
@@ -39,6 +39,20 @@ export function switchNote(word: "pause" | "resume", result: RoutineWrite): stri
       return `Couldn't ${word}: ${notSentNote(result.reason)}`;
     case "conflict":
       return `Couldn't ${word}: it changed meanwhile.`;
+  }
+}
+
+/** Keeping a routine nobody reads as it is, in the view's notice; null once it is kept. */
+export function keepNote(name: string, result: RoutineKeep): string | null {
+  switch (result.status) {
+    case "kept":
+      return null;
+    case "unknown":
+      return `Not confirmed. ${result.error}`;
+    case "refused":
+      return `Couldn't keep “${name}”: ${result.error}`;
+    case "not-sent":
+      return `Couldn't keep “${name}”: ${notSentNote(result.reason)}`;
   }
 }
 

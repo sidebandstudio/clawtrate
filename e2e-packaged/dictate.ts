@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import type { DesktopHostApi } from "../apps/desktop/src/preload/index.ts";
 
 export async function openBot(page: Page) {
@@ -49,9 +50,9 @@ export async function checkDictate(page: Page) {
   await choice.click();
   await expect(choice).toHaveAttribute("aria-checked", "true");
   // A chosen language that is gone by the press: it is named, and the line leads to the choice.
-  const language = page.getByRole("combobox", { name: "Language" });
-  await language.selectOption({ label: "Deutsch" });
-  await expect(language).toHaveValue("de-DE");
+  const language = page.getByRole("button", { name: /^Language: / });
+  await pickFrom(language, "Deutsch");
+  await expect(language).toHaveAccessibleName("Language: Deutsch");
   await page.keyboard.press("Escape");
   await mic.click();
   await expect(line).toContainText(
@@ -59,8 +60,8 @@ export async function checkDictate(page: Page) {
   );
   await line.getByRole("button", { name: "Change language" }).click();
   await expect(language).toBeFocused();
-  await language.selectOption("");
-  await expect(language).toHaveValue("");
+  await pickFrom(language, "This Mac’s language");
+  await expect(language).toHaveAccessibleName("Language: This Mac’s language");
   await page.keyboard.press("Escape");
   await expect(mic).toBeVisible();
   await expect(page.getByTestId("composer").getByTestId("call")).toHaveCount(0);

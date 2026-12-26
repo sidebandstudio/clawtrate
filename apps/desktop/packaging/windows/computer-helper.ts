@@ -1,6 +1,6 @@
 // The Windows computer helper (computer-helper.c, #2880): how it is built with the Microsoft C
 // compiler, and what the built file must show. No build packages it yet, and nothing starts it.
-// The Windows CI job builds it from test/windows.test.ts and checks it with checkComputerHelper.
+// On Windows, test/computer-helper.windows.test.ts builds it and checks the resulting file.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

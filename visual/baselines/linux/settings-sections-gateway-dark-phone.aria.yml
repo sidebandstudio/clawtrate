@@ -1,6 +1,6 @@
 - status
 - region "Gateway":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Gateway" [level=3]
   - status
 - status

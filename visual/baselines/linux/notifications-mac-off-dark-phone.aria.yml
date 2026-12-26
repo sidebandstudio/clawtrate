@@ -1,12 +1,13 @@
 - status
 - region "Notifications":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Notifications" [level=3]
   - group "This Mac":
     - heading "This Mac" [level=4]
     - text: Notifications on this Mac
     - button "About Notifications on this Mac"
     - text: Get an alert when a bot needs you or finishes.
+    - 'button "Notifications on this Mac: Off for a while"': Off for a while
     - switch "Notifications on this Mac"
     - text: Quiet hours
     - button "About Quiet hours"
@@ -19,15 +20,15 @@
       - textbox "Until" [disabled]: 08:00
   - group "Bots":
     - heading "Bots" [level=4]
-    - text: Juniper
+    - text: Juniper research
     - switch "Juniper" [checked] [disabled]
-    - text: Marlow
+    - text: Marlow editing
     - switch "Marlow" [checked] [disabled]
-    - text: Otto
+    - text: Otto home server operations
     - switch "Otto" [checked] [disabled]
-    - text: Pip
+    - text: Pip planning
     - switch "Pip" [checked] [disabled]
-    - text: Quartermaster of the Family Calendar and Errands
+    - text: Quartermaster of the Family Calendar and Errands household logistics
     - switch "Quartermaster of the Family Calendar and Errands" [checked] [disabled]
   - group "Your iPhone":
     - heading "Your iPhone" [level=4]

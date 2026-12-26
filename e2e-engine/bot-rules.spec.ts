@@ -116,11 +116,14 @@ test("#4320: on Codex a person turns off one tool of a server and the bot runs; 
     await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     await settings.locator('[data-bs="rules"]').click();
-    const choices = settings.getByRole("combobox", { name: "Rule to add" });
-    await expect(choices).toContainText("Can't use mail");
-    await expect(choices).not.toContainText("docs");
-
-    await choices.selectOption({ label: "Can't use mail to send — Blocks mail's send tool." });
+    const choose = async (title: string) => {
+      await settings.getByTestId("bot-rule-pick").click();
+      const choices = page.getByRole("menu", { name: "Rule to add" });
+      await expect(choices).toContainText("Use mail");
+      await expect(choices).not.toContainText("docs");
+      await choices.getByRole("menuitemradio", { name: title, exact: true }).click();
+    };
+    await choose("Use mail to send");
     await settings.getByRole("button", { name: "Add", exact: true }).click();
     const send = settings.locator('[data-rule="mcp__mail__send"]');
     await expect(send).toContainText("Can't use mail to send");
@@ -149,6 +152,56 @@ test("#4320: on Codex a person turns off one tool of a server and the bot runs; 
   } finally {
     screen.close();
     await codex.stop();
+  }
+});
+
+test("#4320: a person has a bot ask first before it changes routines, and takes that back", async ({
+  page,
+}) => {
+  const engine = await startRecordingEngine({});
+  const screen = await openViewer(engine.url);
+  try {
+    const { botId } = await screen.call<{ botId: string }>({
+      type: "createBot",
+      name: "Juniper",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "default",
+      effort: null,
+      job: "Sorts the notes.",
+      stamp: stampOf(screen),
+    });
+    const bot = () => screen.state().bots.find((each) => each.id === botId);
+    await expect.poll(() => bot()?.name).toBe("Juniper");
+    await page.goto(engine.url);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Juniper(,|$)/ })
+      .click();
+    if (!(await page.getByTestId("work-panel").isVisible()))
+      await page.keyboard.press("ControlOrMeta+\\");
+    await openBotSettings(page);
+    const settings = page.getByTestId("bot-settings");
+    await settings.locator('[data-bs="rules"]').click();
+    await settings.getByTestId("bot-rule-pick").click();
+    await page.getByRole("menuitemradio", { name: "Change routines", exact: true }).click();
+    await settings.getByTestId("bot-rule-kind").click();
+    await page.getByRole("menuitemradio", { name: "Ask first" }).click();
+    await settings.getByRole("button", { name: "Add", exact: true }).click();
+    const asked = settings.getByTestId("bot-ask-first-tools");
+    await expect(asked).toContainText("Change routines");
+    await expect.poll(() => bot()?.askFirst).toHaveLength(6);
+    // A fresh page reads it back from the engine.
+    await page.reload();
+    await expect(settings.getByTestId("bot-rules-summary")).toHaveText("1 ask first");
+    await settings.locator('[data-bs="rules"]').click();
+    await asked.getByRole("button", { name: "Remove Ask first: Change routines" }).click();
+    await expect(asked).toHaveCount(0);
+    await expect.poll(() => bot()?.askFirst).toBeUndefined();
+  } finally {
+    screen.close();
+    await engine.stop();
   }
 });
 
@@ -257,9 +310,7 @@ test("#4320: a bot that can't message other bots is blocked when it tries, and t
     };
     await show();
     const chat = page.getByTestId("transcript");
-    const row = chat.getByText(
-      "Blocked: using clawtrate's message bot. Rule: Can't use clawtrate to message bot.",
-    );
+    const row = chat.getByText("Blocked: messaging another bot. Rule: Can't message another bot.");
     await expect(chat).toContainText("I couldn't tell Bo.");
     await expect(row).toHaveCount(1);
     await show();

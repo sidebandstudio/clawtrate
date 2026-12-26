@@ -1,6 +1,6 @@
 - status
 - region "Your Claude plan":
-  - button "Back to accounts"
+  - button "Back to accounts": Accounts
   - heading "Your Claude plan" [level=3]
   - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
   - paragraph: Claude Code on this Mac is signed in to your Claude Max plan.
@@ -8,7 +8,7 @@
   - list:
     - listitem: It answers through Claude Code on this Mac, using your plan and its limits.
     - listitem: Tools that need their own API key, such as making pictures, won't work for it.
-    - listitem: It answers only while this Mac is on and Claude Code stays signed in.
+    - listitem: It answers only while this Mac is awake and Claude Code stays signed in.
     - listitem: Its routines run on your plan too.
   - 'button "Bot: Juniper"': Bot Juniper
   - button "Use this sign-in"

@@ -44,7 +44,7 @@ describe("Settings › Updates, Your computers", () => {
       "Ready at next restart",
     );
     expect(words({ phase: "rolled-back", version: "0.0.9" })).toBe("Couldn't update");
-    expect(words({ phase: "failed", reason: "no-feed" })).toBe("Couldn't update");
+    expect(words({ phase: "failed", reason: "no-feed", asked: true })).toBe("Couldn't update");
   });
 
   it("#4658: a check the engine never answered is not a failed update", () => {
@@ -52,6 +52,13 @@ describe("Settings › Updates, Your computers", () => {
     expect(words({ phase: "failed", reason: "not-available", asked: true }, true)).toBe(
       "Couldn't update",
     );
+  });
+
+  it("#5519: a check that failed is not a failed update either: the card says why", () => {
+    for (const reason of ["no-feed", "failed", "not-packaged"] as const) {
+      expect(words({ phase: "failed", reason }, true)).toBe("Older than this app");
+      expect(words({ phase: "failed", reason })).toBeNull();
+    }
   });
 
   it("#4658: up to date only when a check on record said so", () => {

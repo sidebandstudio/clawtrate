@@ -15,6 +15,7 @@ import {
 import { clockTime, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
+  NOT_SET_UP,
   PLAN_SERVICES,
   PROVIDER_ROW_WORDS as R,
   stateWord,
@@ -31,6 +32,8 @@ export const RUNS_ON_WORDS = {
   name: "Name",
   plan: "Plan",
   limitsRead: "Limits read",
+  /** On a subscription's page: opens Usage with that one alone. */
+  seeUsage: "See usage",
   botsOn: "Bots on it",
   remove: "Remove",
   removeAsk: "Remove…",
@@ -62,6 +65,17 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** The same for an agent's own free models: "OpenCode's free models are used up until 7:00 PM." */
+  freeUsedUp: (agent: string, until: string) =>
+    `${agent}'s free models are used up until ${until}.`,
+  freeUsedUpForNow: (agent: string) => `${agent}'s free models are used up for now.`,
+  /** On the used-up card: the message goes again at the reset, once pressed for. */
+  tryAt: (time: string) => `Try again at ${time}`,
+  tryingAt: (time: string) => `Trying again at ${time}`,
+  /** Under the first of the two messages that then say the same. */
+  triedAt: (time: string) => `Tried again at ${time}`,
+  /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
+  notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
@@ -279,50 +293,56 @@ export const ranOn = (
 /**
  * A run its subscription's usage limit stopped, as the record says: the subscription the run ran
  * on, while it is still used up, until the time the run's failure gives (none given, for now);
- * still found after the bot moves off it. Null for any other run, one that names no subscription,
- * or once that reset, or the subscription's own mark's, is at or before `now`.
+ * still found after the bot moves off it. `free`: its agent's own free models are what is used up;
+ * where the agent can run others the subscription has no mark, and the run's own time says until
+ * when. Null for any other run, one that names no subscription, or once that reset, or the
+ * subscription's own mark's, is at or before `now`.
  */
 export function usedUpOf(
-  run: { error: { kind: string | null; resetsAt?: number; subscription?: string } | null },
+  run: {
+    error: { kind: string | null; resetsAt?: number; free?: true; subscription?: string } | null;
+  },
   accounts: readonly GatewayAccount[],
   now: number,
-): { account: GatewayAccount; until: number | null } | null {
+): { account: GatewayAccount; until: number | null; free?: true } | null {
   if (run.error?.kind !== "usage-limit") return null;
   const account = ranOn(run, accounts);
-  if (account?.out === undefined) return null;
+  const free = run.error.free === true;
+  if (account === undefined) return null;
+  if (account.out === undefined && !(free && run.error.resetsAt !== undefined)) return null;
   // Its mark's own reset passed, though the record held here hasn't been read since: not used up.
-  if (account.out.until !== null && account.out.until <= now) return null;
+  if (account.out && account.out.until !== null && account.out.until <= now) return null;
   const until = run.error.resetsAt ?? null;
   if (until !== null && until <= now) return null;
-  return { account, until };
+  return { account, until, ...(free ? { free } : {}) };
 }
 
 /**
- * Another subscription of `account`'s agent a bot can carry on with: not used up (out with no reset
- * time, or one still after `now`), signed out or with a moved folder; the one new bots start on
- * first. An added one is signed out when its own look confirms it, or found its program missing.
- * Undefined when there is none.
+ * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
+ * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
+ * when its own look confirms it, or found its program missing.
+ */
+export function canStartOn(account: GatewayAccount, now: number): boolean {
+  const usedUp =
+    account.out !== undefined && (account.out.until === null || account.out.until > now);
+  const ownOut =
+    account.ownSignIn === "not-found" ||
+    (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
+  return !usedUp && !signedOut(account) && !ownOut && !account.homeChanged;
+}
+
+/**
+ * Another subscription of `account`'s agent a bot can carry on with (`canStartOn`), the one new
+ * bots start on first. Undefined when there is none.
  */
 export function carryOnWith(
   account: GatewayAccount,
   accounts: readonly GatewayAccount[],
   now: number,
 ): GatewayAccount | undefined {
-  const usedUp = (each: GatewayAccount) =>
-    each.out !== undefined && (each.out.until === null || each.out.until > now);
-  const ownOut = (each: GatewayAccount) =>
-    each.ownSignIn === "not-found" ||
-    (each.ownSignIn === "not-signed-in" && each.ownSignedOutBecause !== "unreachable");
   const others = (
     subscriptionGroups(accounts).find((group) => group.agent === account.provider)?.accounts ?? []
-  ).filter(
-    (each) =>
-      each.id !== account.id &&
-      !usedUp(each) &&
-      !signedOut(each) &&
-      !ownOut(each) &&
-      !each.homeChanged,
-  );
+  ).filter((each) => each.id !== account.id && canStartOn(each, now));
   return others.find((each) => each.startsHere) ?? others[0];
 }
 
@@ -425,13 +445,14 @@ export function usedUpLine(account: GatewayAccount, now: number): string | null 
 
 /**
  * What a subscription's row says under its name, whether in amber, and its sign-in as the row's
- * hook gives it. An agent's own row reads its agent's state, as ever. An added one reads only its
- * own evidence, looks of its own folder, never its agent's. From an engine that doesn't say, it
- * makes no sign-in claim, and only a program found missing from the computer is said. A moved or
- * changed folder is said first; then an added one never signed in, in grey until a bot is on it;
- * then its confirmed sign-out, unreachable sign-in or missing program; then a used-up mark; then an
- * added one's unknown or unchecked sign-in; else its plan (unless that is its name among
- * `siblings`), its bots and whether new bots start here, which is `usual`.
+ * hook gives it. An agent's own row reads its agent's state, as ever, and in grey that nobody set
+ * it up until a bot is on it. An added one reads only its own evidence, looks of its own folder,
+ * never its agent's. From an engine that doesn't say, it makes no sign-in claim, and only a program
+ * found missing from the computer is said. A moved or changed folder is said first; then an added
+ * one never signed in, in grey until a bot is on it; then its confirmed sign-out, unreachable sign-
+ * in or missing program; then a used-up mark; then an added one's unknown or unchecked sign-in;
+ * else its plan (unless that is its name among `siblings`), its bots and whether new bots start
+ * here, which is `usual`.
  */
 export function providerRowState(
   account: GatewayAccount,
@@ -471,7 +492,9 @@ export function providerRowState(
               ? warn(signedOutLine(bots))
               : usedUp !== null
                 ? warn(usedUp)
-                : normal();
+                : account.freeModels === "offered" && bots === 0
+                  ? plain(NOT_SET_UP)
+                  : normal();
     return { ...said, signIn };
   }
   const own = account.ownSignIn;

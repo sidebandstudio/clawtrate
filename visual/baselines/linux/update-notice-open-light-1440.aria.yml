@@ -58,8 +58,6 @@
       - text: Message text
       - paragraph: "✅ OpenClaw updated. For details, open Settings → Updates in the OpenClaw app or run `openclaw update status` in your terminal."
     - status
-  - region "Access":
-    - text: Read-only. You can follow main's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow main's work here. Approvals and questions aren't shown on this connection.
   - status
 - status

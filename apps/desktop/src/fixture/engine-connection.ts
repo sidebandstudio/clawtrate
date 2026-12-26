@@ -25,6 +25,7 @@ function welcome(engineId: string, tier: EngineTier): Welcome {
     replyQuotes: true,
     pushKinds: true,
     routineRestore: true,
+    sendsAtReset: true,
     calls: true,
     briefs: true,
     briefRoutines: true,

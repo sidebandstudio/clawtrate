@@ -5,6 +5,7 @@
 import type { DeviceRefusal } from "@clawtrate/core";
 import { MAX_DEVICE_NAME_CHARS } from "@clawtrate/core";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
+import { PAIRED_LINES } from "@clawtrate/engine/paired-words";
 
 /** What a press on a device's row does: `mark` says it is the owner's own, `unmark` that it isn't. */
 export type DeviceAction = "remove" | "rename" | "mark" | "unmark";
@@ -42,7 +43,7 @@ export const PAIRED_WORDS = {
   removing: "Removing…",
   saving: "Saving…",
   nameField: (which: string) => `New name for ${which}`,
-  empty: (machine: string) => `No phones or computers are paired with ${machine}.`,
+  empty: PAIRED_LINES.empty,
   readFailed: "Clawtrate couldn't read the paired devices.",
   tryAgain: "Try again",
   notAllowed: (machine: string) =>
@@ -51,6 +52,8 @@ export const PAIRED_WORDS = {
   mark: "This is mine",
   unmark: "Not mine",
   yours: "Yours",
+  /** In the same place, on one that is shown nothing until it is marked. */
+  waits: "Waiting to be marked as yours",
   /** `which` tells it from another device of its name. */
   markTitle: (which: string, name: string) => `Is ${which}${which === name ? "" : ","} yours?`,
   /** The question's words, one after the other. */
@@ -65,6 +68,9 @@ export const PAIRED_WORDS = {
   markCode: (which: string) => `Code from ${which}`,
   markCodeHint: (name: string, computer: string) =>
     `On ${name}, go to Settings › Computers, choose ${computer} and press Mark as yours. If the button isn't there, update Clawtrate on ${name}.`,
+  /** The same for one that waits: its app shows the code by itself, unless it is an older one. */
+  markCodeShown: (name: string, computer: string) =>
+    `${name} shows the code. If it doesn't, go to Settings › Computers there, choose ${computer} and press Mark as yours.`,
   markCodeForm: "Type the 8 letters and numbers it shows.",
   markCodeWrong: MARK_WORDS.wrongCode,
   /** An unmarked iPhone's row, while its app can't show a code. */
@@ -72,13 +78,9 @@ export const PAIRED_WORDS = {
   /** The same while it isn't connected and hasn't said whether it can. */
   iPhoneClosed: "To mark this iPhone as yours, open Clawtrate on it first.",
   markYes: "Yes, it's mine",
-  removeTitle: (name: string) => `Remove ${name}?`,
-  /** `which` tells it from another, or is its `name` alone. */
-  removeLine: (which: string, name: string, machine: string) =>
-    `${which}${which === name ? "" : ","} will no longer open the bots on ${machine}. To use it again, pair it with a new code.`,
-  /** Removing the last other device, where only another one or the administrator lets this app in. */
-  removeLastOther: (machine: string) =>
-    `This is the last device that could let this app back in. Without it, only the administrator's command on ${machine} can.`,
+  removeTitle: PAIRED_LINES.removeTitle,
+  removeLine: PAIRED_LINES.removeLine,
+  removeLastOther: PAIRED_LINES.removeLastOther,
   // The announcer, on a confirmed result only.
   removed: (name: string) => `Removed ${name}`,
   renamed: (name: string) => `Renamed to ${name}`,

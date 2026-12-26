@@ -1,6 +1,6 @@
 // The Windows computer helper (#2880) away from Windows: its rules and request reader under the
 // address and undefined-behaviour sanitizers, and proof that no build packages it. The Windows CI
-// job builds and runs it with the Microsoft compiler (test/windows.test.ts).
+// job builds and runs it with the Microsoft compiler (test/computer-helper.windows.test.ts).
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";

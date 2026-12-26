@@ -114,6 +114,7 @@ for (const motion of ["full", "reduced"] as const) {
 test("#48: a closed action that has focus hands it to the T3 Code card, which stays closed", async ({
   page,
 }) => {
+  await page.clock.setFixedTime(NOW);
   await page.goto("/?scene=t3-approval&commands=show");
   await page.getByTestId("tool-call").locator("summary").focus();
   await recorded(page);

@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Connections":
   - heading "Connections" [level=3]
@@ -37,6 +35,9 @@
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com": Google, desk@example.com desk@example.com · Google is off in this version. Bots can't use this account.
     - button "Google, club@example.com": Google, club@example.com club@example.com · Google is off in this version. Bots can't use this account.
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status
 - status

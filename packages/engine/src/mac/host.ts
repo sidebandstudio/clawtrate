@@ -242,6 +242,7 @@ export function macComputer(
           return { status: now };
         }
         if (action.action === "screenshot") {
+          await person?.looked(stop);
           const at = macTime();
           // The driver binds the capped PNG to the session and maps its pixels back on Retina.
           const { details, png } = await session.call(
@@ -348,18 +349,21 @@ export function macComputer(
           sending = true;
           person?.sending(part);
           const { details } = await session.call(name, { ...args, target }, stop);
-          const mixed = await person?.sent(stop);
+          const meanwhile = await person?.sent(stop);
           if (
             details.effect !== "confirmed" &&
             details.effect !== "unverifiable" &&
             details.effect !== "partial"
           )
             return partly({ status: "failed" });
+          // Some of this piece may never have arrived, so it doesn't count as typed for sure.
+          if (meanwhile === "dropped" && part.action === "type")
+            return partly({ status: "person" });
           sending = false;
           confirmed &&= details.effect === "confirmed";
           if (part.action === "type") done += part.text;
           // The rest would mix with what the person types. After the last piece only the next waits.
-          if (mixed && index < parts.length - 1) return partly({ status: "person" });
+          if (meanwhile && index < parts.length - 1) return partly({ status: "person" });
         }
         return { status: confirmed ? "confirmed" : "sent" };
       } catch (error) {

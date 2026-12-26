@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   EVENT_RETENTION_MS,
   FOLLOW_MAX_EVENTS,
@@ -40,6 +40,35 @@ describe("follow", () => {
     const head = FOLLOW_MAX_EVENTS + 3;
     expect(record.follow({ taskId, after: head - 1 }).mode).toBe("snapshot");
     expect(record.follow({ taskId, after: head }).mode).toBe("events");
+  });
+
+  it("#5058: a commit and a snapshot prepare no more queries in a chat with many open cards", () => {
+    const record = testRecord();
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    onTestFinished(() => prepare.mockRestore());
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    let at = 3000;
+    const commit = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `${kind}-${++at}`, kind, payload: { turnId, ...payload }, at });
+    commit("turn.begin", {});
+    const card = { kind: "approval", prompt: "Run it?", options: [], status: "open" };
+    const prepared = (cards: number) => {
+      const open = () => record.snapshot(taskId, 100).requests.length;
+      for (let n = open(); n < cards; n++)
+        commit("turn.request", { requestId: `card-${at}`, ...card });
+      commit("turn.message", { messageId: "reply", text: `${at}`, whole: false });
+      prepare.mockClear();
+      commit("turn.message", { messageId: "reply", text: `${at}`, whole: false });
+      expect(open()).toBe(cards);
+      return prepare.mock.calls.map(([sql]) => sql);
+    };
+    const one = prepared(1);
+    expect(one.length).toBeGreaterThan(0);
+    expect(prepared(20)).toEqual(one);
+    // The largest, a turn's own, was prepared before.
+    expect(one.filter((sql) => sql.includes("AS handoffs_json"))).toEqual([]);
   });
 });
 

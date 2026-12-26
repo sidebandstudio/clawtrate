@@ -10,6 +10,7 @@ import { GetHelpButton } from "../help-context.tsx";
 import type { RoutinesMode, RoutinesNav } from "./nav.ts";
 export { ROUTINES_HOME, type RoutinesMode, type RoutinesNav } from "./nav.ts";
 import {
+  botMainConversationKey,
   listedBots,
   type Bot,
   type ClawtrateState,
@@ -30,23 +31,25 @@ import {
   useState,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
+import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
-  canManage,
   DeleteRoutine,
   deletesAtOnce,
   routineEntries,
   RunAtLimit,
   RunNoteLine,
+  SwitchNoteLine,
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge } from "../bridge.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
   BackIcon,
   ChevronIcon,
@@ -58,6 +61,7 @@ import {
   TrashIcon,
 } from "../icons.tsx";
 import { BotFiles } from "../BotFiles.tsx";
+import { editorEntry } from "../others-chat-words.ts";
 import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -65,12 +69,18 @@ import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { History } from "./History.tsx";
+import { RunNow } from "./RunNow.tsx";
+import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
+import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
+import { useReadRun, type Reading } from "./readRun.ts";
+import { UnreadRunsLine, useUnreadRuns } from "./UnreadRuns.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
+  lastCutOff,
   ownerOf,
   routineZone,
   runKey,
@@ -81,6 +91,7 @@ import {
   zoneCity,
 } from "./schedule.ts";
 import {
+  folderWaitWords,
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
@@ -88,6 +99,7 @@ import {
   ROUTINES_EMPTY,
   scheduleLine,
   UNDO,
+  waitingSince,
   zoneOf,
 } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
@@ -291,6 +303,10 @@ function Page({
   onOpenTask,
   on,
   oneTask,
+  folderWait,
+  unread,
+  oldRuns,
+  runsRef,
 }: {
   routine: Routine;
   runs: Read<RoutineRuns>;
@@ -303,6 +319,13 @@ function Page({
   on: string;
   /** Where a routine that runs in one task runs (`OneTask`). */
   oneTask: ReactNode;
+  /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
+  folderWait: ReactNode;
+  /** That nobody opened its last runs, with what to do about it (`UnreadRunsLine`). */
+  unread: ReactNode;
+  /** What settles the chats of its old runs, and the heading it hands focus to (`OldRuns`). */
+  oldRuns: ReactNode;
+  runsRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
@@ -339,32 +362,41 @@ function Page({
   const tz = routineZone(routine.schedule);
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
+  const { workMachines } = useClawtrateState();
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   return (
     <>
-      <p className="r-state" role="status" data-testid="routine-state">
-        {routine.runningAt !== null ? (
-          <>
-            <span className="glyph" data-state="working" aria-hidden="true" />
-            Running since {when(routine.runningAt, now, zoneOf(routine))}
-          </>
-        ) : !routine.enabled ? (
-          routine.pausedReason === "imported" ? (
-            BRING_WORDS.routinePaused(routine.importedFrom)
+      {folderWait ?? (
+        <p className="r-state" role="status" data-testid="routine-state">
+          {routine.runningAt !== null ? (
+            <>
+              <span className="glyph" data-state="working" aria-hidden="true" />
+              Running since {when(routine.runningAt, now, zoneOf(routine))}
+            </>
+          ) : !routine.enabled ? (
+            routine.pausedReason === "imported" ? (
+              BRING_WORDS.routinePaused(routine.importedFrom)
+            ) : (
+              "Paused. It won't run until resumed."
+            )
+          ) : lastCutOff(routine) ? (
+            <>
+              <span className="glyph" data-state="stopped" aria-hidden="true" />
+              The computer disconnected during the last run.
+            </>
+          ) : routine.lastStatus === "error" ? (
+            <>
+              <span className="glyph" data-state="failed" aria-hidden="true" />
+              The last run failed.
+            </>
+          ) : routine.schedule.kind === "at" ? (
+            "Runs once."
           ) : (
-            "Paused. It won't run until resumed."
-          )
-        ) : routine.lastStatus === "error" ? (
-          <>
-            <span className="glyph" data-state="failed" aria-hidden="true" />
-            The last run failed.
-          </>
-        ) : routine.schedule.kind === "at" ? (
-          "Runs once."
-        ) : (
-          `Runs ${schedule.written ? `on "${schedule.text}"` : schedule.text[0]!.toLowerCase() + schedule.text.slice(1)}.`
-        )}
-      </p>
+            `Runs ${schedule.written ? `on "${schedule.text}"` : schedule.text[0]!.toLowerCase() + schedule.text.slice(1)}.`
+          )}
+        </p>
+      )}
+      {unread}
       <section className="r-section">
         <h3>Instruction</h3>
         <p className="r-instruction">{routine.text}</p>
@@ -391,25 +423,29 @@ function Page({
               <dd>{zoneCity(tz)}</dd>
             </div>
           )}
-          <div>
-            <dt>Next run</dt>
-            <dd data-testid="routine-next">
-              {nextRunWords(routine, now)}
-              {nextZone && <small>{nextZone}</small>}
-            </dd>
-          </div>
+          {!folderWait && (
+            <div>
+              <dt>Next run</dt>
+              <dd data-testid="routine-next">
+                {nextRunWords(routine, now)}
+                {nextZone && <small>{nextZone}</small>}
+              </dd>
+            </div>
+          )}
         </dl>
         {oneTask}
       </section>
       <section className="r-section" aria-labelledby="r-runs">
-        <h3 id="r-runs">Runs</h3>
+        <h3 id="r-runs" ref={runsRef} tabIndex={-1}>
+          Runs
+        </h3>
         {runs.status === "loading" ? (
           <p className="r-hint">Loading runs…</p>
         ) : runs.status === "error" ? (
           <Retry text="Couldn't load runs." error={runs.error} onRetry={onRetry} />
         ) : runs.value.runs.length === 0 && routine.runningAt === null ? (
           <p className="r-hint" data-testid="no-runs">
-            {routine.enabled && routine.nextRunAt !== null
+            {routine.enabled && routine.nextRunAt !== null && !folderWait
               ? `No runs yet. The first is due ${when(routine.nextRunAt, now, zoneOf(routine))}.`
               : "No runs yet."}
           </p>
@@ -431,7 +467,7 @@ function Page({
             {runs.value.runs.map((run) => {
               const outcome = run.waiting
                 ? { text: "Waiting for you", mark: "waiting" }
-                : runOutcome(run, true);
+                : runOutcome(run, true, awayWait(workMachines, run));
               const at = when(run.runAt, now, viewer);
               return (
                 <li
@@ -513,6 +549,7 @@ function Page({
             runs.
           </p>
         )}
+        {oldRuns}
       </section>
     </>
   );
@@ -523,7 +560,10 @@ function RunView({
   routine,
   run,
   on,
+  connected,
+  reading,
   taskStatus,
+  announce,
   onOpenTask,
   workLinks,
 }: {
@@ -532,7 +572,10 @@ function RunView({
   run: RoutineRun;
   /** The machine the routine runs on. */
   on: string;
+  connected: boolean;
+  reading: Reading;
   taskStatus: Task["status"] | undefined;
+  announce: (text: string) => void;
   onOpenTask: (botId: string, key: string) => void;
   workLinks: WorkLinks | undefined;
 }) {
@@ -541,24 +584,28 @@ function RunView({
   // shows the engine's reason.
   const unsent = run.status !== "ok";
   const key = run.sessionKey;
-  const [read, retry] = useKeyedRead(
+  const readIt = () =>
+    bridge.invoke({
+      type: "readRunConversation",
+      id: routine.id,
+      runId: run.runId,
+      runAt: run.runAt,
+      sessionKey: run.sessionKey,
+    });
+  const [first, retry] = useKeyedRead(
     unsent || key === null
       ? null
       : `${gateway}:${routine.id}:${run.runId ?? run.runAt}:${run.turn}:${taskStatus}`,
-    () =>
-      bridge.invoke({
-        type: "readRunConversation",
-        id: routine.id,
-        runId: run.runId,
-        runAt: run.runAt,
-        sessionKey: run.sessionKey,
-      }),
+    readIt,
   );
+  const mark = runTask(useClawtrateState(), run)?.unreadMarker ?? null;
+  const read = useReadRun(key === null ? null : { key, mark }, first, readIt, connected, reading);
   const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
-  const outcome = runOutcome(run, true);
+  const { workMachines } = useClawtrateState();
+  const outcome = runOutcome(run, true, awayWait(workMachines, run));
   const facts = [
     run.provider && run.model ? `${run.provider}/${run.model}` : run.model,
     run.inputTokens !== null && run.outputTokens !== null
@@ -589,15 +636,35 @@ function RunView({
             <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
           </p>
           {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
-          <div className="b-actions">
-            {chat}
-            {outcome.mark === "failed" && (
-              <GetHelpButton
-                quiet={false}
-                subject={{ botId: routine.botId, routine: routine.id }}
-              />
-            )}
-          </div>
+          {outcome.mark === "failed" ? (
+            <RunNow
+              routineId={routine.id}
+              offers={(routines, connection) =>
+                failedRunOffer(routine.id, run.runAt, routines, connection)
+              }
+              announce={announce}
+              taskKey={key}
+              connected={connected}
+              onOpenTask={onOpenTask}
+              look="plain"
+            >
+              {({ button, under }) => (
+                <>
+                  <div className="b-actions">
+                    {button}
+                    {chat}
+                    <GetHelpButton
+                      quiet={false}
+                      subject={{ botId: routine.botId, routine: routine.id }}
+                    />
+                  </div>
+                  {under}
+                </>
+              )}
+            </RunNow>
+          ) : (
+            <div className="b-actions">{chat}</div>
+          )}
         </Note>
       ) : key === null ? (
         <Note testId="run-not-kept">
@@ -708,6 +775,7 @@ export function RoutinesView({
   narrow,
   phone,
   openBot = null,
+  reading,
   onUnsaved,
 }: {
   state: ClawtrateState;
@@ -724,6 +792,8 @@ export function RoutinesView({
   phone: boolean;
   /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
   openBot?: string | null;
+  /** How the window reads chats, for a run read here. */
+  reading: Reading;
   /** Told whether the open editor holds changes that aren't saved. */
   onUnsaved?: (unsaved: boolean) => void;
 }) {
@@ -846,9 +916,10 @@ export function RoutinesView({
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
   const admin = canManage(state.connection);
-  const granted = useGranted(state.connection);
+  const here = state.connection.computer ?? "this computer";
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
+  const runsRef = useRef<HTMLHeadingElement>(null);
   const actions = useRoutineActions(
     announce,
     store.routines,
@@ -856,6 +927,7 @@ export function RoutinesView({
     shownStamp(state.connection),
     notices.tell,
   );
+  const unread = useUnreadRuns(state.connection, admin, store.listedOn, notices.tell);
   // What is on screen now, for a reply that lands after the person moved on or reconnected.
   const latest = useRef({ nav, listedOn: store.listedOn, connection: state.connection });
   latest.current = { nav, listedOn: store.listedOn, connection: state.connection };
@@ -1012,6 +1084,9 @@ export function RoutinesView({
     setDeleting(null);
   }
   const live = shown && !deleted ? shown.routine : null;
+  const waits = live && shown ? waitingSince(live, shown.bot, now) : null;
+  const openMain = (botId: string) =>
+    onOpenTask(botId, botMainConversationKey(botId, state.tasksByBot[botId]));
   // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
   const complete = store.omitted === 0;
   // A new routine is for the bot chosen here; with All bots, the bot that is open, if the rail
@@ -1076,17 +1151,21 @@ export function RoutinesView({
       },
     });
     return [
-      item("Edit routine", <EditIcon />, () => edit({ mode: "edit", routine })),
-      {
-        kind: "item",
-        label: routine.enabled ? "Run now" : "Run once now",
-        icon: <RunIcon />,
-        note: "Sends its instruction to the bot now, for real.",
-        onSelect: () => {
-          setMenu(null);
-          void actions.runNow(routine);
-        },
-      },
+      item(editorEntry(routine), <EditIcon />, () => edit({ mode: "edit", routine })),
+      ...(routine.cantReword
+        ? []
+        : [
+            {
+              kind: "item" as const,
+              label: routine.enabled ? "Run now" : "Run once now",
+              icon: <RunIcon />,
+              note: "Sends its instruction to the bot now, for real.",
+              onSelect: () => {
+                setMenu(null);
+                void actions.runNow(routine);
+              },
+            },
+          ]),
       item("Duplicate", <CopyIcon />, () => duplicate(routine)),
       item("Delete routine", <TrashIcon />, () => remove(routine), "danger"),
     ];
@@ -1221,9 +1300,18 @@ export function RoutinesView({
                 routine={shown.routine}
                 run={run}
                 taskStatus={run.turn === "running" ? runTask(state, run)?.status : undefined}
+                announce={announce}
                 onOpenTask={onOpenTask}
                 workLinks={workLinks}
                 on={on}
+                connected={state.connection.status === "connected"}
+                reading={{
+                  ...reading,
+                  read: (key) => {
+                    reading.read(key);
+                    unread.opened(run.jobId);
+                  },
+                }}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">
@@ -1240,6 +1328,7 @@ export function RoutinesView({
             )
           ) : (
             <>
+              {live && <SwitchNoteLine note={actions.notes[live.id]} />}
               {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               <Page
@@ -1251,6 +1340,40 @@ export function RoutinesView({
                 onOpenTask={onOpenTask}
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
+                runsRef={runsRef}
+                unread={
+                  live && (
+                    <UnreadRunsLine
+                      key={live.id}
+                      routine={live}
+                      unread={unread}
+                      actions={actions}
+                      named={false}
+                      onEdit={() => edit({ mode: "edit", routine: live })}
+                      onLeft={() => headingRef.current?.focus()}
+                    />
+                  )
+                }
+                oldRuns={
+                  live && (
+                    <OldRuns
+                      key={live.id}
+                      routine={live}
+                      connection={state.connection}
+                      notices={notices}
+                      announce={announce}
+                      heading={runsRef}
+                    />
+                  )
+                }
+                folderWait={
+                  waits !== null && shown ? (
+                    <div className="r-state r-run-status" role="status" data-testid="routine-state">
+                      <span>{folderWaitWords(waits, shown.bot.name)}</span>
+                      <OpenChat onClick={() => openMain(shown.routine.botId)} />
+                    </div>
+                  ) : null
+                }
                 oneTask={
                   shown.routine.target === "other" && (
                     <OneTask
@@ -1281,21 +1404,17 @@ export function RoutinesView({
                     </button>
                   ))}
                 </div>
-                <span className="r-filter" data-set={nav.bot !== null || undefined}>
-                  <select
-                    aria-label="Bots"
-                    value={nav.bot ?? ""}
-                    onChange={(event) => onNav({ ...nav, bot: event.target.value || null })}
-                  >
-                    <option value="">All bots</option>
-                    {botOptions.map((each) => (
-                      <option key={each.id} value={each.id}>
-                        {each.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronIcon />
-                </span>
+                <Select
+                  label="Bots"
+                  labelShown={false}
+                  field={{ className: "r-filter", "data-set": nav.bot !== null || undefined }}
+                  value={nav.bot ?? ""}
+                  choices={[
+                    { value: "", label: "All bots" },
+                    ...botOptions.map((each) => ({ value: each.id, label: each.name })),
+                  ]}
+                  onChoose={(bot) => onNav({ ...nav, bot: bot || null })}
+                />
               </div>
             )}
             {store.omitted > 0 && (
@@ -1369,6 +1488,7 @@ export function RoutinesView({
                 {count > 0 ? (
                   <ScheduleList
                     routines={listed}
+                    machines={state.workMachines}
                     bot={nav.bot}
                     ownerOf={(id) => ownerOf(bots, id)}
                     now={now}
@@ -1376,6 +1496,23 @@ export function RoutinesView({
                     actions={actions}
                     onOpen={openRoutine}
                     onOpenTask={onOpenTask}
+                    onOpenBot={openMain}
+                    unreadLine={(routine) => (
+                      <UnreadRunsLine
+                        routine={routine}
+                        unread={unread}
+                        actions={actions}
+                        named
+                        onEdit={() => {
+                          pressed.current = routine.id;
+                          edit({ mode: "edit", routine });
+                        }}
+                        onLeft={() => {
+                          pressed.current = routine.id;
+                          backToRow();
+                        }}
+                      />
+                    )}
                     onMenu={(routine, at, trigger) =>
                       setMenu({ routine, ...at, ...(trigger ? { trigger } : {}) })
                     }
@@ -1416,18 +1553,12 @@ export function RoutinesView({
             {/* An engine inside this app runs routines only while the app is open. */}
             {state.connection.scopes.includes("owner") && store.status === "loaded" && (
               <p className="r-foot-note" data-testid="routines-local">
-                Routines on {state.connection.computer ?? "this computer"} run only while Clawtrate
-                is open.
+                Routines on {here} run only while Clawtrate is open and {here} is awake.
               </p>
             )}
           </>
         )}
       </div>
-      {granted && (
-        <div className="r-foot">
-          <GrantedBar />
-        </div>
-      )}
       {announcer}
       {menu && (
         <Menu
@@ -1530,15 +1661,17 @@ function PageActions({
   const pending = routine.id in actions.pending;
   return (
     <div className="r-actions" data-testid="routine-actions">
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        disabled={starting}
-        onClick={() => void actions.runNow(routine)}
-      >
-        {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
-      </button>
+      {!routine.cantReword && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          disabled={starting}
+          onClick={() => void actions.runNow(routine)}
+        >
+          {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
+        </button>
+      )}
       {!narrow && (
         <>
           <button

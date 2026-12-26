@@ -5,6 +5,7 @@ import type {
   Forward,
   ForwardFailed,
   SettingsFile,
+  ShownText,
   StopSignal,
   Transport,
 } from "../src/transport.ts";
@@ -18,11 +19,17 @@ export interface Table {
   settings?: readonly SettingsFile[];
   peers?: string | null;
   resolve?: Partial<Answer>;
-  known?: Partial<Answer>;
+  known?: Partial<Answer> | ((asked: number) => Partial<Answer>);
+  /** The key the computer shows, as `newKey` gives it; null for none in time. */
+  newKey?: ShownText | null;
+  /** Whether `keepKey` could write its line. */
+  keepKey?: boolean;
   /** Answers to `run`, by command. */
   run?: Readonly<Record<string, Partial<Answer>>>;
-  /** What `forward` gives: held at a made-up socket (or the path given), or failed. */
-  forward?: "held" | "failed" | { socketPath: string };
+  /** What `triedKeys` gives, as on Windows; without it the transport has none. */
+  triedKeys?: Partial<Answer>;
+  /** What `forward` gives: held at a made-up socket (or the path given), as streams, or failed. */
+  forward?: "held" | "streams" | "failed" | { socketPath: string };
 }
 
 export function answer(partial: Partial<Answer> = {}): Answer {
@@ -45,6 +52,7 @@ export function fakeTransport(
   table: Table,
 ): Transport & { calls: Call[]; closed: { count: number }; ending: Ending } {
   const calls: Call[] = [];
+  let looks = 0;
   const closed = { count: 0 };
   let settle: Ending = { end: () => {}, fail: () => {} };
   const ending: Ending = {
@@ -66,13 +74,29 @@ export function fakeTransport(
       const found = table.run?.[command];
       return found === undefined ? missing(`run ${command}`) : answer(found);
     },
+    ...(table.triedKeys && {
+      async triedKeys(...args: readonly unknown[]) {
+        record("triedKeys", args);
+        return answer(table.triedKeys);
+      },
+    }),
     async resolve(name, options) {
       record("resolve", [name, options]);
       return table.resolve === undefined ? missing("resolve") : answer(table.resolve);
     },
     async known(hostName, port, files, options) {
       record("known", [hostName, port, files, options]);
-      return table.known === undefined ? missing("known") : answer(table.known);
+      const { known } = table;
+      if (known === undefined) return missing("known");
+      return answer(typeof known === "function" ? known(looks++) : known);
+    },
+    async newKey(name, host, options) {
+      record("newKey", [name, host, options]);
+      return table.newKey === undefined ? missing("newKey") : table.newKey;
+    },
+    async keepKey(file, line) {
+      record("keepKey", [file, line]);
+      return table.keepKey ?? missing("keepKey");
     },
     async forward(name, remotePort, options): Promise<Forward | ForwardFailed> {
       record("forward", [name, remotePort, options]);
@@ -82,14 +106,17 @@ export function fakeTransport(
       const ended = new Promise<Answer>((resolve, reject) => {
         settle = { end: (partial) => resolve(answer(partial)), fail: reject };
       });
-      return {
+      const held = {
         state: "forwarded",
-        socketPath: typeof table.forward === "object" ? table.forward.socketPath : LOCAL_SOCKET,
         ended,
         close: async () => {
           closed.count += 1;
         },
-      };
+      } as const;
+      if (table.forward === "streams") return { ...held, socketPath: null, dial: () => ({}) };
+      const { socketPath } =
+        table.forward === "held" ? { socketPath: LOCAL_SOCKET } : table.forward;
+      return { ...held, socketPath };
     },
     async settingsText(options) {
       record("settingsText", [options]);

@@ -86,6 +86,25 @@ function useColours(): string {
   return colours;
 }
 
+/** How many diagrams are drawn at once, over the whole window: the rest wait their turn. */
+const AT_ONCE = 4;
+let running = 0;
+const queued: Array<() => void> = [];
+
+/** `read` in its turn, so a diagram's deadline is never spent waiting for the others. */
+async function inTurn<T>(wanted: () => boolean, read: () => Promise<T>): Promise<T> {
+  if (running >= AT_ONCE) await new Promise<void>((go) => queued.push(go));
+  else running += 1;
+  try {
+    if (!wanted()) throw new Error("not wanted");
+    return await read();
+  } finally {
+    const next = queued.shift();
+    if (next) next();
+    else running -= 1;
+  }
+}
+
 type Drawn =
   | {
       status: "drawn";
@@ -110,7 +129,7 @@ export async function drawInWorker(
   );
   let answer: DiagramAnswer;
   try {
-    answer = await readInWorker(request, wanted, make, MAX_MERMAID_READ_MS);
+    answer = await inTurn(wanted, () => readInWorker(request, wanted, make, MAX_MERMAID_READ_MS));
   } catch (error) {
     const why = error instanceof Error ? error.message : "";
     return {
@@ -215,8 +234,9 @@ export default function MermaidBlock({ source, index }: { source: string; index:
       window.clearTimeout(timer);
     };
   }, [early, source, colours, key]);
-  // The picture open in the viewer, kept as it was opened until Close: a redraw (a message still
-  // arriving, the theme changing) neither closes, reopens nor remounts it, so its zoom stays.
+  // The picture open in the viewer, until Close: a redraw (a message still arriving, the theme
+  // changing) neither closes, reopens nor remounts it, so its zoom stays, and it shows the new
+  // picture once that is drawn (#1592).
   // Close gives focus back to what opened it: the picture, or Open larger while the figure's room,
   // measured now, still offers it (a resize its observer hasn't reported yet can be about to take
   // it away). Closed while the block is being drawn again, when neither is there, it gives focus
@@ -250,6 +270,8 @@ export default function MermaidBlock({ source, index }: { source: string; index:
   };
   const [measured, room] = useRoom();
   const result = early === null && drawn?.key === key ? drawn.result : null;
+  if (shown && result?.status === "drawn" && shown.url !== result.url)
+    setShown({ url: result.url, label: result.label });
   /** Being drawn: no answer from the worker yet for the block's source and colours. */
   const drawing = early === null && result === null;
   useEffect(() => {

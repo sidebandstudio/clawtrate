@@ -6,8 +6,11 @@ import {
   MAX_ASKED_BOT_CHARS,
   MAX_ASKED_CHARS,
   MAX_ENGINE_TITLE_CHARS,
+  MAX_SERVICE_ADDRESS_CHARS,
+  MAX_SERVICE_NAME_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
+  serviceOfCall,
   type AgentRequest,
   type AskedFile,
   type FilesRefused,
@@ -20,6 +23,7 @@ import {
   type Payload,
   type PersonShown,
   type RequestAction,
+  type RetryWhy,
   type StoredEvent,
   type T3Call,
   type T3CallOutcome,
@@ -27,6 +31,7 @@ import {
   type TaskChange,
   type TaskLink,
   type Turn,
+  type TurnRetry,
   type WorkItem,
 } from "@clawtrate/engine/wire";
 import { MAX_TASK_CALLS } from "@clawtrate/core";
@@ -131,7 +136,10 @@ const asking = (item: WorkItem, { asked, askedBot, askedFiles }: Payload): WorkI
  */
 const engineCallOf = (
   payload: Payload,
-): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused" | "refusedFiles"> => {
+): Pick<
+  WorkItem,
+  "engineTool" | "engineTitle" | "existed" | "mayBeSaved" | "refused" | "refusedFiles"
+> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
@@ -141,12 +149,30 @@ const engineCallOf = (
     engineTool: tool,
     ...(titled ? { engineTitle: title } : {}),
     ...(payload.engineExisted === true ? { existed: true } : {}),
+    ...(payload.mayBeSaved === true ? { mayBeSaved: true } : {}),
     ...(payload.engineRefused === true ? { refused: true } : {}),
     ...(payload.engineRefused === true && payload.refusedFiles !== undefined
       ? { refusedFiles: payload.refusedFiles as FilesRefused }
       : {}),
   };
 };
+
+/** What an item's call used of a connected service, as an event names it; nothing for any other. */
+function serviceCallOf({ service }: Payload): Pick<WorkItem, "service"> {
+  if (typeof service !== "object" || service === null) return {};
+  const { name, tool, address } = service as Record<string, unknown>;
+  const said = (value: unknown, max: number): value is string =>
+    typeof value === "string" && value !== "" && value.length <= max;
+  return {
+    service: {
+      ...(said(name, MAX_SERVICE_NAME_CHARS) ? { name } : {}),
+      ...(said(tool, MAX_SERVICE_NAME_CHARS) ? { tool } : {}),
+      ...(said(address, MAX_SERVICE_ADDRESS_CHARS) ? { address } : {}),
+    },
+  };
+}
+
+const MAIL_STATES = ["sending", "sent", "not-sent", "unconfirmed"] as const;
 
 const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
   "unknown",
@@ -290,6 +316,12 @@ const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): T
   turns: change(record.turns, (turn) => turn.id === id, edit),
 });
 
+/** A failed turn's retry as it stands from here on. */
+const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<TurnRetry>) =>
+  editTurn(record, text(payload, "turnId"), (turn) =>
+    turn.retry === undefined ? turn : { ...turn, retry: { ...turn.retry, ...now } },
+  );
+
 const editRequest = (
   record: TaskRecord,
   payload: Payload,
@@ -318,6 +350,26 @@ function lineUndone(
       (message) => ({
         ...message,
         line: { ...message.line!, ...more, undone: true } as Message["line"],
+      }),
+    ),
+  };
+}
+
+/** The proposal of the kind on the event's message, with the receipt the engine gives it now. */
+function answered(
+  record: TaskRecord,
+  { payload }: StoredEvent,
+  kind: "bot-team-proposed" | "bot-proposed",
+): TaskRecord {
+  const messageId = text(payload, "messageId");
+  return {
+    ...record,
+    messages: change(
+      record.messages,
+      ({ id, line }) => id === messageId && line?.kind === kind,
+      (message) => ({
+        ...message,
+        line: { ...message.line!, receipt: payload.receipt } as Message["line"],
       }),
     ),
   };
@@ -397,6 +449,9 @@ export const PROJECT: Record<string, Projector> = {
       ...answersOf(payload.answers),
       ...callOf(payload.call),
       ...handedToOf(payload.handedTo),
+      ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
+      ...(payload.via != null && { via: payload.via as NonNullable<Message["via"]> }),
+      ...(payload.cantChange === true && { cantChange: true as const }),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -406,16 +461,21 @@ export const PROJECT: Record<string, Projector> = {
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
-  /** The emoji a person put on a message, all of them as they are now. */
+  /** The emoji a person put on a message, and with a team everyone's, all of them as they are now. */
   "message.reacted"(record, event) {
     const { payload } = event;
     const reactions = Array.isArray(payload.reactions) ? (payload.reactions as string[]) : [];
+    const reactedBy = payload.reactedBy as Message["reactedBy"];
     return {
       ...record,
       messages: change(
         record.messages,
         (message) => message.id === text(payload, "messageId"),
-        (message) => ({ ...message, reactions }),
+        ({ reactedBy: _, ...message }) => ({
+          ...message,
+          reactions,
+          ...(reactedBy && { reactedBy }),
+        }),
       ),
     };
   },
@@ -481,6 +541,9 @@ export const PROJECT: Record<string, Projector> = {
         line: null,
         reactions: [],
         commandId: null,
+        ...(each.from != null && { from: each.from as NonNullable<Message["from"]> }),
+        ...(each.writerUnknown === true && { writerUnknown: true as const }),
+        ...(each.broughtOver === true && { broughtOver: true as const }),
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -489,13 +552,14 @@ export const PROJECT: Record<string, Projector> = {
     for (const each of items ?? []) {
       const turnId = String(each.turnId);
       const last = Math.max(0, ...added.filter((i) => i.turnId === turnId).map((i) => i.ordinal));
+      const call = { id: String(each.id), kind: "tool_call", title: String(each.title) };
+      const service = serviceOfCall(call);
       added.push({
-        id: String(each.id),
+        ...call,
+        ...(service === undefined ? {} : { service }),
         turnId,
         taskId,
-        kind: "tool_call",
         status: "completed",
-        title: String(each.title),
         detail: null,
         ordinal: last + 1,
       });
@@ -575,24 +639,10 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
-  // The same for a proposed bot team's card, once the team was saved from it.
-  "botTeam.proposal.receipt": (record, event) => {
-    const messageId = text(event.payload, "messageId");
-    return {
-      ...record,
-      messages: change(
-        record.messages,
-        (message) =>
-          message.id === messageId &&
-          message.line?.kind === "bot-team-proposed" &&
-          message.line.receipt === null,
-        (message) => ({
-          ...message,
-          line: { ...message.line!, receipt: event.payload.receipt } as Message["line"],
-        }),
-      ),
-    };
-  },
+  // The same for a proposed bot team's card, once the team was saved from it, and for a suggested
+  // bot's, once it was made from it.
+  "botTeam.proposal.receipt": (record, event) => answered(record, event, "bot-team-proposed"),
+  "bot.proposal.receipt": (record, event) => answered(record, event, "bot-proposed"),
   // A newer write of the setting a bot's line changed: the line's Undo is gone.
   "setting.replaced": (record, event) => {
     const messageId = text(event.payload, "messageId");
@@ -825,6 +875,22 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
+  /** Its message waits for its plan's reset, went again then, or didn't (`atResetOf`). */
+  "turn.retry.scheduled": (record, { payload }) =>
+    editTurn(record, text(payload, "turnId"), (turn) => ({
+      ...turn,
+      retry: {
+        at: Number(payload.at),
+        subscriptionId: text(payload, "subscriptionId"),
+        state: "scheduled",
+      },
+    })),
+  "turn.retry.queued": (record, event) => retryNow(record, event, { state: "queued" }),
+  "turn.retry.cancelled": (record, event) =>
+    retryNow(record, event, {
+      state: "cancelled",
+      why: text(event.payload, "why") as RetryWhy,
+    }),
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
     const turns = record.turns.filter((turn) => turn.id !== turnId);
@@ -922,6 +988,7 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: known?.checkInId ?? null,
       line: known?.line ?? null,
       reactions: known?.reactions ?? [],
+      ...(known?.reactedBy && { reactedBy: known.reactedBy }),
       commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
@@ -961,6 +1028,7 @@ export const PROJECT: Record<string, Projector> = {
       ...(Array.isArray(payload.filesRead)
         ? { filesRead: payload.filesRead as ReferenceRead[] }
         : {}),
+      ...serviceCallOf(payload),
     };
     // The first the engine said holds, as its projector keeps it; an event without one leaves it.
     const engine = engineCallOf(payload);
@@ -987,6 +1055,11 @@ export const PROJECT: Record<string, Projector> = {
           engine.engineTool === item.engineTool &&
           engine.existed === true
             ? { existed: true as const }
+            : {}),
+          ...(item.engineTool !== undefined &&
+          engine.engineTool === item.engineTool &&
+          engine.mayBeSaved === true
+            ? { mayBeSaved: true as const }
             : {}),
           ...(item.engineTool !== undefined &&
           engine.engineTool === item.engineTool &&
@@ -1064,6 +1137,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
+        ...(payload.secret === true ? { secret: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
         ...(payload.t3Code === "send" || payload.t3Code === "start"
@@ -1076,6 +1150,8 @@ export const PROJECT: Record<string, Projector> = {
         ...(Array.isArray(payload.canAnswer)
           ? { canAnswer: payload.canAnswer as PersonShown[] }
           : {}),
+        ...(payload.ownerOnly === true ? { ownerOnly: true as const } : {}),
+        ...(payload.ruleAsked === true ? { ruleAsked: true as const } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {
@@ -1085,6 +1161,10 @@ export const PROJECT: Record<string, Projector> = {
       // The setting it asks about was changed elsewhere, which closed it.
       next = editRequest(record, payload, (request) => ({ ...request, stopAsking: "changed" }));
     }
+    // And of one from an account that isn't this person's: its state alone.
+    const mailState = MAIL_STATES.find((state) => state === payload.mailState);
+    if (mailState !== undefined)
+      next = editRequest(next, payload, (request) => ({ ...request, mailState }));
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = text(payload, "status");
     if (status !== "answered" && status !== "dismissed") return next;
@@ -1111,6 +1191,16 @@ export const PROJECT: Record<string, Projector> = {
         ? { ...request, status: "closed" }
         : request,
     ),
+  /** The person's accounts were closed for the chat of an open card: no yes to it does that now. */
+  "request.accounts-closed": (record, event) =>
+    editRequest(record, event.payload, ({ action, ...request }) => {
+      const { closesAccounts: _, ...rest } = action ?? {};
+      return {
+        ...request,
+        ...(action !== undefined && { action: rest as RequestAction }),
+        accountsClosed: true,
+      };
+    }),
   /** The task and all it held are gone from the engine. */
   "task.deleted": (record) => ({
     ...record,

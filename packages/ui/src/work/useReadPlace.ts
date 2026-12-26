@@ -7,6 +7,7 @@
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ArtifactRequest } from "./ArtifactReader.tsx";
+import { taskFileKey } from "./files-format.ts";
 import type { ReaderSource } from "./Reader.tsx";
 import {
   dropPlace,
@@ -220,7 +221,7 @@ export function fileWhere(
   const taskKey = source.key ?? (source.kind === "workspace" ? `bot:${source.botId}` : null);
   if (taskKey === null) return null;
   const fileKey =
-    source.kind === "task" ? `task:${source.path}` : `workspace:${source.botId}:${source.path}`;
+    source.kind === "task" ? taskFileKey(source) : `workspace:${source.botId}:${source.path}`;
   return { gateway: { target, gatewayId }, taskKey, fileKey };
 }
 

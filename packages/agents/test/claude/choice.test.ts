@@ -24,7 +24,8 @@ import type { RunQuery } from "../../src/claude/launch.ts";
 import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
 import { claudeModels, readClaudeModels } from "../../src/claude/models.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
-import { claude } from "./harness.ts";
+import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
+import { claude, saysVersion } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -144,6 +145,7 @@ function standIn(
   const adapter = new ClaudeAdapter({
     run,
     newUuid: () => crypto.randomUUID(),
+    startProgram: saysVersion(() => ASKS_EVERY_TIME_FROM),
     ...(options.clock ? { clock: options.clock } : {}),
   });
   const open = (more = {}) =>
@@ -393,7 +395,7 @@ describe("Claude Code's models, as a look reports them", () => {
   const checks = (signedIn: boolean) => (call: ProgramCall) => {
     const stdout =
       call.args[0] === "--version"
-        ? "2.1.326 (Claude Code)\n"
+        ? "2.1.331 (Claude Code)\n"
         : JSON.stringify({ loggedIn: signedIn, authMethod: "claude.ai", subscriptionType: "max" });
     return { ended: Promise.resolve({ code: 0, stdout }), stop() {} };
   };
@@ -484,7 +486,7 @@ describe("Claude Code's models, as a look reports them", () => {
     const status = (code: number, stdout: string) => (call: ProgramCall) => ({
       ended: Promise.resolve(
         call.args[0] === "--version"
-          ? { code: 0, stdout: "2.1.326 (Claude Code)\n" }
+          ? { code: 0, stdout: "2.1.331 (Claude Code)\n" }
           : { code, stdout },
       ),
       stop() {},
@@ -513,7 +515,7 @@ describe("Claude Code's models, as a look reports them", () => {
         return { ended: new Promise(() => {}), stop: () => void (stopped += 1) };
       const version = call.args[0] === "--version";
       const answer = version
-        ? { code: 0, stdout: "2.1.326 (Claude Code)\n" }
+        ? { code: 0, stdout: "2.1.331 (Claude Code)\n" }
         : { code: 1, stdout: '{"loggedIn":false}' };
       return { ended: Promise.resolve(answer), stop() {} };
     };

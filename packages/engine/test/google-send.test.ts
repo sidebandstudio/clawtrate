@@ -739,7 +739,10 @@ it("#4146: on a device that belongs to someone else the card says only the owner
   theirs.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
   await readsMail(theirs);
   theirs.send({ t: "follow", stream: "task", taskId });
-  expect(await told(theirs)).toEqual({ you: MAY_DECLINE, canAnswer: [{ owner: true }] });
+  expect(await told(theirs)).toEqual({
+    you: { ...MAY_DECLINE, team: true },
+    canAnswer: [{ owner: true }],
+  });
   const { digest } = (request.payload.action as { mail: MailSend }).mail;
   const press = (optionId: string) =>
     s.answer(theirs, "request.answer", request, { answer: { optionId }, digest });
@@ -769,7 +772,7 @@ it("#3617: the card of an email in a run someone else started offers a Member no
   await readsMail(theirs);
   theirs.send({ t: "follow", stream: "task", taskId });
   expect(await told(theirs)).toEqual({
-    you: { answer: false, decline: false },
+    you: { answer: false, decline: false, team: true },
     canAnswer: [{ owner: true }],
   });
   expect(
@@ -2050,6 +2053,7 @@ it("#4108: an app that doesn't read emails is sent the request without the email
     progress: true,
     mailFiles: true,
     t3Code: true,
+    drafts: true,
   };
   const older = viewEvent(event, view).payload;
   expect(older).toEqual({
@@ -3580,7 +3584,7 @@ it("#3617: with a team, a brief's list asks “Send this email?” of an email t
   addPerson(db);
   db.close();
   expect(await listed()).toMatchObject({ why: "approval", prompt: "Send this email?" });
-  // Its own card still names the account it would be sent from.
+  // The record keeps the card whole, for its person.
   expect(request.payload.prompt).toBe(`Send this email from ${DESK}?`);
   expect(await s.answer(s.me, "request.skip", request)).toMatchObject({ ok: true });
   await reply;

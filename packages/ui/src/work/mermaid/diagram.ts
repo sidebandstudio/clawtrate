@@ -10,7 +10,7 @@ import {
 import { drawFlowchart, layoutFlowchart, parseFlowchart, problemsOf } from "./flowchart.ts";
 import { drawPie, layoutPie, parsePie, pieData, pieProblems, type PieData } from "./pie.ts";
 import { DiagramRefused, drawSequence, layoutSequence, parseSequence } from "./sequence.ts";
-import { checkedColours, type Colours, type Measure } from "./svg.ts";
+import { checkedColours, type Colours, decoded, type Measure } from "./svg.ts";
 import { MERMAID_WORDS } from "./words.ts";
 
 export type DiagramAnswer =
@@ -43,15 +43,17 @@ function withoutFrontMatter(source: string): string {
 
 /**
  * The title a front matter block gives (`title: …`), as plain text; every other key there (a
- * theme, a configuration) is never read.
+ * theme, a configuration), and a title inside one, is never read.
  */
 export function frontMatterTitle(source: string): string | null {
   const lines = source.split(/\r\n|\r|\n/);
   const first = lines.findIndex((each) => each.trim() !== "");
   if (first === -1 || lines[first]!.trim() !== "---") return null;
+  const margin = /^\s*/.exec(lines[first]!)![0];
   for (let at = first + 1; at < lines.length && lines[at]!.trim() !== "---"; at += 1) {
+    if (!lines[at]!.startsWith(`${margin}title:`)) continue;
     const match = /^title:\s*(.+)$/.exec(lines[at]!.trim());
-    if (match) return match[1]!.replace(/^(["'])(.*)\1$/, "$2").trim() || null;
+    if (match) return decoded(match[1]!.replace(/^(["'])(.*)\1$/, "$2")).trim() || null;
   }
   return null;
 }

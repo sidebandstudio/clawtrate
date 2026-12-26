@@ -32,3 +32,7 @@ export interface ObjectNamespace {
   idFromName(name: string): unknown;
   get(id: unknown): { fetch(url: string, init: RequestInit): Promise<Response> };
 }
+/** Cloudflare's own counter: roughly, and for each of its data centers alone. */
+export interface RateLimit {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}

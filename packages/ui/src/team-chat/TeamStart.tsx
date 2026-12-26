@@ -47,7 +47,8 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
     state.botTeams?.find((each) => each.id === chat.teamId),
   );
   const mayOpen = useClawtrateSelector(
-    ({ connection }) => connection.status === "connected" && connection.canOperate,
+    ({ connection }) =>
+      connection.status === "connected" && connection.canOperate && !connection.onlyReads,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

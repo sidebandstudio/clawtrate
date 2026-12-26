@@ -8,13 +8,9 @@
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
   - status
-  - status:
-    - heading "studio isn't one of your known SSH hosts yet." [level=2]
-    - paragraph: Run this once in Terminal and accept it, then press Try again.
-  - code: ssh studio
-  - button "Copy command"
+  - status: studio is waiting for your OK. Press Connect to check that it's still the same computer.
+  - button "Connect"
   - status
-  - button "Try again"
   - button "Routines"
   - button "studio, not connected."
   - button "Settings"

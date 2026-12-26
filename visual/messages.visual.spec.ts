@@ -11,6 +11,7 @@ import {
   openFixture,
   OTTO_DISK,
   paintedFinal,
+  repeatsAlone,
   settle,
   showList,
   SIZES,
@@ -977,6 +978,21 @@ test.describe("message actions", () => {
     await page.evaluate(() => (window as unknown as { refuse: () => void }).refuse());
     await expect(thread.locator(".thread-error")).toContainText("The gateway refused it.");
     await expect(input).toHaveValue("The first reply\ntyped meanwhile");
+  });
+
+  test("#5578: a held Enter sends no reply in a thread, and a new one does", async ({ page }) => {
+    await open(page);
+    await record(page);
+    await page.getByTestId("reply-quote").click();
+    const input = page.getByRole("dialog", { name: "Thread" }).getByTestId("thread-input");
+    const replies = async () => (await sent(page)).filter(({ type }) => type === "sendMessage");
+    await input.fill("Thanks.");
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    expect(await replies()).toEqual([]);
+    await expect(input).toHaveValue("Thanks.");
+    await page.keyboard.press("Enter");
+    await expect.poll(replies).toMatchObject([{ text: "Thanks." }]);
   });
 
   test("F-067: a reply refused after another thread was opened comes back to its own thread, not the one shown", async ({

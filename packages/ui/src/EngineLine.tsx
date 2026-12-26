@@ -3,12 +3,17 @@
 // A bot's own lines (one it made, its own rename, a change it made to Settings or to a routine) are
 // notes with their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `AddedLine`,
 // `SubscriptionLine`, `SettingLine`, `AskingOffLine`, `RoutineLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief
-// it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`);
-// what others changed of the bot is a quiet line to press (`BotChangedLine`).
+// it proposed is a card to turn on (`BriefProposal`), a bot team one to review (`TeamProposal`),
+// and a bot one to set up (`BotProposal`);
+// what others changed of the bot is a quiet line to press (`BotChangedLine`), and where the bot moved
+// here from a note that opens its Settings (`BotMovedLine`).
 import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
+import { botMovedLine } from "@clawtrate/engine/ask-words";
+import { awayWords } from "./background-engine.ts";
 import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
+import { providerName, untilWords } from "./bots/runs-on-words.ts";
 import {
   AddedLine,
   AskingOffLine,
@@ -18,12 +23,16 @@ import {
 } from "./bots/SettingLine.tsx";
 import { type BotSettingsPart, requestBotSettings } from "./bots/settings-request.ts";
 import { SkillLine } from "./bots/SkillLine.tsx";
+import { BotProposal } from "./bots/BotProposal.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
+import { useNowUntil } from "./bots/UsedUp.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
+import { useClawtrateSelector } from "./bridge.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
-import { computerLabel, machineName } from "./format.ts";
+import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { RoutineLine } from "./routines/RoutineLine.tsx";
+import { RunMissed } from "./routines/RunMissed.tsx";
 import { missedRunWords } from "./routines/schedule.ts";
 import { accountsEndedWords, engineLineWords, freshStartWords } from "./engine-lines.ts";
 
@@ -65,6 +74,30 @@ function BotChangedLine({
   );
 }
 
+/** The bot moved here from another computer: as what came with it, its Settings are one press away. */
+function BotMovedLine({ line, bot }: { line: Extract<Line, { kind: "bot-moved" }>; bot: string }) {
+  return (
+    <section
+      className="c-composer-note name-line engine-note"
+      data-tone="neutral"
+      aria-label={`${bot}'s move`}
+      data-testid="engine-line"
+    >
+      <p className="name-line-words">{botMovedLine(bot, line)}</p>
+      <div className="name-line-actions">
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => requestBotSettings(line.botId, "settings")}
+        >
+          Bot settings
+        </button>
+      </div>
+    </section>
+  );
+}
+
 /** Where a changed thing is, in the bot's Settings. */
 const CHANGED_OPENS: Record<BotChangedPart["what"], BotSettingsPart> = {
   instructions: "instructions",
@@ -77,15 +110,35 @@ const CHANGED_OPENS: Record<BotChangedPart["what"], BotSettingsPart> = {
   asking: "ask-first",
 };
 
-export function MissedRunLine({ line }: { line: MissedRun }) {
+export function MissedRunLine({
+  line,
+  announce,
+}: {
+  line: MissedRun;
+  announce: (text: string) => void;
+}) {
   const { connection } = useCardEnv();
   const now = useMinuteClock();
-  const words = missedRunWords(line, now, computerLabel(connection.computer));
+  const accounts = useClawtrateSelector((state) => state.accounts.accounts);
+  const { plan } = line;
+  const account = plan && accounts.find((each) => each.subscription === plan.id);
+  const ahead = useNowUntil([plan?.until]) < (plan?.until ?? 0);
+  const words = missedRunWords(
+    line,
+    now,
+    `${connection.computer ?? "this computer"} ${awayWords(connection)}`,
+    plan && {
+      plan: account ? providerName(account, accounts) : plan.name,
+      // The clock alone on the day it was due, however much later the line is read.
+      until: untilWords(plan.until, line.dueAt ?? now),
+      still: ahead && account?.out?.skips === true,
+    },
+  );
   if (words === null) return null;
   return (
-    <p className="event-line engine-line" data-side="center" data-testid="engine-line">
+    <RunMissed line={line} announce={announce}>
       {words}
-    </p>
+    </RunMissed>
   );
 }
 
@@ -125,11 +178,14 @@ export function EngineLine({
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
   if (line.kind === "bot-renamed") return <OwnRenameLine line={line} />;
   if (line.kind === "bot-changed") return <BotChangedLine line={line} bot={bot} />;
+  if (line.kind === "bot-moved") return <BotMovedLine line={line} bot={bot} />;
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
   if (line.kind === "brief-proposed")
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "bot-team-proposed")
     return <TeamProposal line={line} bot={bot} messageId={messageId} />;
+  if (line.kind === "bot-proposed")
+    return <BotProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "runs-on-changed")
     return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
   if (line.kind === "subscription-added") return <AddedLine line={line} bot={bot} />;
@@ -145,7 +201,7 @@ export function EngineLine({
   if (line.kind === "accounts-ended") return <AccountsEndedLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
-    const words = freshStartWords(line.product, line.at, bot);
+    const words = freshStartWords(line, bot);
     return (
       <p className="fresh-start" data-testid="fresh-start">
         <span>{words.title}</span>

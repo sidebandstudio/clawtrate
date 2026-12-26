@@ -11,10 +11,10 @@ import { atStart } from "../format.ts";
 /** What Raw reads beyond the call: the engine's step and run for it, and its whole payload. */
 export type RawEnv = {
   sessionKey: string;
-  /** The engine's step for a call, and its run's id, when it has one. */
-  stepOf: (callId: string) => { step: Step; runId: string } | undefined;
-  /** A step's raw payload, read whole when needed. */
-  rawState: (stepId: string) => StepRawState;
+  /** The engine's step a call was read from, and its run's id (`CallSteps.of`). */
+  stepOf: (call: Pick<ActionCall, "id" | "runId">) => { step: Step; runId: string } | undefined;
+  /** A step's raw payload, of its run when named, read whole when needed. */
+  rawState: (stepId: string, runId?: string) => StepRawState;
   /** On the engine, the machine the call ran on, named where the gateway was. */
   on?: string | undefined;
 };
@@ -31,7 +31,7 @@ export function rawContentOf(
   call: ActionCall,
   env: RawEnv,
 ): { content: RawContent; load: () => void } {
-  const found = env.stepOf(call.id);
+  const found = env.stepOf(call);
   const open = call.status === "running" || call.status === "waiting" || call.status === "review";
   const timing = [
     { label: "Started", value: timeOf(call.startedAt) },
@@ -84,7 +84,7 @@ export function rawContentOf(
       },
     };
   }
-  const state = env.rawState(found.step.id);
+  const state = env.rawState(found.step.id, found.runId);
   if (state.state === "pending") return { content: state.content, load: state.load };
   const raw: StepRaw | null = state.raw;
   const notes: string[] = [];
@@ -147,7 +147,9 @@ export function rawContentOf(
     } else if (!open)
       missing.push({ label: "Result", text: "This app keeps no result for this call." });
   }
-  if (!("args" in parts) && !("result" in parts) && !("error" in parts) && !open)
+  // A connected service's call is named by its row in words, so its own name always stands here.
+  const named = found.step.service !== undefined;
+  if (!("args" in parts) && !("result" in parts) && !("error" in parts) && !open && !named)
     return {
       load: state.load,
       content: {
@@ -176,7 +178,7 @@ export function thoughtRaw(
   thought: Thought,
   env: Pick<RawEnv, "rawState" | "sessionKey" | "on">,
 ): { content: RawContent; load: () => void } {
-  const states = thought.segments.map((segment) => env.rawState(segment.id));
+  const states = thought.segments.map((segment) => env.rawState(segment.id, segment.runId));
   const pending = states.find((s) => s.state === "pending");
   const load = () => states.forEach((s) => s.load());
   if (pending && pending.state === "pending") return { content: pending.content, load };

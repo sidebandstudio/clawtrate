@@ -1,6 +1,8 @@
 // A new task's chat before the task exists (visual-language.md, section 8, "A new task with no
 // messages"): the bot's avatar and name and what Send does, with the composer ready where
-// the connection writes, and the read-only line with its request for access where it doesn't.
+// the connection writes, and the read-only line with its request for access where it doesn't. With
+// a team, for a bot that takes no message of a Member's, a line says why in the composer's place,
+// and on a device nobody marked yet the line that says so, with Mark as yours (`OthersChat`).
 // The first message creates the task by core's rules (`createTask`): one task however often Send
 // is pressed. While core creates it, the message shows with what became of it
 // (`creationRow`): refused, Send again under the same key or Dismiss; not known, core's warning
@@ -11,7 +13,7 @@
 // for the task.
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
-import { useLayoutEffect, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
@@ -20,10 +22,11 @@ import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
+import { OthersChat, useMarkOffered } from "../components/OthersChat.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { NavBar, useNavBar } from "../components/NavBar.tsx";
+import { NavBar, NavBarScreen } from "../components/NavBar.tsx";
 import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
 import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChevronIcon } from "../components/icons.tsx";
@@ -31,7 +34,13 @@ import { StatusStrip } from "../components/Strip.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
 import { secondaryLine, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
-import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presentation/composer.ts";
+import {
+  chatHere,
+  COMPOSER_WORDS,
+  newTaskBody,
+  refusalWords,
+  sendWait,
+} from "../presentation/composer.ts";
 import { creationRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -46,6 +55,7 @@ export function NewTask({
   backLabel,
   choices,
   onSwitch,
+  onOwnMark,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -55,9 +65,22 @@ export function NewTask({
   backLabel?: string | undefined;
   choices?: Bot[] | undefined;
   onSwitch?: (botId: string) => void;
+  /** Opens this device's row in Settings, where it can be marked as the owner's. */
+  onOwnMark?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
-  const navBar = useNavBar();
+  const bar = useContext(NavBarScreen);
+  const navBar = bar !== null;
+  // The field takes the focus once the push has ended: a keyboard raised as the page slides in
+  // empties the bar's Back as the slide ends, and iOS draws it again (#3220).
+  const [arrived, setArrived] = useState(!bar?.onShown);
+  useEffect(() => {
+    const stop = bar?.onShown?.(() => {
+      stop?.();
+      setArrived(true);
+    });
+    return stop;
+  }, [bar]);
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the page keeps clear of it.
   const rail = useVerticalBar();
@@ -69,6 +92,8 @@ export function NewTask({
   useLayoutEffect(() => () => drafts.closeNew(field), [drafts, field]);
   const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const writes = canOperate(state.connection);
+  const marks = useMarkOffered(state.connection.onlyReads === true, state.connection);
+  const others = chatHere({}, state.connection, marks && onOwnMark !== undefined).bar;
   const connected = state.connection.status === "connected";
   // The gateway this screen was opened on: its bot's new task goes only there.
   const opened = useOpenedOn(state.connection);
@@ -177,14 +202,16 @@ export function NewTask({
             <Txt testID="new-task-name" weight="medium" accessibilityRole="header">
               {redact(bot.name)}
             </Txt>
-            <Txt
-              testID="new-task-hint"
-              size={S["text-sm"]}
-              color="text-faint"
-              style={{ textAlign: "center" }}
-            >
-              {redact(newTaskBody(bot.name))}
-            </Txt>
+            {!others && !(writes && bot.cantChat) && (
+              <Txt
+                testID="new-task-hint"
+                size={S["text-sm"]}
+                color="text-faint"
+                style={{ textAlign: "center" }}
+              >
+                {redact(newTaskBody(bot.name))}
+              </Txt>
+            )}
           </View>
           {creations.map((each) => {
             const row = creationRow(
@@ -235,7 +262,26 @@ export function NewTask({
         </ScrollView>
       </View>
       <KeyboardPadding automaticOffset={navBar}>
-        {writes ? (
+        {others ? (
+          <OthersChat bar={others} stop={null} onNewChat={undefined} onMark={onOwnMark} />
+        ) : writes && bot.cantChat ? (
+          <View
+            testID="cant-chat"
+            accessible
+            style={{
+              marginHorizontal: S["space-4"],
+              marginBottom: S["space-2"],
+              paddingHorizontal: S["space-4"],
+              paddingVertical: S["space-3"],
+              borderRadius: 24,
+              backgroundColor: c["bg-bubble"],
+            }}
+          >
+            <Txt size={S["text-sm"]} color="text-muted">
+              {COMPOSER_WORDS.cantChat}
+            </Txt>
+          </View>
+        ) : writes ? (
           <Composer
             bot={bot}
             taskKey={null}
@@ -245,7 +291,7 @@ export function NewTask({
             opened={opened}
             wait={wait}
             draft={draft}
-            autoFocus
+            autoFocus={arrived}
             outside={outside}
             onCreated={onCreated}
           />

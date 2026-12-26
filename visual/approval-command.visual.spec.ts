@@ -1,7 +1,7 @@
 // A bot asks to run a command (#4918): the card shows the command's start under its title, three
-// lines at most with "…" where it is cut, over the bot's description, and all of it in Details, at
-// 1440 and at phone width, dark then light. The cards are the engine client's own fold of made-up
-// requests (packages/engine-client/src/fold/cards.ts).
+// lines at most with "…" where it is cut, under the bot's description, which is cut the same way
+// (#5255), and all of both in Details, at 1440 and at phone width, dark then light. The cards are
+// the engine client's own fold of made-up requests (packages/engine-client/src/fold/cards.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { AgentRequest } from "../packages/engine/src/wire/frames.ts";
@@ -22,16 +22,17 @@ const MANY = [
   "rm north.csv south.csv east.csv",
 ].join("\n");
 const REASON = "Packs the season's photos into one file.";
+const LONG_REASON = `${REASON}${" It goes bed by bed, so nothing is missed.".repeat(80)}`;
 
 /** Otto's task with one card that asks to run the command. */
-async function asked(page: Page, command: string, theme: "dark" | "light") {
+async function asked(page: Page, command: string, theme: "dark" | "light", reason = REASON) {
   const request: AgentRequest = {
     id: "approval",
     taskId: TASK,
     turnId: "turn-1",
     kind: "approval",
-    prompt: `${REASON}\n${command}`,
-    action: { kind: "command", command, reason: REASON, exact: true },
+    prompt: `${reason}\n${command}`,
+    action: { kind: "command", command, reason, exact: true },
     options: [
       { id: "allow_once", label: "Allow" },
       { id: "decline", label: "Decline" },
@@ -87,7 +88,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.use(contextFor(size));
 
     for (const theme of ["dark", "light"] as const) {
-      test(`#4918: a short command stands whole over the bot's description, in ${theme}`, async ({
+      test(`#4918: a short command stands whole under the bot's description, in ${theme}`, async ({
         page,
       }) => {
         const { card, face } = await asked(page, SHORT, theme);
@@ -122,6 +123,41 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(card, `approval-command-many-${theme}-${size.name}.png`);
       });
     }
+
+    test("#5255: under a very long description the command stays in view, whole or cut, with Allow focused", async ({
+      page,
+    }) => {
+      // The least height the desktop app's window has (`minHeight` in `window-bounds.ts`).
+      await page.setViewportSize({ width: size.width, height: 560 });
+      for (const command of [LONG, SHORT]) {
+        const { card, face } = await asked(page, command, "dark", LONG_REASON);
+        await page.getByTestId("needs-you").getByRole("button", { name: "Review" }).click();
+        const allow = card.locator('[data-decision="allow-once"]');
+        await expect(allow).toBeFocused();
+        await expect(allow).toBeInViewport({ ratio: 1 });
+        await expect(face).toBeInViewport({ ratio: 1 });
+        // Nothing of the page lies over it: its first and last lines are what is there to see.
+        await expect
+          .poll(() =>
+            face.evaluate((node) => {
+              const { left, top, bottom } = node.getBoundingClientRect();
+              return [top + 4, bottom - 4].map((y) =>
+                node.contains(document.elementFromPoint(left + 4, y)),
+              );
+            }),
+          )
+          .toEqual([true, true]);
+        const reason = card.locator(".request-reason");
+        expect(await lines(reason)).toEqual({ shown: 3, more: true });
+        expect(await drawsMark(reason)).toBe(true);
+      }
+      const card = page.getByTestId("transcript").getByTestId("approval-card");
+      await picture(card, `approval-command-reason-long-dark-${size.name}.png`);
+      const whole = card.locator(".request-full dd").first();
+      await expect(whole).toBeHidden();
+      await card.getByText("Details", { exact: true }).click();
+      await expect(whole).toHaveText(LONG_REASON);
+    });
 
     test("#4918: a cut that falls at a line break has its mark too", async ({ page }) => {
       // The first line takes two, so the second is the last that shows.

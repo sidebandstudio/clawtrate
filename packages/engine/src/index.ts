@@ -117,6 +117,7 @@ export {
 export {
   createTurnRunner,
   FAILURE_TEXT_MAX_CHARS,
+  begunAnewLine,
   carriedOnLine,
   FRESH_CONVERSATION_LINE,
   MODEL_REFUSED_LINE,
@@ -212,6 +213,7 @@ export {
   awayStarter,
   FOLLOW_LOOK_MS,
   INSTALL_HOLD_MS,
+  LOCK_TRY_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
   LOOK_DEADLINE_MS,
@@ -233,7 +235,13 @@ export {
   type StartSetUpProgram,
   type SubscriptionLook,
 } from "./agents/setup.ts";
-export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
+export {
+  installLine,
+  signInCommand,
+  signInNeededLine,
+  signInWithoutPluginsLine,
+  withInstallerFolders,
+} from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
 export {
   EngineHeldError,
@@ -249,6 +257,7 @@ export {
   TUNNEL_FOLLOW_LOOK_MS,
   TUNNEL_HOST_FRESH_MS,
   TUNNEL_LOOK_AGAIN_MS,
+  TUNNEL_OFF_LOOK_MS,
   TUNNEL_PORTS,
   TUNNEL_RECORD,
   type TunnelOffAnswer,
@@ -257,9 +266,8 @@ export {
   type TunnelStarter,
 } from "./tunnel/tunnel.ts";
 export { TAILSCALE_FORMS } from "./tunnel/tailscale.ts";
-export { ciaoBonjour } from "./lan/ciao.ts";
 export type { LanSetUp } from "./lan/lan.ts";
-export type { ShellTunnel, TunnelReason } from "./wire/frames.ts";
+export type { DeviceTunnel, ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";
 export { ENGINE_RULES } from "./rules.ts";
 export {

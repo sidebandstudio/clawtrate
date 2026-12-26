@@ -18,6 +18,7 @@ describe("a diagram's first view", () => {
     expect(fitScale(686, 0)).toBe(1);
     expect(fitScale(0, 300)).toBe(1);
     expect(fitScale(Number.NaN, 300)).toBe(1);
+    expect(fitScale(686, Number.NaN)).toBe(1);
   });
 
   it("F-639: Open larger is offered exactly when its words are drawn smaller than the app's smallest text", () => {

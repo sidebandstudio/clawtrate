@@ -1,0 +1,30 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 5:39 PM
+  - group "You":
+    - paragraph: Send this week's disk report to the ferry office.
+  - toolbar "Actions for your message":
+    - button "Add a reaction to your message"
+    - button "Reply in a thread to your message"
+    - button "More for your message"
+  - group:
+    - img "Clawtrate"
+    - text: Waiting to use a tool Waiting for Robin
+  - region "Waiting for approval":
+    - heading "Waiting for approval" [level=2]
+    - paragraph: Only Robin can send this email.
+    - article "The email":
+      - term: From
+      - definition: desk@example.com
+      - term: To
+      - definition: ferry@example.com
+      - term: Cc
+      - definition: dock@example.com
+      - term: Bcc
+      - definition: keeper@example.com
+      - heading "Disk report for the week" [level=3]
+      - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
+    - button "Don’t send"
+  - group "Otto, waiting for Robin.": Waiting for Robin · 1 action
+  - status

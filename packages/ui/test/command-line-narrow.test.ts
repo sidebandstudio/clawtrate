@@ -139,6 +139,7 @@ describe("the engine's own tool rows", () => {
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],
+    ["check_bot", "check a bot", "Checking a bot", "Checked a bot"],
     [
       "list_subscriptions",
       "list the subscriptions",
@@ -152,8 +153,29 @@ describe("the engine's own tool rows", () => {
       "Reading the models again",
       "Read the models again",
     ],
+    [
+      "remove_subscription",
+      "remove a subscription",
+      "Removing a subscription",
+      "Removed a subscription",
+    ],
+    [
+      "rename_subscription",
+      "rename a subscription",
+      "Renaming a subscription",
+      "Renamed a subscription",
+    ],
     ["add_subscription", "add a subscription", "Adding a subscription", "Added a subscription"],
+    ["install_agent", "install an agent", "Waiting for an agent to install", "Installed an agent"],
     ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
+    ["check_for_update", "look for an update", "Looking for an update", "Looked for an update"],
+    [
+      "update_clawtrate",
+      "set Clawtrate to update",
+      "Setting Clawtrate to update",
+      "Set Clawtrate to update",
+    ],
+    ["cancel_update", "call off the update", "Calling off the update", "Called off the update"],
     ["list_computers", "list your computers", "Listing your computers", "Listed your computers"],
     [
       "connect_computer_again",
@@ -161,6 +183,43 @@ describe("the engine's own tool rows", () => {
       "Connecting a computer again",
       "Connected a computer again",
     ],
+    ["remove_skill", "change its skills", "Changing its skills", "Changed its skills"],
+    ["rename_computer", "rename a computer", "Renaming a computer", "Renamed a computer"],
+    ["add_computer", "add a computer", "Adding a computer", "Added a computer"],
+    ["remove_computer", "remove a computer", "Removing a computer", "Removed a computer"],
+    [
+      "read_app_settings",
+      "read the app's settings",
+      "Reading the app's settings",
+      "Read the app's settings",
+    ],
+    [
+      "change_app_setting",
+      "change an app setting",
+      "Changing an app setting",
+      "Changed an app setting",
+    ],
+    [
+      "check_app_update",
+      "look for an app update",
+      "Looking for an app update",
+      "Looked for an app update",
+    ],
+    [
+      "open_voice_settings",
+      "wait for a speech key",
+      "Waiting for a speech key",
+      "Waited for a speech key",
+    ],
+    [
+      "list_devices",
+      "list your paired devices",
+      "Listing your paired devices",
+      "Listed your paired devices",
+    ],
+    ["rename_device", "rename a device", "Renaming a device", "Renamed a device"],
+    ["remove_device", "remove a device", "Removing a device", "Removed a device"],
+    ["turn_sharing_off", "turn off sharing", "Turning off sharing", "Turned off sharing"],
     ["save_gmail_draft", "save a draft", "Saving a draft", "Saved a draft"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
@@ -300,6 +359,22 @@ describe("the engine's own tool rows", () => {
     expect(said).toEqual(["Signed in to an agent"]);
   });
 
+  it("#3873: an install's row names the agent in every state, and a stopped run only stopped waiting for it", () => {
+    const label = (change: Partial<ActionCall>) =>
+      classed(
+        drawn({ ...own("t", "install_agent"), engineTitle: "Codex", ...change }, engine),
+        "action-object",
+      )[0]!.children;
+    expect(label({ status: "running", text: null })).toEqual(["Waiting for Codex to install"]);
+    expect(label({ status: "stopped" })).toEqual(["Stopped waiting for Codex to install"]);
+    expect(label({})).toEqual(["Installed Codex"]);
+    expect(label({ existed: true })).toEqual(["Already installed Codex"]);
+    // Its installer may still run after 15 minutes, or after a Stop: never "Couldn't".
+    expect(label({ isError: true, text: "It may still finish by itself." })).toEqual([
+      "Tried to install Codex",
+    ]);
+  });
+
   it("#4471: a saved draft's row says who the engine recorded it is to, never whom the call named", () => {
     const label = (change: Partial<ActionCall>) =>
       classed(drawn({ ...own("t", "save_gmail_draft"), ...change }, engine), "action-object")[0]!
@@ -332,6 +407,16 @@ describe("the engine's own tool rows", () => {
     ]);
     const no = "Google refused the request on desk@example.com.";
     expect(said({ text: no })).toEqual(["Couldn't save a draft", no]);
+  });
+
+  it("#3617: someone else's draft that may be there says the bot tried to save it, and never to whom", () => {
+    const said = (change: Partial<ActionCall>) =>
+      classed(
+        drawn({ ...own("t", "save_gmail_draft"), isError: true, ...change }, engine),
+        "action-object",
+      )[0]!.children;
+    expect(said({ mayBeSaved: true })).toEqual(["Tried to save a draft"]);
+    expect(said({})).toEqual(["Couldn't save a draft"]);
   });
 
   it("a failed call's words alone never mean a refusal", () => {

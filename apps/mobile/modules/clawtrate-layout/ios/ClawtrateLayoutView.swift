@@ -52,6 +52,7 @@ final class ClawtrateLayoutView: ExpoView {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     sent = nil
+    if let window { ClawtrateSwitchTaps.install(in: window) }
     installVerticalBarWhenAttached()
     report()
   }

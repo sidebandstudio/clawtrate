@@ -2,9 +2,12 @@
 // is a gap in a line and a dash in the table, never 0: before the engine began counting, where the
 // runs reported nothing, or, for the API equivalent, where nothing has a price.
 import {
+  avatarFor,
   DELETED_BOTS,
   UNKNOWN_ACCOUNT,
   usageView,
+  type AvatarColor,
+  type Bot,
   type UsageGrouping,
   type UsageHistory,
   type UsageHistoryRow,
@@ -314,23 +317,54 @@ export function drawnLines(
 /** The colours a line can have (`--u-tone-1` and on, usage-page.css). */
 export const TONES = 6;
 
+/** The line's colour nearest each colour a bot can have; black, white and grey have none. */
+const AVATAR_TONES: Partial<Record<AvatarColor, number>> = {
+  green: 1,
+  teal: 1,
+  lime: 1,
+  violet: 2,
+  orchid: 2,
+  magenta: 2,
+  yellow: 3,
+  blue: 4,
+  sky: 4,
+  navy: 4,
+  pink: 6,
+};
+
+/** The colour of a bot's own creature, as a line has it; undefined where it has none. */
+export function ownTone(bot: Pick<Bot, "id" | "avatarUrl"> | undefined): number | undefined {
+  const avatar = bot && avatarFor(bot);
+  return avatar?.kind === "creature" ? AVATAR_TONES[avatar.choice.color] : undefined;
+}
+
 /**
- * Each key's colour, by its place in `order`, so it stays the same whatever is chosen; two of those
- * `shown` together never share one.
+ * Each key's colour, so it stays the same whatever is chosen: its `own` where that is free among
+ * the six it is listed with in `order`, else the next one free. Two of those `shown` together
+ * never share one.
  */
 export function tonesOf(
   order: readonly string[],
   shown: readonly string[],
+  own: (key: string) => number | undefined = () => undefined,
 ): (key: string) => number {
+  const given = new Map<string, number>();
+  for (let from = 0; from < order.length; from += TONES) {
+    const six = order.slice(from, from + TONES);
+    const free = new Set(Array.from({ length: TONES }, (_, i) => i + 1));
+    const give = (key: string, tone: number) => free.delete(tone) && given.set(key, tone);
+    for (const key of six) give(key, own(key) ?? 0);
+    for (const key of six) if (!given.has(key)) give(key, free.values().next().value!);
+  }
   const tones = new Map<string, number>();
   const taken = new Set<number>();
   for (const key of order.filter((each) => shown.includes(each)).slice(0, TONES)) {
-    let tone = (order.indexOf(key) % TONES) + 1;
+    let tone = given.get(key)!;
     while (taken.has(tone)) tone = (tone % TONES) + 1;
     taken.add(tone);
     tones.set(key, tone);
   }
-  return (key) => tones.get(key) ?? (Math.max(0, order.indexOf(key)) % TONES) + 1;
+  return (key) => tones.get(key) ?? given.get(key) ?? 1;
 }
 
 /** A limit window's name over its column: "5 hours", "3 days", "Weekly". */

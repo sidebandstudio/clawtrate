@@ -1,7 +1,7 @@
 // The package's scripts themselves, run with `sh -c` on this computer in a scratch home. The `PATH`
 // holds only links to the standard tools the scripts name and stand-ins made here: no real `curl`
 // or `wget` is on it, so nothing can reach the network.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -27,6 +27,8 @@ import {
   REMOVE_SCRIPT,
   SCRIPTS,
   scriptCommand,
+  TUNNEL_RECORD,
+  TUNNEL_RECORD_LIMIT,
   VERSION_ANSWER_LIMIT,
 } from "../src/scripts.ts";
 
@@ -52,6 +54,7 @@ const TOOLS = [
   "ln",
   "sleep",
   "grep",
+  "tr",
 ];
 const TARGET = "darwin-arm64";
 
@@ -462,6 +465,30 @@ describe("the remove script", () => {
     expect(run(none, REMOVE_SCRIPT, [])?.get("linger")).toBe("unknown");
   });
 
+  it("#5139: reads the engine's Tailscale record as one line, and never one that is a link", () => {
+    const s = scratch();
+    const engineHome = join(s.home, ".clawtrate-engine");
+    const recordPath = join(engineHome, TUNNEL_RECORD);
+    mkdirSync(engineHome);
+    // None there: nothing said.
+    expect(run(s, REMOVE_SCRIPT, [])?.has("tunnel")).toBe(false);
+    // Its line breaks would be lines of the script's own: they are spaces.
+    writeFileSync(recordPath, '{"added":\n[]}\nresult=7:removed\nlinger=2:on\n');
+    const said = run(s, REMOVE_SCRIPT, []);
+    expect(said?.get("tunnel")).toBe('{"added": []} result=7:removed linger=2:on ');
+    expect(said?.get("linger")).not.toBe("on");
+    expect(readFileSync(recordPath, "utf8")).toContain("result=7:removed");
+    // A long one is read one byte past the limit, for the package to refuse.
+    writeFileSync(recordPath, "x".repeat(TUNNEL_RECORD_LIMIT * 2));
+    expect(run(s, REMOVE_SCRIPT, [])?.get("tunnel")).toHaveLength(TUNNEL_RECORD_LIMIT + 1);
+    // A link is not read, as the engine reads none.
+    const elsewhere = join(s.root, "elsewhere.json");
+    writeFileSync(elsewhere, '{"added":[]}');
+    rmSync(recordPath);
+    symlinkSync(elsewhere, recordPath);
+    expect(run(s, REMOVE_SCRIPT, [])?.has("tunnel")).toBe(false);
+  });
+
   it("leaves a ~/.local/bin link that points elsewhere", () => {
     const s = scratch();
     mkdirSync(join(s.home, ".local", "bin"), { recursive: true });
@@ -479,5 +506,21 @@ describe("the scripts", () => {
       expect(script).not.toMatch(/['\n\r!]/);
       expect(script).not.toContain("\\\\");
     }
+  });
+
+  it("#5582: each that runs the engine's program ends with 127 where there is none, in macOS's sh too", () => {
+    const s = scratch();
+    const runs = /exec (?="\$HOME\/)/;
+    const those = SCRIPTS.filter((script) => runs.test(script));
+    expect(those.length).toBeGreaterThan(5);
+    for (const script of those)
+      // As given, and as macOS's `sh` goes on from an `exec` that found nothing: with 126.
+      for (const each of [script, script.replace(runs, "exit 126; $&")]) {
+        const { status } = spawnSync("/bin/sh", ["-c", scriptCommand(each, [])], {
+          env: { HOME: s.home, PATH: s.bin },
+          timeout: 30_000,
+        });
+        expect(status, each).toBe(127);
+      }
   });
 });

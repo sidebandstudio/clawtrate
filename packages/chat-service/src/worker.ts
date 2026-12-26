@@ -1,7 +1,13 @@
 // The service on Cloudflare: a Worker in front of one Durable Object for each room. An engine's
 // socket stays open while its object rests, and everything an object must remember then is in its
 // store or with the socket.
-import type { ObjectNamespace, ObjectState, ObjectStorage, WorkerSocket } from "./cloudflare.ts";
+import type {
+  ObjectNamespace,
+  ObjectState,
+  ObjectStorage,
+  RateLimit,
+  WorkerSocket,
+} from "./cloudflare.ts";
 import { createSeal } from "./crypto.ts";
 import {
   createHandler,
@@ -13,6 +19,7 @@ import {
   EngineRoom,
   engineIdOf,
   ListenerRoom,
+  networkOf,
   type DayPort,
   type EnginePort,
   type Handler,
@@ -34,6 +41,8 @@ export interface Env {
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;
   SLACK_SIGNING_SECRET?: string;
+  /** `on`: a bot may read its linked channel, where its person lets it. Anything else is off. */
+  SLACK_READ_CHANNEL?: string;
   DISCORD_APPLICATION_ID?: string;
   DISCORD_PUBLIC_KEY?: string;
   DISCORD_CLIENT_SECRET?: string;
@@ -44,6 +53,8 @@ export interface Env {
   ENGINES: ObjectNamespace;
   INSTALLATIONS: ObjectNamespace;
   LISTENER: ObjectNamespace;
+  /** The sockets of one address in a minute, over all instances of this Worker in a data center. */
+  SOCKETS: RateLimit;
 }
 
 const ROOM = "x-clawtrate-room";
@@ -59,13 +70,16 @@ const ENGINE_CALLS = [
   "fileOf",
   "openLink",
   "placeSeen",
+  "readOver",
   "returned",
   "revoked",
+  "takeBack",
   "unrevoked",
 ] as const satisfies (keyof EnginePort)[];
 const LISTENER_CALLS = ["call"] as const satisfies (keyof ListenerPort)[];
 const INSTALLATION_CALLS = [
   "away",
+  "discordDeleted",
   "discordFile",
   "discordHeard",
   "discordInteraction",
@@ -76,9 +90,13 @@ const INSTALLATION_CALLS = [
   "fileTarget",
   "heardFile",
   "heardFileSent",
+  "held",
   "install",
   "hold",
   "link",
+  "read",
+  "readOff",
+  "readOn",
   "release",
   "removed",
   "send",
@@ -147,6 +165,7 @@ function partsOf(env: Env): Parts {
     SLACK_CLIENT_ID: clientId,
     SLACK_CLIENT_SECRET: clientSecret,
     SLACK_SIGNING_SECRET: signingSecret,
+    SLACK_READ_CHANNEL: readChannel,
     DISCORD_APPLICATION_ID: applicationId,
     DISCORD_PUBLIC_KEY: publicKey,
     DISCORD_CLIENT_SECRET: discordSecret,
@@ -159,7 +178,14 @@ function partsOf(env: Env): Parts {
     settings: {
       origin: new URL(env.CHAT_ORIGIN).origin,
       ...(clientId && clientSecret && signingSecret
-        ? { slack: { clientId, clientSecret, signingSecret } }
+        ? {
+            slack: {
+              clientId,
+              clientSecret,
+              signingSecret,
+              ...(readChannel === "on" && { reads: true as const }),
+            },
+          }
         : {}),
       ...(applicationId && publicKey && discordSecret
         ? {
@@ -377,13 +403,16 @@ export default {
 };
 
 async function answered(request: Request, env: Env): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const { origin, pathname } = new URL(request.url);
+  // The page in front has addresses of its own as well, one for each time it was put up.
+  if (origin !== new URL(env.CHAT_ORIGIN).origin) return new Response(null, { status: 404 });
   const listens = pathname === LISTENER_PATH && Boolean(env.DISCORD_LISTENER_KEY);
   const id = listens ? LISTENER : engineIdOf(pathname);
   if (id !== null) {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       return new Response(null, { status: 426 });
-    if (!sockets(request.headers.get("cf-connecting-ip") ?? ""))
+    const network = networkOf(request.headers.get("cf-connecting-ip") ?? "");
+    if (!sockets(network) || !(await env.SOCKETS.limit({ key: network })).success)
       return new Response(null, { status: 429 });
     meterOf(env).count("rooms");
     const rooms = listens ? env.LISTENER : env.ENGINES;

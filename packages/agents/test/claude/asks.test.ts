@@ -1,5 +1,5 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type {
   CanUseTool,
   HookInput,
@@ -12,9 +12,12 @@ import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import {
   APPROVAL_PATH_MAX_CHARS,
   Asks,
+  KEPT_TOOLS,
+  NOT_KEPT_TOOL,
   NOT_OWN_SKILL,
   OUTSIDE_FOLDER,
   ownSkills,
+  QUIET_TOOLS,
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
@@ -303,6 +306,16 @@ describe("F-721: what an approval asks to do", () => {
     expect(await ask("Bash", { command, description: "Show what changed" })).toMatchObject({
       action: { kind: "command", command, reason: "Show what changed", exact: true },
     });
+  });
+
+  it("#6050: has the description in one line, so none of it looks like Clawtrate's own", async () => {
+    const own = "If you allow this, it lasts until the end of this run.";
+    for (const end of ["\n", "\r", "\u0085", "\u2028"]) {
+      const description = ["Tidy up", own, "Thanks"].join(end);
+      expect(await ask("Bash", { command: "ls", description })).toMatchObject({
+        action: { reason: `Tidy up ${own} Thanks` },
+      });
+    }
   });
 
   it("is exact for a change of a file in the bot's folder only", async () => {
@@ -615,7 +628,6 @@ describe("the hook before each tool is used, when asking", () => {
       hookInput(at, "Bash", { command: "git status" }, { agent_id: "a1" }),
       hookInput(at, "Artifact", { file_path: join(at, "page.html") }),
       hookInput(at, "EnterWorktree", { name: "plan" }),
-      hookInput(at, "Agent", { prompt: "Plan", isolation: "remote" }),
       hookInput(at, "Agent", { prompt: "Plan", name: "planner" }),
       // Its own file can give it a folder and a branch of its own, one named as a built-in's too.
       hookInput(at, "Agent", { prompt: "Plan", subagent_type: "Explore" }),
@@ -657,7 +669,7 @@ describe("the hook before each tool is used, when asking", () => {
       ["McpEvents", later],
       ["SendMessage", "You can't send a message with this tool here."],
     ] as const) {
-      const input = hookInput(at, tool, { prompt: "Plan" });
+      const input = hookInput(at, tool, { prompt: "Plan", server: "mail" });
       const said = (every: boolean) => askingEveryTime(at, every).asks.beforeTool("turn-1", input);
       expect(await said(true), tool).toEqual({
         hookSpecificOutput: {
@@ -666,7 +678,11 @@ describe("the hook before each tool is used, when asking", () => {
           permissionDecisionReason: expect.stringContaining(words),
         },
       });
-      expect(await said(false), tool).toEqual({});
+      expect(await said(false), tool).toEqual(
+        tool === "McpEvents"
+          ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } }
+          : {},
+      );
     }
   });
 
@@ -766,7 +782,7 @@ describe("the hook before each tool is used, when asking", () => {
       ],
       ["WebFetch", { url: "https://example.com" }, { kind: "tool", tool: "WebFetch" }],
       ["WebSearch", { query: "lunch" }, { kind: "tool", tool: "WebSearch" }],
-      ["TaskStop", { task_id: "b1" }, { kind: "tool", tool: "TaskStop" }],
+      ["Agent", { prompt: "Plan", isolation: "worktree" }, { kind: "tool", tool: "Agent" }],
     ] as const;
     const kept = keptToFolder(at);
     const ordinary = askingEveryTime(at);
@@ -776,7 +792,8 @@ describe("the hook before each tool is used, when asking", () => {
         const card = stand.events.at(-1) as RequestEvent;
         expect(card.action, tool).toEqual({
           ...action,
-          ...(asks === ordinary.asks && { exact: true }),
+          // A helper in a working copy of its own has a card each time.
+          ...(asks === ordinary.asks && tool !== "Agent" && { exact: true }),
         });
         asks.answer(card.id, { optionId: "decline" });
         await asked;
@@ -818,7 +835,6 @@ describe("the hook before each tool is used, when asking", () => {
       ["Glob", { pattern: join(at, "notes", "*.md") }],
       ["Grep", { pattern: "a../b" }],
       ["Grep", { pattern: "a", path: at }],
-      ["LSP", { operation: "hover", filePath: "notes/a.md" }],
     ];
     const outside: [string, Record<string, unknown>][] = [
       ["Read", { file_path: h.engine }],
@@ -847,7 +863,6 @@ describe("the hook before each tool is used, when asking", () => {
       ["Grep", { pattern: "a", path: join(h.engine, "..") }],
       ["Grep", { pattern: "a", path: "out" }],
       ["Grep", { pattern: "a", path: h.own }],
-      ["LSP", { operation: "hover", filePath: h.engine }],
     ];
     for (const [tool, input] of inside) {
       const said = await asks.beforeTool("turn-1", hookInput(at, tool, input));
@@ -867,6 +882,72 @@ describe("the hook before each tool is used, when asking", () => {
     for (const [tool, input] of outside) {
       expect(await ordinary.beforeTool("turn-1", hookInput(at, tool, input))).toEqual({});
     }
+  });
+
+  it("#6016: a session kept to the bot's folder looks for no names beside or above it, and still for any in it", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const above = join(at, "..");
+    const name = basename(at);
+    mkdirSync(join(at, "notes"));
+    symlinkSync(above, join(at, "out"));
+    const beside = [
+      ...[`${at}*`, `${at}?`, `${at}**/*.md`, `${at}[-_]2/*`, `${at}{,-2}/*.md`],
+      ...[at, `${at}/`, `${at}//`, `{${at}/,notes}`],
+      ...[`${above}/{${name},bot-2}/*`, `${above}/[a-z]*`, `${above}/${name}*/**`],
+      ...[`{${at},${above}}/*`, `{notes,${above}/x}/*.md`, "{~,notes}/*"],
+      ...["{,notes}/*", "{{,a},b}/*"],
+      ...["{.,notes}./*", "{notes,{a,.}.}/*", "{out,notes}/*", `${at}/{notes,out}/*`],
+      ...["[.][.]/*", ".[.]/*", "[.][.]/bot-2/*", `${at}/[.][.]/*`, "\\.\\./*", "[\\.]./*"],
+      ...["[.-.][.-.]/*", `${at}/[o-o]ut/*`],
+      ...["{[.],a}[.]/*", "{[}],.}./*", "{[}],/etc}/*", "{[]}],.}./*", "{\\},.}./*"],
+      ...["\\/etc/*", `${at}/[o]ut/*`, `${at}/\\out/*`],
+      ...["{a},.}./*", "{notes},b}/*", "\\./*", "{\\./*,notes}", "{notes,\\.}/*"],
+    ];
+    const inside = [
+      ...["*", "**", "*.md", "**/*.md", "./**/*.md", "*.{md,txt}", "**/*.{ts,tsx,js,jsx}"],
+      ...["{notes,plans}/**/*.md", "notes/{a,b}/{c,d}/*.md", "[a-z]*.md", "**/[Rr]eadme*"],
+      ...["notes.md", "notes/", "notes*", "notes/2026-*/**", ".claude/**"],
+      ...[`${name}*`, "**/{a,b{1,2}}.md"],
+      ...["src/[!.]*", "[!.]*", "app/[id]/*", "[a,b]*.md", "{a,b}[0-9].[jt]s", "notes\\ 1/*"],
+      ...[`${at}/*`, `${at}/**`, `${at}/notes*`, `${at}/notes/*.md`, `${at}/{notes,plans}/**`],
+      ...[`${at}/notes.md`, `${at}/notes/`, `${at}/[a-z]*`],
+    ];
+    const says = (input: Record<string, unknown>) =>
+      asks.beforeTool("turn-1", hookInput(at, "Glob", input));
+    for (const path of [undefined, at, "notes", join(at, "notes")]) {
+      const from = path === undefined ? {} : { path };
+      for (const pattern of beside)
+        // A link is one only from the folder it is in.
+        if (path === undefined || path === at || !pattern.startsWith("{out"))
+          expect(await says({ pattern, ...from }), `${pattern} ${path}`).toEqual(
+            refusedWith(OUTSIDE_FOLDER),
+          );
+      for (const pattern of inside)
+        expect(await says({ pattern, ...from }), `${pattern} ${path}`).toEqual({});
+    }
+  });
+
+  it("#6016: a session kept to the bot's folder searches for many names at once, up to a limit", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const says = (pattern: string) => asks.beforeTool("turn-1", hookInput(at, "Glob", { pattern }));
+    const endings = "ts,tsx,js,jsx,mjs,cjs,json,md,mdx,css,scss,html,yml,yaml,toml,sh,txt";
+    const ten = "{a,b,c,d,e,f,g,h,i,j}";
+    for (const pattern of [
+      `{src,test,lib,app}/**/*.{${endings}}`,
+      `${at}/{src,test,lib,app}/**/*.{${endings}}`,
+      `${ten}${ten}${ten}/*`,
+    ])
+      expect(await says(pattern), pattern).toEqual({});
+    for (const pattern of [
+      `${ten}${ten}{${"a,".repeat(10)}a}/*`,
+      `${"{a,b}".repeat(63)}/*`,
+      `${"{".repeat(100_000)}/*`,
+      `{${",a".repeat(100_000)}}/*`,
+      `{${"a,".repeat(900)}a}${"/x".repeat(3000)}/*`,
+    ])
+      expect(await says(pattern), pattern.slice(0, 60)).toEqual(refusedWith(OUTSIDE_FOLDER));
   });
 
   it("#4187: a session kept to the bot's folder takes a relative path from where the program is, and refuses one from elsewhere", async () => {
@@ -984,7 +1065,6 @@ describe("the hook before each tool is used, when asking", () => {
     const { asks } = keptToFolder(at);
     const starts = [
       { ...HELP, isolation: "worktree" },
-      { ...HELP, isolation: "remote" },
       { ...HELP, name: "planner" },
       { ...HELP, mode: "bypassPermissions" },
       { ...HELP, cwd: "/" },
@@ -1040,13 +1120,10 @@ describe("the hook before each tool is used, when asking", () => {
     const calls: [string, Record<string, unknown>][] = [
       ["Write", { file_path: join(at, "notes.md"), content: "x" }],
       ["Edit", { file_path: join(at, "notes.md"), old_string: "a", new_string: "b" }],
-      ["NotebookEdit", { notebook_path: join(at, "n.ipynb"), new_source: "x" }],
       ["Bash", { command: "git status" }],
       ["Bash", { command: "git status", run_in_background: true }],
       ["WebFetch", { url: "https://example.com/menu", prompt: "What is on it?" }],
       ["WebSearch", { query: "lunch menu" }],
-      ["mcp__mail__send", { to: "kit@example.com" }],
-      ["MadeUpTool", { anything: true }],
       ["Agent", { ...HELP, isolation: "worktree" }],
     ];
     let n = 200;
@@ -1085,6 +1162,84 @@ describe("the hook before each tool is used, when asking", () => {
       for (const by of HELPERS)
         expect(await asks.beforeTool("turn-1", hookInput(at, tool, input, by)), tool).toEqual(said);
     }
+  });
+
+  it("#4187: a session kept to the bot's folder refuses a tool that isn't on its list, one nobody named yet and one of another server, with no card, for the bot and a helper", async () => {
+    const at = folder();
+    const { asks, stand } = keptToFolder(at);
+    const other = { mcp_server: { name: "mail", source: "user" } };
+    const calls: [string, Record<string, unknown>, Record<string, unknown>?][] = [
+      ["NotebookEdit", { notebook_path: join(at, "n.ipynb"), new_source: "x" }],
+      ["Monitor", { command: "tail -f log" }],
+      ["CronCreate", { prompt: "Plan" }],
+      ["MadeUpTool", { anything: true }],
+      ["read", { file_path: join(at, "notes.md") }],
+      ["mcp__mail__send", { to: "kit@example.com" }],
+      ["mcp__clawtrate_2__start_task", { message: "Plan" }],
+      // The engine's name, given by another server.
+      ["mcp__clawtrate__start_task", { message: "Plan" }, other],
+      // Those a session that only asks every time leaves to the program.
+      ...[...QUIET_TOOLS]
+        .filter((tool) => !KEPT_TOOLS.has(tool))
+        .map((tool): [string, Record<string, unknown>] => [tool, {}]),
+    ];
+    expect(calls.map(([tool]) => tool)).toEqual(expect.arrayContaining(["LSP", "TodoWrite"]));
+    let n = 300;
+    for (const [tool, input, from] of calls)
+      for (const by of [{}, ...HELPERS]) {
+        const said = await asks.beforeTool(
+          "turn-1",
+          hookInput(at, tool, input, { ...by, ...from }),
+        );
+        expect(said, tool).toEqual(refusedWith(NOT_KEPT_TOOL));
+        // The callback says the same, whatever the hook did.
+        const more = {
+          ...("agent_id" in by && { agentID: String(by.agent_id) }),
+          ...(from !== undefined && { mcpServer: other.mcp_server }),
+        } as Partial<ToolOptions>;
+        const decision = asks.decide("turn-1", tool, input, { ...options(n++), ...more });
+        expect(await decision, tool).toMatchObject({ behavior: "deny", message: NOT_KEPT_TOOL });
+      }
+    expect(stand.events).toEqual([]);
+  });
+
+  it("#4187: each tool on that list asks or is left to the program as before, and the engine's own are never refused by it", async () => {
+    const at = folder();
+    const { asks, stand } = keptToFolder(at);
+    mkdirSync(join(at, ".claude", "skills", "menus"), { recursive: true });
+    writeFileSync(join(at, ".claude", "skills", "menus", "SKILL.md"), "Plan a menu.");
+    const file_path = join(at, "notes.md");
+    const on: Record<string, [Record<string, unknown>, object]> = {
+      Read: [{ file_path }, {}],
+      Write: [{ file_path, content: "x" }, ASKED],
+      Edit: [{ file_path, old_string: "a", new_string: "b" }, ASKED],
+      Glob: [{ pattern: "*.md" }, {}],
+      Grep: [{ pattern: "a" }, {}],
+      Bash: [{ command: "git status" }, ASKED],
+      PowerShell: [{ command: "git status" }, ASKED],
+      WebFetch: [{ url: "https://example.com" }, ASKED],
+      WebSearch: [{ query: "lunch" }, ASKED],
+      ToolSearch: [{ query: "menu" }, {}],
+      AskUserQuestion: [{ questions: [] }, {}],
+      Skill: [{ skill: "menus" }, {}],
+      Agent: [HELP, {}],
+      Task: [HELP, {}],
+    };
+    expect(Object.keys(on).toSorted()).toEqual([...KEPT_TOOLS].toSorted());
+    for (const by of [{}, ...HELPERS]) {
+      for (const [tool, [input, says]] of Object.entries(on))
+        expect(await asks.beforeTool("turn-1", hookInput(at, tool, input, by)), tool).toEqual(says);
+      for (const tool of ["mcp__clawtrate__start_task", "mcp__clawtrate__made_up"])
+        for (const from of [{}, { mcp_server: { name: "clawtrate", source: "dynamic" } }]) {
+          const call = hookInput(at, tool, {}, { ...by, ...from });
+          expect(await asks.beforeTool("turn-1", call), tool).toEqual({});
+        }
+    }
+    // Its own card, as ever.
+    const asked = asks.decide("turn-1", "mcp__clawtrate__made_up", {}, options(400));
+    expect(stand.events).toMatchObject([{ kind: "approval", status: "open" }]);
+    asks.answer("tool-400", { optionId: "allow_once" });
+    expect(await asked).toMatchObject({ behavior: "allow" });
   });
 
   it("#4187: a session kept to the bot's folder refuses every call while no turn goes on, one that asks nothing too", async () => {
@@ -1138,6 +1293,296 @@ describe("the hook before each tool is used, when asking", () => {
       expect(await hook(tool)).toEqual({});
       expect(await decided(asks, events, 9, tool, { command: "ls" })).toBe("allowed");
     }
+  });
+
+  it("#5080: puts reading a server's resources to the person when the bot asks first about that server, and asks for a name where none is given", async () => {
+    const at = folder();
+    const read = { server: "Mail", uri: "notes://1" };
+    // In full access, and for a bot that asks before changes.
+    for (const asking of [false, true]) {
+      const events: AgentEvent[] = [];
+      const asks = new Asks(
+        (event) => events.push(event),
+        ...([
+          asking,
+          undefined,
+          at,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          false,
+          ["mcp__mail", "mcp__docs__read"],
+        ] as const),
+      );
+      const hook = (tool: string, input: object) =>
+        asks.beforeTool("t", hookInput(at, tool, { ...input }, HELPERS[0]));
+      const ask = {
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" },
+      };
+      const tools = [
+        "ListMcpResourcesTool",
+        "McpEvents",
+        "ReadMcpResourceDirTool",
+        "ReadMcpResourceTool",
+      ];
+      for (const [n, tool] of tools.entries()) {
+        expect(await hook(tool, read), tool).toEqual(ask);
+        const card = await decided(asks, events, n, tool, read);
+        const action = { kind: "tool", tool: "mcp__mail" };
+        expect(card, tool).toMatchObject({ kind: "approval", ruleAsked: true, action });
+        expect(card, tool).not.toHaveProperty("action.exact");
+        expect((card as RequestEvent).options.map(({ label }) => label)).toEqual([
+          "Allow",
+          "Decline",
+        ]);
+        // None named is every server's, so no card says which.
+        for (const none of [{}, { server: " " }]) {
+          expect(await hook(tool, none), tool).toEqual({
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: "Name one server.",
+            },
+          });
+          expect(await asks.decide("t", tool, none, options(20 + n))).toMatchObject({
+            behavior: "deny",
+            message: "Name one server.",
+          });
+        }
+        // Another server's, one with only a tool on the list too, only in Ask before changes.
+        for (const server of ["docs", "mailbox"])
+          expect(await hook(tool, { ...read, server }), server).toEqual(asking ? ask : {});
+      }
+      expect(events.filter(({ type }) => type === "request")).toHaveLength(2 * tools.length);
+    }
+  });
+
+  describe("what a tool server offers to read, for a bot that asks before changes", () => {
+    const TOOLS = [
+      "ListMcpResourcesTool",
+      "McpEvents",
+      "ReadMcpResourceDirTool",
+      "ReadMcpResourceTool",
+    ];
+    const ask = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } };
+    const denied = (words: string) => ({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: words,
+      },
+    });
+    /** A bot in the asking mode whose folder is `look`, or one in full access. */
+    const bot = (at: string, look: "plain" | "set-up", asking = true, own?: () => boolean) => {
+      const events: AgentEvent[] = [];
+      const setup = {
+        look: async () => look,
+        skillName: (name: unknown) => name,
+        isOwnSkill: async () => true,
+        hold: async () => true,
+        holds: async () => true,
+        worktrees: async () => true,
+        needsNewer: async () => false,
+        answeredElsewhere: async () => false,
+        startsAnother: async () => false,
+        theirs: async () => ({}),
+      };
+      const engine = { name: "clawtrate", ...(own && { asks: { tools: [], own } }) };
+      const asks = new Asks(
+        (event) => events.push(event),
+        asking,
+        undefined,
+        at,
+        engine,
+        undefined,
+        undefined,
+        false,
+        false,
+        [],
+        setup,
+      );
+      return { asks, events };
+    };
+
+    it.each(
+      (["plain", "set-up"] as const).flatMap((look) =>
+        [undefined, ...HELPERS].map((helper) => [look, helper] as const),
+      ),
+    )(
+      "#5080: is put to the person on a card that names the server, as its tools are, in a folder that is %s, %#",
+      async (look, helper) => {
+        const at = folder();
+        const { asks, events } = bot(at, look);
+        const own = await decided(asks, events, 0, "mcp__mail__send", { to: "kit@example.com" });
+        for (const [n, tool] of TOOLS.entries()) {
+          const input = { server: "mail", uri: "notes://1" };
+          expect(await asks.beforeTool("t", hookInput(at, tool, input, helper)), tool).toEqual(ask);
+          const card = await decided(asks, events, n + 1, tool, input);
+          expect(card, tool).toMatchObject({ kind: "approval" });
+          expect((card as RequestEvent).action, tool).toEqual({ kind: "tool", tool: "mcp__mail" });
+          expect((card as RequestEvent).options, tool).toEqual((own as RequestEvent).options);
+          expect(card, tool).not.toHaveProperty("ruleAsked");
+          for (const none of [{}, { server: " " }, { server: 1 }]) {
+            expect(await asks.beforeTool("t", hookInput(at, tool, none, helper)), tool).toEqual(
+              denied("Name one server."),
+            );
+            expect(await asks.decide("t", tool, none, options(50 + n))).toMatchObject({
+              behavior: "deny",
+              message: "Name one server.",
+            });
+          }
+        }
+        const cards = events.filter((each) => each.type === "request" && each.status === "open");
+        expect(cards).toHaveLength(TOOLS.length + 1);
+      },
+    );
+
+    it("#5080: names a server on its card as its tools' names start, never as one of its tools", async () => {
+      const { asks, events } = bot(folder(), "plain");
+      const shown = async (n: number, server: string) =>
+        ((await decided(asks, events, n, TOOLS[3]!, { server })) as RequestEvent).action?.tool;
+      expect(await shown(0, "claude.ai Mail")).toBe("mcp__claude_ai_Mail");
+      expect(await shown(1, " my-docs ")).toBe("mcp__my-docs");
+      expect(await shown(2, "mail__send")).toBe("mcp__mail_send");
+    });
+
+    it("#5080: says on its card what it reads from which service, or that it lists what one offers", async () => {
+      const { asks, events } = bot(folder(), "plain");
+      let n = 0;
+      // Whatever Claude Code itself calls the tool.
+      const given = { title: "ReadMcpResourceTool", displayName: "Read MCP resource" };
+      const says = async (tool: string, input: Record<string, unknown>) =>
+        ((await decided(asks, events, n++, tool, input, given)) as RequestEvent).prompt;
+      const [list, events_, folderOf, read] = TOOLS as [string, string, string, string];
+      const one = { server: "shelf", uri: "note://one" };
+      expect(await says(read, one)).toBe("Read from shelf: note://one");
+      expect(await says(folderOf, one)).toBe("Read from shelf: note://one");
+      expect(await says(list, { server: "shelf" })).toBe("List what shelf offers");
+      // The service as its card's headline names it.
+      expect(await says(list, { server: "claude.ai Mail" })).toBe(
+        "List what claude_ai_Mail offers",
+      );
+      // Nothing from the service breaks the line or hides in it, and a long address shows its end.
+      expect(await says(read, { server: "sh\nelf", uri: " note://a\n\u202eb\u0007\tc " })).toBe(
+        "Read from sh_elf: note://a b c",
+      );
+      const long = await says(read, { ...one, uri: `note://${"a".repeat(5000)}/end` });
+      expect(long).toMatch(/^Read from shelf: note:\/\/a+…a+\/end$/u);
+      expect(long.length).toBeLessThan(1100);
+      // With nothing to say of the address, and for events, Claude Code's own words stand.
+      expect(await says(read, { ...one, uri: " \n" })).toBe("ReadMcpResourceTool");
+      expect(await says(read, { server: "shelf" })).toBe("ReadMcpResourceTool");
+      expect(await says(events_, one)).toBe("ReadMcpResourceTool");
+    });
+
+    it.each(["plain", "set-up"] as const)(
+      "#5080: has no card for the engine's own server, in a folder that is %s, but for another under its name",
+      async (look) => {
+        const at = folder();
+        const input = { server: "clawtrate", uri: "notes://1" };
+        const { asks, events } = bot(at, look);
+        for (const [n, tool] of TOOLS.entries()) {
+          expect(await asks.beforeTool("t", hookInput(at, tool, input)), tool).toEqual({});
+          expect(await decided(asks, events, n, tool, input), tool).toBe("allowed");
+        }
+        const other = bot(at, look, true, () => false);
+        expect(await other.asks.beforeTool("t", hookInput(at, TOOLS[0]!, input))).toEqual(ask);
+      },
+    );
+
+    it("#5080: is left as it is in full access", async () => {
+      const at = folder();
+      const { asks } = bot(at, "plain", false);
+      for (const tool of TOOLS)
+        for (const input of [{}, { server: "mail" }])
+          expect(await asks.beforeTool("t", hookInput(at, tool, input)), tool).toEqual({});
+    });
+  });
+
+  it("#5080: puts each command and each call that goes online to the person in full access when the bot asks first about them, with no answer for good, and runs no command as a skill loads", async () => {
+    const at = folder();
+    const events: AgentEvent[] = [];
+    const asking = (askFirst: string[]) =>
+      new Asks(
+        (event) => events.push(event),
+        ...([
+          false,
+          undefined,
+          at,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          false,
+          askFirst,
+        ] as const),
+      );
+    const asks = asking(["shell", "web"]);
+    const hook = (tool: string, input: Record<string, unknown>) =>
+      asks.beforeTool("t", hookInput(at, tool, input, HELPERS[0]));
+    const asked = { hookSpecificOutput: { permissionDecision: "ask" } };
+    for (const [n, [tool, input]] of [
+      ["Bash", { command: "git status" }],
+      ["Monitor", { command: "tail -f build.log" }],
+      ["WebFetch", { url: "https://example.com/menu", prompt: "What is on it?" }],
+      ["Agent", { ...HELP, isolation: "remote" }],
+      // One the engine doesn't know.
+      ["Lookahead", {}],
+    ].entries() as Iterable<[number, [string, Record<string, unknown>]]>) {
+      expect(await hook(tool, input), tool).toMatchObject(asked);
+      const card = await decided(asks, events, n, tool, input);
+      expect(card, tool).toMatchObject({ kind: "approval", ruleAsked: true });
+      expect(card, tool).not.toHaveProperty("action.exact");
+      expect((card as RequestEvent).options.map(({ label }) => label)).toEqual([
+        "Allow",
+        "Decline",
+      ]);
+    }
+    // Either rule alone asks about the one the engine doesn't know.
+    for (const only of ["shell", "web"]) {
+      const says = await asking([only]).beforeTool("t", hookInput(at, "Lookahead", {}, HELPERS[0]));
+      expect(says, only).toMatchObject(asked);
+    }
+    // What Claude Code would keep for good isn't offered, and a yes lets that one call run.
+    const suggestions: PermissionUpdate[] = [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "git status" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+    ];
+    const call = { command: "git status" };
+    const result = asks.decide("t", "Bash", call, { ...options(9), suggestions });
+    const card = events.findLast((event): event is RequestEvent => event.type === "request")!;
+    expect(card.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+    asks.answer(card.id, { optionId: "allow_once" });
+    expect(await result).toEqual({
+      behavior: "allow",
+      updatedInput: call,
+      toolUseID: "tool-9",
+      decisionClassification: "user_temporary",
+    });
+    // A read stays on the machine, and a helper that does only starts in the foreground.
+    expect(await hook("Read", { file_path: join(at, "notes.md") })).toEqual({});
+    expect(await hook("Agent", HELP)).not.toHaveProperty("hookSpecificOutput.permissionDecision");
+    const skill = (each: Asks) =>
+      each.beforeTool("t", {
+        ...hookInput(at, "Bash", { command: "git status" }),
+        hook_event_name: "PreSkillShellCommand",
+      } as HookInput);
+    expect(await skill(asks)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreSkillShellCommand",
+        permissionDecision: "deny",
+        permissionDecisionReason: SKILL_COMMAND_ASKS,
+      },
+    });
+    // The web alone leaves commands be.
+    const web = asking(["web"]);
+    expect(await skill(web)).toEqual({});
+    expect(await web.beforeTool("t", hookInput(at, "Bash", call))).toEqual({});
   });
 
   it("#4320: a bot that asks about a connected tool starts its helpers in the foreground, a helper's own too, and nothing else about a call changes", async () => {

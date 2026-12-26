@@ -1,11 +1,45 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
-import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
+import type {
+  AgentModel,
+  AskPart,
+  OpenSessionInput,
+  PermissionMode,
+  ProgramLaunch,
+} from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
-import type { QuestionForm } from "./asks.ts";
+import type { AskedFor, QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
+import type { PrintedSignIn } from "./device-sign-in.ts";
+import type { LocalAccess, OwnFile } from "./local-access.ts";
+import type { OpenCodeRule } from "./opencode-rules.ts";
+
+/**
+ * How a turn's text goes to a program that has commands of its own. Every agent says one:
+ *
+ * - `only`: the commands a turn may run, in lower case. A turn whose text starts with "/" and the
+ *   name of any other, whatever its case and the space before it, is not sent, so a command a
+ *   later version adds is refused until it is named here.
+ * - `"words"`: every message is read as words. One whose first character is no letter and no digit
+ *   has `WORDS_LEAD` before it.
+ * - `asWritten`: a turn goes as it is, and why that is right for this program.
+ */
+export type OwnCommands =
+  | { readonly only: readonly string[] }
+  | "words"
+  | { readonly asWritten: string };
+
+/** The commands a turn may run in `agent`'s program; undefined for one that isn't held to a list. */
+export const commandsSent = ({ ownCommands }: AcpAgent): readonly string[] | undefined =>
+  typeof ownCommands === "object" && "only" in ownCommands ? ownCommands.only : undefined;
+
+/** Whether `agent` reads every message as words: also one that says nothing of its commands. */
+export const readsWords = ({ ownCommands }: AcpAgent): boolean => typeof ownCommands !== "object";
+
+/** The line before a message to an agent that reads every one as words. */
+export const WORDS_LEAD = "Message:\n";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -17,6 +51,13 @@ export interface AcpAgent {
   readonly program: string;
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
+  /**
+   * npm's own settings for every start of the program, a look's runs too: each variable, unless
+   * the environment sets it, in any case, as npm reads its variables.
+   */
+  readonly npmSettings?: Readonly<Record<string, string>>;
+  /** Variables of every start of the program, a look's runs too, whatever the environment says. */
+  readonly everyStart?: Readonly<Record<string, string>>;
   /**
    * The variable the program reads its settings and sign-in folder from; none when it has no one
    * such folder, and then a session cannot be given a `home`.
@@ -30,12 +71,14 @@ export interface AcpAgent {
   /**
    * The environment that binds every model call of the program to `model`, for this process only;
    * undefined when `model` cannot be bound. An agent without one is not bound. `engineAsks`: the
-   * engine's own tools it asks about itself, so the program doesn't.
+   * engine's own tools it asks about itself, so the program doesn't. `theirs`: what the person's
+   * own settings forbid (`rulesInForce`).
    */
   readonly bind?: (
     model: string,
     permissionMode?: PermissionMode,
     engineAsks?: readonly string[],
+    theirs?: readonly OpenCodeRule[],
   ) => Readonly<Record<string, string>> | undefined;
   /**
    * The permission modes the binding holds the program to: given one, every call asks as it says,
@@ -43,6 +86,63 @@ export interface AcpAgent {
    * say, and a session given a mode is refused.
    */
   readonly permissionModes?: readonly PermissionMode[];
+  /**
+   * For a program that runs each conversation as one of several agents, offered as its session's
+   * mode: for a permission mode, the one every prompt goes out in, set and confirmed before it, in
+   * a conversation taken up again too. For another permission mode a conversation keeps the one it
+   * is in, or goes on in the first the program offers once that one is gone.
+   */
+  readonly sessionModes?: Partial<Record<PermissionMode, string>>;
+  /**
+   * How such a program says which rules it runs that mode by: what is asked of it before every
+   * prompt, and whether the answer says they are the ones the start's own variables, `env`, give.
+   */
+  readonly rulesInForce?: {
+    /** The paths asked, for the conversation `id` in the folder `cwd`. */
+    readonly paths: (cwd: string, id: string) => readonly string[];
+    /**
+     * One more, answered only once the program has loaded what the person added to it. It is asked
+     * once and never broken off: the program can stop loading with it.
+     */
+    readonly loaded: (cwd: string) => string;
+    /**
+     * Whether they are, by their answers in that order, for the program as it was started, and
+     * then what the bot does without there, `without`, said before the prompt; undefined where an
+     * answer says nothing of it.
+     * `theirs` is what the start was bound with; when the person's settings, as this start read
+     * them, forbid something else, that: the program has to start again with it. `toolTwice`: they
+     * can't be, with a tool of the person's under this name of the program's own.
+     */
+    readonly read: (
+      answers: readonly unknown[],
+      launch: Pick<ProgramLaunch, "cwd" | "env">,
+      theirs: readonly OpenCodeRule[],
+    ) =>
+      | false
+      | { readonly theirs: readonly OpenCodeRule[] }
+      | { readonly without: readonly AskPart[] }
+      | { readonly toolTwice: string }
+      | undefined;
+  };
+  /**
+   * For a program that goes on with a conversation in the folder it began in, whichever it is opened
+   * for: what is asked of it once it took up the conversation `id`, and whether the answer names
+   * another folder than `cwd`; undefined where it says nothing of one. One of another folder is left
+   * as it is, and a new one takes its place.
+   */
+  readonly otherFolder?: {
+    readonly path: (cwd: string, id: string) => string;
+    readonly read: (answer: unknown, cwd: string) => boolean | undefined;
+  };
+  /**
+   * For a program that answers a conversation it doesn't have as it does any other error: where it
+   * is asked for the conversation `id`, and whether its answer with status 404 says it has none. A
+   * new one takes its place then.
+   */
+  readonly gone?: {
+    readonly path: (cwd: string, id: string) => string;
+    readonly read: (answer: unknown) => boolean;
+  };
   /**
    * For an agent held to a permission mode by how it starts rather than by a binding: for each mode
    * it offers, the arguments after `args` and the variables over the session's that start it so.
@@ -53,14 +153,8 @@ export interface AcpAgent {
       { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }
     >
   >;
-  /**
-   * For a program that runs one of its own commands from a prompt whose text starts with "/" and
-   * the command's name, whatever its case and the space before it, where one can change what it
-   * does without asking: the commands a turn may run so, in lower case. A turn whose text starts
-   * with any other is not sent, so a command a later version adds is refused until it is named
-   * here. Not given: a turn goes as written.
-   */
-  readonly commandsInText?: readonly string[];
+  /** What becomes of a turn whose text could start with a command of the program's own. */
+  readonly ownCommands: OwnCommands;
   /**
    * How a look reads the sign-in of a program with no command for it: by loading a conversation
    * that can't exist (`NO_CONVERSATION`). Refused with the protocol's auth-required code, it is
@@ -94,6 +188,21 @@ export interface AcpAgent {
     readonly read: (stdout: string) => boolean | undefined;
   };
   /**
+   * The file its maker's installer puts the program in on Windows, from the session's environment;
+   * undefined when that doesn't say. Looked at only when the PATH has none: an engine that was
+   * running before the install doesn't get the PATH it changed. Not given: only the PATH is looked at.
+   */
+  readonly windowsInstall?: (env: Readonly<Record<string, string>>) => string | undefined;
+  /**
+   * The arguments of its own sign-in that opens its page in the browser of this computer and ends
+   * by itself, with nothing asked in a terminal. Not given: it has none such.
+   */
+  readonly signIn?: readonly string[];
+  /** Its sign-in that prints a page and a short code. Not given: it has none such. */
+  readonly deviceSignIn?: PrintedSignIn;
+  /** It keeps its sign-in in the system's key store, and asks in a terminal where there is none. */
+  readonly keepsInKeyStore?: true;
+  /**
    * How a look lists the models the program can run: the arguments of one short run of it, and
    * what its standard output says, read; undefined when it says nothing usable. Not given: a look
    * only finds the program.
@@ -106,6 +215,17 @@ export interface AcpAgent {
   readonly modelList?: {
     readonly args: readonly string[];
     readonly read: (stdout: string) => readonly AgentModel[] | undefined;
+    /**
+     * How a look learns which of them are the agent's own free ones, for an agent that has some:
+     * one more short run, only when the list has a model `of` takes, and whether each model it
+     * names is free, undefined where it doesn't say. It is the newer list: a model `of` takes that
+     * it doesn't name is gone. A run that fails, or names none, says nothing of any.
+     */
+    readonly free?: {
+      readonly of: (id: string) => boolean;
+      readonly args: readonly string[];
+      readonly read: (stdout: string) => ReadonlyMap<string, boolean | undefined>;
+    };
   };
   /**
    * For an agent with no `modelList`: how a look reads its models from a session it opens with no
@@ -133,6 +253,75 @@ export interface AcpAgent {
    */
   readonly permissionKinds?: readonly string[];
   /**
+   * What a permission request's tool call runs, changes or opens, whole, for its card. Not given:
+   * its title is shown.
+   */
+  readonly askedFor?: (call: Record<string, unknown>) => AskedFor;
+  /**
+   * For a program whose question about a file leaves out which, and that says it on its own port:
+   * for a bot that asks before changes, the card says what stands there, and a question that names
+   * no one file there is refused. Not given: such a question is shown by its title.
+   */
+  readonly openQuestion?: {
+    /** Whether the question about `call` leaves out its file. */
+    readonly needed: (call: Record<string, unknown>) => boolean;
+    /** The paths asked, for the folder `cwd`. */
+    readonly paths: (cwd: string) => readonly string[];
+    /**
+     * By their answers in that order, for the question about the call `callId` in the conversation
+     * `id`: what the card `says`, or where the question is refused, if it is there at all.
+     */
+    readonly read: (
+      answers: readonly unknown[],
+      cwd: string,
+      id: string,
+      callId: string,
+    ) => { readonly says?: string; readonly refuse?: string };
+    /** What is sent there: a no, with what the bot is told. */
+    readonly refusal: object;
+  };
+  /**
+   * For a program that says when its own free models are used up outside the protocol: what is
+   * asked of it while a turn on one of those models is quiet. Not given: nothing is asked.
+   */
+  readonly freeLimit?: {
+    /** Whether `model` is one of its own. */
+    readonly of: (model: string) => boolean;
+    /** The one path asked, for the conversations in the folder `cwd`. */
+    readonly path: (cwd: string) => string;
+    /** What the answer says of the conversation `id`; undefined unless its turn can't go on. */
+    readonly read: (answer: unknown, id: string, now: number) => FreeLimit | undefined;
+  };
+  /**
+   * What each start of the program gets of its own: the arguments after `args`, and the variables
+   * over the session's, `env`. Not given: every start is the same.
+   */
+  readonly ownStart?: (given: {
+    readonly access: LocalAccess;
+    readonly env: Readonly<Record<string, string>>;
+    /** Where this start's `ownFile` is. */
+    readonly file?: string;
+  }) => {
+    readonly args: readonly string[];
+    readonly env: Readonly<Record<string, string>>;
+  };
+  /** A program each start gets of its own, gone when it ends; undefined when it needs none. */
+  readonly ownFile?: (
+    input: Pick<OpenSessionInput, "env" | "permissionMode">,
+    host: LaunchHost,
+  ) => OwnFile | undefined;
+  /**
+   * For a program that runs nothing it asked about before the answer: a turn ends when such a call
+   * goes on while its question is still open. Not given: the turn goes on.
+   */
+  readonly waitsForAnswer?: true;
+  /**
+   * The first version that runs here, and the first that runs a session that asks before changes
+   * and takes all of `ownStart`. The program's version is read before each start. Not given: none
+   * is read.
+   */
+  readonly from?: { readonly runs: string; readonly asks: string };
+  /**
    * How the program is started for one question (`askOnce`) so it has no tools at all: no files,
    * commands, network, tool servers, plugins or hooks, whatever the person's own settings say. Set
    * only where its own settings are shown to hold it so; "asks first" is never a stand-in. Not
@@ -152,7 +341,19 @@ export interface AcpAgent {
   };
 }
 
-/** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
+/** Whether `env` sets npm's variable `name`, which npm reads in any case. */
+export const setsForNpm = (env: Readonly<Record<string, string>>, name: string): boolean =>
+  Object.keys(env).some((key) => key.toLowerCase() === name);
+
+/** The program's own free models are used up: `until` when, in milliseconds since the epoch. */
+export interface FreeLimit {
+  readonly until?: number;
+}
+
+/**
+ * The agent's program: `programPath` alone when it is given, or the first on the session's PATH,
+ * then, on Windows, where its installer puts it (`windowsInstall`); undefined when none.
+ */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
@@ -161,7 +362,9 @@ export async function findAcpProgram(
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    return host.exists(resolved) ? resolved : undefined;
+    if (host.exists(resolved)) return resolved;
+    const installed = programPath === undefined ? agent.windowsInstall?.(env) : undefined;
+    return installed !== undefined && host.exists(installed) ? installed : undefined;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);
@@ -178,7 +381,9 @@ export function acpLaunch(
   input: Pick<OpenSessionInput, "cwd" | "env" | "home">,
   host: LaunchHost = THIS_HOST,
 ): ProgramLaunch {
-  const env: Record<string, string> = { ...input.env };
+  const env: Record<string, string> = { ...input.env, ...agent.everyStart };
+  for (const [name, value] of Object.entries(agent.npmSettings ?? {}))
+    if (!setsForNpm(input.env, name)) env[name] = value;
   if (input.home !== undefined) {
     if (agent.homeVariable === undefined)
       throw new Error(`${agent.name} has no setting for a folder of its own`);

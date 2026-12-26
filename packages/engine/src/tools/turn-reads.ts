@@ -3,10 +3,10 @@
 // refused, and the next message starts clean. One that makes changes without asking reads no chat
 // with a Member's words at all. A brief's list counts as reading the chats it is made from, also one
 // a routine's run was handed.
-// That a turn used an account, or read words from Slack or Discord, is kept in the record with it,
-// written before it does either: one a retry runs again keeps what it did before, after a restart
-// too, and what it hands on carries such words (`carriedFrom`). Which other chat it read is kept in
-// memory.
+// That a turn used an account, or read someone else's words, is kept in the record with it, written
+// before it does either: one a retry runs again keeps what it did before, after a restart or once the
+// chat it read is deleted too, and what it hands on carries such words (`carriedFrom`). Who wrote
+// them is kept in memory.
 import { handedSources, type BriefMaterial } from "../briefs/state.ts";
 import type { EngineRecord, MarkTurn } from "../record.ts";
 import {
@@ -15,6 +15,8 @@ import {
   memberIn,
   notAllOwners,
   othersIn,
+  othersRead,
+  readOthers,
   readService,
   turnAsks,
   usedAccount,
@@ -30,15 +32,16 @@ const USED = `This run used the owner's connected accounts, so it can't read a c
 const read = (who: string): string =>
   `This run read a chat ${who} wrote in, so it can't use the owner's connected accounts. ${NEXT}`;
 
-/** Who wrote what a run read before a restart: which service is not kept. */
+/** Who wrote what a run read before a restart: which service, or which person, is not kept. */
 const SOMEONE_THERE = "someone in Slack or Discord";
+const SOMEONE_ELSE = "someone else";
 
 /** `on`: the bot asks from its next run, as it was set to since this one began. */
 const DOES_NOT_ASK = (who: string, on: boolean): string =>
-  `This run changes things without asking, so it can't read a chat ${who} wrote in. ${on ? NEXT : "To allow it, turn on Ask before changes for this bot."}`;
+  `This run changes things without asking, so it can't read a chat ${who} wrote in. ${on ? NEXT : "Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings."}`;
 
 const CANT_ASK = (who: string): string =>
-  `This bot can't ask before it makes changes, so it can't read a chat ${who} wrote in.`;
+  `This bot can't ask before it makes changes, so it can't read a chat ${who} wrote in. Tell the person they can ask you in that chat itself.`;
 
 /** The events after which what a turn did may no longer count. */
 const ENDS: ReadonlySet<string> = new Set(["turn.ended", "turn.retry.cancelled", "task.deleted"]);
@@ -146,6 +149,9 @@ export function createTurnReads(record: EngineRecord): TurnReads {
         return said(state, context, USED);
       giving(state, mark, context, gives);
       if (who === undefined) return undefined;
+      const kept = othersRead(state, other);
+      if (kept !== undefined)
+        for (const { id } of own(state, context)) mark(id, "read_unproven", kept);
       if (other.some((taskId) => holdsService(state, taskId)))
         for (const { id } of own(state, context)) mark(id, "read_service");
       for (const { id, status } of own(state, context))
@@ -177,6 +183,8 @@ export function createTurnReads(record: EngineRecord): TurnReads {
         }
         if (own(state, context).some((turn) => readService(state, turn)))
           return { refused: said(state, context, read(SOMEONE_THERE)) };
+        if (own(state, context).some((turn) => readOthers(state, turn) !== undefined))
+          return { refused: said(state, context, read(SOMEONE_ELSE)) };
         return own(state, context).map(({ id }) => {
           const first = !state.usedAccount(id);
           if (first) mark(id, "used_account");

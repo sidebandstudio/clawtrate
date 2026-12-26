@@ -30,7 +30,9 @@ import {
   hereOffOf,
   phonesLineOf,
   refusalOf,
+  removedSsh,
   RemoveSheet,
+  stateOf,
   type Machine,
   type Refused,
 } from "../src/setup/MachinesSection.tsx";
@@ -124,7 +126,7 @@ function page(
 describe("a machine's state row", () => {
   it("this Mac: where its bots work, and no Remove", () => {
     const html = page(base);
-    expect(html).toContain("Bots work while this Mac is on.");
+    expect(html).toContain("Bots work while Clawtrate is open and this Mac is awake.");
     expect(html).not.toContain("Remove");
   });
 
@@ -221,6 +223,57 @@ describe("a machine's state row", () => {
   });
 });
 
+describe("a removal that leaves an address on Tailscale", () => {
+  const off = (port: number) => `tailscale serve --https=${port} --set-path=/ off`;
+  const removed = (more: Record<string, unknown>) =>
+    removedSsh("homelab", {
+      state: "removed",
+      lingering: "off",
+      lingerOffCommand: null,
+      ...more,
+    } as MachineResult);
+
+  it("#5139: says plainly that the address may stay, with the command that removes it behind its i", () => {
+    expect(removed({ tailscaleOffCommands: [off(443)] })).toEqual({
+      line: "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
+      lingerOffCommand: null,
+      tailscaleOff: {
+        line: "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab: ",
+        commands: [off(443)],
+      },
+    });
+    expect(removed({ tailscaleOffCommands: [off(8443), off(443)] }).tailscaleOff?.line).toBe(
+      "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run these on homelab: ",
+    );
+  });
+
+  it("#5139: names the address, not lingering, when both stay on", () => {
+    const linger = "loginctl disable-linger sam";
+    const both = removed({
+      lingering: "on",
+      lingerOffCommand: linger,
+      tailscaleOffCommands: [off(443)],
+    });
+    expect(both.lingerOffCommand).toBe(linger);
+    expect(both.tailscaleOff?.line).toMatch(/^If the address is still there, /);
+    expect(both.tailscaleOff?.commands).toEqual([off(443)]);
+  });
+
+  it("#5139: says nothing of Tailscale when the removal named no command, or none of the package's", () => {
+    const plain = {
+      line: "Removed Clawtrate from homelab. Your bots and their files stay there.",
+      lingerOffCommand: null,
+    };
+    for (const more of [
+      {},
+      { tailscaleOffCommands: [] },
+      { tailscaleOffCommands: "x" },
+      { tailscaleOffCommands: [1] },
+    ])
+      expect(removed(more), JSON.stringify(more)).toEqual(plain);
+  });
+});
+
 describe("a failed removal", () => {
   const failed = (at: string) =>
     removeFailed({ state: "remove-failed", at } as MachineResult, "homelab");
@@ -294,7 +347,7 @@ describe("an SSH machine's phone", () => {
   it.each<[Refused | "failed", string, string]>([
     [
       "no-phone",
-      "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+      "Your other devices can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
       "Try again",
     ],
     ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
@@ -303,8 +356,8 @@ describe("an SSH machine's phone", () => {
       "Clawtrate isn't running on homelab. Press Try again to start it there.",
       "Try again",
     ],
-    ["phone-code-failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
-    ["failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
+    ["phone-code-failed", "Couldn't make a code. Press Try again.", "Try again"],
+    ["failed", "Couldn't make a code. Press Try again.", "Try again"],
   ])(
     "%s: the row's grey line in its words, with its one button where it is",
     (state, line, button) => {
@@ -546,6 +599,63 @@ describe("#3973: several computers over SSH", () => {
     expect(office).not.toContain(why);
   });
 
+  it.each([
+    ["code", "other"],
+    ["code", "none"],
+    ["ssh", "other"],
+    ["ssh", "none"],
+  ] as const)(
+    "#4551: a computer added by %s that showed %s in place of its key says so in the list and on its page, in use or not, with what to do",
+    (kind, found) => {
+      const way =
+        kind === "code" ? "make a setup code there and paste it here" : "press Connect again";
+      const then = kind === "code" ? "paste a new setup code here" : "press Connect again";
+      const [word, title, line] =
+        found === "other"
+          ? [
+              "Key changed",
+              "studio shows a new key",
+              `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on studio, ${way}. If not, another computer may be answering at its address, so don't connect.`,
+            ]
+          : [
+              "No key",
+              "studio has no key to show",
+              `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on studio first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${then}.`,
+            ];
+      const wait = { since: 1, failed: 1, gaveUp: { why: "key", found } } as const;
+      const entry = {
+        id: "studio",
+        target: "studio",
+        name: "studio",
+        revoked: false,
+        removal: null,
+      };
+      for (const current of [false, true]) {
+        const kept = { ...entry, current };
+        const connection: ConnectionState = {
+          ...(current ? onCode({ status: "disconnected", wait }) : base),
+          ...(kind === "ssh" && { machine: { kept, list: [kept], run: null } }),
+        };
+        const home = {
+          ...sshHome("studio", "studio", false),
+          ...{ kind, current, keyFound: found },
+        };
+        const row = machinesOf(connection, [], "darwin", [hereHome, home]).find(
+          (each) => each.name === "studio",
+        )!;
+        expect(stateOf(row, null)).toEqual({ word });
+        const html = page(connection, row);
+        expect(html).toContain(`${title}<`);
+        expect(html).toContain(`${line}<`);
+        expect(html).toContain(kind === "code" ? ">Paste a setup code<" : ">Connect again<");
+        const command = "clawtrate-engine pair --new-key";
+        expect(html.replace(/<[^>]*>/g, "").includes(command)).toBe(found === "none");
+        for (const button of [">Retry<", ">Try now<", ">Try again<", ">Switch<"])
+          expect(html).not.toContain(button);
+      }
+    },
+  );
+
   it("#4082: a code for another computer says which, whether it was added, connected already or connected again, and that this one still isn't", () => {
     const said = (was: "new" | "connected" | "away") =>
       anotherLine({ kind: "another", name: "office", was }, "studio");
@@ -574,6 +684,16 @@ describe("#3973: several computers over SSH", () => {
         "That code was for another Clawtrate, also called studio. It's connected again. This one still isn't.",
       );
     }
+    // This Mac's background engine, on the page of another computer that is called as it is listed
+    // or as a sentence has it; and on any other page.
+    const mine = { kind: "another", name: "this Mac", listed: "This Mac", was: "new" } as const;
+    for (const name of ["This Mac", "this Mac"])
+      expect(anotherLine(mine, name)).toBe(
+        `That code was for another Clawtrate, also called ${name}. It was added to the list. This one still isn't connected.`,
+      );
+    expect(anotherLine(mine, "studio")).toBe(
+      "That code was for this Mac, so this Mac was added. studio still isn't connected.",
+    );
   });
 
   it("#4269: a code for another computer that isn't connected yet never says it is", () => {
@@ -687,6 +807,8 @@ describe("#3973: several computers over SSH", () => {
       [undefined, null],
       [undefined, null],
     ]);
+    // Their bots don't stop with this app, as this computer's do.
+    expect(hereOffOf(ssh[0]!, state.connection)).toBe("Bots here work while box-01 is awake");
     expect(ssh.slice(2).every((row) => row.target !== undefined && row.how === "ssh")).toBe(true);
     // The second's session there ended: it reads Offline.
     expect(ssh.map((row) => row.state)).toEqual(
@@ -701,6 +823,7 @@ describe("#4082: removing any computer", () => {
     removal: MachineResult | null,
     names: Partial<Machine> = {},
     state: Partial<ClawtrateState> = {},
+    here = "this Mac",
   ) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
@@ -720,7 +843,7 @@ describe("#4082: removing any computer", () => {
             state: "ended",
             ...names,
           },
-          here: "this Mac",
+          here,
           removal,
           onRemoved() {},
           onGone() {},
@@ -728,6 +851,19 @@ describe("#4082: removing any computer", () => {
         }),
       }),
     ).replaceAll("&#x27;", "'");
+
+  it("#3873: the page says Clawtrate may still be on it once a Remove got no answer, also after one that couldn't reach it", () => {
+    const about = (removal: object) =>
+      /Clawtrate (?:stays|may still be) on homelab\. Add it again to remove it from there\./u.exec(
+        sheet(removal as MachineResult),
+      )?.[0];
+    const stays = "Clawtrate stays on homelab. Add it again to remove it from there.";
+    const mayBe = "Clawtrate may still be on homelab. Add it again to remove it from there.";
+    expect(about({ state: "remove-failed", at: "no-answer" })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach", unsure: true })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach" })).toBe(stays);
+    expect(about({ state: "remove-failed", at: "program" })).toBe(stays);
+  });
 
   it("#4124: removing this Mac from this app says beforehand what lets it back in, where a device waits", () => {
     const back =
@@ -739,6 +875,32 @@ describe("#4082: removing any computer", () => {
     // Another computer's bots are shown: what is known is that one's.
     expect(sheet(null, { thisMac: true, kind: "code" }, { joining })).not.toContain(back);
     expect(sheet(null, { current: true }, { joining })).not.toContain(back);
+  });
+
+  it("#5163: this Mac is small in the question, and has its capital where it begins a sentence", () => {
+    const app = { state: "open", app: "on" } as const;
+    const own = { kind: "here", name: "this Mac", state: "connected", current: true } as const;
+    const beside = { kind: "code", name: "This Mac", ownName: "This Mac", thisMac: true } as const;
+    expect(page({ ...base, backgroundEngine: app })).toContain("Remove this Mac from this app…");
+    expect(page(base, { ...own, how: "code", ...beside })).toContain(
+      "Remove this Mac from this app…",
+    );
+    for (const each of [own, beside]) {
+      expect(sheet(null, each)).toContain("Remove this Mac from this app?");
+      const failed = sheet({ state: "save-failed" }, each);
+      expect(failed).toContain("This Mac is still on it.");
+    }
+    // A name the person gave it stays as it is.
+    const named = sheet(null, { ...beside, name: "This old Mac", called: "This old Mac" });
+    expect(named).toContain("Remove This old Mac from this app?");
+    const old = sheet(
+      { state: "save-failed" },
+      { ...own, name: "this old Mac" },
+      {},
+      "this old Mac",
+    );
+    expect(old).toContain("Remove this old Mac from this app?");
+    expect(old).toContain("this old Mac is still on it.");
   });
 
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {
@@ -857,9 +1019,9 @@ describe("#4178: a name of the person's own for another computer", () => {
 
   it.each<[string, object, string]>([
     [
-      "SSH settings, for an unknown host key",
-      { state: "host-unknown", runOnce: "ssh homelab" },
-      "homelab isn't one of your known SSH hosts yet.",
+      "own choice, for one whose key couldn't be read",
+      { state: "host-unknown", why: "unread" },
+      "Clawtrate couldn't check Den.",
     ],
     [
       "own choice, for one not reached",
@@ -992,18 +1154,31 @@ describe("#4124: both sides of this Mac", () => {
     expect(hereIn(base, "darwin")).toBe("this Mac");
   });
 
-  it("#4124: beside the background engine the app's own page says its bots work while Clawtrate is open, and alone while this Mac is on", () => {
+  it("#4124: beside the background engine the app's own page says its bots work while Clawtrate is open and this Mac is awake, as it does alone", () => {
     const homes = both();
     const own = listed(homes).find(({ kind }) => kind === "here")!;
     const html = page(base, own, homes);
-    expect(html).toContain(">Bots here work while Clawtrate is open.<");
+    expect(html).toContain(">Bots here work while Clawtrate is open and this Mac is awake.<");
     expect(html).not.toContain("Bots work while");
-    expect(page(base)).toContain("Bots work while this Mac is on.");
+    expect(page(base)).toContain("Bots work while Clawtrate is open and this Mac is awake.");
     // Its row, while the bots shown are the background engine's, says the same.
     const away = listed(both(true)).find(({ kind }) => kind === "here")!;
-    expect(hereOffOf(away)).toBe("Bots here work while Clawtrate is open");
-    expect(hereOffOf({ ...machine(base), current: false })).toBe(
-      "Bots here work while this Mac is on",
+    expect(hereOffOf(away, base)).toBe(
+      "Bots here work while Clawtrate is open and this Mac is awake",
+    );
+    expect(hereOffOf({ ...machine(base), current: false }, base)).toBe(
+      "Bots here work while Clawtrate is open and this Mac is awake",
+    );
+  });
+
+  it("#5255: bots in the background work while this Mac is awake, with Clawtrate open or not", () => {
+    const background: ConnectionState = {
+      ...base,
+      backgroundEngine: { state: "open", app: "on" },
+    };
+    expect(page(background)).toContain(">Bots work while this Mac is awake.<");
+    expect(hereOffOf({ ...machine(background), current: false }, background)).toBe(
+      "Bots here work while this Mac is awake",
     );
   });
 
@@ -1017,26 +1192,24 @@ describe("#4124: both sides of this Mac", () => {
     }
   });
 
-  it("#4124: the phones row says until when on the app's own side beside the background engine, and as before otherwise", () => {
+  it("#4124: the phones row says until when on either side of this Mac, and as before on one alone", () => {
     const own = listed(both()).find(({ current }) => current)!;
     expect(phonesLineOf(own, "this Mac")).toBe(
-      "Connect a phone to this Mac. Works while Clawtrate is open.",
+      "Connect a phone to this Mac. Works while Clawtrate is open and this Mac is awake.",
     );
     expect(phonesLineOf(machine(base), "this Mac")).toBe("Connect a phone to this Mac");
     const background = listed(both(true)).find(({ current }) => current)!;
-    expect(phonesLineOf(background, "this Mac")).toBe("Connect a phone to this Mac");
+    expect(phonesLineOf(background, "this Mac")).toBe(
+      "Connect a phone to this Mac. Works while this Mac is awake.",
+    );
   });
 });
 
 describe("phones on this Mac's background bots", () => {
-  const LETS_IN = "Phones can't reach this Mac yet. To let them in, run this in Terminal:";
-  const TURNS_OFF =
-    "To remove every phone and app at once, including this one, run this in Terminal:";
-  const program = "~/.local/bin/clawtrate-engine";
+  const LETS_IN = "Let devices in";
+  const REMOVES = "Remove all phones and apps";
   const ELSEWHERE = "Turning sharing off is done on studio itself.";
-  const commands = (html: string) =>
-    [...html.matchAll(/<code>(.*?)<\/code>/g)].map(([, code]) => code!.replaceAll(/<[^>]+>/g, ""));
-  const backgroundEngine = { state: "open", launcher: true, app: "on" } as const;
+  const backgroundEngine = { state: "open", app: "on" } as const;
   const shut: Partial<ConnectionState> = {
     scopes: ["read", "operate", "manage"],
     phoneCodes: true,
@@ -1045,16 +1218,16 @@ describe("phones on this Mac's background bots", () => {
     backgroundEngine,
   };
 
-  it("#4124: with no way in, the command that opens one stands in place of the code; then the code", () => {
+  it("#4124: with no way in, the button that opens one stands in place of the code; then the code", () => {
     const html = page({ ...base, ...shut });
     expect(html).toContain(LETS_IN);
-    expect(commands(html)).toEqual([`${program} tunnel on`, `${program} sharing off`]);
+    expect(html).not.toContain("<code>");
     expect(html).not.toContain("Make a code");
-    expect(html).toContain(TURNS_OFF);
+    expect(html).toContain(REMOVES);
     const open = page({ ...base, ...shut, tunnel: { on: true, available: true } });
     expect(open).not.toContain(LETS_IN);
     expect(open).toContain("Make a code");
-    expect(open).toContain(TURNS_OFF);
+    expect(open).toContain(REMOVES);
     expect(open).not.toContain("Turning sharing off is done on");
   });
 
@@ -1067,7 +1240,7 @@ describe("phones on this Mac's background bots", () => {
     const homes = [{ id: "a", name: "this Mac", kind: "code", thisMac: true, current: true }];
     const html = page(connection, machine(connection), homes as unknown as BotHome[]);
     expect(html).toContain("Make a code");
-    expect(html).toContain(TURNS_OFF);
+    expect(html).toContain(REMOVES);
     expect(html).not.toContain("Turning sharing off is done on");
   });
 
@@ -1081,16 +1254,13 @@ describe("phones on this Mac's background bots", () => {
     expect(page({ ...own, backgroundEngine: { ...backgroundEngine, app: "beside" } })).toBe(
       page(alone),
     );
-    expect(page(alone)).not.toContain("run this in Terminal");
+    expect(page(alone)).not.toContain(REMOVES);
   });
 
-  it("#4124: without the program's link, or on an engine from before it could make a phone's code, today's page stands", () => {
-    const bare = { ...base, ...shut, backgroundEngine: { state: "open", app: "on" } as const };
-    const older = { ...base, ...shut, phoneCodes: false };
-    expect(page(bare)).not.toContain("run this in Terminal");
-    for (const each of [bare, older])
-      expect(page(each)).toContain("Connecting a phone isn't available yet.");
-    // Turning sharing off needs nothing of the engine.
-    expect(commands(page(older))).toEqual([`${program} sharing off`]);
+  it("#4124: an engine from before it could make a phone's code says it isn't available yet, and removes all phones and apps all the same", () => {
+    const older = page({ ...base, ...shut, phoneCodes: false });
+    expect(older).toContain("Connecting a phone isn't available yet.");
+    expect(older).not.toContain(LETS_IN);
+    expect(older).toContain(REMOVES);
   });
 });

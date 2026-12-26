@@ -31,8 +31,8 @@ const node = (id: string, text: string, y1: number, y2: number) => ({
   children: [],
 });
 
-/** A question whose choices are each `height` points tall, then Own answer. */
-const question = (height: number): Row[] => [
+/** A question whose choices are each `height` points tall, then Own answer, `own` tall. */
+const question = (height: number, own = 44): Row[] => [
   { id: "question-title", text: "Which days?", y: 0, height: 40 },
   ...[..."ABCDE"].map((letter, index) => ({
     id: `question-option-${letter}`,
@@ -40,7 +40,7 @@ const question = (height: number): Row[] => [
     y: 40 + index * height,
     height,
   })),
-  { id: "question-own", text: "Own answer", y: 40 + 5 * height, height: 44 },
+  { id: "question-own", text: "Own answer", y: 40 + 5 * height, height: own },
 ];
 
 /** A chat of `rows` that shows between 100 and 400, and Maestro dragging it. */
@@ -123,10 +123,8 @@ async function read(chat: Chat, most = 60, perFlow = 8) {
       shown,
       done: (at) => {
         looked.push(at);
-        const area = shown(at);
-        rows.add(at, area);
-        const own = at.get("question-own")![0]!;
-        return own.y1 >= area.top - 1 && own.y2 <= area.bottom + 1;
+        rows.add(at, shown(at));
+        return rows.ownAnswer;
       },
     },
     { run: chat.run, output },
@@ -144,6 +142,29 @@ it("#4821: choices taller than the screen are read whole, several drags to one f
   expect(chat.flows).toBe(3);
   // Where the chat stands, for the next drags to start from.
   expect(end).toEqual(chat.layout());
+});
+
+it("#3824: Own answer that no one layout shows whole is read in parts", async () => {
+  // 158 of the 300 points that show, at 225 to a drag: by where the drags leave it, some layout has
+  // it whole or none does. These heights leave it at every fifth point.
+  for (let height = 600; height < 915; height += 7) {
+    const chat = new Chat(question(height, 158));
+    // Something follows it, so the chat goes on past it.
+    chat.rows.push({ id: "running", text: "Working", y: 198 + 5 * height, height: 600 });
+    const { end, rows, looked } = await read(chat);
+    expect(rows.whole(), `${height}`).toEqual(words);
+    expect(end, `${height}`).toEqual(chat.layout());
+    const own = looked.map((at) => at.get("question-own")![0]!);
+    expect(own.at(-1)!.y2, `${height}`).toBeLessThanOrEqual(401);
+  }
+});
+
+it("#3824: Own answer whose foot never shows doesn't end the read", async () => {
+  const chat = new Chat(question(60, 158));
+  chat.after = () => (chat.offset = Math.min(chat.offset, 150));
+  const { end, rows } = await read(chat, 8);
+  expect(end).toBeNull();
+  expect(rows.ownAnswer).toBe(false);
 });
 
 it("#4821: drags past the end change nothing that was read", async () => {

@@ -12,10 +12,18 @@ import type {
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
-import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
-import type { Delivered, FileSource, InstallationPort, Parts, RoomHost, Run } from "./room.ts";
+import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
+import type {
+  Delivered,
+  FileSource,
+  HeldRun,
+  InstallationPort,
+  Parts,
+  RoomHost,
+  Run,
+} from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
-import { LINES } from "./words.ts";
+import { FAILED, LINES } from "./words.ts";
 
 export const EVENTS_A_MINUTE = 30;
 /**
@@ -40,6 +48,8 @@ export interface Link {
   channelId?: string;
   /** Someone of another company was seen there: nothing said there is private any more. */
   outside?: boolean;
+  /** Its person lets the bot read this channel, and Slack was asked. A new link starts without. */
+  reads?: true;
   face: ChatFace;
   at: number;
 }
@@ -48,8 +58,12 @@ export interface Hold {
   senderId: string;
   workspaceId: string;
   until: number;
+  /** When they signed in at Discord for it. */
+  at?: number;
   /** Their own link that proved who they are, when they didn't sign in again. */
   through?: string;
+  /** It keeps the sign-in while Read channel is turned on, and chooses no place. */
+  reads?: true;
   /** Where the person first mentioned the app while linking. */
   shared?: { placeId: string; workspaceId: string; at: number };
 }
@@ -107,6 +121,7 @@ export abstract class InstallationRoom implements InstallationPort {
    */
   protected unlinked(_link: Link, _signs: Sign[], _replaced = false): void {}
   protected abstract showAway(link: Link, sign: Sign): Promise<void>;
+  protected abstract showHeld(link: Link, sign: Sign, now: Delivered): Promise<void>;
   /** False when there is no sign-in to link with. */
   protected ready(): boolean {
     return true;
@@ -129,6 +144,7 @@ export abstract class InstallationRoom implements InstallationPort {
     return null;
   }
   async discordHeard(..._: Parameters<InstallationPort["discordHeard"]>): Promise<void> {}
+  async discordDeleted(..._: Parameters<InstallationPort["discordDeleted"]>): Promise<void> {}
   async heardFile(
     ..._: Parameters<InstallationPort["heardFile"]>
   ): ReturnType<InstallationPort["heardFile"]> {
@@ -141,6 +157,13 @@ export abstract class InstallationRoom implements InstallationPort {
     return null;
   }
   async removed(_: number): Promise<void> {}
+  async readOn(..._: Parameters<InstallationPort["readOn"]>): Promise<string | false | null> {
+    return null;
+  }
+  async readOff(..._: Parameters<InstallationPort["readOff"]>): Promise<void> {}
+  async read(..._: Parameters<InstallationPort["read"]>): ReturnType<InstallationPort["read"]> {
+    return { messages: null, why: "off" };
+  }
 
   // --- Links ---------------------------------------------------------------------------------
 
@@ -164,10 +187,13 @@ export abstract class InstallationRoom implements InstallationPort {
     this.keepHold(request, { engineId, senderId, workspaceId, until, through: linkId });
     return true;
   }
-  /** In the place of an older one of theirs from the same engine, which was given up. */
+  /**
+   * In the place of an older one of theirs from the same engine, which was given up. One for Read
+   * channel takes the place of none: Slack may answer for it once they are linking something else.
+   */
   protected keepHold(request: string, hold: Hold): void {
     const { kept } = this.host;
-    for (const [name, { engineId, senderId }] of kept.list<Hold>("hold:"))
+    for (const [name, { engineId, senderId }] of hold.reads ? [] : kept.list<Hold>("hold:"))
       if (engineId === hold.engineId && senderId === hold.senderId) kept.delete(name);
     kept.put(`hold:${request}`, hold);
     this.plan(hold.until);
@@ -287,6 +313,15 @@ export abstract class InstallationRoom implements InstallationPort {
           kind: "removed",
           why,
         })
+        .then((held) => {
+          // What waited for its computer has an end there too, though another bot is there now.
+          if (why !== "moved" || held.length === 0) return;
+          this.unlinked(
+            link,
+            held.flatMap((run) => this.#signOf(run) ?? []),
+            true,
+          );
+        })
         .catch(() => {}),
     );
   }
@@ -296,7 +331,7 @@ export abstract class InstallationRoom implements InstallationPort {
     const now = this.parts.now();
     const found = this.host.kept
       .list<Hold>("hold:")
-      .filter(([, one]) => one.senderId === senderId && one.until > now)
+      .filter(([, one]) => one.senderId === senderId && one.until > now && !one.reads)
       .toSorted(([, a], [, b]) => b.until - a.until)[0];
     return found && [found[0].slice("hold:".length), found[1]];
   }
@@ -309,6 +344,7 @@ export abstract class InstallationRoom implements InstallationPort {
     placeId: string,
     workspaceId: string,
     at: number,
+    name = "",
   ): Promise<boolean> {
     const first = hold.shared ?? { placeId, workspaceId, at };
     const later = first.placeId !== placeId;
@@ -318,7 +354,7 @@ export abstract class InstallationRoom implements InstallationPort {
     const place = this.place(first.workspaceId, first.placeId, hold.senderId, "shared");
     await this.parts
       .engine(hold.engineId)
-      .placeSeen(request, place, first.at, later)
+      .placeSeen(request, place, first.at, later, later ? "" : name)
       .catch(() => {});
     return !later;
   }
@@ -369,10 +405,14 @@ export abstract class InstallationRoom implements InstallationPort {
     for (const [event, { until }] of this.#addresses)
       if (until <= now) this.#addresses.delete(event);
     if (reply && begins(delivery)) this.#addresses.set(`${linkId} ${eventId}`, reply);
-    return this.parts
-      .engine(engineId)
-      .deliver(delivery)
-      .catch(() => "away" as const);
+    return (
+      this.parts
+        .engine(engineId)
+        .deliver(delivery)
+        // It may have got there all the same. Of a press on a card nothing is said then, as it may
+        // still count, and the card stands to be pressed again.
+        .catch(() => (settles(delivery) ? ("running" as const) : ("away" as const)))
+    );
   }
 
   // --- Out -------------------------------------------------------------------------------------
@@ -402,9 +442,17 @@ export abstract class InstallationRoom implements InstallationPort {
       if (link && sign) await this.showAway(link, sign);
     });
   }
+  async held(engineId: string, run: HeldRun, now: Delivered): Promise<void> {
+    await this.turn(`${run.linkId} ${run.threadId}`, async () => {
+      const link = this.find(engineId, run.linkId);
+      const sign = this.#signOf(run);
+      if (link && sign) await this.showHeld(link, sign, now);
+    });
+  }
   /** Null once its own address is over or forgotten: then it is nowhere. */
-  #signOf({ alone, eventId, linkId, threadId }: Run): Sign | null {
+  #signOf({ alone, eventId, linkId, reply, threadId }: HeldRun): Sign | null {
     if (!alone) return { threadId };
+    if (reply !== undefined) return { threadId, reply };
     const address = this.#addresses.get(`${linkId} ${eventId}`);
     const open = address !== undefined && address.until > this.parts.now();
     return open ? { threadId, reply: address.token } : null;
@@ -478,6 +526,24 @@ export const outcome = (answer: CallAnswer): ChatSendOutcome =>
     : answer.ok === false
       ? { outcome: "failed", why: answer.why }
       : { outcome: "uncertain" };
+
+/** What a person reads of something that doesn't run, or that waits for them. */
+export const SAID = {
+  waiting: LINES.waiting,
+  refused: LINES.refused,
+  changed: FAILED.changed,
+  full: LINES.busy,
+  gone: LINES.gone,
+  "not-linked": LINES.gone,
+  away: LINES.unreachable,
+  silent: LINES.unreachable,
+  duplicate: LINES.settled,
+  "let-go": LINES.letGo,
+  spent: LINES.today,
+} as const;
+/** What leaves no word where it stood: it is over, or its answer is there. */
+export const isOver = (result: Delivered): result is "duplicate" | "ended" | "taken-back" =>
+  result === "duplicate" || result === "ended" || result === "taken-back";
 
 /** What stands on a button of ours, or null for anything else. */
 export const pressOf = (value: unknown): ChatPress | null =>

@@ -62,6 +62,17 @@ export function withKind(draft: Draft, when: WhenKind): Draft {
   return { ...draft, when, days, cron: "" };
 }
 
+/** Each day's whole name, by its number, Sunday first. */
+export const DAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
 export const WEEK_DAYS: Array<[number, string]> = [
   [1, "Mon"],
   [2, "Tue"],

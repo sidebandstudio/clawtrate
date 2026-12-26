@@ -55,6 +55,7 @@ export function InPlaceField({
   multiline = false,
   className,
   testId,
+  saves = true,
   onSave,
   onDone,
 }: {
@@ -72,6 +73,8 @@ export function InPlaceField({
   multiline?: boolean;
   className: string;
   testId: string;
+  /** False while the value can't be changed here: the field keeps its text and sends nothing. */
+  saves?: boolean;
   /** Throws to keep the field open with the error's words under it. */
   onSave: (text: string) => Promise<void>;
   /** `saved` is false when nothing was sent. */
@@ -92,7 +95,7 @@ export function InPlaceField({
   }, []);
 
   const commit = async () => {
-    if (busy || settled.current) return;
+    if (busy || settled.current || !saves) return;
     if (!allowEmpty && emptyWords && !plain(text)) {
       setRefused(true);
       setError(emptyWords);
@@ -173,7 +176,7 @@ export function InPlaceField({
             className="button"
             data-variant="primary"
             data-size="sm"
-            disabled={busy}
+            disabled={busy || !saves}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void commit()}
           >
@@ -204,6 +207,7 @@ export function HeroText({
   bot,
   canEdit,
   explain,
+  why = heroAdminWords(bot.name),
   editing,
   seen,
   onOpen,
@@ -215,6 +219,8 @@ export function HeroText({
   canEdit: boolean;
   /** Not offered for a reason the "i" gives (below admin); false when nothing is said. */
   explain: boolean;
+  /** That reason, where it isn't the access of this connection. */
+  why?: string | undefined;
   /** Which of the two is a field now. */
   editing: "name" | "label" | null;
   /** The value the open field started from. */
@@ -258,7 +264,7 @@ export function HeroText({
       ) : (
         <h2>{bot.name}</h2>
       )}
-      {!canEdit && explain && <InfoCard id="work-hero-admin">{heroAdminWords(bot.name)}</InfoCard>}
+      {!canEdit && explain && <InfoCard id="work-hero-admin">{why}</InfoCard>}
       {editing === "label" ? (
         <InPlaceField
           value={seen ?? ""}

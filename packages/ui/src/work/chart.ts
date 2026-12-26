@@ -50,23 +50,22 @@ const ISO_DATE =
 
 /**
  * Whether a cell says its value is missing: a gap word, or a number too large or too small for the
- * device to hold (`1e400`), which is drawn as no value rather than taking the column's numbers.
+ * device to hold (`1e400`, `1e-400`), which is drawn as no value rather than taking the column's
+ * numbers.
  */
 export const isGap = (cell: string): boolean => {
   const text = cell.trim();
   if (GAP_WORDS.has(text.toLowerCase())) return true;
-  return (
-    /\d/.test(text) &&
-    NUMBER.test(text) &&
-    !Number.isFinite(Number(text.replace(/,/g, "").replace(/%$/, "")))
-  );
+  return /\d/.test(text) && NUMBER.test(text) && numberOf(text) === null;
 };
 
-/** A cell's number, or null when it isn't one or isn't finite (a gap). */
+/** A cell's number, or null when it isn't one or the device can't hold it (a gap). */
 export function numberOf(cell: string): number | null {
   const text = cell.trim();
   if (!/\d/.test(text) || !NUMBER.test(text)) return null;
   const value = Number(text.replace(/,/g, "").replace(/%$/, ""));
+  // Too small to hold, it would read as zero, which is another number.
+  if (value === 0 && /^[^eE]*[1-9]/.test(text)) return null;
   return Number.isFinite(value) ? value : null;
 }
 
@@ -126,8 +125,8 @@ export function firstChoice(kinds: readonly ColumnKind[]): ChartChoice | null {
   const labelled = kinds.findIndex(
     (kind, at) => at !== value && (kind === "text" || kind === "date"),
   );
-  const other = kinds.findIndex((_, at) => at !== value);
-  // One column of numbers and nothing else: bars by the rows' numbers.
+  const other = kinds.findIndex((kind, at) => at !== value && kind !== "empty");
+  // One column of numbers and nothing else, or only empty columns: bars by the rows' numbers.
   const x = labelled >= 0 ? labelled : other >= 0 ? other : ROW_NUMBER;
   return { kind: kinds[x] === "date" ? "line" : "bars", x, values: [value] };
 }
@@ -322,10 +321,15 @@ export function tickWords(value: number, step: number): string {
   if (value === 0) return "0";
   const size = Math.abs(value);
   if (size >= 1e15) return value.toExponential(1);
-  if (size >= 1e6)
-    return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(
-      value,
-    );
+  if (size >= 1e6) {
+    // As many decimals as tell this tick from the next: 1.02M and 1.04M, never 1M twice.
+    const unit = size >= 1e12 ? 1e12 : size >= 1e9 ? 1e9 : 1e6;
+    const decimals = Math.min(6, Math.max(1, Math.ceil(Math.log10(unit / step) - 1e-9)));
+    return new Intl.NumberFormat("en-US", {
+      notation: "compact",
+      maximumFractionDigits: decimals,
+    }).format(value);
+  }
   if (size < 1e-4) return value.toExponential(1);
   const decimals = Math.min(6, Math.max(0, -Math.floor(Math.log10(step))));
   return value.toLocaleString("en-US", {
@@ -474,14 +478,21 @@ export type Geometry = {
   }>;
 };
 
+/** Room kept between a label under the bars and the chart's own edges, in pixels. */
+const LABEL_EDGE = 2;
+
+/** The least width of a bar, in pixels: narrower, bars can't be told apart (#1584). */
+export const MIN_BAR = 4;
+
 /** The chart's height for a width: wide enough to read, never taller than the pane wants. */
 export const chartHeight = (width: number): number =>
   Math.round(Math.min(340, Math.max(220, width * 0.5)));
 
 /**
- * Where a chart of `data` is drawn at `width`: its ticks, fitted to the room they have by their
- * measured widths; its bars or its lines, each place worked as a share of the scale first; and
- * null when any number of it isn't finite, so a chart that can't be drawn right isn't drawn.
+ * Where a chart of `data` is drawn at `width`, or wider when its bars need it, each at least
+ * `MIN_BAR`: its ticks, fitted to the room they have by their measured widths; its bars or its
+ * lines, each place worked as a share of the scale first; and null when any number of it isn't
+ * finite, so a chart that can't be drawn right isn't drawn.
  */
 export function chartLayout(
   data: ChartData,
@@ -499,10 +510,15 @@ export function chartLayout(
   const top = 10;
   const bottom = 30;
   const right = 12;
-  const plotWidth = Math.max(10, width - left - right);
+  const count = data.rows.length;
+  const series = data.series.length;
+  const between = series > 1 ? 2 : 0;
+  // The part of a row's band its bars take; the rest keeps them from the next row's.
+  const taken = 0.8;
+  const needed = data.kind === "bars" ? (count * series * (MIN_BAR + between)) / taken : 0;
+  const plotWidth = Math.max(10, width - left - right, Math.ceil(needed));
   const plotHeight = Math.max(10, height - top - bottom);
   const yAt = (value: number) => top + plotHeight * (1 - shareOf(value, y.min, y.max));
-  const count = data.rows.length;
   const band = plotWidth / Math.max(1, count);
   let xs: number[];
   let xTicks: Geometry["xTicks"];
@@ -545,14 +561,21 @@ export function chartLayout(
         ? [{ x: xs[index]!, words: fitText(shownText(row.label), room, measure) }]
         : [],
     );
+    // The first label starts inside the chart, and is cut where it would meet the second.
+    const [first, second] = xTicks;
+    if (first && first.x - measure(first.words) / 2 < LABEL_EDGE) {
+      const end = second ? second.x - measure(second.words) / 2 - 6 : Infinity;
+      const label = shownText(data.rows[0]!.label);
+      first.words = fitText(label, Math.min(room, end - LABEL_EDGE), measure);
+      first.x = LABEL_EDGE + measure(first.words) / 2;
+    }
   }
-  const series = data.series.length;
   const zero = yAt(Math.max(y.min, Math.min(y.max, 0)));
   const bars: Geometry["bars"] = [];
   const lines: Geometry["lines"] = [];
   if (data.kind === "bars") {
-    const group = band * 0.8;
-    const each = Math.max(1, group / series - (series > 1 ? 2 : 0));
+    const group = band * taken;
+    const each = Math.max(1, group / series - between);
     data.rows.forEach((row, index) =>
       row.values.forEach((value, s) => {
         if (value === null) return;
@@ -591,8 +614,12 @@ export function chartLayout(
       lines.push({ series: s, paths, points });
     }
   }
+  // A chart wider than its room scrolls to its last label's end.
+  const last = xTicks.at(-1);
+  const wide = left + plotWidth + right > width;
+  const labelled = wide && last ? Math.ceil(last.x + measure(last.words) / 2) + LABEL_EDGE : 0;
   const geometry: Geometry = {
-    width,
+    width: Math.max(width, left + plotWidth + right, labelled),
     height,
     left,
     top,
@@ -611,11 +638,15 @@ export function chartLayout(
   return finiteGeometry(geometry) ? geometry : null;
 }
 
-/** Whether every number of a drawing, and every number in its paths, is finite. */
-export function finiteGeometry(value: unknown): boolean {
+/**
+ * Whether every number of a drawing, and every number in its `paths`, is finite. Its words are the
+ * file's own, and may say "Infinity" (#1584).
+ */
+export function finiteGeometry(value: unknown, path = false): boolean {
   if (typeof value === "number") return Number.isFinite(value);
-  if (typeof value === "string") return !/NaN|Infinity/.test(value);
-  if (Array.isArray(value)) return value.every(finiteGeometry);
-  if (value && typeof value === "object") return Object.values(value).every(finiteGeometry);
+  if (typeof value === "string") return !path || !/NaN|Infinity/.test(value);
+  if (Array.isArray(value)) return value.every((each) => finiteGeometry(each, path));
+  if (value && typeof value === "object")
+    return Object.entries(value).every(([name, each]) => finiteGeometry(each, name === "paths"));
   return true;
 }

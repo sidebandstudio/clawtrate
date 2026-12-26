@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { arrange } from "../src/arrangement.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
@@ -152,6 +152,22 @@ describe("a reply others would see", () => {
   it("#4187: an answer for the person's own direct messages says that only they see it", async () => {
     const root = await draw(shown(card({ place: null, direct: true })));
     expect(textOf(root.findAll((node) => node.type === "p")[0]!)).toBe("Only you see it there.");
+  });
+
+  it("#4187: an answer written after a read of the channel says so, as long as its words stand there", async () => {
+    const root = await draw(shown(card({ read: "channel" })));
+    const lines = () => root.findAll((node) => node.type === "p").map(textOf);
+    expect(lines()).toContain("Written after reading #rota.");
+    await redraw(shown(card({ read: "thread" })));
+    expect(lines()).toContain("Written after reading this thread in #rota.");
+    await redraw(shown(card({ read: "channel", place: null })));
+    expect(lines()).toContain("Written after reading the channel.");
+    await redraw(shown(card({ read: "channel", stands: "posting" })));
+    expect(lines()).toContain("Written after reading #rota.");
+    await redraw(shown(card({ read: "channel", stands: "posted" })));
+    expect(textOf(root)).not.toContain("Written after");
+    await redraw(shown(card({})));
+    expect(textOf(root)).not.toContain("Written after");
   });
 
   it("#4187: an answer that waits because of an earlier request says why, and what ends that, while it waits", async () => {
@@ -508,6 +524,27 @@ describe("what the chat reads", () => {
     engine.has = [card({ stands: "posted" })];
     await change({ task: task(undefined) });
     expect(now()).toEqual(["posted"]);
+  });
+
+  it("#5533: a reply posted before the task list told that it waits says so by itself", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, engine, now, sent } = await chat([card()]);
+    // The list goes from nothing that waits to nothing that waits.
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["post"]);
+    engine.has = [card({ stands: "posted" })];
+    // The next read fails, and the one after it doesn't.
+    engine.down = true;
+    await act(() => vi.advanceTimersByTimeAsync(3_000).then(() => {}));
+    expect(now()).toEqual(["post"]);
+    engine.down = false;
+    await act(() => vi.advanceTimersByTimeAsync(5_000).then(() => {}));
+    expect(now()).toEqual(["posted"]);
+    // Settled, so nothing is read any more.
+    const reads = sent.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
+    expect(sent).toHaveLength(reads);
   });
 
   it("#4187: the cards stay through a lost connection and are read again after it", async () => {

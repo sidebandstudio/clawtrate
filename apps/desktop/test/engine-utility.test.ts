@@ -2,10 +2,11 @@
 // Electron's, a real engine in a temporary home and a scripted agent.
 import { ScriptedAgent } from "@clawtrate/agents";
 import { FILE_NOT_REMOVED_LINE, PUSH_FAILED_LINE, SCHEMA_VERSION } from "@clawtrate/engine";
+import { ENGINE_VERSION } from "@clawtrate/engine/version";
 import { createEngineClient, type EngineClient } from "@clawtrate/engine-client";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer, type Server } from "node:net";
@@ -14,7 +15,11 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { CLOSED_MS } from "../../../packages/engine/src/record-switch.ts";
+import {
+  CLOSED_MS,
+  openForStart,
+  readAttempt,
+} from "../../../packages/engine/src/record-switch.ts";
 import { openDatabase } from "../../../packages/engine/src/schema.ts";
 import { BEFORE_LAST_MIGRATION } from "../../../packages/engine/test/helpers.ts";
 import { EARLY_GOOGLE_FILE } from "../../../packages/engine/src/connections/mac.ts";
@@ -547,6 +552,39 @@ describe("the app's own engine after an app update that changes its record", () 
     expect(client.state.connection.status).toBe("connected");
     main.emit("close");
     await closed;
+  });
+
+  it("#5640: sends that the record couldn't be put back when its copy is gone, and opens at the next start", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    // Its starts killed while closed, the copy removed by both its names since.
+    for (let now = 1; now <= 3; now += 1) {
+      const opened = openForStart(where, { version: ENGINE_VERSION, now });
+      opened.db.close();
+      opened.lock.release();
+    }
+    const { copy, copyLink } = readAttempt(where)!;
+    for (const name of [copy, copyLink!]) rmSync(join(where, name));
+    const held = serve({ home: where, secret: secret() }, () => ({ clock: handClock() }));
+    expect(await held.main.answer()).toEqual({
+      type: "failed",
+      code: "HELD",
+      why: "failing",
+      failures: 3,
+      copyGone: true,
+    });
+    held.main.emit("message", { data: { type: "stop" } });
+    await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", copyGone: true });
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
   });
 
   it("ends held by its code when its start keeps failing, never says it listens, and tries again at the next start", async () => {

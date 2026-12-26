@@ -4,15 +4,17 @@
 // visual/reader-find.visual.spec.ts.
 
 import { MAX_FIND_MATCHES, type ChatFile } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
 import {
   findCount,
+  findMatches,
   findScope,
   foldCase,
   isFindKey,
   PART_SHOWN,
   workspaceScope,
+  type Found,
 } from "../src/work/reader-find.ts";
 
 const file = (name: string, mimeType: string | null): ChatFile => ({
@@ -188,6 +190,108 @@ describe("F-629: the count", () => {
   it("F-629: past its bound says it counts the first ones only", () => {
     expect(MAX_FIND_MATCHES).toBe(1_000);
     expect(findCount("lake", found(MAX_FIND_MATCHES, true), 0)).toBe("1 of the first 1,000");
+  });
+});
+
+describe("F-629 F-650: the bound in a Word document", () => {
+  // Just enough of a drawn page for `findMatches`, as Node draws none: every element is a block.
+  let drawn = 0;
+  class Words {
+    parentElement: Block | null = null;
+    order = drawn++;
+    data: string;
+    constructor(data: string) {
+      this.data = data;
+    }
+  }
+  class Block {
+    parentElement: Block | null = null;
+    className: string;
+    children: (Block | Words)[];
+    attributes: string[];
+    constructor(className: string, content: string | Block[], ...attributes: string[]) {
+      this.className = className;
+      this.children = typeof content === "string" ? [new Words(content)] : content;
+      this.attributes = attributes;
+      for (const child of this.children) child.parentElement = this;
+    }
+    matches(selector: string) {
+      return selector.split(", ").includes(`.${this.className}`);
+    }
+    closest(selector: string): Block | null {
+      return this.matches(selector) ? this : (this.parentElement?.closest(selector) ?? null);
+    }
+    hasAttribute(name: string) {
+      return this.attributes.includes(name);
+    }
+  }
+  class Span {
+    startContainer: Words | null = null;
+    startOffset = 0;
+    setStart(node: Words, offset: number) {
+      this.startContainer = node;
+      this.startOffset = offset;
+    }
+    setEnd() {}
+    // So a sort of the matches after the bound would run, and fail here rather than throw.
+    compareBoundaryPoints(_how: number, other: Span) {
+      return (
+        this.startContainer!.order - other.startContainer!.order ||
+        this.startOffset - other.startOffset
+      );
+    }
+  }
+  const page = (...blocks: Block[]) => new Block("docx-page", blocks) as unknown as Element;
+  const walk = (block: Block): (Block | Words)[] =>
+    block.children.flatMap((child) => (child instanceof Block ? [child, ...walk(child)] : [child]));
+  /** The block each match starts in, in the order found. */
+  const blocks = (found: Found) =>
+    found.ranges.map(
+      (range) => (range.startContainer as unknown as Words).parentElement!.className,
+    );
+  beforeEach(() => {
+    vi.stubGlobal("Text", Words);
+    vi.stubGlobal("Element", Block);
+    vi.stubGlobal("HTMLBRElement", class {});
+    vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4, SHOW_ELEMENT: 1 });
+    vi.stubGlobal("Range", { START_TO_START: 0 });
+    vi.stubGlobal("getComputedStyle", () => ({ display: "block" }));
+    vi.stubGlobal("document", {
+      createRange: () => new Span(),
+      createTreeWalker: (root: Block) => {
+        const nodes = walk(root);
+        return { nextNode: () => nodes.shift() ?? null };
+      },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("F-629 F-650: keeps the first 1,000 matches in reading order: a footer never takes the place of body text before it", () => {
+    const ridges = (count: number) => "ridge ".repeat(count);
+    const plain = findMatches(
+      page(
+        new Block("first", ridges(999)),
+        new Block("second", "ridge"),
+        new Block("docx-footer", "ridge"),
+      ),
+      "Ridge",
+    );
+    expect(plain.ranges).toHaveLength(MAX_FIND_MATCHES);
+    expect(plain.more).toBe(true);
+    expect(blocks(plain).slice(-2)).toEqual(["first", "second"]);
+    // A paragraph a page splits: its words before the footer and header come before theirs.
+    const split = findMatches(
+      page(
+        new Block("before", ridges(999), "data-continues"),
+        new Block("docx-footer", "ridge"),
+        new Block("docx-header", "ridge"),
+        new Block("after", "ridge", "data-continued"),
+      ),
+      "Ridge",
+    );
+    expect(split.ranges).toHaveLength(MAX_FIND_MATCHES);
+    expect(split.more).toBe(true);
+    expect(blocks(split).slice(-2)).toEqual(["before", "docx-footer"]);
   });
 });
 

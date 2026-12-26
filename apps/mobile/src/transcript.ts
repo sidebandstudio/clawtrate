@@ -25,8 +25,10 @@ import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
   callFromBlock,
+  callSteps,
   MAX_PICTURE_BYTES,
   cleanFileName,
+  guessKind,
   type Bot,
   foldLineOf,
   groupFeed,
@@ -39,8 +41,12 @@ import {
   textBlockCut,
   type Thought,
   type ActionCall,
+  type CallSteps,
+  type ChatServiceName,
+  type EngineLine,
   type FeedEntry,
   type InterSessionMessage,
+  type PersonShown,
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
@@ -48,10 +54,10 @@ import {
   type ReplyReference,
   type Run,
   type SentAttachment,
-  type Step,
   type Task,
   type Transcript,
   type TranscriptItem,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { actionWords, echoesRunError, isTerminal, openServiceWaits } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
@@ -59,10 +65,16 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
-import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
+import {
+  shownEngineLine,
+  type BotOwnLine,
+  type ShownEngineLine,
+} from "./presentation/engine-lines.ts";
 import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
+import { BOT_PROPOSAL_WORDS, isEarlier } from "../../../packages/ui/src/bots/bot-proposal-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
+import { aboutItsMac, macAsk } from "../../../packages/ui/src/needs-you/words.ts";
 import {
   isDocument,
   sentEntries,
@@ -77,11 +89,7 @@ import {
 } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
-import {
-  modelChangeWords,
-  requestedTaskEffort,
-  type ModelChange,
-} from "./presentation/task-model.ts";
+import { modelChangeWords, type ModelChange } from "./presentation/task-model.ts";
 
 /** In the transcript a gateway image keeps its description and dimensions for the inline view. */
 export type BotAttachment = ChatFile & { picture?: ChatPicture };
@@ -105,6 +113,12 @@ export type ChatRow =
       question?: string;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
+      /** With a team, who sent it (`TranscriptItem.from`). */
+      from?: PersonShown;
+      /** The service it came through (`TranscriptItem.via`). */
+      via?: ChatServiceName;
+      /** Someone else's name over the first of theirs in a row, or its account (`withTeam`). */
+      named?: string;
     }
   | {
       kind: "bot";
@@ -115,7 +129,14 @@ export type ChatRow =
       streaming?: true;
       cut?: "local" | "gateway";
     }
-  | { kind: "thought"; id: string; thought: Thought; revision: number }
+  | {
+      kind: "thought";
+      id: string;
+      thought: Thought;
+      revision: number;
+      /** The run its history item names, for a thought whose step the run hasn't matched. */
+      runId?: string;
+    }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -128,8 +149,8 @@ export type ChatRow =
       /** Its call, or a fold's calls in order: what it opens to. */
       calls: readonly ActionCall[];
     }
-  /** A bot's message to another bot: its Messaged card, by the call's id (F-119, F-439). */
-  | { kind: "messaged"; id: string; callId: string }
+  /** A bot's message to another bot: its Messaged card, by the call's id and run (F-119, F-439). */
+  | { kind: "messaged"; id: string; callId: string; runId: string }
   /**
    * A message from another bot: the "Message from" card of the run it started, by that run's id,
    * or a line when it started none (F-125). A routine's (`routine`) is the same row, as "Routine".
@@ -139,13 +160,23 @@ export type ChatRow =
   | { kind: "event"; id: string; text: string }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
-  /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
-  | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
+  /**
+   * A line the engine wrote in the task, its path apart for the code face, and its title above it
+   * where it has one (`shownEngineLine`).
+   */
+  | ({ kind: "engine-line"; id: string } & ShownEngineLine)
   | {
       kind: "brief-proposal";
       id: string;
       line: Proposed;
       bot: string;
+      messageId: string | undefined;
+    }
+  /** A new bot the bot suggested, the chat's newest suggestion or one a bot was made from (`BotProposal`). */
+  | {
+      kind: "bot-proposal";
+      id: string;
+      line: Extract<EngineLine, { kind: "bot-proposed" }>;
       messageId: string | undefined;
     }
   /**
@@ -174,6 +205,10 @@ export type RunningLine = {
   label?: string;
   tone: "live" | "lost" | "off";
   warn?: true;
+  /** It waits for someone else, whom `text` names (`statusLineName`). */
+  waitsForAnother?: true;
+  /** How long the run has sent nothing, once that is long enough to say (F-642). */
+  nothingNew?: string;
   state: AvatarState;
   badge: "waiting" | "blocked" | null;
   shimmer: boolean;
@@ -183,9 +218,23 @@ export type RunningLine = {
 /**
  * How the connection stands, for what a run is said to be doing. `current`: what the task shows
  * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
- * not given.
+ * not given. `quick`: the calls that have just ended and still say they run (`useQuickSteps`).
+ * `nothingNewFor`: whole minutes the run has sent nothing (`useNothingNew`).
  */
-export type Link = { connected: boolean; closed: boolean; current?: boolean; canApprove?: boolean };
+export type Link = {
+  connected: boolean;
+  closed: boolean;
+  current?: boolean;
+  canApprove?: boolean;
+  quick?: ReadonlySet<string>;
+  nothingNewFor?: number | null;
+};
+
+/** Whether this phone answers what the run waits on: a question, or an approval where it may approve. */
+export const answersHere = (transcript: Transcript, run: Run, canApprove: boolean | undefined) =>
+  questionPending(transcript, run) ||
+  (canApprove === true &&
+    transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id));
 
 /** A credential scrubber (`Runtime.redact`). */
 type Scrub = (text: string) => string;
@@ -206,16 +255,9 @@ type Ref = {
   messageId?: string | undefined;
   replyToId?: string | undefined;
   cut?: "local" | "gateway";
+  /** A Messaged card's run. */
+  runId?: string;
 };
-
-/** Every tool step of the task's runs, by tool call id: history's block reads better with it. */
-function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
-  const index = new Map<string, { step: Step; run: Run }>();
-  for (const run of runs)
-    for (const step of run.steps)
-      if (step.kind === "tool" && step.toolCallId) index.set(step.toolCallId, { step, run });
-  return index;
-}
 
 /**
  * One assistant item's record, in order, for the engine's grouping. The text block the live reply
@@ -223,7 +265,7 @@ function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
  */
 function entriesOf(
   item: TranscriptItem,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   reply: number,
   showThinking: boolean,
   run: Run | undefined,
@@ -260,15 +302,23 @@ function entriesOf(
           step.output &&
           block.text.startsWith(step.output.text) &&
           (block.text.length === step.output.totalChars || item.cut?.includes(`blocks[${i}].text`))
-            ? { ...segmentFromStep(step), text: block.text }
+            ? { ...segmentFromStep(step, run?.id), text: block.text }
             : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else {
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       // A message to another bot is its card in the column: it never folds (7.4, section 10).
-      if (isMessagedStep(found?.step))
-        entries.push({ type: "card", id: block.callId, ref: { text: "" } });
-      else entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
+      if (found && isMessagedStep(found.step))
+        entries.push({ type: "card", id: block.callId, ref: { text: "", runId: found.run.id } });
+      else
+        entries.push({
+          type: "action",
+          // Of its message's run without its step too, as another run can use the same call id.
+          call: {
+            ...(item.runId === undefined ? {} : { runId: item.runId }),
+            ...callFromBlock(block, found?.step, found?.run),
+          },
+        });
     }
   });
   return entries;
@@ -294,11 +344,11 @@ export function runningWords(
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
       current,
-      interactive:
-        questionPending(transcript, run) ||
-        (link.canApprove === true &&
-          transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
+      interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
+      ...(link.quick ? { quick: link.quick } : {}),
+      nothingNewFor: link.nothingNewFor ?? null,
+      personAtMac: task.personAtMac,
     });
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
@@ -308,6 +358,8 @@ export function runningWords(
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
+      ...(view.waitsForAnother ? { waitsForAnother: true as const } : {}),
+      ...(view.nothingNew ? { nothingNew: view.nothingNew } : {}),
       state: view.state,
       badge: view.badge,
       // The desktop's light crosses the phrase while the bot thinks or works.
@@ -364,9 +416,10 @@ export function chatFaceState(
 ): AvatarState {
   // A message on its way says nothing of the bot (`label`): its face waits for the run.
   if (line && line.label === undefined) return line.state;
+  // A question or approval can keep its task's row older than an earlier run's end.
+  if (task.status === "waiting") return "waiting";
   if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
   switch (task.status) {
-    case "waiting":
     case "blocked":
     case "failed":
       return task.status;
@@ -382,13 +435,19 @@ export function chatReplyIdentity(
 ): string | null {
   const latest = rows.findLast((row) => row.kind === "bot" || row.kind === "files");
   if (!latest) return null;
-  if (latest.kind !== "bot" || latest.id.startsWith("live:") || !transcript) return latest.id;
-  const itemId = latest.id.slice(0, latest.id.lastIndexOf(":t"));
+  if (latest.id.startsWith("live:") || !transcript) return latest.id;
+  // A files row (`files:<item>:<place>`) goes with the reply of the item that handed them over.
+  const files = latest.kind === "files";
+  const itemId = files
+    ? latest.id.slice("files:".length, latest.id.lastIndexOf(":"))
+    : latest.id.slice(0, latest.id.lastIndexOf(":t"));
   const item = transcript.items.findLast((item) => item.id === itemId);
   if (item?.runId) return `live:${item.runId}`;
   const run = transcript.runs.findLast((run) => {
     const place = replyRow(run, transcript.items);
-    return place && messageBubbleKey(place.itemId, place.block) === latest.id;
+    return files
+      ? place?.itemId === itemId
+      : place && messageBubbleKey(place.itemId, place.block) === latest.id;
   });
   return run ? `live:${run.id}` : latest.id;
 }
@@ -442,7 +501,8 @@ export function pictureFile(picture: ChatPicture): BotAttachment {
     ...(drawn ? { picture } : {}),
     artifactId: picture.artifactId,
     name:
-      extension && !/\.[a-z0-9]+$/i.test(name)
+      // Core's picture names leave TIFF out.
+      extension && guessKind(name) !== "picture" && !/\.tiff?$/i.test(name)
         ? cleanFileName(`${name}.${extension === "jpeg" ? "jpg" : extension}`)
         : name,
     mimeType,
@@ -491,17 +551,6 @@ export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
   return entries;
 }
 
-/** The gateway's label is the only thing that puts a picture behind the disclosure. */
-export function splitBotFiles(files: readonly BotAttachment[]) {
-  const shown: BotAttachment[] = [];
-  const lookedAt: ChatPicture[] = [];
-  for (const file of files) {
-    if (file.picture?.lookedAt) lookedAt.push(file.picture);
-    else shown.push(file);
-  }
-  return { shown, lookedAt };
-}
-
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
 function placeFiles(
   item: TranscriptItem,
@@ -527,7 +576,7 @@ function placeFiles(
 /** One item's rows: a message, a bot's turn with its actions and files, or the gateway's event. */
 function rowsOf(
   item: TranscriptItem,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   ctx: ReadingContext,
   link: Link,
   given: number,
@@ -537,6 +586,8 @@ function rowsOf(
   run: Run | undefined,
   botName: string,
   botId: string,
+  machine: string | undefined,
+  mac: string | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
@@ -554,7 +605,7 @@ function rowsOf(
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
-    const words = shownEngineLine(line, botName);
+    const words = shownEngineLine(line, botName, machine);
     if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
     return rows;
   }
@@ -572,7 +623,8 @@ function rowsOf(
   }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
-    const text = texts.join(" ").trim();
+    const said = texts.join(" ").trim();
+    const text = item.settingChange && aboutItsMac(item.settingChange) ? macAsk(said, mac) : said;
     if (text) rows.push({ kind: "event", id: item.id, text });
     rows.push(...noteRow(item));
     return rows;
@@ -595,6 +647,8 @@ function rowsOf(
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
+        ...(item.from ? { from: item.from } : {}),
+        ...(item.via ? { via: item.via } : {}),
       });
     rows.push(...noteRow(item));
     return rows;
@@ -610,6 +664,7 @@ function rowsOf(
         id: value.id,
         thought: value,
         revision: run?.reasoningRevision ?? 0,
+        ...(item.runId ? { runId: item.runId } : {}),
       });
   };
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
@@ -638,7 +693,7 @@ function rowsOf(
       });
     } else if (group.type === "card") {
       thought(group.thought);
-      turn.push({ kind: "messaged", id: group.key, callId: group.key });
+      turn.push({ kind: "messaged", id: group.key, callId: group.key, runId: group.ref.runId! });
     } else if (group.type === "fold") {
       for (const member of group.members) thought(member.thought);
       const calls = group.members.map((member) => seen(member.call, link));
@@ -671,6 +726,10 @@ export type Ends = {
   bots?: readonly Pick<Bot, "id" | "name">[];
   /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
   on?: string | undefined;
+  /** On the engine, the machines bots work on: a card of a run on one names it (`endingRows`). */
+  machines?: readonly WorkMachine[] | undefined;
+  /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
+  mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
 };
 
@@ -697,9 +756,6 @@ export function chatRows(
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   const changes = ends.modelChanges ?? [];
-  const effortChanges = changes.filter(
-    ({ patch }) => patch.model !== undefined || patch.thinkingLevel !== undefined,
-  );
   let changeIndex = 0;
   const changesBefore = (at: number) => {
     while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
@@ -714,18 +770,14 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on).map((row) =>
-        row.kind === "run-line" && effortChanges.length > 0
-          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
-          : row,
-      ),
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on, ends.machines),
     );
   // Earlier messages the chat can read come as the reader nears the top: the line is only for those
   // it keeps no more of, or a run whose start wasn't read.
   if (transcript.startsInRun || transcript.earlierLimit)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
-  const index = stepIndex(transcript.runs);
+  const index = callSteps(transcript);
   // Messages from other sessions by their item, each with the run it started here (`anchorItemId`).
   const started = new Map(
     transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run]] : [])),
@@ -774,10 +826,25 @@ export function chatRows(
       );
       continue;
     }
+    if (item.engineLine?.kind === "bot-proposed") {
+      const line = item.engineLine;
+      rows.push(
+        line.receipt === null && isEarlier(line, transcript.items)
+          ? {
+              kind: "engine-line",
+              id: item.id,
+              before: BOT_PROPOSAL_WORDS.earlier(botName, line.name),
+              path: null,
+              after: "",
+            }
+          : { kind: "bot-proposal", id: item.id, line, messageId: item.messageId },
+      );
+      continue;
+    }
     const given = reply?.itemId === item.id ? reply.block : -1;
     const steps = item.blocks.flatMap((block) => {
       if (block.kind !== "tool-call") return [];
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       return [
         found?.step,
         found?.run.id,
@@ -794,7 +861,9 @@ export function chatRows(
     const thoughtRun =
       showThinking && !item.runless
         ? (item.blocks
-            .flatMap((block) => (block.kind === "tool-call" ? [index.get(block.callId)?.run] : []))
+            .flatMap((block) =>
+              block.kind === "tool-call" ? [index.get(block.callId, item.runId)?.run] : [],
+            )
             .find(Boolean) ?? (previousUser ? started.get(previousUser) : undefined))
         : undefined;
     const read = [
@@ -810,6 +879,8 @@ export function chatRows(
       transcript.workspaceRoot,
       botName,
       task.botId,
+      ends.on,
+      ends.mac,
       ...steps,
     ];
     rows.push(
@@ -826,6 +897,8 @@ export function chatRows(
           thoughtRun,
           botName,
           task.botId,
+          ends.on,
+          ends.mac,
         ),
       ),
     );
@@ -858,7 +931,7 @@ export function chatRows(
           .filter((step) => step.output?.text.trim())
           .map((step) => ({
             type: "reasoning",
-            segment: segmentFromStep(step),
+            segment: segmentFromStep(step, run.id),
           })),
       )[0];
       if (thought?.type === "thought")

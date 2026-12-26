@@ -1,8 +1,9 @@
 // Why the engine skipped a routine's run, as the routines the app lists and their runs carry it: the
-// engine keeps each run's kind of skip, and the app tells them apart.
-import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
+// engine keeps each run's kind of skip, and the app tells them apart. And whose words a routine has.
+import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
-import { routineOf, runOf } from "../src/commands/routines.ts";
+import type { EngineClient } from "../src/index.ts";
+import { ROUTINE_COMMANDS, routineOf, runOf } from "../src/commands/routines.ts";
 
 const checkIn = {
   id: "routine-1",
@@ -78,6 +79,56 @@ describe("#3537: why a run was skipped", () => {
     expect(routineOf({ ...checkIn, notRun: "week-limit" } as never).notRun).toBe("week-limit");
   });
 
+  it("#2532: a routine's run whose computer disconnected is told from one that failed", () => {
+    const failureMessage = "Spare laptop disconnected. We couldn't confirm how this run ended.";
+    const turn = { state: "failed", failureKind: "machine-away", failureMessage } as never;
+    expect(routineOf({ ...checkIn, lastStatus: "sent" }, turn)).toMatchObject({
+      lastStatus: "error",
+      lastFailure: "machine-away",
+      lastError: failureMessage,
+    });
+    expect(runOf({ ...run, turn })).toMatchObject({ cutOff: true, error: failureMessage });
+    const other = { state: "failed", failureKind: "other", failureMessage: "It failed." } as never;
+    expect(runOf({ ...run, turn: other })).not.toHaveProperty("cutOff");
+  });
+
+  it("#2532: a routine's run not begun yet names the computer it waits for, until it begins", () => {
+    const turn = { state: "running", waitsFor: "laptop" } as never;
+    expect(routineOf(checkIn, turn)).toMatchObject({ lastTurn: "running", waitsFor: "laptop" });
+    expect(runOf({ ...run, turn })).toMatchObject({ turn: "running", waitsFor: "laptop" });
+    const begun = { state: "running" } as never;
+    expect(routineOf(checkIn, begun)).not.toHaveProperty("waitsFor");
+    expect(runOf({ ...run, turn: begun })).not.toHaveProperty("waitsFor");
+  });
+
+  it("#2532: a routine whose later run was skipped still says which computer the one before it waits for", async () => {
+    const reads: Record<string, unknown> = {
+      "checkin.get": { ...checkIn, lastStatus: "skipped-away" },
+      "checkin.runs": { runs: [{ ...run, turn: { state: "running", waitsFor: "laptop" } }] },
+    };
+    const client = { read: async (kind: string) => reads[kind] } as unknown as EngineClient;
+    const read = () =>
+      ROUTINE_COMMANDS.readRoutine({ type: "readRoutine", id: "routine-1" }, { client } as never);
+    const skipped = { lastStatus: "skipped", lastSkip: "away" };
+    expect(await read()).toMatchObject({ ...skipped, lastTurn: "running", waitsFor: "laptop" });
+    reads["checkin.runs"] = { runs: [{ ...run, turn: { state: "done" } }] };
+    expect(await read()).toMatchObject(skipped);
+    expect(await read()).not.toHaveProperty("lastTurn");
+  });
+
+  it("#5276: one skipped while its bot's plan was used up is told from both limits", () => {
+    const status = "skipped-run-limit";
+    const reason = `Claude Code${PLAN_SKIPPED}`;
+    expect(routineOf({ ...checkIn, lastStatus: status, lastError: reason } as never)).toMatchObject(
+      { lastStatus: "skipped", lastSkip: "plan-out", lastError: reason },
+    );
+    expect(runOf({ ...run, status, reason } as never)).toMatchObject({
+      status: "skipped",
+      skip: "plan-out",
+      error: "Claude Code was used up.",
+    });
+  });
+
   it("#3537: names none for a run that wasn't skipped, or a kind this app doesn't know", () => {
     for (const status of ["sent", "failed", null, "skipped-later-kind"]) {
       const routine = routineOf({ ...checkIn, lastStatus: status } as never);
@@ -102,4 +153,21 @@ describe("#3537: why a run was skipped", () => {
       expect(() => structuredClone([routine, one])).not.toThrow();
     },
   );
+});
+
+describe("whose words a routine has, on an engine several people share", () => {
+  it("#3617: a routine says its words are another person's, and whose, only where the engine does", () => {
+    const whose = { name: "Sam" };
+    expect(routineOf({ ...checkIn, cantReword: true, whose } as never)).toMatchObject({
+      cantReword: true,
+      whose,
+    });
+    // On a device nobody marked, no one is named.
+    const nobodys = routineOf({ ...checkIn, cantReword: true } as never);
+    expect(nobodys.cantReword).toBe(true);
+    expect(nobodys).not.toHaveProperty("whose");
+    const own = routineOf(checkIn as never);
+    expect(own).not.toHaveProperty("cantReword");
+    expect(own).not.toHaveProperty("whose");
+  });
 });

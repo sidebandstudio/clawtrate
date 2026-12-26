@@ -4,6 +4,7 @@
 // own bot" off, as a person does; `gatewaybot=on` turns it on. The rule itself is unit-tested in
 // packages/core/test/gateway-bot.test.ts.
 import { test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import {
   contextFor,
   expect,
@@ -316,9 +317,7 @@ test.describe("the gateway's own bot", () => {
     );
     await hold(page);
     await editor.getByRole("button", { name: "Save as a new routine" }).click();
-    const select = editor.getByLabel("Bot");
-    await expect(select).toHaveValue("main");
-    await expect(select.locator("option:checked")).toHaveText("main");
+    await expect(editor.getByRole("button", { name: "Bot: main", exact: true })).toBeVisible();
     await release(page);
   });
 
@@ -439,15 +438,18 @@ test.describe("the gateway's own bot", () => {
     await view.getByTestId("new-routine").click();
     const editor = page.getByTestId("routine-editor");
     await expect(editor.getByRole("heading", { name: "New routine" })).toBeVisible();
-    const select = editor.getByLabel("Bot");
-    await select.selectOption({ label: "Pip" });
+    const bot = editor.getByRole("button", { name: /^Bot: / });
+    await pickFrom(bot, "Pip");
     // Pip deleted elsewhere while the draft is for it.
     await setState(
       page,
       `(state) => ({ ...state, bots: state.bots.filter((bot) => bot.id !== "pip") })`,
     );
-    await expect(select).toHaveValue("clawtrate-main-bot");
-    await expect(select.locator("option", { hasText: /^main$/ })).toHaveCount(0);
+    await expect(bot).toHaveAccessibleName("Bot: Juniper");
+    await bot.click();
+    const rows = page.getByRole("menu").getByRole("menuitemradio");
+    await expect(rows.filter({ hasText: "Juniper" })).toBeVisible();
+    await expect(rows.filter({ hasText: /^main$/ })).toHaveCount(0);
   });
 
   test("F-562: the open bot gives way when it leaves the rail, and a link to one of its tasks still opens that task, listed until another bot is opened", async ({

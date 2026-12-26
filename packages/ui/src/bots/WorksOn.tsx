@@ -3,14 +3,22 @@
 // lists what is signed in there, as that machine said, and only Move moves the bot, from its next
 // task. A sign-in there is its own, whatever its name: nothing is chosen by a matching one.
 
-import type { AccountsState, Bot, ConnectionState, WorkMachine } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import {
+  modelsThere,
+  type AccountsState,
+  type Bot,
+  type ConnectionState,
+  type WorkMachine,
+} from "@clawtrate/core";
+import { useState, type ReactNode, type RefObject } from "react";
+import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { computerLabel, machineName } from "../format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { needsYes, notHeldTo } from "./decides-itself.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Select } from "./parts.tsx";
 import { requestBotSettings } from "./settings-request.ts";
@@ -20,10 +28,15 @@ import {
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  type MoveChoice,
   WORKS_ON_WORDS as W,
 } from "./works-on-words.ts";
 
-/** Where `bot` works, and what it runs on there; `homeRunsOn` is the Runs on row of this engine's computer. */
+/**
+ * Where `bot` works, and what it runs on there; `homeRunsOn` is the Runs on row of this engine's
+ * computer. `next` takes the keyboard from the sheet when a bot that came back takes this group with
+ * it: where the engine runs no bots on another computer, only a bot set to work on one has it.
+ */
 export function WhereItWorks({
   bot,
   machines,
@@ -31,6 +44,7 @@ export function WhereItWorks({
   connection,
   announce,
   homeRunsOn,
+  next,
 }: {
   bot: Bot;
   machines: readonly WorkMachine[];
@@ -38,6 +52,7 @@ export function WhereItWorks({
   connection: ConnectionState;
   announce: (text: string) => void;
   homeRunsOn: ReactNode;
+  next: RefObject<HTMLElement | null>;
 }) {
   // The machine the sheet moves it to (null: this engine's computer); undefined with no sheet.
   const [moving, setMoving] = useState<string | null | undefined>(undefined);
@@ -45,28 +60,40 @@ export function WhereItWorks({
   const home = computerLabel(connection.computer);
   const here = machines.find((each) => each.id === bot.worksOn);
   const admin = connection.canManage;
+  // A person kept from the engine's computer moves no bot: where it works is said, not offered.
+  const runs = runsComputer(connection);
+  if (!runs && moving !== undefined) setMoving(undefined);
   return (
     <section className="b-section" aria-label={W.group}>
       <h3 className="b-tabgroup">{W.group}</h3>
-      <div className="b-pair" data-alone="" style={{ marginBottom: 8 }}>
-        <Select
-          label={W.row}
-          value={bot.worksOn ?? ""}
-          choices={[
-            { value: "", label: home, note: W.home },
-            ...machines.map((each) => ({
-              value: each.id,
-              label: each.name,
-              note: machineNote(each),
-            })),
-          ]}
-          onChoose={(id) => {
-            if (id !== (bot.worksOn ?? "")) setMoving(id === "" ? null : id);
-          }}
-          disabled={!admin}
-          testId="works-on"
-        />
-      </div>
+      {runs ? (
+        <div className="b-pair" data-alone="" style={{ marginBottom: 8 }}>
+          <Select
+            label={W.row}
+            value={bot.worksOn ?? ""}
+            choices={[
+              { value: "", label: home, note: W.home },
+              ...machines.map((each) => ({
+                value: each.id,
+                label: each.name,
+                note: machineNote(each),
+              })),
+            ]}
+            onChoose={(id) => {
+              if (id !== (bot.worksOn ?? "")) setMoving(id === "" ? null : id);
+            }}
+            disabled={!admin}
+            testId="works-on"
+          />
+        </div>
+      ) : (
+        <dl className="facts" style={{ marginBottom: 8 }} data-testid="works-on">
+          <div>
+            <dt>{W.row}</dt>
+            <dd>{here?.name ?? home}</dd>
+          </div>
+        </dl>
+      )}
       {/* What it runs on there; a request for the model menu (`settlement`) waits for this. */}
       <dl className="facts" data-bs="account">
         {here === undefined ? (
@@ -75,7 +102,7 @@ export function WhereItWorks({
           <MachineRunsOn
             agent={accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? ""}
             machine={here}
-            onOpen={() => setMoving(here.id)}
+            onOpen={runs ? () => setMoving(here.id) : null}
           />
         )}
       </dl>
@@ -91,6 +118,7 @@ export function WhereItWorks({
           machines={machines}
           accounts={accounts}
           connection={connection}
+          next={next}
           onMoved={(machine) => {
             setMoved({ botId: bot.id, machine });
             announce(W.movedNote(bot.name, machine));
@@ -110,10 +138,24 @@ function MachineRunsOn({
 }: {
   agent: string;
   machine: WorkMachine;
-  onOpen: () => void;
+  /** Opens the sheet; null where this person can't move it. */
+  onOpen: (() => void) | null;
 }) {
   const logo = engineAgentLogo(agent);
   const line = machineRunsOnLine(agent, machine);
+  if (onOpen === null)
+    return (
+      <div className="b-open-body b-runs-on">
+        <dt className="b-row-main">
+          <span>{RUNS_ON_WORDS.row}</span>
+        </dt>
+        <dd className="b-open-value">
+          {logo && <AgentLogo logo={logo} className="b-value-logo" />}
+          <span>{agentWord(agent)}</span>
+        </dd>
+        <dd className="b-runs-on-line">{line}</dd>
+      </div>
+    );
   return (
     <div>
       <button
@@ -146,6 +188,7 @@ function MoveSheet({
   machines,
   accounts,
   connection,
+  next,
   onMoved,
   onClose,
 }: {
@@ -154,6 +197,7 @@ function MoveSheet({
   machines: readonly WorkMachine[];
   accounts: AccountsState;
   connection: ConnectionState;
+  next: RefObject<HTMLElement | null>;
   onMoved: (machine: string) => void;
   onClose: () => void;
 }) {
@@ -170,7 +214,24 @@ function MoveSheet({
     picked,
     nameOf: providerName,
   });
-  const canMove = sheet.canMove && !busy;
+  // Why the bot can't have it: only bots on some models can use a Google account.
+  const whyNot = ({ account, agent }: MoveChoice) => {
+    if (account === sheet.current) return undefined;
+    // An agent none of whose models it can have, also where that computer hasn't said its models.
+    const whole = bot.google?.agents?.[agent];
+    if (whole !== undefined) return whole;
+    const none =
+      to === null
+        ? accounts.accounts.find((each) => each.id === account)?.noGoogle
+        : modelsThere(machines, to, agent)?.every((each) => each.noGoogle);
+    return none ? bot.google?.choice : undefined;
+  };
+  const taken = choices.some((each) => each.account === chosen && whyNot(each) === undefined);
+  const canMove = sheet.canMove && taken && !busy;
+  const state = useClawtrateState();
+  const agent = choices.find((each) => each.account === chosen)?.agent;
+  // Said above the button: pressing it is the yes.
+  const held = agent !== undefined && canMove && needsYes(state, bot, agent) ? agent : null;
   const move = async () => {
     if (!canMove || chosen === null) return;
     setBusy(true);
@@ -181,6 +242,7 @@ function MoveSheet({
         botId: bot.id,
         worksOn: to,
         account: chosen,
+        ...(held !== null && { withoutAsking: held }),
         stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
       });
       onMoved(name);
@@ -191,7 +253,13 @@ function MoveSheet({
     }
   };
   return (
-    <Dialog kind="create" labelledBy="b-move-title" onClose={onClose} testId="move-bot">
+    <Dialog
+      kind="create"
+      labelledBy="b-move-title"
+      onClose={onClose}
+      testId="move-bot"
+      fallbackFocus={next}
+    >
       <div className="b-sheet" aria-busy={busy}>
         <header className="b-head">
           <h2 id="b-move-title" tabIndex={-1}>
@@ -215,15 +283,20 @@ function MoveSheet({
             <ul className="b-choices" role="radiogroup" aria-label={RUNS_ON_WORDS.row}>
               {choices.map((each) => {
                 const logo = engineAgentLogo(each.agent);
+                const why = whyNot(each);
                 return (
                   <li key={each.account}>
                     <button
                       type="button"
                       className="b-choice"
                       role="radio"
-                      aria-checked={each.account === chosen}
+                      aria-checked={each.account === chosen && why === undefined}
+                      aria-disabled={why !== undefined || undefined}
+                      data-held={why === undefined ? undefined : ""}
                       data-account={each.account}
-                      onClick={() => setPicked(each.account)}
+                      onClick={() => {
+                        if (why === undefined) setPicked(each.account);
+                      }}
                     >
                       {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
                       <span className="b-choice-text">
@@ -231,6 +304,7 @@ function MoveSheet({
                           <span className="b-choice-name">{each.name}</span>
                         </span>
                         <span className="b-choice-sub">{W.signedInOn(name)}</span>
+                        {why && <span className="b-choice-sub b-wrap">{why}</span>}
                       </span>
                       <CheckIcon className="b-tick" />
                     </button>
@@ -244,6 +318,11 @@ function MoveSheet({
               {line}
             </p>
           ))}
+          {held !== null && (
+            <p className="b-hint" role="status" id="b-move-held">
+              {notHeldTo(bot.name, held)}
+            </p>
+          )}
           {away === null && error !== null && (
             <p className="b-field-error" role="alert">
               {error}
@@ -257,6 +336,7 @@ function MoveSheet({
             data-variant="primary"
             data-size="lg"
             disabled={!canMove}
+            aria-describedby={held === null ? undefined : "b-move-held"}
             onClick={() => void move()}
             data-testid="move-bot-confirm"
           >

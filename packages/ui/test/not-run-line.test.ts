@@ -426,7 +426,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
     expect(retryPlan(dropped, transcript)).toEqual({ kind: "files-gone" });
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
-        bridge: { getState: () => ({ bots: [] }) } as unknown as ClawtrateBridge,
+        bridge: { getState: () => ({ bots: [], tasksByBot: {} }) } as unknown as ClawtrateBridge,
         children: createElement(RunEndingCard, {
           run: dropped,
           bot: { id: "otto", name: "Otto" } as Bot,

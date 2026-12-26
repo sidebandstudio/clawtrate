@@ -2,7 +2,9 @@
 // its folder (`bot.files`, `bot.file`, `bot.file.write`).
 import {
   cleanJob,
+  CHANGE_NOT_SAVED,
   CHANGED_WHILE_CHOOSING,
+  EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
   isJobDocument,
   MAX_INSTRUCTION_EDIT_BYTES,
@@ -21,11 +23,14 @@ import {
   type MemoryChange,
   type BotChange,
   type BotChanger,
+  type DeletedBots,
   type BotReferences,
   type BotRuns,
   type BotWeek,
+  type KeptRules,
   type ReferenceNow,
   type SharedSkill,
+  type DeletedSkill,
   type MemoryEntry,
   type MemoryItems,
   type MemoryUnread,
@@ -33,7 +38,9 @@ import {
   type TurnContext,
 } from "@clawtrate/core";
 import {
+  BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
+  CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
   type BotAgent,
@@ -45,19 +52,28 @@ import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
+import { hiddenIn } from "../fold/record.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { sharedSkills } from "./shared-skills.ts";
+import { deletedSkills, sharedSkills } from "./shared-skills.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
+/** The same, of a bot's settings file whose entries a page lists: it lists them again. */
+const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
 const JOB = "SOUL.md";
 
 type BotFile = { text: string; hash: string | null };
-type FileEntry = { name: string; size: number; hash: string | null };
+type FileEntry = {
+  name: string;
+  size: number;
+  hash: string | null;
+  /** Not there from an older engine. */
+  changedAt?: number;
+};
 
 /** The job a `SOUL.md` holds: none without the file, or with only blank text in it. */
 const jobOf = ({ text, hash }: BotFile) =>
@@ -121,12 +137,14 @@ export function pictureOf(avatar: string | null): { bytes: string } | null {
 
 /**
  * Resolves with the bot once the engine's shell shows `done` of it (undefined once it is gone).
- * The connection ending first leaves what happened unknown.
+ * The connection ending first leaves what happened unknown; with `now`, so does one that is only
+ * away, for a caller that can ask again.
  */
 export function untilBot(
   client: EngineClient,
   botId: string,
   done: (bot: ShellBot | undefined) => boolean,
+  now = false,
 ): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
     const stop = () => {
@@ -135,7 +153,8 @@ export function untilBot(
     };
     const check = () => {
       const { status } = client.state.connection;
-      if (status === "error" || status === "disconnected" || status === "idle") {
+      const ended = status === "error" || status === "disconnected" || status === "idle";
+      if (ended || (now && status !== "connected")) {
         stop();
         reject(new OutcomeUnknownError());
       } else if (done(client.bot(botId))) {
@@ -152,11 +171,18 @@ export function untilBot(
 /**
  * Resolves once the engine has made the bot, or rejects when it failed to or was removed since.
  * `at`, when the engine's receipt says when it made the bot (#4268): then one not listed was
- * deleted for good, and one listed under its id as made at another time is another bot.
+ * deleted for good, and one listed under its id as made at another time is another bot. `now`: as
+ * for `untilBot`.
  */
-export async function made(client: EngineClient, botId: string, at?: number): Promise<void> {
+export async function made(
+  client: EngineClient,
+  botId: string,
+  at?: number,
+  now = false,
+): Promise<void> {
   const other = (bot: ShellBot) => at !== undefined && bot.createdAt !== at;
-  const bot = await untilBot(client, botId, (now) => now?.status !== "creating" || other(now));
+  const done = (each?: ShellBot) => each?.status !== "creating" || other(each);
+  const bot = await untilBot(client, botId, done, now);
   if (bot === undefined ? at !== undefined : bot.status === "removed" || other(bot)) {
     throw new Error(MADE_THEN_REMOVED);
   }
@@ -217,6 +243,7 @@ export const BOT_COMMANDS = {
       effort: command.effort,
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
+      ...(command.proposal === undefined ? {} : { proposal: command.proposal }),
     };
     // Under the Create's own id (#3734), the engine answers a second try with the first one's
     // receipt: the bot it made, or its refusal.
@@ -257,7 +284,15 @@ export const BOT_COMMANDS = {
   },
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.update", { botId: command.botId, effort: command.effort });
+    const { botId, effort, shownEffort } = command;
+    // Held to the effort the menu showed, as the engine has it: one chosen since stays.
+    await client
+      .command("bot.update", { botId, effort, effortWas: shownEffort })
+      .catch((error: unknown) => {
+        if (error instanceof EngineRefusal && error.reason === BOT_EFFORT_CHANGED)
+          throw new Error(EFFORT_CHANGED_ELSEWHERE);
+        throw error;
+      });
   },
   async setBotComputer(command, { client }) {
     heldTo(client, command.stamp);
@@ -276,33 +311,72 @@ export const BOT_COMMANDS = {
   },
   async setBotRules(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, rules, seen } = command;
+    const { botId, rules, seen, unask = [] } = command;
     // From what the person saw: another device's change may have come since.
     const was = seen === undefined ? client.bot(botId)?.rules : seen;
     const { writeOnly } = rules ?? {};
     const deny = listEdit(was?.deny ?? [], rules?.deny ?? []);
     const filesChanged = JSON.stringify(writeOnly) !== JSON.stringify(was?.writeOnly);
-    if (seen !== undefined && unchanged(deny) && !filesChanged) return;
+    if (seen !== undefined && unchanged(deny) && !filesChanged && unask.length === 0) return;
     if (client.state.connection.botEdits !== true)
       return void (await client.command("bot.update", { botId, rules }));
     const edit: BotEdit = {
       rules: { ...deny, ...(filesChanged && { writeOnly: writeOnly ?? null }) },
+      ...(unask.length > 0 && { askFirst: { remove: unask } }),
     };
     await client.command("bot.update", { botId, edit });
   },
+  async setBotAskFirst(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, add, remove } = command;
+    // An engine that keeps the list takes it as an edit, so what another device changed stays.
+    const edit: BotEdit = { askFirst: { add, remove } };
+    await client.command("bot.update", { botId, edit }).catch((error: unknown) => {
+      if (!(error instanceof EngineRefusal)) throw error;
+      // The engine names a tool as an agent calls it; the page never does.
+      const names = [...add, ...remove].map((each) => each.split("__").at(-1)!);
+      const named = names.some((each) => error.reason.includes(each));
+      throw named ? new Error(CHANGE_NOT_SAVED) : error;
+    });
+  },
   async removeAllowedAction(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, action } = command;
+    const { botId } = command;
+    const pressed = JSON.stringify(command.action);
+    // The page shows this device's own credential hidden: the engine is sent what it keeps, every
+    // action that reads as the one pressed, so the bot asks again for all the person sees in it.
+    const kept = (client.bot(botId)?.allowed ?? []).filter(
+      (each) => JSON.stringify(hiddenIn(each, client.hideOwn)) === pressed,
+    );
+    const remove = kept.length > 0 ? kept : [command.action];
     if (client.state.connection.botEdits === true) {
-      const edit: BotEdit = { allowed: { remove: [action] } };
+      // Each always with where it was given, so it never means the same action given elsewhere.
+      const edit: BotEdit = {
+        allowed: { remove: remove.map((each) => ({ ...each, on: each.on ?? null })) },
+      };
       return void (await client.command("bot.update", { botId, edit }));
     }
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
-    const allowed = (bot.allowed ?? []).filter(
-      (each) => JSON.stringify(each) !== JSON.stringify(action),
-    );
+    const gone = new Set(remove.map((each) => JSON.stringify(each)));
+    const allowed = (bot.allowed ?? []).filter((each) => !gone.has(JSON.stringify(each)));
     await client.command("bot.update", { botId, allowed });
+  },
+  async listKeptRules({ botId }, { client }) {
+    const kept = await client.read("bot.kept-always", { botId });
+    return hiddenIn(kept, client.hideOwn) as KeptRules | null;
+  },
+  async removeKeptRule(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, index, hash } = command;
+    try {
+      const left = await client.call("bot.kept-always.remove", { botId, index, hash });
+      return hiddenIn(left, client.hideOwn) as unknown as KeptRules | null;
+    } catch (error) {
+      if (!(error instanceof EngineRefusal)) throw error;
+      const line = error.reason === STALE ? FILE_CHANGED : CHANGE_NOT_SAVED;
+      throw new Error(line, { cause: error });
+    }
   },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
@@ -347,16 +421,26 @@ export const BOT_COMMANDS = {
   },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, effort } = command;
+    const { botId, effort, withoutAsking } = command;
     const on = runsOn(client, command.account, command.provider);
-    await client.command("bot.update", { botId, ...on, model: modelOf(command.model), effort });
+    const model = modelOf(command.model);
+    // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
+    const starts = model === null && CHOICE_REQUIRED[on.agent];
+    await client.command("bot.update", {
+      ...{ botId, ...on, effort },
+      ...(!starts && { model }),
+      ...(withoutAsking !== undefined && { withoutAsking }),
+    });
   },
 
   async moveBot(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, worksOn, account } = command;
+    const { botId, worksOn, account, withoutAsking } = command;
     const { subscription } = runsOn(client, account, account.split(":")[0]!);
-    await client.command("bot.relocate", { botId, worksOn, subscription });
+    await client.command("bot.relocate", {
+      ...{ botId, worksOn, subscription },
+      ...(withoutAsking !== undefined && { withoutAsking }),
+    });
   },
 
   async readBotInstructions(command, { client }) {
@@ -380,7 +464,7 @@ export const BOT_COMMANDS = {
     };
     const memory: MemoryFile[] = files
       .filter((file) => isNote(file.name))
-      .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
+      .map(({ name, hash, changedAt }) => ({ path: name, hash, modifiedAt: changedAt ?? null }));
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {
@@ -484,26 +568,40 @@ export const BOT_COMMANDS = {
   async listBotChangers(_command, { client }) {
     return (await client.read("bots.changers", {})) as BotChanger[];
   },
+  async listDeletedBots(_command, { client }) {
+    try {
+      return (await client.read("bots.deleted", {})) as DeletedBots;
+    } catch (error) {
+      // An engine from before keeps none.
+      if (error instanceof NotAvailable) return { bots: [] };
+      throw error;
+    }
+  },
+  async deletedBotsSaid({ ids }, { client }) {
+    await client.call("bots.deleted.said", { ids });
+  },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
   async listBotSkills(command, { client }) {
     const { botId } = command;
     const { library } = client.state.connection;
-    const [{ files }, { commands, at }, shared, its] = (await Promise.all([
+    const [{ files }, { commands, at }, shared, deleted, its] = (await Promise.all([
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
       // Beside the list, which is shown without them when they can't be read.
       library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? deletedSkills(client, botId).catch(() => []) : [],
       library ? client.read("library.own", { botId }).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
       SharedSkill[],
+      DeletedSkill[],
       { skills: { name: string }[] } | null,
     ];
-    const left = shared.flatMap(({ name, bots }) => {
-      const why = bots.find((each) => each.botId === botId)?.left;
-      return why === undefined ? [] : [{ name, why }];
+    const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
+      const bot = bots?.find((each) => each.botId === botId);
+      return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
     const own = new Map<string, boolean>();
     for (const { name } of files) {
@@ -524,13 +622,21 @@ export const BOT_COMMANDS = {
     }));
     return { own: found, agent, ...(left.length > 0 && { left }) };
   },
+  async listUnusedSkills(command, { client }) {
+    return (await client.read("bot.skills.unused", { botId: command.botId })) as {
+      names: string[];
+    };
+  },
   async readBotSkill(command, { client }) {
-    const { name, text, hash, file } = (await client.read("bot.skill", {
+    const { name, text, hash, file, made } = (await client.read("bot.skill", {
       botId: command.botId,
       name: command.name,
-    })) as { name: string; text: string; hash: string; file: string };
+    })) as { name: string; text: string; hash: string; file: string; made?: string };
     const { description, body } = splitSkill(text);
-    return { name, description, text: body, hash, editable: file.startsWith("skills/") };
+    return {
+      ...{ name, description, text: body, hash, editable: file.startsWith("skills/") },
+      ...(made !== undefined && { made }),
+    };
   },
   async addBotSkill(command, { client }) {
     heldTo(client, command.stamp);

@@ -1,5 +1,6 @@
 // Which of the messages Discord tells the listener about are for the app: a direct message, or one
-// that names the app itself in its text. Every other one ends here, unread.
+// that names the app itself in its text. One that names a role instead may be meant for it too. Every
+// other one ends here, unread.
 import { record } from "../slack.ts";
 import { filesOf, quotedOf, snowflake, type Heard } from "./protocol.ts";
 
@@ -10,8 +11,9 @@ const DIRECT = 1;
 const THREADS = new Set<unknown>([10, 11, 12]);
 const FORWARD = 1;
 
-export function heardIn(raw: Record<string, unknown>, me: string): Heard | null {
-  const { id, channel_id: channel, guild_id, content } = raw;
+/** What a person wrote just now. */
+function writtenIn(raw: Record<string, unknown>) {
+  const { id, channel_id: channel, content } = raw;
   const author = record(raw.author);
   const user = author?.id;
   if (!snowflake(id) || !snowflake(channel) || !snowflake(user) || typeof content !== "string")
@@ -19,6 +21,24 @@ export function heardIn(raw: Record<string, unknown>, me: string): Heard | null 
   if (author?.bot === true || raw.webhook_id !== undefined || !WRITTEN.has(Number(raw.type)))
     return null;
   if (raw.edited_timestamp !== undefined && raw.edited_timestamp !== null) return null;
+  return { id, channel, content, user };
+}
+
+/** The roles someone named in a server. Discord lists them whether or not it gives the text. */
+export function rolesIn(raw: Record<string, unknown>) {
+  const { guild_id: server, mention_roles: named } = raw;
+  const roles = Array.isArray(named) ? named.filter(snowflake) : [];
+  const written = roles.length > 0 && snowflake(server) ? writtenIn(raw) : null;
+  if (!written) return null;
+  const { channel, id, user } = written;
+  return { id, server: String(server), channel, user, roles };
+}
+
+export function heardIn(raw: Record<string, unknown>, me: string): Heard | null {
+  const written = writtenIn(raw);
+  if (!written) return null;
+  const { id, channel, content, user } = written;
+  const { guild_id } = raw;
   const mark = new RegExp(`<@!?${me}>`, "g");
   const text = content.replace(mark, " ").trim();
   const files = filesOf(raw.attachments);

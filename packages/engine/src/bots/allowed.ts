@@ -17,7 +17,12 @@ const allowedFull = (name: string) =>
 
 /** One bot's one action, as a setting is of it: its text is too long, and too much its own, for a key. */
 export const allowedOfBot = (botId: string, action: AllowedAction): string => {
-  const text = JSON.stringify([action.kind, allowedText(action)]);
+  const { on } = action;
+  const text = JSON.stringify([
+    action.kind,
+    allowedText(action),
+    ...(on === undefined ? [] : [on]),
+  ]);
   return `${botId}:${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
 };
 

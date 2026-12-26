@@ -14,6 +14,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -122,7 +123,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       await step("Framing", ["align"], () => choose("Framing", "Left"));
       await step("Composition", ["align"], () => choose("Composition", "Wide"));
       await step("Atmosphere", ["align"], () =>
-        sheet.getByRole("combobox", { name: "Atmosphere" }).selectOption({ label: "Petals" }),
+        pickFrom(sheet.getByRole("button", { name: /^Atmosphere: / }), "Petals"),
       );
       await step("Motion", ["align"], () => choose("Motion", "Lively"));
       await step("Light", ["align"], () => choose("Light", "Glints"));
@@ -135,7 +136,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       await step("Interface tab", [], () => tab("Interface"));
       await step("Headings", ["align"], () => choose("Headings", "Serif"));
       await step("Motif", ["align"], () =>
-        sheet.getByRole("combobox", { name: "Motif" }).selectOption({ label: "Leaf" }),
+        pickFrom(sheet.getByRole("button", { name: /^Motif: / }), "Leaf"),
       );
       await step("Edges", ["align"], () => choose("Edges", "Etched"));
       await step("Message box", ["align"], () => choose("Message box", "Glow"));
@@ -470,7 +471,7 @@ test.describe("trackpad feedback at each other moment", () => {
     await view.getByRole("button", { name: "Schedule", exact: true }).click();
     await row("Morning digest").locator(".r-row-main").click();
     const editor = page.getByTestId("routine-editor");
-    await editor.getByLabel("Repeats").selectOption({ label: "Choose days" });
+    await pickFrom(editor.getByLabel("Repeats"), "Choose days");
     await forget(page);
     const days = editor.getByRole("group", { name: "Days of the week" });
     await days.getByRole("button", { name: "Saturday" }).click();

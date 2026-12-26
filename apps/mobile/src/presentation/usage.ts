@@ -1,6 +1,7 @@
 // Usage's words that are the phone's own.
 
-import { asOf } from "../../../../packages/ui/src/usage/words.ts";
+import type { GatewayAccount, ProviderLimits } from "@clawtrate/core";
+import { asOf, plansOf } from "../../../../packages/ui/src/usage/words.ts";
 
 /** Names as one list: "A", "A and B", "A, B and C". Not `Intl.ListFormat`, which Hermes may lack. */
 export function listNames(names: readonly string[]): string {
@@ -15,3 +16,15 @@ export function listNames(names: readonly string[]): string {
  */
 export const noLimitsFor = (names: readonly string[], updatedAt: number | null = null) =>
   `No limits reported for ${listNames(names)}${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;
+
+/**
+ * The plans Usage and Settings list on the engine (`plansOf`). With a team, none whose use isn't
+ * this person's to see (`notTold`): its row would say its limits weren't shared yet.
+ */
+export const toldPlans = (
+  accounts: readonly GatewayAccount[],
+  limits: ProviderLimits | undefined,
+) =>
+  plansOf(accounts, limits).filter(
+    ({ account }) => !limits?.providers.some((each) => each.account === account.id && each.notTold),
+  );

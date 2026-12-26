@@ -76,8 +76,12 @@ export async function googleServer() {
     /** Takes a send and never answers it, as while Gmail has not answered yet. */
     holdSend: false,
     apiStatus: 200,
-    /** Each Calendar or Gmail request, as its method and path. */
+    /** Each Calendar or Gmail request, as its method and path, and the Calendar tool it calls. */
     api: [] as string[],
+    /** What each Calendar call gave its tool. */
+    calendarInputs: [] as Record<string, unknown>[],
+    /** Answers every Calendar call in place of the stand-in's own answer; a string goes as it is. */
+    calendarAnswer: undefined as { status?: number; type?: string; body: unknown } | undefined,
   };
   let code = "";
   /** The account each refresh token signs in, and each account's newest access token, by subject. */
@@ -118,7 +122,63 @@ export async function googleServer() {
       return;
     }
     if (url.pathname === "/keys") return send(200, { keys: [key] });
-    if (/^\/(?:calendar|gmail|upload\/gmail)\//.test(url.pathname)) {
+    if (url.pathname === "/mcp/v1") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const { jsonrpc, id, method, params } = JSON.parse(body || "{}") as {
+        jsonrpc?: string;
+        id?: number;
+        method?: string;
+        params?: { name: string; arguments: Record<string, unknown> };
+      };
+      fake.api.push(`${req.method} ${url.pathname} ${params?.name}`);
+      const result = (data: object, status = 200) => send(status, { jsonrpc, id, result: data });
+      const failed = (text: string, status?: number) =>
+        result({ content: [{ type: "text", text }], isError: true }, status);
+      const held = [...access.values()].map((token) => `Bearer ${token}`);
+      if (!held.includes(req.headers.authorization ?? "")) return failed("Unauthorized", 401);
+      await fake.beforeApi();
+      if (fake.apiStatus !== 200) return failed(fake.secrets.join(" "), fake.apiStatus);
+      // As Google's pages say a call is made, and only the tools the engine may call.
+      if (
+        req.method !== "POST" ||
+        url.search ||
+        req.headers.accept !== "application/json, text/event-stream" ||
+        req.headers["content-type"] !== "application/json" ||
+        jsonrpc !== "2.0" ||
+        id === undefined ||
+        method !== "tools/call" ||
+        !params
+      )
+        return send(400, {});
+      fake.calendarInputs.push(params.arguments);
+      if (fake.calendarAnswer) {
+        const { status = 200, type = "application/json", body: said } = fake.calendarAnswer;
+        res.writeHead(status, { "Content-Type": type });
+        return void res.end(typeof said === "string" ? said : JSON.stringify(said));
+      }
+      const given = (structuredContent: object) =>
+        result({
+          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+          structuredContent,
+        });
+      if (params.name === "list_events")
+        return given({ summary: fake.address, timeZone: "UTC", events: fake.events });
+      if (params.name !== "get_event") return failed("Unknown tool");
+      const found = fake.events.find((each) => each.id === params.arguments.eventId);
+      if (!found) return failed("The requested event could not be found or has been deleted.");
+      // As Google gives one event alone: its times in UTC, with the zone it was made in beside them.
+      const inUtc = (time: unknown) => {
+        const { dateTime } = (time ?? {}) as { dateTime?: string };
+        if (dateTime === undefined) return time;
+        return {
+          ...(time as object),
+          dateTime: new Date(dateTime).toISOString().replace(".000", ""),
+        };
+      };
+      return given({ ...found, start: inUtc(found.start), end: inUtc(found.end) });
+    }
+    if (/^\/(?:gmail|upload\/gmail)\//.test(url.pathname)) {
       fake.api.push(`${req.method} ${url.pathname}`);
       const held = [...access.values()].map((token) => `Bearer ${token}`);
       if (!held.includes(req.headers.authorization ?? "")) return send(401, {});
@@ -129,10 +189,6 @@ export async function googleServer() {
         const item = items.find((each) => each.id === decodeURIComponent(tail));
         return item ? send(200, item) : send(404, {});
       };
-      if (req.method === "GET" && url.pathname === "/calendar/v3/calendars/primary/events")
-        return send(200, { items: fake.events });
-      if (req.method === "GET" && url.pathname.startsWith("/calendar/v3/calendars/primary/events/"))
-        return find(fake.events);
       if (req.method === "GET" && url.pathname === "/gmail/v1/users/me/messages")
         return send(200, { messages: fake.messages.map(({ id }) => ({ id })) });
       const apart = /^\/gmail\/v1\/users\/me\/messages\/[^/]+\/attachments\/([^/]+)$/.exec(

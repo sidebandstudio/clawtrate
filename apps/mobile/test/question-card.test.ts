@@ -1206,6 +1206,28 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(transcript().props.maintainScrollAtEnd).toBe(true);
   });
 
+  it("#5925: a reply that comes behind Task info is left unread, and the chat counts as read again once it shows", async () => {
+    const pace = paced();
+    const { chat, drawn } = await setup({}, { turns: [[PAUSE, DONE]], clock: pace.clock });
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Tidy the notes.",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle(() => chat.task().status === "running");
+    await open(drawn);
+    await act(() => pace.next());
+    await settle(() => chat.task().status === "done");
+    expect(chat.task().unread).toBe(true);
+    await back(drawn, "chat");
+    expect(chat.sent("task.unseen")).toEqual([
+      { taskId: chat.key, unseen: true },
+      { taskId: chat.key, unseen: false },
+    ]);
+  });
+
   it("F-322 F-446: on an engine that lets this phone only read, opens task info, lists the files the task changed, and browses and sorts the bot's folders", async () => {
     native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };
     // A phone joined with read access only, as the engine's client folds a connection without
@@ -1284,7 +1306,7 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(preview).toContain("lease.pdf");
     expect(preview).toContain(`${pdf.length} B`);
     // Why it isn't shown, and no Share or Save for what can't be given whole.
-    expect(preview).toContain("application/pdf");
+    expect(preview).toContain("PDF");
     expect(preview).toContain("lease.pdf isn't text or a picture, so it can't be shown here.");
     expect(buttons(drawn, "Share")).toHaveLength(0);
     expect(buttons(drawn, "Save to Files")).toHaveLength(0);
@@ -1305,6 +1327,7 @@ describe("a task's files on iPhone, on the engine", () => {
       sheet,
       cancel: () => {},
       later: () => {},
+      photosOff: () => false,
       write: async (_folder, name, bytes) => {
         written.push({ name, bytes });
         return "preview-file";

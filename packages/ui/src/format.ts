@@ -1,4 +1,4 @@
-import { loopbackHost, type Bot, type ConnectionState } from "@clawtrate/core";
+import { loopbackHost, type Bot, type BotHome, type ConnectionState } from "@clawtrate/core";
 import { BOTS_COMPUTER } from "./bots-computer.ts";
 
 const MINUTE = 60_000;
@@ -109,14 +109,32 @@ export const hereOf = (connection: ConnectionState, platform?: string): string =
 
 /** The computer as the sidebar names it, including the local fallback. */
 export const computerLabel = (computer: string | undefined): string =>
-  (computer ?? "this computer").replace(/^this /, "This ");
+  atStart(computer ?? "this computer");
 
-/** A machine's name at the head of a sentence: "This Mac", "Your computer"; a host name as it is. */
+/**
+ * A machine's name at the head of a sentence: "This Mac", "Your computer". Only the app's own names
+ * change, whole: any other may be one a person gave ("this old Mac").
+ */
 export const atStart = (name: string): string =>
-  name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
+  /^(this (Mac|PC|computer|iPhone)|your computer)$/.test(name)
+    ? name[0]!.toUpperCase() + name.slice(1)
+    : name;
+
+/**
+ * A computer's name where it stands alone or begins a sentence: "This Mac" for this computer;
+ * another's as it is, for a person may have given it. Inside a sentence: `homeInside`.
+ */
+export const homeLabel = (home: Pick<BotHome, "kind" | "name">): string =>
+  home.kind === "here" ? atStart(home.name) : home.name;
 
 /** Text a person wrote, ended as a sentence: its own final mark kept, else a period added. */
 export const sentence = (text: string): string => (/[.!?…。！？]$/u.test(text) ? text : `${text}.`);
+
+/** Names joined as a person says them: "A", "A and B", "A, B and C". */
+export function joinNames(names: readonly string[]): string {
+  if (names.length < 2) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
 
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {
@@ -136,6 +154,14 @@ export const allowedOn = (connection: {
   const { computer } = connection;
   return computer === undefined || computer === "this computer" ? BOTS_COMPUTER : computer;
 };
+
+/**
+ * The bots live on another computer than this one: one added here, also by its owner, or the one
+ * this device joined.
+ */
+export const botsElsewhere = (
+  connection: Pick<ConnectionState, "scopes" | "otherComputer">,
+): boolean => connection.otherComputer?.current === true || !connection.scopes.includes("owner");
 
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {
@@ -165,6 +191,9 @@ export function gatewayLabel(url: string | null): string {
     return url;
   }
 }
+
+/** A connection that is offline between its tries, as Settings on the Mac and the iPhone says it. */
+export const OFFLINE_TRYING_AGAIN = "Offline, trying again";
 
 /** The gateway as this device names it: the name given here, or else its address. */
 export function gatewayTitle(connection: {

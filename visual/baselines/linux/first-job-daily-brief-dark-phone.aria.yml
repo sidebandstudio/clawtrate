@@ -13,12 +13,7 @@
     - /placeholder: Juniper
     - text: Juniper
   - text: What is it for?
-  - combobox "Choose a job":
-    - option "Write my own"
-    - option "Inbox triage"
-    - option "Meeting prep"
-    - option "Research"
-    - option "Daily brief" [selected]
+  - 'button "Choose a job: Daily brief"': Daily brief
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: When I ask for a daily brief, start with decisions and deadlines. Use the tasks, routines and notes I’ve made available. Link back to the source of each item, point out anything you couldn’t check and finish with what can wait. Ask before setting up a recurring brief.

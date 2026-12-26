@@ -1,5 +1,5 @@
 - region "Updates":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
   - paragraph: Couldn't finish checking the downloaded update.

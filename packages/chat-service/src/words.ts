@@ -13,17 +13,22 @@ export const LINES = {
   restarted: (bot: string) => `${bot} couldn't finish this because Clawtrate restarted. Ask again.`,
   unreachable: (bot: string) =>
     `${bot}'s computer can't be reached right now, so this won't run. Try again when it's awake.`,
-  /** The same once it already ran. `awayAlone` where an answer can come for some minutes only. */
+  /** Until then (`HOLD_MS`). */
+  held: (bot: string) =>
+    `${bot}'s computer can't be reached right now. If it's back within two minutes, the answer comes here.`,
+  /** The same once it already ran. An answer that waited too long to be posted is in Clawtrate. */
   away: (bot: string) =>
-    `${bot}'s computer can't be reached right now. The answer comes when it's back.`,
-  awayAlone: (bot: string) =>
-    `${bot}'s computer can't be reached right now. The answer comes when it's back, here or in Clawtrate.`,
+    `${bot}'s computer can't be reached right now. If it's back within a day, the answer comes here or in Clawtrate.`,
+  /** In the place of that one after a day. */
+  wasAway: (bot: string) => `${bot}'s computer wasn't back in time. Ask again.`,
   gone: (bot: string) => `${bot} isn't in Clawtrate any more. Link another bot there.`,
   busy: (bot: string) => `${bot} has too much to do right now, so this won't run. Try again soon.`,
   refused: (bot: string) => `${bot} can't answer right now. You can see why in Clawtrate.`,
   /** The engine never gets such a message, so there is nothing to see in Clawtrate. */
   tooLong: (bot: string) => `This is too long for ${bot}. Send it shorter or in parts.`,
   settled: () => "This was already settled.",
+  /** To a press on a card whose answer waits no more, though nobody pressed there. */
+  letGo: () => "This answer isn't waiting any more. Ask again if you still need it.",
   /** To a press on a card whose link is gone or was replaced: one with an answer, and any other. */
   cardEnded: () => "This can't be posted anymore. The bot was changed or unlinked.",
   pressEnded: () => "This doesn't work anymore. The bot was changed or unlinked.",
@@ -70,6 +75,8 @@ export const LINES = {
     `No bot of yours is linked here, ${person}. You can link one in Clawtrate, in Settings.`,
   serverNewChat: () => "New chat. Ask again here.",
   noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
+  /** To whoever named the role that Discord made for the app. */
+  pickApp: () => "To ask Clawtrate, pick the one marked APP in the list.",
 } as const;
 
 /** What a person reads alone of what waits for them. A reason this service doesn't know adds none. */

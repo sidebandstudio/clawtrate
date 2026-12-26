@@ -67,8 +67,6 @@
   - region "What New bot is for":
     - paragraph: New bot has no job yet.
     - button "Close"
-  - region "Access":
-    - text: Read-only. You can follow New bot's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow New bot's work here. Approvals and questions aren't shown on this connection.
   - status
 - status

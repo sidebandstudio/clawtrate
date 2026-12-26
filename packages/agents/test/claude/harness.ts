@@ -1,6 +1,7 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   ClaudeAdapter,
   claudeNormalizer,
@@ -13,11 +14,13 @@ import {
   type StartProgram,
 } from "../../src/index.ts";
 import type { HoldPoint } from "../../src/replay/player.ts";
+import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
 import { loadRecording } from "../recordings.ts";
 
 /**
- * A folder holding a file named `claude` that may be executed, for the adapter to find on a PATH.
- * Nothing ever runs it: every test hands the adapter a stand-in for the SDK's `query`.
+ * A folder holding a file named `claude`, `claude.exe` on Windows, that may be executed, for the
+ * adapter to find on a PATH. Nothing ever runs it: every test hands the adapter a stand-in for the
+ * SDK's `query`.
  */
 export function fakeClaudeFolder(): {
   readonly dir: string;
@@ -25,7 +28,7 @@ export function fakeClaudeFolder(): {
   remove(): void;
 } {
   const dir = mkdtempSync(join(tmpdir(), "claude-adapter-test-"));
-  const path = join(dir, "claude");
+  const path = join(dir, process.platform === "win32" ? "claude.exe" : "claude");
   writeFileSync(path, "#!/bin/sh\nexit 1\n");
   chmodSync(path, 0o755);
   return { dir, path, remove: () => rmSync(dir, { recursive: true, force: true }) };
@@ -44,6 +47,28 @@ export const saysVersion =
         : Promise.reject(new Error("only its version is asked")),
     stop() {},
   });
+
+/** Files by their paths in a folder, each with its text. */
+export type Files = Record<string, string>;
+export const put = (folder: string, files: Files) => {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), text);
+  }
+};
+
+/** A bot's folder two folders below a home of its own, by the names each system has for a home. */
+export function bot(files: Files = {}) {
+  const home = tempDir("claude-plain-");
+  const folder = join(home, "bots", "ada");
+  put(folder, {
+    "bot.json": "{}",
+    "AGENTS.md": "Be brief.\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ...files,
+  });
+  return { home, folder, env: { HOME: home, USERPROFILE: home } };
+}
 
 export interface Played {
   readonly recording: Recording;
@@ -88,7 +113,7 @@ export function play(
     run: replay.run,
     log: (line) => logged.push(line),
     newUuid: options.newUuid ?? recordedUuids(recording),
-    ...(options.startProgram && { startProgram: options.startProgram }),
+    startProgram: options.startProgram ?? saysVersion(() => ASKS_EVERY_TIME_FROM),
   });
   return { recording, player, replay, adapter, logged };
 }

@@ -44,6 +44,7 @@ import {
   type ListRow,
   type MoreRow,
 } from "../presentation/conversation-list.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -90,7 +91,8 @@ const ConversationCell = memo(function ConversationCell({
   circle?: Circle | null;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   const title = redact(item.title);
   // A task's title stays quiet until it has something new or is under way.
   const loud = !item.nested || item.unread || item.state === "working";
@@ -128,6 +130,7 @@ const ConversationCell = memo(function ConversationCell({
         accessibilityLabel={redact(item.nested ? `${item.spoken}, ${item.bot.name}` : item.spoken)}
         accessibilityState={{ selected: item.selected }}
         {...held}
+        onPressIn={() => prepareChat(runtime, { botId: item.bot.id, key: item.key })}
         onPress={() => onOpen({ botId: item.bot.id, key: item.key })}
         style={({ pressed }) => ({
           flex: !item.nested && item.fold && onFold ? 1 : undefined,

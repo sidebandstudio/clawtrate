@@ -311,6 +311,8 @@ export type ProviderLimit = {
   none?: true;
   /** On the engine: when it was last read, once every window it had has reset. */
   endedAt?: number;
+  /** On the engine, with a team, to a Member: how much of it is used isn't theirs to see. */
+  notTold?: true;
 };
 
 /** What a row's runs used, as their programs reported it, on one subscription and in one task. */

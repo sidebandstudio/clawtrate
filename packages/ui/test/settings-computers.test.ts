@@ -16,13 +16,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OTHER_WORDS } from "../src/OtherComputer.tsx";
-import {
-  AddComputer,
-  botsLine,
-  botsOf,
-  ComputersList,
-  computersWords as W,
-} from "../src/settings/ComputersPage.tsx";
+import { AddComputer, botsLine, botsOf, ComputersList } from "../src/settings/ComputersPage.tsx";
+import { computersWords as W } from "../src/settings/computers-words.ts";
 import { MachinePage, machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
 
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
@@ -323,7 +318,7 @@ describe("#4657: Switch is on each computer's own page", () => {
     const page = await herePage(away(), {
       backgroundEngine: { state: "open", app: "on" } as never,
     });
-    expect(page.html).toContain(">Bots here work while this Mac is on.<");
+    expect(page.html).toContain(">Bots here work while this Mac is awake.<");
     expect(page.html).toContain("<small>Pip, June</small>");
     expect(page.html).toContain(">Connected<");
     // Switch is all there is to press: no agents, bringing bots over, phones, details or Remove.
@@ -378,7 +373,7 @@ describe("#4657: Settings › Computers' phone row", () => {
     });
     expect(list.asked).toEqual(["pairedDevices"]);
     expect(list.groups().some((each) => each.startsWith(W.pairedWith("this Mac")))).toBe(true);
-    expect(list.text(list.row())).toBe(`Phones and other appsPip's phone, Desk${W.paired}`);
+    expect(list.text(list.row())).toBe(`Phones and other computersPip's phone, Desk${W.paired}`);
     await act(() => (list.row().props.onClick as () => void)());
     expect(list.opened).toEqual(["page this Mac"]);
   });

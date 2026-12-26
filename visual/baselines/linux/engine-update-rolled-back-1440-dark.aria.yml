@@ -1,4 +1,4 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: The new engine didn't start, so Devbox went back to 0.0.9.
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: The new version didn't start, so Devbox went back to 0.0.9.
     - button "Try again"

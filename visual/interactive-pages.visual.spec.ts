@@ -347,6 +347,8 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440"))
         await settle(page);
         await expect(page).toHaveScreenshot(`page-edits-no-page-${theme}-${size.name}.png`);
 
+        // Another person's page: the edit still here would be there after a restart too (#4124).
+        await page.evaluate(() => localStorage.clear());
         await openFixture(
           page,
           `scene=page-budget-failed&${OTTO_DISK}&access=admin&panel=closed`,

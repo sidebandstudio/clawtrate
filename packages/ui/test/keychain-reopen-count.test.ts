@@ -95,7 +95,6 @@ function drawn(task: Task, transcript: Transcript): string {
           connection: state.connection,
           online: true,
           current: true,
-          granted: false,
         }),
       }),
     );

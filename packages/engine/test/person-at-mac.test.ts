@@ -363,6 +363,8 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     "1 2 3 4 5 6 x",
     "-1 2 3 4 5 6 0.1",
     "1 2 3 4 5 0.1",
+    "1 2 3 4 5 6 0.1 x",
+    "1 2 3 4 5 6 0.1 1 1",
   ])("#4626: the helper's answer %j is no count", async (answer) => {
     const helper = { read: vi.fn(async () => answer), close: vi.fn() };
     const read = inputUse(helper as ReturnType<typeof macPipe>);
@@ -379,6 +381,176 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     });
     expect(helper.read.mock.calls).toEqual([["u"], ["u"]]);
     expect(helper.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("#4830: macOS drops all input as a screen sharing session opens or closes", () => {
+  const LINE = "The garden opens at nine, and the gate stays open until six.";
+  const every = [
+    key,
+    click,
+    type("hello"),
+    { action: "double_click", ...at },
+    { action: "right_click", ...at },
+    { action: "move", ...at },
+    { action: "drag", ...at, to: { x: 130, y: 50 } },
+    { action: "scroll", ...at, direction: "down", amount: 3 },
+  ] as const satisfies ComputerAction[];
+  /** A bot that has looked at a Mac with this many sessions open. */
+  async function sharing(sessions: number) {
+    const stand = standInMac("cG5n");
+    stand.mac.focus = "TextEdit";
+    stand.mac.sessions = sessions;
+    stand.use();
+    now += 60_000;
+    const does = (action: ComputerAction) => stand.host.perform(action, signal);
+    expect(await does(shot)).toMatchObject({ status: "picture" });
+    now += 5000;
+    return { ...stand, does };
+  }
+
+  it.each([
+    ["opens", 0, 1],
+    ["closes", 1, 0],
+    ["opens beside another", 1, 2],
+  ])(
+    "#4830: a session that %s holds everything the bot sends for 10 seconds, and never a screenshot",
+    async (_, before, after) => {
+      const { mac, does, landed } = await sharing(before);
+      mac.sessions = after;
+      for (const action of every) expect(await does(action)).toEqual(person);
+      expect(landed).toEqual([]);
+      now += 9999;
+      expect(await does(quiet)).toEqual(person);
+      expect(await does(shot)).toMatchObject({ status: "picture" });
+      expect(await does(key)).toEqual(person);
+      now += 1;
+      // The plan was made on a picture from after the change, so it still holds.
+      expect(await does(quiet)).toEqual({ status: "ready" });
+      expect(await does(key)).toEqual(sent);
+    },
+  );
+
+  it("#4830: with no picture since the change, the bot has to take one before it goes on", async () => {
+    const { mac, does } = await sharing(0);
+    mac.sessions = 1;
+    expect(await does(click)).toEqual(person);
+    now += 10_000;
+    expect(await does(quiet)).toEqual({ status: "stale" });
+  });
+
+  it("#4830: a session that stays open never holds the bot", async () => {
+    const { does } = await sharing(1);
+    for (let i = 0; i < 3; i++)
+      for (const action of every) {
+        expect(await does(action)).toEqual(sent);
+        now += 7000;
+      }
+  });
+
+  it.each([
+    ["in the middle of a text", 2, 16],
+    ["in its first piece", 1, 0],
+    ["in its last piece", 4, 48],
+  ])(
+    "#4830: a session that opens %s ends it there, and that piece isn't said to be typed for sure",
+    async (_, piece, count) => {
+      const { mac, does, landed } = await sharing(0);
+      mac.typing = (typed) => {
+        if (typed === piece) mac.sessions = 1;
+      };
+      expect(await does(type(LINE))).toEqual({ ...person, typed: { count, unsure: true } });
+      expect(landed).toHaveLength(piece);
+      delete mac.typing;
+      now += 10_000;
+      expect(await does(quiet)).toEqual({ status: "stale" });
+    },
+  );
+
+  it("#4830: a session that opens between two pieces ends the text after the one that is in", async () => {
+    const { mac, does, landed } = await sharing(0);
+    let typed = 0;
+    mac.typing = (count) => (typed = count);
+    mac.checking = () => {
+      if (typed === 2) mac.sessions = 1;
+    };
+    expect(await does(type(LINE))).toEqual({ ...person, typed: { count: 32 } });
+    expect(landed).toHaveLength(2);
+  });
+
+  it("#4830: a person who uses the keyboard during that wait holds the bot for their 3 seconds as ever", async () => {
+    const { mac, use, does } = await sharing(0);
+    mac.sessions = 1;
+    expect(await does(key)).toEqual(person);
+    now += 9000;
+    use("key");
+    now += 1000;
+    expect(await does(quiet)).toEqual(person);
+    now += 1999;
+    expect(await does(quiet)).toEqual(person);
+    now += 1;
+    expect(await does(quiet)).toEqual({ status: "stale" });
+  });
+
+  it("#4830: a stop during that wait ends it at once", async () => {
+    const { mac, host, landed } = await sharing(0);
+    const run = new AbortController();
+    mac.sessions = 1;
+    expect(await host.perform(key, run.signal)).toEqual(person);
+    run.abort();
+    expect(await host.perform(quiet, run.signal)).toEqual({ status: "failed" });
+    expect(landed).toEqual([]);
+  });
+
+  it.each([
+    ["the sessions", (mac: { sessions?: number | undefined }) => (mac.sessions = undefined)],
+    ["anything", (mac: { silent?: true }) => (mac.silent = true)],
+  ])("#4830: where the helper can't tell %s, the bot goes on as before", async (_, lose) => {
+    const { mac, does } = await sharing(0);
+    mac.sessions = 1;
+    expect(await does(key)).toEqual(person);
+    lose(mac);
+    for (const action of every) expect(await does(action)).toEqual(sent);
+    // Known again, with nothing to compare it with: no change was seen.
+    Object.assign(mac, { sessions: 0, silent: undefined });
+    expect(await does(key)).toEqual(sent);
+  });
+
+  it.each([
+    [8, "faster than the wait"],
+    [20, "slower than the wait"],
+  ])(
+    "#4830: sessions that come and go every %i seconds, %s, hold the bot until it gives up after two minutes",
+    async (every) => {
+      const { mac, does } = await sharing(0);
+      // From the fourth change on each holds for 30 seconds, so there is no gap to go on in.
+      for (let i = 0; i < 4; i++) {
+        mac.sessions = mac.sessions === 0 ? 1 : 0;
+        expect(await does(key)).toEqual(person);
+        now += every * 1000;
+      }
+      // As the tool asks, once a second. It stops and tells the person once this is over.
+      for (let second = 0; second < 120; second++) {
+        if (second % every === 0) mac.sessions = mac.sessions === 0 ? 1 : 0;
+        expect(await does(quiet)).toEqual(person);
+        now += 1000;
+      }
+      now += 30_000;
+      expect(await does(quiet)).toEqual({ status: "stale" });
+    },
+  );
+
+  it.each([
+    ["7 1 0 0 12 90 0.250 2", 2],
+    ["7 1 0 0 12 90 0.250 0", 0],
+    ["7 1 0 0 12 90 0.250 -", undefined],
+    ["7 1 0 0 12 90 0.250", undefined],
+  ])("#4830: the helper's answer %j says how many sessions are open", async (answer, sessions) => {
+    const helper = { read: async () => answer, close: vi.fn() };
+    const said = await inputUse(helper as ReturnType<typeof macPipe>)(signal);
+    expect(said).toMatchObject({ key: 7, idle: 250 });
+    expect(said?.sessions).toBe(sessions);
+    expect(helper.close).not.toHaveBeenCalled();
   });
 });
 

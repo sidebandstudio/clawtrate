@@ -2,6 +2,8 @@
 // protocol's schema: only the fields it reads or sends. What an agent sends is checked where it is
 // read; nothing here trusts a shape.
 
+import { versionAlone } from "../tried.ts";
+
 /** The protocol versions this adapter speaks. It asks for the highest. */
 export const ACP_VERSIONS: readonly number[] = [1];
 
@@ -24,10 +26,17 @@ export class UnsupportedVersionError extends Error {
   }
 }
 
-/** The major of a version such as "1.19.6" or "v2.0.1"; undefined when it cannot be read. */
-export function majorOf(version: string): number | undefined {
-  const match = /^v?(\d+)\.\d+/.exec(version.trim());
-  return match ? Number(match[1]) : undefined;
+/** The three numbers a version such as "1.19.6" or "v2.0.1" begins with; undefined without them. */
+const numbersOf = (version: string): number[] | undefined =>
+  /^v?(\d+)\.(\d+)\.(\d+)/.exec(versionAlone(version))?.slice(1).map(Number);
+
+/** Whether `version` is `first` or newer; undefined when it cannot be read. */
+export function isFrom(version: string, first: string): boolean | undefined {
+  const parts = numbersOf(version);
+  if (parts === undefined) return undefined;
+  const from = numbersOf(first)!;
+  const differs = parts.findIndex((part, index) => part !== from[index]);
+  return differs === -1 || parts[differs]! > from[differs]!;
 }
 
 /** The protocol's error codes this adapter tells apart. */

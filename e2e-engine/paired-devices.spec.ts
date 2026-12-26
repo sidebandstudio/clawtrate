@@ -39,6 +39,7 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { startEngine, type Engine } from "../packages/engine/src/index.ts";
+import { freePort } from "../packages/engine/test/ports.ts";
 import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
 import { pairedDevicesHost, type DevicesOn } from "../apps/desktop/src/host/paired-devices.ts";
 import {
@@ -272,6 +273,8 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
       agents: lookingAgents(),
       env: {},
       computer: { host: THERE, ...COMPUTER },
+      // It starts again on it below: no other test's server is given it meanwhile.
+      port: await freePort(),
     });
     stops.unshift(() => other.close());
     owner = await ownerOf(engine.port, SECRET);
@@ -346,7 +349,6 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
                 ? pairedCommand(pressed)
                 : session.apply(pressed)) as BridgeSession["apply"],
           openTasks: () => session.openTasks(),
-          computerViewer: () => session.computerViewer(),
           dispose: () => {
             if (open) openSessions--;
             open = false;

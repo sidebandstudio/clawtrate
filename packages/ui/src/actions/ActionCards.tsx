@@ -3,7 +3,7 @@
 // says is the engine's reading (`@clawtrate/core`, `actions.ts`); these
 // components only draw it and keep what the reader opened (`view-state.ts`).
 
-import { StepFileLinks, WorkLinksContext } from "../work/links.tsx";
+import { StepFileLinks, WorkLinksContext, type CallRef } from "../work/links.tsx";
 import {
   actionWords,
   botIdFromSessionKey,
@@ -17,6 +17,7 @@ import {
   makeBotMainChat,
   openChatWith,
   outcomeCounts,
+  insideWords,
   outcomeOf,
   readableOf,
   screenControlRefusal,
@@ -52,12 +53,12 @@ import {
   useRawDisclosure,
 } from "../cards/parts.tsx";
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
-import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import {
+  asRunning,
   clawtrateToolName,
   clawtrateToolRow,
   elapsed,
@@ -69,8 +70,8 @@ import { OwnLine } from "../OwnLine.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { ClawtrateMark } from "./ClawtrateMark.tsx";
 import { KindIcon } from "./icons.tsx";
-import { rawContentOf, thoughtRaw } from "./raw-content.ts";
-import { readView, useView, viewKeys, writeView } from "./view-state.ts";
+import { rawContentOf, thoughtRaw, type RawEnv } from "./raw-content.ts";
+import { actionKey, readView, useView, viewKeys, writeView } from "./view-state.ts";
 import "./actions.css";
 
 const { tookWords, elapsedWords, thoughtFor, durationWords } = actionWords;
@@ -80,14 +81,16 @@ export type ActionEnv = {
   taskKey: string;
   sessionKey: string;
   ctx: ReadingContext;
-  /** The engine's step for a call, and its run's id, when it has one. */
-  stepOf: (callId: string) => { step: Step; runId: string } | undefined;
-  /** A step's raw payload, read whole when needed. */
-  rawState: (stepId: string) => StepRawState;
+  /** The engine's step a call was read from, and its run's id (`CallSteps.of`). */
+  stepOf: RawEnv["stepOf"];
+  /** A step's raw payload, of its run when named, read whole when needed. */
+  rawState: RawEnv["rawState"];
   /** The connection is down: what was running is last seen. */
   lost: boolean;
   /** Approvals are not sent on this connection. */
   readOnly: boolean;
+  /** Whom the card a call waits on waits for (`waitsForWords`), where the engine says. */
+  waits?: (call: ActionCall) => string | undefined;
   /** The reasoning effort the task asks for, when its row records one. */
   effort: string | null;
   /** The effort each run asked for, as recorded when it was first seen under way (F-044). */
@@ -95,25 +98,27 @@ export type ActionEnv = {
   /**
    * How a call's card or row came to be drawn: with the feed's first drawing; `new`, arrived live
    * since, and rises in (7.4); or `again`, drawn before in this feed and only moved (a run the
-   * engine drew, now drawn from history), which doesn't arrive again.
+   * engine drew, now drawn from history), which doesn't arrive again. By `actionKey`.
    */
-  arriving: (callId: string) => "first" | "new" | "again";
+  arriving: (key: string) => "first" | "new" | "again";
   /** A call's card or row is drawn: drawn again, it is `again`. */
-  drew: (callId: string) => void;
+  drew: (key: string) => void;
   /** On the engine, the machine the calls ran on. */
   on?: string | undefined;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string> | undefined;
 };
 
 /** How a card or row came to be drawn (`ActionEnv.arriving`), taken once, as it is first drawn. */
-function useArrival(env: ActionEnv, callId: string): "first" | "new" | "again" {
-  const [arrival] = useState(() => env.arriving(callId));
-  useEffect(() => env.drew(callId), [env, callId]);
+function useArrival(env: ActionEnv, key: string): "first" | "new" | "again" {
+  const [arrival] = useState(() => env.arriving(key));
+  useEffect(() => env.drew(key), [env, key]);
   return arrival;
 }
 
 /** A fold's row, rising in when it arrived live: 4 px over 200 ms. */
-function FoldItem({ callId, children }: { callId: string; children: ReactNode }) {
-  const fresh = useArrival(useActionEnv(), callId) === "new";
+function FoldItem({ call, children }: { call: CallRef; children: ReactNode }) {
+  const fresh = useArrival(useActionEnv(), actionKey(call)) === "new";
   return <li data-fresh={fresh || undefined}>{children}</li>;
 }
 
@@ -126,11 +131,17 @@ export function useActionEnv(): ActionEnv {
 }
 
 /** The DOM id of a call's card or row, so the status line and "Show in chat" can find it. */
-export const actionDomId = (callId: string) => `action-${callId.replace(/[^\w-]/g, "_")}`;
+export const actionDomId = (call: CallRef) => `action-${actionKey(call).replace(/[^\w-]/g, "_")}`;
 
 /** The call as this connection sees it: last seen while the connection is lost, the read tier's waiting words. */
 function seen(call: ActionCall, env: ActionEnv): ActionCall {
-  return { ...call, lastSeen: env.lost, readOnly: env.readOnly };
+  const waits = env.waits?.(call);
+  return {
+    ...call,
+    lastSeen: env.lost,
+    readOnly: env.readOnly,
+    ...(waits !== undefined && { waits }),
+  };
 }
 
 // The line --------------------------------------------------------------------------
@@ -144,9 +155,11 @@ type RowLine = ActionLine & {
 
 /**
  * Keep the call's detail, status and duration. Only its name, its recorded state and, on a
- * Clawtrate tool row, the title the engine's record kept for the call give the label.
+ * Clawtrate tool row, the title the engine's record kept for the call give the label. A call that
+ * ended at once still reads as running for a moment (`useQuickSteps`).
  */
-function rowLine(call: ActionCall, env: ActionEnv): RowLine {
+function rowLine(given: ActionCall, env: ActionEnv): RowLine {
+  const call = env.quick?.has(given.id) ? asRunning(given) : given;
   const line = lineOf(call, env.ctx);
   const words = ownToolWords(call, env.ctx, env.on !== undefined);
   if (!words) return line;
@@ -158,7 +171,9 @@ function rowLine(call: ActionCall, env: ActionEnv): RowLine {
   const took = tookOf(call);
   const state =
     line.state.type === "word"
-      ? line.state.word.toLowerCase()
+      ? line.outcome === "waiting"
+        ? insideWords(line.state.word)
+        : line.state.word.toLowerCase()
       : line.state.type === "elapsed"
         ? "running"
         : took === null
@@ -335,7 +350,7 @@ function LineSummary({
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
   const links = useContext(WorkLinksContext);
-  const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
+  const truncated = env.stepOf(call)?.step.truncated ? "text" : undefined;
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
   const refused = screenControlRefusal(call);
   const botId = refused ? botIdFromSessionKey(env.sessionKey) : null;
@@ -353,7 +368,7 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
         rows={view.rows.filter(
           (row) =>
             row.label !== actionWords.LABELS.file ||
-            !links?.pathsOf(call.id).paths.includes(row.value),
+            !links?.filesOf(call)?.paths.includes(row.value),
         )}
       />
       {view.sentence && <p className="action-note">{view.sentence}</p>}
@@ -422,7 +437,7 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
 function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const openTask = useContext(OpenTaskContext);
   const state = useBridgeIfAny()?.getState?.();
-  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
+  const mainChat = state ? makeBotMainChat(env.stepOf(call)?.step, env.taskKey, state) : null;
   if (!mainChat || !openTask) return null;
   return (
     <p className="action-help">
@@ -443,7 +458,7 @@ function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
 function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const bridge = useBridgeIfAny();
   const state = bridge?.getState?.();
-  const held = env.stepOf(call.id);
+  const held = env.stepOf(call);
   const item =
     state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
   const [said, setSaid] = useState<string | null>(null);
@@ -618,8 +633,8 @@ export function ChangeLines({ run }: { run: Run }) {
 /** The Readable and Raw tabs of one call (8.6). One tab stop; the arrows move between them. */
 function ActionDetail({ call }: { call: ActionCall }) {
   const env = useActionEnv();
-  const [view, setView] = useView<string>(env.taskKey, viewKeys.view(call.id), "readable");
-  const id = actionDomId(call.id);
+  const [view, setView] = useView<string>(env.taskKey, viewKeys.view(actionKey(call)), "readable");
+  const id = actionDomId(call);
   const raw = rawContentOf(call, env);
   // The machine that sent it on the engine, the gateway otherwise, as Raw's own words name it.
   const region = rawPlace(useEngineMachine()).region;
@@ -658,7 +673,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
         <MainChatButton call={call} env={env} />
         <ForgotUndo call={call} env={env} />
         <ForgetMemory call={call} env={env} />
-        <StepFileLinks callId={call.id} />
+        <StepFileLinks call={call} />
         <Readable call={call} env={env} />
       </div>
     );
@@ -695,7 +710,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
         hidden={view !== "readable"}
       >
         {/* The files this action named, linked to the Work pane's Files tab, and back to them. */}
-        <StepFileLinks callId={call.id} />
+        <StepFileLinks call={call} />
         <Readable call={call} env={env} />
       </div>
       <div
@@ -759,14 +774,16 @@ export function CurrentAction({ member, revision }: { member: FeedMember; revisi
   // A command keeps its whole line in bold; any other action its words, its detail the sentence.
   const words = [line.verb, line.object, line.mono ? line.detail : ""].filter(Boolean).join(" ");
   const name = row ? clawtrateToolName(row, call) : words;
-  const sentence = (!line.mono && line.detail) || NOW_SENTENCE[line.outcome] || "";
-  const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(call.id), false);
+  const waits = line.outcome === "waiting" && call.waits !== undefined && `${call.waits}.`;
+  const sentence = (!line.mono && line.detail) || waits || NOW_SENTENCE[line.outcome] || "";
+  const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(actionKey(call)), false);
   return (
     <details
       className="action-now"
       data-call={call.id}
+      data-call-run={call.runId}
       data-status={line.outcome}
-      id={actionDomId(call.id)}
+      id={actionDomId(call)}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
@@ -814,14 +831,15 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
   const env = useActionEnv();
   const call = seen(member.call, env);
   const line = rowLine(call, env);
-  const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(call.id), false);
+  const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(actionKey(call)), false);
   const working = (line.outcome === "running" || line.outcome === "review") && !line.leaves;
   return (
     <details
       className="step"
       data-testid="tool-call"
       data-call={call.id}
-      id={actionDomId(call.id)}
+      data-call-run={call.runId}
+      id={actionDomId(call)}
       data-status={ROW_STATUS[line.outcome] ?? "done"}
       data-command={line.command !== undefined ? "" : undefined}
       open={open}
@@ -865,7 +883,7 @@ function FoldState({ fold }: { fold: FoldLine }) {
       return (
         <>
           <Glyph state="waiting" />
-          {s.readOnly ? "Waiting for approval" : "Waiting for you"}
+          {s.waits ?? (s.readOnly ? "Waiting for approval" : "Waiting for you")}
         </>
       );
     case "running":
@@ -897,7 +915,7 @@ function FoldState({ fold }: { fold: FoldLine }) {
 export function ActionGroup({ members, revision }: { members: FeedMember[]; revision: number }) {
   const env = useActionEnv();
   const calls = members.map((m) => seen(m.call, env));
-  const first = calls[0]!.id;
+  const first = actionKey(calls[0]!);
   const single = calls.length === 1;
   const line = single ? rowLine(calls[0]!, env) : null;
   const fold = single ? null : foldLineOf(calls, env.ctx);
@@ -922,10 +940,10 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
     startsOpen ?? (!single && opensAsFold()),
   );
   // Remember which fold each member is in, once drawn.
-  const memberKey = calls.map((c) => c.id).join("|");
+  const memberKey = calls.map(actionKey).join("\n");
   useEffect(() => {
     if (single) return;
-    for (const id of memberKey.split("|")) writeView(env.taskKey, viewKeys.member(id), first);
+    for (const id of memberKey.split("\n")) writeView(env.taskKey, viewKeys.member(id), first);
   }, [env.taskKey, first, memberKey, single]);
   const open = single ? cardOpen : foldOpen;
   const setOpen = single ? setCardOpen : setFoldOpen;
@@ -960,9 +978,10 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         data-kind={line.kind}
         data-status={line.outcome}
         data-problem={line.problem ?? undefined}
-        data-call={first}
+        data-call={calls[0]!.id}
+        data-call-run={calls[0]!.runId}
         data-command={line.command !== undefined ? "" : undefined}
-        id={actionDomId(first)}
+        id={actionDomId(calls[0]!)}
         data-testid="tool-call"
       >
         <LineSummary
@@ -995,8 +1014,9 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
       data-fold={calls.length}
       data-kind={f.kind}
       data-status={f.status}
-      data-first={first}
-      id={`fold-${actionDomId(first)}`}
+      data-first={calls[0]!.id}
+      data-call-run={calls[0]!.runId}
+      id={`fold-${actionDomId(calls[0]!)}`}
     >
       <LineSummary
         verb={f.verb}
@@ -1020,7 +1040,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
       <div className="action-body">
         <ol className="fold-rows" aria-label={label}>
           {members.map((member) => (
-            <FoldItem key={member.call.id} callId={member.call.id}>
+            <FoldItem key={member.call.id} call={member.call}>
               <FoldRow member={member} revision={revision} />
             </FoldItem>
           ))}
@@ -1049,7 +1069,7 @@ export function ThoughtLine({
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(
     env.taskKey,
-    viewKeys.thought(thought.id, revision),
+    viewKeys.thought(actionKey(thought.segments[0]!), revision),
     false,
   );
   const raw = thoughtRaw(thought, env);

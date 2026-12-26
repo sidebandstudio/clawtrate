@@ -26,13 +26,14 @@ import { flushSync } from "react-dom";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { CheckIcon, CloseIcon } from "../icons.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import { clockTime } from "../format.ts";
 import {
   noBotsLine,
   placeTitle,
-  placeWords,
+  placeWordsBeside,
   SERVICE_NAMES,
   SERVICE_WORDS,
 } from "./service-words.ts";
@@ -120,7 +121,7 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 function cannotWords(state: ServiceLinksState, botId: string): string | undefined {
   const why = state.cannotLink.find((each) => each.botId === botId)?.why;
   // Any other reason, one of a newer engine's too, is only that it can't be now.
-  return why && SERVICE_WORDS.cannot[why === "codex" ? why : "other"];
+  return why && SERVICE_WORDS.cannot(ENGINE_AGENT_NAMES[why]);
 }
 
 /**
@@ -342,7 +343,7 @@ export function LinkingDialog({
     const link = state.links.find((each) => each.id === linking.linkId);
     if (!link) return null;
     const bot = botNamed(bots, link.botId);
-    // None where the ids it is made of aren't all here, as for a conversation in Discord.
+    // None where the ids it is made of aren't all here.
     const address = link.direct
       ? chatDirectAddress({ ...link, appId: linking.appId })
       : chatPlaceAddress(link);
@@ -442,7 +443,10 @@ export function LinkingDialog({
   const title =
     moving && confirm
       ? SERVICE_WORDS.moveTitle(
-          placeWords({ ...replaces!, place: confirm.place ?? replaces!.place }),
+          placeWordsBeside(
+            { ...replaces!, place: confirm.place ?? replaces!.place },
+            state.links.filter((each) => each.service === service),
+          ),
           from!,
           name,
         )
@@ -450,12 +454,11 @@ export function LinkingDialog({
         ? linkTitle(confirm, name, time)
         : SERVICE_WORDS.letAnswerIn(name, SERVICE_NAMES[service]);
   // The title says the place. What it can't say of a channel: its workspace, and which one it is
-  // where the service gave no name.
+  // where the service gave no name for it or, as Discord, for its server.
   const facts: [string, ReactNode][] = [];
   if (confirm && !confirm.direct) {
-    if (confirm.workspace !== null)
-      facts.push([SERVICE_WORDS.workspace[service], confirm.workspace]);
-    if (opensInSlack(confirm)) facts.push([SERVICE_WORDS.place, <OpenInSlack at={confirm} />]);
+    if (confirm.workspace !== null) facts.push([SERVICE_WORDS.workspace, confirm.workspace]);
+    if (opensPlace(confirm)) facts.push([SERVICE_WORDS.place, <OpenPlace at={confirm} />]);
   }
   if (confirm)
     facts.push([
@@ -515,17 +518,31 @@ export function LinkingDialog({
   );
 }
 
-/** A channel in Slack with no name here, which only Slack can show the person. */
-const opensInSlack = (at: ServiceLink | ServiceLinkPlace) =>
-  at.service === "slack" && at.place === null && chatPlaceAddress(at) !== null;
+/** A channel only its service can show the person: one with no name, or in a server with none. */
+const opensPlace = (at: ServiceLink | ServiceLinkPlace) =>
+  (at.place === null || at.service === "discord") &&
+  !("trouble" in at && at.trouble === "place-gone") &&
+  chatPlaceAddress(at) !== null;
 
-/** That channel in Slack, by its ids alone, as Slack documents it; nothing for any other place. */
-export function OpenInSlack({ at }: { at: ServiceLink | ServiceLinkPlace }) {
-  const address = opensInSlack(at) && chatPlaceAddress(at);
+/** That channel at its service, by its ids alone; nothing for any other place. */
+export function OpenPlace({
+  at,
+  name = at.place,
+}: {
+  at: ServiceLink | ServiceLinkPlace;
+  name?: string | null;
+}) {
+  const address = opensPlace(at) && chatPlaceAddress(at);
   if (!address) return null;
   return (
-    <a className="cx-open" href={address} target="_blank" rel="noreferrer noopener">
-      {SERVICE_WORDS.openInSlack}
+    <a
+      className="cx-open"
+      href={address}
+      target="_blank"
+      rel="noreferrer noopener"
+      aria-label={[SERVICE_WORDS.openIn(at.service), name].filter(Boolean).join(", ")}
+    >
+      {SERVICE_WORDS.openIn(at.service)}
     </a>
   );
 }
@@ -557,12 +574,15 @@ function linkTitle(at: ServiceLinkPlace, bot: string, time: string | null): stri
 /** Change bot: which bot answers there now. Choosing another asks before it moves. */
 export function PickBot({
   link,
+  where,
   bots,
   state,
   onPick,
   onClose,
 }: {
   link: ServiceLink;
+  /** Its place, in the words of a sentence. */
+  where: string;
   bots: readonly Bot[];
   state: ServiceLinksState;
   onPick: (botId: string) => void;
@@ -572,7 +592,7 @@ export function PickBot({
   return (
     <Card
       service={link.service}
-      title={SERVICE_WORDS.pickTitle(placeWords(link))}
+      title={SERVICE_WORDS.pickTitle(where)}
       line={SERVICE_WORDS.pickLine(now)}
       onClose={onClose}
       testId="link-pick"
@@ -590,7 +610,7 @@ export function PickBot({
         note={(bot) => (bot.id === link.botId ? SERVICE_WORDS.answersNow : undefined)}
         onChoose={onPick}
       />
-      <OpenInSlack at={link} />
+      <OpenPlace at={link} />
     </Card>
   );
 }
@@ -644,7 +664,7 @@ export function MoveConfirm({
         </>
       }
     >
-      <OpenInSlack at={link} />
+      <OpenPlace at={link} />
     </Card>
   );
 }
@@ -695,7 +715,7 @@ export function TurnOnConfirm({
         </>
       }
     >
-      <OpenInSlack at={link} />
+      <OpenPlace at={link} />
     </Card>
   );
 }
@@ -706,12 +726,15 @@ export function MoreSheet({
   busy,
   disabled,
   onAdd,
+  onChannel,
   onClose,
 }: {
   service: ChatServiceName;
   busy: boolean;
   disabled: boolean;
   onAdd: () => void;
+  /** Links a channel with no page to sign in on, where that is all that is left to add. */
+  onChannel?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const id = useId();
@@ -739,7 +762,7 @@ export function MoreSheet({
             </span>
             <span className="sp-words">
               <span className="sp-title">{SERVICE_WORDS.another[service]}</span>
-              <span className="sp-line">{SERVICE_WORDS.permission[service]}</span>
+              {!onChannel && <span className="sp-line">{SERVICE_WORDS.permission[service]}</span>}
             </span>
             <span className="sp-value">
               <button
@@ -748,9 +771,9 @@ export function MoreSheet({
                 data-size="sm"
                 data-add={service}
                 disabled={busy || disabled}
-                onClick={onAdd}
+                onClick={onChannel ?? onAdd}
               >
-                {SERVICE_WORDS.add(service)}
+                {onChannel ? SERVICE_WORDS.linkChannel : SERVICE_WORDS.add(service)}
               </button>
             </span>
           </div>

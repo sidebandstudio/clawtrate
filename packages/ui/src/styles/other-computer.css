@@ -62,6 +62,11 @@
   border-top: 0;
 }
 
+/* Under a red sentence, the command it speaks of is part of it: no hairline between them. */
+.b-settings .facts > .form-error + div.other-code {
+  border-top: 0;
+}
+
 .other-code .command {
   margin: 0;
 }
@@ -69,6 +74,30 @@
 .other-code + .form-error,
 .settings-card-row + .form-error {
   margin: 0 0 14px;
+}
+
+/* Behind a stop's own words, closed: the line for Terminal, and the command it speaks of. */
+.b-disclosure.other-ways {
+  margin: 10px 0 0 -6px;
+}
+
+.facts > .b-disclosure.other-ways {
+  margin: -6px 0 10px -6px;
+  border-top: 0;
+}
+
+.b-disclosure.other-ways > .b-disclosure-body {
+  padding-left: 25px;
+}
+
+.other-ways p {
+  margin: 0 0 10px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.other-ways .command {
+  margin: 0;
 }
 
 /* The sheet: its title centred between an empty corner and Close, as the design draws it. */
@@ -101,7 +130,7 @@
   margin: 0 0 8px;
   padding: 6px 6px 6px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
 }
 
@@ -171,7 +200,32 @@ div.other-added p {
   animation: other-in 160ms ease-out;
 }
 
-.other-where code {
+/* The sheet is too narrow for the words and the button side by side. */
+.other-where .other-where-ssh {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.other-where-ssh .settings-card-text {
+  flex: 1 0 100%;
+}
+
+.other-sheet .other-where-ways {
+  margin-top: 8px;
+  animation: other-in 160ms ease-out;
+}
+
+.other-sheet .other-where-ways > summary {
+  font-size: var(--text-sm);
+}
+
+.other-sheet .other-where-ways > p {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.other-where-ways code {
   font-family: var(--font-mono);
   color: var(--text);
 }
@@ -288,7 +342,7 @@ div.other-added p {
 
 .loading-words {
   min-width: 0;
-  max-width: 100%;
+  max-width: min(100%, 700px);
 }
 
 .loading-words h2 {
@@ -317,13 +371,6 @@ div.other-added p {
 
 .loading-bots > .button {
   margin-top: 18px;
-}
-
-/* The line to run once, under the words that ask for it. */
-.loading-code {
-  width: min(420px, 100%);
-  margin-top: 14px;
-  text-align: left;
 }
 
 @keyframes loading-lift {
@@ -370,6 +417,7 @@ div.other-added p {
 
 @media (prefers-reduced-motion: reduce) {
   .other-where,
+  .other-sheet .other-where-ways,
   .other-screen-card {
     animation: none;
   }
@@ -469,6 +517,16 @@ div.other-added p {
   display: inline-block;
   margin-right: 5px;
   vertical-align: 1px;
+}
+
+/* Where a computer's state is a sentence, it stands under the name and wraps in full. */
+[data-machine="work"] .mh-sub-own {
+  display: block;
+}
+
+[data-machine="work"] .mh-sub-own > .mh-sub-word {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 520px) {
@@ -634,8 +692,14 @@ div.other-added p {
 
 .mh-only {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+
+/* What the "i" says stands under the button, as wide as the sheet. */
+.mh-only .info-tip-card {
+  flex: 0 0 100%;
 }
 
 /* Over the view kept of the machine, after a long wait: one line in line above the composer. */

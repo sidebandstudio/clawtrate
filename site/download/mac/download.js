@@ -1,15 +1,17 @@
 (function () {
-  // Recommend a build only if the browser reports the architecture.
-  // Both links keep their positions, including during keyboard navigation.
-  const get = document.querySelector("[data-get]");
-  const chip = document.querySelector("[data-chip]");
+  // The big button gives the Intel version only where the browser is sure of an Intel chip: Safari
+  // says "Intel" on every Mac and doesn't answer here. The two links trade addresses and words, not
+  // places, so the keyboard's place stays.
   const ua = navigator.userAgentData;
   if (ua?.platform === "macOS" && ua.getHighEntropyValues) {
     ua.getHighEntropyValues(["architecture"]).then(
       ({ architecture }) => {
-        if (architecture !== "arm" && architecture !== "x86") return;
-        get.dataset.lead = architecture;
-        chip.textContent = chip.dataset[architecture];
+        if (architecture !== "x86") return;
+        const [arm, intel] = document.querySelectorAll("[data-arch]");
+        [arm.href, intel.href] = [intel.href, arm.href];
+        [arm.dataset.arch, intel.dataset.arch] = [intel.dataset.arch, arm.dataset.arch];
+        for (const each of document.querySelectorAll("[data-x86]"))
+          each.textContent = each.dataset.x86;
       },
       () => {},
     );

@@ -269,6 +269,10 @@ for (const [size, theme] of [
         return below.y - (above.y + above.height);
       };
       await expect.poll(clear).toBeGreaterThanOrEqual(0);
+      // A click on the line while it still moves in would scroll the chat to reach it.
+      await line.evaluate((element) =>
+        Promise.all(element.getAnimations().map((each) => each.finished)),
+      );
       await line.getByRole("button").click();
       await expect(line.getByRole("listitem")).toHaveCount(3);
       await expect.poll(clear).toBeGreaterThanOrEqual(0);

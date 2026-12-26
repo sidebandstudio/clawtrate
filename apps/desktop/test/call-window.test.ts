@@ -761,6 +761,7 @@ describe("the call's window", () => {
       const { ears, mouths, host, awake } = check;
       // With no call on it is nothing.
       host.stop(AWAY);
+      expect(host.going()).toBe(false);
       const { session, sent, view, answer } = called(check);
       session.start();
       ears[0]!.say({ ready: true });
@@ -771,7 +772,10 @@ describe("the call's window", () => {
         answer("r1", "Once upon a time");
         mouths[0]!.say({ spoken: 4 });
       }
+      // On all the while: Connect waits for it (#4124).
+      expect(host.going()).toBe(true);
       host.stop(AWAY);
+      expect(host.going()).toBe(false);
       expect(view()).toEqual({ phase: "off", line: { kind: "failed", message: AWAY } });
       expect(ears.every((ear) => ear.released)).toBe(true);
       expect(mouths.every((mouth) => mouth.released)).toBe(true);

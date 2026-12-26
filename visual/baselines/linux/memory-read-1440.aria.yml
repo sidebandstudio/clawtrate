@@ -158,5 +158,9 @@
       - listitem:
         - paragraph: The nightly backup finishes around 3:25 AM.
         - text: Otto in Weekly backup check · 2:34 PM
+    - heading "Notes" [level=4]
+    - paragraph: Files Otto wrote for itself.
+    - button "meeting-notes 5:40 PM"
+    - button "Café & market days Fri"
   - status
 - status

@@ -8,7 +8,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
+  - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
   - heading "Where your bots live" [level=3]
   - text: You can add more later.
   - list:
@@ -22,7 +22,7 @@
       - button "Use 198.51.100.254"
     - listitem:
       - paragraph: This Mac
-      - paragraph: Ready now. Bots work while this Mac is on.
+      - paragraph: Ready now. Bots work while Clawtrate is open and this Mac is awake.
       - button "Use this Mac"
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"

@@ -264,6 +264,34 @@ describe("a pie chart's picture", () => {
     expect(thin.share).toBe("0.1%");
   });
 
+  it("#1582: a character written as its code in the title is that character", () => {
+    expect(parsePie('pie title Q1 #amp; Q2\n"A" : 1').title).toBe("Q1 & Q2");
+    expect(parsePie('pie\ntitle Q1 #amp; Q2\n"A" : 1').title).toBe("Q1 & Q2");
+    const above = drawDiagram('---\ntitle: "Q1 #amp; Q2"\n---\npie\n"A" : 1', {}, measure);
+    expect(above.drawn && above.label).toContain("Q1 & Q2");
+  });
+
+  it("#1596: the line between slices leaves a thin one its colour, and a last slice of nothing draws nothing", () => {
+    const drawn = (source: string) => {
+      const answer = drawDiagram(source, {}, measure);
+      if (!answer.drawn) throw new Error("drawn");
+      return [...answer.svg.matchAll(/<polygon [^>]*stroke-width="([^"]+)"/g)].map(([, w]) =>
+        Number(w),
+      );
+    };
+    // 1 in 1,000 is half a pixel of the edge: the line on each side of it takes less than that.
+    const thin = drawn('pie\n"Main" : 999\n"Small" : 1');
+    expect(thin).toHaveLength(2);
+    for (const width of thin) expect(width).toBeLessThan(0.5);
+    expect(drawn('pie\n"A" : 1\n"B" : 1\n"C" : 1')).toEqual([1.5, 1.5, 1.5]);
+    // These shares' angles don't add up to a whole turn exactly.
+    const zero = 'pie\n"A" : 0.1\n"B" : 0.2\n"C" : 0.7\n"D" : 0.3\n"Zero" : 0\n"None" : 0';
+    expect(drawn(zero)).toHaveLength(4);
+    const { slices } = laidOut(zero);
+    expect(slices[3]!.end).toBe(2 * Math.PI);
+    for (const each of slices.slice(4)) expect(each.start).toBe(each.end);
+  });
+
   it("F-639: nothing lies outside the picture, and no legend line or number lies on another", () => {
     let seed = 3;
     const random = () => {

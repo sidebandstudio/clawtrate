@@ -55,6 +55,61 @@ describe("packaging configuration", () => {
     );
   });
 
+  it("#103: an install for every user removes the account's link key only while it opens the per-user copy that install removed", () => {
+    // What the installer stands on, in the pinned app-builder-lib's templates. Windows runs the
+    // switch itself in e2e-updates/windows-links-install-modes.spec.ts.
+    const require = createRequire(join(APP, "package.json"));
+    const builderRequire = createRequire(require.resolve("electron-builder"));
+    const nsis = (name: string) =>
+      readFileSync(
+        join(builderRequire.resolve("app-builder-lib/package.json"), "../templates/nsis", name),
+        "utf8",
+      );
+    // customInit runs once the install mode is known from the registry, before any install section.
+    expect(nsis("installer.nsi")).toMatch(
+      /!insertmacro initMultiUser\s+!ifmacrodef customInit\s+!insertmacro customInit/,
+    );
+    // An install for every user removes this account's install, then runs customInstall.
+    const section = nsis("installSection.nsh");
+    expect(section).toMatch(
+      /\$\{if\} \$installMode == "all"\s+!insertmacro uninstallOldVersion HKEY_CURRENT_USER\s+!insertmacro handleUninstallResult HKEY_CURRENT_USER/,
+    );
+    expect(section.indexOf("uninstallOldVersion HKEY_CURRENT_USER")).toBeLessThan(
+      section.indexOf("!insertmacro customInstall"),
+    );
+    // Its uninstaller runs as an update, and an uninstall removes the install's own key.
+    const util = nsis("include/installUtil.nsh");
+    expect(util).toMatch(/\$rootKey == "HKEY_CURRENT_USER"\s+StrCpy \$0 "\/currentuser"/);
+    expect(util).toContain('StrCpy $0 "$0 --updated"');
+    expect(nsis("uninstaller.nsh")).toContain(
+      'DeleteRegKey SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}"',
+    );
+
+    const script = readFileSync(join(APP, "packaging/installer.nsh"), "utf8");
+    const macro = (name: string) =>
+      new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`).exec(script)?.[1] ?? "";
+    expect(macro("customInit")).toBe(
+      '  ReadRegStr $clawtratePerUserDir HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation\n',
+    );
+    // Only for every user, only once this account's install is gone with its app, and only the
+    // key that opens that app with the command this installer writes.
+    const install = macro("customInstall");
+    expect(install).toContain(
+      [
+        '  ${if} $installMode == "all"',
+        '  ${andIf} $clawtratePerUserDir != ""',
+        "    ${if} $clawtratePerUserDir == $INSTDIR",
+        '    ${orIfNot} ${FileExists} "$clawtratePerUserDir\\${APP_EXECUTABLE_FILENAME}"',
+        '      ReadRegStr $clawtratePerUserLink HKCU "Software\\Classes\\clawtrate\\shell\\open\\command" ""',
+        `      \${if} $clawtratePerUserLink == '"$clawtratePerUserDir\\\${APP_EXECUTABLE_FILENAME}" -- "%1"'`,
+        '        DeleteRegKey HKCU "Software\\Classes\\clawtrate"',
+        "      ${endif}",
+      ].join("\n"),
+    );
+    expect(install.match(/DeleteRegKey/g)).toHaveLength(1);
+    expect(script.match(/DeleteRegKey HKCU/g)).toHaveLength(1);
+  });
+
   it("validates an output override before packaging on either platform", () => {
     const output = (path: string) =>
       builderConfig({ CLAWTRATE_PACKAGE_OUTPUT: path }, "45.3.2").directories?.output;
@@ -245,11 +300,4 @@ describe("packaging configuration", () => {
       expect(config[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]).toBe(true);
     }
   });
-});
-
-it("manual NSIS setup leaves app-close handling to the stock template", () => {
-  const include = readFileSync(join(APP, builderConfig({}, "45.3.2").nsis!.include!), "utf8");
-  expect(include).not.toMatch(
-    /customCheckAppRunning|getProcessInfo\.nsh|CLAWTRATE_EXITED_INSTALL_DIR/,
-  );
 });

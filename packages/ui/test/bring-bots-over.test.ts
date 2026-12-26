@@ -181,10 +181,10 @@ describe("choosing the bots to bring over", () => {
 
   it("with one agent on the computer, says it; with two, offers the choice", () => {
     const one = sheet({ choose: true, agents: ONE });
-    expect(one).not.toContain("<select");
+    expect(one).not.toContain('aria-label="Runs on, ');
     expect(one.match(/class="bring-word">Codex</g)).toHaveLength(4);
     const two = sheet({ choose: true, agents: BOTH });
-    expect(two.match(/<select/g)).toHaveLength(4);
+    expect(two.match(/aria-label="Runs on, [^"]+: (Claude Code|Codex)"/g)).toHaveLength(4);
   });
 
   it("leaves zeros out of a bot's counts", () => {
@@ -284,7 +284,7 @@ describe("what came over", () => {
     expect(text(sheet({ run: listed, left: true }))).toContain("\nShow every item\n");
     const every = text(sheet({ run: listed, every: true }));
     expect(every).toContain(
-      "\nEvery item\nSign-ins and keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
+      "\nEvery item\nSkill files that look like keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
     );
     // 45 counted, 40 of them listed; a person's own change kept here is neither.
     expect(every).toContain("\n5 more aren't listed.\n");
@@ -303,7 +303,7 @@ describe("what came over", () => {
     expect(
       leftGroups({ messagePictures: 38, skillSecretFiles: 6, mystery: 1 }, "openclaw").groups,
     ).toEqual([
-      expect.objectContaining({ title: "Sign-ins and keys", count: 6 }),
+      expect.objectContaining({ title: "Skill files that look like keys", count: 6 }),
       expect.objectContaining({ title: "Pictures and files inside messages", count: 38 }),
       expect.objectContaining({ title: "Couldn't be read", count: 1 }),
     ]);
@@ -493,7 +493,11 @@ describe("where a conversation brought over ends", () => {
   it("is a line drawn from its fields, with nothing to press", () => {
     const html = renderToStaticMarkup(createElement(EngineLine, { line, bot: "Otto" }));
     expect(text(html)).toMatch(
-      /\nBrought over from OpenClaw on .+\nOtto starts fresh from here, with its memory\.\n/,
+      /\nBrought over from OpenClaw on .+\nOtto can read these messages when you ask\.\n/,
+    );
+    const goesOn = createElement(EngineLine, { line: { ...line, goesOn: true }, bot: "Otto" });
+    expect(text(renderToStaticMarkup(goesOn))).toMatch(
+      /\nBrought over from OpenClaw on .+\nOtto goes on from here, with its memory and the last messages above\.\n/,
     );
     expect(html).not.toContain("<button");
     expect(engineLineWords(line, "Otto")?.before).toMatch(/^Brought over from OpenClaw on /);
@@ -619,10 +623,27 @@ describe("the desk's round 2", () => {
   it("the footnote's \"i\", with what comes and what doesn't", () => {
     const html = sheet({ choose: true });
     expect(text(html)).toContain(
-      "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.\n",
+      "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. The sign-ins and keys that OpenClaw keeps stay behind. A key saved in a chat, note, routine or skill can come along.\n",
     );
     expect(html).toContain('aria-label="About Bring your bots over"');
-    expect(text(html)).toContain("bots here use the agent signed in on this Mac.");
+    expect(text(html)).toContain("Bots here use the agent signed in on this Mac.");
+  });
+
+  it("#2112: says which sign-ins and keys stay behind, and which keys can come along", () => {
+    const can = "A key saved in a chat, note, routine or skill can come along.";
+    const stay = (kept: string) => `The sign-ins and keys that ${kept} keeps stay behind. ${can}`;
+    // Before a source is chosen, both programs; after, the one chosen.
+    expect(text(sheet({}))).toContain(`\n${stay("OpenClaw or Hermes")}\n`);
+    expect(BRING_WORDS.footnote("openclaw")).toMatch(new RegExp(`paused\\. ${stay("OpenClaw")}$`));
+    expect(BRING_WORDS.footnote("hermes")).toMatch(new RegExp(`paused\\. ${stay("Hermes")}$`));
+    // Of what stayed, only the skills' own key files are counted.
+    expect(leftGroups({ skillSecretFiles: 1 }, "openclaw").groups).toMatchObject([
+      {
+        title: "Skill files that look like keys",
+        line: "Clawtrate leaves the ones it recognizes where they are.",
+        count: 1,
+      },
+    ]);
   });
 
   it("names two homes of one product apart", () => {

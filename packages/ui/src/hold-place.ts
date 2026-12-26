@@ -1,11 +1,20 @@
 import { JUMP_OPENED, runLine, runOfWorkingLine } from "./folds.ts";
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import type { PressPlace } from "./press-place.ts";
 import { blockAtLine, onPlaced, rowAtEdge } from "./reading-line.ts";
 
 /** How close to the end counts as "reading the latest", in pixels. */
 export const NEAR_BOTTOM_PX = 96;
 
+/** What ends a press, or says that it has ended. */
+const RELEASES = "pointerdown pointerup click pointercancel pointermove contextmenu blur".split(
+  " ",
+);
+/** The longest a press in a page's frame holds: only the frame says when it ends. */
+export const FRAME_PRESS_MS = 10_000;
+
 type Caret = { node: Node; offset: number };
+type Timer = ReturnType<typeof setTimeout>;
 
 /** The text position under a point, from whichever caret API the engine has. */
 function caretAt(x: number, y: number): Caret | null {
@@ -31,6 +40,13 @@ function caretTop(caret: Caret): number | null {
   return rect.height > 0 ? rect.top : null;
 }
 
+/** What is still to grow in a row as it loads: a file's preview, and a picture until it is decoded. */
+const LOADING = '.handed[aria-busy], .picture[data-state="loading"], .picture img';
+const loadingIn = (row: Element): HTMLElement[] =>
+  [...row.querySelectorAll<HTMLElement>(LOADING)].filter(
+    (each) => !(each instanceof HTMLImageElement && each.complete) && each.checkVisibility(),
+  );
+
 /**
  * The reader's place survives a change of width: opening, closing, docking or
  * undocking Work, or resizing the window, late reflows such as fonts
@@ -43,13 +59,28 @@ function caretTop(caret: Caret): number | null {
  * the view by what the layout moved it and no more: a scroll since then is the reader's own, even
  * one that lands after rows are drawn and before the resize is seen (#3399).
  *
+ * A working line holds the place itself, never its words: they slide in as they change, and a place
+ * read meanwhile would be off by the rest of their way.
+ *
  * An item a search has landed on holds the place instead of the reading line, wherever in the view
  * it was put, so a preview or a picture that loads above it doesn't move it. The reader's next
  * scroll, a press on something above it, or Find moving to a match (#4294) gives the place back to
  * the reading line; so does the item going, or folding away (#4266).
  *
+ * While a preview or a picture between the reading line and the middle of the view loads, the text
+ * under it, which is what is read there, holds the place in the same way. Not while a scroll is
+ * under way, and not for one in or after what was pressed since, or what the app put in view (the
+ * way back, Find, a quoted passage): that grows down from it.
+ *
  * A fold Find opens for a match grows the content with nothing scrolled. The place is read again
  * once Find has put the view, and an end the fold pushed below the view is no longer followed.
+ *
+ * While a pointer is down in it, what is pressed holds the place instead of any of these, the end
+ * it follows too, so the press comes up where it went down and does what it was meant to (#5668).
+ * That ends with the click, before anything it opens is drawn, so from there on the place is held as
+ * if no pointer had been down; with no click, in the frame after the pointer comes up; at the latest
+ * when it moves with no button down. A finger is left out: one that rests may be about to scroll. So
+ * is the scroll bar, whose end the browser doesn't tell.
  *
  * The scroller's one child holds all its content, so its resizes are seen, and each message in it
  * carries `data-item`. The transcript and a reply thread (#3403) both hold their place this way.
@@ -59,6 +90,7 @@ export function useHoldPlace(
   following: RefObject<boolean>,
   followTop: RefObject<number | null>,
   toEnd: () => void,
+  press: PressPlace,
   batchStart?: string | null,
   /** Stops following the end, as the reader's own scroll up does. */
   leaveEnd?: () => void,
@@ -70,6 +102,21 @@ export function useHoldPlace(
    * which runs again when a question starts or stops waiting.
    */
   const landed = useRef<Element[]>([]);
+  /**
+   * What the reader last pressed in the content, or the app put in view (`shown`), until they
+   * scroll; and whether they are scrolling, until the browser says the scroll ended. Kept over the
+   * effect too.
+   */
+  const last = useRef<{ node: Node; shown: boolean } | null>(null);
+  const scrolling = useRef(false);
+  /** The frame in which a press is let go, and how. Kept over the effect too, as the press is. */
+  const releasing = useRef(0);
+  /** A press in a page's frame: when it is over at the latest, and the frame that had all its time. */
+  const framed = useRef<{ timer: Timer | undefined; spent: Element | null }>({
+    timer: undefined,
+    spent: null,
+  });
+  const letGoPress = useRef(() => {});
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -87,6 +134,8 @@ export function useHoldPlace(
       scrollTop: number;
       /** The messages around the reading line, by identity, and how far down the content its top was. */
       items: Map<string, number>;
+      /** It is the text under what is loading, not the text at the reading line. */
+      underLoading: boolean;
     } | null = null;
 
     /** Where the reading line is, and where a held place is drawn, relative to the scroller. */
@@ -113,6 +162,45 @@ export function useHoldPlace(
       return turn?.checkVisibility() ? turn.getBoundingClientRect().top + held.inItem : null;
     };
 
+    /**
+     * Whether `each` is before what was pressed or put in view, or nothing was. A press on the space
+     * round it, such as a gap between messages, is a press on nothing.
+     */
+    const beforePress = (each: Element) => {
+      if (last.current === null) return true;
+      const { node, shown } = last.current;
+      if (!node.isConnected) return false;
+      if (node !== each && node.contains(each)) return !shown;
+      const where = node.compareDocumentPosition(each);
+      return (
+        (where & Node.DOCUMENT_POSITION_PRECEDING) !== 0 &&
+        (where & Node.DOCUMENT_POSITION_CONTAINS) === 0
+      );
+    };
+    /**
+     * The text right under the last of `rows`' loading files that ends between the reading line and
+     * the middle of the view, and where that file ends. None where another one is loading before
+     * that text: what is read above that one would then move up.
+     */
+    const underLoading = (column: Element, rows: Element[], line: number, middle: number) => {
+      if (scrolling.current) return null;
+      const loading = rows
+        .flatMap(loadingIn)
+        .map((each) => ({ each, edge: each.getBoundingClientRect().bottom }));
+      const at = loading.findLastIndex(
+        ({ each, edge }) => edge > line + 1 && edge <= middle && beforePress(each),
+      );
+      if (at < 0) return null;
+      const { each, edge } = loading[at]!;
+      const block = blockAtLine(column, edge);
+      const follows = (from: Element) =>
+        block !== null &&
+        (from.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      return block && follows(each) && !loading.slice(at + 1).some((next) => follows(next.each))
+        ? { block, edge }
+        : null;
+    };
+
     let remainder = 0;
     const record = () => {
       if (following.current) remainder = 0;
@@ -120,14 +208,10 @@ export function useHoldPlace(
       const column = element.firstElementChild;
       landed.current = landed.current.filter((each) => each.checkVisibility());
       const [kept] = landed.current;
-      const block = column && (kept ?? blockAtLine(column, line));
-      if (!column || !block) {
+      if (!column) {
         place = null;
         return;
       }
-      const rect = block.getBoundingClientRect();
-      const found = kept ? null : caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
-      const caret = found && block.contains(found.node) ? found : null;
       // A scroll can arrive between drawing rows and seeing their resize.
       // Remember the neighbouring messages on either side of the line, without
       // laying out every offscreen section in a long chat to read its height.
@@ -135,24 +219,36 @@ export function useHoldPlace(
       const height = element.clientHeight;
       const from = rowAtEdge(rows, line - height);
       const to = rowAtEdge(rows, line + height, "bottom");
+      const near = Array.from(rows).slice(from, to + 1);
+      const under = kept ? null : underLoading(column, near, line, top + height / 2);
+      const read = kept ?? under?.block ?? blockAtLine(column, line);
+      const live = read?.closest(".status-line");
+      const block = live ?? read;
+      if (!block) {
+        place = null;
+        return;
+      }
+      const edge = under?.edge ?? line;
+      const rect = block.getBoundingClientRect();
+      const found = kept || live ? null : caretAt(rect.left + 2, Math.max(edge + 2, rect.top + 2));
+      const caret = found && block.contains(found.node) ? found : null;
       const items = new Map<string, number>();
       let turn = block.closest<HTMLElement>("[data-item]");
       const remember = (each: HTMLElement) => {
         if (!each.checkVisibility()) return;
         const box = each.getBoundingClientRect();
         // A line between messages, such as a time, is held by the message under it.
-        if (!turn && box.bottom > line + 1) turn = each;
+        if (!turn && box.bottom > edge + 1) turn = each;
         items.set(itemIdentity(each.dataset.item), box.top - top + element.scrollTop);
       };
-      for (let i = from; i <= to; i++) {
-        const row = rows[i]!;
+      for (const row of near) {
         if (row instanceof HTMLElement && row.hasAttribute("data-item")) remember(row);
         else for (const each of row.querySelectorAll<HTMLElement>("[data-item]")) remember(each);
       }
       const panel = block.closest(".status-panel");
       const working = panel
         ? element.querySelector(`[aria-controls="${CSS.escape(panel.id)}"]`)
-        : block.closest(".status-line");
+        : live;
       const held = {
         block,
         caret,
@@ -163,6 +259,7 @@ export function useHoldPlace(
         inRun: 0,
         scrollTop: element.scrollTop,
         items,
+        underLoading: under !== null,
       };
       const at = drawnAt(held) ?? rect.top;
       place = {
@@ -185,9 +282,15 @@ export function useHoldPlace(
       return !following.current && held.scrollTop > end && Math.abs(element.scrollTop - end) < 1;
     };
 
-    /** The reader has scrolled since the place was read: nothing landed on holds it any more. */
+    /**
+     * The reader has scrolled since the place was read: nothing landed on holds it any more, and
+     * what they pressed before no longer counts.
+     */
     const letGo = () => {
-      if (place && element.scrollTop !== place.scrollTop && !clamped(place)) landed.current = [];
+      if (!place || element.scrollTop === place.scrollTop || clamped(place)) return;
+      landed.current = [];
+      last.current = null;
+      scrolling.current = true;
     };
 
     /**
@@ -234,6 +337,83 @@ export function useHoldPlace(
       return true;
     };
 
+    /** Keeps what is pressed under the pointer. An end that is followed moves along. */
+    const keepPress = () => {
+      // The jump puts the view, as in `moved`.
+      if (element.querySelector(`.history-section[data-jump], [${JUMP_OPENED}]`)) {
+        press.read();
+        return false;
+      }
+      const by = press.keep();
+      if (by !== 0 && followTop.current !== null) followTop.current += by;
+      return by !== 0;
+    };
+    const release = () => {
+      cancelAnimationFrame(releasing.current);
+      clearTimeout(framed.current.timer);
+      releasing.current = 0;
+      framed.current.timer = undefined;
+      if (!press.holding()) return;
+      keepPress();
+      press.stop();
+      if (following.current) toEnd();
+      record();
+    };
+    letGoPress.current = release;
+    /** In the next frame, unless a click ends it: that comes with the pointer coming up, or not at all. */
+    const releaseSoon = () => {
+      if (press.holding() && releasing.current === 0)
+        releasing.current = requestAnimationFrame(() => letGoPress.current());
+    };
+    /** Whether a press holds the view. A page's frame that is gone never says that it ended. */
+    const pressHolds = () => {
+      if (press.frame()?.isConnected === false) release();
+      return press.holding();
+    };
+    const hold = (node: Node, frame: Element | null) => {
+      // The press before is over, also in the frame it was to be let go in.
+      if (releasing.current !== 0 || press.frame() !== frame) release();
+      press.start(element, node, frame);
+    };
+    /**
+     * What a page's frame says of a press in it. The page is a bot's, so its word is only that: it
+     * holds the view for a while at most, once until it says that the press ended, and changes
+     * nothing of a press in the chat itself.
+     */
+    const pressedIn = (frame: Element, down: boolean) => {
+      const { spent } = framed.current;
+      if (!down) {
+        if (spent === frame) framed.current.spent = null;
+        if (press.frame() === frame) releaseSoon();
+        return;
+      }
+      if (spent === frame || (press.holding() && press.frame() === null)) return;
+      hold(frame, frame);
+      // Said again with no end between, it is the same press, with the time it had.
+      if (framed.current.timer === undefined)
+        framed.current.timer = setTimeout(() => {
+          framed.current.spent = frame;
+          letGoPress.current();
+        }, FRAME_PRESS_MS);
+    };
+    const released = (event: Event) => {
+      const { type } = event;
+      // The click of a pointer that came up. A key's click, or one the app makes, ends no press.
+      if (type === "click") return releasing.current === 0 ? undefined : release();
+      // Any pointer seen out here is no longer down in a page's frame.
+      if (press.frame() === null) {
+        if (type === "pointerdown") return;
+        // A drag onto another window, a menu of the system's, or a scroll bar in the chat can take
+        // the pointer's end with it. The next move says that no button is down.
+        if (type === "pointermove" && ((event as PointerEvent).buttons & 1) !== 0) return;
+      }
+      // The focus going into a page's frame is no focus lost.
+      if (type === "blur" && document.hasFocus()) return;
+      // Nothing is drawn while hidden, so no frame would come.
+      if (type === "visibilitychange") return document.hidden ? release() : undefined;
+      releaseSoon();
+    };
+
     // Watching the content too covers late reflows, such as fonts arriving, and every
     // change of content: a step becoming a card, a card arriving or resolving above.
     const observer = new ResizeObserver(() => {
@@ -241,7 +421,8 @@ export function useHoldPlace(
       // place read before it. What it landed on was read after the fold opened, and holds.
       letGo();
       const jumping = element.querySelector(`[${JUMP_OPENED}]`) !== null;
-      if (!jumping || (landed.current.length > 0 && !following.current)) {
+      if (pressHolds()) keepPress();
+      else if (!jumping || (landed.current.length > 0 && !following.current)) {
         if (following.current) {
           toEnd();
           // At the end it follows, the view is the end's to keep.
@@ -254,15 +435,19 @@ export function useHoldPlace(
     // drawing pushed the rows (#3144). What is drawn into the content while following, such as a
     // diagram or a page preview, puts the end back in the same task.
     const drawn = new MutationObserver(() => {
-      if (following.current && !element.querySelector(`[${JUMP_OPENED}]`)) toEnd();
+      if (pressHolds()) keepPress();
+      else if (following.current && !element.querySelector(`[${JUMP_OPENED}]`)) toEnd();
     });
     // The view still at the end it follows is the end's to keep; any other scroll is checked
     // against the place first, so rows drawn since the last layout don't take the scroll with them.
     // The correction's own scroll then reads as no move at all.
-    const scrolled = () => {
+    const scrolled = (event: Event) => {
       letGo();
+      // Come to rest, the text under what is still loading there may hold the place.
+      if (event.type === "scrollend") scrolling.current = false;
       const top = followTop.current;
-      if (!(following.current && top !== null && element.scrollTop >= top - 1)) {
+      if (press.holding()) keepPress();
+      else if (!(following.current && top !== null && element.scrollTop >= top - 1)) {
         const before = element.scrollTop;
         // The end it followed moved with the rows: the reader's scroll is read against it there.
         if (restore(1) && top !== null) followTop.current = top + element.scrollTop - before;
@@ -271,6 +456,11 @@ export function useHoldPlace(
     };
     // A drawing that leaves the content's size the same is seen by no observer.
     afterDrawing.current = (prepended) => {
+      if (press.holding()) {
+        letGo();
+        if (keepPress()) record();
+        return;
+      }
       // A batch can arrive between frames. Put a followed end in place
       // before a scroll can see the new messages at the previous offset.
       if (prepended && following.current) {
@@ -280,11 +470,22 @@ export function useHoldPlace(
       letGo();
       if (!following.current && restore(1)) record();
     };
-    // What a press above it opens grows down from the line pressed, not up from what was landed on.
+    // What a press above it opens grows down from the line pressed, not up from what was landed on
+    // or from the text under what is loading. It counts from the pointer going down, so what is
+    // pressed is still there as it comes up.
     const pressed = (event: Event) => {
+      const node = event.target as Node;
+      last.current = { node, shown: false };
+      if (event.type === "pointerdown" && node !== element) {
+        const { button, pointerType } = event as PointerEvent;
+        if (button === 0 && pointerType !== "touch") hold(node, null);
+      }
       const [kept] = landed.current;
-      if (!kept) return;
-      const where = kept.compareDocumentPosition(event.target as Node);
+      if (!kept) {
+        if (place?.underLoading) record();
+        return;
+      }
+      const where = kept.compareDocumentPosition(node);
       if (!(where & Node.DOCUMENT_POSITION_PRECEDING) || where & Node.DOCUMENT_POSITION_CONTAINS)
         return;
       landed.current = [];
@@ -301,6 +502,12 @@ export function useHoldPlace(
         if (following.current && below >= 1) leaveEnd?.();
         record();
       },
+      shown(node) {
+        landed.current = [];
+        last.current = { node, shown: true };
+        record();
+      },
+      pressedIn,
     });
     record();
     observer.observe(element);
@@ -310,16 +517,32 @@ export function useHoldPlace(
       drawn.observe(element.firstElementChild, { childList: true, subtree: true });
     }
     element.addEventListener("scroll", scrolled, { passive: true });
+    element.addEventListener("scrollend", scrolled, { passive: true });
+    element.addEventListener("pointerdown", pressed, true);
     element.addEventListener("click", pressed, true);
+    for (const type of RELEASES) window.addEventListener(type, released, true);
+    document.addEventListener("visibilitychange", released);
     return () => {
       stopPlaced();
       observer.disconnect();
       drawn.disconnect();
       element.removeEventListener("scroll", scrolled);
+      element.removeEventListener("scrollend", scrolled);
+      element.removeEventListener("pointerdown", pressed, true);
       element.removeEventListener("click", pressed, true);
+      for (const type of RELEASES) window.removeEventListener(type, released, true);
+      document.removeEventListener("visibilitychange", released);
       afterDrawing.current = () => {};
     };
-  }, [scroller, following, followTop, toEnd, leaveEnd]);
+  }, [scroller, following, followTop, toEnd, press, leaveEnd]);
+  useEffect(
+    () => () => {
+      if (releasing.current !== 0) cancelAnimationFrame(releasing.current);
+      clearTimeout(framed.current.timer);
+      press.stop();
+    },
+    [press],
+  );
   useLayoutEffect(() => {
     const prepended = lastBatch.current !== batchStart;
     lastBatch.current = batchStart;

@@ -121,6 +121,10 @@ async function setState(page: Page, change: Partial<ClawtrateState["connection"]
   );
 }
 
+/** The filled buttons in the list of machines. */
+const mainButtons = (page: Page) =>
+  page.getByTestId("where-bots-live").locator("ul [data-variant='primary']");
+
 /** A run of the machine named `name`, as the host keeps it on the connection. */
 const run = (
   name: string,
@@ -134,9 +138,14 @@ const machineRun = (page: Page, value: MachineRun) =>
 
 /**
  * The first run on this Mac's engine, owner's, with `found` listed; it opens on its machines.
- * `before`: the install connected to an OpenClaw gateway there, as the host read it.
+ * `looking`: the look for them never ends. `before`: the install connected to an OpenClaw gateway there, as the host read it.
  */
-async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?: GatewayBefore) {
+async function open(
+  page: Page,
+  found: unknown[] | "looking" = FOUND,
+  theme?: Theme,
+  before?: GatewayBefore,
+) {
   await openFixture(page, FIRST, theme);
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await page.evaluate((found) => {
@@ -158,6 +167,7 @@ async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?
     host.clawtrateFixture.invoke = (command) => {
       if (!(command.type in answers)) return invoke(command);
       host.machineCalls.push(command);
+      if (answers[command.type] === "looking") return new Promise(() => {});
       return Promise.resolve(answers[command.type]);
     };
     host.clawtrateFixture.send = (command) => {
@@ -404,6 +414,8 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
+        // Several to choose from: none is picked for the person.
+        await expect(mainButtons(page)).toHaveCount(0);
         await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         // Each machine's own button goes on, so the page has no Start that could never turn on.
         await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
@@ -422,10 +434,32 @@ for (const theme of ["dark", "light"] as const) {
       test("F-697: 1: none found, this Mac and another machine", async ({ page }) => {
         const shown = await open(page, [], theme);
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
+        // The one there is to use: the page's main button.
+        await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
         // Another machine stays offered when nothing was found, and listing dialled nothing.
         await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("none"));
+      });
+
+      test("#5255: with only a Windows computer found, this Mac is the button to press", async ({
+        page,
+      }) => {
+        const shown = await open(
+          page,
+          FOUND.filter((each) => each.windows),
+          theme,
+        );
+        await expect(shown.locator('[data-machine="gamebox"]')).toHaveAttribute("data-off", "");
+        await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
+      });
+
+      test("#5255: while it still looks for machines, this Mac isn't picked yet", async ({
+        page,
+      }) => {
+        const shown = await open(page, "looking", theme);
+        await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
+        await expect(mainButtons(page)).toHaveCount(0);
       });
 
       test("F-698: 4: Add a machine, and a name ssh can't use refused under its field", async ({
@@ -493,7 +527,51 @@ for (const theme of ["dark", "light"] as const) {
         ).toEqual([{ type: "machineAdd", name: "sam@server.example.com", by: expect.any(String) }]);
       });
 
-      test("F-698: 5: a host not known yet, its command to run once, and Try again", async ({
+      test("F-698: 5: a computer not known yet asks whether you trust it, its key behind Show its key, and Connect sets it up", async ({
+        page,
+      }) => {
+        await open(page, FOUND, theme);
+        const shown = await added(page);
+        const [{ by }] = (await calls(page)).filter(
+          (call) => (call as { type: string }).type === "machineAdd",
+        ) as [{ by: string }];
+        const key = { type: "ssh-ed25519", fingerprint: `SHA256:${"mK4x7Qe".repeat(6)}w` };
+        const reach = { state: "host-unknown", key };
+        await machineRun(page, { ...run("homelab", "connected", "stopped", { reach }), by });
+        const dialog = page.getByTestId("trust-computer");
+        await expect(dialog.getByRole("heading")).toHaveText("Connect to homelab?");
+        await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Connect"]);
+        await expect(dialog.getByText(key.fingerprint)).toBeHidden();
+        // It opened by itself: no key on its way presses anything.
+        await expect(dialog).toBeFocused();
+        await picture(page, name("trust"));
+        await dialog.getByText("Show its key").click();
+        await expect(dialog.getByText(key.fingerprint)).toBeVisible();
+        await picture(page, name("trust-key"));
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(
+          shown.getByRole("heading", { name: "homelab isn't connected yet." }),
+        ).toBeVisible();
+        await picture(page, name("trust-cancelled"));
+
+        // Connect asks anew, and the window's own says yes to the key shown.
+        await shown.getByRole("button", { name: "Connect", exact: true }).click();
+        await machineRun(page, { ...run("homelab", "connected", "running", {}), by });
+        await machineRun(page, { ...run("homelab", "connected", "stopped", { reach }), by });
+        await dialog.getByRole("button", { name: "Connect" }).click();
+        await machineRun(page, { ...run("homelab", "connected", "running", {}), by });
+        await expect(dialog).toHaveCount(0);
+        expect(
+          (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+        ).toEqual([
+          { type: "machineAdd", name: "homelab", by },
+          { type: "machineAdd", name: "homelab", by },
+          { type: "machineAdd", name: "homelab", by, trust: key.fingerprint },
+        ]);
+      });
+
+      test("#5442: 5: a computer that shows another key than the one known is a clear stop, with nothing to trust", async ({
         page,
       }) => {
         await open(page, FOUND, theme);
@@ -501,21 +579,19 @@ for (const theme of ["dark", "light"] as const) {
         await machineRun(
           page,
           run("homelab", "connected", "stopped", {
-            reach: { state: "host-unknown", runOnce: "ssh homelab" },
+            reach: { state: "ssh-failed", hostKey: true, forget: "ssh-keygen -R homelab" },
           }),
         );
         await expect(
-          shown.getByRole("heading", { name: "homelab isn't one of your known SSH hosts yet." }),
+          shown.getByRole("heading", { name: "This may not be homelab." }),
         ).toBeVisible();
-        await expect(shown.getByRole("button", { name: "Copy" })).toBeVisible();
-        await picture(page, name("host-unknown"));
-        await shown.getByRole("button", { name: "Try again" }).click();
-        expect(
-          (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
-        ).toEqual([
-          { type: "machineAdd", name: "homelab", by: expect.any(String) },
-          { type: "machineAdd", name: "homelab", by: expect.any(String) },
-        ]);
+        await expect(page.getByTestId("trust-computer")).toHaveCount(0);
+        await expect(shown.getByRole("button")).toHaveText(["Back", "Try again"]);
+        await expect(shown.getByText("ssh-keygen -R homelab")).toBeHidden();
+        await picture(page, name("other-key"));
+        await shown.getByText("Other ways").click();
+        await expect(shown.getByText("ssh-keygen -R homelab")).toBeVisible();
+        await picture(page, name("other-key-ways"));
       });
 
       test("5: a sign-in the machine refused", async ({ page }) => {
@@ -551,13 +627,51 @@ for (const theme of ["dark", "light"] as const) {
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Where your bots live, on a PC, dark, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    /** An add that stopped as `reach` says, on a Windows PC. */
+    const stoppedOnPc = async (page: Page, reach: Record<string, unknown>) => {
+      await open(page);
+      await setState(page, { computer: "this PC" });
+      const shown = await added(page);
+      await machineRun(page, run("homelab", "connected", "stopped", { reach }));
+      return shown;
+    };
+
+    test("#5657: 5: a PC without OpenSSH says so, and how to add it in Windows' settings", async ({
+      page,
+    }) => {
+      const shown = await stoppedOnPc(page, { state: "ssh-failed", why: "no-ssh" });
+      await expect(
+        shown.getByRole("heading", { name: "Clawtrate couldn't find OpenSSH on this PC." }),
+      ).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `where-bots-live-no-ssh-windows-dark-${size.name}.png`);
+    });
+
+    test("#5657: 5: a key that needs its passphrase says how to put it in Windows' SSH agent", async ({
+      page,
+    }) => {
+      const shown = await stoppedOnPc(page, { state: "sign-in-failed", why: "passphrase" });
+      await expect(
+        shown.getByRole("heading", { name: "Your SSH key for homelab needs its passphrase." }),
+      ).toBeVisible();
+      await expect(shown.getByText("Get-Service ssh-agent")).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `where-bots-live-passphrase-windows-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`Where your bots live, a long machine name, dark, at ${size.name}`, () => {
     test.use(contextFor(size));
 
     test("3: the ready state beside the title keeps the whole name within the page", async ({
       page,
     }) => {
-      const long = "Studio-MacBook-Pro-Upstairs-Office-Desk2";
+      const long = "Studio-Upstairs-Office-Beside-The-Window";
       await open(page);
       const shown = await onMachine(page, null, long);
       const part = shown.locator(".fr-part.wbl-first");
@@ -806,8 +920,6 @@ test.describe("Where your bots live: the steps keep the list's place and size, d
 test.describe("Where your bots live, after an OpenClaw gateway", () => {
   const firstRow = (page: Page) =>
     page.getByTestId("where-bots-live").locator("li[data-machine]").first();
-  const mainButtons = (page: Page) =>
-    page.getByTestId("where-bots-live").locator("ul [data-variant='primary']");
 
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     test.describe(`at ${size.name}`, () => {
@@ -923,6 +1035,26 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
     });
 
+    test("#5578: one long Enter on a host not found opens Add a machine with it and sets up nothing, and a new Enter does", async ({
+      page,
+    }) => {
+      await open(page, FOUND, "dark", { at: "host", host: "bots.tailnet.example" });
+      await mainButtons(page).focus();
+      await page.keyboard.down("Enter");
+      const field = page.getByTestId("add-machine").getByRole("textbox");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("bots.tailnet.example");
+      for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await settle(page);
+      const added = async () =>
+        ((await calls(page)) as { type: string }[]).filter(({ type }) => type === "machineAdd");
+      expect(await added()).toEqual([]);
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect.poll(added).toHaveLength(1);
+    });
+
     test('the welcome\'s "i" open: the way back, and Download ‹version›', async ({ page }) => {
       const shown = await open(page, FOUND, "dark", { at: "here" });
       await shown
@@ -985,6 +1117,34 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(page.locator("dialog[open]")).toHaveCount(dialogs);
   });
 
+  test("#5715: with no other computer found, Another computer starts with the code, and Over SSH goes on to its name and back to the page", async ({
+    page,
+  }) => {
+    const shown = await open(page, []);
+    // The look is over: this computer's own button is the main one.
+    await expect(shown.getByRole("button", { name: "Use this Mac" })).toHaveAttribute(
+      "data-variant",
+      "primary",
+    );
+    await page.getByRole("button", { name: /^Another computer/ }).click();
+    const code = page.getByTestId("other-computer");
+    await expect(code.getByRole("heading", { name: "Add a computer" })).toBeVisible();
+    await expect(code.getByText("Where to get the code")).toBeVisible();
+    await expect(page.getByTestId("add-machine")).toHaveCount(0);
+    await code.getByRole("button", { name: /^Over SSH/ }).click();
+    await expect(code).toHaveCount(0);
+    const add = page.getByTestId("add-machine");
+    await expect(add.getByRole("textbox")).toBeFocused();
+    await add.getByRole("textbox").fill("homelab");
+    await add.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByTestId("machine-run")).toBeVisible();
+    expect(await calls(page)).toContainEqual({
+      type: "machineAdd",
+      name: "homelab",
+      by: expect.any(String),
+    });
+  });
+
   test("#4446: a setup code's sheet hides Add a computer, and the page stays behind it", async ({
     page,
   }) => {
@@ -999,6 +1159,36 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(code).toHaveCount(0);
     await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
     await expect(sheet.getByRole("button", { name: /^Have a setup code/ })).toBeFocused();
+  });
+
+  test("#5452: Connect over SSH in a link's sheet over Settings opens Add a computer, not the first run's own behind it", async ({
+    page,
+  }) => {
+    await open(page);
+    await addSheet(page, "homelab");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { openLink(link: string): void };
+      };
+      clawtrateFixture.openLink(
+        "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH",
+      );
+    });
+    const code = page.getByTestId("other-computer");
+    await code.getByRole("button", { name: "Where do I get one?" }).click();
+    await code.getByRole("button", { name: "Connect over SSH" }).click();
+    await expect(code).toHaveCount(0);
+    const add = page.locator('dialog[open][data-testid="add-machine"]');
+    await expect(add.getByRole("textbox")).toBeFocused();
+    await expect(add.getByRole("textbox")).toHaveValue("");
+    // Settings closed, too: the first run's own is as it was.
+    await page.keyboard.press("Escape");
+    await expect(add).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect(add.getByRole("textbox")).toHaveValue("homelab");
   });
 
   test("F-033: Cmd/Ctrl+K opens search over Settings while the first run waits behind it", async ({

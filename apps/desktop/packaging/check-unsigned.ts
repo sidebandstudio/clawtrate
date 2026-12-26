@@ -59,6 +59,8 @@ export function checkedDigests(dir: string, version: string) {
     const receipt = JSON.parse(readFileSync(join(dir, key + ".json"), "utf8"));
     if (key !== "win-x64" && receipt.packagerReadback !== "ad hoc")
       throw new Error("Expected an ad hoc packaging readback.");
+    if (key === "win-x64" && receipt.windowsSigning !== "unsigned")
+      throw new Error("Expected a Windows build made to stay unsigned.");
     if (!artifactFormat(key, file) || !nativeUnsigned(file, key))
       throw new Error("Native unsigned file check failed.");
     results.push(sha512Base64(file));

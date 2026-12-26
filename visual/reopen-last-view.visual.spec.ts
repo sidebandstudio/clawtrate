@@ -207,11 +207,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           /^Syncing… Last synced at /,
         );
       } else {
-        // The rail's foot says the strip's words, with when it was last confirmed.
+        // The rail's foot says that it connects, with when it was last confirmed.
         const foot = page.getByRole("button", {
-          name: /^studio, connecting to studio\. Last synced at /,
+          name: /^studio, connecting\. Last synced at /,
         });
-        await expect(foot).toContainText("Connecting to studio…");
+        await expect(foot).toContainText("Connecting…");
         await expect(foot).toHaveAttribute("title", /^Last synced at /);
         await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
       }

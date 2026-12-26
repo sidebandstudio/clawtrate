@@ -6,6 +6,7 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FRAME_MAX_BYTES,
+  CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_CARD_MAX,
   CHAT_PART_MAX,
@@ -21,6 +22,8 @@ import {
   type ChatEnded,
   type ChatFileSend,
   type ChatGot,
+  type ChatRead,
+  type ChatReadCall,
   type ChatRevoked,
   type ChatSend,
   type ChatSendOutcome,
@@ -72,6 +75,8 @@ export const DISCORD_DIRECT: ChatServicePlace = {
   senderId: "100000000000000001",
   audience: "private",
 };
+/** The app's own id at Discord, as a sign-in there gives it. */
+export const DISCORD_APP = "400000000000000004";
 export const DISCORD_CHANNEL: ChatServicePlace = {
   ...DISCORD_DIRECT,
   workspaceId: "200000000000000002",
@@ -125,6 +130,8 @@ interface Request {
   finished?: true;
   /** The direct-message link it goes by, where nobody signed in for it. */
   through?: string;
+  /** The link whose channel a bot is to read, in place of a link being made. */
+  reads?: string;
   shared?: Later;
 }
 /** How the event of a link's end is named. */
@@ -162,10 +169,12 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     /** Every connection tried, and the engine ids that signed in, in order. */
     tried: 0,
     signedIn: [] as string[],
-    /** The app's id at Slack, as a sign-in there gives it; undefined from a service that doesn't. */
+    /** The same at Slack; undefined from a service that doesn't say it. */
     appId: "A0CLAWTRATE" as string | undefined,
     /** What the place a person uses the app in is called there. */
     placeName: "",
+    /** What it answers once a place is linked: with a Discord channel, its server's name. */
+    linkedAs: null as unknown,
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
@@ -174,9 +183,17 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     /** Whether Slack leaves the end of a sign-in open, and what became of it, told at each sign-in. */
     revoking: false,
     revoked: [] as (ChatRevoked | ChatUnrevoked)[],
+    /** How far its clock is ahead, for a test that moves the engine's. */
+    ahead: 0,
+    /** Whether a bot may read its linked Slack channel, the links that do, and what a read gives. */
+    canRead: false,
+    reading: new Set<string>(),
+    messages: (_call: ChatReadCall): ChatRead | Promise<ChatRead> => ({ messages: [] }),
     /** Gives up on each delivery at once, so that every word of one comes too late. */
     slow: false,
     calls: [] as ChatCall[],
+    /** The reads it was asked for, refused ones too. */
+    reads: () => s.calls.flatMap((call) => (call.kind === "read" ? [call] : [])),
     gots: [] as ChatGot[],
     /** What the engine took as running, by event, until it says what came of it. */
     running: new Set<string>(),
@@ -186,8 +203,13 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     sends: [] as ChatSend[],
     posted: [] as ChatSend[],
     consumed: new Map<string, ChatSendOutcome>(),
-    /** What becomes of a send; `lost` cuts the line after Slack took it, `silent` never answers. */
-    sending: (_send: ChatSend): ChatSendOutcome | "lost" | "silent" | Promise<ChatSendOutcome> => ({
+    /**
+     * What becomes of a send. Slack took it with each word of these: `lost` cuts the line before the
+     * answer, `unknown` does too and the service doesn't know later either, `silent` never answers.
+     */
+    sending: (
+      _send: ChatSend,
+    ): ChatSendOutcome | "lost" | "unknown" | "silent" | Promise<ChatSendOutcome> => ({
       outcome: "posted",
     }),
     /** Refuses a call, or holds it until the promise ends. */
@@ -246,7 +268,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         linkId,
         eventId,
         // Slack's times have parts of a millisecond.
-        sentAt: Date.now() + (place.service === "slack" ? 0.25 : 0),
+        sentAt: Date.now() + s.ahead + (place.service === "slack" ? 0.25 : 0),
         threadId: `100.${events}`,
         // A plain message of a person's own conversation is written in it.
         ...(place.service === "slack" &&
@@ -255,6 +277,9 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         kind: "message",
         text: "Is the light on?",
         files: [],
+        ...((press === "post" || press === "dont") && {
+          until: Date.now() + s.ahead + CHAT_PRESS_MS,
+        }),
         ...over,
       });
       return eventId;
@@ -320,7 +345,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
 
   /** Why it takes a send no further, whatever Slack or Discord would do. */
   const failure = ({ at, linkId, reply, what }: ChatSend): string | undefined => {
-    if (!(Math.abs(Date.now() - at) <= CHAT_SEND_MAX_AGE_MS)) return "too-late";
+    if (!(Math.abs(Date.now() + s.ahead - at) <= CHAT_SEND_MAX_AGE_MS)) return "too-late";
     const place = s.links.get(linkId);
     if (place === undefined) return "not-linked";
     const slack = place.service === "slack";
@@ -364,21 +389,30 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       case "start": {
         const request = `${s.signedIn.at(-1)}.r${++requests}`;
         asked.set(request, { service: call.service });
-        return void say({ request, url: `${origin}/link/${request}`, until: Date.now() + 600_000 });
+        return void say({
+          request,
+          url: `${origin}/link/${request}`,
+          until: Date.now() + s.ahead + 600_000,
+        });
       }
       case "channel": {
         // Whose it is comes from the link: only their direct messages here prove a person.
         const by = s.links.get(call.linkId);
-        if (by?.service !== "slack" || by.audience !== "private") return refuse("refused");
+        if (by?.audience !== "private") return refuse("refused");
         const request = `${s.signedIn.at(-1)}.r${++requests}`;
-        asked.set(request, { service: "slack", finished: true, through: call.linkId });
-        return void say({ request, until: Date.now() + 600_000 });
+        asked.set(request, { service: by.service, finished: true, through: call.linkId });
+        return void say({ request, until: Date.now() + s.ahead + 600_000 });
       }
       case "finish": {
         const request = asked.get(call.request);
         if (request === undefined) return refuse("expired");
         if (request.finished) return refuse("used");
         if (call.code !== "good") return refuse("refused");
+        if (request.reads !== undefined) {
+          asked.delete(call.request);
+          s.reading.add(request.reads);
+          return void say({ reading: request.reads, name: s.placeName });
+        }
         request.finished = true;
         // The person's own conversation alone, and no name of any place. Discord names the person.
         return void say(
@@ -389,7 +423,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
                 ...(s.appId !== undefined && { appId: s.appId }),
                 places: [{ place: DIRECT, name: "" }],
               }
-            : { workspace: "", person: "Ana", places: [{ place: DISCORD_DIRECT, name: "" }] },
+            : {
+                ...{ workspace: "", person: "Ana", appId: DISCORD_APP },
+                places: [{ place: DISCORD_DIRECT, name: "" }],
+              },
         );
       }
       case "link": {
@@ -410,7 +447,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         asked.delete(call.request);
         s.links.set(call.linkId, place);
         s.faces.set(call.linkId, call.face.name);
-        return void say(null);
+        return void say(s.linkedAs);
       }
       case "face":
         if (!s.links.has(call.linkId)) return refuse("refused");
@@ -419,6 +456,24 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       case "end":
         s.links.delete(call.linkId);
         return void say(s.revoking && s.links.size === 0 ? { revoking: true } : null);
+      case "read-on": {
+        const place = s.links.get(call.linkId);
+        if (!s.canRead || place?.service !== "slack" || place.audience !== "shared")
+          return refuse("refused");
+        const request = `${s.signedIn.at(-1)}.r${++requests}`;
+        asked.set(request, { service: "slack", reads: call.linkId });
+        return void say({
+          request,
+          url: `${origin}/link/${request}`,
+          until: Date.now() + s.ahead + 600_000,
+        });
+      }
+      case "read-off":
+        s.reading.delete(call.linkId);
+        return void say(null);
+      case "read":
+        if (!s.reading.has(call.linkId)) return void say({ messages: null, why: "off" });
+        return void say(await s.messages(call));
       case "cancel":
         asked.delete(call.request);
         return void say(null);
@@ -437,9 +492,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
           return void say(failed);
         }
         const sent = await s.sending(call);
-        if (sent === "lost" || sent === "silent") {
+        if (sent === "lost" || sent === "unknown" || sent === "silent") {
           s.posted.push(call);
-          return void (sent === "lost" && socket.terminate());
+          if (sent === "lost") s.consumed.set(call.sendId, { outcome: "posted" });
+          return void (sent !== "silent" && socket.terminate());
         }
         if (sent.outcome === "posted") s.posted.push(call);
         s.consumed.set(call.sendId, sent);
@@ -491,7 +547,16 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         const ended = [...s.ended].map(([linkId, why]) => ({ linkId, why }));
         const links = [...s.links.keys()];
         socket.send(
-          JSON.stringify({ t: "ready", engineId, links, ended, stopped: [], ...s.ready }),
+          JSON.stringify({
+            t: "ready",
+            engineId,
+            at: Date.now() + s.ahead,
+            links,
+            ended,
+            stopped: [],
+            ...(s.canRead && { reads: true, reading: [...s.reading] }),
+            ...s.ready,
+          }),
         );
         for (const [request, { shared }] of asked) if (shared) seen(request, shared);
         for (const word of s.revoked) s.frame(word);
@@ -512,7 +577,11 @@ export type ChatStandIn = Awaited<ReturnType<typeof chatService>>;
 export type Said = string | readonly ScriptStep[];
 
 /** The real time and timers, and any step ahead of them a test takes. */
-export function steppedClock(): ServerClock & { advance(ms: number): void } {
+export function steppedClock(): ServerClock & {
+  advance(ms: number): void;
+  /** The times something is set for. */
+  due(): number[];
+} {
   let ahead = 0;
   const timers = new Set<{ at: number; fire: () => void }>();
   const now = () => Date.now() + ahead;
@@ -533,6 +602,7 @@ export function steppedClock(): ServerClock & { advance(ms: number): void } {
         timers.delete(timer);
       };
     },
+    due: () => [...timers].map(({ at }) => at),
     advance(ms) {
       ahead += ms;
       for (const timer of [...timers].sort((a, b) => a.at - b.at))
@@ -553,7 +623,8 @@ function talk(peer: Peer) {
       else if (frame.t === "task.snapshot") answers.get(`task ${String(frame.taskId)}`)?.(frame);
       else if (typeof frame.id === "string") answers.get(frame.id)?.(frame);
     }
-  })();
+    // It reads until the connection closes.
+  })().catch(() => {});
   peer.send({ t: "follow", stream: "shell" });
   return {
     shell: () => shell,
@@ -594,6 +665,7 @@ export async function chatEngine(
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
+    /** The service alone, with work from direct messages, when left out. */
     config?: ChatServiceConfig | null;
     pushUrl?: string;
     /** A stand-in for Google, for an engine whose bots may use an account. */
@@ -647,7 +719,7 @@ export async function chatEngine(
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
-    ...(config !== null && { chat: config ?? { origin: service.origin } }),
+    ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),
   });
   let closed = false;
   const close = async () => {

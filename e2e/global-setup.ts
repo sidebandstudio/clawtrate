@@ -65,7 +65,7 @@ export function startHost(
       staticDir,
     ],
     // The instance is named by the flag alone, never inherited from the environment.
-    { cwd: ROOT, env: { ...cliEnv(), ...options.env }, stdio: ["ignore", "pipe", "inherit"] },
+    { cwd: ROOT, env: { ...cliEnv(), ...options.env }, stdio: ["ignore", "pipe", "pipe"] },
   );
   const host = gated.child;
   const url = new Promise<string>((resolve, reject) => {
@@ -86,10 +86,16 @@ export function startHost(
       const match = /Local\s+(http:\/\/\S+)/.exec(output);
       if (match) finish(() => resolve(match[1]!.replace("localhost", "127.0.0.1")));
     });
+    // Why it ended is said here: its words go into the error, and on to this process's own.
+    host.stderr!.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+      process.stderr.write(chunk);
+    });
     host.once("error", (error) =>
       finish(() => reject(new Error(`preview host failed to spawn: ${error.message}`))),
     );
-    host.once("exit", (code, signal) =>
+    // Once all it wrote is read.
+    host.once("close", (code, signal) =>
       finish(() => reject(new Error(`preview host exited with ${code ?? signal}:\n${output}`))),
     );
   });
