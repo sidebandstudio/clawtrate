@@ -408,7 +408,7 @@ async function using(
     if ((status === -1 || status === 401) && lost === "disconnected")
       return refuse(`${named} needs the owner to reconnect it before you can use it.`);
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
-    if (status === 429 && ability === "calendar-read")
+    if (status === 429)
       return refuse("Google is limiting calendar requests right now. Try again later.");
     if (status === 401 || status === 403) return refuse(`Google refused the request on ${named}.`);
     return refuse(`Google could not be reached for ${named}. Try again later.`);
