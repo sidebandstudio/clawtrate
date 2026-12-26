@@ -49,6 +49,19 @@ import {
 const letter = { width: 612, height: 792 };
 
 describe("Opening a PDF", () => {
+  function viewport(clientHeight: number, height: () => number) {
+    let top = 0;
+    return {
+      clientHeight,
+      get scrollTop() {
+        return top;
+      },
+      set scrollTop(value: number) {
+        top = Math.min(value, Math.max(0, height() - clientHeight));
+      },
+    };
+  }
+
   it("#1511: a selection cannot span a gap in the measured pages", () => {
     const measured = [letter];
     measured[2] = letter;
@@ -71,23 +84,46 @@ describe("Opening a PDF", () => {
     const short = { width: 612, height: 90 };
     const saved = { at: 1, within: 0.8 };
     let layout = pageLayout([short, letter, short], 1);
-    let top = 0;
-    const scroll = {
-      get scrollTop() {
-        return top;
-      },
-      set scrollTop(value: number) {
-        top = Math.min(value, layout.height - 600);
-      },
-    };
-    const pending = scrollToPage(scroll, layout, saved, 2);
+    const scroll = viewport(600, () => layout.height);
+    const pending = scrollToPage(scroll, layout, saved, 2, 1);
     expect(pending).toEqual(saved);
-    expect(top).toBe(layout.height - 600);
-    expect(top).toBeGreaterThan(pageTop(layout, 1));
+    expect(scroll.scrollTop).toBe(layout.height - 600);
+    expect(scroll.scrollTop).toBeGreaterThan(pageTop(layout, 1));
 
     layout = pageLayout([short, letter, letter], 1);
-    expect(scrollToPage(scroll, layout, pending!, 3)).toBeNull();
-    expect(top).toBeCloseTo(pageTop(layout, 1) + 0.8 * (layout.heights[1]! + PAGE_GAP));
+    expect(scrollToPage(scroll, layout, pending!, 3, 1)).toBeNull();
+    const span = layout.heights[1]! + PAGE_GAP;
+    expect(scroll.scrollTop).toBeCloseTo(pageTop(layout, 1) + 0.8 * span);
+  });
+
+  it("#1511: a reachable saved offset survives a temporary drop in document height", () => {
+    const first = { width: 612, height: 300 };
+    const second = { width: 612, height: 180 };
+    const third = { width: 612, height: 450 };
+    let layout = pageLayout([first, first, first], 1);
+    const scroll = viewport(768, () => layout.height);
+    const saved = { at: 0, within: 380 / (400 + PAGE_GAP) };
+    const pending = scrollToPage(scroll, layout, saved, 1, 1);
+    expect(scroll.scrollTop).toBeCloseTo(380);
+    expect(pending).toEqual(saved);
+
+    layout = pageLayout([first, second, first], 1);
+    const clamped = scrollToPage(scroll, layout, pending!, 2, 1);
+    expect(scroll.scrollTop).toBe(320);
+    expect(clamped).toEqual(saved);
+
+    layout = pageLayout([first, second, third], 1);
+    expect(scrollToPage(scroll, layout, clamped!, 3, 1)).toBeNull();
+    expect(scroll.scrollTop).toBeCloseTo(380);
+  });
+
+  it("#1511: opening at the top or with enough measured space leaves the scroll free", () => {
+    const layout = pageLayout([letter, letter], 1);
+    const scroll = viewport(600, () => layout.height);
+    const saved = { at: 0, within: 0.25 };
+    expect(scrollToPage(scroll, layout, { at: 0, within: 0 }, 1, "fit")).toBeNull();
+    expect(scrollToPage(scroll, layout, saved, 1, 1)).toBeNull();
+    expect(scrollToPage(scroll, layout, saved, 1, "fit")).toEqual(saved);
   });
 });
 

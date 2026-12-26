@@ -342,10 +342,10 @@ export function PdfPageList({
       scroller.scrollLeft = next.left;
       const target = pendingJump.current;
       if (target) {
-        pendingJump.current = scrollToPage(scroller, layout, target, sizes?.length ?? 0);
+        pendingJump.current = scrollToPage(scroller, layout, target, sizes?.length ?? 0, zoom);
       } else scroller.scrollTop = next.top;
       // A zoom isn't the person scrolling on: a page asked for by number still holds.
-      if (askedNow.current !== null) jumped.current = scroller.scrollTop;
+      if (target || askedNow.current !== null) jumped.current = scroller.scrollTop;
     }
     pointer.current = null;
     keptScroll.current = {
@@ -353,7 +353,7 @@ export function PdfPageList({
       left: scroller?.scrollLeft ?? 0,
       top: scroller?.scrollTop ?? 0,
     };
-  }, [layout, sizes, view.height]);
+  }, [layout, sizes, view.height, zoom]);
 
   // Reopened, a PDF is at the page it was read at, once its pages are laid out at their width.
   // A page asked for by number stays the one shown until the person scrolls on: two short pages
@@ -377,16 +377,17 @@ export function PdfPageList({
     if (opened && at) keepPage(at.where, at.version, opened);
     const kept = opened ?? (at && keptPage(at.where, at.version));
     if (!kept || kept.at >= shown) return;
-    pendingJump.current = scrollToPage(scroller, layout, kept, sizes.length);
+    pendingJump.current = scrollToPage(scroller, layout, kept, sizes.length, zoom);
     keptScroll.current = { layout, left: scroller.scrollLeft, top: scroller.scrollTop };
     // A page the scroll can't bring up to the top (two short pages that both fit) is still the
     // one shown, as when it was asked for by number.
-    if (pendingJump.current || pageShare(layout, scroller.scrollTop).at !== kept.at) {
-      jumped.current = scroller.scrollTop;
+    const offPage = pageShare(layout, scroller.scrollTop).at !== kept.at;
+    if (pendingJump.current || offPage) jumped.current = scroller.scrollTop;
+    if (offPage) {
       askedNow.current = kept.at;
       queueMicrotask(() => setAsked(kept.at));
     }
-  }, [layout, view.width, sizes, shown, total]);
+  }, [layout, view.width, sizes, shown, total, zoom]);
 
   // Use the boxes on screen even during a zoom. Their canvases may still be
   // drawn at the previous width, whose offsets can be many pages away.
@@ -583,7 +584,7 @@ export function PdfPageList({
     textAfter.current = 0;
     const to = Math.max(0, Math.min(shown - 1, index));
     const target = { at: to, within: 0 };
-    pendingJump.current = scrollToPage(scroller, layout, target, sizes?.length ?? 0);
+    pendingJump.current = scrollToPage(scroller, layout, target, sizes?.length ?? 0, zoom);
     jumped.current = scroller.scrollTop;
     // The place is the jump's at once, before its scroll event: a zoom right after keeps it.
     keptScroll.current = {
@@ -809,20 +810,22 @@ function pageShare(layout: Layout, scrollTop: number): Top {
 }
 
 /**
- * Keep the original place if the browser clamped the scroll and more page sizes are coming.
- * Even a measured page can be out of reach while a shorter placeholder follows it.
+ * Keep the original place until measured pages alone fill the view below it. A shorter page
+ * can take away space a placeholder provided. At Fit, a wider page can shrink every page.
  */
 export function scrollToPage(
-  scroller: { scrollTop: number },
+  scroller: { scrollTop: number; clientHeight: number },
   layout: Layout,
   page: Top,
   measured: number,
+  zoom: Zoom,
 ): Top | null {
   const span = (layout.heights[page.at] ?? 0) + layout.gap;
   const top = pageTop(layout, page.at) + page.within * span;
   scroller.scrollTop = top;
-  if (measured === layout.tops.length) return null;
-  return page.at >= measured || scroller.scrollTop + 1 < top ? page : null;
+  if (top === 0 || measured === layout.tops.length) return null;
+  if (zoom === "fit" || page.at >= measured) return page;
+  return top + scroller.clientHeight > layout.tops[measured]! ? page : null;
 }
 
 /**
