@@ -667,6 +667,7 @@ export async function chatEngine(
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
+    /** The service alone, with work from direct messages, when left out. */
     config?: ChatServiceConfig | null;
     pushUrl?: string;
     /** A stand-in for Google, for an engine whose bots may use an account. */
@@ -720,7 +721,7 @@ export async function chatEngine(
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
-    ...(config !== null && { chat: config ?? { origin: service.origin } }),
+    ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),
   });
   let closed = false;
   const close = async () => {
