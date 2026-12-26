@@ -22,7 +22,7 @@ import {
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
-import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
+import { exitOf, spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
 import {
   ProgramNeedsError,
   programNeedsLine,
@@ -51,7 +51,7 @@ import { askLocal } from "./local-status.ts";
 import type { OpenCodeRule } from "./opencode-rules.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
-import { AcpSession, exitOf, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
+import { AcpSession, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
 
 export interface AcpAdapterOptions {
   readonly agent: AcpAgent;

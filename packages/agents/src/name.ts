@@ -1,7 +1,8 @@
 // A task's name, asked of the agent's own program in one short call. Each adapter builds its call
 // in its own start file; running it, its deadline and cleaning its answer are here.
 
-import { spawn as nodeSpawn } from "node:child_process";
+import { execFile, spawn as nodeSpawn } from "node:child_process";
+import { isAbsolute, join } from "node:path";
 import { guardMarks, mark } from "./marks.ts";
 
 /** How long a name call has, unless the caller gives a deadline. */
@@ -60,6 +61,53 @@ export function stopThenKill(child: {
   setTimeout(() => {
     if (running()) child.kill("SIGKILL");
   }, STOP_KILL_MS).unref();
+}
+
+/** How long the system's own tool has to list or end a program's tree. */
+const TREE_TOOL_MS = 500;
+
+/**
+ * Ends `child` and every program it started, at once: ending it alone leaves those running.
+ * Nothing once it has exited, as its number may be another program's by then.
+ */
+export function endTree(child: {
+  readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  kill(signal?: NodeJS.Signals): boolean;
+}): void {
+  const { pid } = child;
+  const running = () => child.exitCode === null && child.signalCode === null;
+  if (!running()) return;
+  // One that never started has no number, and nothing under it.
+  if (pid === undefined) return void child.kill("SIGKILL");
+  const options = { timeout: TREE_TOOL_MS, windowsHide: true };
+  if (process.platform === "win32") {
+    const taskkill = join(process.env.SystemRoot ?? "", "System32", "taskkill.exe");
+    if (!isAbsolute(taskkill)) return void child.kill("SIGKILL");
+    execFile(taskkill, ["/PID", String(pid), "/T", "/F"], options, () => {
+      if (running()) child.kill("SIGKILL");
+    });
+    return;
+  }
+  execFile("ps", ["-A", "-o", "pid=,ppid="], options, (_, listed) => {
+    if (!running()) return;
+    const programs = [...listed.matchAll(/^ *(\d+) +(\d+) *$/gmu)].map(([, id, by]) => ({
+      id: Number(id),
+      by: Number(by),
+    }));
+    const tree = [pid];
+    // A list grows as it is read, so each one's own are looked for too.
+    for (const parent of tree)
+      for (const { id, by } of programs) if (by === parent && !tree.includes(id)) tree.push(id);
+    child.kill("SIGKILL");
+    for (const id of tree.slice(1))
+      try {
+        process.kill(id, "SIGKILL");
+      } catch {
+        // It has ended.
+      }
+  });
 }
 
 /** Starts programs with `spawn`; tests give their own. */
