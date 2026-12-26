@@ -9,7 +9,7 @@ import type { StateView } from "../types.ts";
 import { askQuestion } from "./ask-question.ts";
 import { CHANGED, NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { openFor } from "./google-send.ts";
-import { refusedAccess, usedFor } from "./google.ts";
+import { calendarAsked, refusedAccess, usedFor } from "./google.ts";
 import { MEMORY_TOOLS_ELSEWHERE } from "./memory.ts";
 import { readTask } from "./read-task.ts";
 import { sendFile } from "./send-file.ts";
@@ -127,8 +127,9 @@ export async function allowedAccounts(
   stillOpen();
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
-    // What the call itself has wrong, a yes can't mend.
-    if (tool.refusal?.(input as never, context) !== undefined) return;
+    // Times that name no days: the tool says so, and a yes wouldn't change it.
+    const days = () => record.view((state) => calendarAsked(state, tool.name, input));
+    if (capability === "calendar-read" && days() === undefined) return;
     // The account as the record names it, never as the bot wrote it.
     const { name, named, service } = record.view((state) => ({
       name: state.bot(botId)?.name ?? "Your bot",
