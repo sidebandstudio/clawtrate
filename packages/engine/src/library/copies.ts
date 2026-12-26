@@ -35,7 +35,7 @@ import {
   type Folder,
 } from "../bots/files.ts";
 import { keepShared } from "../bots/changes.ts";
-import { BOT_COPY_MAX_BYTES, linkBotSkills, readBotFile } from "../bots/index.ts";
+import { BOT_COPY_MAX_BYTES, linkAfterSkillEdit, readBotFile } from "../bots/index.ts";
 import { SKILLS_FILES_MAX, SKILLS_LISTED_MAX, unlinkSkill } from "../bots/learned.ts";
 import {
   NO_REMOVED_SKILL,
@@ -984,7 +984,7 @@ export function createCopies(options: {
         // At once, as the app's answer waits for it.
         const steps = settling(botId, skillId, { brought: false, late: () => false }, newRoom());
         while (steps.next().done !== true);
-        void linkBotSkills(botsRoot, botId).catch(() => {});
+        linkAfterSkillEdit(botsRoot, botId);
       } catch {
         asItIs(botId, skillId, true); // On, and the bot's next run says why it isn't there.
       }
