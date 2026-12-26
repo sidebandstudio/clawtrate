@@ -47,6 +47,7 @@ import {
 import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
 import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
+import { runsOnLead } from "../presentation/runs-on.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Words } from "./FormWords.tsx";
@@ -361,7 +362,16 @@ export function MoveSheet({
             <Section
               header={
                 <UIText testID="move-bot-lead" modifiers={[muted, font({ textStyle: "body" })]}>
-                  {redact(sheet.lead)}
+                  {redact(
+                    sheet.same
+                      ? runsOnLead(
+                          shown.name,
+                          choice && provider && choice.agent !== provider
+                            ? agentWord(choice.agent)
+                            : null,
+                        )
+                      : sheet.lead,
+                  )}
                 </UIText>
               }
               footer={

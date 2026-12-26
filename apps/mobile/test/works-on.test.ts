@@ -310,6 +310,20 @@ describe("F-046: on iPhone, a bot's profile", () => {
     }
   });
 
+  it("#5920: on iPhone, Runs on says another subscription counts from the next message on, in existing chats too, and what a new program reads", async () => {
+    const state = stateWith({ workMachines: [] });
+    await draw(
+      createElement(MoveSheet, { bot: state.bots[0]!, to: null, state, onClose: vi.fn() }),
+    );
+    const lead =
+      "Pip uses this from the next message on, also in the chats you already have. What's running now finishes where it started.";
+    expect(textOf(byId("move-bot-lead"))).toBe(lead);
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-lead"))).toBe(
+      `${lead} Claude Code then reads the earlier messages of a chat you continue.`,
+    );
+  });
+
   it("#2535: on iPhone, a bot already set to work on another computer keeps Works on where the engine says nothing, with only that computer and the way back here", async () => {
     const { botsElsewhere: _yes, ...silent } = stateWith({
       bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],
