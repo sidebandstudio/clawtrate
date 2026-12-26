@@ -15,7 +15,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
 import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
-import type { KeptSend } from "../src/kept-sends.ts";
+import { keepsSend, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotesAt } from "../src/quotes.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
@@ -178,6 +178,7 @@ it("#5864: a message is kept with all it holds before its box is empty, and unti
   ]);
   const place1 = writes.indexOf(`set ${SENDING}engine:${engine}|t1|${command!.sendId}`);
   expect(place1).toBeGreaterThan(-1);
+  expect([keepsSend(command!.sendId!), keepsSend("another")]).toEqual([true, false]);
   expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft.engine:${engine}|t1`));
   await act(async () => answer.resolve({ messageId: "m2" }));
   expect(sendings()).toEqual([]);

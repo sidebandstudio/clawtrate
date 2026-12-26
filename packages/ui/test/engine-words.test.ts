@@ -638,7 +638,7 @@ describe("each changed line, on the engine and on a gateway", () => {
       connection: { ...initialState.connection, ...connection },
       bots: [{ id: "otto", name: "Otto" }],
       tasksByBot: { otto: [{ key: "task" }] },
-      transcripts: { task: { outbox: [{ status: "queued" }] } },
+      transcripts: { task: { outbox: [{ status: "queued", onItsWay: true }] } },
     });
     expect(restartWaitingMessages(waiting(MAC) as never)).toBe(
       "1 message to Otto hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on this Mac keep going.",

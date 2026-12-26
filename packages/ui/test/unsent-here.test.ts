@@ -32,6 +32,44 @@ describe("F-231: what a restart would discard", () => {
     );
   });
 
+  it("#5864: names as lost only the messages this device doesn't keep", () => {
+    const asked = (kept: string[], ...outbox: object[]) =>
+      restartWaitingMessages(
+        {
+          connection: { ...initialState.connection, engine: true },
+          bots: [{ id: "otto", name: "Otto" }],
+          tasksByBot: { otto: [{ key: "t1" }] },
+          transcripts: { t1: { outbox } },
+        } as never,
+        undefined,
+        (id) => kept.includes(id),
+      );
+    const going = (id: string, more: object = {}) => ({
+      ...{ id, status: "sending", leftAt: null, onItsWay: true, ...more },
+    });
+    const again = { carried: "waiting" };
+    expect(asked(["a"], going("a"))).toBe(
+      "1 message to Otto hasn't been sent yet. If it doesn't go out before the restart, it's back in its message box afterwards.",
+    );
+    expect(asked(["a"], going("a", again))).toBe(
+      "1 message to Otto isn't confirmed yet. After the restart, Clawtrate checks whether it arrived.",
+    );
+    expect(asked(["a", "b"], going("a"), going("b", { status: "held" }))).toBe(
+      "2 messages to Otto haven't been sent yet. The ones that don't go out before the restart are back in their message boxes afterwards.",
+    );
+    expect(asked(["a", "b"], going("a", again), going("b", again))).toBe(
+      "2 messages to Otto aren't confirmed yet. After the restart, Clawtrate checks whether they arrived.",
+    );
+    const both = asked(["a"], going("a"), going("b"));
+    expect(both).toContain("it's back in its message box afterwards. 1 message to Otto hasn't");
+    expect(both).toContain("Restarting discards it: it isn't kept as a draft.");
+    const lost = asked([], going("b", again));
+    expect(lost).toContain("isn't confirmed yet. Restarting stops following it.");
+    expect(lost).not.toContain("gateway");
+    // The engine has these: a restart takes nothing from them.
+    expect(asked([], going("c", { unanswered: true }), { id: "d", status: "queued" })).toBe("");
+  });
+
   it("counts every passage held in the window", () => {
     const place = { gatewayId: "gateway-unsent", taskKey: "agent:otto:disk" };
     const before = heldQuoteCount();

@@ -192,6 +192,20 @@ function keptFor(keys: readonly string[]): { name: string; send: KeptSend }[] {
   }
 }
 
+/** Whether the browser keeps the message of the id `id`, whichever draft it was. */
+export function keepsSend(id: string): boolean {
+  try {
+    const store = storage();
+    for (let at = 0; at < store.length; at += 1) {
+      const name = store.key(at) ?? "";
+      if (isKeptSend(name) && name.endsWith(`|${id}`)) return true;
+    }
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+  }
+  return false;
+}
+
 /** One that is back and waits for its box to be free, and the name it is kept under. */
 export type WaitingSend = { name: string; send: KeptSend & { said: Why } };
 /** Those of the drafts `keys`, in the order they were pressed. */
