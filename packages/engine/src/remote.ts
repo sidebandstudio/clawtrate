@@ -434,7 +434,13 @@ function fitsEvent(event: Members): boolean {
         isText(id) &&
         (event.kind === "question" || event.kind === "approval") &&
         isText(event.prompt) &&
-        listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
+        listOf(
+          event.options,
+          (option) =>
+            isName(option.id) &&
+            isLine(option.label) &&
+            maybe(option.skip, (skip) => skip === true),
+        ) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
         ["open", "answered", "dismissed"].includes(event.status as string) &&
         maybe(event.itemId, isName) &&
@@ -442,6 +448,8 @@ function fitsEvent(event: Members): boolean {
         maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
         maybe(event.textCut, (cut) => cut === true) &&
         maybe(event.ruleAsked, (asked) => asked === true) &&
+        maybe(event.freeText, (free) => typeof free === "boolean") &&
+        maybe(event.formId, isText) &&
         maybe(event.secret, (secret) => secret === true)
       );
     case "turn_ended": {
@@ -631,7 +639,7 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       };
     }
     case "request":
-      return { ...named, options: each(event.options, "id", "label") };
+      return { ...named, options: each(event.options, "id", "label", "skip") };
     case "turn_ended":
       if (event.outcome !== "failed") return named;
       return { ...named, failure: only(event.failure, FIELDS.failure, FLAGS.failure) };

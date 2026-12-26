@@ -107,6 +107,61 @@ describe("chat on the engine", () => {
     expect([listed.key, listed.title]).toEqual([key, "Garden"]);
   });
 
+  it("#5890: a choice-only question refuses an older app's words, takes a choice and releases the queued message", async () => {
+    const options = [{ id: "decline", label: "Later" }];
+    const question = { type: "ask", kind: "question", prompt: "When?", options } as const;
+    const { address, agent } = await engine(
+      [
+        [{ ...question, id: "pick", freeText: false }],
+        [{ ...question, id: "say", freeText: true }],
+      ],
+      { agent: { capabilities: { canSteer: true } } },
+    );
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Plan", label: null });
+    const pick = await until(me.client, (state) => state.transcripts[key]?.questions[0]);
+    // A second app reads the open question from a snapshot without the new field.
+    const older = await peer(address, {
+      reshape(frame) {
+        if (frame.t !== "task.snapshot") return;
+        for (const request of frame.requests as { freeText?: boolean }[]) delete request.freeText;
+      },
+    });
+    await older.apply({ type: "openSession", key });
+    const card = await until(older.client, (state) => state.transcripts[key]?.questions[0]);
+    expect(card.questions[0]?.allowsOther).toBe(true);
+    const answer = { type: "answerQuestion", key, questionId: card.id } as const;
+    const words = { answer: ["Tomorrow"] };
+    await expect(older.apply({ ...answer, answers: words })).rejects.toThrow(
+      "That is not an answer to the question.",
+    );
+    expect(older.client.state.transcripts[key]?.questions[0]?.status).toBe("pending");
+    expect(pick.questions[0]?.allowsOther).toBe(false);
+    await me.apply({
+      type: "sendMessage",
+      key,
+      text: "Then this",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const record = () => me.client.record(key)!;
+    expect(record().turns.map((turn) => turn.status)).toEqual(["running", "queued"]);
+    expect(record().requests).toMatchObject([{ status: "open", freeText: false, answer: null }]);
+    await older.apply({ ...answer, answers: { answer: [{ option: 0 }] } });
+    const say = await until(me.client, (state) => state.transcripts[key]?.questions[1]);
+    expect(say.questions[0]?.allowsOther).toBe(true);
+    await me.apply({ ...answer, questionId: say.id, answers: words });
+    await until(me.client, () => record().turns.every((turn) => turn.status === "finished"));
+    expect(agent.steered).toEqual([]);
+    expect(agent.started.map((turn) => turn.text)).toEqual(["Plan", "Then this"]);
+    expect(record().messages.filter((message) => message.text === "Tomorrow")).toHaveLength(1);
+    expect(record().requests).toMatchObject([
+      { status: "answered", answer: { optionId: "decline" } },
+      { status: "answered", freeText: true, answer: { text: "Tomorrow" } },
+    ]);
+  });
+
   it("answers a question and an approval from their cards, and a stopped turn shows stopped", async () => {
     const { address } = await engine([
       [

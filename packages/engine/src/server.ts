@@ -2140,7 +2140,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     /** For the Undo of an app's own setting alone: whether it is this person's (`isTheirApp`). */
     theirs?: boolean,
   ): ServerFrame => {
-    const { id, kind, payload } = frame;
+    const { id, payload } = frame;
+    let { kind } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
     // Each start and settle id is reserved for its own kind.
@@ -2230,6 +2231,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             : undefined;
         const mail = request?.action?.mail;
         const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
+        // Apps send the adapter's Skip button as an answer. Only that recorded option closes
+        // the question without starting another turn. A real choice can have the same id.
+        if (
+          request?.kind === "question" &&
+          chosen === DECLINE &&
+          request.options.find((option) => option.id === chosen)?.skip
+        )
+          kind = "request.skip";
         if (request?.status === "open" && mail && chosen !== DECLINE) {
           const pending = pendingOf(request);
           const owner = connectedAccounts(scopes, deviceId);
@@ -2289,8 +2298,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? record.view((state) => state.request(turnId, requestId))
             : undefined;
         const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
-        const declines = typeof chosen === "string" && DECLINES.has(chosen);
         const approval = request?.kind === "approval";
+        const declines = approval && typeof chosen === "string" && DECLINES.has(chosen);
         if (
           request?.status === "open" &&
           !record.view((state) =>

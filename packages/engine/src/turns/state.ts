@@ -315,6 +315,8 @@ function keptDetails(
   | "address"
   | "ruleAsked"
   | "secret"
+  | "freeText"
+  | "formId"
   | "unanswered"
   | "byOwner"
   | "t3Code"
@@ -324,7 +326,7 @@ function keptDetails(
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
+  const { freeText, formId, unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -334,6 +336,8 @@ function keptDetails(
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
+    ...(typeof freeText === "boolean" && { freeText }),
+    ...(typeof formId === "string" && { formId }),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
@@ -357,6 +361,8 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
+    freeText: payload.freeText,
+    formId: payload.formId,
     unanswered: undefined,
     accountsClosed: undefined,
     t3Code,

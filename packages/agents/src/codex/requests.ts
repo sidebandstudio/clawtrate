@@ -343,7 +343,10 @@ export function describeAsk(
           prompt: question.question,
           options: [
             ...(question.options ?? []).map(({ label }) => ({ id: label, label })),
-            { id: DECLINE, label: "Skip" },
+            // A real choice with this id keeps it. Closing the card can still skip the part.
+            ...(question.options?.some(({ label }) => label === DECLINE)
+              ? []
+              : [{ id: DECLINE, label: "Skip", skip: true as const }]),
           ],
           freeText: question.isOther || !question.options?.length,
           ...(question.isSecret && { secret: true as const }),

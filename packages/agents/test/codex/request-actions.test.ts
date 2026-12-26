@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OpenAsks } from "../../src/codex/asks.ts";
 import { describeAsk } from "../../src/codex/requests.ts";
 import { OwnSettings } from "../../src/settings-files.ts";
+import { loadRecording } from "../recordings.ts";
 
 const actionOf = (method: string, params: unknown, changed?: (id: string) => string[]) =>
   describeAsk(method, params, undefined, undefined, changed)!.parts[0]!.action;
@@ -203,6 +204,32 @@ describe("the work item a Codex request waits on", () => {
     const question = { id: "q", header: "", question: "Which one?", isOther: true, options: null };
     const params = { ...ids, questions: [question], isBlocking: true, autoResolutionMs: null };
     expect(describeAsk("item/tool/requestUserInput", params)?.itemId).toBe("item-1");
+  });
+
+  it("#5890: Codex reports which parts take words and distinguishes a choice named decline from a skip", () => {
+    const method = "item/tool/requestUserInput";
+    const recording = loadRecording("plan_questions/codex_transcript.ndjson");
+    const entry = recording.entries.find((e) => e.type === "emit_inbound" && e.label === method);
+    if (entry?.type !== "emit_inbound") throw new Error("Missing recorded question");
+    const { params } = entry.frame as { params: { questions: [object] } };
+    const question = params.questions[0];
+    const choice = { ...question, isOther: false, options: [{ label: "decline" }] };
+    const questions = [question, { ...choice, id: "a" }, { ...choice, id: "b" }];
+    const ask = describeAsk(method, { ...params, questions })!;
+    const open = new OpenAsks();
+    const events = open.add(1, ask, { id: "u" } as never);
+    expect(events.map((event) => event.freeText)).toEqual([true, false, false]);
+    expect(events[0]?.options.at(-1)).toEqual({ id: "decline", label: "Skip", skip: true });
+    expect(events[1]?.options).toEqual([{ id: "decline", label: "decline" }]);
+    open.answer("1/1", { text: "Both" });
+    open.answer("1/2", { optionId: "decline" });
+    expect(open.answer("1/3", null).reply?.result).toEqual({
+      answers: {
+        schema_preference: { answers: ["Both"] },
+        a: { answers: ["decline"] },
+        b: { answers: [] },
+      },
+    });
   });
 
   it("#4124: a question Codex marks secret says so, and any other doesn't", () => {

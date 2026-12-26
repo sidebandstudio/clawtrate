@@ -2251,7 +2251,7 @@ export interface AgentRequest {
   taskId: string;
   kind: "question" | "approval";
   prompt: string;
-  options: { id: string; label: string }[];
+  options: { id: string; label: string; skip?: true }[];
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
@@ -2299,6 +2299,10 @@ export interface AgentRequest {
    * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
    */
   secret?: true;
+  /** Only false rules out a typed answer. Older records and engines omit this field. */
+  freeText?: boolean;
+  /** Questions of this turn cancelled together when any open part is skipped. */
+  formId?: string;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**

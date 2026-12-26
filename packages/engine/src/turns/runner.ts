@@ -2567,6 +2567,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
+          ...(event.freeText === undefined ? {} : { freeText: event.freeText }),
+          ...(event.formId === undefined ? {} : { formId: event.formId }),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;
@@ -3659,7 +3661,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn!.asking.delete(requestId);
         noteWait(turn!);
         try {
-          await unconfirmedUntil(held, held.session.respond({ requestId, answer }));
+          const skip = effect.payload.skip === true ? { skip: true as const } : {};
+          await unconfirmedUntil(held, held.session.respond({ requestId, answer, ...skip }));
           return undefined;
         } catch {
           if (held.machine !== undefined) return void unconfirmedThere(turn!, held);

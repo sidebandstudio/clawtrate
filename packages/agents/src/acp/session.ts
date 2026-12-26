@@ -15,7 +15,7 @@ import type {
   AgentSession,
   AskPart,
   OpenSessionInput,
-  RequestAnswer,
+  RequestResponse,
   SessionEvent,
   TurnFailure,
   TurnInput,
@@ -798,11 +798,14 @@ export class AcpSession implements AgentSession {
     return turn.ended;
   }
 
-  async respond(input: {
-    readonly requestId: string;
-    readonly answer: RequestAnswer;
-  }): Promise<void> {
+  async respond(input: RequestResponse): Promise<void> {
     this.#input.beforeActing?.();
+    if (input.skip) {
+      const { events, reply } = this.#asks.skip(input.requestId);
+      this.#rpc.respond(reply.id, reply.result);
+      for (const event of events) this.#emit(event);
+      return;
+    }
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
     if (reply) this.#rpc.respond(reply.id, reply.result);
     this.#emit(event);

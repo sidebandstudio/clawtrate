@@ -1368,6 +1368,10 @@ At the first limit reached, the engine stops the program and answers with `timed
 
 ### Answers to a bot's questions
 
+Codex and OpenCode say whether each question takes a typed answer (`freeText` on the request event and `AgentRequest`, kept in `requests.action_json`). With `false`, the card offers only the choices. A message sent beside it waits for its own turn, even when the bot could take it mid-reply. If an older app sends words as an answer, the engine refuses them before it records anything and the question stays open. An older engine or a question saved without the field still allows typing.
+
+Closing a question (`request.skip`) is separate from choosing an option named `decline`. OpenCode takes one cancellation for the whole form. The engine skips all its open parts together, matched by turn and `formId`, and leaves other forms alone. Codex takes an empty answer for the skipped part. Apps send its Skip option as `request.answer`. The adapter marks that option with `skip: true` so the engine checks the right to close the card and starts no new run. A choice supplied by the bot still needs the right to answer.
+
 A person's answer to a bot's question (`request.answer`, a request of kind `question`) is their own message in the task, naming the question it answers by its turn and id: `answers` on the message (`messages.answers_json`, migration 48). The request keeps the answer too (`answer_json`).
 
 - While the question's turn runs, the same write that answers the request sends the message into that turn, in the person's place, `sent`, after the turn's calls so far (`callsBefore`), with the option's label or the words typed as its text, and marks it given (`message.handed`): the agent takes the answer itself, through `request.respond`, never as a message. If the agent stopped waiting before the answer reached it, `request.forward` queues the same message for a new turn, unless its task is archived by then: the answer is then set aside, as below. It keeps its id and reactions, so the person sees the answer once and can still reply in its thread.

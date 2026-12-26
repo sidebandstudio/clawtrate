@@ -622,6 +622,7 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
     const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
     return once && { optionId: once.id };
   }
+  if (request.freeText === false) return undefined;
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
@@ -638,14 +639,20 @@ export function answersInWords(payload: Payload, request: AgentRequest): boolean
 const diesOnMachine = (state: StateView, turnId: string) =>
   state.turn(turnId)?.worksOn === undefined ? {} : { diesWithAgent: true };
 
-/** Gives the answer to the turn that is waiting for it. */
+/** A closed question is a skip, with the usual decline for tools that take only an answer. */
 const respond = (
   state: StateView,
   request: Pick<AgentRequest, "taskId" | "turnId" | "id">,
-  answer: Answer,
+  answer: Answer | null,
 ): NewEffect => ({
   kind: "request.respond",
-  payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  payload: {
+    taskId: request.taskId,
+    turnId: request.turnId,
+    requestId: request.id,
+    answer: answer ?? { optionId: DECLINE },
+    ...(answer === null && { skip: true }),
+  },
   ...diesOnMachine(state, request.turnId),
 });
 
@@ -1534,6 +1541,9 @@ const PERSON: Record<string, Decider> = {
       command.payload.queue === true ||
       !running.canSteer ||
       running.stopRequested ||
+      // Beside a choice-only question the message box says Wait, even on a steerable run.
+      (task.status === "waiting" &&
+        state.openRequests(taskId).some((q) => q.turnId === running.id && q.freeText === false)) ||
       filesWait(running, carries.files) ||
       !mayJoin(state, running, command, { spoken: call !== undefined }) ||
       !wordsMayJoin(state, running.id, command.from)
@@ -1887,15 +1897,24 @@ const PERSON: Record<string, Decider> = {
     // Skipped, it stays on, as its other option says.
     if (request.stopAsking !== undefined)
       return answeredStopAsking(state, command, request, { optionId: DECLINE }, newId);
-    const skipped: NewEvent = {
+    // One form takes one cancellation. Settle its open parts in this same write so a second
+    // device cannot answer a sibling after the person has closed the form.
+    const parts =
+      request.formId === undefined
+        ? [request]
+        : state
+            .openRequests(request.taskId)
+            .filter((q) => q.turnId === request.turnId && q.formId === request.formId);
+    const events = parts.map((part): NewEvent => ({
       kind: "request.skipped",
       taskId: request.taskId,
-      payload: { turnId: request.turnId, requestId: request.id },
-    };
+      payload: { turnId: request.turnId, requestId: part.id },
+    }));
     const running = state.turn(request.turnId)?.status === "running";
+    const answer = request.kind === "question" ? null : { optionId: DECLINE };
     return {
-      events: [skipped],
-      effects: running ? [respond(state, request, { optionId: DECLINE })] : [],
+      events,
+      effects: running ? [respond(state, request, answer)] : [],
     };
   },
 };
@@ -2352,7 +2371,7 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
-    const { address } = command.payload;
+    const { address, freeText, formId } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2415,6 +2434,8 @@ const RUNNER: Record<string, Decider> = {
       ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(kind === "question" && typeof freeText === "boolean" && { freeText }),
+      ...(kind === "question" && typeof formId === "string" && { formId }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
