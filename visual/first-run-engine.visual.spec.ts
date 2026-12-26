@@ -139,7 +139,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#5255: the welcome points to More agents for a free model until OpenCode moves up", async ({
+    test("the welcome points to More agents for a free model until OpenCode moves up", async ({
       page,
     }) => {
       const plans = [row("claude", "not-found"), row("codex", "not-found")];
