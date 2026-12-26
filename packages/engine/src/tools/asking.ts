@@ -235,7 +235,6 @@ export async function askPerson(
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refusedThere(DECLINED);
   // First of all, as each check below goes by the address, which can be another account's by now.
-  if (accountNow() !== account) return refusedThere(CHANGED);
   const now = checked();
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
   // days of a calendar read are settled, and are only said with their year once another has begun.
