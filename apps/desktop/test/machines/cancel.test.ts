@@ -212,6 +212,53 @@ it("#5687: an earlier engine that asks to hear the code once more after a Cancel
   expect(heard).toEqual([expect.stringContaining(fake.codes[0]!)]);
 });
 
+it.each(systems)(
+  "#5687: a second dial still opening on %s as Cancel comes isn't told the code, though the first was",
+  async (_, streams) => {
+    const heard: string[] = [];
+    const opens = Promise.withResolvers<void>();
+    let asked = 0;
+    let gone = false;
+    const earlier = new WebSocketServer({
+      host: "127.0.0.1",
+      port: 0,
+      verifyClient: ({ req }, done) => {
+        if (++asked === 1) return done(true);
+        req.socket.once("close", () => (gone = true));
+        void opens.promise.then(() => done(true));
+      },
+    });
+    onTestFinished(() => void earlier.close());
+    await once(earlier, "listening");
+    earlier.on("connection", (socket) =>
+      socket.on("message", (data) => {
+        // Asks to hear the code once more, on a connection of its own.
+        if (heard.push(String(data)) === 1)
+          socket.send(JSON.stringify({ t: "refused", reason: "malformed" }));
+      }),
+    );
+    const { port: leadsTo } = earlier.address() as AddressInfo;
+    const { runtime, run, fake } = await pc({ streams, leadsTo, key: undefined });
+    // The way there takes a moment to close, so it isn't what ends the dial.
+    const closes = Promise.withResolvers<void>();
+    onTestFinished(() => closes.resolve());
+    const { forward } = fake.transport;
+    fake.transport.forward = async (...call) => {
+      const held = await forward(...call);
+      if (held.state !== "forwarded") return held;
+      return { ...held, close: () => closes.promise.then(held.close) };
+    };
+    const stop = new AbortController();
+    const over = run(() => runtime.addStaying("box", stop.signal));
+    await vi.waitFor(() => expect(asked).toBe(2));
+    stop.abort();
+    expect((await over).status).toBe("stopped");
+    opens.resolve();
+    await vi.waitFor(() => expect(gone || heard.length > 1).toBe(true));
+    expect(heard).toHaveLength(1);
+  },
+);
+
 it.each(["true", "look", "install", "service", "tunnel-on", "status", "forward", "pair"])(
   "#5687: an Add stopped at its `%s` asks that computer nothing more",
   async (at) => {
