@@ -316,6 +316,30 @@ it("#5505: a bot moved to a new subscription shows its model only once chosen th
   expect(computerBots(state, "here")).toContain(">OpenCode · large</small>");
 });
 
+it("#5505: switching computers keeps the previous subscription's model hidden on the first computer", () => {
+  const first = stateOf();
+  first.bots = [
+    { ...PIP, model: "bravo/large", needsModel: true },
+    { ...JUNE, model: "sample/green" },
+  ];
+  first.accounts = {
+    ...first.accounts,
+    readOn: first.discovery.botsRead!,
+    bindings: [{ botId: "pip", provider: "opencode", modelChoice: "needed" } as BotBinding],
+  };
+  expect(computerBots(first, "here")).toContain(">OpenCode</small>");
+
+  const here = home("here", { kind: "here", bots: first.bots });
+  const box = home("box", { kind: "ssh", current: true, bots: [{ ...PIP, model: "blue" }] });
+  const switched = stateOf([here, box], true, { gatewayId: "engine-2", computer: "box" });
+  switched.bots = box.bots;
+  expect(computerBots(switched, "box")).toContain(">blue</small>");
+  const original = computerBots(switched, "here");
+  expect(original).toContain(">Pip</span>");
+  expect(original).not.toMatch(/large|blue/);
+  expect(original).toContain(">green</small>");
+});
+
 it("#5505: another computer can connect before it reports that it has no bots", () => {
   const box = home("box", { kind: "ssh", connected: true, bots: [] });
   const state = stateOf([HOMES[0]!, box]);

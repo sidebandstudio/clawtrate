@@ -137,7 +137,7 @@ export function ComputerBots({ machine }: { machine: Machine }) {
               ? ENGINE_AGENT_NAMES[binding.provider]
               : null;
           const model =
-            binding?.modelChoice === "needed"
+            bot.needsModel || binding?.modelChoice === "needed"
               ? null
               : (parseModelRef(bot.model)?.model ?? bot.model)?.split("/").at(-1);
           const runsOn = bot.needsSubscription
