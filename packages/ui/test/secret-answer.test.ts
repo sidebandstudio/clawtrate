@@ -615,6 +615,9 @@ const ALIKE = [
   ["Hello1234", "Hello there"],
   ["on-sunday", "see you sunday"],
   ["sesame", "sesame"],
+  ["later", "call later today"],
+  ["a", "call a friend"],
+  ["ok", "book a table, ok"],
 ] as const;
 /** The message is all that is kept. */
 const onlyKept = (message: string) => expect([...storage.values()].join("\n")).toBe(message);
@@ -750,5 +753,35 @@ it("#4124: words said to Dictate before a secret was asked for don't go with it"
   expect(on.says()).toBe(OPEN);
   for (const keys of KEYS) await on.send(keys);
   expect([on.sent(), kept()]).toEqual([[], ""]);
+  await on.end();
+});
+
+it("#4124: a message refused with no connection while a secret is asked for waits beside the box too", async () => {
+  const on = await box(applyEvents(empty, []));
+  await on.type(BEGUN);
+  await on.send();
+  await on.show(asked(true));
+  await on.connect(false, asked(true));
+  await on.refuse();
+  expect([on.value(), draft(), sends()]).toEqual(["", "", expect.stringContaining(BEGUN)]);
+  await on.type(KEY);
+  expect(kept()).not.toContain(KEY);
+  await on.connect(true, asked(true));
+  await on.send();
+  expect(on.sent().slice(1)).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+  await on.end();
+});
+
+it("#4124: a secret answer refused once a message was begun stands alone in the box, and the message is back with Clear", async () => {
+  const on = await box(asked(true));
+  await on.type(KEY);
+  await on.send();
+  await on.show(applyEvents(asked(true), [elsewhere]));
+  await on.type(BEGUN);
+  expect(draft()).toBe(BEGUN);
+  await on.refuse();
+  expect([on.value(), on.says(), kept()]).toEqual([KEY, CLOSED, BEGUN]);
+  await on.clear();
+  expect([on.value(), on.says(), draft()]).toEqual([BEGUN, null, BEGUN]);
   await on.end();
 });
