@@ -1,6 +1,7 @@
 // What one question and its answer cost of the host's day, from what the person writes to the last
 // change of a message. The engine asks for what a real one does. A change that makes one dearer has
 // to say so here.
+import { pbkdf2 } from "node:crypto";
 import { chatFilePath } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY, MINUTE } from "../src/room.ts";
@@ -273,6 +274,73 @@ describe("one question in Slack", () => {
       await send(mention.ts, { as: "card-gone", card, posted: true });
     };
     await expectCost(question, COST.slack.posts);
+  });
+  it("line held", async () => {
+    const release = world.slack.hold("chat.postEphemeral");
+    const { request } = await world.signIn(engine);
+    await world.post(world.event(world.mention("here")));
+    await engine.seen("place");
+    const link = { kind: "link", linkId: "link-1", request, placeId: "C0GENERAL", face: FACE };
+    expect(await engine.call(link)).toMatchObject({ ok: true });
+    const question = async () => {
+      const mention = world.mention("What's next?");
+      await world.post(world.event(mention));
+      await handed();
+      const card = `card-${(number += 1)}`;
+      await send(mention.ts, { as: "card", card, text: "the answer" });
+      await send(mention.ts, DONE);
+      await world.post(
+        world.slackAction({
+          type: "block_actions",
+          channel: { id: "C0GENERAL" },
+          response_url: `https://hooks.slack.com/actions/T0/2/press${number}`,
+          actions: [{ action_id: "post", value: `link-1 ${card}`, action_ts: world.stamp() }],
+        }),
+      );
+      expect(await handed()).toMatchObject({ kind: "press", card });
+      await send(mention.ts, ANSWER);
+      await send(mention.ts, { as: "card-gone", card, posted: true });
+    };
+    setTimeout(release, 100);
+    await expectCost(question, COST.slack.posts);
+  });
+  it.each(Array.from({ length: 300 }, (_, at) => at))("busy %i", async () => {
+    let on = true;
+    const keep = () => {
+      if (on) pbkdf2("a", "b", 20_000, 32, "sha256", keep);
+    };
+    for (let i = 0; i < 12; i += 1) keep();
+    try {
+    const { request } = await world.signIn(engine);
+    await world.post(world.event(world.mention("here")));
+    await engine.seen("place");
+    const link = { kind: "link", linkId: "link-1", request, placeId: "C0GENERAL", face: FACE };
+    expect(await engine.call(link)).toMatchObject({ ok: true });
+    const question = async () => {
+      const mention = world.mention("What's next?");
+      await world.post(world.event(mention));
+      await handed();
+      const card = `card-${(number += 1)}`;
+      await send(mention.ts, { as: "card", card, text: "the answer" });
+      await send(mention.ts, DONE);
+      await world.post(
+        world.slackAction({
+          type: "block_actions",
+          channel: { id: "C0GENERAL" },
+          response_url: `https://hooks.slack.com/actions/T0/2/press${number}`,
+          actions: [{ action_id: "post", value: `link-1 ${card}`, action_ts: world.stamp() }],
+        }),
+      );
+      expect(await handed()).toMatchObject({ kind: "press", card });
+      await send(mention.ts, ANSWER);
+      await send(mention.ts, { as: "card-gone", card, posted: true });
+    };
+    await later(3 * DAY);
+    on = false;
+    await question();
+    } finally {
+      on = false;
+    }
   });
 });
 
