@@ -284,7 +284,7 @@ describe("what came over", () => {
     expect(text(sheet({ run: listed, left: true }))).toContain("\nShow every item\n");
     const every = text(sheet({ run: listed, every: true }));
     expect(every).toContain(
-      "\nEvery item\nSkill files for sign-ins and keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
+      "\nEvery item\nSkill files that may hold sign-ins or keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
     );
     // 45 counted, 40 of them listed; a person's own change kept here is neither.
     expect(every).toContain("\n5 more aren't listed.\n");
@@ -303,7 +303,7 @@ describe("what came over", () => {
     expect(
       leftGroups({ messagePictures: 38, skillSecretFiles: 6, mystery: 1 }, "openclaw").groups,
     ).toEqual([
-      expect.objectContaining({ title: "Skill files for sign-ins and keys", count: 6 }),
+      expect.objectContaining({ title: "Skill files that may hold sign-ins or keys", count: 6 }),
       expect.objectContaining({ title: "Pictures and files inside messages", count: 38 }),
       expect.objectContaining({ title: "Couldn't be read", count: 1 }),
     ]);
@@ -636,9 +636,13 @@ describe("the desk's round 2", () => {
     expect(text(sheet({}))).toContain(`\n${stay("OpenClaw or Hermes")}\n`);
     expect(BRING_WORDS.footnote("openclaw")).toMatch(new RegExp(`paused\\. ${stay("OpenClaw")}$`));
     expect(BRING_WORDS.footnote("hermes")).toMatch(new RegExp(`paused\\. ${stay("Hermes")}$`));
-    // Of what stayed, only the skills' own files that go by a key's name are counted.
+    // Of what stayed, only the skills' own key files are counted.
     expect(leftGroups({ skillSecretFiles: 1 }, "openclaw").groups).toMatchObject([
-      { title: "Skill files for sign-ins and keys", count: 1 },
+      {
+        title: "Skill files that may hold sign-ins or keys",
+        line: "They stay where they are. Your bots use the agent signed in here.",
+        count: 1,
+      },
     ]);
   });
 

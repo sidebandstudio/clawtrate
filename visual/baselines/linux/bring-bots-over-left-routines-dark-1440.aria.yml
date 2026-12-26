@@ -43,8 +43,8 @@
   - button "Close"
   - list:
     - listitem:
-      - paragraph: Skill files for sign-ins and keys
-      - paragraph: Never opened. Your bots use the agent signed in here.
+      - paragraph: Skill files that may hold sign-ins or keys
+      - paragraph: They stay where they are. Your bots use the agent signed in here.
       - text: "6"
     - listitem:
       - paragraph: Pictures and files inside messages

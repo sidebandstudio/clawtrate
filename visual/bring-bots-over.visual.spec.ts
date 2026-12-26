@@ -935,7 +935,7 @@ for (const theme of ["dark", "light"] as const) {
         await opened.getByRole("button", { name: "Show every item" }).click();
         await expect(opened.getByRole("heading", { name: "Every item" })).toBeVisible();
         await expect(opened.getByRole("heading", { level: 3 })).toHaveText([
-          "Skill files for sign-ins and keys",
+          "Skill files that may hold sign-ins or keys",
           "Pictures and files inside messages",
           "Links to files kept elsewhere",
           "Messages not read this time",
