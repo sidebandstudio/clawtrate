@@ -3126,6 +3126,55 @@ describe("#5665: Windows starts Clawtrate as its person signs in", () => {
     expect(recorded.windows).toHaveLength(1);
   });
 
+  /** A start at sign-in whose engine takes longer than `SLOW_START_MS`. `ready` lets it through. */
+  async function slowly() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const held = Promise.withResolvers<void>();
+    recorded.engineReady = held.promise;
+    recorded.appPath = join(import.meta.dirname, "..");
+    const { SLOW_START_MS } = await import("../src/main/starting-window.ts");
+    const starting = started(AT_SIGN_IN);
+    while (!recorded.handlers.has("clawtrate:window-close:sign-in"))
+      await new Promise((resolve) => setImmediate(resolve));
+    vi.advanceTimersByTime(SLOW_START_MS);
+    const ready = async () => {
+      vi.useRealTimers();
+      held.resolve();
+      await starting;
+    };
+    return { ready };
+  }
+
+  it("#5665: opened by the person during a slow start, the small window goes once Clawtrate's own is up", async () => {
+    const { ready } = await slowly();
+    emit("second-instance", {}, ["C:/app/Clawtrate.exe"], "C:/");
+    expect(recorded.windows).toHaveLength(1);
+    const small = recorded.windows[0]!;
+    small.listeners.get("ready-to-show")!();
+    expect(small.visible).toBe(true);
+    await ready();
+    expect(recorded.windows).toHaveLength(2);
+    const own = recorded.windows[1]!;
+    expect([own.visible, small.closed]).toEqual([false, false]);
+    await own.listeners.get("ready-to-show")!();
+    expect([own.visible, small.closed]).toEqual([true, true]);
+    expect(recorded.quits).toBe(0);
+  });
+
+  it("#5665: a slow start that nobody opens shows no small window, then or later", async () => {
+    const { ready } = await slowly();
+    // Windows' own start beside it asks for none either.
+    emit("second-instance", {}, ["C:/app/Clawtrate.exe", "--at-login"], "C:/");
+    expect(recorded.windows).toHaveLength(0);
+    await ready();
+    expect(recorded.windows).toHaveLength(0);
+    expect(recorded.trayTip).toBe("Clawtrate");
+    recorded.trayClick!();
+    expect(recorded.windows).toHaveLength(1);
+    expect(recorded.quits).toBe(0);
+  });
+
   it("#5665: with no icon to open it by, it opens its window", async () => {
     recorded.failTray = true;
     await started(AT_SIGN_IN);

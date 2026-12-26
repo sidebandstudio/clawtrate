@@ -2244,6 +2244,7 @@ async function startInterface(): Promise<void> {
         return;
       }
     }
+    slow.through(window);
   }
   // At login on a Mac: the window the person asked for meanwhile, the menu bar, or, with nothing to
   // keep working here, it goes. After an update, an app that was in the Dock stays there.
