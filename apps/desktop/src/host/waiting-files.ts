@@ -19,8 +19,9 @@ export function answerWaitingFiles(
   command: BridgeCommand,
   store: AttachmentStore,
   elsewhere: (ids: readonly string[]) => boolean,
-): { answer: string[] | void } | undefined {
+): { answer: string[] | undefined } | undefined {
   if (command.type === "keepAttachments") return { answer: store.renew(command.attachmentIds) };
   if (command.type !== "releaseAttachments" || !elsewhere(command.attachmentIds)) return undefined;
-  return { answer: store.release(command.attachmentIds) };
+  store.release(command.attachmentIds);
+  return { answer: undefined };
 }
