@@ -1,0 +1,6 @@
+- region "site-notes.docx":
+  - paragraph: This preview leaves out its pictures it can't draw.
+  - group "Page 1 of 1":
+    - heading "Trail contacts" [level=1]
+    - paragraph: Trail crew (crew@trails.example)
+    - paragraph: Map updates go to the crew.

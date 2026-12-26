@@ -27,12 +27,14 @@
 // is two blocks, `continues` and `continued`. Nothing is measured.
 
 import {
+  isReducedPictureArea,
   MAX_DOCX_BLOCKS,
   MAX_DOCX_CELLS,
   MAX_DOCX_CHARS,
   MAX_DOCX_NESTING,
   MAX_DOCX_PICTURES,
   MAX_PICTURE_BYTES,
+  pictureDimensions,
   pictureTypeOf,
 } from "@clawtrate/core";
 import { child, elements, parseXml, xmlText, type XmlNode } from "./xml.ts";
@@ -93,7 +95,7 @@ export type Inline =
   | CommentRef
   | { kind: "text"; text: string; marks: Marks }
   | { kind: "break" }
-  /** `href` only for an address outside the file that is `http:`, `https:` or `mailto:`. */
+  /** `href` only for a web link. An email address is part of the text to copy. */
   | { kind: "link"; href: string | null; content: Inline[] }
   | { kind: "picture"; picture: number; alt: string; width: number | null }
   | { kind: "note"; number: number }
@@ -282,7 +284,7 @@ export function resolveTarget(from: string, target: string): string {
 }
 
 /**
- * An address a link may open: `http:`, `https:` or `mailto:` only, as Markdown's links are, and
+ * An address the reader may open (`http:` or `https:`) or show as text (`mailto:`),
  * never one that carries a user name or password, which a click would hand to the system.
  */
 export function safeHref(target: string): string | null {
@@ -1085,13 +1087,24 @@ class Builder {
           break;
         case "w:hyperlink": {
           const rel = this.rels.get(each.attrs["r:id"] ?? "");
-          const href = rel?.external ? safeHref(rel.target) : null;
+          let href = rel?.external ? safeHref(rel.target) : null;
           const inner: Inline[][] = [[]];
           this.inlines(each, marks, inner);
+          const label = inner.flat();
+          // Like Markdown, show an email address once, even across runs or pages.
+          if (href?.startsWith("mailto:")) {
+            const address = href.slice("mailto:".length);
+            const words = label
+              .map((piece) => (piece.kind === "text" ? piece.text : ""))
+              .join("")
+              .replace(/^mailto:/i, "");
+            if (label.length > 0 && address && address !== words) {
+              this.text(` (${address})`, {}, inner);
+            }
+            href = null;
+          }
           // A comment opens from a button. Never put that control inside a link.
-          const safe = !inner
-            .flat()
-            .some((piece) => piece.kind === "comment" || piece.kind === "link");
+          const safe = !label.some((piece) => piece.kind === "comment" || piece.kind === "link");
           // A link a page splits is a link on each part, as its paragraph is.
           inner.forEach((content, at) => {
             if (at > 0) {
@@ -1574,7 +1587,9 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
       try {
         const data = await zip.read(target, MAX_PICTURE_BYTES);
         const type = data && pictureTypeOf(data);
-        if (data && type) picture = { type, bytes: data };
+        // Check the header before either the preview or the Library cover decodes the picture.
+        if (data && type && isReducedPictureArea(pictureDimensions(type, data)))
+          picture = { type, bytes: data };
       } catch {
         // Past its bound, or not what it says: not drawn.
       }
