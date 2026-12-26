@@ -582,14 +582,18 @@ const hasGivenFiles = (folder: string): boolean =>
 /** The longest name of a file or a folder: it is first made under one 42 bytes longer. */
 const NAME_BYTES_MAX = 255 - 42;
 
-/** Whether the home can hold the file `name` of a bot's folder. */
-const isHeld = (name: string, { takesNames }: DiskNames): boolean =>
+/**
+ * Whether the home can hold the file `name` of a bot's folder. Unless it said it takes every name,
+ * none goes there that Windows doesn't hold.
+ */
+const isHeld = (name: string, { takesNames, takesWindowsNames }: DiskNames): boolean =>
   name
     .split("/")
     .every(
       (part) =>
         isOwnName(part) &&
-        (takesNames || PLAIN_NAME.test(part)) &&
+        (takesNames ||
+          (isOwnName(part, "win32") && (takesWindowsNames || PLAIN_NAME.test(part)))) &&
         Buffer.byteLength(part) <= NAME_BYTES_MAX,
     );
 
@@ -732,7 +736,8 @@ export function ownBots(options: {
         // Its own files, never one its agent's program keeps in a folder of its own.
         files = listBotFiles(botsRoot, botId).filter((file) => !file.name.startsWith("."));
         const named = ownNames(folder);
-        const stuck = home === null ? [] : named.filter((name) => !isHeld(name, home));
+        const goes = [...named, ...references.map(({ name }) => `${REFERENCES_FOLDER}/${name}`)];
+        const stuck = home === null ? [] : goes.filter((name) => !isHeld(name, home));
         if (stuck.length > 0) return cantHold(row.name, stuck);
         // What the drop takes out of its folder is only ever what went.
         const listedNames = new Set(files.map((file) => file.name));
