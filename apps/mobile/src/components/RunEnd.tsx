@@ -23,7 +23,9 @@ import {
   actionWords,
   gatewayStamp,
   type BridgeCommand,
+  type ClawtrateState,
   type GatewayStamp,
+  type MissedRun,
   type RunRawRead,
   type Task,
 } from "@clawtrate/core";
@@ -45,7 +47,12 @@ import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
-import { failedRunOffer, startedChat } from "../../../../packages/ui/src/routines/runnable.ts";
+import {
+  failedRunOffer,
+  runsMissed,
+  startedChat,
+} from "../../../../packages/ui/src/routines/runnable.ts";
+import { missedRunWords } from "../../../../packages/ui/src/routines/schedule.ts";
 import { screenStamp, shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useYesToChange } from "../decides-itself.ts";
 import { scrubValue } from "../presentation/action-details.ts";
@@ -67,6 +74,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
 import { HelpSheet } from "./HelpSheet.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
+import { SystemLine } from "./SystemLine.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /**
@@ -162,18 +170,11 @@ function RunRaw({
 const unchanging = () => () => {};
 const NO_TASKS: readonly Task[] = [];
 
-/**
- * A routine's run's Run now, as Routines' (`useRunNow`): offered until the routine has run since
- * (`failedRunOffer`), then, once it started a run, how that goes and the chat the run is in.
- */
-function useRoutineRunNow(routine: TurnErrorRow["routine"]) {
+/** Run now in a chat, with the status of the press and the chat it started. */
+function useRoutineRunNow(id: string | undefined) {
   const { client } = useRuntime();
-  // Only a routine's card follows the routines and its bot's chats.
-  const state = useSyncExternalStore(
-    routine ? client.store.subscribe : unchanging,
-    client.store.get,
-  );
-  const held = routine ? state.routines.routines.find((each) => each.id === routine.id) : undefined;
+  const state = useSyncExternalStore(id ? client.store.subscribe : unchanging, client.store.get);
+  const held = id ? state.routines.routines.find((each) => each.id === id) : undefined;
   const run = useRunNow(
     held,
     held ? routineActionTarget(state, held) : null,
@@ -185,10 +186,8 @@ function useRoutineRunNow(routine: TurnErrorRow["routine"]) {
   const chats = (held && state.tasksByBot[held.botId]) ?? NO_TASKS;
   return {
     ...run,
-    offered:
-      routine && !before
-        ? failedRunOffer(routine.id, routine.at, state.routines.routines, state.connection)
-        : null,
+    state,
+    started: before !== null,
     press: async () => {
       const was = new Set(chats.map(({ key }) => key));
       if (await run.start()) setBefore(was);
@@ -196,6 +195,87 @@ function useRoutineRunNow(routine: TurnErrorRow["routine"]) {
     line: before && run.line,
     chat: before && held ? startedChat(held, chats, before) : undefined,
   };
+}
+
+function useWakeAtReset(
+  now: number,
+  setNow: (at: number) => void,
+  ...resets: (number | null | undefined)[]
+) {
+  const wake = Math.min(...resets.filter((at): at is number => typeof at === "number" && at > now));
+  useEffect(() => {
+    if (wake === Infinity) return;
+    // No longer than a timer can hold: a far reset is waited for in steps.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(wake - Date.now(), 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [wake, now, setNow]);
+}
+
+/** As on the Mac, a move to another plan or computer can let the routine run before the reset. */
+function skippedUntil({ bots, accounts }: ClawtrateState, botId: string) {
+  if (bots.find((bot) => bot.id === botId)?.worksOn !== undefined) return null;
+  const binding = accounts.bindings.find((each) => each.botId === botId);
+  const out = accounts.accounts.find((each) => each.id === binding?.account)?.out;
+  return out?.skips ? out.until : null;
+}
+
+export function SkippedRoutine({
+  line,
+  fallback,
+  env,
+}: {
+  line: MissedRun;
+  fallback: string;
+  env: EndingEnv;
+}) {
+  const { client, redact } = useRuntime();
+  const { taskKey, botId, onOpenTask } = env;
+  const run = useRoutineRunNow(line.routineId);
+  const { state } = run;
+  const plan = line.plan!;
+  const [now, setNow] = useState(Date.now);
+  useWakeAtReset(now, setNow, plan.until, skippedUntil(state, botId));
+  const accounts = state.accounts.accounts;
+  const account = accounts.find((each) => each.subscription === plan.id);
+  const words = missedRunWords(line, now, "", {
+    plan: account ? providerName(account, accounts) : plan.name,
+    until: untilWords(plan.until, line.dueAt ?? now),
+    still: now < plan.until && account?.out?.skips === true,
+  });
+  const eligible = (current: ClawtrateState) => {
+    const items = current.transcripts[taskKey]?.items;
+    if (!items || Date.now() < (skippedUntil(current, botId) ?? 0)) return false;
+    const routine = runsMissed(
+      line,
+      { taskKey, items },
+      current.routines.routines,
+      current.tasksByBot[botId] ?? NO_TASKS,
+      current.connection,
+    );
+    return routine?.botId === botId && routineActionTarget(current, routine) !== null;
+  };
+  const chat = run.chat;
+  return (
+    <View style={{ alignItems: "center", gap: S["space-2"], paddingHorizontal: 14 }}>
+      <SystemLine line={words ? redact(words) : fallback} />
+      {!run.started && eligible(state) && (
+        <Button
+          testID="skipped-run-now"
+          label={run.label}
+          busy={run.starting}
+          disabled={run.starting}
+          onPress={() => {
+            if (eligible(client.store.get())) void run.press();
+          }}
+        />
+      )}
+      {run.line && <SystemLine line={run.line} />}
+      {run.message && run.message !== run.label && <SystemLine line={run.message} />}
+      {chat && chat !== taskKey && onOpenTask && (
+        <Button label="Open chat" onPress={() => onOpenTask({ botId, key: chat })} />
+      )}
+    </View>
+  );
 }
 
 /**
@@ -245,7 +325,7 @@ export function TurnError({
   const [settingReset, setSettingReset] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const runNow = useRoutineRunNow(row.routine);
+  const runNow = useRoutineRunNow(row.routine?.id);
   const { onOpenTask } = env;
   // The new run's chat, when it is another than this one.
   const chat = onOpenTask && runNow.chat !== env.taskKey ? runNow.chat : undefined;
@@ -258,17 +338,7 @@ export function TurnError({
   const binding = state.accounts.bindings.find((each) => each.botId === env.botId);
   const used = binding && limit ? usedUpOf({ error: limit }, accounts, now) : null;
   // The card wakes as the reset the run reported comes, or its subscription's own, if sooner.
-  const wake = Math.min(
-    ...[limit?.resetsAt, used?.account.out?.until].filter(
-      (at): at is number => typeof at === "number" && at > now,
-    ),
-  );
-  useEffect(() => {
-    if (wake === Infinity) return;
-    // No longer than a timer can hold: a far reset is waited for in steps.
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(wake - now, 2 ** 31 - 1));
-    return () => clearTimeout(timer);
-  }, [wake, now]);
+  useWakeAtReset(now, setNow, limit?.resetsAt, used?.account.out?.until);
   const runsOn = binding && accounts.find((each) => each.id === binding.account);
   const movedTo = used && runsOn?.id !== used.account.id ? runsOn : undefined;
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
@@ -307,7 +377,24 @@ export function TurnError({
       );
   // Try again and Run now only where they wouldn't just stop again: once moved. No Raw, as the Mac.
   const retries = row.tryAgain !== null && (!used || (movedTo !== undefined && live));
-  const runsNow = runNow.offered !== null && (!used || movedTo !== undefined);
+  // A later skip in this chat owns Run now, including the wait for its plan's reset.
+  const laterSkip =
+    row.routine &&
+    transcript &&
+    transcript.items.findLastIndex(
+      (item) => item.missedRun?.plan && item.missedRun.routineId === row.routine?.id,
+    ) > transcript.items.findIndex((item) => item.id === run?.anchorItemId);
+  const runsNow =
+    row.routine &&
+    !laterSkip &&
+    !runNow.started &&
+    (!used || movedTo !== undefined) &&
+    failedRunOffer(
+      row.routine.id,
+      row.routine.at,
+      runNow.state.routines.routines,
+      runNow.state.connection,
+    );
   const helps = row.help && !movedTo;
   const raw = row.raw && !used;
   const pressing = useRef(false);
