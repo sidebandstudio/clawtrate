@@ -31,6 +31,7 @@ import { replyTarget, type ReplyTarget } from "../presentation/message-actions.t
 import { takesAway, type MessageCommand } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { returnedDraft } from "../drafts.ts";
+import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
 
 export const SHELF_WORDS = {
@@ -99,6 +100,7 @@ export function useShelf(chat: {
   const edit = async (messageId: string) => {
     const now = latest.current;
     const key = drafts.place(now.connection, now.taskKey).key;
+    if (drafts.secret(key)) return note(messageId, SECRET_IN_BOX);
     const empty =
       drafts.get(key).trim() === "" &&
       drafts.chip(key) === null &&

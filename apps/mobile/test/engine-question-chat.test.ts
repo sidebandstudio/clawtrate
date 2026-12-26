@@ -991,6 +991,27 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(sentText(first)).not.toContain(TYPED);
   });
 
+  it("#5923: while words typed for a secret stand in the box, Edit and Add to Chat add nothing and say so", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript } = drawn;
+    const refused = "Send or clear the answer in the box first.";
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox[0]?.status === "queued");
+    await settle(() => one(renderer, "composer-field").props.placeholder === "Your answer");
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    expect(all(renderer, "outgoing-note").map(textOf)).toEqual([refused]);
+    expect(transcript().outbox.map((each) => [each.text, each.status])).toEqual([
+      [EARLIER, "queued"],
+    ]);
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await press(one(renderer, "add-to-chat"));
+    expect(textOf(one(renderer, "add-to-chat-note"))).toBe(refused);
+    expect(all(renderer, "select-text")).toHaveLength(1);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
   it("#5923: words written before a question arrives go as a message, not as its answer", async () => {
     const drawn = await asked();
     const { renderer, chat } = drawn;

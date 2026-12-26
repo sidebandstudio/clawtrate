@@ -58,8 +58,11 @@ export function SelectText({
   whole: boolean;
   canUse?: (() => boolean) | undefined;
   onRetry?: (() => void) | undefined;
-  /** Where the connection writes: the words go into the composer as a block quote. */
-  onAddToChat: ((words: string) => void) | null;
+  /**
+   * Where the connection writes: the words go into the composer as a block quote, or nothing
+   * does and it says why.
+   */
+  onAddToChat: ((words: string) => string | null) | null;
   /** In a bot's reply, where the engine takes quotes and the connection writes. */
   quote?: {
     bot: string;
@@ -78,6 +81,7 @@ export function SelectText({
   const [quoting, setQuoting] = useState<{ passage: Passage; sends: boolean } | null>(null);
   const [comment, setComment] = useState("");
   const [quoteNote, setQuoteNote] = useState<string | null>(null);
+  const [addNote, setAddNote] = useState<string | null>(null);
   const [quoteSending, setQuoteSending] = useState(false);
   // Only a whole reply's words can be checked against the engine's.
   const passage =
@@ -299,6 +303,16 @@ export function SelectText({
             )}
           </>
         )}
+        {addNote && (
+          <Txt
+            testID="add-to-chat-note"
+            size={S["text-sm"]}
+            color="text-muted"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {addNote}
+          </Txt>
+        )}
         {result && (
           <View
             style={{
@@ -316,8 +330,10 @@ export function SelectText({
                 style={{ minHeight: TOUCH.taskRow }}
                 onPress={() => {
                   if (canUse?.() === false) return;
-                  onAddToChat(selectedText(result.text, selection));
-                  onClose();
+                  const refused = onAddToChat(selectedText(result.text, selection));
+                  if (refused === null) return onClose();
+                  setAddNote(refused);
+                  AccessibilityInfo.announceForAccessibilityWithOptions(refused, { queue: true });
                 }}
               />
             )}

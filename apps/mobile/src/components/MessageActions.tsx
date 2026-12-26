@@ -43,6 +43,7 @@ import {
 } from "react-native";
 import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
 import { draftKey } from "../drafts.ts";
+import { SECRET_IN_BOX } from "../question-drafts.ts";
 import type { ChatShownRow } from "../presentation/questions.ts";
 import {
   CUT_WORDS,
@@ -708,7 +709,11 @@ export function useMessageActions({
         onRetry={retry && (() => readSelection(open, retry))}
         onAddToChat={
           writes && composer
-            ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
+            ? (words) => {
+                if (drafts.secret(open.draft)) return SECRET_IN_BOX;
+                drafts.set(open.draft, withQuote(drafts.get(open.draft), words));
+                return null;
+              }
             : null
         }
         quote={quoteIn(open)}

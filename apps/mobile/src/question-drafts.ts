@@ -49,6 +49,9 @@ export const CLOSED_SECRET = {
   text: "What you typed was only meant as its answer, so it won't be sent as a message.",
 };
 
+/** Edit and Add to Chat add nothing while words typed for a secret stand in the box (#5923). */
+export const SECRET_IN_BOX = "Send or clear the answer in the box first.";
+
 /** What a press sends, which Try again sends once more, as it was. */
 export type QuestionAttempt =
   | { kind: "answer"; answers: Record<string, QuestionAnswer[]> }
