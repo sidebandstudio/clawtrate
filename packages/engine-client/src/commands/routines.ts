@@ -925,7 +925,9 @@ export const ROUTINE_COMMANDS = {
       try {
         if (id) await client.commandOnce("checkin.run", payload, id);
         else await client.command("checkin.run", payload);
-        await refresh(client);
+        // A remounted phone row can still show the old skip. Keep its start or retry
+        // pending in the session until a read begun after confirmation finishes.
+        await refresh(client, routineStarts !== undefined);
         routineStarts?.delete(key);
         return { status: "started", runId: null, ...(previous && { retried: true }) };
       } catch (error) {

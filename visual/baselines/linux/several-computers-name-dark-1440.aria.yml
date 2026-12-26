@@ -31,6 +31,7 @@
   - button "Switch to mac-mini": Switch
   - text: Name mac-mini
   - button "Rename mac-mini": Rename
+  - paragraph: No bots yet
   - button "Remove Clawtrate from mac-mini…"
   - status
 - status

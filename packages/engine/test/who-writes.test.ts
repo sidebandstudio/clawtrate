@@ -243,6 +243,7 @@ describe("#3617: each person writes only in their own chats", () => {
       e.done("message.send", { taskId, text: "Later" }, FROM.me).receipt.made[0]!;
     const writes: [kind: string, payload: Frame, t?: string][] = [
       ["message.send", { taskId, text: "Hi" }],
+      ["message.settle", { taskId, commandId: `message-send:${"a".repeat(32)}` }],
       ["task.handTo", { taskId, botId: "bo", text: "Hi" }],
       ["queued.send-now", { messageId: queued() }],
       ["queued.take-back", { messageId: queued() }],

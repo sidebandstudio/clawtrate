@@ -138,7 +138,7 @@
   - 'button "Choose a job: Write my own"': Write my own
   - textbox "What is it for?" [invalid]:
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
-  - alert: Say what it's for.
+  - alert: A job is required.
   - group:
     - paragraph: Creature
     - radiogroup "Creature":
