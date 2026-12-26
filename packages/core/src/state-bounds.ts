@@ -564,6 +564,8 @@ export const MAX_EMOJI_CHARS = 66;
 
 const ID = id(MAX_ID_CHARS);
 const NAME = text(MAX_NAME_CHARS);
+/** The name `ssh` reaches a computer by: whole or not at all, as a cut one could reach another. */
+const SSH_NAME = json(MAX_SSH_NAME_CHARS + 2);
 const NUMBER = scalar(24);
 const FLAG = scalar(5);
 const ENUM = scalar(32);
@@ -1682,7 +1684,7 @@ const connection = object<ConnectionState>()({
       MAX_KEPT_MACHINES,
       object<KeptMachineEntry>()({
         id: ID,
-        target: NAME,
+        target: SSH_NAME,
         name: NAME,
         current: FLAG,
         revoked: FLAG,
@@ -1695,12 +1697,12 @@ const connection = object<ConnectionState>()({
           name: NAME,
           key: NUMBER,
           id: ID,
-          target: NAME,
+          target: SSH_NAME,
         }),
       }),
     ),
     run: object<MachineRun>()({
-      name: NAME,
+      name: SSH_NAME,
       step: ENUM,
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
@@ -1708,7 +1710,13 @@ const connection = object<ConnectionState>()({
       again: FLAG,
       by: ID,
     }),
-    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID, target: NAME }),
+    check: object<MachineCheck>()({
+      state: ENUM,
+      name: NAME,
+      key: NUMBER,
+      id: ID,
+      target: SSH_NAME,
+    }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
