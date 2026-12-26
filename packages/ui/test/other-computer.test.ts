@@ -4,6 +4,7 @@
 import {
   initialAccountsState,
   initialState,
+  longRestartLine,
   type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -628,6 +629,28 @@ describe("Settings › Machines", () => {
     );
     expect(cover(true)).toContain(">Paste a setup code<");
     expect(cover(false)).not.toContain("no longer have access");
+  });
+
+  it("#5984: a computer's own page says below its title that a long restart may take a while, and only then", () => {
+    const page = (props: { restarting?: boolean; long?: boolean }) => {
+      const wait = { since: Date.now(), failed: 0 };
+      const connection = studio({ status: "reconnecting", wait });
+      return unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(WaitCard, { connection, ...props }),
+          }),
+        ),
+      );
+    };
+    const long = page({ restarting: true, long: true });
+    expect(long).toContain(">Restarting Clawtrate on studio…<");
+    expect(long).toContain(`<small>${longRestartLine()}</small>`);
+    expect(long).not.toContain("<button");
+    expect(page({ restarting: true })).toContain(">Restarting Clawtrate on studio…<");
+    expect(page({ restarting: true })).not.toContain("<small>");
+    expect(page({})).not.toContain("Restarting");
   });
 
   it("F-716: says Tailscale's check on the cover and the machine's card, with Verify, and Try again once it ended", () => {

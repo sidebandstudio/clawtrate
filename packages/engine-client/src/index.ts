@@ -24,7 +24,7 @@ export {
   STALL_MS,
   type EngineClock,
 } from "./clock.ts";
-export { botsAtWork, chatsReadNow, RESTART_WAIT_MS, updateFailure } from "./engine-update.ts";
+export { botsAtWork, chatsReadNow, updateFailure } from "./engine-update.ts";
 export {
   EngineRefusal,
   keyMissing,

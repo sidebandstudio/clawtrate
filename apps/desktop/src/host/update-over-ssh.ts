@@ -4,8 +4,7 @@
 // machine and outlives both. It never says updated before the engine is back on another version, and
 // while the engine isn't back it goes on looking.
 
-import type { EngineUpdateState } from "@clawtrate/core";
-import { RESTART_WAIT_MS } from "@clawtrate/engine-client";
+import { LONG_RESTART_MS, RESTART_WAIT_MS, type EngineUpdateState } from "@clawtrate/core";
 
 /**
  * With no answer from the command, how long the engine has to stay on another version before it
@@ -111,17 +110,25 @@ export function updateOverSsh(options: {
   let away: Timer;
   let stays: Timer;
   let looks: Timer;
+  let long: Timer;
   let looking: Looks | null = null;
 
   const show = (next: EngineUpdateState) => {
     if (next === state || (next.phase === state.phase && next.phase !== "failed")) return;
+    clearTimeout(long);
     state = next;
+    // Said again while it goes on, it stays as it is: how long it takes counts from the first time.
+    if (next.phase === "restarting")
+      long = setTimeout(() => {
+        state = { phase: "restarting", long: true };
+        changed();
+      }, LONG_RESTART_MS);
     changed();
   };
   const stop = () => {
     over = true;
     ending.abort();
-    for (const timer of [limit, away, stays, looks]) clearTimeout(timer);
+    for (const timer of [limit, away, stays, looks, long]) clearTimeout(timer);
   };
   /** Updated another way since: how this one ended is no longer so. A finished one is said once. */
   const past = () => {

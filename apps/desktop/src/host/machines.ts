@@ -1289,8 +1289,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       !closed &&
       machine.forward !== null &&
       on.state.connection.status === "reconnecting";
-    const restarting = (on: EngineClient) =>
-      (machine.update?.state ?? on.state.engineUpdate)?.phase === "restarting";
     const dialAgain = (on: EngineClient) => {
       const { status } = on.state.connection;
       if (status === "connected") failed = 0;
@@ -1302,7 +1300,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       was = status;
       if (dial !== undefined || !waiting(on)) return;
       if (machine.forward?.dropped) return machine.forward.dropped();
-      const forRestart = restarting(on);
+      const forRestart = restarts(machine, on);
       const wait = forRestart ? restartRetryMs : Math.min(retryFirstMs * 2 ** failed, RETRY_MAX_MS);
       failed = forRestart ? 0 : failed + 1;
       dial = setTimeout(() => {
@@ -1314,7 +1312,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           if (!forRestart) failed -= 1;
           return;
         }
-        if (restarting(on) !== forRestart) {
+        if (restarts(machine, on) !== forRestart) {
           if (forRestart) failed = 0;
           return dialAgain(on);
         }
@@ -2213,13 +2211,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (machine.kept?.current) machine.kept = { ...machine.kept, current: false };
   };
 
+  /** Its engine restarts on its update, as the app that started it says, or the engine's client. */
+  function restarts(machine: Machine, on = machine.client) {
+    return (machine.update?.state ?? on?.state.engineUpdate)?.phase === "restarting";
+  }
+
   /**
    * Reconnects a machine by itself, with this device's session only, waiting longer after each
    * failed try (`now`: at once, as Try now; nothing more while a try is under way). Never once that
    * engine ended the session or after a quit. It gives up on a try that failed `giveUpMs` or more
-   * into the wait, and then still tries every `quietRetryMs` (`quiet`), the card staying until one
-   * gets in. It gives up for good, at once, when `ssh` says why it can't get in and trying again
-   * can't change that, or after Tailscale's check held a try unanswered. Try now starts a new wait.
+   * into the wait, but not while its engine restarts on its update, which has its own end. Then it
+   * still tries every `quietRetryMs` (`quiet`), the card staying until one gets in. It gives up for
+   * good, at once, when `ssh` says why it can't get in and trying again can't change that, or after
+   * Tailscale's check held a try unanswered. Try now starts a new wait.
    */
   function reconnect(machine: Machine, now = false, quiet = false) {
     if (now) machine.update?.pressed();
@@ -2289,7 +2293,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         } else if (stops === machine.retryStops) {
           machine.attempt += 1;
           if (failed !== undefined && "why" in failed) machine.gaveUp = failed;
-          else if (machine.gaveUp !== null || Date.now() - machine.waitSince >= giveUpMs)
+          else if (
+            machine.gaveUp !== null ||
+            (Date.now() - machine.waitSince >= giveUpMs && !restarts(machine))
+          )
             machine.gaveUp = { why: "unreachable" };
           if (machine.gaveUp === null) reconnect(machine);
           // Only a machine that didn't answer, or didn't show its key, may do so later; never a try a

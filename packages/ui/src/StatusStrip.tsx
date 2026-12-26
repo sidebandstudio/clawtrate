@@ -1,4 +1,9 @@
-import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import {
+  LIVE_UPDATES_NOT_STARTED,
+  longRestartLine,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { computerTitle, otherInside } from "./computer-title.ts";
@@ -200,15 +205,18 @@ export function stripFor(
       // Retry now as before. The restart of its own update is said as such, with nothing to
       // press: the client tries again every second until the engine is back.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
-        const restarting = state.engineUpdate?.phase === "restarting";
+        const update = state.engineUpdate;
+        const restarting = update?.phase === "restarting";
+        const long = restarting && update.long === true;
         const name = machineName(connection);
         return {
           tone: "busy",
           text: restarting ? restartingSaid(connection) : waitLine(stage, name),
-          more: null,
+          more: long ? longRestartLine() : null,
           action: restarting ? null : "retry",
           countdown: false,
           scene: true,
+          ...(long && { whole: true as const }),
         };
       }
       return {

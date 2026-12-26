@@ -7,6 +7,7 @@ import {
   initialState,
   type BridgeCommand,
   type ClawtrateBridge,
+  type ClawtrateState,
   type ConnectionState,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
@@ -30,9 +31,10 @@ const { create, act } = createRequire(import.meta.url)(
   act(work: () => Promise<void> | void): Promise<void>;
 };
 const sent: BridgeCommand[] = [];
+let state: ClawtrateState = initialState;
 const bridge = {
   info: { kind: "desktop", version: "1.0.0", engine: true },
-  getState: () => initialState,
+  getState: () => state,
   subscribe: () => () => {},
   send: async (command: BridgeCommand) => {
     sent.push(command);
@@ -67,6 +69,7 @@ const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 beforeEach(() => {
   vi.useFakeTimers();
   sent.length = 0;
+  state = initialState;
 });
 afterEach(() => void vi.useRealTimers());
 
@@ -125,6 +128,26 @@ describe("this Mac's engine starting with nothing loaded", () => {
     await advance(GIVE_UP_MS - 1);
     expect(shown(renderer)).toBe("starting");
     await advance(1);
+    expect(shown(renderer)).toBe("stopped");
+    await act(() => renderer.unmount());
+  });
+
+  it("#5984: is not said while the engine restarts on its update, however long, and is once that wait is over", async () => {
+    state = { ...initialState, engineUpdate: { phase: "restarting" } };
+    const away: ConnectionState = { ...starting, status: "reconnecting" };
+    let renderer!: Renderer;
+    await act(() => void (renderer = create(screen(away))));
+    await advance(GIVE_UP_MS);
+    expect(shown(renderer)).toBe("starting");
+    state = { ...initialState, engineUpdate: { phase: "restarting", long: true } };
+    await act(() => renderer.update(screen({ ...away })));
+    await advance(GIVE_UP_MS);
+    expect(shown(renderer)).toBe("starting");
+    state = {
+      ...initialState,
+      engineUpdate: { phase: "failed", reason: "not-running", asked: true },
+    };
+    await act(() => renderer.update(screen({ ...away })));
     expect(shown(renderer)).toBe("stopped");
     await act(() => renderer.unmount());
   });
