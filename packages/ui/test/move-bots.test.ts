@@ -203,12 +203,23 @@ describe("Move bots on this computer", () => {
     expect(went).toContain("This Mac has no bots to move.");
   });
 
+  it("#5966: Move bots says before it starts that skills stay on this computer, and at most a skill's instructions go", () => {
+    const choose = (at: string, work: EngineWork) =>
+      drawn(createElement(MoveSheet, { here: at, onClose() {} }), work);
+    expect(choose(here, joined)).toContain(
+      "Bots go to office, with their chats and memory. Their skills stay on this Mac, and at most a skill's instructions go along.</p>",
+    );
+    expect(choose("studio", { joined: true })).toContain(
+      "Bots go to the computer studio joined, with their chats and memory. Their skills stay on studio, and at most a skill's instructions go along.</p>",
+    );
+  });
+
   it("F-713 #4489: Move bots names this computer and the one it joined, as their engines named them, from any device", () => {
     const sheet = (at: string, work: EngineWork) =>
       drawn(createElement(MoveSheet, { here: at, onClose() {} }), work);
     // Seen from another device, this computer is named too.
     const choose = sheet("studio", joined);
-    expect(choose).toContain("Bots go to office, with their chats, memory and skills.");
+    expect(choose).toContain("Bots go to office, with their chats and memory.");
     expect(choose).toContain(
       "Each bot keeps its folder on studio, and runs there whenever studio is connected to office. Its routines stay on. Then allow it on office, in its Settings › Computers.",
     );

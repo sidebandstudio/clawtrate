@@ -20,7 +20,9 @@ export const MOVE_WORDS = {
   rowMoving: (moved: number, total: number) => `Moving ${moved + 1} of ${total}…`,
   rowWaiting: (to: string) => `Waiting for ${to} to allow it.`,
   rowStopped: "The move stopped. Move the bots again to finish.",
-  lede: (to: string) => `Bots go to ${to}, with their chats, memory and skills.`,
+  // At most: a skill the agent keeps in its program's own folder sends nothing (`move.ts`).
+  lede: (to: string, here: string) =>
+    `Bots go to ${to}, with their chats and memory. Their skills stay on ${here}, and at most a skill's instructions go along.`,
   keepWorking: (here: string, to: string) =>
     `Each bot keeps its folder on ${here}, and runs there whenever ${here} is connected to ${to}. Its routines stay on.`,
   allowThere: (to: string) => `Then allow it on ${to}, in its Settings › Computers.`,
