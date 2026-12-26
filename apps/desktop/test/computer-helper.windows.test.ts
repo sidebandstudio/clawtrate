@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   buildComputerHelper,
   checkComputerHelper,
@@ -38,29 +38,57 @@ describe.runIf(process.platform === "win32")("the Windows computer helper", () =
   /** The helper on pipes, asked one line at a time. */
   function start() {
     const child = spawn(helper, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    const lines: string[] = [];
-    const waiting: ((line: string) => void)[] = [];
-    let errors = "";
-    child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const next = waiting.shift();
-      if (next) next(line);
-      else lines.push(line);
+    const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
+    onTestFinished(async () => {
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      await closed;
     });
-    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-    const ask = (line: string) =>
-      new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error(`no answer to ${line.split(" ")[0]}`)),
-          10_000,
-        );
-        waiting.push((answer) => {
-          clearTimeout(timer);
-          resolve(answer);
-        });
+
+    const lines: string[] = [];
+    let errors = "";
+    let waiting: PromiseWithResolvers<string> | undefined;
+    let failure: Error | undefined;
+    function fail(error: Error) {
+      failure ??= error;
+      waiting?.reject(error);
+    }
+    child.on("error", fail);
+    child.stdin.on("error", fail);
+    child.stderr.on("error", fail);
+    child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+    const output = createInterface({ input: child.stdout });
+    output.on("error", fail);
+    output.on("line", (line) => {
+      if (waiting) waiting.resolve(line);
+      else lines.push(line);
+      waiting = undefined;
+    });
+    output.once("close", () => waiting?.reject(new Error("helper closed before answering")));
+
+    async function ask(line: string) {
+      if (failure) throw failure;
+      if (!child.stdout.readable) throw new Error("helper output already closed");
+      const answer = Promise.withResolvers<string>();
+      waiting = answer;
+      const timer = setTimeout(
+        () => answer.reject(new Error(`no answer to ${line.split(" ")[0]}`)),
+        10_000,
+      );
+      try {
         child.stdin.write(line + "\n");
-      });
-    return { child, ask, exited, lines, errors: () => errors };
+        return await answer.promise;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function finish() {
+      const code = await closed;
+      if (failure) throw failure;
+      return code;
+    }
+    return { child, ask, finish, lines, errors: () => errors };
   }
 
   it("#2880: the computer helper builds with every protection the build asks for", () => {
@@ -76,7 +104,7 @@ describe.runIf(process.platform === "win32")("the Windows computer helper", () =
   }, 150_000);
 
   it("#2880: the computer helper answers and refuses on the runner, and sends no input", async () => {
-    const { ask, child, exited, lines, errors } = start();
+    const { ask, child, finish, lines, errors } = start();
     expect(await ask("check")).toMatch(
       /^(ready \d+ [1-9]\d* [1-9]\d* [1-9]\d*|service|locked|dialog|display|unknown)$/,
     );
@@ -99,7 +127,7 @@ describe.runIf(process.platform === "win32")("the Windows computer helper", () =
     expect(await ask(send(TOKEN, 5))).toBe("refused cancelled");
     // An arm must name a newer generation. Anything else ends the helper, unanswered.
     child.stdin.write(`arm ${TOKEN} 5\n`);
-    expect(await exited).toBe(3);
+    expect(await finish()).toBe(3);
     expect(lines).toEqual([]);
     expect(errors()).toBe("");
   }, 60_000);
@@ -116,9 +144,9 @@ describe.runIf(process.platform === "win32")("the Windows computer helper", () =
       [`arm ${TOKEN} 2\narm ${TOKEN} 1\n`, 3],
     ];
     for (const [input, code] of cases) {
-      const { child, exited, errors } = start();
+      const { child, finish, errors } = start();
       child.stdin.end(input);
-      expect(await exited, JSON.stringify(input.slice(0, 40))).toBe(code);
+      expect(await finish(), JSON.stringify(input.slice(0, 40))).toBe(code);
       expect(errors()).toBe("");
     }
   }, 120_000);
