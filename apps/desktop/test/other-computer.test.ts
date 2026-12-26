@@ -1491,7 +1491,7 @@ it("#3971: the chat a window has open stays open when the computer in use is add
   await until(runtime.client.store, read);
 });
 
-it("#ISSUE: a reply in a chat a window only previews is left unread after the computer in use is added again, and one in the chat it shows is read", async () => {
+it("#6129: a reply in a chat a window only previews is left unread after the computer in use is added again, and one in the chat it shows is read", async () => {
   const other = await otherComputer(undefined, undefined, [
     [{ type: "say", pieces: ["Done"] }],
     [{ type: "say", pieces: ["Done"] }],
