@@ -201,6 +201,9 @@ const iosOpened: Opened = (listener) => {
   };
   if (!launchFileTaken) {
     launchFileTaken = true;
+    // shortcut: on an iOS 27.3 release build this answers null for a file that launched the app,
+    // though UIKit hands the scene its URL, so only a file opened while the app runs reaches Import
+    // (#6036); fix where the scene's launch URL is lost before React Native reads it.
     void Linking.getInitialURL().then(take, () => {});
   }
   const subscription = Linking.addEventListener("url", ({ url }) => take(url));

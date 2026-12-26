@@ -29,15 +29,33 @@ describe("the app's configuration for files", () => {
   it("#6036: offers Clawtrate for a JSON file, such as a shared bot file, and opens a copy of it", () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
     // iOS types a file by the last part of its name: a `.clawtrate-bot.json` file is JSON to it.
-    expect(app.expo.ios.infoPlist.CFBundleDocumentTypes).toEqual([
+    expect(app.expo.ios.infoPlist.CFBundleDocumentTypes).toContainEqual({
+      CFBundleTypeName: "JSON",
+      CFBundleTypeRole: "Viewer",
+      LSHandlerRank: "Alternate",
+      LSItemContentTypes: ["public.json"],
+    });
+    expect(app.expo.ios.infoPlist.LSSupportsOpeningDocumentsInPlace).toBe(false);
+  });
+
+  it('#6036: a .clawtratebot file is a "Clawtrate bot" that Clawtrate opens as its own', () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    const { UTExportedTypeDeclarations, CFBundleDocumentTypes } = app.expo.ios.infoPlist;
+    // One part after the dot, since iOS reads only the last: what's inside is still the bot's JSON.
+    expect(UTExportedTypeDeclarations).toEqual([
       {
-        CFBundleTypeName: "Clawtrate bot",
-        CFBundleTypeRole: "Viewer",
-        LSHandlerRank: "Alternate",
-        LSItemContentTypes: ["public.json"],
+        UTTypeIdentifier: "dev.clawtrate.bot",
+        UTTypeDescription: "Clawtrate bot",
+        UTTypeConformsTo: ["public.json"],
+        UTTypeTagSpecification: { "public.filename-extension": ["clawtratebot"] },
       },
     ]);
-    expect(app.expo.ios.infoPlist.LSSupportsOpeningDocumentsInPlace).toBe(false);
+    expect(CFBundleDocumentTypes).toContainEqual({
+      CFBundleTypeName: "Clawtrate bot",
+      CFBundleTypeRole: "Viewer",
+      LSHandlerRank: "Owner",
+      LSItemContentTypes: ["dev.clawtrate.bot"],
+    });
   });
 
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {
