@@ -159,10 +159,13 @@ function ComputerRow({
 
 export function UpdatesPage({
   waitingMessages,
+  onOpenSending = null,
   onOpenComputer,
   ...reading
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages: string;
+  /** As for `Updates`. */
+  onOpenSending?: (() => void) | null;
   /** Opens a computer's page, in Computers. */
   onOpenComputer: (machine: Machine) => void;
 }) {
@@ -189,6 +192,7 @@ export function UpdatesPage({
           app={
             <Updates
               waitingMessages={waitingMessages}
+              onOpenSending={onOpenSending}
               version={info.version}
               device={platform && DEVICES[platform]}
               {...reading}

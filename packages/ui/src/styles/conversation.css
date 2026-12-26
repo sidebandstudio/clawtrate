@@ -2140,7 +2140,8 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* A message's actions: their sizes, which a byline also keeps room for at its row's end (brief.css),
    at its widest, with react, reply and more. */
-:root {
+:root,
+[data-touch-actions] {
   --msg-action-size: 28px;
   --msg-actions-gap: 2px;
   --msg-actions-pad: 2px;
@@ -2150,7 +2151,8 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
-:root[data-input="touch"] {
+:root[data-input="touch"],
+[data-touch-actions] {
   --msg-actions-gap: 18px;
 }
 
@@ -2507,7 +2509,7 @@ button.reaction {
   }
 }
 
-[data-input="touch"] .msg-actions .icon-button,
+:is([data-input="touch"], [data-touch-actions]) .msg-actions .icon-button,
 [data-input="touch"] .reaction {
   position: relative;
 }
@@ -2526,7 +2528,7 @@ button.reaction {
   min-width: 44px;
 }
 
-[data-input="touch"] .msg-actions .icon-button::after,
+:is([data-input="touch"], [data-touch-actions]) .msg-actions .icon-button::after,
 [data-input="touch"] .reaction::after,
 [data-input="touch"] .reply-quote::after,
 [data-input="touch"] .replies-link::after {

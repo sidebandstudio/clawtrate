@@ -34,7 +34,8 @@ import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
 import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
-import { restartWaitingMessages } from "./update-restart.ts";
+import { keepsSend } from "./kept-sends.ts";
+import { chatStillSending, restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
@@ -341,7 +342,7 @@ export function App({
   // connection (#592).
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
-  const waitingMessages = restartWaitingMessages(state, unsentHere);
+  const waitingMessages = restartWaitingMessages(state, unsentHere, keepsSend);
   const openUpdates = useCallback(() => openSettings("updates"), [openSettings]);
   const railTop = useMemo(
     () => (
@@ -411,6 +412,7 @@ export function App({
       accounts={state.accounts}
       bots={state.bots}
       waitingMessages={waitingMessages}
+      stillSending={chatStillSending(state)}
       updateReading={updated}
       initialSection={openSection}
       initialAccount={openAccount}
