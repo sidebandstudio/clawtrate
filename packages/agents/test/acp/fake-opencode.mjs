@@ -193,6 +193,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ method: "session/update", params });
       deleted = true;
       refuse();
+    } else if (words.includes("is deleted and then")) {
+      // All in one write, so it is read together: it is refused, and only then says what it did.
+      const [late] = /step|thinking|words|question/.exec(words.split("is deleted and then")[1]);
+      const call = { toolCallId: "call-1", title: "bash", kind: "execute" };
+      const content = { type: "text", text: "Late." };
+      const updates = {
+        step: { sessionUpdate: "tool_call", ...call, status: "in_progress" },
+        thinking: { sessionUpdate: "agent_thought_chunk", content },
+        words: { sessionUpdate: "agent_message_chunk", content },
+      };
+      const options = [{ optionId: "reject", kind: "reject_once", name: "Reject" }];
+      const said =
+        late === "question"
+          ? {
+              ...{ id: "late", method: "session/request_permission" },
+              params: { sessionId: SESSION, toolCall: call, options },
+            }
+          : { method: "session/update", params: { sessionId: SESSION, update: updates[late] } };
+      const refused = { id, error: { code: -32603, message: "Internal error" } };
+      deleted = true;
+      answers.delete(id);
+      process.stdout.write(
+        [refused, said]
+          .map((frame) => `${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`)
+          .join(""),
+      );
     } else if (words.includes("works in silence")) setTimeout(end, 400);
     else end();
   }

@@ -1,11 +1,12 @@
 // A run on an ACP agent ends at the program's answer to its prompt (#6070). Of what stands behind it
-// in the same read, only a finished run's words join the reply. Scripted only.
+// in the same read, only a finished run's words join the reply. The rest shows nowhere, but still
+// counts for the checks. Scripted only.
 
 import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { OpenSessionInput } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
@@ -50,6 +51,42 @@ async function run(agent?: AcpAgent) {
   return { acp, session, heard, answer, id };
 }
 
+const ENDS = {
+  "a finished": { result: { stopReason: "end_turn" } },
+  "a failed": { error: { code: -32603, message: "broke" } },
+};
+const THOUGHT = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm" } };
+const STEP = { sessionUpdate: "tool_call", ...CALL, status: "in_progress" };
+const RAN = { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" };
+const LEFT = { sessionUpdate: "current_mode_update", currentModeId: "plan" };
+const spent = (amount: number) => ({
+  sessionUpdate: "usage_update",
+  used: 1,
+  size: 2,
+  cost: { amount, currency: "USD" },
+});
+
+/**
+ * A run of a bot that asks first, whose program is held to the mode "build". Whether it still has
+ * the chat is asked as an empty or failed run ends, and answered by `says`.
+ */
+async function asking() {
+  const acp = new ScriptedAcp();
+  let says = (_: boolean) => {};
+  const gone = vi.fn(() => new Promise<boolean>((resolve) => (says = resolve)));
+  const session = new AcpSession(
+    OPENCODE,
+    { process: acp.process, gone, rulesInForce: async () => [] },
+    { ...BASE, permissionMode: "ask", mode: "build" },
+  );
+  await session.open("1");
+  const heard = new Heard(session);
+  await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+  const { id } = await acp.next("session/prompt");
+  const answer = (how: object) => acp.send({ jsonrpc: "2.0", id, ...how });
+  return { acp, session, heard, answer, gone, says: (is: boolean) => says(is) };
+}
+
 const replies = (heard: Heard, turnId = "t1") =>
   heard.of("message").flatMap((e) => (e.turnId === turnId && !e.streaming ? [e.text] : []));
 
@@ -58,21 +95,24 @@ describe("#6070: what comes behind a prompt's answer", () => {
     ["OpenCode", OPENCODE],
     ["Kiro", KIRO],
     ["GitHub Copilot", COPILOT],
-  ])("#6070: of a finished run on %s, only the words of the same read join the reply, also behind a thought and a step", async (_, agent) => {
-    const { acp, heard, answer } = await run(agent);
-    acp.say("Ans");
-    acp.say("wer.");
-    answer("end_turn");
-    acp.say(" The");
-    acp.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm" } });
-    acp.update({ sessionUpdate: "tool_call", ...CALL, status: "in_progress" });
-    acp.say(" end.");
-    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
-    acp.say(" LATER");
-    await flush();
-    expect(replies(heard)).toEqual(["Answer. The end."]);
-    expect(heard.of("work_item")).toEqual([]);
-  });
+  ])(
+    "#6070: of a finished run on %s, only the words of the same read join the reply, also behind a thought and a step",
+    async (_, agent) => {
+      const { acp, heard, answer } = await run(agent);
+      acp.say("Ans");
+      acp.say("wer.");
+      answer("end_turn");
+      acp.say(" The");
+      acp.update(THOUGHT);
+      acp.update(STEP);
+      acp.say(" end.");
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      acp.say(" LATER");
+      await flush();
+      expect(replies(heard)).toEqual(["Answer. The end."]);
+      expect(heard.of("work_item")).toEqual([]);
+    },
+  );
 
   it("#6070: words and steps are no part of a stopped run", async () => {
     const { acp, session, heard, answer } = await run();
@@ -149,16 +189,9 @@ describe("#6070: what comes behind a prompt's answer", () => {
 
   it("#6070: what the chat has cost so far still counts", async () => {
     const { acp, heard, answer } = await run();
-    const cost = (amount: number) =>
-      acp.update({
-        sessionUpdate: "usage_update",
-        used: 1,
-        size: 2,
-        cost: { amount, currency: "USD" },
-      });
-    cost(0.1);
+    acp.update(spent(0.1));
     answer("end_turn");
-    cost(0.25);
+    acp.update(spent(0.25));
     await heard.ended("t1");
     expect(heard.of("usage")).toMatchObject([
       { turnId: "t1", of: "conversation", count: { cost: { amount: 0.1 } } },
@@ -181,6 +214,136 @@ describe("#6070: what comes behind a prompt's answer", () => {
     expect(replies(heard)).toEqual(["First."]);
     expect(replies(heard, "t2")).toEqual(["LATE Second."]);
   });
+});
+
+describe("#6070: what comes behind the answer still counts for the checks", () => {
+  const RULES_LEFT = { outcome: "failed", failure: { kind: "other", rulesLeft: true } };
+  const RAN_UNASKED = {
+    outcome: "failed",
+    failure: { message: "OpenCode's question could no longer be answered, so its run ended." },
+  };
+
+  it.each(["a finished", "a failed"] as const)(
+    "#6070: %s run of a bot that asks first ends its program when it says it left the rules",
+    async (which) => {
+      const { acp, heard, answer } = await asking();
+      acp.say("Done.");
+      answer(ENDS[which]);
+      acp.update(LEFT);
+      expect(await heard.ended("t1")).toMatchObject(RULES_LEFT);
+      expect(acp.exited).toBe(true);
+    },
+  );
+
+  it("#6070: it does so too in a later read, while the program is asked if it has the chat", async () => {
+    const { acp, heard, answer, gone } = await asking();
+    answer(ENDS["a failed"]);
+    await flush();
+    expect(gone).toHaveBeenCalledTimes(1);
+    acp.update(LEFT);
+    expect(await heard.ended("t1")).toMatchObject(RULES_LEFT);
+    expect(acp.exited).toBe(true);
+  });
+
+  it.each(["a finished", "a failed"] as const)(
+    "#6070: %s run ends its program when a step ran while its question was open",
+    async (which) => {
+      const { acp, heard, answer } = await asking();
+      void acp.ask("session/request_permission", PERMISSION);
+      answer(ENDS[which]);
+      acp.update(RAN);
+      expect(await heard.ended("t1")).toMatchObject(RAN_UNASKED);
+      expect(acp.exited).toBe(true);
+    },
+  );
+
+  it.each([
+    ["in the same read", false],
+    ["while the program is asked if it has the chat", true],
+  ])(
+    "#6070: a step that runs though its question came behind the answer ends the program, %s",
+    async (_, later) => {
+      const { acp, heard, answer } = await asking();
+      answer(ENDS["a failed"]);
+      if (later) await flush();
+      const asked = acp.ask("session/request_permission", PERMISSION);
+      acp.update(RAN);
+      expect((await asked).result).toEqual({ outcome: { outcome: "cancelled" } });
+      expect(await heard.ended("t1")).toMatchObject(RAN_UNASKED);
+      expect(acp.exited).toBe(true);
+    },
+  );
+
+  it.each([
+    ["stays stopped", "execute", { outcome: "stopped" }],
+    ["fails when its file was still to be looked up", "read", RAN_UNASKED],
+  ])(
+    "#6070: a stopped run %s when a step runs though its question came behind the answer",
+    async (_, kind, end) => {
+      const { acp, session, heard, answer } = await asking();
+      void session.interruptTurn();
+      answer({ result: { stopReason: "cancelled" } });
+      void acp.ask("session/request_permission", {
+        ...PERMISSION,
+        toolCall: { ...CALL, kind },
+      });
+      acp.update(RAN);
+      expect(await heard.ended("t1")).toMatchObject(end);
+    },
+  );
+
+  it.each([
+    ["a step", STEP],
+    ["thinking", THOUGHT],
+  ])(
+    "#6070: a failed run whose chat is gone had begun when %s came behind the answer, and doesn't show it",
+    async (_, late) => {
+      const { acp, heard, answer, says } = await asking();
+      answer(ENDS["a failed"]);
+      acp.update(late);
+      await flush();
+      says(true);
+      expect(await heard.ended("t1")).toMatchObject({
+        failure: { conversationGone: true, acted: true },
+      });
+      expect(heard.of("work_item")).toEqual([]);
+    },
+  );
+
+  it("#6070: it had begun too when a question came there", async () => {
+    const { acp, heard, answer, says } = await asking();
+    answer(ENDS["a failed"]);
+    void acp.ask("session/request_permission", PERMISSION);
+    await flush();
+    says(true);
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: { conversationGone: true, acted: true },
+    });
+  });
+
+  it("#6070: a failed run whose chat is gone had not begun when nothing came", async () => {
+    const { heard, answer, says } = await asking();
+    answer(ENDS["a failed"]);
+    await flush();
+    says(true);
+    const { failure } = (await heard.ended("t1")) as { failure?: object };
+    expect(failure).toMatchObject({ conversationGone: true });
+    expect(failure).not.toHaveProperty("acted");
+  });
+
+  it.each(["a finished", "a failed"] as const)(
+    "#6070: the cost in a later read isn't %s run's, though its program is still asked if it has the chat",
+    async (which) => {
+      const { acp, heard, answer, gone, says } = await asking();
+      answer(ENDS[which]);
+      await flush();
+      expect(gone).toHaveBeenCalledTimes(1);
+      acp.update(spent(0.5));
+      says(false);
+      await heard.ended("t1");
+      expect(heard.of("usage")).toEqual([]);
+    },
+  );
 });
 
 /** The real reading of a program's output, whose program answers a prompt with `reads`. */
