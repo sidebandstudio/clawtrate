@@ -401,6 +401,10 @@ for (const size of [WIDE, PHONE])
       await field.press("Enter");
       await expect(reader(page).locator(".find-count")).toHaveText("2 of 2");
       expect(await position()).toMatchObject({ clear: true, inside: true });
+      await page.mouse.move(0, 0);
+      await settle(page);
+      const pane = page.locator(".work-sections");
+      await expect(pane).toHaveScreenshot(`compare-find-next-dark-${size.name}.png`);
     });
 
     test("F-638: unwrapped and scrolled fully right, a short row keeps its number and sign in view", async ({
