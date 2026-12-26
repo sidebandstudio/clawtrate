@@ -68,74 +68,66 @@
   ${endif}
 !macroend
 
-; electron-builder finds a running app with PowerShell before it replaces files
-; (allowOnlyOneInstallerInstance.nsh in app-builder-lib 26.18.1). Its command holds the install
-; folder between single quotes, so a straight or curly quote in the folder's name breaks it, and
-; it counts the matches, which Windows PowerShell 5.1 gives no count for when there is one. So
-; customCheckAppRunning, the template's hook, is its _CHECK_APP_RUNNING with only its two
-; PowerShell steps replaced. The folder reaches PowerShell in an environment variable, never as
-; part of the command. A program counts when it runs from inside that folder, not from one whose
-; name only begins the same, unless Windows says it belongs to another account. If the search
-; itself fails, the installer uses the template's own steps for when PowerShell can't be used:
-; they find and end every Clawtrate.exe of this user, which can close another copy, but the
-; installer never goes on as if nothing ran. test/update/windows-install.test.ts fails if the
-; template changes.
-
-; The template declares these only without the hook.
+; The pinned template's close and retry sequence, with a search limited to this account's
+; Clawtrate.exe in this folder. Hold each process open while checking its path and owner and
+; stopping it, so that a reused PID cannot select another process. Windows PowerShell 5.1 needs
+; the array even for one match. The folder is data, never part of the command.
 !include "getProcessInfo.nsh"
 Var pid
 
-; Every step's start: the running programs from inside the folder, for this user as far as
-; Windows shows the owner.
-!define CLAWTRATE_RUNNING "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\') + '\'; $$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $$found = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, 'CurrentCultureIgnoreCase') -and (-not ($$o = Invoke-CimMethod -InputObject $$_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue) -or $$o.ReturnValue -ne 0 -or $$o.Sid -eq $$me) })"
+!define CLAWTRATE_RUNNING "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\') + '\Clawtrate.exe'; $$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $$found = @(Get-CimInstance Win32_Process -ErrorAction Stop | ? { [string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') } | % { $$p = [Diagnostics.Process]::GetProcessById($$_.ProcessId); if (-not $$p.Handle) { throw }; $$c = Get-CimInstance -InputObject $$_ -ErrorAction Stop; if (-not [string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { throw }; $$o = Invoke-CimMethod -InputObject $$c -MethodName GetOwnerSid -ErrorAction Stop; if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p })"
 
-; Runs COMMAND after that start, with the folder in CLAWTRATE_INSTALL_DIR only while it runs, and
-; leaves PowerShell's exit code on the stack: 2 when the search failed.
+; Leaves the exit code on the stack. A failed search must never mean the app is closed.
 !macro CLAWTRATE_POWERSHELL COMMAND
   Push $0
   StrCpy $0 $INSTDIR
-  System::Call 'kernel32::SetEnvironmentVariable(t "CLAWTRATE_INSTALL_DIR", t r0)'
-  Pop $0
-  nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { ${CLAWTRATE_RUNNING}; ${COMMAND} } catch { exit 2 }"`
-  System::Call 'kernel32::SetEnvironmentVariable(t "CLAWTRATE_INSTALL_DIR", p 0)'
-!macroend
-
-; The template's FIND_PROCESS: 0 in _RETURN when the app runs.
-!macro CLAWTRATE_FIND_PROCESS _FILE _RETURN
-  ${if} $IsPowerShellAvailable == 0
-    !insertmacro CLAWTRATE_POWERSHELL "if ($$found.Count -gt 0) { exit 0 } else { exit 3 }"
-    Pop ${_RETURN}
-    ${if} ${_RETURN} == 3
-      StrCpy ${_RETURN} 1
-    ${elseif} ${_RETURN} != 0
-      StrCpy $IsPowerShellAvailable 1
-    ${endIf}
-  ${endIf}
-  ${if} $IsPowerShellAvailable != 0
-    !insertmacro FIND_PROCESS "${_FILE}" ${_RETURN}
-  ${endIf}
-!macroend
-
-; The template's KILL_PROCESS: Stop-Process for each, with -Force when _FORCE is 1, as it does.
-!macro CLAWTRATE_KILL_PROCESS _FILE _FORCE
-  ${if} $IsPowerShellAvailable == 0
-    Push $0
-    ${if} ${_FORCE} == 1
-      StrCpy $0 "-Force"
-    ${else}
-      StrCpy $0 ""
-    ${endIf}
-    !insertmacro CLAWTRATE_POWERSHELL "$$found | % { Stop-Process -Id $$_.ProcessId $0 }"
+  System::Call 'kernel32::SetEnvironmentVariable(t "CLAWTRATE_INSTALL_DIR", t r0) i.r0'
+  ${if} $0 == 0
     Pop $0
-    Pop $0
+    Push 2
   ${else}
-    !insertmacro KILL_PROCESS "${_FILE}" ${_FORCE}
+    Pop $0
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { ${CLAWTRATE_RUNNING}; ${COMMAND} } catch { exit 2 }"`
+    System::Call 'kernel32::SetEnvironmentVariable(t "CLAWTRATE_INSTALL_DIR", p 0)'
   ${endIf}
+!macroend
+
+!macro CLAWTRATE_FIND_PROCESS _FILE _RETURN
+  !insertmacro CLAWTRATE_POWERSHELL "if ($$found.Count -gt 0) { exit 0 } else { exit 3 }"
+  Pop ${_RETURN}
+  ${if} ${_RETURN} == 3
+    StrCpy ${_RETURN} 1
+  ${elseif} ${_RETURN} != 0
+    Goto clawtrateAsk
+  ${endIf}
+!macroend
+
+!macro CLAWTRATE_KILL_PROCESS _FILE _FORCE
+  Push $0
+  ${if} ${_FORCE} == 1
+    StrCpy $0 "-Force"
+  ${else}
+    StrCpy $0 ""
+  ${endIf}
+  !insertmacro CLAWTRATE_POWERSHELL "$$found | % { if (-not $$_.HasExited) { Stop-Process -InputObject $$_ $0 -ErrorAction Stop } }"
+  Pop $R0
+  Pop $0
+  StrCmp $R0 0 +2
+    Goto clawtrateAsk
 !macroend
 
 ; Copied from the template's _CHECK_APP_RUNNING, with the two steps above in place of its own.
 !macro customCheckAppRunning
+  ; An update runs the previous uninstaller silently, even after an interactive Retry.
+  ; It checks its own file again without another search or closing any more processes.
+  !ifdef BUILD_UNINSTALLER
+    ${if} ${isUpdated}
+      Goto clawtrateCheckFile
+    ${endIf}
+  !endif
   !insertmacro IS_POWERSHELL_AVAILABLE
+  StrCmp $IsPowerShellAvailable 0 +2
+    Goto clawtrateAsk
   ${GetProcessInfo} 0 $pid $1 $2 $3 $4
   ${if} $3 != "${APP_EXECUTABLE_FILENAME}"
     ${if} ${isUpdated}
@@ -187,13 +179,34 @@ Var pid
         # Ask user to close it manually
         ${if} $R1 > 1
           MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY loop
-          Quit
+          Goto clawtrateCancel
         ${else}
           Goto loop
         ${endIf}
       not_running:
     ${endIf}
   ${endIf}
+
+  Goto clawtrateCheckFile
+
+  clawtrateAsk:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY clawtrateCheckFile
+  clawtrateCancel:
+    SetErrorLevel 2
+    Quit
+
+  clawtrateCheckFile:
+    ; GENERIC_WRITE, no sharing, OPEN_EXISTING. Never create or truncate the app.
+    StrCpy $0 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    System::Call 'kernel32::CreateFileW(w r0, i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r1 ?e'
+    Pop $2
+    ${if} $1 != -1
+      System::Call 'kernel32::CloseHandle(p r1)'
+    ${elseif} $2 != 2
+    ${andIf} $2 != 3
+      ; Only a missing file or folder also lets the install proceed.
+      Goto clawtrateAsk
+    ${endIf}
 !macroend
 
 ; Distinguish the signed setup container from the app and its uninstaller.
