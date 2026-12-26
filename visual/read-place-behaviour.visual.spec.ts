@@ -403,15 +403,19 @@ test("#1503: returning to a file opened from a change keeps Source and its line 
   await expect(changes).toHaveAttribute("aria-selected", "true");
 });
 
-test("#1503: returning from Details rereads a workspace file and resets its view and line only when its contents change", async ({
-  page,
-}) => {
+async function openWorkspaceNote(page: Page) {
   await openFixture(page, `${FILES}&files=loaded`, "dark");
   await onEngine(page);
   await longNote(page, 80, "long-1");
   await listed(page);
   await page.getByRole("button", { name: "Otto's workspace, all files, by folder" }).click();
   await openRow(page, "inventory.md");
+}
+
+test("#1503: returning from Details rereads a workspace file and resets its view and line only when its contents change", async ({
+  page,
+}) => {
+  await openWorkspaceNote(page);
   await tab(page, "Source").click();
   await scrollTo(page, ".code-line", 60);
 
@@ -444,4 +448,80 @@ test("#1503: returning from Details rereads a workspace file and resets its view
   await expect(tab(page, "Preview")).toHaveAttribute("aria-selected", "true");
   await settle(page);
   expect(await page.evaluate(() => document.querySelector(".work-sections")!.scrollTop)).toBe(0);
+});
+
+test("#1503: a Find match deep in a changed workspace file cannot move it off the start", async ({
+  page,
+}) => {
+  await openWorkspaceNote(page);
+  const reader = fileReader(page);
+  await reader.getByRole("button", { name: "Find in this file" }).click();
+  await reader.getByRole("textbox", { name: "Find in this file" }).fill("Shelf 60 holds");
+  await expect(reader.getByTestId("reader-find")).toContainText("1 of 1");
+  const scroll = () => page.locator(".work-sections").evaluate((pane) => pane.scrollTop);
+  await expect.poll(scroll).toBeGreaterThan(1000);
+
+  await page.getByRole("tab", { name: "Details" }).click();
+  await longNote(page, 90, "long-2");
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(reader.locator(".reader-preview > .md > *")).toHaveCount(181);
+  await settle(page);
+  expect(await scroll()).toBe(0);
+  await expect(reader.getByTestId("reader-find")).toHaveCount(0);
+});
+
+test("#1503: rereading an unchanged workspace PDF leaves Find on its page and focus in the message field", async ({
+  page,
+}) => {
+  await openFixture(page, `${FILES}&files=covers&wifi=off`, "dark");
+  await onEngine(page);
+  await listed(page);
+  // Give the workspace's receipts.pdf the fixture ledger's six pages.
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    let reads = 0;
+    fixture.invoke = async (command) => {
+      if (command.type !== "readWorkspaceFile" || command.path !== "notes/receipts.pdf")
+        return invoke(command);
+      const result = await invoke({ ...command, path: "report/ledger.pdf" });
+      reads += 1;
+      // A new timestamp lets the check wait for the second read without changing the bytes.
+      const updatedAt = reads === 1 ? null : Date.now();
+      return { ...result, facts: { ...(result.facts as object), updatedAt } };
+    };
+  });
+  await page.getByRole("button", { name: "Otto's workspace, all files, by folder" }).click();
+  await page.getByRole("button", { name: /^notes,/ }).click();
+  const opened = page.waitForEvent("worker", (worker) => worker.url().includes("pdf.worker"));
+  await openRow(page, "receipts.pdf");
+  const pdf = await opened;
+  const reader = fileReader(page);
+  const find = reader.getByRole("textbox", { name: "Find in this file" });
+  await reader.getByRole("button", { name: "Find in this file" }).click();
+  await find.fill("page 4");
+  const current = reader.getByRole("textbox", { name: "Go to page" });
+  await expect(current).toHaveValue("4");
+  const meta = reader.locator(".reader-meta");
+  const before = await meta.innerText();
+  await page.getByRole("tab", { name: "Details" }).click();
+  await page.evaluate(() => ((globalThis as { fileReadsHeld?: boolean }).fileReadsHeld = true));
+  await page.getByRole("tab", { name: "Library" }).click();
+  const composer = page.getByTestId("composer-input");
+  await composer.focus();
+  await page.evaluate(() => ((globalThis as { fileReadsHeld?: boolean }).fileReadsHeld = false));
+  await expect(meta).not.toHaveText(before);
+  await settle(page);
+  await expect(current).toHaveValue("4");
+  await expect(find).toHaveValue("page 4");
+  await expect(composer).toBeFocused();
+  expect(page.workers()).toContain(pdf);
+
+  // Different bytes still open a new document.
+  await page.getByRole("tab", { name: "Details" }).click();
+  await page.evaluate(() => ((globalThis as { ledgerChanged?: boolean }).ledgerChanged = true));
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(reader.locator(".pdf-page").first()).toContainText("Ledger, revised");
+  await expect(current).toHaveValue("1");
+  await expect(find).toHaveCount(0);
 });
