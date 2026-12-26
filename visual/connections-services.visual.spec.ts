@@ -946,6 +946,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(title(page)).toHaveText("Advanced");
       });
 
+      test("#5506: Change bot shows descriptions unless a bot is unavailable or already answers", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await service(page, "discord", "Discord");
+        await page.getByRole("button", { name: "Change bot, #rota" }).click();
+        const pick = page.getByTestId("link-pick");
+        await expect(pick.getByRole("radio", { name: /^Otto/ })).toHaveAccessibleName(
+          "Otto home server operations",
+        );
+        await expect(pick.getByRole("radio", { name: /^Pip/ })).toHaveAccessibleName(
+          "Pip answers now",
+        );
+        await expect(pick.getByRole("radio", { name: /^Marlow/ })).toHaveAccessibleName(
+          "Marlow Runs on Codex. Not available here yet.",
+        );
+      });
+
       test("#4187: Change bot asks which bot, then confirms the move before it is made", async ({
         page,
       }) => {
