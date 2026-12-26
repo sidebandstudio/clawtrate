@@ -100,6 +100,7 @@ import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./m
 import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
+import { computersWords } from "../settings/computers-words.ts";
 import { AddComputer, botsNamed, botsOf, ComputersList } from "../settings/ComputersPage.tsx";
 import { PEOPLE_WORDS } from "../settings/people-words.ts";
 
@@ -913,6 +914,7 @@ export function MachinePage({
     engineUpdate,
     botHomeId,
     botHomes,
+    pendingRemovals,
     connections,
     joining,
     workMachines = [],
@@ -1089,6 +1091,11 @@ export function MachinePage({
   return (
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
+      {machine.homeId && pendingRemovals?.some(({ homeId }) => homeId === machine.homeId) && (
+        <p className="settings-note" role="status">
+          {computersWords.pendingRemoval(homeInside(machine))}
+        </p>
+      )}
       {/* On this Mac's own page too: the app may be a device of its background engine. */}
       {machine.current && (
         <OwnMark

@@ -224,6 +224,80 @@ describe("checking the list before removing a device", () => {
     await queue.flush();
   };
 
+  it("#6058: a reservation or a saved sign-in shows no notice and a forgotten computer moves its notice to the list", async () => {
+    const store = sealedComputerStore(join(tempDir("kept-"), "store"), null);
+    const queue = store.cancelled!;
+    const slot = queue.reserve("Study", "ssh");
+    if ("waiting" in slot) throw new Error("Full too soon");
+    const page = () => "study-page";
+    expect(queue.pending(page)).toEqual([]);
+    slot.remember({
+      engineId: kept.engineId,
+      key: "A".repeat(43),
+      deviceId: kept.device.id,
+      token: kept.device.token,
+    });
+    expect(queue.pending(page)).toEqual([]);
+    slot.release();
+    expect(queue.pending(page)).toEqual([{ homeId: "study-page" }]);
+    expect(queue.pending(() => undefined)).toEqual([{ computer: "Study" }]);
+    await store.save(kept);
+    expect(queue.pending(page)).toEqual([]);
+  });
+
+  it("#6058: confirmation during a delayed startup read cannot bring back the removal notice", async () => {
+    const path = join(tempDir("kept-"), "machine");
+    await pending(path);
+    const { box: sealer } = box();
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let first = true;
+    const queue = sealedMachineStore(path, {
+      ...sealer,
+      async decrypt(bytes) {
+        if (first) {
+          first = false;
+          reading.resolve();
+          await release.promise;
+        }
+        return sealer.decrypt(bytes);
+      },
+    }).cancelled!;
+    const changed = Promise.withResolvers<void>();
+    const stop = queue.follow(changed.resolve);
+    try {
+      await reading.promise;
+      const dial = () => {
+        const socket: EngineSocket = {
+          readyState: 1,
+          onopen: null,
+          onclose: null,
+          onerror: null,
+          onmessage: null,
+          send(data) {
+            const frame = JSON.parse(data);
+            const reply =
+              frame.t === "hello"
+                ? { t: "welcome", engineId: kept.engineId, protocol: frame.protocol }
+                : { t: "answer", id: frame.id, ok: false, reason: "No such device." };
+            this.onmessage?.({ data: JSON.stringify(reply) } as never);
+          },
+          close() {},
+        };
+        queueMicrotask(() => socket.onopen?.(undefined as never));
+        return socket;
+      };
+      await queue.retry(kept.engineId, dial, 1000, AbortSignal.timeout(5000));
+      expect(readdirSync(dirname(path))).toEqual([]);
+      release.resolve();
+      expect(await settlesWithin(changed.promise, STILL_WAITING_MS)).toBe(false);
+      expect(queue.pending(() => undefined)).toEqual([]);
+    } finally {
+      release.resolve();
+      stop();
+    }
+  });
+
   it("#6058: a locked launch protects the device a later write restores from a copy", async () => {
     const dir = tempDir("kept-");
     const path = join(dir, "store");

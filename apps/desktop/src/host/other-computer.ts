@@ -58,7 +58,7 @@ import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { cancelledDevices, revokeCancelled } from "./cancelled-devices.ts";
+import { cancelledDevices, NO_SUCH_DEVICE, revokeCancelled } from "./cancelled-devices.ts";
 import { asksForLan } from "./held-back.ts";
 import { showsKey } from "./key-way.ts";
 import { lanSocket, waysIn, type LanWays, type Missed } from "./lan-way.ts";
@@ -94,8 +94,6 @@ export const LIST_WAIT_MS = 2_000;
 export const SEEN_CODES = 8;
 /** How long Forget waits for the other engine, to be let in and to take the revoke. */
 export const REVOKE_WAIT_MS = 5_000;
-/** The engine's exact words for a session it no longer has. */
-const NO_SUCH_DEVICE = "No such device.";
 
 /**
  * What is kept of the other computer: its address, this device's session there, and its name. One
@@ -756,6 +754,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   /** `retry`: on a machine reached over SSH, keep its engine running first; nothing here. */
   phoneCode(retry?: boolean): Promise<OtherComputerPhoneCode>;
   pairings(): Map<string, string>;
+  /** The listed computer that can retry this app's recorded cancellation. */
+  removalHome(engineId: string, key: string, via?: string): string | undefined;
   /** Paired devices: the client in use, and this app's device there while that is the kept one's. */
   devicesOn(): DevicesOn | null;
   /**
@@ -876,7 +876,13 @@ export async function revokeDevice(
   ]);
   clearTimeout(timer);
   client.stop();
-  return answers?.every((answer) => answer.status === "fulfilled") ?? false;
+  return (
+    answers?.every(
+      (answer) =>
+        answer.status === "fulfilled" ||
+        (answer.reason instanceof EngineRefusal && answer.reason.reason === NO_SUCH_DEVICE),
+    ) ?? false
+  );
 }
 
 /**
@@ -1110,8 +1116,17 @@ export async function pairByCode(options: {
     const session = () => {
       const engineId = client.state.connection.gatewayId;
       const pin = key ?? client.engineKey;
+      const computer =
+        here === true ? "this Mac" : shownComputer(client.state.connection.gatewayName ?? "");
       return paired && engineId && pin
-        ? { engineId, key: pin, deviceId: paired.id, token: paired.token, ...(via && { via }) }
+        ? {
+            engineId,
+            key: pin,
+            deviceId: paired.id,
+            token: paired.token,
+            ...(via && { via }),
+            ...(computer && { computer }),
+          }
         : null;
     };
     const discard = async (entry: ReturnType<typeof session>, closing: boolean) => {
@@ -2345,6 +2360,19 @@ export async function withOtherComputer(
       for (const remote of remotes.values())
         if (!ended(remote)) clients.set(remote.id, remote.client);
       return clients;
+    },
+    removalHome(engineId, key, via) {
+      if (local.joined?.engineId === engineId && localClient.engineKey === key) return localId;
+      for (const { id, kept, client } of remotes.values()) {
+        if (kept.engineId !== engineId || (kept.lan?.pin ?? kept.key ?? client.engineKey) !== key)
+          continue;
+        if (
+          via === (kept.lan ? "lan" : engineUrl(kept.host)) ||
+          (via === undefined && isHere(kept))
+        )
+          return id;
+      }
+      return undefined;
     },
     pairings() {
       const pairings = new Map<string, string>();

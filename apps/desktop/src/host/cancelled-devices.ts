@@ -14,10 +14,12 @@ type Cancelled = {
   token: string;
   /** A setup code's address or the LAN listener. Absent for SSH and codes made without a host. */
   via?: string;
+  /** A display name, never the setup link. Older records have none. */
+  computer?: string;
 };
 type Pending = Cancelled & { origin?: "ssh" | "code" };
 type Saved = { engineId?: string; device: { id: string; token: string } };
-const kept = (list: Saved[], entry: Cancelled) =>
+const kept = (list: Saved[], entry: Pick<Cancelled, "engineId" | "deviceId">) =>
   list.some(
     ({ device, engineId }) =>
       device.token !== "" &&
@@ -25,6 +27,8 @@ const kept = (list: Saved[], entry: Cancelled) =>
       (engineId === undefined || engineId === entry.engineId),
   );
 const MAX_PENDING = 100;
+/** The engine's answer when the device has already gone. */
+export const NO_SUCH_DEVICE = "No such device.";
 export type RemovalSlot = {
   remember(entry: Cancelled): void;
   release(): void;
@@ -66,7 +70,7 @@ export async function revokeCancelled(
         asked = true;
         send({ t: "call", id: "cancel", kind: "device.revoke", payload: { deviceId } });
       } else if (asked && frame.t === "answer" && frame.id === "cancel") {
-        resolve(frame.ok === true);
+        resolve(frame.ok === true || (frame.ok === false && frame.reason === NO_SUCH_DEVICE));
       }
     } catch {
       failed();
@@ -84,9 +88,9 @@ export async function revokeCancelled(
 
 const hash = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 32);
 
-/** The device hash, optionally followed by the UUID of an interrupted write. */
+/** Engine and device hashes, optionally followed by the UUID of an interrupted write. */
 const REMOVAL =
-  /^[a-f0-9]{32}(?:\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})?$/;
+  /^[a-f0-9]{32}-[a-f0-9]{32}(?:\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})?$/;
 
 /** One sealed file per cancellation, so another computer's try never rewrites it. */
 export function cancelledDevices(path: string, box: SecretBox | null) {
@@ -108,9 +112,80 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       signal.removeEventListener("abort", stop);
     }
   };
-  const prefix = (engineId: string) => `${basename(path)}.cancelled-${hash(engineId)}-`;
-  const file = ({ engineId, deviceId }: Cancelled) => prefix(engineId) + hash(deviceId);
+  const base = `${basename(path)}.cancelled-`;
+  const prefix = (engineId: string) => `${base}${hash(engineId)}-`;
+  const finalName = (name: string) => name.slice(0, base.length + 65);
+  const sealedFiles = async (start: string) => {
+    if (!box) return [];
+    const files = await readdir(dirname(path), { withFileTypes: true }).catch(() => []);
+    return files
+      .filter(
+        (item) =>
+          item.isFile() &&
+          item.name.startsWith(start) &&
+          REMOVAL.test(item.name.slice(base.length)),
+      )
+      .map((item) => item.name);
+  };
+  const file = ({ engineId, deviceId }: Pick<Cancelled, "engineId" | "deviceId">) =>
+    prefix(engineId) + hash(deviceId);
   const at = (name: string) => join(dirname(path), name);
+
+  // A sealed removal outlives its reservation. Keep only what identifies its computer,
+  // without retaining the sign-in or showing anything during the first removal attempt.
+  const notices = new Map<string, Omit<Cancelled, "token"> & { trying: boolean }>();
+  let changed: (() => void) | undefined;
+  let reading: string | undefined;
+  const note = ({ token: _, ...entry }: Pending, trying: boolean) => {
+    const notice = { ...entry, trying };
+    notices.set(file(entry), notice);
+    return notice;
+  };
+  const clear = (name: string) => {
+    if (reading === name) reading = undefined;
+    const notice = notices.get(name);
+    if (notices.delete(name) && !notice?.trying) changed?.();
+  };
+  const unseal = async (name: string, final: string, signal: AbortSignal) => {
+    if (!box || !(await box.available()) || signal.aborted) return;
+    const entry = JSON.parse(await box.decrypt(await readFile(at(name)))) as Pending;
+    if (
+      typeof entry.engineId === "string" &&
+      entry.engineId &&
+      typeof entry.key === "string" &&
+      PIN_PATTERN.test(entry.key) &&
+      typeof entry.token === "string" &&
+      entry.token &&
+      typeof entry.deviceId === "string" &&
+      entry.deviceId &&
+      file(entry) === final
+    )
+      return entry;
+  };
+  const restore = async (signal: AbortSignal) => {
+    for (const name of await sealedFiles(base)) {
+      if (signal.aborted) return;
+      const final = finalName(name);
+      if (notices.has(final) || writes.has(final)) continue;
+      reading = final;
+      try {
+        const entry = await unseal(name, final, signal);
+        if (!entry || signal.aborted) continue;
+        const saved = await savedBeforeRemoval(
+          signal,
+          entry.origin === "ssh" && entry.via === undefined,
+        );
+        // A retry may have finished while secure storage was opening this file.
+        if (signal.aborted || reading !== final || !saved || kept(saved, entry)) continue;
+        note(entry, false);
+        changed?.();
+      } catch {
+        // An unreadable file says nothing about a particular device.
+      } finally {
+        reading = undefined;
+      }
+    }
+  };
 
   const track = (name: string, task: Promise<void>) => {
     const writing: Promise<void> = task
@@ -143,16 +218,43 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   };
   const forget = (entry: Cancelled) => {
     const name = file(entry);
+    clear(name);
     if (!held.delete(name) && box) return track(name, rm(at(name), { force: true }));
   };
 
   return {
+    follow(refresh: () => void) {
+      const stop = new AbortController();
+      changed = refresh;
+      void restore(stop.signal);
+      return () => {
+        stop.abort();
+        changed = undefined;
+      };
+    },
+    pending(homeOf: (engineId: string, key: string, via?: string) => string | undefined) {
+      const result: { homeId?: string; computer?: string }[] = [];
+      for (const { trying, engineId, key, via, computer } of notices.values()) {
+        if (trying) continue;
+        const homeId = homeOf(engineId, key, via);
+        if (homeId) {
+          if (!result.some((item) => item.homeId === homeId)) result.push({ homeId });
+        } else {
+          const name = typeof computer === "string" && computer.trim() ? computer : undefined;
+          if (!result.some((item) => !item.homeId && item.computer === name))
+            result.push(name ? { computer: name } : {});
+        }
+        if (result.length === MAX_PENDING) break;
+      }
+      return result;
+    },
     /** A saved device wins over a stale pending removal. Null means the list is locked. */
     protect(read: (ssh: boolean) => Promise<Saved[] | null>) {
       protectedList = read;
     },
     saved(list: Saved[]) {
       for (const { entry } of held.values()) if (entry && kept(list, entry)) forget(entry);
+      for (const [name, notice] of notices) if (kept(list, notice)) clear(name);
     },
     get full() {
       return held.size >= MAX_PENDING;
@@ -169,13 +271,21 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       }
       const id = randomUUID();
       held.set(id, { computer });
+      let notice: ReturnType<typeof note> | undefined;
       return {
         release() {
           held.delete(id);
+          if (notice?.trying) {
+            notice.trying = false;
+            if (notices.has(file(notice))) changed?.();
+          }
         },
         remember(device) {
           if (!held.delete(id)) return;
-          const entry = origin ? { ...device, origin } : device;
+          const entry = origin
+            ? { ...device, origin, ...(origin === "ssh" && { computer }) }
+            : device;
+          notice = note(entry, true);
           const name = file(entry);
           held.set(name, { computer, entry });
           seal(name, entry);
@@ -206,35 +316,19 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     ) {
       const start = prefix(engineId);
       const names = new Set([...held.keys()].filter((name) => name.startsWith(start)));
-      if (box) {
-        const files = await readdir(dirname(path), { withFileTypes: true }).catch(() => []);
-        for (const file of files) {
-          const { name } = file;
-          if (file.isFile() && name.startsWith(start) && REMOVAL.test(name.slice(start.length)))
-            names.add(name);
-        }
-      }
+      for (const name of await sealedFiles(start)) names.add(name);
       for (const name of names) {
         if (signal.aborted) return;
         // One app owns this data folder. A temporary file outside its live writes may be
         // complete if the previous run stopped just before rename. Verify it like the final file.
-        const final = name.slice(0, start.length + 32);
+        const final = finalName(name);
         if (name !== final && writes.has(final)) continue;
         try {
           let entry = held.get(name)?.entry;
           if (entry) seal(name, entry);
           else {
-            if (!box || !(await box.available()) || signal.aborted) continue;
-            entry = JSON.parse(await box.decrypt(await readFile(at(name)))) as Pending;
-            if (
-              entry.engineId !== engineId ||
-              typeof entry.key !== "string" ||
-              !PIN_PATTERN.test(entry.key) ||
-              typeof entry.token !== "string" ||
-              typeof entry.deviceId !== "string" ||
-              file(entry) !== final
-            )
-              continue;
+            entry = await unseal(name, final, signal);
+            if (!entry || entry.engineId !== engineId) continue;
           }
           // A different listener can refuse a live session as an unknown credential.
           const { via } = entry;
@@ -250,7 +344,10 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
             (await revokeCancelled(entry, (key) => dial(key, via), waitMs, signal, true))
           ) {
             if (name === final) await forget(entry);
-            else await rm(at(name), { force: true });
+            else {
+              clear(final);
+              await rm(at(name), { force: true });
+            }
           }
         } catch {
           // Keep it for the next connection. This one can still go ahead.

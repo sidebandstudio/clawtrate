@@ -378,6 +378,7 @@ describe("bots on another computer", () => {
     const other = await otherComputer();
     const dir = tempDir("kept-");
     const store = () => sealedComputerStore(join(dir, "machine"), fakeBox());
+    const first = store();
     const { code, key } = (await other.owner.call("device.code.create", { host: null })) as {
       code: string;
       key: string;
@@ -385,7 +386,7 @@ describe("bots on another computer", () => {
     const runtime = await withOtherComputer({
       local,
       store: {
-        ...store(),
+        ...first,
         save: async () => {
           throw new Error("No room");
         },
@@ -408,6 +409,7 @@ describe("bots on another computer", () => {
     });
     await runtime.written();
     expect(await other.devices()).toHaveLength(1);
+    expect(first.cancelled!.pending(runtime.removalHome)).toEqual([{ computer: "studio" }]);
     const queue = store().cancelled!;
     const engine = other.owner.state.connection.gatewayId!;
     const tunnel = vi.fn(() => refusingSocket("credential"));
@@ -472,6 +474,12 @@ describe("bots on another computer", () => {
     await runtime.written();
     expect(await store().load()).toEqual(before);
     expect(await other.devices()).toHaveLength(2);
+    const home = runtime.client.state.botHomes!.find((home) => home.kind === "code")!;
+    expect(saved.cancelled!.pending(runtime.removalHome)).toEqual([{ homeId: home.id }]);
+    const engineId = other.owner.state.connection.gatewayId!;
+    const route = `ws://${other.host}/ws`;
+    expect(runtime.removalHome(engineId, "A".repeat(43), route)).toBeUndefined();
+    expect(runtime.removalHome("different", other.owner.engineKey!, route)).toBeUndefined();
     runtime.client.stop();
     const next = await app(local, store());
     await connectedTo(next.runtime, "studio");

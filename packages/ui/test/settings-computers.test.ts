@@ -258,7 +258,11 @@ const away = (here: Partial<BotHome> = {}): BotHome[] => [
 ];
 
 /** This Mac's page, drawn as in a window; what it sent, answered only by `answer`. */
-async function herePage(homes: BotHome[], more: Partial<ClawtrateState["connection"]> = {}) {
+async function herePage(
+  homes: BotHome[],
+  more: Partial<ClawtrateState["connection"]> = {},
+  pendingRemovals?: ClawtrateState["pendingRemovals"],
+) {
   const sent: BridgeCommand[] = [];
   let answer!: () => void;
   const ask = (command: BridgeCommand) => {
@@ -267,7 +271,11 @@ async function herePage(homes: BotHome[], more: Partial<ClawtrateState["connecti
       answer = () => resolve(true);
     });
   };
-  const state = { ...stateOf(homes, true, more), engineAgents: [] };
+  const state = {
+    ...stateOf(homes, true, more),
+    engineAgents: [],
+    ...(pendingRemovals && { pendingRemovals }),
+  };
   const machine = machinesOf(state.connection, [], undefined, homes).find(
     ({ kind }) => kind === "here",
   )!;
@@ -301,6 +309,31 @@ async function herePage(homes: BotHome[], more: Partial<ClawtrateState["connecti
     act(() => (buttons()[at]!.props.onClick as (event: object) => void)({}));
   return { html, sent, buttons, press, answer: () => act(async () => answer()) };
 }
+
+it("#6058: only a listed computer's own page says that its cancelled device still awaits removal", async () => {
+  const homes = away({ name: "Studio", called: "Studio" });
+  const pendingRemovals = [{ homeId: "here" }];
+  const page = await herePage(homes, {}, pendingRemovals);
+  expect(page.html).toContain(
+    "This device wasn't removed yet. Clawtrate tries again when it next connects to Studio.",
+  );
+  expect(page.html).not.toContain("You can also remove it");
+  expect(page.buttons()).toHaveLength(1);
+  expect(draw(homes, { ...stateOf(homes), pendingRemovals })).not.toContain("wasn't removed");
+  const other = await herePage(homes, {}, [{ homeId: "studio" }]);
+  expect(other.html).not.toContain("wasn't removed");
+});
+
+it("#6058: Computers explains manual removal for an unlisted computer, also when its name is unknown", () => {
+  const state = { ...stateOf(), pendingRemovals: [{ computer: "Studio" }, {}] };
+  const list = draw(HOMES, state);
+  for (const name of ["Studio", "that computer"]) {
+    expect(list).toContain(
+      `This device wasn't removed yet. Clawtrate tries again when it next connects to ${name}. You can also remove it on ${name}, in its list of devices.`,
+    );
+  }
+  expect(draw()).not.toContain("wasn't removed");
+});
 
 describe("#4657: Switch is on each computer's own page", () => {
   it("#4657: no computer's row has Switch, each opens its page, and an offline one keeps Retry", async () => {
