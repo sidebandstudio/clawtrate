@@ -139,7 +139,7 @@ const otherPlace = (place: readonly string[]): readonly string[] =>
 const NO_FILE_INDEX = 0xffff_ffff_ffff_ffffn;
 
 /** On Windows, whether the ids are ones a volume gives when it keeps none: 0, or all ones. */
-const unkept = (entry: SeenId): boolean =>
+export const unkept = (entry: SeenId): boolean =>
   process.platform === "win32" &&
   (entry.dev === 0n || entry.ino === 0n || entry.ino === NO_FILE_INDEX);
 
