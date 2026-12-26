@@ -224,8 +224,12 @@ function updateRow(
         action: "Check for updates",
       };
     case "verified":
-      if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "artifact-changed")
-        return { line: refusalLine(s.install.reason), action: "Check for updates" };
+      if (s.install.kind === "unavailable-in-this-build") {
+        if (s.install.reason === "artifact-changed")
+          return { line: refusalLine(s.install.reason), action: "Check for updates" };
+        if (s.install.reason === "inspection-failed")
+          return { line: `Clawtrate ${offered(state.version)} was downloaded.` };
+      }
       if (restartCapability(s))
         return {
           line: `Clawtrate ${offered(state.version)} is downloaded and checked. Ready to install.`,
@@ -656,10 +660,13 @@ export function Updates({
   moveToApplications,
   moving = false,
   waitingMessages = "",
+  onOpenSending = null,
   version,
   device,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages?: string;
+  /** Opens the chat with a message still on its way, which an install by itself waits for. */
+  onOpenSending?: (() => void) | null;
   /** This copy's version, said until a reading says it. */
   version?: string | undefined;
   /** What this device is, in a word: "Mac". Absent where the host doesn't say. */
@@ -1009,6 +1016,14 @@ export function Updates({
                 Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
                 working or waiting for you.
               </small>
+              {state.kind === "verified" && s.installsByItself && onOpenSending && (
+                <small className="sp-line update-waits">
+                  Waiting for a message that hasn't been sent yet.{" "}
+                  <button type="button" className="link-button" onClick={onOpenSending}>
+                    Open chat
+                  </button>
+                </small>
+              )}
             </span>
             <button
               type="button"

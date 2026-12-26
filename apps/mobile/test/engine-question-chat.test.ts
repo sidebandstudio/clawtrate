@@ -169,6 +169,9 @@ function fakePickers() {
     camera: async (): Promise<Picked> => (pickers.asked.push("camera"), { status: "cancelled" }),
     read: async () => toBase64(NOTES),
     write: async () => "file:///cache/Edited/notes",
+    keep: (uri: string) => uri,
+    kept: () => [],
+    keptFolders: () => {},
     removed: [] as string[],
     remove: (uri: string) => void pickers.removed.push(uri),
     sweep: () => {},
@@ -1146,7 +1149,7 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(JSON.stringify(transcript().items)).not.toContain(EARLIER);
   });
 
-  it("#5923: a message the connection gives up on over words typed for a secret is set aside, under its own first line", async () => {
+  it("#5923: a message the connection gives up on over words typed for a secret is set aside, and its notice says it may have arrived", async () => {
     const drawn = await asked(SECRET);
     const { renderer, transcript, chat, runtime } = drawn;
     await press(one(renderer, "stop"));
@@ -1163,6 +1166,7 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
     await press(one(renderer, "question-own"));
     await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    vi.mocked(notificationAsync).mockClear();
     await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
     await settle(() => transcript().outbox.length === 0);
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
@@ -1170,7 +1174,11 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       one(renderer, "composer-notice")
         .findAll((node) => node.type === ("Text" as never))
         .map(textOf),
-    ).toEqual(["Couldn't confirm this message.", "It comes back to the box after your answer."]);
+    ).toEqual([
+      "Couldn't confirm this message.",
+      "It may have arrived. It comes back to the box after your answer.",
+    ]);
+    expect(notificationAsync).toHaveBeenCalledWith("error");
     expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
   });
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A made-up OpenCode for the tests of its free models' limit: the handshake, a conversation, and
 // what it says it is doing, as OpenCode 1.19 does. The words of a prompt say what its turn does. No model is behind it, and it asks nothing of anyone.
-import { appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 
@@ -28,8 +29,18 @@ const say = (text) =>
 /** What each conversation is doing, in the folder they were opened for. */
 let status = {};
 let folder;
+// As OpenCode, it is gone at once when its input closes, whatever it was still doing.
+// With `FAKE_PUTS_AWAY` it first takes that many milliseconds, as another program does.
+if (!env.FAKE_DEAF || env.FAKE_DEAF === "cancel")
+  process.stdin.on("end", () => {
+    if (env.FAKE_PUTS_AWAY) setTimeout(() => process.exit(0), Number(env.FAKE_PUTS_AWAY));
+    else process.exit(0);
+  });
+if (env.FAKE_PID) appendFileSync(env.FAKE_PID, `${process.pid}\n`);
 /** Whether its conversation was deleted. */
 let deleted = env.FAKE_DELETED !== undefined;
+/** Ends the command a turn runs, then calls `then`. */
+let endCommand;
 /** The open question of a turn that wants to read a file. */
 let reading;
 const FREE = {
@@ -144,8 +155,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (method === "session/cancel") {
     if (env.FAKE_DEAF) return;
     status = {};
-    for (const each of answers.keys()) send({ id: each, result: { stopReason: "cancelled" } });
-    answers.clear();
+    const answer = () => {
+      for (const each of answers.keys()) send({ id: each, result: { stopReason: "cancelled" } });
+      answers.clear();
+    };
+    if (endCommand) endCommand(answer);
+    else answer();
   } else if (method === "session/prompt") {
     if (env.FAKE_LOADING) appendFileSync(env.FAKE_LOADING, "sent\n");
     const words = params.prompt.map((block) => block.text).join(" ");
@@ -166,7 +181,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     } else if (words.includes("used up until")) {
       status = { [SESSION]: waits(1, 5 * HOUR, FREE) };
       // Its own wait is over at once here, and it goes on: nobody is to hear it.
-      if (words.includes("goes on")) process.on("SIGTERM", () => (end(), process.exit(0)));
+      if (words.includes("goes on")) process.stdin.prependListener("end", end);
+    } else if (words.includes("runs a command")) {
+      // A command with a program of its own under it. Both keep going when what started them ends.
+      const alone = { detached: true, stdio: "ignore", env: { ...env, NODE_OPTIONS: "" } };
+      const text = `const { pid } = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+        require("node:fs").appendFileSync(process.env.FAKE_COMMANDS, process.pid + "\\n" + pid + "\\n"); setInterval(() => {}, 1000);`;
+      spawn(process.execPath, ["-e", text], alone).unref();
+      // One that hears nothing ends by nothing but its own end.
+      if (env.FAKE_DEAF) process.on("SIGTERM", () => {});
+      // Ending a command takes a moment.
+      endCommand = (then) =>
+        setTimeout(() => {
+          const pids = readFileSync(env.FAKE_COMMANDS, "utf8").split("\n").filter(Boolean);
+          for (const pid of pids) process.kill(Number(pid), "SIGKILL");
+          then();
+        }, 300);
     } else if (words.includes("helper used up"))
       status = { [SESSION]: { type: "busy" }, ses_helper: waits(1, 5 * HOUR, FREE) };
     else if (words.includes("used up for now")) status = { [SESSION]: waits(3, 8_000, FREE) };

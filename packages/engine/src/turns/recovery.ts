@@ -7,6 +7,32 @@
 import type { StateView, Turn } from "../types.ts";
 import type { RecoveryReason, TurnRecovery } from "../wire/frames.ts";
 
+/**
+ * How long a task's next run waits after one whose agent program ended by itself. A computer that
+ * shuts down or signs out can end that program well before the engine, and a program started then
+ * ends too: this outlasts it, so what waits is there for the next start.
+ */
+export const PROGRAM_ENDED_WAIT_MS = 20_000;
+/** A turn whose program can't be started goes again until this long after that end, then fails. */
+export const PROGRAM_STARTS_WITHIN_MS = 60_000;
+
+/** When what waited for `turn` may go, if its program ended by itself. */
+export const waitsUntil = (turn: Turn | undefined): number | undefined =>
+  turn?.failureKind === "process-ended" && turn.endedAt !== null
+    ? turn.endedAt + PROGRAM_ENDED_WAIT_MS
+    : undefined;
+
+/**
+ * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
+ * its task's run before it ended with its program a short while ago, so what ended that one may
+ * still keep any from starting. Only for a turn whose input was never given.
+ */
+export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
+  const before = state.turnBefore(turn.id);
+  if (before?.failureKind !== "process-ended" || before.endedAt === null) return false;
+  return at - before.endedAt < PROGRAM_STARTS_WITHIN_MS;
+}
+
 /** Restarts that put the same turn back with nothing to show between them, at most, in... */
 export const MAX_RECOVERIES = 3;
 /** ...this long; a turn put back once more stops and waits for the person. */

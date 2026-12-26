@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
@@ -31,6 +31,8 @@ import { briefOf } from "./devices/brief.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
+import { asMessage, BotError, FILE_HELD, FILE_MAY_BE_HELD } from "./bots/files.ts";
+import { sameSaveBot, type SaveCheck, SETTINGS_UNVERIFIED, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
@@ -128,6 +130,7 @@ import { NOT_IN_TASK } from "./tools/files.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
+import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
 import {
   allowedBy,
@@ -155,6 +158,8 @@ import {
   isCallSettleId,
   isCallStartId,
   isKnown,
+  isMessageSendId,
+  isMessageSettleId,
   isOffered,
   isSettleId,
   isStartId,
@@ -268,6 +273,62 @@ export const CLOSE_GRACE_MS = 1000;
  * down) is given another interval.
  */
 export const PING_INTERVAL_MS = 30_000;
+
+/** Bound the number of request bodies kept while another program holds a file. */
+const MAX_WAITING_SAVES = 32;
+const SAVE_WAITING = "Another save is still waiting for this file. Try again.";
+interface FileSave {
+  connection: Connection;
+  keys?: Set<string>;
+  archive?: string;
+  sameBot?: () => boolean;
+  retries: number;
+  cancel?: () => void;
+}
+
+/** Recheck a delayed save and reserve all files it will change before writing any of them. */
+function checkSave(save: FileSave, saves: Set<FileSave>): SaveCheck {
+  return {
+    bot(place, botId) {
+      if (save.retries > 0) return save.sameBot?.() === true;
+      save.sameBot = sameSaveBot(place, botId);
+      return true;
+    },
+    candidates(keys, archive) {
+      if (!save.keys) {
+        save.keys = new Set(keys);
+        if (archive) save.archive = archive;
+      }
+      return save.keys;
+    },
+    reserve(key, archive) {
+      save.keys = new Set([key]);
+      if (archive) save.archive = archive;
+      else delete save.archive;
+      for (const earlier of saves) {
+        if (earlier === save) break;
+        const blocks = (file: string) => earlier.keys?.has(file) || earlier.archive === file;
+        if (blocks(key) || (archive && blocks(archive)))
+          throw new BotError("unavailable", asMessage(SAVE_WAITING));
+      }
+    },
+  };
+}
+
+/** Saving a skill first reads its file to keep the rest of the front matter. */
+function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
+  if (frame.t === "read") {
+    const { name } = frame.payload;
+    return frame.kind === "bot.file" && typeof name === "string" && name.startsWith("skills/");
+  }
+  return (
+    frame.kind === "bot.file.write" ||
+    frame.kind === "bot.memory.item" ||
+    frame.kind === "bot.memory.add" ||
+    frame.kind === "profile.memory.item" ||
+    frame.kind === "profile.memory.add"
+  );
+}
 
 /** The time and the timers the server uses; tests pass one they move by hand. */
 export interface ServerClock {
@@ -996,6 +1057,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
   let closing: Promise<void> | undefined;
+  // In arrival order across all peers. Waiting behind another save uses the same five waits.
+  const saves = new Set<FileSave>();
+  const cancelSaves = (connection?: Connection) => {
+    for (const save of saves) {
+      if (connection && save.connection !== connection) continue;
+      save.cancel?.();
+      saves.delete(save);
+    }
+  };
   let lastError: unknown;
 
   const sendText = (connection: Connection, text: string, out?: () => void): void => {
@@ -1022,6 +1092,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.refused = true;
     // Revocation ends control immediately, even when the peer takes time to close its socket.
     connection.gone.abort();
+    cancelSaves(connection);
     connection.work?.close();
     // One that waited waits no more: a yes meanwhile would open a session nobody takes.
     if (connection.waiting !== undefined) devices.drop(connection.waiting);
@@ -1377,7 +1448,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** The bot a message is for: in a chat it has, or the one a new chat is with or it is handed to. */
   const messagedBot = (state: StateView, kind: string, payload: Payload): unknown =>
-    kind === "message.send" || kind === "message.at-reset"
+    kind === "message.send" || kind === "message.settle" || kind === "message.at-reset"
       ? state.task(String(payload.taskId))?.botId
       : payload.botId;
   /** Whether a command says something to a bot: a message, or a new chat that begins with one. */
@@ -2150,12 +2221,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
-    // Each start and settle id is reserved for its own kind.
+    // Each start, send and settle id is reserved for its own kind.
     if (
       (isStartId(id) && kind !== "import.start") ||
       (isSettleId(id) && kind !== "import.settle") ||
       (isCallStartId(id) && kind !== "call.start") ||
-      (isCallSettleId(id) && kind !== "call.settle")
+      (isCallSettleId(id) && kind !== "call.settle") ||
+      (isMessageSendId(id) && kind !== "message.send") ||
+      (isMessageSettleId(id) && kind !== "message.settle")
     )
       return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
@@ -2205,10 +2278,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     if (reason !== undefined) return { t: "result", id, ok: false, reason };
     // Refused before it is kept, so the words stay where they were written.
-    if (role === "member" && saysWords(kind, payload)) {
+    if (role === "member" && (kind === "message.settle" || saysWords(kind, payload))) {
       const never = record.view((state) => cantAsk(state, messagedBot(state, kind, payload)));
       if (never) return { t: "result", id, ok: false, reason: CANT_ASK_REFUSED };
     }
+    // Asked of every settle before its receipt is looked for, so a repeat is held to it too.
+    if (kind === "message.settle" && !record.view((state) => mayBeSettled(state, id, payload)))
+      return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links =
@@ -2415,6 +2491,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ) {
         return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
       }
+      if (
+        (kind === "message.settle" && receipt.kind !== "message.settle") ||
+        (kind === "message.send" &&
+          isMessageSendId(id) &&
+          receipt.kind !== "message.send" &&
+          receipt.kind !== "message.settled")
+      ) {
+        return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
+      }
       if (receipt.status === "refused") {
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
@@ -2431,6 +2516,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
       }
       const { resultSequence: sequence, made, acceptedAt: at } = receipt;
+      if (kind === "message.send" && isMessageSendId(id) && !committed) {
+        // Sent before under this id: said of the chat it stands in alone, as a settle says it.
+        const there = record.view((state) => state.message(made[0]!)?.taskId);
+        if (there !== undefined && there !== payload.taskId)
+          return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
+      }
       return { t: "result", id, ok: true, committed, sequence, made, at };
     } catch (error) {
       lastError = error;
@@ -3521,17 +3612,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ))
     watchDrop(startedBy);
 
-  const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
-    if (connection.socket.readyState !== WebSocket.OPEN) return;
-    if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
-      return refuse(connection, "malformed");
+  const receive = (connection: Connection, frame: ClientFrame, pending?: FileSave): void => {
+    if (
+      closing ||
+      connection.socket.readyState !== WebSocket.OPEN ||
+      connection.gone.signal.aborted
+    ) {
+      if (pending) saves.delete(pending);
+      return;
     }
-    let frame: ClientFrame;
     try {
-      frame = decodeClientFrame(data.toString("utf8"));
-    } catch {
-      return refuse(connection, "malformed");
+      dispatch(connection, frame, pending);
+    } catch (error) {
+      if (pending) saves.delete(pending);
+      // The record could not answer (it was closed): this socket can do nothing more.
+      lastError = error;
+      connection.socket.close(1011);
     }
+  };
+
+  const dispatch = (connection: Connection, frame: ClientFrame, pending?: FileSave): void => {
     const { scopes: most, deviceId } = connection;
     // One that waits for a yes can do nothing meanwhile.
     if (connection.waiting !== undefined) return;
@@ -3696,7 +3796,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               : value,
           };
         };
+        const save: FileSave | undefined =
+          pending ?? (savesFile(frame) ? { connection, retries: 0 } : undefined);
         const reply = (answer: ServerFrame): void => {
+          // Start the save again so the session, permissions and file are checked anew.
+          // No temporary file or open handle survives the wait.
+          if (
+            save &&
+            save.retries < 5 &&
+            (pending || saves.size < MAX_WAITING_SAVES) &&
+            !closing &&
+            !connection.gone.signal.aborted &&
+            answer.t === "answer" &&
+            !answer.ok &&
+            (answer.reason === FILE_HELD ||
+              answer.reason === FILE_MAY_BE_HELD ||
+              answer.reason === SETTINGS_UNVERIFIED ||
+              answer.reason === SAVE_WAITING)
+          ) {
+            saves.add(save);
+            save.retries++;
+            save.cancel = clock.after(100, () => receive(connection, frame, save));
+            return;
+          }
+          if (pending) saves.delete(pending);
           const text = JSON.stringify(
             viewed(
               archived(
@@ -3727,7 +3850,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(!seesAccounts(connection) && { signsInByCode: true }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
-        const answer = direct(scopes, frame, connection, caller, role);
+        const call = () => direct(scopes, frame, connection, caller, role);
+        const answer = save ? withSaveCheck(record, checkSave(save, saves), call) : call();
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
       }
@@ -3819,17 +3943,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
     socket.on("message", (data, isBinary) => {
       connection.answered = true;
-      try {
-        receive(connection, data, isBinary);
-      } catch (error) {
-        // The record could not answer (it was closed): this socket can do nothing more.
-        lastError = error;
-        socket.close(1011);
+      if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
+        return refuse(connection, "malformed");
       }
+      let frame: ClientFrame;
+      try {
+        frame = decodeClientFrame(data.toString("utf8"));
+      } catch {
+        return refuse(connection, "malformed");
+      }
+      receive(connection, frame);
     });
     socket.on("close", () => {
       cancelDeadline();
       connection.gone.abort();
+      cancelSaves(connection);
       if (connection.waiting !== undefined) devices.drop(connection.waiting);
       if (connection.scopes?.includes("work") === true) queueShell();
       connection.work?.close();
@@ -4238,6 +4366,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLoading = loading?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
+    cancelSaves();
     unsubscribe();
     cancelPing();
     for (const cancel of drops.values()) cancel();

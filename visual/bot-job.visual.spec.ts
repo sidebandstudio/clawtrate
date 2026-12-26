@@ -67,7 +67,7 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`a bot made with a job, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-627: New bot asks what the bot is for, and goes on only with an answer", async ({
+    test("F-627 #1903: New bot says a job is required when the field is empty", async ({
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
@@ -80,8 +80,9 @@ for (const size of [WIDE, PHONE]) {
       );
       await dialog(page).getByRole("textbox", { name: "Name" }).fill("Wren");
       await dialog(page).getByRole("button", { name: "Next" }).click();
-      await expect(dialog(page).getByRole("alert")).toHaveText("Say what it's for.");
+      await expect(dialog(page).getByRole("alert")).toHaveText("A job is required.");
       await expect(job).toBeFocused();
+      await expect(job).toHaveAccessibleDescription("A job is required.");
       await expect(dialog(page).getByRole("heading", { name: "New bot", level: 2 })).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-needed-dark-${size.name}.png`);

@@ -428,7 +428,7 @@ describe("a restart after the engine was killed", () => {
     db.close();
     expect(taken.changes).toBe(1);
 
-    const again = scripted([say("Second back"), say("Third back")]);
+    const again = scripted([say("Second back")]);
     const engine = await start(home, again.agents);
     await allEnded(engine, taskId, 3);
     await engine.close();

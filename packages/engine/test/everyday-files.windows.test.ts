@@ -2,7 +2,7 @@
 // changed, the bot's folder, a file sent with a message and one the bot sends back. Each case runs
 // a whole engine in a temporary home, with the scripted agent as the bot's program. A file another
 // program has open is held by Windows PowerShell. Every name and text is invented.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   linkSync,
   mkdirSync,
@@ -24,6 +24,7 @@ import {
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { FILE_UNREADABLE, startEngine } from "../src/index.ts";
+import { heldOpen } from "./held-open.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -174,45 +175,6 @@ async function put(peer: Peer, taskId: string, name: string, bytes: Buffer): Pro
   const ended = await read(peer, "file.put.end", { uploadId }, "call");
   expect(ended.refused, name).toBeUndefined();
   return String(ended.fileId);
-}
-
-/** Holds `path` open in another program that shares it as `share` says, until `release`. */
-async function heldOpen(path: string, share: "None" | "ReadWrite") {
-  const program = join(
-    process.env.SystemRoot ?? "C:\\Windows",
-    "System32/WindowsPowerShell/v1.0/powershell.exe",
-  );
-  const script =
-    "$ErrorActionPreference='Stop'\n" +
-    "$f=[IO.File]::Open($env:CLAWTRATE_HELD,'Open','ReadWrite',$env:CLAWTRATE_SHARE)\n" +
-    "[Console]::Out.WriteLine('held')\n" +
-    "[void][Console]::In.ReadToEnd()\n" +
-    "$f.Close()";
-  const child = spawn(program, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
-    env: { ...process.env, CLAWTRATE_HELD: path, CLAWTRATE_SHARE: share },
-    windowsHide: true,
-  });
-  let said = "";
-  child.stderr.on("data", (data: Buffer) => (said += String(data)));
-  const ended = new Promise<void>((resolve) => {
-    child.once("close", () => resolve());
-    child.once("error", (error) => {
-      said += error.message;
-      resolve();
-    });
-  });
-  const release = async () => {
-    child.stdin.end();
-    await ended;
-  };
-  onTestFinished(release);
-  await Promise.race([
-    new Promise((resolve) => child.stdout.once("data", resolve)),
-    ended.then(() => {
-      throw new Error(`The other program ended first: ${said}`);
-    }),
-  ]);
-  return { release };
 }
 
 /** Everything the record holds of what happened, as text. */
