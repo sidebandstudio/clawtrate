@@ -235,6 +235,15 @@ describe("the plan", () => {
       expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
   });
 
+  it("#1903: a change to the words of Updates runs the update tests on both systems", () => {
+    for (const file of ["packages/ui/src/Updates.tsx", "packages/ui/src/update-restart.ts"])
+      for (const event of ["pull_request", "merge_group", "push"])
+        expect(plan({ event, files: [file] }).plan, `${file} on ${event}`).toMatchObject({
+          macos: true,
+          windows: true,
+        });
+  });
+
   it("#309: a change to the update helper or its guard's test runs the guard on Windows", () => {
     for (const file of [
       "apps/desktop/src/main/windows-install.ts",
