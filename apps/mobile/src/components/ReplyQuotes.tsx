@@ -74,7 +74,7 @@ function DraftQuote({
   onEdit: (comment: string) => void;
   onRemove: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const { redact } = useRuntime();
   const comment = quote.reply?.comment ?? "";
   const bot = redact(quote.title);
@@ -127,7 +127,6 @@ function DraftQuote({
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel="Edit comment"
-          keyboardAppearance={scheme}
           onChangeText={onEdit}
           style={{
             fontFamily: FONTS.regular,
@@ -238,7 +237,7 @@ export function InlineQuoteBar({
   onSend: (comment: string, shown: () => boolean) => Promise<string | null>;
   onCancel: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -292,7 +291,6 @@ export function InlineQuoteBar({
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel="Comment"
-          keyboardAppearance={scheme}
           onChangeText={setComment}
           style={{
             maxHeight: 84,

@@ -478,7 +478,6 @@ export function Search({
               autoCapitalize="none"
               textContentType="none"
               clearButtonMode="while-editing"
-              keyboardAppearance={scheme}
               style={{
                 flex: 1,
                 minHeight: TOUCH.searchField,

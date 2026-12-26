@@ -73,7 +73,7 @@ export function SelectText({
   } | null;
   onClose: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [quoting, setQuoting] = useState<{ passage: Passage; sends: boolean } | null>(null);
@@ -160,7 +160,6 @@ export function SelectText({
                 placeholder={QUOTE_WORDS.comment}
                 placeholderTextColor={c["text-faint"]}
                 accessibilityLabel="Comment"
-                keyboardAppearance={scheme}
                 onChangeText={setComment}
                 style={{
                   maxHeight: 120,
@@ -222,7 +221,6 @@ export function SelectText({
       editable={false}
       multiline
       scrollEnabled={whole}
-      keyboardAppearance={scheme}
       onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
       style={{
         ...(whole ? { flex: 1, textAlignVertical: "top" } : {}),

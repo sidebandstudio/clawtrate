@@ -110,7 +110,7 @@ function Editor({
 }) {
   const { bot, field, name, shown } = opened;
   const { client, send, redact, profilePictures, engine } = useRuntime();
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const stackTitle = stacked(useWindowDimensions().fontScale);
   const [original] = useState(() => avatarFor(bot));
@@ -319,7 +319,6 @@ function Editor({
                 accessibilityLabel="Name"
                 autoFocus
                 selectTextOnFocus
-                keyboardAppearance={scheme}
                 returnKeyType="done"
                 onSubmitEditing={() => void save()}
                 maxLength={MAX_BOT_NAME_CHARS}
