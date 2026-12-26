@@ -9,6 +9,7 @@ import {
   retryOrFail,
   settle,
 } from "./effects.ts";
+import { mayPass, NotWrittenError } from "./not-written.ts";
 import { transaction } from "./schema.ts";
 import type { Command, CommitResult, Effect, Payload } from "./types.ts";
 
@@ -108,8 +109,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   let lastError: unknown;
   /** Resolves with the database error that ended the round, if one did. */
   let pump: Promise<unknown> = Promise.resolve(undefined);
-  /** How effects whose work is done must end, kept until the database takes it. */
-  const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
+  /**
+   * How the effect whose handler is done must stand, by its lane, kept until the database takes it.
+   * Its lane waits for that, and no other does.
+   */
+  const marks = new Map<string, () => void>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
   const pools = options.pools ?? {};
@@ -149,55 +153,57 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     throw error;
   };
 
-  const writeMarks = (): void => {
-    for (const [effectId, { status, error }] of marks) {
-      transaction(db, () => settle(db, effectId, status, now(), error));
-      marks.delete(effectId);
+  const writeMark = (lane: string, write: () => void): void => {
+    try {
+      write();
+      marks.delete(lane);
+    } catch (error) {
+      lastError = error;
     }
+  };
+  /** Kept until written, so the effect is never left running, nor finished work run again. */
+  const mark = (effect: Effect, write: () => void): void => {
+    marks.set(laneOf(effect), write);
+    writeMark(laneOf(effect), write);
   };
 
   const run = async (effect: Effect, rest: (resting: boolean) => void): Promise<void> => {
     const handler = options.handlers[effect.kind];
-    if (handler === undefined) {
-      transaction(db, () =>
-        settle(db, effect.effectId, "failed", now(), `No handler for ${effect.kind}`),
-      );
-      return;
-    }
+    const { effectId } = effect;
+    const settled = (status: "succeeded" | "failed", error?: string) =>
+      transaction(db, () => settle(db, effectId, status, now(), error));
+    if (handler === undefined)
+      return mark(effect, () => settled("failed", `No handler for ${effect.kind}`));
     let report: EffectReport | undefined;
     try {
       report = await handler(effect, rest);
     } catch (error) {
-      if (error instanceof EngineClosingError) {
-        transaction(db, () => putBack(db, effect.effectId, now()));
-      } else transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
-      return;
-    }
-    // The work is done: from here a failure marks the effect failed and never runs it again.
-    try {
-      if (report === undefined)
-        transaction(db, () => settle(db, effect.effectId, "succeeded", now()));
-      else {
-        const id = reportCommandId(effect.effectId);
-        host.commitInside(
-          { id, kind: report.kind, payload: report.payload, at: now() },
-          (result) => {
-            const { status, error } = result.receipt;
-            if (status === "accepted") settle(db, effect.effectId, "succeeded", now());
-            else settle(db, effect.effectId, "failed", now(), `The report was refused: ${error}`);
-          },
-        );
-      }
-    } catch (error) {
-      // Kept until written, so the handler's finished work is never run again in this process.
-      marks.set(
-        effect.effectId,
-        report === undefined
-          ? { status: "succeeded", error: null }
-          : { status: "failed", error: `The report failed: ${reason(error)}` },
+      const at = now();
+      return mark(effect, () =>
+        transaction(db, () => {
+          if (error instanceof EngineClosingError) putBack(db, effectId, at);
+          else if (error instanceof NotWrittenError) putBack(db, effectId, at, at + ERROR_RETRY_MS);
+          else retryOrFail(db, effect, at, reason(error));
+        }),
       );
-      writeMarks();
     }
+    // The work is done: from here it is never run again. Its report goes once the record takes it;
+    // one that never will marks the effect failed.
+    if (report === undefined) return mark(effect, () => settled("succeeded"));
+    const { kind, payload } = report;
+    const at = now();
+    mark(effect, () => {
+      try {
+        host.commitInside({ id: reportCommandId(effectId), kind, payload, at }, ({ receipt }) => {
+          const { status, error } = receipt;
+          if (status === "accepted") settle(db, effectId, "succeeded", now());
+          else settle(db, effectId, "failed", now(), `The report was refused: ${error}`);
+        });
+      } catch (error) {
+        if (mayPass(error)) throw error;
+        settled("failed", `The report failed: ${reason(error)}`);
+      }
+    });
   };
 
   const tasksBusy = (): number => busy.size - taskless - inPools;
@@ -258,10 +264,10 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
         while (!stopped) {
           poked = false;
           raiseLaneError();
-          writeMarks();
+          for (const [lane, write] of marks) writeMark(lane, write);
           let delay = Infinity;
           for (const next of laneHeads(db)) {
-            if (busy.has(laneOf(next))) continue;
+            if (busy.has(laneOf(next)) || marks.has(laneOf(next))) continue;
             const due = next.availableAt - now();
             if (due > 0) delay = Math.min(delay, due);
             else if (hasRoom(next)) {
@@ -269,6 +275,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
               if (effect !== undefined) start(effect);
             }
           }
+          if (marks.size > 0) delay = Math.min(delay, ERROR_RETRY_MS);
           if (delay !== Infinity) {
             // No longer than a timer can hold: a far deadline is waited for in steps, each waking to
             // look again, and nothing is run before it is due.

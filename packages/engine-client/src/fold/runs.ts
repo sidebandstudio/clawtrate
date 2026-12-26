@@ -15,6 +15,7 @@ import {
   recoveryOf,
   FREE_MODELS_CHOICE,
   RULES_CHOICE,
+  UNSAVED_CHOICE,
   type AgentRequest,
   type T3Call,
   type Turn,
@@ -438,6 +439,9 @@ export function runOf(
               : {}),
             ...(turn.failureKind === "other" && turn.failureChoice === RULES_CHOICE
               ? { rules: true as const }
+              : {}),
+            ...(turn.failureKind === "other" && turn.failureChoice === UNSAVED_CHOICE
+              ? { unsaved: true as const }
               : {}),
             ...((turn.failureKind === "model-refused" ||
               turn.failureKind === "busy" ||

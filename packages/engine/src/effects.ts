@@ -124,12 +124,12 @@ export function retryOrFail(db: DatabaseSync, effect: Effect, now: number, error
 }
 
 /** Back to pending, due now, as if it had not been tried: its work waits for the next start. */
-export function putBack(db: DatabaseSync, effectId: string, now: number): void {
+export function putBack(db: DatabaseSync, effectId: string, now: number, due = now): void {
   db.prepare(
     `UPDATE effects SET status = 'pending', attempt_count = attempt_count - 1, available_at = ?,
        updated_at = ?
      WHERE effect_id = ? AND status = 'running'`,
-  ).run(now, now, effectId);
+  ).run(due, now, effectId);
 }
 
 /**
