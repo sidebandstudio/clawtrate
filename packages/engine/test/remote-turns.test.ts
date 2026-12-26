@@ -58,8 +58,10 @@ import {
   MODEL_TEXT_MAX_CHARS,
   MODELS_MAX,
 } from "../src/wire/frames.ts";
+import { Live } from "../src/turns/live.ts";
 import {
   carriedOnLine,
+  createTurnRunner,
   INPUT_UNCONFIRMED,
   STOP_CONFIRM_MS,
   STOP_UNCONFIRMED,
@@ -100,7 +102,7 @@ import { DECLINED } from "../src/tools/asking.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
-import { MAX_LANES } from "../src/worker.ts";
+import { MAX_LANES, MAX_TASKLESS_LANES } from "../src/worker.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "../src/wire/protocol.ts";
 import type * as Remote from "../src/remote.ts";
 import type { Payload } from "../src/types.ts";
@@ -126,7 +128,7 @@ import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
 import { FOLLOW_LOOK_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
-import { addPerson, testRecord } from "./helpers.ts";
+import { addPerson, openTestRecord, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
@@ -342,8 +344,7 @@ async function machineAndHome(
   const back = async () => void (unlink = await link());
   const send = (text: string) => command(home.me, "message.send", { taskId, text });
   const turns = async () => (await snapshot(home.me, taskId)).turns;
-  return {
-    ...home,
+  return Object.assign(home, {
     engineHome,
     work,
     botId,
@@ -356,7 +357,17 @@ async function machineAndHome(
     reply,
     drop,
     back,
-  };
+    async restart() {
+      await home.running.close();
+      Object.assign(home, await start());
+      const file = join(work, JOINED_FILE);
+      const joined = JSON.parse(readFileSync(file, "utf8")) as Frame;
+      writeFileSync(
+        file,
+        JSON.stringify({ ...joined, address: `ws://127.0.0.1:${home.running.port}` }),
+      );
+    },
+  });
 }
 
 const MODES = ["read-only", "ask", "auto-edit", "full-access"] as const;
@@ -3635,42 +3646,363 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect((await routine.runs())[0]!.turn).not.toHaveProperty("waitsFor");
   });
 
-  it("#2532: a run whose machine goes before it is given its message waits for the machine, and runs there once it is back", async () => {
-    const program = scripted(
-      [{ type: "say", pieces: ["One done."] }],
-      [{ type: "say", pieces: ["Two done."] }],
+  it("#2532: Send now takes priority while a reconnected machine checks the earlier run's permissions", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET works_on = 'remote', subscription = 'codex'");
+    addPerson(db);
+    db.close();
+    const from = { person: "sam", owner: false, allowed: "operate" } as const;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `command-${++ids}`, at: 1000, kind, payload, from }).receipt.made;
+    const [taskId] = commit("task.create", { botId: "bot-1", title: "Plan" });
+    const [one, turnId] = commit("message.send", { taskId, text: "One." });
+    commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
+    const [steer] = commit("message.send", { taskId, text: "Steer." });
+    const [messageId] = commit("message.send", { taskId, text: "Two.", queue: true });
+    commit("turn.requeue", { turnId });
+
+    const checking = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const program = scripted([], [], []);
+    let linked = false;
+    const runner = createTurnRunner({
+      record,
+      agents: new Map(),
+      live: new Live(),
+      clock: manualClock(),
+      resolveBot: async () => ({ agent: "codex", folder: "/bots/pip", instructions: "" }),
+      machines: {
+        ...createMachineHub({ names: () => [] }),
+        linked: () => linked,
+        adapter: () => program,
+        canAskEveryTimeNow: async () => {
+          checking.resolve();
+          await ready.promise;
+        },
+      },
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({ handlers: runner.handlers, wakes: runner.wakes });
+    await worker.drain();
+    linked = true;
+    commit("machine.back", { machineId: "remote" });
+    await checking.promise;
+    commit("queued.send-now", { messageId });
+    ready.resolve();
+    await worker.drain();
+    expect(record.snapshot(taskId!).turns.map((turn) => turn.messageId)).toEqual([
+      messageId,
+      one,
+      steer,
+    ]);
+    expect(record.view((state) => state.attempt(turnId!)?.generation)).toBe(2);
+    expect(program.started.map((turn) => turn.text)).toEqual(["Two.", "One.", "Steer."]);
+  });
+
+  it.each(["conversationGone", "tooLong"] as const)(
+    "#2532: a steer keeps its place if the machine goes as a new session opens after %s",
+    async (reason) => {
+      const full = new ScriptedAgent({
+        sessionId: "previous",
+        capabilities: { canSteer: true, permissionModes: [...MODES] },
+        turns: [
+          [{ type: "say", pieces: ["Noted."] }],
+          [{ type: "end", outcome: "failed", failure: { kind: "other", [reason]: true } }],
+        ],
+      });
+      const fail = Promise.withResolvers<() => void>();
+      const opening = Promise.withResolvers<void>();
+      const fresh = scripted([], [], []);
+      vi.spyOn(fresh, "openSession")
+        .mockImplementationOnce(async (input) => {
+          const session = await full.openSession(input);
+          const subscribe = session.subscribe.bind(session);
+          // The second request fails before the program announces a start.
+          vi.spyOn(session, "subscribe").mockImplementation((listener) =>
+            subscribe((event) => {
+              if (event.type === "turn_started" && full.started.length === 2) return;
+              if (event.type === "turn_ended" && event.outcome === "failed")
+                fail.resolve(() => listener(event));
+              else listener(event);
+            }),
+          );
+          return session;
+        })
+        .mockImplementationOnce(() => {
+          opening.resolve();
+          return new Promise(() => {});
+        });
+      const at = await machineAndHome(fresh);
+      await at.send("Remember this.");
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+      await at.send("First.");
+      const end = await fail.promise;
+      await at.send("Steer.");
+      await command(at.me, "message.send", { taskId: at.taskId, text: "Last.", queue: true });
+      end();
+      await opening.promise;
+      await at.drop();
+      await at.back();
+      await settle(() => expect(fresh.started).toHaveLength(3));
+      expect(fresh.started.map((turn) => turn.text)).toEqual(["First.", "Steer.", "Last."]);
+      expect(full.steered).toEqual([]);
+      expect(fresh.steered).toEqual([]);
+    },
+  );
+
+  it("#2532: a disconnect after sending the run but before it starts preserves the unhanded steer's place", async () => {
+    const program = scripted([], []);
+    const sent = Promise.withResolvers<void>();
+    vi.spyOn(program, "openSession").mockImplementationOnce(async (input) => {
+      const session = await program.openSession(input);
+      vi.spyOn(session, "startTurn").mockImplementationOnce(async () => sent.resolve());
+      return session;
+    });
+    const at = await machineAndHome(program);
+    await at.send("First.");
+    await sent.promise;
+    await at.send("Steer.");
+    await command(at.me, "message.send", { taskId: at.taskId, text: "Last.", queue: true });
+    await at.drop();
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { ...CUT_OFF, handed: true },
+        { status: "queued" },
+        { status: "queued" },
+      ]),
     );
-    const opening = Promise.withResolvers<void>();
-    let opens = 0;
-    const agent: AgentAdapter = {
-      kind: "scripted",
-      capabilities: () => program.capabilities(),
-      // The first session there never opens: its machine goes first.
-      openSession: (input) => {
-        if (opens++ > 0) return program.openSession(input);
+    await at.back();
+    await settle(() =>
+      expect(program.started.map((turn) => turn.text)).toEqual(["Steer.", "Last."]),
+    );
+    expect(program.steered).toEqual([]);
+  });
+
+  it.each(["restart", "restart after delegation", "delegation"])(
+    "#2532: %s restores an outstanding remote steer in order and never repeats an unconfirmed one",
+    (ending) => {
+      const path = recordPath();
+      let record = testRecord(path);
+      const db = new DatabaseSync(path);
+      db.exec("UPDATE bots SET works_on = 'remote', subscription = 'codex'");
+      const commit = (kind: string, payload: Frame) =>
+        record.commit({ id: `command-${++ids}`, at: 1000, kind, payload }).receipt.made;
+      const [taskId] = commit("task.create", { botId: "bot-1", title: "Plan" });
+      const send = (text: string, queue = false) => commit("message.send", { taskId, text, queue });
+      const [first, turnId] = send("First.");
+      commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
+      commit("turn.hand", { turnId });
+      const [given] = send("Unconfirmed.");
+      commit("message.hand", { messageId: given });
+      const [waiting] = send("Steer.");
+      const [last] = send("Last.", true);
+      db.exec("UPDATE effects SET status = 'running' WHERE kind = 'turn.steer'");
+      db.close();
+      if (ending !== "restart") {
+        const startedBy = { botId: "bot-1", taskId, turnId, tool: "start_task" };
+        commit("task.start", { botId: "bot-1", text: "Help.", handoff: "here", startedBy });
+      }
+      if (ending === "delegation") {
+        commit("turn.end", { turnId, status: "finished", delegated: true });
+      } else {
+        record.close();
+        record = openTestRecord(path);
+        commit("turns.recover", {});
+      }
+      if (ending !== "restart")
+        expect(record.view((state) => state.delegation(turnId!))).toBeDefined();
+      expect(record.snapshot(taskId!).turns.map((turn) => [turn.messageId, turn.status])).toEqual([
+        [first, ending === "restart" ? "stopped" : "finished"],
+        [waiting, "queued"],
+        [last, "queued"],
+      ]);
+    },
+  );
+
+  // The last steer has no worker until one of the others finishes.
+  const busy = Array.from({ length: MAX_TASKLESS_LANES + 1 }, (_, i) => `Steer ${i}.`);
+  it.each(["late", "never"])(
+    "#2532: a Stop with every steer worker waiting takes effect even if the remote run announces its start %s",
+    async (start) => {
+      const expected = [...busy, "Last."];
+      const program = scripted(...expected.map(() => []));
+      const sent = Promise.withResolvers<string>();
+      let emit: (event: AgentEvent) => void;
+      const steer = vi.fn(async () => {});
+      vi.spyOn(program, "openSession").mockImplementationOnce(async (input) => {
+        const session = await program.openSession(input);
+        const subscribe = session.subscribe.bind(session);
+        vi.spyOn(session, "subscribe").mockImplementation((listener) => {
+          emit = listener;
+          return subscribe(listener);
+        });
+        vi.spyOn(session, "startTurn").mockImplementationOnce(async (turn) => {
+          sent.resolve(turn.turnId);
+          vi.spyOn(session, "interruptTurn").mockImplementationOnce(async () =>
+            emit({ type: "turn_ended", turnId: turn.turnId, outcome: "stopped" }),
+          );
+        });
+        vi.spyOn(session, "steerTurn").mockImplementation(steer);
+        return session;
+      });
+      const at = await machineAndHome(program);
+      await at.send("First.");
+      const remoteId = await sent.promise;
+      for (const text of busy) await at.send(text);
+      await command(at.me, "message.send", { taskId: at.taskId, text: "Last.", queue: true });
+      const turnId = (await at.turns())[0]!.id;
+      expect(await command(at.me, "turn.stop", { turnId })).toMatchObject({ ok: true });
+      if (start === "late") emit!({ type: "turn_started", turnId: remoteId });
+      else at.clock.advance(STOP_CONFIRM_MS);
+      await settle(async () => {
+        expect((await at.turns())[0]).toMatchObject(
+          start === "late"
+            ? { status: "stopped" }
+            : { status: "failed", failureMessage: STOP_UNCONFIRMED },
+        );
+      });
+      await settle(() => expect(program.started.map((turn) => turn.text)).toEqual(expected));
+      expect(steer).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each<[string, string[]]>([
+    ["reconnect", ["First.", "Steer.", "Last."]],
+    ["restart", ["First.", "Steer.", "Last."]],
+    ["stop", ["Steer.", "Last."]],
+    ["stop while busy", [...busy, "Last."]],
+    ["send now then cancel", ["First.", "Steer.", "Last."]],
+    ["send now while offline", ["Last.", "First.", "Steer."]],
+    ["cancel while offline", ["First.", "Last."]],
+  ])(
+    "#2532: losing a machine while its session opens preserves the order of steers and queued messages after %s",
+    async (action, expected) => {
+      const stop = action.startsWith("stop");
+      const steers = action === "stop while busy" ? busy : ["Steer."];
+      const promoted = action === "send now while offline";
+      const release = Promise.withResolvers<void>();
+      const program = new ScriptedAgent({
+        turns: expected.map((text) =>
+          promoted && text === "First." ? [{ type: "pause", ms: 1 }] : [],
+        ),
+        clock: { sleep: () => release.promise },
+        capabilities: { canSteer: true, permissionModes: [...MODES] },
+      });
+      const opening = Promise.withResolvers<void>();
+      vi.spyOn(program, "openSession").mockImplementationOnce(() => {
         opening.resolve();
         return new Promise(() => {});
-      },
-    };
-    const at = await machineAndHome(agent);
-    await at.send("One.");
-    await opening.promise;
-    expect(await at.turns()).toMatchObject([{ status: "running" }]);
-    // Sent to steer it, it gets a turn of its own behind it.
-    await at.send("Two.");
-    await at.drop();
-    const queued = { status: "queued", worksOn: at.machineId };
-    await settle(async () => expect(await at.turns()).toMatchObject([queued, queued]));
-    expect(program.started).toEqual([]);
-    await at.back();
-    await settle(async () =>
-      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
-    );
-    const texts = program.started.map((turn) => turn.text);
-    expect(texts).toHaveLength(2);
-    expect(texts[0]).toContain("One.");
-    expect(texts[1]).toContain("Two.");
-  });
+      });
+      const at = await machineAndHome(program);
+      const { me, taskId } = at;
+      const queue = async (text: string) => {
+        const sent = await command(me, "message.send", { taskId, text, queue: true });
+        return (sent.made as string[])[0]!;
+      };
+      await at.send("First.");
+      await opening.promise;
+      const first = (await at.turns())[0]!;
+      if (action === "send now then cancel") {
+        const messageId = await queue("Steer.");
+        const cancelled = await queue("Cancel.");
+        expect(await command(me, "queued.send-now", { messageId })).toMatchObject({ ok: true });
+        expect(await command(me, "queued.cancel", { messageId: cancelled })).toMatchObject({
+          ok: true,
+        });
+      } else {
+        for (const text of steers) await at.send(text);
+      }
+      const last = await queue("Last.");
+      if (stop)
+        expect(await command(me, "turn.stop", { turnId: first.id })).toMatchObject({ ok: true });
+      else await command(me, "task.mark", { taskId, unread: true });
+      await at.drop();
+      const waiting = ["First.", ...steers, "Last."];
+      await settle(async () => {
+        const { messages, turns } = await snapshot(me, taskId);
+        expect(turns.map((t) => messages.find((m) => m.id === t.messageId)?.text)).toEqual(waiting);
+        expect(turns[0]).toMatchObject({
+          id: first.id,
+          status: stop ? "stopped" : "queued",
+        });
+        for (const turn of turns.slice(1))
+          expect(turn).toMatchObject({ status: "queued", worksOn: at.machineId });
+      });
+      if (!stop)
+        expect((await shellNow(me)).tasks.find((task) => task.id === taskId)).toMatchObject({
+          unread: true,
+        });
+      expect(program.started).toEqual([]);
+      if (action === "cancel while offline") {
+        const messageId = (await at.turns())[1]!.messageId;
+        expect(await command(me, "queued.cancel", { messageId })).toMatchObject({ ok: true });
+      }
+      if (promoted) {
+        expect(await command(me, "queued.send-now", { messageId: last })).toMatchObject({
+          ok: true,
+        });
+      }
+      if (action === "restart") await at.restart();
+      await at.back();
+      if (promoted) {
+        // A lost attempt would leave First queued even as it runs, and a restart would replay it.
+        await settle(() =>
+          expect(program.started.map((turn) => turn.text)).toEqual(["Last.", "First."]),
+        );
+        expect((await at.turns())[1]).toMatchObject({
+          id: first.id,
+          status: "running",
+          handed: true,
+        });
+        expect(await command(me, "queued.cancel", { messageId: first.messageId })).toMatchObject({
+          ok: false,
+        });
+        release.resolve();
+      }
+      await settle(async () =>
+        expect((await at.turns()).map((t) => t.status)).toEqual([
+          ...(stop ? ["stopped"] : []),
+          ...expected.map(() => "finished"),
+        ]),
+      );
+      expect(program.started.map((turn) => turn.text)).toEqual(expected);
+      expect(program.steered).toEqual([]);
+    },
+  );
+
+  it.each(["opens", "refuses"])(
+    "#2532: a remote session that %s while every steer worker is busy honors a pending Stop",
+    async (result) => {
+      const expected = [...busy, "Last."];
+      const program = scripted(...expected.map(() => []));
+      const opening = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<void>();
+      vi.spyOn(program, "openSession").mockImplementationOnce(async (input) => {
+        opening.resolve();
+        await ready.promise;
+        if (result === "refuses") throw new Error("Couldn't open the session.");
+        return program.openSession(input);
+      });
+      const at = await machineAndHome(program);
+      await at.send("First.");
+      await opening.promise;
+      for (const text of busy) await at.send(text);
+      await command(at.me, "message.send", { taskId: at.taskId, text: "Last.", queue: true });
+      const turnId = (await at.turns())[0]!.id;
+      expect(await command(at.me, "turn.stop", { turnId })).toMatchObject({ ok: true });
+      ready.resolve();
+      await settle(async () =>
+        expect((await at.turns()).map((turn) => turn.status)).toEqual([
+          "stopped",
+          ...expected.map(() => "finished"),
+        ]),
+      );
+      expect(program.started.map((turn) => turn.text)).toEqual(expected);
+      expect(program.steered).toEqual([]);
+    },
+  );
 
   it("#2532: a machine that links with nothing waiting for it writes nothing to the record", async () => {
     const agent = scripted([{ type: "say", pieces: ["Done."] }]);

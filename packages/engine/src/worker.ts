@@ -112,7 +112,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
-  const pools = options.pools ?? {};
+  // Steers can occupy every taskless lane waiting for the very turn a Stop needs to end.
+  const pools: Readonly<Record<string, number>> = { "turn.interrupt": 1, ...options.pools };
   /** An effect's own pool, if its kind has one. */
   const poolOf = (effect: Effect): string | undefined =>
     Object.hasOwn(pools, effect.kind) ? effect.kind : undefined;
