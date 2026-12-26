@@ -308,6 +308,54 @@ describe("saving a file the Work pane holds", () => {
     expect(readdirSync(dir)).toEqual(["plan.txt"]);
   });
 
+  it("#6117: a save succeeds when creating its part file changes the folder's reported birth time", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    const disk: SaveFs = {
+      ...real,
+      async stat(path) {
+        const info = await stat(path);
+        if (path === dir) {
+          // Some disks report the last change as the birth time.
+          info.ctimeMs = readdirSync(dir).some((name) => name.endsWith(".part")) ? 2 : 1;
+          info.birthtimeMs = info.ctimeMs;
+        }
+        return info;
+      },
+    };
+    expect(await writeExactly(disk, target, bytes, noMark)).toEqual({
+      status: "saved",
+      name: "plan.txt",
+    });
+    expect(readFileSync(target).equals(bytes)).toBe(true);
+    expect(readdirSync(dir)).toEqual(["plan.txt"]);
+  });
+
+  it("#6117: cleanup leaves the moved folder's part file and its namesake in the replacement folder alone", async () => {
+    const dir = join(folder(), "chosen");
+    const moved = dir + "-old";
+    mkdirSync(dir);
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    let part = "";
+    const result = await writeExactly(real, target, bytes, async (path) => {
+      part = basename(path);
+      renameSync(dir, moved);
+      mkdirSync(dir);
+      writeFileSync(path, "unrelated");
+    });
+    expect(result).toEqual({
+      status: "failed",
+      message: "The file or its folder changed. Choose where to save it again.",
+      target: "unknown",
+    });
+    expect(readFileSync(join(moved, "plan.txt"), "utf8")).toBe("earlier");
+    expect(readFileSync(join(moved, part)).equals(bytes)).toBe(true);
+    expect(readdirSync(dir)).toEqual([part]);
+    expect(readFileSync(join(dir, part), "utf8")).toBe("unrelated");
+  });
+
   it.each(["edited", "replaced", "removed", "created", "folder changed"])(
     "#6117: a retry keeps what changed while the file was held (%s)",
     async (change) => {
@@ -1618,10 +1666,10 @@ describe("the main process's save handler", () => {
       return electron.window!;
     }
 
-    it("#6117: putting a Mac window away cancels export and handed file retries, minimizing it leaves them running", async () => {
+    it("#6117: closing a Mac window cancels export and handed file retries, hiding or minimizing it leaves them running", async () => {
       const win = await start("darwin");
       const sender = await opened(win.webContents);
-      for (const action of ["close", "minimize"] as const) {
+      for (const action of ["close", "hide", "minimize"] as const) {
         for (const handed of [false, true]) {
           const dir = folder();
           const target = join(dir, "kept.bin");

@@ -138,7 +138,8 @@ function held(error: unknown): boolean {
   return code === "EBUSY" || code === "EPERM" || code === "EACCES";
 }
 
-const identity = (entry: Stats) => `${entry.dev}:${entry.ino}:${entry.birthtimeMs}`;
+// A folder's reported birth time can change when we create the part file inside it.
+const identity = (entry: Stats) => `${entry.dev}:${entry.ino}`;
 
 async function folderOf(fs: SaveFs, target: string) {
   try {
@@ -153,7 +154,7 @@ async function folderOf(fs: SaveFs, target: string) {
 async function versionOf(fs: SaveFs, target: string) {
   try {
     const file = await fs.stat(target);
-    return `${identity(file)}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+    return `${identity(file)}:${file.birthtimeMs}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
     if (held(error)) throw error;
