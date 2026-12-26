@@ -1,7 +1,7 @@
 // Only the folder put away by bot.remove can be deleted. A recursive delete can get as far
 // as bot.json before a sharing violation, so keep the folder's identity outside it.
 import { randomUUID } from "node:crypto";
-import { rmdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -92,7 +92,7 @@ function attempt(
     try {
       moved = removedEntry(root, entry);
     } catch (error) {
-      // Only a valid name missing under the same real parents confirms a finished deletion.
+      // A missing entry under the same parents confirms completion, but not where it went.
       // A link or a file in its place also raises not-found, but lstat still sees it.
       if (
         codeOf(error) === "not-found" &&
@@ -101,7 +101,7 @@ function attempt(
         !idAt(join(root, ".removed", entry)) &&
         parentIds(root) === parents
       )
-        return { folder: "deleted" };
+        return {};
       throw error;
     }
     const { from, id } = moved;
@@ -123,23 +123,18 @@ function attempt(
     if (settings) {
       if (readRemoved(root, entry).createdAt !== createdAt) return { filesLeft: "changed" };
     } else if (!identity) return { filesLeft: "changed" };
+    else if (noBirth) {
+      // After the last unlink the file number could already belong to another directory.
+      // Check for remaining files without removing or moving the directory itself.
+      if (target.parents && readdirSync(from).length === 0 && parentIds(root) === parents)
+        return {};
+      return { filesLeft: "changed" };
+    }
     // A crash after the move or unlink can leave only the parents for replay to verify.
     if (!identity || !target.parents) {
       save({ identity: expected, parents });
       target.identity = expected;
       target.parents = parents;
-    }
-    if (!settings && noBirth) {
-      // The last unlink succeeded but the directory itself may have been busy. Without
-      // settings we can only remove the empty directory, never its contents or move it.
-      try {
-        rmdirSync(from);
-        return { folder: "deleted" };
-      } catch (error) {
-        const code = codeOf(error);
-        if (code === "ENOTEMPTY" || code === "EEXIST") return { filesLeft: "changed" };
-        throw error;
-      }
     }
     return {
       folder: trashFolder(from, {
@@ -202,11 +197,11 @@ export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace)
   for (const { key, value } of pending) {
     const entry = String(key).slice(PENDING.length);
     const target = pendingPurge(String(value));
-    const { folder, filesLeft } = attempt(root, entry, target, trash, (verified) =>
+    const { filesLeft } = attempt(root, entry, target, trash, (verified) =>
       writeMeta(db, String(key), JSON.stringify({ ...target, ...verified })),
     );
     transaction(db, () => {
-      if (folder) {
+      if (!filesLeft) {
         if (target.deletion) recordDeletion(db, target.deletion);
         if (target.ref) db.prepare("DELETE FROM meta WHERE key = ?").run(LEFT + target.ref);
       } else {

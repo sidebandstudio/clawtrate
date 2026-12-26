@@ -1054,7 +1054,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     };
   }
   if (work === "purge" && ok) {
-    // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
+    // A replay can confirm completion without knowing where the folder went.
     const { folder, filesLeft } = command.payload;
     if (filesLeft === "busy" || filesLeft === "unavailable") {
       const deletion = deletionFor(state, command, botId, "gone");

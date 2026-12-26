@@ -53,8 +53,14 @@ export function botsDeleted(
   if (command.payload.by === undefined) return [];
   return events.flatMap(({ kind, payload }) => {
     const removed = kind === "bot.settled" && payload.status === "removed";
-    // One that had no folder was told of as it was removed.
-    if (!removed && !(kind === "bot.purged" && payload.folder !== undefined)) return [];
+    // A replay may confirm completion without knowing the destination. A bot that had
+    // no folder was already reported when removed.
+    const purged =
+      kind === "bot.purged" &&
+      command.payload.work === "purge" &&
+      payload.filesLeft === undefined &&
+      typeof state.bot(String(payload.botId))?.removedEntry === "string";
+    if (!removed && !purged) return [];
     const folder = !removed ? "gone" : payload.entry === null ? "" : "kept";
     const deletion = deletionFor(state, command, String(payload.botId), folder);
     return deletion ? [{ kind: "bot.deleted", payload: deletion }] : [];
