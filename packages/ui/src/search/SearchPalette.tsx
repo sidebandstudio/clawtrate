@@ -2243,7 +2243,13 @@ export function SearchPalette({
           </button>
         </div>
         {(choosing || query !== "") && (
-          <div className="s-body" ref={listRef}>
+          <div
+            className="s-body"
+            ref={listRef}
+            data-empty={
+              (!choosing && !pending && drawn.length === 0 && status.length === 1) || undefined
+            }
+          >
             {/* With nothing found the lines come first, above an action that searches further. */}
             {noneAbove && statusLines}
             <div id="s-results" role="listbox" aria-label="Results">

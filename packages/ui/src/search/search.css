@@ -187,6 +187,16 @@
   padding-top: 2px;
 }
 
+/* Centre a lone no-results line in the space between the field and the footer. */
+.s-body[data-empty] {
+  align-content: safe center;
+  padding-block: 8px;
+  text-align: center;
+}
+.s-body[data-empty] .s-status {
+  padding-block: 4px;
+}
+
 /* A row: 44 px for one line, 60 for two; the active one takes the selected fill. */
 .s-row {
   display: flex;
