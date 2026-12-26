@@ -368,7 +368,7 @@ export function useConnectionsSection({
     if (account === undefined) return;
     if (botId === null) {
       if (first !== undefined) setBotId(first);
-    } else if (!bot && botId !== GONE) {
+    } else if (!bot && botId === GONE) {
       setBotId(GONE);
       if (permits) announce(first === undefined ? ACCESS_WORDS.noBots : ACCESS_WORDS.botGone);
     }
