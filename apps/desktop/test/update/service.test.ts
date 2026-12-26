@@ -1833,6 +1833,7 @@ describe.skipIf(process.platform === "win32")(
     it("#385: a request that was refused is not joined", async () => {
       const { service, id, seen } = await ready();
       const asks = vi.fn(() => "cancel" as const);
+      expect((await service.askRestart(undefined, seen, asks)).outcome).toBe("invalid");
       expect((await service.askRestart("other", seen, asks)).outcome).toBe("stale");
       expect((await service.askRestart("other", seen, asks)).outcome).toBe("stale");
       expect((await service.askRestart(id, seen, asks)).outcome).toBe("accepted");

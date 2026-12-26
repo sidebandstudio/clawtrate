@@ -87,6 +87,13 @@ function buildFacts(options: UpdateServiceOptions): Pick<DesktopUpdateSnapshot, 
   return releaseDate || commit ? { build: { releaseDate, commit } } : {};
 }
 
+interface AskedRestart {
+  readonly id: unknown;
+  readonly answer: Promise<DesktopUpdateReply>;
+  /** The revision it was answered at; null before that. */
+  until: number | null;
+}
+
 export class DesktopUpdateService {
   private engine: UpdateEngine | null = null;
   private work: Promise<void> | null = null;
@@ -367,12 +374,8 @@ export class DesktopUpdateService {
     return failure ? { failure } : {};
   }
 
-  /** The person's last restart request, and the revision it was answered at; null before that. */
-  private asked: {
-    id: unknown;
-    answer: Promise<DesktopUpdateReply>;
-    until: number | null;
-  } | null = null;
+  /** The person's last restart request. */
+  private asked: AskedRestart | null = null;
 
   private get restarting() {
     return (
@@ -1064,7 +1067,11 @@ export class DesktopUpdateService {
     confirmQuit: () => "keep" | "stop" | "cancel" | undefined,
   ): Promise<DesktopUpdateReply> {
     const last = this.asked;
-    if (last?.id === id && (last.until === null || (typeof seen === "number" && seen < last.until)))
+    if (
+      last &&
+      last.id === id &&
+      (last.until === null || (typeof seen === "number" && seen < last.until))
+    )
       return last.answer.then(({ outcome }) => this.reply(outcome));
     const answer = Promise.resolve()
       .then(() =>
@@ -1078,7 +1085,7 @@ export class DesktopUpdateService {
       .finally(() => {
         asked.until = this.snapshot.revision;
       });
-    const asked: NonNullable<typeof this.asked> = { id, answer, until: null };
+    const asked: AskedRestart = { id, answer, until: null };
     this.asked = asked;
     return answer;
   }
