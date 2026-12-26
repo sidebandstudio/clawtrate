@@ -1500,6 +1500,8 @@ async function pageWaits() {
 it("#6109: after a start that takes long, the app's window is told of every change", async () => {
   const { first, engineReady, change } = await pageWaits();
   vi.advanceTimersByTime(10_000);
+  // The small window came up meanwhile.
+  expect(recorded.windows).toHaveLength(2);
   engineReady();
   await first;
   expect(change("a")).toEqual([
@@ -1517,6 +1519,33 @@ it("#6109: a page replaced while it waited is told nothing until it asks for its
   expect(change("b")).toEqual([
     ["clawtrate:state-patch", { tasksByBot: { set: { b: [] }, del: ["a"] } }, expect.any(String)],
   ]);
+});
+
+it("#5901: the small window going ends nothing that the app's own page waits for", async () => {
+  const machines = await import("../src/host/machines.ts");
+  const { withMachines } = machines;
+  let leave = vi.fn();
+  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
+    const made = await withMachines(options);
+    leave = vi.spyOn(made.setup, "leave");
+    return made;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const { window, first, engineReady } = await pageWaits();
+  vi.advanceTimersByTime(10_000);
+  expect(recorded.windows).toHaveLength(2);
+  const small = recorded.windows[1]!;
+  engineReady();
+  await first;
+  leave.mockClear();
+  commit(small, "data:text/html,");
+  small.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  small.webContents.emit("destroyed");
+  expect(leave).not.toHaveBeenCalled();
+  commit(window, PAGE);
+  expect(leave).toHaveBeenCalledTimes(1);
 });
 
 /** A quit as Electron begins one, and whether the app held it. */
