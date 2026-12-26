@@ -96,6 +96,37 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`pdf-fit-dark-${size.name}.png`);
     });
 
+    test("#1546: a pending PDF copy without clipboard access prompts for a second Copy", async ({
+      page,
+    }) => {
+      await openGuide(page);
+      await rest(page);
+      await expect(reader(page).locator(".pdf-text").first()).toContainText("trailhead");
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", { value: undefined });
+        const scroll = document.querySelector<HTMLElement>(".pdf-scroll")!;
+        scroll.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
+        );
+        document.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }),
+        );
+      });
+      const notice = reader(page).getByText("The PDF text is ready. Copy again.");
+      await expect(notice).toBeVisible();
+      await settle(page);
+      await expect(reader(page)).toHaveScreenshot(`pdf-copy-ready-dark-${size.name}.png`);
+      const copied = await page.evaluate(() => {
+        const data = new DataTransfer();
+        document.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: data, cancelable: true }),
+        );
+        return data.getData("text/plain");
+      });
+      expect(copied).toContain("40. Getting back down");
+      await expect(notice).toBeHidden();
+    });
+
     test("F-307: zoomed to 200%, scrolled sideways inside the viewer, matches its baseline", async ({
       page,
     }) => {
@@ -705,30 +736,6 @@ test.describe("pdf viewer behaviour", () => {
       expect(result).toBe("cancelled");
     }
     await expect(viewer(page)).toHaveCount(0);
-  });
-
-  test("#1546: a pending PDF copy without clipboard access prompts for a second Copy", async ({
-    page,
-  }) => {
-    await openGuide(page);
-    await expect(reader(page).locator(".pdf-text").first()).toContainText("trailhead");
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, "clipboard", { value: undefined });
-      const scroll = document.querySelector<HTMLElement>(".pdf-scroll")!;
-      scroll.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
-      );
-      document.dispatchEvent(
-        new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }),
-      );
-    });
-    await expect(reader(page).getByText("The PDF text is ready. Copy again.")).toBeVisible();
-    const copied = await page.evaluate(() => {
-      const data = new DataTransfer();
-      document.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, cancelable: true }));
-      return data.getData("text/plain");
-    });
-    expect(copied).toContain("40. Getting back down");
   });
 
   test("F-307: the view stays where it is put while Find is still reading pages", async ({
