@@ -1495,12 +1495,17 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     leaveUpdate(machine);
     machine.unfollow();
   };
+  /** The connection there went: a check that ended before says nothing of why. */
+  const leaveEndedCheck = (machine: Machine) => {
+    if (machine.check?.link === null) machine.check = null;
+  };
   /** This device's session there is over. `replaced`: another engine answers there now. */
   const endPairing = (machine: Machine, replaced = false) => {
     const { kept } = machine;
     if (!kept || machine.revoked) return;
     machine.revoked = true;
     machine.carried = null;
+    leaveEndedCheck(machine);
     leaveUpdate(machine);
     stopRetry(machine);
     const ended = (each: KeptMachine) => ({
@@ -1758,6 +1763,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         trying = false;
         if (machine.check === null || machine.check.key !== key) return;
         machine.check = signal.aborted ? null : { key, link: null, adds };
+        // Why an earlier Connect again failed is older than what stopped this Add.
+        if (adds) machine.failed = null;
         refresh();
       },
     };
@@ -2021,6 +2028,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const dropped = () => {
       if (machine.forward !== held) return;
       machine.forward = null;
+      leaveEndedCheck(machine);
       void held.close();
       machine.waitSince = Date.now();
       machine.gaveUp = null;

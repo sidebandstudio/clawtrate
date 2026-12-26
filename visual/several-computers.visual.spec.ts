@@ -1883,8 +1883,10 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-// The card comes while someone types (#4281): a key still being typed never presses its button.
-/** Install again of `box`, not in use, held by Tailscale's check, or stopped once it ran out, as the host says it. */
+/**
+ * Install again of `box`, not in use, held by Tailscale's check, or stopped once it ran out, as the
+ * host says it.
+ */
 async function installHeld(page: Page, state: "waiting" | "ended") {
   await page.evaluate((held) => {
     const fixture = (window as unknown as Fixture).clawtrateFixture;
@@ -1942,6 +1944,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 
+// The card comes while someone types (#4281): a key still being typed never presses its button.
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
   test.describe(`The computer in use ends its session while someone types, dark, at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
