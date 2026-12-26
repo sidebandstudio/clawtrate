@@ -14,7 +14,7 @@ import { PEOPLE } from "@clawtrate/engine/people";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Instance = {
   type: unknown;
@@ -631,27 +631,41 @@ it("#3617: opened while the engine is away, the page says who uses the bots can'
   expect(text()).not.toContain("Can't reach");
 });
 
-it("#5951: with no name for the engine's computer yet, the page says this Mac on a Mac, this PC on a PC", async () => {
-  const setup = { platform: "darwin" } as NonNullable<HostInfo["setup"]>;
+describe("#5951: opened before the engine has named its computer", () => {
   const { computer: _, ...unnamed } = initialState.connection;
-  const away = (more: Partial<ClawtrateState["connection"]>) =>
-    set({ connection: { ...unnamed, status: "connecting", engine: true, ...more } });
   const line = (computer: string) =>
     `Can't reach ${computer}, so who uses your bots can't be read now.`;
-  const other = { name: "office", host: "office", current: false };
-  await open(listed([OWNER, SAM]), {}, "connecting", { setup });
-  await away({});
-  expect(text()).toBe(line("this Mac"));
-  await away({ otherComputer: { ...other, here: "this PC" } });
-  expect(text()).toBe(line("this PC"));
-  // Another computer's engine, once it has a name, is never said to be this one.
-  await away({ computer: "office", otherComputer: { ...other, current: true, here: "this PC" } });
-  expect(text()).toBe(line("office"));
-  await act(() => shown!.unmount());
-  // Not a Mac, and no name yet: no kind of computer is said.
-  await open(listed([OWNER, SAM]), {}, "connecting", { setup: { ...setup, platform: "linux" } });
-  await away({});
-  expect(text()).toBe(line("this computer"));
+  /** The page on `platform`, with what the host passes on. */
+  const on = async (
+    platform: "darwin" | "win32" | "linux",
+    more: Partial<ClawtrateState["connection"]> = {},
+  ) => {
+    const setup = { platform } as NonNullable<HostInfo["setup"]>;
+    await open(listed([OWNER, SAM]), {}, "connecting", { setup });
+    await set({ connection: { ...unnamed, status: "connecting", engine: true, ...more } });
+    const said = text();
+    await act(() => shown!.unmount());
+    return said;
+  };
+  // Another computer listed: the host then says this one's name too, as far as it knows it.
+  const listing = { otherComputer: { name: "office", host: "office", here: "this computer" } };
+  const beside = { otherComputer: { ...listing.otherComputer, current: false } };
+
+  it("#5951: a PC reads this PC, alone and with another computer listed", async () => {
+    expect(await on("win32")).toBe(line("this PC"));
+    expect(await on("win32", beside)).toBe(line("this PC"));
+  });
+
+  it("#5951: a Mac reads this Mac, alone and with another computer listed", async () => {
+    expect(await on("darwin")).toBe(line("this Mac"));
+    expect(await on("darwin", beside)).toBe(line("this Mac"));
+  });
+
+  it("#5951: another computer in use keeps its own name, and another system says this computer", async () => {
+    const current = { otherComputer: { ...listing.otherComputer, current: true } };
+    expect(await on("win32", { computer: "office", ...current })).toBe(line("office"));
+    expect(await on("linux")).toBe(line("this computer"));
+  });
 });
 
 it("#3617: a code the engine ended is shown as good no more, in its sheet or by its row", async () => {

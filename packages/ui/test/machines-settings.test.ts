@@ -439,8 +439,13 @@ describe("an SSH machine's phone", () => {
 });
 
 describe("this computer with no name", () => {
-  it("is this Mac on a Mac, and this computer elsewhere", () => {
+  it("#5951: is this Mac on a Mac, this PC on a PC, and this computer elsewhere", () => {
     const { computer: _named, ...unnamed } = base;
+    const untold = { ...base, computer: "this computer" };
+    for (const each of [unnamed, untold]) {
+      expect(machinesOf(each, [], "win32")[0]!.name).toBe("this PC");
+      expect(machinesOf(each, [], "darwin")[0]!.name).toBe("this Mac");
+    }
     expect(machinesOf(unnamed, [], "darwin")[0]!.name).toBe("this Mac");
     expect(machinesOf(unnamed, [], "linux")[0]!.name).toBe("this computer");
     expect(machinesOf(unnamed, [])[0]!.name).toBe("this computer");
