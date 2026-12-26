@@ -583,10 +583,21 @@ describe("a task's new agent conversation", () => {
     expect(await e.lines()).toEqual([carriedOnLine("claude")]);
   });
 
-  it.each(["agent", "subscription"])(
-    "#2112: only the new %s gets a message after a switch during skill linking",
-    async (change) => {
-      const first = agent("first", [[say("Previous.")]]);
+  it.each([
+    ["agent", "linking"],
+    ["subscription", "linking"],
+    ["agent", "opening"],
+  ])(
+    "#2112: only the new %s gets a message after a switch during %s before the turn starts",
+    async (change, during) => {
+      const opening = Promise.withResolvers<void>();
+      onTestFinished(() => opening.resolve());
+      const first = agent("first", [[say("Previous.")]], {
+        open: async () => {
+          if (during === "linking") throw new Error("Previous program unavailable.");
+          await opening.promise;
+        },
+      });
       const next = agent("next", [[say("Current.")]]);
       const home = realpathSync(tempDir("other-subscription-"));
       const closed = vi.fn();
@@ -612,12 +623,15 @@ describe("a task's new agent conversation", () => {
         change === "agent"
           ? { agent: "claude" }
           : { subscription: made(await command(e.peer, "subscription.add", add)) };
-      hold();
+      if (during === "linking") hold();
       await e.send("Make a chart", undefined, async () => {
-        await vi.waitFor(() => expect(skillSteps.waiting).toHaveLength(1));
+        const waiting = during === "linking" ? skillSteps.waiting : first.opened;
+        await vi.waitFor(() => expect(waiting).toHaveLength(1));
         await command(e.peer, "bot.update", { botId: e.botId, ...update });
         letGo();
+        opening.resolve();
       });
+      expect(first.opened).toHaveLength(during === "linking" ? 0 : 1);
       expect(first.prompts).toEqual([]);
       expect(closed).toHaveBeenCalledTimes(first.opened.length);
       expect(next.prompts).toHaveLength(1);
