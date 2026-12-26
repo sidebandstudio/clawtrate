@@ -1,3 +1,4 @@
+import type { ComputerAction, ComputerResult } from "@clawtrate/engine/computer";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -27,12 +28,14 @@ const ready: WindowsDesktop = {
   excluded: { consent: true, pairing: true, keys: true, preview: true },
 };
 
-function fixture(overrides: Partial<Parameters<typeof windowsScreen>[2]> = {}) {
+type Run = Parameters<ReturnType<typeof windowsScreen>>[0];
+
+function fixture(overrides: Partial<Run> & { bot?: string } = {}) {
   const app = new AbortController();
   const connection = new AbortController();
   const ended = vi.fn();
   const inspect = vi.fn<WindowsScreen["inspect"]>(() => ready);
-  const pressedHere = vi.fn(() => true);
+  const pressedHere = vi.fn<LocalWindow["pressedHere"]>(() => "physical");
   let change!: (desktop: WindowsDesktop | undefined) => void;
   let view!: ScreenWindow;
   const show = vi.fn<LocalWindow["show"]>((next) => {
@@ -45,7 +48,7 @@ function fixture(overrides: Partial<Parameters<typeof windowsScreen>[2]> = {}) {
     request = Promise.withResolvers<Frame>();
     return request.promise;
   });
-  const host = windowsScreen(
+  const begin = windowsScreen(
     {
       inspect,
       watch(_signal, changed) {
@@ -54,16 +57,23 @@ function fixture(overrides: Partial<Parameters<typeof windowsScreen>[2]> = {}) {
       next,
     },
     { ...ready, closed: app.signal, show, pressedHere },
-    {
-      bot: "Scout",
-      program: "Example Agent",
-      service: "Example Cloud",
-      until: performance.now() + 60_000,
-      disconnected: connection.signal,
-      ended,
-      ...overrides,
-    },
+    overrides.bot ?? "Scout",
   );
+  const run: Run = {
+    requestedBy: "Example Owner",
+    program: "Example Agent",
+    service: "Example Cloud",
+    until: performance.now() + 60_000,
+    disconnected: connection.signal,
+    ended,
+    ...overrides,
+  };
+  const host = begin(run)!;
+  function perform(action: ComputerAction, signal: AbortSignal) {
+    return new Promise<ComputerResult>((resolve, reject) => {
+      void host.perform(action, signal, resolve).catch(reject);
+    });
+  }
   function question() {
     if (view.kind !== "ask") throw new Error("Missing consent");
     return view;
@@ -72,15 +82,13 @@ function fixture(overrides: Partial<Parameters<typeof windowsScreen>[2]> = {}) {
     if (view.kind !== "live" && view.kind !== "paused") throw new Error("Missing preview");
     return view;
   }
-  const shot = (signal = new AbortController().signal) =>
-    host.perform({ action: "screenshot" }, signal);
+  const shot = (signal = new AbortController().signal) => perform({ action: "screenshot" }, signal);
   function allow() {
     const result = shot();
     question().allow.press();
     return result;
   }
-  function send(desktop = ready) {
-    const png = Uint8Array.of(1, 2, 3);
+  function send(desktop = ready, png = Uint8Array.of(1, 2, 3)) {
     request.resolve({ desktop, width: 2, height: 1, png });
     return png;
   }
@@ -91,6 +99,8 @@ function fixture(overrides: Partial<Parameters<typeof windowsScreen>[2]> = {}) {
   }
   return {
     host,
+    perform,
+    again: (ended: Run["ended"]) => begin({ ...run, ended }),
     next,
     inspect,
     show,
@@ -115,7 +125,7 @@ const picture = { status: "picture", png: "AQID", width: 2, height: 1 };
 it("#2880: only a local press in Clawtrate allows this session and names everyone who can see it", async () => {
   const f = fixture();
   expect(Object.keys(f.host).sort()).toEqual(["close", "perform"]);
-  expect(await f.host.perform({ action: "check" }, new AbortController().signal)).toEqual({
+  expect(await f.perform({ action: "check" }, new AbortController().signal)).toEqual({
     status: "ready",
   });
   expect(f.show).not.toHaveBeenCalled();
@@ -123,16 +133,17 @@ it("#2880: only a local press in Clawtrate allows this session and names everyon
   const ask = f.question();
   expect(ask).toMatchObject({
     title: "Scout wants to see this PC",
+    requestedBy: "Requested by Example Owner",
     detail:
-      "For this session, Scout, its agent program Example Agent and the Example Cloud service can see everything visible on this screen, including notifications.",
+      "For up to 2 minutes in this session, Scout, its agent program Example Agent and the Example Cloud service can see everything visible on this screen, including notifications.",
     allow: { label: "Allow" },
     decline: { label: "Don't allow" },
   });
-  f.pressedHere.mockReturnValue(false);
+  f.pressedHere.mockReturnValue("remote");
   ask.allow.press();
   expect(await f.shot()).toEqual(failed);
   expect(f.next).not.toHaveBeenCalled();
-  f.pressedHere.mockReturnValue(true);
+  f.pressedHere.mockReturnValue("physical");
   ask.allow.press();
   expect(f.panel()).toMatchObject({ kind: "live", preview: null, stop: { label: "Stop" } });
   const bytes = f.send();
@@ -165,12 +176,12 @@ it("#2880: the local view-only host refuses settings and input even after Allow"
     { action: "type", text: "test" },
     { action: "quiet" },
   ] as const)
-    expect(await f.host.perform(action, new AbortController().signal)).toEqual(failed);
+    expect(await f.perform(action, new AbortController().signal)).toEqual(failed);
   f.send();
   expect(await first).toEqual(picture);
-  expect(
-    await f.host.perform({ action: "move", x: 0, y: 0 }, new AbortController().signal),
-  ).toEqual(failed);
+  expect(await f.perform({ action: "move", x: 0, y: 0 }, new AbortController().signal)).toEqual(
+    failed,
+  );
   f.host.close();
 });
 
@@ -259,7 +270,7 @@ it.each(["consent", "pairing", "keys", "preview"] as const)(
     f.change(ready);
     expect(await f.shot()).toEqual(failed);
     const resume = f.panel().resume!;
-    f.pressedHere.mockReturnValueOnce(false);
+    f.pressedHere.mockReturnValueOnce("injected");
     resume.press();
     expect(f.next).toHaveBeenCalledTimes(1);
     resume.press();
@@ -380,7 +391,7 @@ it.each([1199, 1200])(
 );
 
 it("#2880: without visible Stop, verified recipients or a working screen the host fails closed", async () => {
-  for (const missing of [{ bot: "" }, { program: " " }, { service: "" }]) {
+  for (const missing of [{ requestedBy: "" }, { bot: "" }, { program: " " }, { service: "" }]) {
     const f = fixture(missing);
     expect(await f.shot()).toEqual(failed);
     f.checkEnd("Clawtrate couldn't identify who would see this PC.");
@@ -430,6 +441,143 @@ it("#2880: a lock before delivery or a lost Stop as the picture appears withhold
     );
   }
 });
+
+it.each(["remote", "injected", "unknown"] as const)(
+  "#2880: a %s press cannot approve, refuse for future runs or resume a paused preview",
+  async (source) => {
+    const f = fixture();
+    const pending = f.shot();
+    f.pressedHere.mockReturnValue(source);
+    f.question().decline.press();
+    f.question().allow.press();
+    expect(f.next).not.toHaveBeenCalled();
+    f.pressedHere.mockReturnValueOnce("physical");
+    f.question().allow.press();
+    f.change({ ...ready, excluded: { ...ready.excluded, consent: false } });
+    expect(await pending).toEqual(failed);
+    f.panel().resume!.press();
+    expect(f.panel().kind).toBe("paused");
+    expect(f.pressedHere).toHaveBeenLastCalledWith("Resume");
+    f.panel().stop.press();
+  },
+);
+
+it("#2880: Don't allow holds across runs for the bot in the open window", async () => {
+  const f = fixture();
+  const pending = f.shot();
+  const ended = vi.fn();
+  expect(f.again(ended)).toBeUndefined();
+  expect(ended).toHaveBeenCalledWith("This PC is already in use.");
+  f.question().decline.press();
+  expect(await pending).toEqual(failed);
+  expect(f.again(ended)).toBeUndefined();
+  expect(ended).toHaveBeenLastCalledWith("Screen access wasn't allowed.");
+  expect(f.show).toHaveBeenCalledTimes(2);
+  expect(f.next).not.toHaveBeenCalled();
+});
+
+it("#2880: an old Allow cannot answer a later run's question", async () => {
+  const f = fixture();
+  const pending = f.shot();
+  const old = f.question().allow;
+  f.host.close();
+  expect(await pending).toEqual(failed);
+  const next = f.again(vi.fn())!;
+  const reply = vi.fn();
+  const request = next.perform({ action: "screenshot" }, new AbortController().signal, reply);
+  expect(f.question().allow).not.toBe(old);
+  old.press();
+  expect(f.next).not.toHaveBeenCalled();
+  next.close();
+  await request;
+  expect(reply).toHaveBeenCalledExactlyOnceWith(failed);
+});
+
+it("#2880: pause aborts the read and discards a picture arriving after Resume", async () => {
+  const f = fixture();
+  const pending = f.allow();
+  const active = f.next.mock.calls[0]![1];
+  const late = f.send();
+  f.change({ ...ready, excluded: { ...ready.excluded, keys: false } });
+  expect(active.aborted).toBe(true);
+  f.panel().resume!.press();
+  expect(await pending).toEqual(failed);
+  expect(late).toEqual(new Uint8Array(3));
+  expect(f.panel()).toMatchObject({ kind: "live", preview: null });
+  expect(f.next).toHaveBeenCalledTimes(2);
+  f.panel().stop.press();
+});
+
+it("#2880: two minutes from Allow ends access even with a longer run and a late Resume", async () => {
+  const f = fixture({ until: performance.now() + 300_000 });
+  const pending = f.shot();
+  vi.advanceTimersByTime(500);
+  f.question().allow.press();
+  f.change({ ...ready, excluded: { ...ready.excluded, keys: false } });
+  expect(await pending).toEqual(failed);
+  vi.advanceTimersByTime(119_999);
+  f.panel().resume!.press();
+  expect(f.panel().kind).toBe("live");
+  vi.advanceTimersByTime(1);
+  f.checkEnd("The time to view this PC ran out.");
+});
+
+it("#2880: a delayed timer cannot extend the time to press Allow", async () => {
+  const f = fixture();
+  const pending = f.shot();
+  const now = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 30_001);
+  try {
+    f.question().allow.press();
+  } finally {
+    now.mockRestore();
+  }
+  expect(await pending).toEqual(failed);
+  expect(f.next).not.toHaveBeenCalled();
+  f.checkEnd("The screen request expired.");
+});
+
+it.each(["lock", "expiry"] as const)(
+  "#2880: a %s during encoding withholds the picture before the next read",
+  async (cause) => {
+    const f = fixture();
+    const pending = f.allow();
+    const png = Uint8Array.of(1, 2, 3);
+    const buffer = png.buffer;
+    Object.defineProperty(png, "buffer", {
+      get() {
+        if (cause === "lock") f.inspect.mockReturnValue({ ...ready, unlocked: false });
+        else vi.advanceTimersByTime(1200);
+        return buffer;
+      },
+    });
+    f.send(ready, png);
+    expect(await pending).toEqual(failed);
+    expect(f.next).toHaveBeenCalledTimes(1);
+    expect(png).toEqual(new Uint8Array(3));
+    f.checkEnd(
+      cause === "lock"
+        ? "This PC is locked."
+        : "Clawtrate couldn't get a fresh picture of this PC.",
+    );
+  },
+);
+
+it.each(["lock", "Stop", "expiry"] as const)(
+  "#2880: the caller checks for %s again before handing over the resolved picture",
+  async (cause) => {
+    const f = fixture();
+    const pending = f.allow();
+    const bytes = f.send();
+    await Promise.resolve();
+    expect(f.next).toHaveBeenCalledTimes(2);
+    if (cause === "lock") f.inspect.mockReturnValue({ ...ready, unlocked: false });
+    else if (cause === "Stop") f.panel().stop.press();
+    else vi.advanceTimersByTime(1200);
+    expect(await pending).toEqual(failed);
+    expect(bytes).toEqual(new Uint8Array(3));
+    expect(f.ended).toHaveBeenCalledOnce();
+  },
+);
 
 it("#2880: the host has no file, log, record, transport or native adapter", () => {
   const source = readFileSync(new URL("../src/main/windows-screen.ts", import.meta.url), "utf8");

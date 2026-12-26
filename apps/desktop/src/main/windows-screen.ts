@@ -1,8 +1,14 @@
-import { FRAME_MS, type ComputerHost, type ComputerResult } from "@clawtrate/engine/computer";
+import {
+  FRAME_MS,
+  type ComputerAction,
+  type ComputerHost,
+  type ComputerResult,
+} from "@clawtrate/engine/computer";
 
 // Match the desktop port's action timeout and the Mac viewer's idle limit.
 const ACTION_MS = 30_000;
 const IDLE_MS = 4000;
+const CONSENT_MS = 2 * 60_000;
 
 export type WindowsDesktop = {
   user: string;
@@ -20,6 +26,7 @@ export type ScreenWindow =
   | {
       kind: "ask";
       title: string;
+      requestedBy: string;
       detail: string;
       allow: { label: "Allow"; press(): void };
       decline: { label: "Don't allow"; press(): void };
@@ -54,15 +61,17 @@ export interface LocalWindow {
   session: string;
   /** Fires on exit or loss of the local window or its controls. */
   closed: AbortSignal;
-  /** True only during a person's press in this app's own window at the local console. */
-  pressedHere(): boolean;
+  /** Verify the current press on this button in this window. Unknown unless proven physical. */
+  pressedHere(
+    button: "Allow" | "Resume" | "Don't allow",
+  ): "physical" | "remote" | "injected" | "unknown";
   /** Replace the previous view synchronously. False if the window or Stop isn't visible. */
   show(view: ScreenWindow): boolean;
 }
 
 type Run = {
   /** Supplied by the local host for this run, never taken from a chat or tool arguments. */
-  bot: string;
+  requestedBy: string;
   program: string;
   service: string;
   /** Trusted run deadline on the same monotonic clock as performance.now(). */
@@ -78,12 +87,34 @@ const stale = "Clawtrate couldn't get a fresh picture of this PC.";
 const lost = "Clawtrate couldn't keep the preview and Stop visible.";
 const stopped = "Computer use stopped.";
 
-/**
- * One local run. No build supplies these adapters. The window alone gets the buttons.
- * The engine gets no viewer, controller, stored grant or way to reopen a closed host.
- */
-export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: Run): ComputerHost {
-  const { bot, program, service, until, disconnected, ended } = run;
+/** One per bot in the open local window. Only a refusal survives a run, until the window closes. */
+export function windowsScreen(screen: WindowsScreen, window: LocalWindow, bot: string) {
+  let declined = false;
+  let active = false;
+  return (run: Run) => {
+    if (declined || active) {
+      run.ended(declined ? "Screen access wasn't allowed." : "This PC is already in use.");
+      return undefined;
+    }
+    active = true;
+    return sessionHost(screen, window, bot, run, (reason, refused) => {
+      active = false;
+      declined = refused;
+      run.ended(reason);
+    });
+  };
+}
+
+/** One local run. No build supplies these adapters. The window alone gets the buttons. */
+function sessionHost(
+  screen: WindowsScreen,
+  window: LocalWindow,
+  bot: string,
+  run: Run,
+  ended: (reason: string, refused: boolean) => void,
+) {
+  const { requestedBy, program, service, disconnected } = run;
+  let until = run.until;
   const { user, session, closed } = window;
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -93,6 +124,8 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
   let currentResume: (() => void) | undefined;
   let preview: Uint8Array | null = null;
   let pending: ((result: ComputerResult) => void) | undefined;
+  // One result may be between the host and its caller. Stop and pause invalidate it.
+  let outgoing: { picture: ComputerResult; expires: number } | undefined;
   let timer: NodeJS.Timeout;
   let deadline = until;
   let timeout = expired;
@@ -101,13 +134,14 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
   function clear() {
     const previous = stream;
     stream = undefined;
+    outgoing = undefined;
     preview?.fill(0);
     preview = null;
     previous?.abort();
     pending?.(failed);
   }
 
-  function end(reason: string) {
+  function end(reason: string, refused = false) {
     if (signal.aborted) return;
     lifetime.abort();
     clearTimeout(timer);
@@ -117,7 +151,7 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
     } catch {
       // A window that has already closed can't display the reason.
     }
-    ended(reason);
+    ended(reason, refused);
   }
 
   function limit(at: number, reason: string) {
@@ -217,11 +251,17 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
           const image = answer
             ? Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString("base64")
             : undefined;
+          // The session can change during encoding, before its notification reaches the app.
+          if (answer && (stream !== current || !safe(inspect()))) return;
           // Showing the preview and encoding a picture can outlast either deadline.
           const now = performance.now();
           if (now >= deadline) return end(timeout);
           if (now - requested >= FRAME_MS) return end(stale);
-          if (image !== undefined) answer!({ status: "picture", png: image, width, height });
+          if (answer && image !== undefined) {
+            const picture: ComputerResult = { status: "picture", png: image, width, height };
+            outgoing = { picture, expires: Math.min(deadline, requested + FRAME_MS) };
+            answer(picture);
+          }
           limit(now + IDLE_MS, lost);
         } finally {
           if (preview !== png) png.fill(0);
@@ -232,13 +272,19 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
     }
   }
 
-  function start() {
-    if (signal.aborted) return;
+  function physical(button: Parameters<LocalWindow["pressedHere"]>[0]) {
+    if (signal.aborted) return false;
     try {
-      if (window.pressedHere() !== true) return;
+      return window.pressedHere(button) === "physical";
     } catch {
-      return end(uncertain);
+      end(uncertain);
+      return false;
     }
+  }
+
+  function start() {
+    if (!physical(phase === "ask" ? "Allow" : "Resume")) return;
+    if (phase === "ask") until = Math.min(until, performance.now() + CONSENT_MS);
     currentResume = undefined;
     phase = "live";
     if (!safe(inspect())) return;
@@ -257,7 +303,8 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
     present({
       kind: "ask",
       title: `${bot} wants to see this PC`,
-      detail: `For this session, ${bot}, its agent program ${program} and the ${service} service can see everything visible on this screen, including notifications.`,
+      requestedBy: `Requested by ${requestedBy}`,
+      detail: `For up to 2 minutes in this session, ${bot}, its agent program ${program} and the ${service} service can see everything visible on this screen, including notifications.`,
       allow: {
         label: "Allow",
         press() {
@@ -267,7 +314,8 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
       decline: {
         label: "Don't allow",
         press: () => {
-          if (phase === "ask") end("Screen access wasn't allowed.");
+          if (phase !== "ask" || !physical("Don't allow") || !safe(inspect())) return;
+          end("Screen access wasn't allowed.", true);
         },
       },
     });
@@ -279,7 +327,7 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
   else if (disconnected.aborted) disconnect();
   else if (!Number.isFinite(until) || until <= performance.now()) end(expired);
   else if (
-    ![bot, program, service].every(
+    ![bot, requestedBy, program, service].every(
       (label) => label?.trim() && !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(label),
     )
   )
@@ -295,13 +343,13 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
     }
   }
 
-  return {
+  const host: ComputerHost = {
     close: stop.press,
     async perform(action, cancel): Promise<ComputerResult> {
       const started = performance.now();
       if (cancel.aborted || signal.aborted || !safe(inspect()) || phase === "paused") return failed;
       if (action.action === "check") return { status: "ready" };
-      if (action.action !== "screenshot" || pending) return failed;
+      if (action.action !== "screenshot" || pending || outgoing) return failed;
       return new Promise<ComputerResult>((resolve) => {
         pending = (result) => {
           pending = undefined;
@@ -311,6 +359,33 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
         cancel.addEventListener("abort", stop.press, { once: true });
         if (phase === "idle") ask(started);
       });
+    },
+  };
+
+  // Keep the raw host private. A caller must check again on its side of the promise,
+  // immediately before handing the result to this run's synchronous reply.
+  return {
+    close: host.close,
+    async perform(
+      action: ComputerAction,
+      cancel: AbortSignal,
+      reply: (result: ComputerResult) => void,
+    ) {
+      const result = await host.perform(action, cancel);
+      if (result.status !== "picture") return reply(result);
+      const queued = outgoing;
+      if (!queued || queued.picture !== result) return reply(failed);
+      outgoing = undefined;
+      if (cancel.aborted) {
+        stop.press();
+        return reply(failed);
+      }
+      if (!safe(inspect()) || phase !== "live") return reply(failed);
+      if (performance.now() >= queued.expires) {
+        end(stale);
+        return reply(failed);
+      }
+      reply(result);
     },
   };
 }
