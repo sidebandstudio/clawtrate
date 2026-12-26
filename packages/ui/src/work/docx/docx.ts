@@ -810,6 +810,10 @@ class Builder {
         }
         this.cells += 1;
         const pr = child(tc, "w:tcPr");
+        if (child(pr, "w:cellDel") !== undefined) {
+          this.left.add("changes");
+          continue;
+        }
         const span = intIn(child(pr, "w:gridSpan")?.attrs["w:val"], 1, 64) ?? 1;
         const merge = child(pr, "w:vMerge");
         // A cell merged into the one above it shows nothing of its own.

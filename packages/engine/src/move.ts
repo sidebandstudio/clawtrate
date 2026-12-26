@@ -40,7 +40,7 @@ import {
   referenceFiles,
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
-import { recheckFolder } from "./bots/work.ts";
+import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
@@ -357,7 +357,7 @@ export interface OwnBots {
    * Puts back a bot's folder that an earlier try moved into `parent`, where `work` runs the home's
    * bots, without dropping the bot: a bot is only ever dropped by the try that sent all of it.
    */
-  bringBack(botId: string, parent: string): void;
+  bringBack(botId: string, parent: string, signal?: AbortSignal): void | Promise<void>;
   /**
    * The bot as it goes, or why it can't. `names`: which names of files the home it goes to holds;
    * without it only plain ones, and none that differ only in capitals.
@@ -582,14 +582,18 @@ const hasGivenFiles = (folder: string): boolean =>
 /** The longest name of a file or a folder: it is first made under one 42 bytes longer. */
 const NAME_BYTES_MAX = 255 - 42;
 
-/** Whether the home can hold the file `name` of a bot's folder. */
-const isHeld = (name: string, { takesNames }: DiskNames): boolean =>
+/**
+ * Whether the home can hold the file `name` of a bot's folder. Unless it said it takes every name,
+ * none goes there that Windows doesn't hold.
+ */
+const isHeld = (name: string, { takesNames, takesWindowsNames }: DiskNames): boolean =>
   name
     .split("/")
     .every(
       (part) =>
         isOwnName(part) &&
-        (takesNames || PLAIN_NAME.test(part)) &&
+        (takesNames ||
+          (isOwnName(part, "win32") && (takesWindowsNames || PLAIN_NAME.test(part)))) &&
         Buffer.byteLength(part) <= NAME_BYTES_MAX,
     );
 
@@ -652,7 +656,7 @@ export function ownBots(options: {
   const look = (botId: string, home: DiskNames | null = PLAIN_NAMES): Leaving | string => {
     const row = record.view((state) => state.bot(botId));
     const dropped = row?.status === "removed" && row.arrivalUnconfirmed;
-    if (row?.status === "failed" && row.failure === "missing") return FOLDER_GONE;
+    if (row?.failure === "missing") return FOLDER_GONE;
     if (row === undefined || !(row.status === "ready" || dropped) || !isOffered(row.agent)) {
       return NOT_OURS;
     }
@@ -732,7 +736,8 @@ export function ownBots(options: {
         // Its own files, never one its agent's program keeps in a folder of its own.
         files = listBotFiles(botsRoot, botId).filter((file) => !file.name.startsWith("."));
         const named = ownNames(folder);
-        const stuck = home === null ? [] : named.filter((name) => !isHeld(name, home));
+        const goes = [...named, ...references.map(({ name }) => `${REFERENCES_FOLDER}/${name}`)];
+        const stuck = home === null ? [] : goes.filter((name) => !isHeld(name, home));
         if (stuck.length > 0) return cantHold(row.name, stuck);
         // What the drop takes out of its folder is only ever what went.
         const listedNames = new Set(files.map((file) => file.name));
@@ -815,7 +820,7 @@ export function ownBots(options: {
   };
 
   return {
-    bringBack(botId, parent) {
+    async bringBack(botId, parent, signal) {
       const row = record.view((state) => state.bot(botId));
       if (row === undefined || row.status === "removed") return;
       const here = join(botsRoot, botId);
@@ -830,7 +835,11 @@ export function ownBots(options: {
           return;
         }
       }
-      recheckFolder(record, botsRoot, botId);
+      const checked = await recheckFolder(record, botsRoot, botId, signal);
+      signal?.throwIfAborted();
+      if (checked === "unchecked") {
+        throw new MoveRefused(FOLDER_UNCHECKED);
+      }
     },
 
     read: look,
@@ -917,7 +926,7 @@ export function ownBots(options: {
 export type Ask = (body: Payload) => Promise<unknown>;
 
 /** One bot as it goes to its home, told as in `moveOut`; refused before anything of it goes. */
-export function leavingFor(
+export async function leavingFor(
   own: OwnBots,
   parent: string,
   joinKey: string,
@@ -926,8 +935,11 @@ export function leavingFor(
   askFirst = false,
   limits: readonly unknown[] = [],
   names?: DiskNames,
-): Leaving {
-  own.bringBack(from, parent);
+  signal?: AbortSignal,
+): Promise<Leaving> {
+  signal?.throwIfAborted();
+  await own.bringBack(from, parent, signal);
+  signal?.throwIfAborted();
   const leaving = own.read(from, names);
   if (typeof leaving === "string") throw new MoveRefused(leaving);
   // Only the engine it was dropped for holds what came of it: another would take it as removed.
@@ -970,6 +982,7 @@ export async function moveOut(
   askFirst = false,
   limits: readonly unknown[] = [],
   names?: DiskNames,
+  signal?: AbortSignal,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -977,7 +990,18 @@ export async function moveOut(
     compareVersions(homeVersion, "0.2.190") < 0;
   const moved: Moved[] = [];
   for (const from of botIds) {
-    const leaving = leavingFor(own, parent, joinKey, from, weekLimits, askFirst, limits, names);
+    const leaving = await leavingFor(
+      own,
+      parent,
+      joinKey,
+      from,
+      weekLimits,
+      askFirst,
+      limits,
+      names,
+      signal,
+    );
+    signal?.throwIfAborted();
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.

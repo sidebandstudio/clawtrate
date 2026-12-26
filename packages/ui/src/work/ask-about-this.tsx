@@ -20,6 +20,7 @@ import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { takesChats } from "../whose.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
+import { allLayers, sameSelection } from "./pdf-selection.ts";
 import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
@@ -192,6 +193,11 @@ export function useAskAboutThis({
     },
   );
 
+  // Select all lets distant pages release their text. Keep the original bounded passage
+  // and its page numbers while scrolling changes which pages are drawn.
+  const selectedPdf = useRef<{ matches: ReturnType<typeof sameSelection>; quote: Quote } | null>(
+    null,
+  );
   const read = useCallback(() => {
     const body = bodyRef.current;
     const selection = globalThis.getSelection?.();
@@ -199,10 +205,17 @@ export function useAskAboutThis({
       setFound(null);
       setNote(null);
     };
-    if (!writes || !body || !selection || selection.isCollapsed || selection.rangeCount === 0)
+    if (!writes || !body || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+      selectedPdf.current = null;
       return none();
+    }
     const range = selection.getRangeAt(0);
-    const quote = selectionQuote(body, range, title);
+    const saved = selectedPdf.current;
+    const same = saved !== null && saved.matches(range) && body.contains(range.startContainer);
+    const quote = same ? saved.quote : selectionQuote(body, range, title);
+    if (!same)
+      selectedPdf.current =
+        quote && allLayers(range, body) ? { matches: sameSelection(range), quote } : null;
     // The action is placed against its own anchor, kept within the reader's width, and in a
     // PDF within its viewer, zoomed or scrolled sideways.
     const anchor = anchorRef.current;
@@ -237,6 +250,7 @@ export function useAskAboutThis({
     window.addEventListener("scroll", read, true);
     window.addEventListener("resize", read);
     return () => {
+      selectedPdf.current = null;
       document.removeEventListener("selectionchange", read);
       window.removeEventListener("scroll", read, true);
       window.removeEventListener("resize", read);

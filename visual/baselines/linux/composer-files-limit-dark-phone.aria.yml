@@ -1,0 +1,11 @@
+- list:
+  - listitem:
+    - text: notes.txt 1 KB
+    - button "Remove notes.txt"
+  - listitem:
+    - text: plan.pdf 240 KB
+    - button "Remove plan.pdf"
+- alert: No files added. You can add 1 more file.
+- button "Attach files"
+- textbox "Message Otto": Keep my notes
+- button "Send"

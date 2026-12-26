@@ -1,0 +1,90 @@
+// The window's bridge over the preload script's API: whatever a system's preload offers reaches the
+// interface. The preload is the real one, over a stand-in for Electron.
+
+import type { ClawtrateBridge } from "@clawtrate/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DesktopHostApi } from "../src/preload/index.ts";
+import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
+
+const { platform, argv } = process;
+afterEach(() => {
+  Object.defineProperty(process, "platform", { value: platform });
+  process.argv = argv;
+  vi.unstubAllGlobals();
+  vi.doUnmock("electron");
+  vi.resetModules();
+});
+
+/** What a system's preload offers the page, with dictation and calls ready, and the page's bridge. */
+async function windowOn(system: string) {
+  Object.defineProperty(process, "platform", { value: system });
+  process.argv = [...argv, "--clawtrate-dictate-ready", "--clawtrate-call-ready"];
+  vi.stubGlobal("window", new EventTarget());
+  vi.resetModules();
+  const send = vi.fn();
+  const expose = vi.fn();
+  const hello = { info: { kind: "desktop", version: "test" }, state: {}, origin: "test" };
+  vi.doMock("electron", () => ({
+    ipcRenderer: {
+      send,
+      invoke: vi.fn(async (channel: string) => (channel === "clawtrate:hello" ? hello : undefined)),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    },
+    contextBridge: { exposeInMainWorld: expose },
+    webFrame: { getZoomFactor: () => 1 },
+  }));
+  await import("../src/preload/index.ts");
+  const api = expose.mock.calls[0]![1] as DesktopHostApi;
+  return { api, bridge: await createDesktopBridge(api), send };
+}
+
+/** What the page's own script takes from the preload; the types keep out all that the bridge has. */
+const PAGE_ONLY = [
+  "platform",
+  "zoomFactor",
+  "hello",
+  "onState",
+  "onStatePatch",
+  "setBadge",
+  "setUnsent",
+  "storageWritten",
+  "setBackground",
+  "computerKeys",
+  "windowMenu",
+  "onWindowMenuKey",
+  "onFullScreen",
+  "onDifferentiateColor",
+  "onMenuShortcut",
+  "onMenuUndo",
+  "undoInPage",
+] as const satisfies readonly Exclude<keyof DesktopHostApi, keyof ClawtrateBridge>[];
+
+describe("the window's bridge to the app", () => {
+  it.each(["darwin", "win32"])(
+    "#6091: on %s the app hears which chat is on screen, and none once it closes",
+    async (system) => {
+      const { bridge, send } = await windowOn(system);
+      send.mockClear();
+      bridge.chatOnScreen!("plan");
+      bridge.chatOnScreen!(null);
+      expect(send.mock.calls).toEqual([
+        ["clawtrate:chat-on-screen", "plan"],
+        ["clawtrate:chat-on-screen", null],
+      ]);
+    },
+  );
+
+  it.each(["darwin", "win32", "linux"])(
+    "#6091: on %s everything the preload offers the interface is on the bridge",
+    async (system) => {
+      const { api, bridge } = await windowOn(system);
+      const offered = Object.keys(api).filter((name) => !PAGE_ONLY.includes(name as never));
+      // A call's two parts go by names of their own.
+      const names = offered.flatMap((name) => (name === "call" ? ["callSpeech", "voice"] : name));
+      expect(names).toContain("onLowPower");
+      expect(names.includes("callSpeech")).toBe(system === "darwin");
+      expect(names.filter((name) => !bridge[name as keyof ClawtrateBridge])).toEqual([]);
+    },
+  );
+});

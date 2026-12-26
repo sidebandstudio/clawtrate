@@ -1,0 +1,7 @@
+- list "Quoted":
+  - listitem:
+    - text: "crew-talk.pptx slides 1–3 Ridge loop: spring repairsVolunteer crew…"
+    - button "Remove the quote of slides 1–3 from crew-talk.pptx"
+- button "Attach files"
+- textbox "Ask Otto about this file"
+- button "Send"

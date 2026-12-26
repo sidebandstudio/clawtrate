@@ -9,12 +9,15 @@
 // Find works on them. A read answered after the reader moved on is dropped.
 
 import {
+  useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type HTMLAttributes,
   type ReactNode,
@@ -313,15 +316,22 @@ export function DeckStrip({
   const shown = deck.slides.length;
   const step = thumbStep(deck.aspect, across);
   const [view, setView] = useState({ start: 0, size: 0 });
-  const measure = () => {
+  const measure = useCallback(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
     const next = across
       ? { start: scroll.scrollLeft, size: scroll.clientWidth }
       : { start: scroll.scrollTop, size: scroll.clientHeight };
     setView((now) => (now.start === next.start && now.size === next.size ? now : next));
-  };
-  useLayoutEffect(measure);
+  }, [across]);
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [measure]);
   const window = thumbWindow(view.start, view.size, step, shown, current);
   const buttonOf = (index: number) =>
     scrollRef.current?.querySelector<HTMLButtonElement>(`[data-thumb="${index}"]`) ?? null;
@@ -355,7 +365,7 @@ export function DeckStrip({
     if (by === 0) return;
     if (across) scroll.scrollLeft += by;
     else scroll.scrollTop += by;
-  }, [current, step, across]);
+  }, [current, step, across, view.size]);
   useEffect(() => {
     if (focus === null) return;
     buttonOf(focus)?.focus({ preventScroll: true });
@@ -383,6 +393,7 @@ export function DeckStrip({
     <nav
       id={id}
       className="pptx-strip"
+      style={{ "--pptx-aspect": deck.aspect } as CSSProperties}
       data-across={across || undefined}
       aria-label={PPTX_WORDS.strip}
       data-testid="pptx-strip"
@@ -394,17 +405,14 @@ export function DeckStrip({
               <button
                 type="button"
                 className="pptx-thumb"
+                style={{ width: THUMB_WIDTH }}
                 data-thumb={index}
                 aria-label={PPTX_WORDS.slideName(index + 1, deck.totalSlides)}
                 aria-current={index === current ? "true" : undefined}
                 tabIndex={index === current ? 0 : -1}
                 onClick={() => onGo(index)}
               >
-                <span
-                  className="pptx-thumb-box"
-                  style={{ width: THUMB_WIDTH, aspectRatio: String(deck.aspect) }}
-                  aria-hidden="true"
-                >
+                <span className="pptx-thumb-box" aria-hidden="true">
                   {/* Only the thumbnails near the strip's view are drawn: the others are boxes. */}
                   {drawn(index, window) && (
                     <SlideCard slide={slide} aspect={deck.aspect} pictures={pictures} still inert />
@@ -502,7 +510,7 @@ export function PptxBody({
   }, []);
 
   /** Where the last jump to a slide left the scroll: a scroll event there is the jump's own. */
-  const jumped = useRef<number | null>(null);
+  const jumped = useRef<(Top & { scrollTop: number }) | null>(null);
   const keep = (top: Top) => {
     const at = placeRef.current;
     if (at) keepPage(at.where, at.version, top);
@@ -514,9 +522,22 @@ export function PptxBody({
     if (!scroller || !slide) return;
     const box = slide.getBoundingClientRect();
     scroller.scrollTop += box.top - viewTop(scroller) + within * box.height;
-    jumped.current = scroller.scrollTop;
+    jumped.current = { at: to, within, scrollTop: scroller.scrollTop };
     setCurrent(to);
   };
+
+  // A resize can move the scroll to a different slide. Keep the jump until the person scrolls.
+  const keepJump = useEffectEvent(() => {
+    const target = jumped.current;
+    if (target) scrollTo(target.at, target.within);
+  });
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const observer = new ResizeObserver(() => keepJump());
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
 
   // Reopened, the deck is at the slide it was read at, for the same content only.
   const placeRef = useRef(place);
@@ -535,7 +556,7 @@ export function PptxBody({
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       const scroller = scrollerRef.current;
-      if (!scroller || jumped.current === scroller.scrollTop) return;
+      if (!scroller || jumped.current?.scrollTop === scroller.scrollTop) return;
       jumped.current = null;
       const slides = slidesOf();
       const end =

@@ -3,7 +3,13 @@
 // nothing else; its bound; and the clipboard given both forms, or the plain text exactly as ever.
 // A selection's form is built from what the reader drew, so a browser proves it
 // (visual/copy-keeps-its-form.visual.spec.ts).
-import { MAX_COPY_BUILD_MS, MAX_COPY_FORM_MS, MAX_COPY_HTML_CHARS } from "@clawtrate/core";
+import {
+  MAX_COPY_BUILD_MS,
+  MAX_COPY_FORM_MS,
+  MAX_COPY_HTML_CHARS,
+  MAX_TABLE_COLUMNS,
+  MAX_XLSX_CELL_CHARS,
+} from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copyText } from "../src/clipboard.ts";
 import type * as Chart from "../src/work/chart.ts";
@@ -216,6 +222,28 @@ describe("a table's cells' clean form", () => {
     );
   });
 
+  it("#1633: Copy stops partway through a long heading row when time runs out", () => {
+    const head = ["", "last"];
+    const last = vi.fn(() => "last");
+    Object.defineProperty(head, 1, { get: last });
+    // Time runs out as the first cell is read.
+    Object.defineProperty(head, 0, {
+      get() {
+        vi.mocked(performance.now).mockReturnValue(MAX_COPY_BUILD_MS + 1);
+        return "a".repeat(MAX_XLSX_CELL_CHARS);
+      },
+    });
+    expect(htmlTable(head, [])).toBeNull();
+    expect(last).not.toHaveBeenCalled();
+  });
+
+  it("#1633: a line break across two parts of a long cell still pastes as one break", () => {
+    const prefix = "a".repeat(8_191);
+    expect(htmlTable(null, [[`${prefix}\r\n&`]])).toBe(
+      `<table><tbody><tr><td>${prefix}<br>&amp;</td></tr></tbody></table>`,
+    );
+  });
+
   it("#1514: an empty cell keeps its row in a copied HTML column", () => {
     expect(htmlTable(null, [[""]])).toBe("<table><tbody><tr><td></td></tr></tbody></table>");
     expect(htmlTable(null, [[""], ["A"]])).toBe(
@@ -263,6 +291,22 @@ describe("the clipboard", () => {
     const none = stand();
     expect(await copyText("plain", null)).toBe("copied");
     expect(none).toEqual({ text: "plain" });
+  });
+
+  it("#1633: Copy stops escaping a row past the HTML limit and keeps all its plain text", async () => {
+    const given = stand();
+    const row = Array.from({ length: MAX_TABLE_COLUMNS }, () => "&".repeat(5_000));
+    row[row.length - 1] = "last";
+    const plain = row.join("\t");
+    expect(plain.length).toBeLessThan(MAX_COPY_HTML_CHARS);
+    const last = vi.fn(() => "last");
+    Object.defineProperty(row, row.length - 1, { get: last });
+    const still = vi.spyOn(performance, "now").mockReturnValue(0);
+    const html = htmlTable(null, [row]);
+    still.mockRestore();
+    expect(last).not.toHaveBeenCalled();
+    expect(await copyText(plain, html)).toBe("copied");
+    expect(given).toEqual({ text: plain });
   });
 
   it("F-641: when the write with both forms rejects, the plain text still lands, as ever", async () => {
