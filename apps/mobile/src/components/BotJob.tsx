@@ -153,7 +153,10 @@ export function BotJob({
   );
   const keptDraft = kept !== null && (
     <>
-      <Txt accessibilityRole="alert">Your draft wasn't saved. You can copy it here.</Txt>
+      <Txt accessibilityRole="alert">
+        The Personality was changed somewhere else, so your draft wasn't saved. You can copy it
+        here.
+      </Txt>
       <Txt selectable color="text-muted" testID="bot-job-draft">
         {kept}
       </Txt>

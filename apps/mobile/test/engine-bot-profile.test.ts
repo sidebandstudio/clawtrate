@@ -347,7 +347,9 @@ describe("a bot's profile on the engine", () => {
     await pressButton(view, "bot-job-save");
     await waitFor(() => ids(view).includes("bot-job-personality"));
     expect(kept()?.props).toMatchObject({ selectable: true, children: draft });
-    expect(tree(view)).toContain("Your draft wasn't saved. You can copy it here.");
+    expect(tree(view)).toContain(
+      "The Personality was changed somewhere else, so your draft wasn't saved. You can copy it here.",
+    );
   });
 
   it("#1699: once the phone may no longer change bots, a job's Save sends nothing and Change goes", async () => {
