@@ -1,0 +1,20 @@
+- button "Back to this task's files"
+- heading "old-minutes.docx" [level=3]
+- button "About old-minutes.docx"
+- button "Save old-minutes.docx"
+- paragraph:
+  - button "Show in chat"
+- button "Previous file"
+- text: File 7 of 8
+- button "Next file"
+- term: Name
+- definition: old-minutes.docx
+- term: Type
+- definition: Spreadsheet
+- term: Size
+- definition: 41 B
+- term: Sent
+- definition: Today 5:22 PM
+- paragraph: This spreadsheet can't be shown here. Save gives the file as it is.
+- paragraph:
+  - button "Save"

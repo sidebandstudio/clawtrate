@@ -15,6 +15,9 @@ import type { AgentAdapter, AgentModel } from "@clawtrate/agents";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
+  GIVEN_FILES_UNSHOWN,
+  sha256Hex,
+  utf8Bytes,
   validateAttachmentMeta,
   writeBotFile,
   type BotFile,
@@ -305,6 +308,40 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(await botNow(me, outcome.plan.botId)).toEqual(await botNow(me, source));
   });
 
+  it("#5908: a Personality of more than one paragraph is nowhere in the file until it is ticked", async () => {
+    const { me } = await setUp();
+    const source = await bot(me, "Ada", "Helps with the garden.");
+    /** The whole file as Export writes it, with nothing ticked or with Personality. */
+    const fileOf = async (ticked: boolean) => {
+      const read = await me.apply({ type: "readBotExport", botId: source });
+      const soul = read.files["SOUL.md"];
+      const instructions =
+        ticked && soul.state === "present"
+          ? { "SOUL.md": soul.text }
+          : ({} as BotFile["instructions"]);
+      const { name, label, model, effort, job } = read;
+      const file = { ...FILE, name, label, picture: null, model, effort, job, instructions };
+      return new TextDecoder().decode(writeBotFile(file));
+    };
+    // One paragraph is the bot's job, and travels.
+    expect(await fileOf(false)).toContain("Helps with the garden.");
+    const personality = "Helps with the garden.\n\nThe spare key is under the marigolds.\n";
+    const soul = { type: "writeBotInstruction", botId: source, name: "SOUL.md" } as const;
+    const now = await me.apply({ type: "readBotExport", botId: source });
+    const before = now.files["SOUL.md"];
+    if (before.state !== "present") throw new Error(before.state);
+    await me.apply({
+      ...soul,
+      content: personality,
+      expectedHash: sha256Hex(utf8Bytes(before.text)),
+      stamp: stamp(me.client),
+    });
+    const left = await fileOf(false);
+    expect(left).not.toContain("marigolds");
+    expect(left).not.toContain("garden");
+    expect(await fileOf(true)).toContain("The spare key is under the marigolds.");
+  });
+
   it("refuses an AGENTS.md past the engine's 1 MiB before anything is made", async () => {
     const { me, store, session } = await setUp();
     await bot(me);
@@ -538,9 +575,20 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(await importOf(session, me, id, "Wren")).toEqual({
       kind: "not-sent",
       why: "unsent",
-      message: "This bot comes with files. Import it on your Mac.",
+      message: GIVEN_FILES_UNSHOWN,
     });
     expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("#5951: a bot file with files, on an iPhone, says to import it on your computer, whichever that is", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    // As the iPhone sends it: its review doesn't show the files.
+    const id = attach(store, { ...FILE, references: [TRIP] });
+    const outcome = await importOf(session, me, id, "Wren");
+    expect(outcome).toMatchObject({
+      message: "This bot comes with files. Import it on your computer.",
+    });
   });
 
   it("#3870: on an engine from before given files, an export offers none and an import names those it left out", async () => {

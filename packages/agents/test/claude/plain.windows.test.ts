@@ -1,7 +1,9 @@
 // The bot's folder as Ask before changes takes it (`src/claude/plain.ts`), and what a session on
-// Claude Code does by it. No test here starts Claude Code: the session's query is a stand-in.
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+// Claude Code does by it: where links lead, how a folder is spelled and where the person's home
+// begins. No test here starts Claude Code: the session's query is a stand-in. How much one look
+// takes is in `plain-limits.test.ts`.
+import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 import type { CanUseTool, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -43,7 +45,7 @@ import {
   asksEveryTimeOn,
   WORKTREES_FROM,
 } from "../../src/claude/version.ts";
-import { claude, saysVersion } from "./harness.ts";
+import { bot, claude, type Files, put, saysVersion } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
@@ -54,25 +56,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 afterAll(() => claude.remove());
 
 type Call = readonly [tool: string, input: Record<string, unknown>];
-type Files = Record<string, string>;
-const put = (folder: string, files: Files) => {
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(folder, name)), { recursive: true });
-    writeFileSync(join(folder, name), text);
-  }
-};
-/** A bot's folder two folders below a home of its own. */
-function bot(files: Files = {}) {
-  const home = tempDir("claude-plain-");
-  const folder = join(home, "bots", "ada");
-  put(folder, {
-    "bot.json": "{}",
-    "AGENTS.md": "Be brief.\n",
-    "CLAUDE.md": "@AGENTS.md\n",
-    ...files,
-  });
-  return { home, folder, env: { HOME: home } };
-}
 const skill = (header: string) => `---\nname: menus\n${header}---\n\nPlan a menu.\n`;
 const SKILL = ".claude/skills/menus/SKILL.md";
 
@@ -146,6 +129,72 @@ describe("what a bot that asks first works with", () => {
     const { folder, env } = bot({ "site/pages/a.md": "x", "site/.claude/settings.json": "{}" });
     expect(await folderLook(folder, env)).toBe("plain");
     expect(await folderLook(folder, env, join(folder, "site", "pages"))).toBe("set-up");
+  });
+
+  it("#2112: only a missing skill at its own Windows link counts as absent", async () => {
+    const home = realpathSync.native(tempDir("plain-skills-"));
+    const folder = join(home, "bot");
+    const env = { HOME: home, USERPROFILE: home };
+    const skills = join(folder, "skills");
+    const link = join(folder, ".claude", "skills", "menus");
+    mkdirSync(dirname(link), { recursive: true });
+    mkdirSync(skills);
+    const target = join(skills, "menus");
+    symlinkSync(target, link, "junction");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    expect(await folderLook(folder, env)).toBe("plain");
+
+    put(target, { "SKILL.md": skill("hooks: {}\n") });
+    expect(await folderLook(folder, env)).toBe("set-up");
+    rmSync(target, { recursive: true });
+    const elsewhere = join(home, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(join(elsewhere, "gone"), target, "junction");
+    expect(await folderLook(folder, env)).toBe("set-up");
+    rmSync(skills, { recursive: true });
+    symlinkSync(elsewhere, skills, "junction");
+    expect(await folderLook(folder, env)).toBe("set-up");
+  });
+
+  it("#2112: an archived skill stays absent through another spelling of the bots folder", async () => {
+    const home = realpathSync.native(tempDir("plain-skills-"));
+    const env = { HOME: home, USERPROFILE: home };
+    const bots = join(home, "bots");
+    const other = join(home, "other");
+    const folder = join(bots, "bot");
+    const alias = join(other, "bot");
+    const link = join(folder, ".claude", "skills", "menus");
+    mkdirSync(dirname(link), { recursive: true });
+    mkdirSync(join(folder, "skills"));
+    symlinkSync(bots, other, "junction");
+    symlinkSync(join(alias, "skills", "menus"), link, "junction");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    expect(await folderLook(folder, env)).toBe("plain");
+    expect(await folderLook(alias, env)).toBe("plain");
+    rmSync(link);
+    symlinkSync(join(home, "elsewhere", "skills", "menus"), link, "junction");
+    mkdirSync(join(home, "elsewhere", "skills"), { recursive: true });
+    expect(await folderLook(alias, env)).toBe("set-up");
+  });
+
+  it("#2112: broken links at other names or in a working folder still need a check", async () => {
+    const home = realpathSync.native(tempDir("plain-skills-"));
+    const folder = join(home, "bot");
+    const env = { HOME: home, USERPROFILE: home };
+    const cwd = join(folder, "project");
+    const target = join(folder, "skills", "menus");
+    mkdirSync(dirname(target), { recursive: true });
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    for (const where of [cwd, folder]) {
+      const name = where === cwd ? "menus" : "other";
+      const link = join(where, ".claude", "skills", name);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(target, link, "junction");
+      expect(await folderLook(folder, env, where)).toBe("set-up");
+    }
   });
 
   it("#5080: is what is there at the time", async () => {
@@ -312,25 +361,11 @@ describe("what a bot that asks first works with", () => {
     expect(await without({ folder, env })).toBe("unchecked");
   });
 
-  it("#5080: is looked at whole up to 10,000 entries, and not at all past that", async () => {
-    const { folder, env } = bot({ [SKILL]: skill("") });
-    const at = join(folder, ".claude", "skills", "menus", "parts");
-    const some = Object.fromEntries(Array.from({ length: 4000 }, (_, n) => [`${n}`, ""]));
-    put(join(folder, ".claude", "agents"), some);
-    expect(await folderLook(folder, env)).toBe("set-up");
-    expect(await without({ folder, env })).toEqual([]);
-    put(at, { a: "" });
-    put(join(folder, ".claude", "agents", "more"), { ...some });
-    expect(await without({ folder, env })).toEqual([]);
-    put(folder, { [SHARED]: '{"env":{}}' });
-    expect(await without({ folder, env })).toEqual(["project"]);
-    put(join(folder, ".claude", "agents", "most"), { ...some });
-    expect(await without({ folder, env })).toBe("unchecked");
-  });
-
   const rules = (deny: unknown, ask?: unknown, more = {}) =>
     JSON.stringify({ ...more, permissions: { deny, ...(ask === undefined ? {} : { ask }) } });
   const NOT_HELD = { env: {} };
+  /** A folder as Claude Code's rules write it from the disk's root: `/C/bots` for `C:\bots`. */
+  const inRule = (path: string) => path.replace(/^([A-Za-z]):/u, "/$1").replaceAll("\\", "/");
 
   it("#5080: what its settings forbid or ask about counts on without them", async () => {
     const { folder, env } = bot({
@@ -343,10 +378,10 @@ describe("what a bot that asks first works with", () => {
     });
     const setup = await heldFolder(folder, env);
     expect(setup.without).toEqual(["project"]);
-    const at = [...new Set([folder, realpathSync(folder)])];
+    const at = [...new Set([folder, realpathSync.native(folder)])];
     expect(setup.rules).toEqual({
       deny: [
-        ...at.map((each) => `Read(/${each}/secrets/**)`),
+        ...at.map((each) => `Read(/${inRule(each)}/secrets/**)`),
         "Read(//etc/**)",
         "Read(~/notes/**)",
         "Edit(./a b/*)",
@@ -354,7 +389,7 @@ describe("what a bot that asks first works with", () => {
       ],
       ask: [
         "Bash(/usr/bin/git push *)",
-        ...at.map((each) => `Edit(/${each}/plans/**)`),
+        ...at.map((each) => `Edit(/${inRule(each)}/plans/**)`),
         "Agent(Explore)",
         "Read(.env)",
       ],
@@ -366,7 +401,7 @@ describe("what a bot that asks first works with", () => {
     put(dirname(folder), { [SHARED]: rules(["Read(/secrets/**)"], undefined, NOT_HELD) });
     const { deny } = (await heldFolder(folder, env)).rules;
     for (const each of [folder, dirname(folder)])
-      expect(deny).toContain(`Read(/${each}/secrets/**)`);
+      expect(deny).toContain(`Read(/${inRule(each)}/secrets/**)`);
   });
 
   it("#5080: a path is the folder's, whatever its name", () => {
@@ -421,7 +456,9 @@ describe("what a bot that asks first works with", () => {
       ["menus", ["menus:menus", "menus:plans"]],
       ["far", ["far:far"]],
     ]);
-    expect(setup.skills[1]!.path).toBe(join(realpathSync(folder), ".claude", "skills", "menus"));
+    expect(setup.skills[1]!.path).toBe(
+      join(realpathSync.native(folder), ".claude", "skills", "menus"),
+    );
     expect(setup.rules.deny).toContain("Skill(menus:menus)");
     expect(setup.rules.deny).toContain("Skill(menus:menus *)");
     const own = (await heldFolder(folder, env, true)).skills;
@@ -481,15 +518,6 @@ describe("what a bot that asks first works with", () => {
     const { instructions: next } = await heldFolder(folder, env);
     expect(next).toContain("Short.");
     expect(next).toMatch(/a\.md\n\nIt is too long to stand here\./u);
-  });
-
-  it("#5080: its rules count toward what one look takes", async () => {
-    const { folder, env } = bot({ [SHARED]: '{"env":{}}' });
-    const some = Object.fromEntries(Array.from({ length: 5000 }, (_, n) => [`${n}`, ""]));
-    put(join(folder, ".claude", "rules", "one"), some);
-    expect(await without({ folder, env })).toEqual(["project"]);
-    put(join(folder, ".claude", "rules", "two"), some);
-    expect(await without({ folder, env })).toBe("unchecked");
   });
 
   const NEAR = '{"mcpServers":{"near":{}}}';
@@ -577,10 +605,7 @@ describe("what a bot that asks first works with", () => {
       SHARED,
       "A settings file in Otto's folder can't be read (.claude/settings.json). Fix or remove it, then try again.",
     ],
-    [
-      "unchecked",
-      "Otto's folder can't be checked right now. Try again, or turn off Ask before changes.",
-    ],
+    ["unchecked", "Otto's folder can't be checked right now. Try again."],
   ] as const)("#5080: says it in a sentence, %#", (given, words) => {
     expect(settingsRefusalText("Otto", given)).toBe(words);
   });
@@ -811,6 +836,39 @@ describe("a bot that asks before changes", () => {
     for (const call of quiet) expect(await e.says(...call), JSON.stringify(call)).toBe(AS_IS);
   });
 
+  it("#6016: asks before looking for names beside its folder, and not before looking in it", async () => {
+    // In a folder that isn't plain, and in one that is.
+    for (const files of [{ ".claude/settings.json": "{}" }, {}]) {
+      const e = await session(files);
+      await e.turn();
+      for (const pattern of [`${e.folder}*`, `${e.folder}{,-2}/*`, `{${e.folder},/etc}/*`]) {
+        expect(await e.says("Glob", { pattern }), pattern).toBe("ask");
+        expect(await e.says("Glob", { pattern, path: e.folder }), pattern).toBe("ask");
+      }
+      for (const pattern of [`${e.folder}/*`, `${e.folder}/**/*.md`, "**/*.{md,txt}", "{a,b}/*"])
+        expect(await e.says("Glob", { pattern }), pattern).toBe(AS_IS);
+    }
+  });
+
+  it.each<[string, Partial<OpenSessionInput>]>([
+    ["that asks before changes", {}],
+    ["with rules that doesn't ask", { permissionMode: "full-access", rules: { deny: ["web"] } }],
+  ])(
+    "#6034: can't change its settings by the home's name in a command: a bot %s",
+    async (_, more) => {
+      const e = await session({}, { more });
+      await e.turn();
+      for (const home of ["~", "$HOME", "${HOME}"]) {
+        const command = `echo {} > ${home}/bots/ada/bot.json`;
+        expect(await e.says("Bash", { command }), command).toMatch(/settings files/u);
+        const look = `cat ${home}/notes.txt`;
+        expect(await e.says("Bash", { command: look }), look).not.toMatch(/settings files/u);
+      }
+      const file_path = " ~/bots/ada/bot.json";
+      expect(await e.says("Write", { file_path, content: "{}" })).toMatch(/settings files/u);
+    },
+  );
+
   it("#5080: asks from the next call on when it has to", async () => {
     const e = await session({});
     await e.turn();
@@ -1030,7 +1088,7 @@ describe("a bot that asks before changes", () => {
     expect(plugins).toEqual([
       {
         type: "local",
-        path: join(realpathSync(e.folder), ".claude", "skills", "menus"),
+        path: join(realpathSync.native(e.folder), ".claude", "skills", "menus"),
         skipMcpDiscovery: true,
       },
     ]);
@@ -1125,8 +1183,7 @@ describe("a bot that asks before changes", () => {
     expect(failed).toMatchObject({
       name: "FolderSettingsError",
       refusal: "unchecked",
-      message:
-        "This bot's folder can't be checked right now. Try again, or turn off Ask before changes.",
+      message: "This bot's folder can't be checked right now. Try again.",
     });
   });
 
@@ -1481,7 +1538,9 @@ describe("what the person said, for a bot that asks before changes", () => {
     expect(await theirs.says(...RG)).toBe("ask");
     expect(await theirs.says(...LS)).toBe(AS_IS);
     const { PATH } = process.env;
-    const given = await started({ more: { env: { ...env, PATH: `${claude.dir}:${PATH}` } } });
+    const given = await started({
+      more: { env: { ...env, PATH: `${claude.dir}${delimiter}${PATH}` } },
+    });
     expect(await given.says(...RG)).toBe("ask");
     const silent = await started({ settings: async () => ({}) });
     expect(await silent.says(...RG)).toBe("ask");
@@ -2062,6 +2121,20 @@ describe("a skill's commands for a bot with rules", () => {
     expect(e.opened[0]!.settings).toEqual({ fastMode: false, ...(off && { [SWITCH]: true }) });
     expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
   });
+
+  it.each([
+    ["2.1.337", true],
+    ["2.1.357", true],
+    ["2.1.358", false],
+  ])(
+    "#5080: are turned off for a bot in full access that asks before each command, on version %j: %s",
+    async (version, off) => {
+      const more = { permissionMode: "full-access", askFirst: ["shell"] } as const;
+      const e = await session({}, { version: () => version, more });
+      expect(SWITCH in (e.opened[0]!.settings as object)).toBe(off);
+      expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
+    },
+  );
 
   it("#5080: go by the version said at each session's start, never by one said before", async () => {
     const at = bot({});

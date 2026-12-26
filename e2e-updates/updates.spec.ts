@@ -22,13 +22,14 @@ import { tmpdir } from "node:os";
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import { join } from "node:path";
 import { captureHostState } from "../apps/desktop/test/update/host-state.ts";
+import { printPhases } from "../apps/desktop/test/update/screen-test-phases.ts";
 import { readSteps } from "../apps/desktop/test/update/screen-test-steps.ts";
 import { observeRefusal } from "../apps/desktop/test/update/refusal-observation.ts";
 import { stopElectron } from "../apps/desktop/test/update/stop-electron.ts";
 import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/harness.ts";
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
-import { appEnv, debuggingPort } from "../e2e-packaged/desktop-driver.ts";
+import { appEnv, debuggingPort, ownWindow } from "../e2e-packaged/desktop-driver.ts";
 import { powershellAsync } from "../e2e-packaged/windows-beta/app.ts";
 import {
   lookScript,
@@ -59,9 +60,16 @@ const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
 /**
  * How long a downloaded file's check may take, and its one more read-back at Restart. On Windows
  * each read-back is a PowerShell run that compiles a C# helper. The check, with two of them,
- * usually ends within 1.5 s on a hosted runner, but sometimes stays at verifying past 5 s (#577).
+ * usually ends within 2 s on a hosted runner. The slowest one measured took 12 s (#577).
  */
 const checkWait = 30_000;
+
+/**
+ * How long the app's own window may take to draw its sidebar, which waits for the engine. The
+ * first starts share a Windows runner with an installer being built, and one drew it just after
+ * 30 s.
+ */
+const sidebarWait = 60_000;
 
 /**
  * A long wait's limit, also added to the running test's deadline. The rest of the
@@ -179,19 +187,23 @@ const test = base.extend<{
             playwright.chromium.connectOverCDP("http://127.0.0.1:" + port),
           );
           cleanup.defer(() => browser.close());
-          const context = browser.contexts()[0]!;
-          const page =
-            context.pages()[0] ?? (await within("first window", context.waitForEvent("page")));
+          const page = await ownWindow(browser, () =>
+            app.exitCode === null && app.signalCode === null
+              ? "not reported"
+              : { code: app.exitCode, signal: app.signalCode },
+          );
           shown = page;
           page.on("request", (r) => {
             if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
           });
           // On Windows the title row draws inside .app while the engine starts. The
           // shell that handles the Settings shortcut is ready once the rail appears.
-          await within("sidebar drawn", page.locator(".rail").waitFor({ timeout: 0 }));
+          const { timeout } = longWait(sidebarWait);
+          await within("sidebar drawn", page.locator(".rail").waitFor({ timeout: 0 }), timeout);
           return page;
         } catch (cause) {
-          // What the app printed, its data folder and its window say where its start stopped.
+          // What the app printed, its data folder and its window say where its start stopped. A
+          // page can be its own address, and 300 KB of it held the report up for minutes.
           let files: string;
           try {
             files = readdirSync(profile).join(", ");
@@ -203,7 +215,7 @@ const test = base.extend<{
             .innerText({ timeout: 2_000 })
             .catch((error: Error) => error.message.split("\n")[0]);
           throw new Error(
-            `${(cause as Error).message}\nProcess: ${app.exitCode ?? "running"}\nData folder: ${files}\nWindow: ${shown?.url() ?? "none"} ${JSON.stringify(text ?? "")}\nApp output:\n${output}`,
+            `${(cause as Error).message}\nProcess: ${app.exitCode ?? "running"}\nData folder: ${files}\nWindow: ${shown?.url().slice(0, 200) ?? "none"} ${JSON.stringify(text ?? "")}\nApp output:\n${output}`,
             { cause },
           );
         }
@@ -232,6 +244,7 @@ const test = base.extend<{
       if (testInfo.status === testInfo.expectedStatus) {
         // So the log measures each PowerShell step on this machine (#577).
         const steps = readSteps(profile);
+        if (process.platform === "win32") printPhases(profile);
         if (steps) console.log("Update steps", JSON.stringify(steps));
       } else {
         // The failure's one capture, which printed its steps and the host's status.
@@ -418,7 +431,11 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await expect(stable).toBeChecked();
   await page.getByRole("button", { name: "Check for updates" }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
-  await expect(line).toHaveText("The downloaded file doesn't match the update source.");
+  // Each new download makes its protected folders first, as the one above did.
+  await expect(line).toHaveText(
+    "The downloaded file doesn't match the update source.",
+    longWait(folderWait),
+  );
   await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const key = fileKeyFor(process.platform, process.arch)!;
   const files = manifest.files as Record<string, { size: number; sha512: string; url: string }>;
@@ -439,7 +456,10 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   ]);
 
   await download.click();
-  await expect(line).toHaveText("The downloaded file doesn't match the update source.");
+  await expect(line).toHaveText(
+    "The downloaded file doesn't match the update source.",
+    longWait(folderWait),
+  );
   await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const reading = await page.evaluate(() =>
     (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get(),

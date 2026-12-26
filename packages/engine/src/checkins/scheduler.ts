@@ -14,7 +14,7 @@ export interface SchedulerClock {
 }
 
 export interface CheckInScheduler {
-  /** Starts due checks and returns how many runs it sent synchronously. */
+  /** Fires due check-ins and counts those sent now. A folder or brief check may finish later. */
   tick(): number;
   start(): void;
   stop(): void;
@@ -47,7 +47,7 @@ export function createCheckInScheduler(options: {
    * Looks at the bot's folder again before its routine fires: a folder gone marks the bot missing,
    * and one put back since it was found missing runs the routine instead of failing it.
    */
-  recheckBot?: (botId: string) => void;
+  recheckBot?: (botId: string, signal: AbortSignal) => void | Promise<void | "unchecked">;
   /**
    * The name of the machine the bot works on when that isn't connected now, or when `two` computers
    * have connected on its join; else undefined.
@@ -61,7 +61,7 @@ export function createCheckInScheduler(options: {
   let lastError: unknown;
   let preparing = new Set<string>();
 
-  const fire = ({ id, botId, nextRunAt: slot }: Due, now: number, prepared = false) => {
+  const fireOne = ({ id, botId, nextRunAt: slot }: Due, now: number, prepared = false) => {
     const payload = { checkInId: id, slot };
     const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
     const fired = record.commit({
@@ -103,7 +103,7 @@ export function createCheckInScheduler(options: {
     };
     const work = briefs!.prepareBrief(due.botId, taskId, (ready) => {
       const now = clock.now();
-      if (current() && now >= due.nextRunAt && fire(due, now, ready)) return id;
+      if (current() && now >= due.nextRunAt && fireOne(due, now, ready)) return id;
     });
     pending.add(id);
     briefs!.prepare(taskId, async (start) => {
@@ -117,16 +117,14 @@ export function createCheckInScheduler(options: {
     });
   };
 
-  const tick = (): number => {
-    const now = clock.now();
-    const answer = record.readers()["checkins.due"]?.({ now });
-    const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
+  const checking = new Map<string, AbortController>();
+  const retry = new Map<string, number>();
+
+  const fire = (due: Due[], now: number): number => {
     let sent = 0;
     for (const item of due) {
       const { id, botId } = item;
-      if (preparing.has(fireCommandId(id, item.nextRunAt))) continue;
       try {
-        recheckBot?.(botId);
         // A one-time routine waits for its bot's folder, as fired it would spend its only run on
         // a failure; it stays due, so it runs once the bot is ready again.
         const waits = record.view(
@@ -146,7 +144,58 @@ export function createCheckInScheduler(options: {
           record.view((state) => state.emptyBrief(brief, now))
         ) {
           prepare(item, brief.taskId, now);
-        } else if (fire(item, now)) sent++;
+        } else if (fireOne(item, now)) sent++;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    return sent;
+  };
+
+  const tick = (): number => {
+    const now = clock.now();
+    for (const [slot, at] of retry) if (now >= at) retry.delete(slot);
+    const answer = record.readers()["checkins.due"]?.({ now });
+    const due = (answer !== undefined && "value" in answer ? (answer.value as Due[]) : []).filter(
+      (item) => !preparing.has(fireCommandId(item.id, item.nextRunAt)),
+    );
+    let sent = 0;
+    for (const item of due) {
+      const { botId } = item;
+      if (checking.has(botId)) continue;
+      // A one-time routine stays due while its folder is missing. Don't start another
+      // Windows scan every five seconds for the same slot. Check again can still recover it.
+      const slot = fireCommandId(item.id, item.nextRunAt);
+      if (retry.has(slot) && record.view((s) => s.bot(botId)?.failure === "missing")) continue;
+      retry.delete(slot);
+      try {
+        const scan = new AbortController();
+        const checked = recheckBot?.(botId, scan.signal);
+        if (!checked) {
+          sent += fire([item], now);
+          continue;
+        }
+        // Only this bot waits. Its other routines share the scan, even across ticks.
+        checking.set(botId, scan);
+        void checked
+          .then(() => {
+            if (scan.signal.aborted) return;
+            checking.delete(botId);
+            const ready = due.filter((each) => each.botId === botId);
+            const at = clock.now();
+            fire(ready, at);
+            if (record.view((s) => s.bot(botId)?.failure === "missing")) {
+              for (const each of ready) {
+                if (record.view((s) => s.checkIn(each.id)?.schedule.kind === "once"))
+                  retry.set(fireCommandId(each.id, each.nextRunAt), at + 10 * 60_000);
+              }
+            }
+          })
+          .catch((error: unknown) => {
+            if (scan.signal.aborted) return;
+            checking.delete(botId);
+            lastError = error;
+          });
       } catch (error) {
         lastError = error;
       }
@@ -190,6 +239,9 @@ export function createCheckInScheduler(options: {
       preparing = new Set();
       cancel?.();
       cancel = undefined;
+      for (const scan of checking.values()) scan.abort();
+      checking.clear();
+      retry.clear();
     },
     get lastError() {
       return lastError;

@@ -259,6 +259,8 @@ export interface ImportView {
    * bot work has settled, so a bot still being removed or put back holds it.
    */
   botOfSource(source: string): string | undefined;
+  /** Whether any bot, a removed one too, has a source that starts so. */
+  hasSourceOf(start: string): boolean;
   /** A bot here, not removed, whose source ends so. */
   botWithSourceEnd(end: string): string | undefined;
   /** The task brought over from `source`, while its bot holds its source. */
@@ -331,6 +333,8 @@ export function importView(db: DatabaseSync): ImportView {
     },
     botOfSource: (source) =>
       one(`SELECT id FROM bots WHERE source = ? AND ${HOLDS_SOURCE}`, source)?.id as string,
+    hasSourceOf: (start) =>
+      one("SELECT 1 FROM bots WHERE substr(source, 1, ?) = ?", start.length, start) !== undefined,
     botWithSourceEnd: (end) =>
       one(
         "SELECT id FROM bots WHERE status <> 'removed' AND substr(source, ?) = ?",

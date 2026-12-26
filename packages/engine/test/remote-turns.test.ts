@@ -1142,6 +1142,36 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4320: how well what a bot asks about first holds goes by the computer it works on, and isn't known while that is away", async () => {
+    const mail = "mcp__mail__send";
+    const message = "mcp__clawtrate__message_bot";
+    const at = await machineAndHome(
+      new ScriptedAgent({
+        turns: [],
+        capabilities: {
+          permissionModes: [...MODES],
+          askFirst: true,
+          asksShellAndWeb: true,
+          asksEveryTime: true,
+        },
+      }),
+      "agent = 'claude', subscription = 'claude', subscription_chosen = 1",
+      undefined,
+      { record: listed([mail, "shell", message]), agent: "claude" },
+    );
+    const files = { deny: [], writeOnly: ["notes.md"] };
+    expect(await command(at.me, "bot.update", { botId: at.botId, rules: files })).toMatchObject({
+      ok: true,
+    });
+    const said = async () => ((await botNow(at.me, "Pip")) as { askStatus?: unknown }).askStatus;
+    const all = (status: string) => ({ [mail]: status, shell: status, [message]: status });
+    expect(await said()).toEqual(all("enforced"));
+    await at.drop();
+    expect(await said()).toEqual(all("unknown"));
+    await at.back();
+    await settle(async () => expect(await said()).toEqual(all("enforced")));
+  });
+
   it.each([
     ["any tool", {}, "everything on Pip's list", ["connected", "shell", "web"]],
     [
@@ -2982,9 +3012,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       new FolderSettingsError(".claude/settings.json"),
       /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
     ],
+    [new FolderSettingsError("unchecked"), /'s folder can't be checked right now\. Try again\."/],
     [
-      new FolderSettingsError("unchecked"),
-      /'s folder can't be checked right now\. Try again, or turn off Ask before changes\./,
+      new FolderSettingsError("elsewhere"),
+      /'s folder takes its settings from another computer, so Clawtrate can't check them\. Put them in the bot's own folder, then try again\./,
+    ],
+    [
+      new FolderSettingsError("git-elsewhere"),
+      /'s folder keeps its git data on another computer, so Clawtrate can't check the settings there\. Use a folder with its git data on this computer, then try again\./,
     ],
   ])(
     "#5080: a bot that asks before changes says why it doesn't start on another computer, %#",

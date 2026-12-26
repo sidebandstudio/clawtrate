@@ -36,6 +36,7 @@ import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
 import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
+import { homeOf } from "../paths.ts";
 import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
@@ -339,6 +340,7 @@ export class ClaudeSession implements AgentSession {
           }
         : undefined,
       deps.strict !== undefined,
+      homeOf(input.env),
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -710,6 +712,8 @@ export class ClaudeSession implements AgentSession {
   async steerTurn(input: SteerInput): Promise<void> {
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
+    // Its program has ended, and the turn only waits to hear why: nothing would take this.
+    if (this.#early !== undefined) throw new Error("Claude Code has ended");
     this.#input.beforeActing?.();
     this.#push(turn, { ...this.#message(input), priority: "next" });
   }

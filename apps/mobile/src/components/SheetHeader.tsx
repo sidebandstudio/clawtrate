@@ -17,6 +17,7 @@ export function SheetHeader({
   id,
   bodyID,
   title,
+  titleLines,
   cancel,
   action,
 }: {
@@ -24,6 +25,8 @@ export function SheetHeader({
   id: string;
   bodyID: string;
   title: string;
+  /** The lines the title may take before it ends in "…", where the body says it whole too. */
+  titleLines?: number;
   cancel: HeaderButton;
   action: HeaderButton;
 }) {
@@ -36,6 +39,7 @@ export function SheetHeader({
       size={TOUCH.bodyText}
       weight="strong"
       accessibilityRole="header"
+      numberOfLines={titleLines}
       // Between the buttons it takes the room left and wraps there, centred.
       style={stack ? undefined : { flex: 1, textAlign: "center" }}
     >

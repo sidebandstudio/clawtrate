@@ -86,26 +86,27 @@
     - button "Back to settings"
     - heading "Rules" [level=3]
     - paragraph: Clawtrate stops Otto from doing these, whatever its instructions say. A blocked call shows in the chat.
-    - paragraph: Instructions only ask. Rules are enforced.
+    - paragraph: Instructions only ask. Each rule says how well it holds.
     - list "Otto's rules":
       - listitem:
-        - text: Can't make a bot A new bot with a job of its own. Enforced
+        - text: Can't make a bot A new bot with a job of its own. Bypassable
+        - 'button "About Can''t make a bot: Bypassable"'
         - button "Remove Can't make a bot": Remove
     - heading "Ask first" [level=4]
     - button "About Ask first"
     - paragraph: Otto asks each time, and your yes is for that one use. A routine waits until you answer.
     - list "What Otto asks about first":
       - listitem:
-        - text: Use course to read page Codex can't ask before this. Otto won't run until you remove it.
+        - text: Use course to read page Not enforced on Codex Codex can't ask before this. Otto won't run until you remove it.
         - 'button "Remove Ask first: Use course to read page"': Remove
       - listitem:
-        - text: Message another bot Starts a task with that bot.
+        - text: Message another bot Starts a task with that bot. Bypassable Codex can't limit which files Otto changes, so this can be got around.
         - 'button "Remove Ask first: Message another bot"': Remove
       - listitem:
-        - text: Start a T3 Code thread Only Clawtrate's own tool for it, not commands.
+        - text: Start a T3 Code thread Only Clawtrate's own tool for it, not commands. Bypassable Codex can't limit which files Otto changes, so this can be got around.
         - 'button "Remove Ask first: Start a T3 Code thread"': Remove
       - listitem:
-        - text: Change routines Makes, changes, pauses, resumes or removes one.
+        - text: Change routines Makes, changes, pauses, resumes or removes one. Bypassable Codex can't limit which files Otto changes, so this can be got around.
         - 'button "Remove Ask first: Change routines"': Remove
     - heading "Add a rule" [level=4]
     - 'button "Rule to add: Use mail to send"': Use mail to send

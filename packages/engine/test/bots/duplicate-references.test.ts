@@ -326,7 +326,7 @@ describe("a copy of a bot and the files the person gave it", () => {
     const report = await create({ id: "e-after", kind: "bot.create", payload: after } as never);
     expect(report).toMatchObject({ payload: { ok: true } });
     expect(readdirSync(join(root, "after", "references")).sort()).toEqual(["hotel.md", "trip.txt"]);
-    checkBots({ record: first, botsRoot: root });
+    await checkBots({ record: first, botsRoot: root });
     const status = (record: EngineRecord, id: string) =>
       record.shell().bots.find((bot) => bot.id === id)?.status;
     expect([status(first, "before"), status(first, "after")]).toEqual(["creating", "creating"]);

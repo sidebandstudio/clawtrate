@@ -5,7 +5,7 @@
 // programs look; nothing outside the bot's folder is opened.
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { addSkillFile, linkBotSkills, ownSkillFiles, readBotFile } from "./index.ts";
+import { addSkillFile, linkAfterSkillEdit, ownSkillFiles, readBotFile } from "./index.ts";
 import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
 import { undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
@@ -45,7 +45,8 @@ function namesOf(folder: string): Set<string> {
  * Makes `skills/<name>/SKILL.md`. Refused for a name that is not plain, a description that is not
  * one line, text past `BOT_FILE_MAX_BYTES`, or a name in `taken` or already in the bot's folder, in
  * any case or Unicode form. Links it where the agents' programs look at once, so a session already
- * open can load it. `from`: the reference its steps came from, kept in its front matter.
+ * open can load it. `from`: the reference its steps came from, kept in its front matter. `noLinkAt`:
+ * where no link goes, as `linkBotSkills` takes it.
  */
 export function addSkill(
   root: string,
@@ -53,6 +54,7 @@ export function addSkill(
   skill: { name: string; description: string; text: string },
   taken: readonly string[],
   from?: ReferenceOrigin,
+  noLinkAt?: () => readonly string[],
 ): void {
   const { name, description, text } = skill;
   // A new skill's folder is made under its name: one short enough to be made.
@@ -80,7 +82,7 @@ export function addSkill(
   if (!addSkillFile(root, id, parts, new TextEncoder().encode(file))) {
     throw new BotError("invalid", asMessage(skillTaken(name)));
   }
-  linkBotSkills(root, id);
+  linkAfterSkillEdit(root, id, noLinkAt);
 }
 
 /**
@@ -108,9 +110,15 @@ export const removalId = (botId: string, archived: string): string =>
 
 /**
  * Puts the folder `archive/skills/<archived>` back as `skills/<name>`, and links it again. Refused
- * when the bot has a skill of that name again, in any case or form, or the folder is gone.
+ * when the bot has a skill of that name again, in any case or form, or the folder is gone. `noLinkAt`:
+ * where no link goes, as `linkBotSkills` takes it.
  */
-export function restoreSkill(root: string, id: string, archived: string): string {
+export function restoreSkill(
+  root: string,
+  id: string,
+  archived: string,
+  noLinkAt?: () => readonly string[],
+): string {
   const name = ARCHIVED.exec(archived)?.[1];
   if (name === undefined || !isSkillName(name) || !isSkillName(archived)) {
     throw new BotError("invalid", asMessage(NO_REMOVED_SKILL));
@@ -125,6 +133,6 @@ export function restoreSkill(root: string, id: string, archived: string): string
   }
   const skills = walk(folder, ["skills"], true)!;
   renameSync(kept.at(-1)!.path, join(skills.at(-1)!.path, name));
-  linkBotSkills(root, id);
+  linkAfterSkillEdit(root, id, noLinkAt);
   return name;
 }

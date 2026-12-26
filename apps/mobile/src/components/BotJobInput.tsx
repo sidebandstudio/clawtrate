@@ -26,7 +26,7 @@ export function BotJobInput({
   onFocus?: () => void;
   onContentSizeChange?: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   return (
     <TextInput
       ref={inputRef}
@@ -35,7 +35,6 @@ export function BotJobInput({
       autoFocus={autoFocus}
       placeholder={JOB_EXAMPLE}
       placeholderTextColor={c["text-faint"]}
-      keyboardAppearance={scheme}
       multiline
       returnKeyType="done"
       submitBehavior="blurAndSubmit"

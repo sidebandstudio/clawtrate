@@ -603,7 +603,8 @@ export function itemOf(
 
 /**
  * A message opens only once its task's loaded history holds it (search.md §9), and only while
- * the task still holds the session the result came from. Null while the history is loading.
+ * the task still holds the session the result came from. Null while the history is loading, and
+ * while what is held is from before and its first fresh page hasn't come (`Transcript.behind`).
  * `drawn` is what the conversation draws of the history: a message it leaves out never opens.
  */
 export function openingOutcome(
@@ -615,7 +616,7 @@ export function openingOutcome(
   where = "the gateway",
 ): OpeningOutcome | null {
   const transcript = state.transcripts[open.key];
-  if (!transcript || transcript.status === "loading") return null;
+  if (!transcript || transcript.status === "loading" || transcript.behind) return null;
   const gone = goneLine(state, botName, open.botId, open.key, open.sessionId);
   if (gone) return { status: "gone", line: gone };
   if (transcript.status === "error")

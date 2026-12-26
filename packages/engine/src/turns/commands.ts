@@ -97,7 +97,7 @@ import {
   folderToolsOffText,
   toolsShadowedText,
 } from "../wire/frames.ts";
-import type { BotRow } from "../bots/record.ts";
+import { missingFolderLine, type BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import {
   mayGoAgain,
@@ -107,6 +107,7 @@ import {
   restartSummary,
   showsRestart,
   whyNotResumed,
+  waitsUntil,
 } from "./recovery.ts";
 import type {
   AgentRequest,
@@ -430,6 +431,15 @@ function firstOfAsked(state: StateView, request: AgentRequest): { firstMessageId
   return turn === undefined ? {} : { firstMessageId: firstMessageOf(state, turn) };
 }
 
+const answerBody = (request: AgentRequest, answer: Answer): string =>
+  `Answer to "${request.prompt}": ${answerWords(request, answer)}`;
+
+/** The answer as the turn that asked took it (`answerInTurn`), while it has no turn of its own. */
+const answerOfTurn = (state: StateView, { taskId, turnId, id }: AgentRequest) =>
+  state
+    .messages(taskId)
+    .find((message) => message.turnId === turnId && message.answers?.requestId === id);
+
 /** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
 function answerAsMessage(
   state: StateView,
@@ -437,13 +447,9 @@ function answerAsMessage(
   answer: Answer,
   newId: () => string,
 ): Decided {
-  const body = `Answer to "${request.prompt}": ${answerWords(request, answer)}`;
+  const body = answerBody(request, answer);
   // A running turn may have stopped waiting after we recorded the answer in it.
-  const inTurn = state
-    .messages(request.taskId)
-    .find(
-      (message) => message.turnId === request.turnId && message.answers?.requestId === request.id,
-    );
+  const inTurn = answerOfTurn(state, request);
   if (inTurn) {
     // A thread or reaction can already name the answer. Queue that same message.
     const queued = queueTurn(state, request.taskId, inTurn.id, newId);
@@ -1347,6 +1353,7 @@ export function replyRun(
   });
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
   if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
+  if (state.bot(source.botId)?.failure === "missing") return late();
   if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
   const answer = cutAtWord(
     replyWords(state.messageBotReply(source.id, turn.taskId)),
@@ -1939,6 +1946,7 @@ export function whyNotRunnable(
 ): string | undefined {
   const bot = state.bot(task.botId);
   if (bot === undefined) return undefined;
+  if (bot.failure === "missing") return "That bot is not ready.";
   if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
   if (needsSubscription(bot)) return noSubscriptionLine(bot.name);
   if (runsWithoutModel(bot.agent) || task.model !== null) return undefined;
@@ -1976,7 +1984,8 @@ export const whyTaskNotRunnable = (
   of: { taskId: string },
 ): string | undefined => {
   const task = state.task(of.taskId);
-  return task === undefined ? undefined : whyNotRunnable(state, task);
+  if (task === undefined) return undefined;
+  return missingFolderLine(state.bot(task.botId)) ?? whyNotRunnable(state, task);
 };
 
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
@@ -2351,6 +2360,9 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
+    // Its archive closed what it had asked: one the record never had is not asked after it.
+    const archived = state.task(turn.taskId)?.archivedAt !== null;
+    if (archived && state.request(turn.id, String(requestId)) === undefined) return NOTHING;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
     const { address } = command.payload;
     if (stopAsking === "asked" && status === "open") {
@@ -2593,12 +2605,23 @@ const RUNNER: Record<string, Decider> = {
     };
   },
 
-  /** A message that was to steer a turn that ended first gets a turn of its own. */
+  /**
+   * A message that was to steer a turn that ended first gets a turn of its own. So does one the
+   * program refused (`refused`). One it was given, and never said it took, may have reached it:
+   * that turn is written failed, and the person sends it again or not. `stopped`: the program ended
+   * first; `silent`: it still runs, and only its time to answer is over; neither: the engine ended.
+   */
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
+    const { given, refused, silent, stopped } = command.payload;
+    const mayHaveIt = state.given(message.id) && refused !== true;
+    const failed = () =>
+      silent === true
+        ? { failureKind: "other", failureMessage: "No answer was returned." }
+        : unsaid(state, message, stopped === true);
     // Given before it was sent now into this turn, it stays given (`queued.send-now`).
-    return requeued(state, message, newId, command.payload.given === true);
+    return requeued(state, message, newId, given === true, mayHaveIt ? failed() : undefined);
   },
 
   /** An answer the turn was no longer there to take. */
@@ -2606,6 +2629,11 @@ const RUNNER: Record<string, Decider> = {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
+    // It has a turn of its own already: a restart left it to the person (`maybeGiven`).
+    const { taskId, turnId } = request;
+    const own = ({ answers, turnId: at }: Message) =>
+      answers?.turnId === turnId && answers.requestId === request.id && at !== turnId;
+    if (state.messages(taskId).some(own)) return NOTHING;
     // Its answer did all it does as it was given.
     if (request.stopAsking !== undefined) return NOTHING;
     // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
@@ -2644,7 +2672,8 @@ const RUNNER: Record<string, Decider> = {
    * At start: a turn the last process left with its input never given to its agent goes again,
    * its start back where it was in its lane (`turns/recovery.ts`). A committed handoff already
    * did its work. Anything else it left running is stopped. The turn's `engine-restarted` is the whole
-   * record of it: no line is written in its task.
+   * record of it: no line is written in its task. What a person said into a turn, and nothing shows
+   * whether its agent got, is theirs to send again (`maybeGiven`).
    */
   "turns.recover"(state, command, newId) {
     // A turn waiting for its machine goes again: the runner runs it there once it is linked.
@@ -2654,12 +2683,25 @@ const RUNNER: Record<string, Decider> = {
     );
     /** How many messages these ends write in each task. */
     const told = new Map<string | undefined, number>();
+    /** Two bots' runs can be told of in one task: each line there has a place of its own. */
+    const placed = (event: NewEvent): NewEvent => {
+      const { ordinal } = event.payload;
+      if (typeof ordinal !== "number") return event;
+      const before = told.get(event.taskId) ?? 0;
+      told.set(event.taskId, before + 1);
+      return { ...event, payload: { ...event.payload, ordinal: ordinal + before } };
+    };
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
       if (turn.status === "queued" && turn.worksOn !== undefined) continue;
       const finished = finishedDelegation(state, turn);
       if (finished) {
         events.push(...finished);
+        // Its program handed the job on, but the end of what it said was never written.
+        const last = state
+          .messages(taskId)
+          .findLast((message) => message.turnId === turnId && message.role === "bot");
+        if (last?.status === "streaming") events.push(placed(cutReply(state, taskId, newId())));
         continue;
       }
       if (recoverable(state, turn, command.at)) {
@@ -2668,15 +2710,7 @@ const RUNNER: Record<string, Decider> = {
         continue;
       }
       const ended = endedByRestart(state, turn, command.at, newId);
-      for (const event of ended.events) {
-        const { ordinal } = event.payload;
-        // Two bots' runs can be told of in one task: each line there has a place of its own.
-        const at = typeof ordinal === "number" ? ordinal + (told.get(event.taskId) ?? 0) : ordinal;
-        if (at !== undefined) told.set(event.taskId, (told.get(event.taskId) ?? 0) + 1);
-        events.push(
-          at === undefined ? event : { ...event, payload: { ...event.payload, ordinal: at } },
-        );
-      }
+      events.push(...ended.events.map(placed));
       effects.push(...ended.effects);
       // A steer to a turn on a machine is cancelled by the restart, never tried again (`effects.ts`).
       // One not yet handed never reached the program: it gets a turn of its own, as a steer whose
@@ -2690,6 +2724,7 @@ const RUNNER: Record<string, Decider> = {
         effects.push(...own.effects);
       }
     }
+    events.push(...maybeGiven(state, newId).map(placed));
     return { events, effects };
   },
 
@@ -2703,7 +2738,8 @@ const RUNNER: Record<string, Decider> = {
    * A turn begun on a machine whose link went before its input was given: queued again, to wait
    * for the machine. So is one whose bot's settings changed while it waited for its program's
    * update, to begin on what they are now. It starts again ahead of what was sent after it, at once
-   * unless its machine isn't linked, so none of those runs first.
+   * unless its machine isn't linked, so none of those runs first. With `after`, not before then: its
+   * program couldn't be started.
    */
   "turn.requeue"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
@@ -2716,9 +2752,13 @@ const RUNNER: Record<string, Decider> = {
         (each.taskId === turn.taskId && each.status === "queued" && each.worksOn === turn.worksOn),
     );
     const payload = { turnId: turn.id };
+    const { after } = command.payload;
     return {
       events: [{ kind: "turn.requeued", taskId: turn.taskId, payload }, ...events],
-      effects,
+      effects:
+        typeof after === "number"
+          ? effects.map((effect) => ({ ...effect, availableAt: after }))
+          : effects,
     };
   },
 };
@@ -2740,8 +2780,101 @@ function woken(state: StateView, waits: (turn: Turn) => boolean): Decided {
   return { events, effects };
 }
 
-/** A steered message's turn of its own: written ended, with why, for a bot that can't run now. */
-function requeued(state: StateView, message: Message, newId: () => string, givenBefore: boolean) {
+/** The engine's line under a reply whose end the record doesn't have. */
+const cutReply = (state: StateView, taskId: string, messageId: string): NewEvent => ({
+  kind: "message.sent",
+  taskId,
+  payload: {
+    messageId,
+    role: "system",
+    text: "The end of this reply may be missing.",
+    status: "whole",
+    ordinal: nextOrdinal(state, taskId),
+  },
+});
+
+/**
+ * At start: what a person said into a turn, a message or an answer, that the last process was giving
+ * its agent and never wrote down how that went (`StateView.givingAtStop`). The agent may have it, so
+ * it isn't given again: it gets a turn of its own, written ended, which says so and lets the person
+ * send it again. Anything the record shows was not given goes as ever. So does an approval's
+ * answer, which `request.forward` closes with nothing allowed.
+ */
+function maybeGiven(state: StateView, newId: () => string): NewEvent[] {
+  return state.givingAtStop().flatMap(({ turnId, messageId, requestId }) => {
+    const turn = state.turn(turnId);
+    if (turn === undefined) return [];
+    const request = requestId === undefined ? undefined : state.request(turnId, requestId);
+    const answer = request?.answer as Answer | null | undefined;
+    // Only a question's answer is a message (`answerInTurn`): an approval's stays with its card.
+    const message = request ? answerOfTurn(state, request) : state.message(messageId ?? "");
+    if (message === undefined || message.turnId !== turnId) return [];
+    // Not handed yet, it never went.
+    if (!request && (message.status !== "steered" || !state.given(message.id))) return [];
+    const { taskId } = turn;
+    const [queued] = queueTurn(state, taskId, message.id, newId, true).events;
+    const said = request && {
+      forwardedAnswer: answerBody(request, answer!),
+      ordinal: nextOrdinal(state, taskId),
+    };
+    const line = maybeGivenLine(state, turn, request !== undefined);
+    return [
+      { ...queued!, payload: { ...queued!.payload, ...said } },
+      {
+        kind: "turn.ended",
+        taskId,
+        payload: {
+          turnId: queued!.payload.turnId,
+          status: "failed",
+          ...withLine(line),
+          handed: true,
+        },
+      },
+    ];
+  });
+}
+
+/** A turn's end as `failed` with `line`, which each app shows itself: it is the detail too. */
+const withLine = (line: string) => ({
+  failureKind: "other",
+  failureMessage: line,
+  failureDetail: line,
+});
+
+/** What is said of a message the bot's program was given and never answered before it ended. */
+export const stoppedUnsaidLine = (program: string, bot: string): string =>
+  `${program} stopped before Clawtrate could tell whether ${bot} got this. Check what ${bot} did before you send it again.`;
+
+/** Why the steered `message` ends failed: its program `stopped`, or the engine did, before it said. */
+function unsaid(state: StateView, message: Message, stopped: boolean) {
+  const turn = state.turn(message.turnId!)!;
+  if (!stopped) return withLine(maybeGivenLine(state, turn, false));
+  const bot = state.bot(state.task(message.taskId)?.botId ?? "");
+  // The program the turn ran on: the bot may be on another by now.
+  const agent = state.subscription(turn.subscriptionId ?? "")?.agent ?? bot?.agent;
+  return withLine(stoppedUnsaidLine(AGENT_NAMES[agent as BotAgent], bot?.name ?? "the bot"));
+}
+
+function maybeGivenLine(state: StateView, turn: Turn, answer: boolean): string {
+  const name = state.bot(state.task(turn.taskId)?.botId ?? "")?.name ?? "the bot";
+  const routine = (state.message(turn.messageId)?.checkInId ?? null) !== null;
+  return (
+    `Clawtrate restarted before it could tell whether ${name} got ${answer ? "your answer" : "this"}. ` +
+    `Check what ${routine ? "this routine" : name} did before you send it again.`
+  );
+}
+
+/**
+ * A steered message's turn of its own: written ended, with why, for one that has `failed` already or
+ * a bot that can't run now. After an agent program that ended by itself it waits as the others do.
+ */
+function requeued(
+  state: StateView,
+  message: Message,
+  newId: () => string,
+  givenBefore: boolean,
+  failed?: { failureKind: string; failureMessage: string; failureDetail?: string },
+) {
   // The message shows as not run rather than staying steered.
   const unrunnable =
     (state.task(message.taskId)?.archivedAt !== null ? ARCHIVED : undefined) ??
@@ -2749,7 +2882,11 @@ function requeued(state: StateView, message: Message, newId: () => string, given
     (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;
   const queued = queueTurn(state, message.taskId, message.id, newId, given);
-  if (unrunnable === undefined) return queued;
+  if (unrunnable === undefined && failed === undefined) {
+    const availableAt = waitsUntil(state.turn(message.turnId ?? ""));
+    if (availableAt === undefined) return queued;
+    return { ...queued, effects: queued.effects.map((effect) => ({ ...effect, availableAt })) };
+  }
   const turnId = queued.events[0]?.payload.turnId;
   const ended = {
     kind: "turn.ended",
@@ -2759,6 +2896,7 @@ function requeued(state: StateView, message: Message, newId: () => string, given
       status: "failed",
       failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
       failureMessage: unrunnable,
+      ...failed,
       handed: given,
     },
   };

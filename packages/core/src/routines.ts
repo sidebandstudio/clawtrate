@@ -252,6 +252,8 @@ export type RoutineRun = {
   waiting?: true;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
+  /** On the engine, that turn's id, which its run in the task goes by. */
+  turnId?: string;
 };
 
 const CRON_REQUEST_RUN_ID =
@@ -692,7 +694,8 @@ export type RoutineKeep =
   | { status: "unknown"; error: string };
 
 export type RoutineRunNow =
-  | { status: "started"; runId: string | null }
+  /** A retry can confirm a run that already finished before this press. */
+  | { status: "started"; runId: string | null; retried?: true }
   | { status: "already-running" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /** `weekLimit`: refused because its bot has used its tokens for the week. */

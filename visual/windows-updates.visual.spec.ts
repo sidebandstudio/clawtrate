@@ -1,0 +1,71 @@
+import { test } from "@playwright/test";
+import { contextFor, expect, openFixture, picture, showList, SIZES } from "./fixture.ts";
+
+const windowsOffer =
+  "scene=main&engine=on&engineupdate=current&host=windows&platform=win32&updates=offered&tracks=one&";
+
+for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
+  test.describe(`Windows updates ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("#5946: an update for everyone on this PC opens Settings with the Windows installer link", async ({
+      page,
+    }) => {
+      await openFixture(page, windowsOffer + "place=all-users", "dark");
+      await showList(page);
+      await page.getByRole("button", { name: /^Update available/ }).click();
+      const settings = page.getByTestId("settings");
+      await expect(settings.getByRole("link", { name: "Open download page" })).toHaveAttribute(
+        "href",
+        "https://clawtrate.dev/download/windows/",
+      );
+      await expect(
+        settings.getByRole("button", { name: /Download|Restart to Update/ }),
+      ).toHaveCount(0);
+      await expect(settings.getByRole("switch")).toHaveCount(0);
+      await picture(settings, `windows-updates-${size.name}-dark.png`);
+    });
+
+    test("#5946: a Windows check that fails after Download in the panel opens Updates for a retry", async ({
+      page,
+    }) => {
+      await openFixture(page, windowsOffer + "download=registration-failed", "dark");
+      await showList(page);
+      await page.getByRole("button", { name: /^Update available/ }).click();
+      await page
+        .locator('[data-testid="update-panel"]:popover-open')
+        .getByRole("button", { name: "Download", exact: true })
+        .click();
+      await expect(
+        page.getByTestId("settings").getByRole("button", { name: "Try again" }),
+      ).toBeVisible();
+    });
+
+    test("#5946: a failed Windows installation check offers a retry that can finish the download", async ({
+      page,
+    }) => {
+      await openFixture(page, windowsOffer + "place=registration-failed", "dark");
+      await showList(page);
+      await page.getByRole("button", { name: /^Update available/ }).click();
+      const settings = page.getByTestId("settings");
+      await expect(
+        settings.getByText(
+          "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      const retry = settings.getByRole("button", { name: "Try again", exact: true });
+      await expect(retry).toBeVisible();
+      await expect(
+        settings.getByText("Install the update yourself", { exact: true }),
+      ).toBeVisible();
+      await expect(settings.getByRole("link", { name: "Open download page" })).toHaveAttribute(
+        "href",
+        "https://clawtrate.dev/download/windows/",
+      );
+      await picture(settings, `windows-updates-retry-${size.name}-dark.png`);
+      await retry.click();
+      await expect(settings.getByRole("button", { name: "Restart to Update" })).toBeVisible();
+      await expect(settings.getByRole("link", { name: "Open download page" })).toHaveCount(0);
+    });
+  });
+}

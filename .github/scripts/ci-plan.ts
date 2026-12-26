@@ -245,15 +245,24 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/windows-trial-native.test.ts",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
+  "packages/agents/test/claude/harness.ts",
+  "packages/agents/test/codex-folder.ts",
+  "packages/agents/test/ordinary-file.ts",
+  "packages/agents/test/recordings.ts",
   "packages/agents/test/windows-attachments.test.ts",
   "packages/agents/test/windows-installs.ts",
+  // The stand-in Kiro that kiro-install.windows.test.ts starts by its path.
+  "packages/agents/test/acp/fake-kiro.mjs",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
   "packages/engine/test/tailscale-windows.ts",
   "packages/engine-client/test/engine.ts",
+  "packages/import/test/make-home.ts",
+  "packages/import/test/openclaw-tables.ts",
   "test/says-where.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/held-open.ts",
   "packages/engine/test/held-start.test.ts",
   "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
@@ -262,6 +271,8 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/socket.ts",
   // The older records' check reads it by path.
   "packages/engine/test/fixtures/waited-handoff-74.json",
+  "packages/import/test/make-home.ts",
+  "packages/import/test/openclaw-tables.ts",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the

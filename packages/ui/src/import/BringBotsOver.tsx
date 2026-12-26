@@ -275,7 +275,7 @@ function Sources({
           </div>
         </div>
       )}
-      <p className="other-fine bring-fine">{W.keysNever}</p>
+      <p className="other-fine bring-fine">{W.keys}</p>
     </>
   );
 }
@@ -718,7 +718,12 @@ function Left({
   onUpdates: (() => void) | undefined;
   onEvery: () => void;
 }) {
-  const { left, items } = shown(run, bots);
+  const { left, items, counted } = shown(run, bots);
+  const names = (has: (code: string) => boolean) =>
+    counted
+      .filter((each) => Object.keys(each.left).some(has))
+      .map((each) => run.bots.find((bot) => bot.source === each.source)?.name)
+      .join(", ");
   return (
     <>
       <ul className="fr-card">
@@ -726,6 +731,7 @@ function Left({
           <li key={group.title} className="fr-row bring-row" data-testid="bring-left">
             <div className="fr-grow">
               <p className="fr-name">{group.title}</p>
+              {"names" in group && <p className="fr-line">{names(group.has)}</p>}
               {group.line && <p className="fr-line">{group.line}</p>}
             </div>
             {"update" in group && onUpdates ? (
@@ -770,7 +776,7 @@ function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
                 <li key={at} className="fr-row bring-row bring-item" data-testid="bring-item">
                   <div className="fr-grow">
                     <p className="bring-where">{item.where}</p>
-                    {several && (
+                    {several && !("names" in group) && (
                       <p className="fr-line">
                         {run.bots.find((bot) => bot.source === item.source)?.name}
                       </p>

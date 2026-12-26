@@ -46,13 +46,12 @@ export type ConversationRow =
 
 /**
  * A run's line unfolds to its actions, or to the record of what the gateway reported (`RunRecord`),
- * with `effort` the task's when the run kept none of its own. With neither, it is its words alone.
+ * with `effort` the one this device recorded for the run. With neither, it is its words alone.
  */
 export const runUnfolds = (row: ActivityRow, effort: string | null) =>
   row.hasDetails === true ||
   row.details.length > 0 ||
-  (row.finished !== null &&
-    actionWords.RUN_LINE.record(row.finished.model, row.finished.effort ?? effort) !== "");
+  (row.finished !== null && actionWords.RUN_LINE.record(row.finished.model, effort) !== "");
 
 /**
  * What a row's calls, or its thought's segments, are known by: each by its run as well

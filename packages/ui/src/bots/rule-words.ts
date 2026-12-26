@@ -37,7 +37,7 @@ export const NO_RULES = "None";
 /** What rules are, apart from the bot's instructions, which only ask. */
 export const rulesLead = (name: string) =>
   `Clawtrate stops ${name} from doing these, whatever its instructions say. A blocked call shows in the chat.`;
-export const RULES_APART = "Instructions only ask. Rules are enforced.";
+export const RULES_APART = "Instructions only ask. Each rule says how well it holds.";
 /** Under the choices while the engine has no tools of the bot's to offer. */
 export const toolsLater = (name: string) => `${name}'s tool servers show here after its next run.`;
 /** Under "Only these files". */
@@ -155,6 +155,12 @@ export function statusWord(status: string, agent: string | null): string {
 const toneOf = (status: string): RuleTone =>
   status === "enforced" ? "ok" : status === "bypassable" ? "warn" : "bad";
 
+const wontRun = (name: string) => `${name} won't run while this rule is set.`;
+/** Only Claude Code can be held to the files a bot may change, which is what makes a rule hold. */
+const cantLimitFiles = (agent: string | null) => agent !== null && agent !== "claude";
+const gotAround = (agent: string | null, name: string) =>
+  `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
+
 /**
  * One line on how to make a bypassable rule hold, steering to "Only these files" and no shell,
  * which is what makes rules hold; for one its program can't hold, that the bot doesn't run.
@@ -167,10 +173,8 @@ function hintOf(
   name: string,
 ) {
   if (status === "enforced") return null;
-  if (status !== "bypassable") return `${name} won't run while this rule is set.`;
-  // Only Claude Code can be held to the files a bot may change.
-  if (agent !== null && agent !== "claude")
-    return `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
+  if (status !== "bypassable") return wontRun(name);
+  if (cantLimitFiles(agent)) return gotAround(agent, name);
   const writesHeld =
     rules.writeOnly !== undefined || FILE_TOOLS.every((tool) => rules.deny.includes(tool));
   const shellHeld = rules.deny.includes("shell");
@@ -600,16 +604,35 @@ export function stopsLine(
   return `${updateFirst(pattern, now, programOf(agent), bot.worksOn !== undefined, name)} ${name} won't run until you do, or remove this rule.`;
 }
 
+/** Where the engine hasn't said how well an Ask first row holds, or is from before it says. */
+export const NOT_KNOWN_YET = "Not known yet";
+
 /**
- * Under an Ask first row its program asks about, while the bot may change any file: what makes it
- * hold, as `hintOf` says of a rule. Null once it holds, and for Clawtrate's own tools.
+ * How well an Ask first row holds, as the engine says it (`Bot.askStatus`), in the words of a rule's
+ * status, and the line under it: what makes it hold, that nothing does, or what keeps the bot from
+ * running. A row the bot can't run with has that line alone when the engine gives no status.
  */
-export function askHoldsLine(
-  { patterns }: ToolLine,
-  { rules, askFirst = [] }: Pick<Bot, "rules" | "askFirst">,
+export function askHolds(
+  row: ToolLine,
+  agent: string | null,
+  bot: Pick<Bot, "rules" | "askStatus" | "worksOn">,
+  offer: AskOffer,
   name: string,
-): string | null {
-  return holdsOnce(patterns[0]!, rules, askFirst, name);
+): { word: string | null; tone: RuleTone | null; line: string | null } {
+  const stops = stopsLine(row, agent, bot, offer, name);
+  // The routines' tools are one row, and one that is turned off has no status.
+  const status = row.patterns.map((each) => bot.askStatus?.[each]).find(Boolean);
+  if (status === "not-enforced")
+    return { word: statusWord(status, agent), tone: "bad", line: stops ?? wontRun(name) };
+  if (stops !== null) return { word: null, tone: "bad", line: stops };
+  if (status === "enforced") return { word: statusWord(status, agent), tone: "ok", line: null };
+  if (status !== "bypassable") return { word: NOT_KNOWN_YET, tone: null, line: null };
+  // Programs on the list count only once the engine says that asking before them works.
+  const asksPrograms = ["enforced", "bypassable"].includes(bot.askStatus?.shell ?? "");
+  const line = cantLimitFiles(agent)
+    ? gotAround(agent, name)
+    : holdsOnce(row.patterns[0]!, bot.rules, asksPrograms, name);
+  return { word: statusWord(status, agent), tone: "warn", line };
 }
 
 /**

@@ -13,8 +13,8 @@
 // Try again sends what the desktop's does (`turnErrorOf`): the same message as a new run, on the
 // gateway the chat was opened on, with write held, once per press; a refusal is said under it,
 // scrubbed. Raw is read from core when it opens and shown scrubbed.
-// The run line opens, in place, to the run's record (7.7): the model and the effort the task asks
-// for, each only when reported. The run id is a level down, in the sheet touch and hold on the
+// The run line opens, in place, to the run's record (7.7): the model and the effort the run asked
+// for, each only when known. The run id is a level down, in the sheet touch and hold on the
 // line opens with "Copy run id" (RunActivity.tsx). What it can't do on a phone: it has no hover,
 // so the record shows only once opened, and it folds in no skill notes, which the phone doesn't
 // read (F-560). Opening or closing any of them keeps the reader where they are.

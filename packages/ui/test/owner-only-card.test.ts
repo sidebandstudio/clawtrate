@@ -109,6 +109,10 @@ async function shown(
   return {
     buttons: decisions.map((node) => node.props["data-decision"]),
     note: all((node) => node.type === "p" && node.children[0] === ALLOWED_ON)[0]?.children.join(""),
+    /** The lines of its reason, each a paragraph. */
+    reasons: all(({ type, props }) => type === "p" && props.className === "request-reason").map(
+      ({ children }) => children.join(""),
+    ),
     /** Every line in place of a button the card doesn't have. */
     lines: all(({ type, props }) => type === "p" && props.className === "request-ended").map(
       ({ children }) => children.join(""),
@@ -314,6 +318,16 @@ it.each([
   const mac = await shown(request({ ...MAC, ...says }), OWNER);
   expect(mac).toMatchObject({ words: ["Allow for this task", "Always allow"], lines: [] });
   await mac.close();
+});
+
+it.each<NonNullable<AgentRequest["action"]>>([
+  { kind: "command", command: "ls" },
+  { kind: "file_change", paths: ["/work/a.md"] },
+])("#6050: a card has each of Clawtrate's own lines in a paragraph: $kind", async (action) => {
+  const lines = ["This is on another computer: nas", "This may be on another computer: docs"];
+  const card = await shown(request({ action: { ...action, reason: lines.join("\n") } }), OWNER);
+  expect(card.reasons).toEqual(lines);
+  await card.close();
 });
 
 it("#3873: a card in lines asks on its first and says what a yes does under it, with nothing to open", () => {

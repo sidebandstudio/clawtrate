@@ -193,7 +193,7 @@ export interface BotRow {
   subscription: string;
   createdAt: number;
   status: BotStatus;
-  /** Null once a piece of work succeeds. */
+  /** A missing folder stays missing until a check or a write confirms its return. */
   failure: BotFailure | null;
   missingFolder?: string;
   /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
@@ -232,7 +232,12 @@ export interface BotRow {
   arrivalJoin: string | null;
 }
 
+/** A folder found at startup holds its id until the record accepts or rejects it. */
+type FolderChecks = Map<string, { id: string; name: string; done: Promise<void | "unchecked"> }>;
+const starting = new WeakMap<DatabaseSync, FolderChecks>();
+
 export interface BotView {
+  folderChecks: FolderChecks;
   bot(id: string): BotRow | undefined;
   bots(): BotRow[];
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
@@ -274,7 +279,8 @@ export function whyNotReady(target: BotRow): string {
 }
 
 export function missingFolderLine(bot: BotRow | undefined): string | undefined {
-  if (bot?.missingFolder === undefined) return undefined;
+  if (bot?.failure !== "missing") return undefined;
+  if (bot.missingFolder === undefined) return "That bot is not ready.";
   const { title, reason } = missingFolderWords(bot.name, bot.missingFolder);
   return `${title} ${reason}`;
 }
@@ -491,6 +497,11 @@ export const toShellBot = (row: BotRow): ShellBot => {
 };
 
 export function botView(db: DatabaseSync, botsRoot?: string): BotView {
+  let folderChecks = starting.get(db);
+  if (!folderChecks) {
+    folderChecks = new Map();
+    starting.set(db, folderChecks);
+  }
   /** The message whose line of `kind` is the change `changeId`, and when it was recorded. */
   const changeLine = (kind: string, changeId: string) => {
     // The change's own receipt says when it was recorded: receipts outlive pruned events.
@@ -508,6 +519,7 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       : { messageId: String(row.id), sequence: Number(row.result_sequence) };
   };
   return {
+    folderChecks,
     bot(id) {
       const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(id);
       return row === undefined ? undefined : toBot(row, botsRoot);
@@ -648,6 +660,7 @@ const botIdOf = (command: Command): string => {
  * deleted), so a bot made later is on no one's list.
  */
 const idTaken = (state: StateView, id: string): boolean =>
+  state.folderChecks.has(id) ||
   state.bot(id) !== undefined ||
   state.bots().some(({ closedTo }) => Array.isArray(closedTo) && closedTo.includes(id));
 
@@ -664,9 +677,11 @@ export const botWorkWaitingSql = (id: string): string =>
 
 /** A bot other than `self` that has `name` or is about to; a removed bot's name is free. */
 const namedOther = (state: StateView, name: string, self?: string) =>
-  [...state.bots().filter((row) => row.status !== "removed"), ...state.botNamesComing()].find(
-    (each) => each.id !== self && sameName(each.name, name),
-  );
+  [
+    ...state.bots().filter((row) => row.status !== "removed"),
+    ...state.botNamesComing(),
+    ...state.folderChecks.values(),
+  ].find((each) => each.id !== self && sameName(each.name, name));
 
 /** Why a bot may not take a name another bot has, naming it as that bot has it. */
 const nameTaken = (other: { name: string }): string =>
@@ -1047,17 +1062,17 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     return purged(state, { botId, ...went });
   }
   const patch: Payload = { botId, done: 1, failure: failed };
-  // A change finds the folder as it is, and `bot.folder` leaves a row with queued work to it. Gone,
-  // or another bot's, the bot is missing its folder, as a read or a turn would record; written over
-  // the bot's own `bot.json`, a bot that was missing it is ready again. Anything else leaves a
-  // missing bot missing, so Check again works.
+  // A failed removal or a write that finished before the loss cannot confirm a return.
   if (
     (work === "change" || work === "remove") &&
+    failed === "not-found" &&
     (row.status === "ready" || row.failure === "missing")
   ) {
-    if (failed === "not-found") Object.assign(patch, { status: "failed", failure: "missing" });
-    else if (work === "change" && row.failure === "missing")
-      Object.assign(patch, ok && own === true ? { status: "ready" } : { failure: "missing" });
+    Object.assign(patch, { status: "failed", failure: "missing" });
+  } else if (row.failure === "missing") {
+    if (!ok || (work === "change" && (own !== true || command.payload.returned !== true)))
+      patch.failure = "missing";
+    else if (work === "change") patch.status = "ready";
   }
   if (work === "change" && own === false) patch.unverified = true;
   // The command the work was for, so what waits on it knows its own report.
@@ -1897,7 +1912,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     const botId = String(payload.botId);
     const row = state.bot(botId);
     if (row?.status === "ready" && payload.unverified) return settled({ botId, unverified: true });
-    if (row === undefined || state.botWorkWaiting(botId)) return NOTHING;
+    if (row === undefined) return NOTHING;
+    if (state.botWorkWaiting(botId)) {
+      // The queued work settles the row, which stays ready for it. A folder found gone meanwhile is
+      // kept on it, so Check again and that work check a folder put back as a returning one, until
+      // the work writes it or finds it gone.
+      return payload.missing && row.status === "ready" && row.failure !== "missing"
+        ? settled({ botId, failure: "missing" })
+        : NOTHING;
+    }
     if (payload.missing && row.status === "ready") {
       return settled({ botId, status: "failed", failure: "missing" });
     }
@@ -1922,14 +1945,24 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.check"(state, command, newId) {
     const found = command.payload.found as Bot[];
     const present = new Set(command.payload.present as string[]);
+    // Windows checks some folders later. Their answers must never settle another bot's row.
+    const deferred = new Set(command.payload.deferred as string[] | undefined);
+    const checked = command.payload.checked;
     const unknown = new Map(found.map((bot) => [bot.id, bot]));
     const reserved = new Set<string>();
     const events: NewEvent[] = [];
     const effects: NewEffect[] = [];
     for (const row of state.bots()) {
+      if (deferred.has(row.id) || (checked !== undefined && row.id !== checked)) continue;
       const bot = unknown.get(row.id);
       unknown.delete(row.id);
-      if (state.botWorkWaiting(row.id)) continue;
+      if (state.botWorkWaiting(row.id)) {
+        // As for a read during queued work, keep the row for the write and the loss for turns.
+        if (row.status === "ready" && row.failure !== "missing" && !present.has(row.id)) {
+          events.push({ kind: "bot.settled", payload: { botId: row.id, failure: "missing" } });
+        }
+        continue;
+      }
       if (row.status === "removed") {
         if (bot === undefined) continue;
         const taken = (id: string) => idTaken(state, id) || present.has(id) || reserved.has(id);
@@ -1947,6 +1980,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const own = bot !== undefined && bot.createdAt === row.createdAt;
       if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
+      } else if (row.status === "ready" && row.failure === "missing" && own) {
+        // The queued change already set the bot's settings. Only its folder was missing.
+        patch = { failure: null };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
       } else if (row.status === "ready" && !own) {

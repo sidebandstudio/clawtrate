@@ -99,8 +99,9 @@ test("a message on the engine takes the engine's file limits: a 7 MB picture, an
   await expect(attached.locator(".chip")).toHaveCount(10);
   await expect(page.locator(".attachments-note")).toHaveCount(0);
   await add(1);
-  await expect(page.locator(".attachments-note")).toHaveText(
-    "11 files attached. A message can carry up to 10 files.",
+  await expect(attached.locator(".chip")).toHaveCount(10);
+  await expect(page.locator(".attachments-note[role=alert]")).toHaveText(
+    "No files added. This message is full.",
   );
 });
 

@@ -172,6 +172,31 @@ describe("a machine's state row", () => {
     expect(idle).not.toContain("settings-card-dot");
   });
 
+  it("#5680: not in use, one whose Install again stopped at a check has Try again and isn't said to be connecting; a connected one keeps Switch", () => {
+    const check = {
+      state: "ended",
+      name: "homelab",
+      key: 1,
+      id: "lab",
+      target: "homelab",
+    } as const;
+    const kept = { name: "homelab", current: false, revoked: true, removal: null };
+    const connection: ConnectionState = {
+      ...base,
+      machine: { kept, list: [{ ...kept, id: "lab", target: "homelab", check }], run: null },
+    };
+    const lab = machinesOf(connection, [])[1]!;
+    const stopped = page(connection, { ...lab, homeId: "lab", state: "ended" });
+    expect(stopped).toContain("Tailscale's check for homelab ended");
+    expect(stopped).toContain(">Try again<");
+    expect(stopped).toContain(">Not connected<");
+    expect(stopped).not.toContain("Connecting");
+
+    const connected = page(connection, { ...lab, homeId: "lab", state: "connected" });
+    expect(connected).toContain(">Switch<");
+    expect(connected).not.toContain("Tailscale's check");
+  });
+
   it("with a setup code: connected with a setup code, can't reach it, not connected with Paste a setup code", () => {
     expect(page(onCode())).toContain("Connected · with a setup code");
     expect(page(onCode({ status: "reconnecting" }))).toContain(">Try now<");
@@ -439,8 +464,13 @@ describe("an SSH machine's phone", () => {
 });
 
 describe("this computer with no name", () => {
-  it("is this Mac on a Mac, and this computer elsewhere", () => {
+  it("#5951: is this Mac on a Mac, this PC on a PC, and this computer elsewhere", () => {
     const { computer: _named, ...unnamed } = base;
+    const untold = { ...base, computer: "this computer" };
+    for (const each of [unnamed, untold]) {
+      expect(machinesOf(each, [], "win32")[0]!.name).toBe("this PC");
+      expect(machinesOf(each, [], "darwin")[0]!.name).toBe("this Mac");
+    }
     expect(machinesOf(unnamed, [], "darwin")[0]!.name).toBe("this Mac");
     expect(machinesOf(unnamed, [], "linux")[0]!.name).toBe("this computer");
     expect(machinesOf(unnamed, [])[0]!.name).toBe("this computer");
@@ -489,6 +519,52 @@ describe("#3973: several computers over SSH", () => {
     expect(connected).toContain(">Connected<");
     expect(connected).toContain(">Switch<");
     expect(connected).toContain(">Remove Clawtrate from mini…<");
+  });
+
+  it("#6053: Settings gives the Windows SSH agent steps only on the affected computer, in use or offline", () => {
+    const wait = {
+      since: 1,
+      failed: 1,
+      gaveUp: { why: "sign-in-failed", passphrase: true },
+    } as const;
+    const otherComputer = { name: "homelab", host: "box", current: true, here: "this PC" };
+    const current = page(onBox({ status: "reconnecting", otherComputer, wait }));
+    const locked = { ...sshHome("box", "homelab", false), passphrase: true as const };
+    const homes = [hereHome, locked, sshHome("mini", "mini", false)];
+    const rows = machinesOf(base, [], "win32", homes);
+    const away = rows.find((each) => each.homeId === "box")!;
+    expect(stateOf(away, null)?.word).toBe("Passphrase needed");
+    for (const html of [current, page(base, away, homes)]) {
+      const text = html.replace(/<[^>]+>/g, "");
+      expect(text).toContain("Your SSH key for homelab needs its passphrase.");
+      expect(text).toContain("Run the command below in PowerShell as an administrator.");
+      expect(text).toContain("Then run ssh-add in a normal PowerShell window");
+      expect(text).toContain("Windows' SSH agent has to hold the key");
+      expect(text).toContain(
+        "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+      );
+      expect(html).toContain('aria-label="Copy command"');
+      expect(html).toContain(">Try again<");
+      expect(html).not.toContain("Terminal");
+    }
+    const other = page(
+      base,
+      rows.find((each) => each.homeId === "mini"),
+      homes,
+    );
+    expect(other).toContain(">Retry<");
+    expect(other).not.toMatch(/passphrase|PowerShell/);
+    const unknown = page(
+      onBox({
+        status: "reconnecting",
+        otherComputer,
+        wait: { ...wait, gaveUp: { why: "sign-in-failed" } },
+      }),
+    );
+    expect(unknown).toContain(
+      "Check that <code>ssh box</code> works in Terminal, then press Try again.",
+    );
+    expect(unknown).not.toMatch(/passphrase|PowerShell/);
   });
 
   it("#4082: another computer's page over SSH says its own connecting, its own check with Verify, and Retry while it is offline", () => {

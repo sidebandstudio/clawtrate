@@ -16,6 +16,8 @@ import "./bring.css";
 /** Under Choose folder: why the folder brought no bots, set apart as its answer. */
 export function FolderNote({ note, typed = false }: { note: ChosenNote | null; typed?: boolean }) {
   if (note === null || (typed && note === "interrupted")) return null;
+  // Typed for a machine, which runs macOS or Linux: a path of Windows's names no folder there.
+  if (note === "windows" && typed) note = "refused";
   return (
     <p className="fr-line bring-folder-note" data-testid="bring-folder-note">
       {note === "refused"
@@ -32,7 +34,9 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
               ? W.folderFailed
               : note === "interrupted"
                 ? W.folderInterrupted
-                : W.folderEmpty}
+                : note === "windows"
+                  ? W.folderWindows
+                  : W.folderEmpty}
     </p>
   );
 }
