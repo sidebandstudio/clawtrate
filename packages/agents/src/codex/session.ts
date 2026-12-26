@@ -18,6 +18,7 @@ import {
   UnansweredError,
   UNHEARD_NOTICES,
 } from "../adapter.ts";
+import { exitOf } from "../acp/session.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { CantAskEveryTimeError, ProgramNeedsError, RulesNotTakenError } from "../find.ts";
@@ -228,6 +229,7 @@ export class CodexSession implements AgentSession {
     this.#clock = clock;
     this.#receipts = receipts;
     this.#process = process;
+    input.programStarted?.(exitOf(process));
     this.#input = input;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#own =

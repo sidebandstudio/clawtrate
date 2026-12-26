@@ -78,6 +78,8 @@ export interface ToolServer {
 }
 
 export interface OpenSessionInput {
+  /** Each local program, including a replacement. Closing its session can precede its exit. */
+  readonly programStarted?: (exited: Promise<true>) => void;
   /** The folder the agent works in. */
   readonly cwd: string;
   /** Appended to the agent's own instructions. */

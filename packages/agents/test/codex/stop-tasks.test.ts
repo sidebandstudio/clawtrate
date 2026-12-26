@@ -59,7 +59,7 @@ class Program {
   readonly #frames = new Set<(frame: unknown) => void>();
   readonly #exits = new Set<(exit: ProgramExit) => void>();
 
-  async open(): Promise<AgentSession> {
+  async open(programStarted?: (exited: Promise<true>) => void): Promise<AgentSession> {
     const adapter = new CodexAdapter({
       version: "0.0.0",
       clock: this.clock,
@@ -73,6 +73,7 @@ class Program {
       }),
     });
     const session = await adapter.openSession({
+      ...(programStarted && { programStarted }),
       cwd: "/",
       instructions: "",
       env: {},
@@ -99,8 +100,8 @@ class Program {
     this.say({ method, params });
   }
 
-  exit(): void {
-    for (const listener of [...this.#exits]) listener({ status: "error" });
+  exit(result: ProgramExit = { status: "error" }): void {
+    for (const listener of [...this.#exits]) listener(result);
   }
 
   #next(method: string): number {
@@ -185,6 +186,18 @@ async function stop(program: Program, session: AgentSession, turnId: string): Pr
   program.over(turnId, "interrupted");
   await flush();
 }
+
+it("#6117: closing a Codex session and a failed stop do not confirm program exit", async () => {
+  const p = new Program();
+  const ended = Promise.withResolvers<true>();
+  const session = await p.open(ended.resolve);
+  await session.close();
+  p.exit({ status: "error", error: "could not stop" });
+  await flush();
+  expect(await Promise.race([ended.promise, false])).toBe(false);
+  p.exit({ status: "cancelled" });
+  expect(await ended.promise).toBe(true);
+});
 
 describe("a Stop on Codex, and what the run left running", () => {
   it("#4312: ends the run's command by Codex's id for it, and the turn once Codex answered for both", async () => {

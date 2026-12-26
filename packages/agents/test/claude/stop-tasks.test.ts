@@ -1,6 +1,6 @@
 // What a Stop asks Claude Code to end besides its turn (#4312): every helper agent it runs, and every
 // command but one an earlier turn started. A stand-in for the SDK's query plays hand-made frames,
-// typed from the SDK, as the test says; no recording and no program is used. No real Claude Code
+// typed from the SDK. A Node child stands in for the local program in the exit test. No real Claude Code
 // has been seen doing any of this: these frames are what the SDK's types say it sends. And, of a
 // session kept to the bot's folder, what its helpers may do and the tools it may start with.
 import { randomUUID } from "node:crypto";
@@ -231,6 +231,28 @@ async function finishedRun(p: Program, session: AgentSession, turnId: string, fr
   p.query().say(result(uuid));
   await flush();
 }
+
+it("#6117: a Claude session reports the local program's exit separately from closing the query", async () => {
+  const p = program();
+  const ended = Promise.withResolvers<true>();
+  const { session } = await open(p, { programStarted: ended.resolve });
+  const child = p.query().options.spawnClaudeCodeProcess!({
+    command: process.execPath,
+    args: ["-e", "process.stdin.resume()"],
+    env: {},
+    signal: new AbortController().signal,
+  });
+  try {
+    await session.close();
+    expect(p.query().closed).toBe(true);
+    await flush();
+    expect(await Promise.race([ended.promise, false])).toBe(false);
+  } finally {
+    child.stdin.end();
+  }
+  expect(await ended.promise).toBe(true);
+  expect(child.exitCode).toBe(0);
+});
 
 describe("what a Stop asks Claude Code to end (#4312)", () => {
   it("#4312: declares that each task is stopped on its own, so a Stop ends only the turn by itself", async () => {

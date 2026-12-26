@@ -3,6 +3,7 @@
 // and Claude Code stamps the frames and results that answer it with that uuid, so output is bound
 // to the turn that sent the message, and never to a later one.
 
+import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import type {
   EffortLevel,
@@ -855,6 +856,18 @@ export class ClaudeSession implements AgentSession {
     this.#taskNotices = 0;
     const waits = input.beforeActing !== undefined || input.answersOnly === true;
     const prompt = waits ? this.#deliver(this.#prompts) : this.#prompts;
+    const { programStarted } = input;
+    if (programStarted) {
+      // Keep the SDK's pipes and forwarded signal, which gives the program time to exit on EOF.
+      options.spawnClaudeCodeProcess = ({ command, args, cwd, env, signal }) => {
+        const child = spawn(command, args, { cwd, env, signal, windowsHide: true });
+        child.stderr.setEncoding("utf8").on("data", stderr);
+        if (child.pid !== undefined) {
+          programStarted(new Promise<true>((resolve) => child.once("exit", () => resolve(true))));
+        }
+        return child;
+      };
+    }
     const query = this.#deps.run({ prompt, options });
     this.#query = query;
     this.#offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
