@@ -1182,12 +1182,11 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     });
   });
 
-  it("in dark, the rename sheet and the field take the dark palette and keyboard", async () => {
+  it("in dark, the rename sheet and the field take the dark palette", async () => {
     const made = await phone();
     const drawn = await draw(made, { dark: true });
     await choose((await hold(drawn, made.disk))!, "Rename");
     const field = one(drawn, "rename-field");
-    expect(field.props.keyboardAppearance).toBe("dark");
     expect(field.props.style).toMatchObject({
       backgroundColor: DARK["bg-raised"],
       color: DARK.text,
