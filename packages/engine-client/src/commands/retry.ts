@@ -21,8 +21,12 @@ type Retried = { messageId: string; kept?: EngineRefusal; failed?: unknown };
 
 /** The sends again under way, or whose outcome is unknown, by the message they send again. */
 const retries = new WeakMap<EngineClient, Map<string, Promise<Retried>>>();
-/** The sends again answered, by the message they sent again: kept only while its task holds it. */
-const answered = new WeakMap<Message, Retried>();
+/**
+ * The sends again answered, by the message they sent again: by its id, as the record holds another
+ * object for it after each change to it and each time the task is read again. Each stands for as
+ * long as the client says that message went again (`wasSentAgain`).
+ */
+const answered = new WeakMap<EngineClient, Map<string, Retried>>();
 
 /** One press, one send: `message` is the one the client's record holds. */
 function once(
@@ -31,18 +35,21 @@ function once(
   message: Message,
   send: () => Promise<Retried>,
 ): Promise<Retried> {
-  const done = answered.get(message);
-  if (done !== undefined) return Promise.resolve(done);
+  const id = `${key}:${message.id}`;
+  let ended = answered.get(client);
+  if (ended === undefined) answered.set(client, (ended = new Map()));
+  const done = ended.get(id);
+  if (done !== undefined && client.wasSentAgain(message.id)) return Promise.resolve(done);
   let held = retries.get(client);
   if (held === undefined) retries.set(client, (held = new Map()));
-  const id = `${key}:${message.id}`;
   const known = held.get(id);
   if (known !== undefined) return known;
   // Only a press that sent nothing may be pressed again: one whose send may have gone out answers
   // as it did, and is never sent twice.
   const sent = send().then(
     (retried) => {
-      answered.set(message, retried);
+      ended.set(id, retried);
+      client.keepSentAgain(key, message.id, retried.messageId);
       held.delete(id);
       return retried;
     },

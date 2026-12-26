@@ -20,7 +20,8 @@ export interface EffectReport {
 
 /**
  * Runs an effect. `rest` says whether it waits on a person now: while it does, a task's lane takes
- * no place among `MAX_LANES`.
+ * no place among `MAX_LANES`. One with no task that rests has done its work and only waits to hear
+ * what came of it: it takes no place among `MAX_TASKLESS_LANES` from then on.
  */
 export type EffectHandler = (
   effect: Effect,
@@ -93,11 +94,19 @@ export const MAX_LANES = 8;
  * the tasks' lanes. What only reaches a running turn (an answer, a stop, steering) has no task, so
  * it never waits behind turns: those it serves may hold every task lane. Nor can these lanes fill
  * up for good: an effect with no task never waits on an effect still queued (steering waits at
- * most for a turn already running to start), so each one ends and frees its lane.
+ * most for a turn already running to start, and gives its place back once the program has its
+ * words, however long it takes to take them), so each one ends or frees its lane.
  */
 export const MAX_TASKLESS_LANES = 8;
 
-const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** The text of what was thrown, whatever that is: this never throws. */
+const reason = (error: unknown): string => {
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch {
+    return "What was thrown has no text.";
+  }
+};
 
 export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const { db } = host;
@@ -108,8 +117,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   let lastError: unknown;
   /** Resolves with the database error that ended the round, if one did. */
   let pump: Promise<unknown> = Promise.resolve(undefined);
-  /** How effects whose work is done must end, kept until the database takes it. */
-  const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
+  /**
+   * What came of an effect's attempt, to write, kept until the database takes it. One does nothing
+   * but write: what else throws in it would throw in each round, and no effect would run.
+   */
+  const marks = new Map<string, () => void>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
   const pools = options.pools ?? {};
@@ -121,6 +133,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   let inPools = 0;
   /** How many busy lanes are of effects with no task, outside the pools. */
   let taskless = 0;
+  /** How many busy lanes of effects with no task gave their place back (`EffectHandler`). */
+  let away = 0;
   /** The busy lanes whose effect waits on a person. */
   const resting = new Set<string>();
   /** A database error met in a lane, raised by the round. */
@@ -150,8 +164,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   };
 
   const writeMarks = (): void => {
-    for (const [effectId, { status, error }] of marks) {
-      transaction(db, () => settle(db, effectId, status, now(), error));
+    for (const [effectId, write] of marks) {
+      transaction(db, write);
       marks.delete(effectId);
     }
   };
@@ -168,10 +182,12 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     try {
       report = await handler(effect, rest);
     } catch (error) {
-      if (error instanceof EngineClosingError) {
-        transaction(db, () => putBack(db, effect.effectId, now()));
-      } else transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
-      return;
+      const isClosing = error instanceof EngineClosingError;
+      const why = reason(error);
+      marks.set(effect.effectId, () =>
+        isClosing ? putBack(db, effect.effectId, now()) : retryOrFail(db, effect, now(), why),
+      );
+      return writeMarks();
     }
     // The work is done: from here a failure marks the effect failed and never runs it again.
     try {
@@ -190,17 +206,17 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
       }
     } catch (error) {
       // Kept until written, so the handler's finished work is never run again in this process.
-      marks.set(
-        effect.effectId,
+      const why = `The report failed: ${reason(error)}`;
+      marks.set(effect.effectId, () =>
         report === undefined
-          ? { status: "succeeded", error: null }
-          : { status: "failed", error: `The report failed: ${reason(error)}` },
+          ? settle(db, effect.effectId, "succeeded", now())
+          : settle(db, effect.effectId, "failed", now(), why),
       );
       writeMarks();
     }
   };
 
-  const tasksBusy = (): number => busy.size - taskless - inPools;
+  const tasksBusy = (): number => busy.size - taskless - inPools - away;
 
   const hasRoom = (effect: Effect): boolean => {
     const pool = poolOf(effect);
@@ -230,8 +246,17 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     const woken = effect.taskId === null ? options.wakes?.(effect) : undefined;
     if (woken !== undefined) resting.delete(woken);
     let over = false;
+    let left = false;
     const rest = (on: boolean): void => {
-      if (over || on === resting.has(lane)) return;
+      if (over) return;
+      if (effect.taskId === null) {
+        if (!on || left) return;
+        left = true;
+        count(effect, -1);
+        away += 1;
+        return poke();
+      }
+      if (on === resting.has(lane)) return;
       if (on) resting.add(lane);
       else resting.delete(lane);
       poke();
@@ -242,7 +267,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
         over = true;
         resting.delete(lane);
         busy.delete(lane);
-        count(effect, -1);
+        if (left) away -= 1;
+        else count(effect, -1);
         poke();
       });
     busy.set(lane, done);

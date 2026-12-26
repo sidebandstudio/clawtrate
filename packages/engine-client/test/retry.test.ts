@@ -11,7 +11,7 @@ import {
   validateAttachmentMeta,
   type BridgeSession,
 } from "@clawtrate/core";
-import type { ScriptStep } from "@clawtrate/agents";
+import { UnansweredError, type LateAnswer, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readWhole } from "../src/commands/files.ts";
@@ -133,6 +133,108 @@ describe("Try again on a turn that failed, on the engine", () => {
     await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
     expect(frames(me, "message.send")).toHaveLength(2);
     await until(me.client, () => persons(me, key).length === 2);
+  });
+
+  it("#6093: sends once also when the chat is read again or the connection drops in between, and no longer offers it", async () => {
+    const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
+    const run = () =>
+      me.client.state.transcripts[key]?.runs.find((each) => each.anchorItemId === messageId);
+    expect(run()!.sentAgain).toBeUndefined();
+    const first = await session.apply({ type: "sendAgain", key, messageId });
+    await until(me.client, () => run()?.sentAgain);
+    await answered(me, key);
+    await session.apply({ type: "closeSession", key });
+    await session.apply({ type: "openSession", key });
+    await until(me.client, () => run()?.sentAgain);
+    expect(await session.apply({ type: "sendAgain", key, messageId })).toEqual(first);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status !== "connected");
+    me.clock.advance(60_000);
+    await until(me.client, (state) => state.connection.status === "connected" && run()?.sentAgain);
+    expect(await session.apply({ type: "sendAgain", key, messageId })).toEqual(first);
+    expect(frames(me, "message.send")).toHaveLength(2);
+  });
+
+  it("#6093: a message whose copy the person took back can be sent again", async () => {
+    const HOLD: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }];
+    const { me, session, key, messageId } = await sent([FAIL, HOLD, ANSWER]);
+    const run = () =>
+      me.client.state.transcripts[key]?.runs.find((each) => each.anchorItemId === messageId);
+    await me.client.command("message.send", { taskId: key, text: "Wait" });
+    await until(me.client, () =>
+      me.client.record(key)?.turns.some((turn) => turn.status === "running"),
+    );
+    const { messageId: copy } = await session.apply({ type: "sendAgain", key, messageId });
+    await until(
+      me.client,
+      () => run()?.sentAgain && persons(me, key).some(({ id }) => id === copy),
+    );
+    await me.client.command("queued.cancel", { messageId: copy });
+    await until(me.client, () => run()?.sentAgain === undefined);
+    const { messageId: next } = await session.apply({ type: "sendAgain", key, messageId });
+    expect(next).not.toBe(copy);
+    await until(me.client, () => run()?.sentAgain);
+  });
+
+  it("#6093: isn't sent a second time when the bot's program refuses the first late, and its card no longer offers it", async () => {
+    const HOLD: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }];
+    const started = await engine([HOLD], { agent: { capabilities: { canSteer: true } } });
+    const { agent, address } = started;
+    const later = Promise.withResolvers<LateAnswer | undefined>();
+    const steers: string[] = [];
+    const open = agent.openSession.bind(agent);
+    agent.openSession = async (input) => {
+      const session = await open(input);
+      const steer = session.steerTurn.bind(session);
+      session.steerTurn = (given) => {
+        steers.push(given.text);
+        return steers.length === 1
+          ? Promise.reject(new UnansweredError("It did not answer in time.", later.promise))
+          : steer(given);
+      };
+      return session;
+    };
+    const me = await peer(address);
+    const { session } = me;
+    const { key } = await session.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    await session.apply({ type: "openSession", key });
+    const send = (text: string) =>
+      session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    await send("Go on");
+    await until(me.client, () =>
+      me.client.record(key)?.turns.some((turn) => turn.status === "running" && turn.canSteer),
+    );
+    const { messageId } = await send("And the beds");
+    const run = () =>
+      me.client.state.transcripts[key]?.runs.find((each) => each.anchorItemId === messageId);
+    const unsaid = await until(me.client, () => run()?.state === "failed" && run());
+    expect(unsaid.error?.message).toContain("hasn't said whether");
+    await session.apply({ type: "sendAgain", key, messageId });
+    await until(me.client, () => run()?.sentAgain);
+    await vi.waitFor(() => expect(steers).toHaveLength(2));
+
+    later.resolve({ took: false, why: "no active turn to steer" });
+    const refused = await until(
+      me.client,
+      () =>
+        me.client.record(key)?.turns.every(({ id }) => id !== unsaid.id) &&
+        run()?.state === "failed" &&
+        run(),
+    );
+    expect(refused).toMatchObject({
+      sentAgain: true,
+      error: { message: "no active turn to steer" },
+    });
+    // As its card would send it, and as another view's might.
+    await session.apply({ type: "retryNotRun", key, runId: refused.id, stamp: stamp(me.client) });
+    await session.apply({ type: "sendAgain", key, messageId });
+    expect(frames(me, "message.send")).toHaveLength(3);
+    expect(steers).toHaveLength(2);
+    expect(persons(me, key).map(({ text }) => text)).toEqual([
+      "Go on",
+      "And the beds",
+      "And the beds",
+    ]);
   });
 
   it("leaves out a link the person took back", async () => {

@@ -12,6 +12,7 @@ import {
   type OpenSessionInput,
   type Recording,
   type StartProgram,
+  type SteerInput,
 } from "../../src/index.ts";
 import type { HoldPoint } from "../../src/replay/player.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
@@ -117,6 +118,12 @@ export function play(
   });
   return { recording, player, replay, adapter, logged };
 }
+
+/** Sends `input` into the running turn, and waits until the program has it, not until it takes it. */
+export const writeInto = (session: AgentSession, input: SteerInput): Promise<void> =>
+  new Promise((written, refused) => {
+    session.steerTurn({ ...input, written }).then(written, refused);
+  });
 
 /** A session's events as they come, and a way to wait for one. */
 export class Watched {

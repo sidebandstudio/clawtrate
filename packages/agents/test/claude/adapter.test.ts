@@ -16,7 +16,16 @@ import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { loadRecording } from "../recordings.ts";
-import { claude, fakeClaudeFolder, open, play, prompts, saysVersion, Watched } from "./harness.ts";
+import {
+  claude,
+  fakeClaudeFolder,
+  open,
+  play,
+  prompts,
+  saysVersion,
+  Watched,
+  writeInto,
+} from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -1404,7 +1413,7 @@ describe("Claude turns are bound to the messages they sent, by uuid", () => {
     const watched = await open(played);
     await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
     await watched.next((event) => event.type === "work_item" && event.status === "running");
-    await watched.session.steerTurn({ text: steer! });
+    await writeInto(watched.session, { text: steer! });
     await watched.session.interruptTurn();
     expect(of(watched.events, "turn_ended")).toEqual([
       { type: "turn_ended", turnId: "t1", outcome: "stopped" },

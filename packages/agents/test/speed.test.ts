@@ -181,6 +181,7 @@ describe("standard speed unless asked, wherever a program is started or continue
     expect(starts.map((frame) => frame.params?.serviceTier)).toEqual(["default", "default"]);
     for (const steer of codex.sent.filter((frame) => frame.method === "turn/steer")) {
       expect(Object.keys(steer.params ?? {}).sort()).toEqual([
+        "clientUserMessageId",
         "expectedTurnId",
         "input",
         "threadId",

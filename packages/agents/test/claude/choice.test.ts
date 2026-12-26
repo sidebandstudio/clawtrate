@@ -25,7 +25,7 @@ import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
 import { claudeModels, readClaudeModels } from "../../src/claude/models.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
-import { claude, saysVersion } from "./harness.ts";
+import { claude, saysVersion, writeInto } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -182,7 +182,7 @@ describe("a machine that can no longer act", () => {
       await session.startTurn({ turnId: "t1", text: "hi", files: [] });
       if (gone) await new Promise((resolve) => setImmediate(resolve));
       expect(stand.opened).toHaveLength(gone ? 2 : 1);
-      await session.steerTurn({ text: "again" });
+      await writeInto(session, { text: "again" });
       left = true;
       ready.resolve();
       await new Promise((resolve) => setImmediate(resolve));
@@ -204,7 +204,7 @@ describe("a machine that can no longer act", () => {
       },
     });
     await session.startTurn({ turnId: "t1", text: "hi", files: [] });
-    await session.steerTurn({ text: "again" });
+    await writeInto(session, { text: "again" });
     ready.resolve();
     await new Promise((resolve) => setImmediate(resolve));
     expect(stand.calls).toEqual(["prompt"]);

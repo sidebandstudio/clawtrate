@@ -657,6 +657,8 @@ export type Run = {
   stopErrorAt?: number;
   /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
   stopUnconfirmed?: true;
+  /** On the engine: this app sent the run's message again, and the copy is in its task. */
+  sentAgain?: true;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */

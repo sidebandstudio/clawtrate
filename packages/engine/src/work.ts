@@ -1694,7 +1694,10 @@ export function startWork(options: WorkOptions): Work {
           return;
         }
         case "steer":
-          return session.steerTurn(steerInputOf(input));
+          // Answered once the program has the words: the home doesn't wait until they are taken.
+          return new Promise<void>((written, refused) => {
+            session.steerTurn({ ...steerInputOf(input), written }).then(written, refused);
+          });
         case "interrupt":
           return session.interruptTurn();
         case "respond": {
