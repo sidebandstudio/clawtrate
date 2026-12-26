@@ -347,6 +347,48 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(scheduler.lastError).toBeUndefined();
   });
 
+  it.each(["safe", "unfinished"])(
+    "#2112: Check again shares the startup scan when its result is %s",
+    async (result) => {
+      const botsRoot = tempDir("junction-start-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const botId = "bot-1";
+      record.commit({
+        id: "missing",
+        kind: "bot.folder",
+        payload: { botId, missing: true },
+        at: 1,
+      });
+      createBot(botsRoot, { id: botId, name: "Bot", job: "Notes", agent: "codex", at: 0 });
+      const file = join(botsRoot, botId, "CLAUDE.md");
+      rmSync(file);
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const count = programs().length;
+      const checked = checkBots({ record, botsRoot });
+      const read = botReaders({ record, botsRoot })["bot.file"]!;
+      const answerFile = read({ botId, name: "SOUL.md" }, new AbortController().signal);
+      expect(programs()).toHaveLength(count + 1);
+      expect(existsSync(file)).toBe(false);
+      expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+      if (result === "safe") await answer(last(), ["place 0 none", "place 1 none", "done"]);
+      else end(last());
+      await checked;
+      expect(programs()).toHaveLength(count + 1);
+      if (result === "safe") {
+        expect(await answerFile).toMatchObject({ value: { text: "Notes\n" } });
+        expect(existsSync(file)).toBe(true);
+        expect(record.view((state) => state.bot(botId)?.failure)).toBeNull();
+      } else {
+        expect(await answerFile).toEqual({
+          refused: "The folder is back. Clawtrate couldn't check its skill links yet.",
+        });
+        expect(existsSync(file)).toBe(false);
+        expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+      }
+    },
+  );
+
   it("#2112: startup leaves another bot's folder under a missing bot's id untouched", async () => {
     const botsRoot = tempDir("junction-start-");
     const record = testRecord(recordPath(), { botsRoot });

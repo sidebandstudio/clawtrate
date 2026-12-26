@@ -998,21 +998,37 @@ export function botReaders(options: {
       const late = new Promise<[]>((done) => setTimeout(done, UNUSED_LOOK_MS, []).unref());
       return { value: { names: await Promise.race([look, late]) } };
     },
-    async "bot.file"(payload: Payload) {
+    async "bot.file"(payload: Payload, signal: AbortSignal) {
       const { botId } = payload;
       if (typeof botId !== "string") return { refused: BAD_READ };
-      const row = record.view((state) => state.bot(botId));
-      if (row?.status !== "ready" && row?.failure !== "missing") return { refused: NO_SUCH_BOT };
+      const { before, pending } = record.view((state) => ({
+        before: state.bot(botId),
+        pending: state.folderChecks.get(botId),
+      }));
+      if (before?.status !== "ready" && before?.failure !== "missing")
+        return { refused: NO_SUCH_BOT };
+      // Check again must not clear the missing status while startup still owes the bot a repair.
+      const checked = pending ? await pending.done : undefined;
+      if (signal?.aborted) return { refused: BAD_READ };
+      const row = pending ? record.view((state) => state.bot(botId)) : before;
+      if (
+        row?.createdAt !== before.createdAt ||
+        (row.status !== "ready" && row.failure !== "missing")
+      )
+        return { refused: NO_SUCH_BOT };
       // Queued file work can defer the change to the record, but the read already knows the path.
       const missing = () => {
         const { title, reason } = missingFolderWords(row.name, join(botsRoot, botId));
         return { refused: `${title} ${reason}` };
       };
+      if (pending && row.failure === "missing")
+        return checked === "unchecked" ? { refused: FOLDER_UNCHECKED } : missing();
       try {
         // A folder put back under the same name must still belong to this bot.
         const seen =
           row.failure === "missing" ? await returningFolder(botsRoot, botId, row) : undefined;
-        const own = row.failure === "missing" ? row.createdAt : undefined;
+        const own =
+          before.failure === "missing" || row.failure === "missing" ? row.createdAt : undefined;
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own, seen);
         if (row.failure === "missing") folderChanged(record, botId, "own");
         return { value };
