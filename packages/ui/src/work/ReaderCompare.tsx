@@ -218,6 +218,7 @@ export function ReaderCompare({
       ref={rootRef}
       tabIndex={-1}
       aria-label={`${visibleText(first.name)} and ${visibleText(second.name)}, compared`}
+      data-result={result.status}
       data-testid="compare"
     >
       <div className="compare-sides">

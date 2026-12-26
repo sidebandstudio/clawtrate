@@ -793,6 +793,31 @@
   outline-offset: 2px;
 }
 
+/* When there are no differences, centre the message and Close in the space below the file names. */
+#work-tabpanel-files:not([hidden]):has(.reader-compare[data-result="same"]) {
+  display: grid;
+  min-height: 100%;
+}
+
+.artifact-reader:has(> .reader-compare[data-result="same"]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.reader-compare[data-result="same"] {
+  flex: 1 0 auto;
+  padding-bottom: 10px;
+}
+
+.reader-compare[data-result="same"] .reader-why {
+  margin: auto auto 0;
+  text-align: center;
+}
+
+.reader-compare[data-result="same"] .compare-bar {
+  margin: 0 auto auto;
+}
+
 .compare-title,
 .compare-count,
 .compare-sides p {
