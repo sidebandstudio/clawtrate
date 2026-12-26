@@ -793,6 +793,15 @@ for (const size of [WIDE, PHONE]) {
       await expect(page.locator(".attachments-note")).toHaveText(
         "3 files attached. A message can carry up to 2 files.",
       );
+
+      // Coming back to the previous limit must not repeat the old refusal.
+      await limitFiles(page, 3);
+      await expect(page.getByTestId("send")).toBeEnabled();
+      await expect(alert).toHaveCount(0);
+      await attach(page, [SKETCH]);
+      await expect(alert).toHaveCount(1);
+      await page.getByRole("button", { name: "Remove notes.txt" }).click();
+      await expect(alert).toHaveCount(0);
     });
   });
 }
@@ -946,6 +955,37 @@ test.describe("an attached picture opens larger", () => {
     page.evaluate((press) => {
       (window as unknown as { reads: (() => void)[] }).reads[press]!();
     }, press);
+
+  test("#1394: a removed picture finishing its reads leaves the next refusal until Send", async ({
+    page,
+  }) => {
+    await watchBitmaps(page);
+    await open(page);
+    await limitFiles(page, 1);
+    await holdReads(page);
+    await holdDecodes(page);
+    await watchHost(page);
+    await attach(page, [HARBOUR]);
+    await expect.poll(async () => (await bitmaps(page)).asked).toBe(1);
+    await page.getByRole("button", { name: "Remove harbour.png" }).click();
+    await attach(page, [NOTES, PLAN]);
+    const alert = page.locator(".composer").getByRole("alert");
+    await expect(alert).toHaveText("No files added. You can add 1 more file.");
+    await expect(chips(page)).toHaveCount(0);
+
+    await release(page, 0);
+    await expect.poll(() => hostCalls(page)).toContain("send releaseAttachments");
+    await openDecodes(page);
+    await allClosed(page, 2);
+    await settle(page);
+    await expect(alert).toHaveCount(1);
+
+    const field = page.getByTestId("composer-input");
+    await field.fill("Just the words");
+    await send(page);
+    await expect(field).toHaveValue("");
+    await expect(alert).toHaveCount(0);
+  });
 
   test("#1394: of two pictures pressed before either is read, only the last opens", async ({
     page,

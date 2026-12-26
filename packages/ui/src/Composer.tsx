@@ -798,7 +798,7 @@ export function Composer({
         const next = change(files);
         return {
           files: limitPreviews(gateway, draftTask, next),
-          batchRefusal: next.length > 0 && next.length === files.length ? batchRefusal : null,
+          batchRefusal: next.length === files.length ? batchRefusal : null,
         };
       });
     },
@@ -1465,6 +1465,10 @@ export function Composer({
   /** The draft goes: a notice that it is still in the composer, or was refused, no longer holds. */
   const takeDraft = useCallback(() => {
     submitting.current = true;
+    // Sending words alone takes the refusal too, even though the file count stays at zero.
+    setAttachments((current) =>
+      current.batchRefusal ? { ...current, batchRefusal: null } : current,
+    );
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
         onDismissNotice(notice.id);
@@ -2549,6 +2553,8 @@ export function Composer({
 
   // The reading view sends its own file along with the ones in the box.
   const fileLimit = Math.min(ceilings.files, MAX_ATTACHMENTS_PER_MESSAGE) - (readingFile ? 1 : 0);
+  if (batchRefusal && batchRefusal.limit !== fileLimit)
+    setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
   const addFiles = useCallback(
     (list: FileList | File[]) => {
