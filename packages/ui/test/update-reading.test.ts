@@ -324,6 +324,45 @@ describe("#385: a restart request without an answer", () => {
     await h.pending;
     expect(h.reader.get()).toMatchObject({ message, working: false });
   });
+  const newer = { ...ready, revision: 4 } as const;
+  const gone = { ...base, revision: 4, state: { kind: "nothing-newer" } } as const;
+  it.each([
+    ["busy", newer, "Another update action is in progress."],
+    ["stale", gone, "This offer is no longer current."],
+  ] as const)(
+    "#385: a refusal (%s) is said after a newer snapshot too, before the 30 seconds and after",
+    async (outcome, snapshot, message) => {
+      for (const late of [false, true]) {
+        const h = asked();
+        if (late) vi.advanceTimersByTime(RESTART_ANSWER_MS);
+        h.event(snapshot);
+        expect(h.reader.get()).toMatchObject({ message: null, working: !late });
+        h.reply.resolve({ outcome, snapshot });
+        await h.pending;
+        expect(h.reader.get()).toMatchObject({ message, working: false });
+      }
+    },
+  );
+  it.each(["busy", "stale"] as const)(
+    "#385: a late refusal (%s) says nothing once something else was asked for",
+    async (outcome) => {
+      const snapshot = outcome === "busy" ? newer : gone;
+      for (const [check, message] of [
+        [() => Promise.reject(Error()), "Couldn't get a reply to the update check."],
+        [() => Promise.resolve({ outcome: "accepted", snapshot } as const), null],
+      ] as const) {
+        const h = asked();
+        vi.advanceTimersByTime(RESTART_ANSWER_MS);
+        h.event(snapshot);
+        h.host.check.mockImplementationOnce(check);
+        await h.reader.check("stable", 4);
+        expect(h.reader.get()).toMatchObject({ message, working: false });
+        h.reply.resolve({ outcome, snapshot });
+        await h.pending;
+        expect(h.reader.get()).toMatchObject({ message, working: false });
+      }
+    },
+  );
   it("#385: leaves nothing waiting once it was answered", async () => {
     const h = asked();
     h.reply.resolve({ outcome: "busy", snapshot: ready });

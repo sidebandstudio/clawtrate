@@ -59,6 +59,8 @@ export class UpdateReading {
   private listeners = new Set<() => void>();
   private choice: Extract<Command, { kind: "choose" }> | null = null;
   private work: Command | null = null;
+  /** The last one asked for, also once it is over: only its own late answer still says something. */
+  private last: Command | null = null;
   private readRequest: symbol | null = null;
   private readonly host: DesktopUpdates;
   constructor(host: DesktopUpdates) {
@@ -146,8 +148,9 @@ export class UpdateReading {
     if (command.kind === "restart" && restartCapability(snapshot)?.offerId !== command.offerId)
       return;
     const choosing = command.kind === "choose";
+    if (choosing ? command.track === snapshot.selectedTrack : this.work) return;
+    this.last = command;
     if (choosing) {
-      if (command.track === snapshot.selectedTrack) return;
       this.work = null;
       this.choice = command;
       this.set({
@@ -157,7 +160,6 @@ export class UpdateReading {
         fromTitleBar: false,
       });
     } else {
-      if (this.work) return;
       this.work = command;
       const fromTitleBar = command.kind === "restart" && command.fromTitleBar;
       this.set({ working: true, message: null, fromTitleBar });
@@ -174,10 +176,12 @@ export class UpdateReading {
             this.set({ working: false, message: NO_ANSWER_YET });
           }, RESTART_ANSWER_MS)
         : undefined;
-    /** Whether this command's answer still says something: a late one takes that message's place. */
+    /**
+     * Whether this command's answer still says something. A late one does until something else is
+     * asked for: in that message's place, or where a newer snapshot has cleared it.
+     */
     const heard = () =>
-      (choosing ? this.choice : this.work) === command ||
-      (givenUp && !this.work && this.value.message === NO_ANSWER_YET);
+      (choosing ? this.choice : this.work) === command || (givenUp && this.last === command);
     try {
       let reply: DesktopUpdateReply;
       switch (command.kind) {
