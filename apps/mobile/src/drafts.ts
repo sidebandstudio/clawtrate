@@ -183,7 +183,10 @@ export type Drafts = {
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
-  /** Retry a locked Keychain before queued writes run. */
+  /**
+   * Try the Keychain again: read the drafts kept from an earlier launch, if that failed, or write
+   * the drafts again, if the last write failed.
+   */
   reload(): Promise<void>;
 };
 
@@ -360,12 +363,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const getTaskKeys = (key: string) => tasks.get(key) ?? NO_TASKS;
   /** Named drafts by key, the oldest change first: words and chip are kept and give way as one. */
   const order = new Set<string>();
-  /** Chips chosen or taken away before the kept drafts were read: these win over what was kept. */
+  /** Chips chosen or taken away before the kept drafts were read: these follow what was kept. */
   const earlyChips = new Map<string, MenuRow | null>();
   const earlyTasks = new Map<string, readonly string[]>();
   let held: Holding[] = [];
   const listeners = new Set<() => void>();
-  // Written before the kept drafts were read: these win over what was kept, an empty one too.
+  // Written before the kept drafts were read: these follow what was kept of the same draft.
   const early = new Map<string, { text: string; question: DraftQuestion }>();
   const earlyOrder = new Set<string>();
   const touchEarly = (key: string) => {
@@ -373,6 +376,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     earlyOrder.add(key);
   };
   let read = false;
+  // Deleted before the kept drafts were read: what was kept of these goes too.
+  const dropped = new Set<string>();
   let forgotten = false;
   // Drafts emptied, dropped or forgotten, counted: a refused send's line about lost files comes
   // back only if none was since it was held.
@@ -383,6 +388,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   let confirmed: { target: number; gatewayId: string; gatewayUrl: string | null } | null = null;
   let writing = false;
   let again = false;
+  let unsaved = false;
 
   const notify = () => {
     revision += 1;
@@ -395,6 +401,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const write = () =>
     new Promise<boolean>((settle) => {
       waiting.push(settle);
+      if (!read) void reload().catch(() => {});
       if (!read || writing) again = true;
       else flush();
     });
@@ -434,6 +441,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         : store.delete(item);
     const landed = (stored: boolean) => {
       writing = false;
+      unsaved = !stored;
       for (const settle of settling) settle(stored);
       if (again) flush();
     };
@@ -455,7 +463,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     if (order.has(key)) edited.set(key, Date.now());
     else edited.delete(key);
     const gateway = gatewayOf(key);
-    const scoped = [...order].filter((each) => gatewayOf(each) === gateway);
+    // A closed answer bar with no words is no draft: those give way only to each other.
+    const empty = (each: string) => !drafts.has(each) && !chips.has(each) && !tasks.has(each);
+    const scoped = [...order].filter(
+      (each) => gatewayOf(each) === gateway && empty(each) === empty(key),
+    );
     for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS))) {
       order.delete(oldest);
       edited.delete(oldest);
@@ -497,7 +509,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     }
     touch(key);
   };
-  /** A chip chosen or taken away here, which wins over what an earlier launch kept. */
+  /** A chip chosen or taken away here, which follows what an earlier launch kept. */
   const assignChip = (key: string, chip: MenuRow | null) => {
     if (!read) {
       earlyChips.set(key, chip);
@@ -526,7 +538,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS)))
       lost.delete(oldest);
   };
-  /** A change made here, which wins over what an earlier launch kept. */
+  /** A change made here, which follows what an earlier launch kept. */
   const assign = (key: string, text: string, question: DraftQuestion = null) => {
     if (!read) {
       early.set(key, { text, question });
@@ -557,6 +569,26 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const load = () =>
     store.get(item).then((value) => {
       const kept = parse(forgotten ? null : value);
+      // A kept draft changed here before this read keeps what was kept, first, with its chip, then
+      // what changed (`returnedDraft`), and both their tasks. Only Delete takes it away.
+      const keptChips = new Map(kept.chips);
+      const keptTasks = new Map(kept.taskKeys);
+      for (const [key, text, question] of kept.drafts) {
+        if (!earlyOrder.has(key) || dropped.has(key)) continue;
+        const typed = early.get(key);
+        const chip = keptChips.get(key) ?? null;
+        if (text || chip) {
+          const both = returnedDraft(
+            { text: typed?.text ?? "", chip: earlyChips.get(key) ?? null },
+            [{ words: text, chip }],
+          );
+          early.set(key, { text: both.text, question: typed?.question ?? question });
+          earlyChips.set(key, both.chip);
+        }
+        earlyTasks.set(key, [
+          ...new Set([...(keptTasks.get(key) ?? []), ...(earlyTasks.get(key) ?? [])]),
+        ]);
+      }
       // The chips first, then every draft in the order kept, before the bound applies: a chip
       // alone keeps its place. One kept with no place, by an earlier version, follows them.
       for (const [key, chip] of kept.chips) if (!earlyChips.has(key)) chips.set(key, chip);
@@ -585,6 +617,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       earlyOrder.clear();
       earlyChips.clear();
       earlyTasks.clear();
+      dropped.clear();
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
       // the order they were sent, the first with its chip (`returnedDraft`), and their files
       // said to be gone.
@@ -616,7 +649,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     });
   let reading: Promise<void> | null = null;
   const reload = () => {
-    if (read) return Promise.resolve();
+    if (read) {
+      if (unsaved) void write();
+      return Promise.resolve();
+    }
     return (reading ??= load().finally(() => {
       reading = null;
     }));
@@ -920,6 +956,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       };
     },
     drop: (key) => {
+      if (!read) dropped.add(key);
       clears += 1;
       assign(key, "");
       assignChip(key, null);
