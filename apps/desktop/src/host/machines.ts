@@ -84,7 +84,12 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
-import { cancelledDevices, revokeCancelled, type RemovalSlot } from "./cancelled-devices.ts";
+import {
+  cancelledDevices,
+  NO_SUCH_DEVICE,
+  revokeCancelled,
+  type RemovalSlot,
+} from "./cancelled-devices.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
@@ -1139,7 +1144,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const state = withAlready(
       withNewEngine(withJoined(withMarked(withHomes(withShownWork(shown()))))),
     );
-    return computerAsks === undefined ? state : { ...state, computerAsks };
+    const pendingRemovals = cancelled.pending((engineId, key, via) => {
+      if (via === undefined) {
+        const machine = machines.find(
+          ({ kept }) => kept?.engineId === engineId && kept.key === key,
+        );
+        if (machine) return machine.id;
+      }
+      return computers.removalHome(engineId, key, via);
+    });
+    if (pendingRemovals.length === 0 && computerAsks === undefined) return state;
+    return {
+      ...state,
+      ...(pendingRemovals.length && { pendingRemovals }),
+      ...(computerAsks && { computerAsks }),
+    };
   };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
@@ -1261,6 +1280,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     store.set(snapshot());
   };
   const unfollowComputers = computers.client.store.subscribe(refresh);
+  const unfollowRemovals = cancelled.follow(() => store.set(snapshot()));
   /**
    * Keeps the key of a machine added before the app kept one, as `learnKey` does for a computer
    * added with a code: the one its welcome named, once the engine there shows it.
@@ -1719,7 +1739,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         was
           .call("device.revoke", { deviceId })
           .then(() => (taken = true))
-          .catch(() => {}),
+          .catch(
+            (error) => (taken = error instanceof EngineRefusal && error.reason === NO_SUCH_DEVICE),
+          ),
         new Promise((done) => (timer = setTimeout(done, revokeWaitMs))),
         quitWaited.promise,
       ]);
@@ -3530,6 +3552,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return closed;
     },
     pairings: computers.pairings,
+    removalHome: computers.removalHome,
     atLaunch: computers.atLaunch,
     written: async () => {
       await Promise.all([computers.written(), written()]);
@@ -3563,6 +3586,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const limit = setTimeout(quitWaited.resolve, quitWaitMs);
       atLaunch.giveUp();
       unfollowComputers();
+      unfollowRemovals();
       marks.stop();
       joins.stop();
       already.stop();

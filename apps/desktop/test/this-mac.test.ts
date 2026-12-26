@@ -446,6 +446,30 @@ describe("who may look for this Mac's background engine", () => {
 });
 
 describe("joining this Mac's background engine", () => {
+  it("#6058: only removals retried on this Mac's current listener belong on its page", async () => {
+    const at = mac();
+    const { engine, port } = await background(at.home);
+    const { here, open, client } = await start(at);
+    await connected(client!);
+    const computers = await withOtherComputer({
+      local: await here.engine!.started,
+      store: here.store,
+      open,
+      deviceName: "Studio Mac",
+      background: here,
+    });
+    onTestFinished(() => computers.client.stop());
+    const match = (via?: string) => computers.removalHome(engine.engineId, client!.engineKey!, via);
+    const { botHomeId } = computers.client.state;
+    expect(botHomeId).toBeTruthy();
+    expect(match()).toBe(botHomeId);
+    expect(match("lan")).toBeUndefined();
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+      expect(match(`ws://${host}:${port}/ws`)).toBe(botHomeId);
+      expect(match(`ws://${host}:1/ws`)).toBeUndefined();
+    }
+  });
+
   it("#4124: the app opens on the bots that live there, with no code typed and no engine of its own", async () => {
     const at = mac();
     const { owner, devices } = await background(at.home);

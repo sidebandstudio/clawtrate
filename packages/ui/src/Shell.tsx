@@ -86,7 +86,7 @@ import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
-import { canFocus, focusChat } from "./chat-focus.ts";
+import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
 import {
   CATCHING_UP,
   liveFlags,
@@ -509,6 +509,8 @@ export function Shell({
     if (stored === "instructions") return "settings";
     return isWorkTab(stored) ? stored : "files";
   });
+  // The whole window is the pane's only while it shows a handed-over file in Files.
+  const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
   const setWorkTab = useCallback((next: WorkTab) => {
     setExchange(null);
     setWorkTabState(next);
@@ -1224,17 +1226,16 @@ export function Shell({
         // ⌘[ in the conversation goes back to the file while "Back to <file>" is offered.
         event.preventDefault();
         backLinkRef.current();
-      } else if (event.key === "Escape" && drawerKeys && !deletingOpen) {
+      } else if (event.key === "Escape" && drawerKeys && !wideShown && !deletingOpen) {
         closePane.current();
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
         // (a select still loading) is never its first or last stop.
         const items = [
-          ...panelRef.current.querySelectorAll<HTMLElement>("button, [tabindex]"),
+          ...panelRef.current.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
         ].filter(
-          (element) =>
-            element.tabIndex >= 0 && !element.closest("[hidden]") && !element.matches(":disabled"),
+          (element) => element.tabIndex >= 0 && !element.matches(":disabled") && canFocus(element),
         );
         const first = items[0];
         const last = items.at(-1);
@@ -1253,7 +1254,7 @@ export function Shell({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, drawerKeys, setPanel, deletingOpen]);
+  }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
   // The engine doesn't mark replies unread while we follow the task. Keep its row as it
   // was when the window hid, until the window returns or another task takes its place.
@@ -1700,6 +1701,8 @@ export function Shell({
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
+      // Closing Search can focus the heading before the notification gives the chat the keyboard.
+      if (chatAsked.current) navigatedTo.current = null;
       // Drawn again even when the task is already the one open, so its card is reached now.
       setNoticesChosen((count) => count + 1);
     };
@@ -1831,7 +1834,9 @@ export function Shell({
     if (onePane) setView("list");
     const opener = routinesOpener.current;
     routinesOpener.current = null;
+    const unmoved = focusUnmoved();
     requestAnimationFrame(() => {
+      if (!unmoved()) return;
       if (canFocus(opener)) return opener.focus();
       // What opened it is gone (Settings' link to a bot's routines closed with Settings): a
       // live control of the shell, the rail's Routines button first.
@@ -1868,9 +1873,9 @@ export function Shell({
         rail?.querySelector<HTMLElement>(".bot")
       )?.focus();
     }
-    // Re-shown from under Routines, the conversation is the destination even though
-    // view and taskKey did not change.
-  }, [view, taskKey, routinesOpen, botHomeId]);
+    // Returning from Routines or choosing the open task in Search can leave both
+    // view and taskKey unchanged.
+  }, [view, taskKey, routinesOpen, botHomeId, searchOpen]);
 
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
@@ -1948,6 +1953,11 @@ export function Shell({
       }
       // Settings closes with no focus of its own a frame later: focus is given below, in the press.
       if (settingsShown) closeSettingsNow.current?.();
+      // Even for the open task, show the chat. Keep the file beside it where it fits.
+      if (drawerBack) {
+        keepFocus.current = true;
+        setPanel(false);
+      } else setWorkWide(false);
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
@@ -1963,14 +1973,10 @@ export function Shell({
           said: target.said,
           term: term.trim(),
         });
-        // As a drawer Work closes, so the message can be seen.
-        if (drawerBack) {
-          keepFocus.current = true;
-          setPanel(false);
-        }
         openDetail();
-        // Opened within the press: Search closes in it, and the chat's transcript takes focus as it
-        // shows. Opened once its history loaded, after the press, it moves no focus.
+        // A message skips the heading. The transcript takes focus in the press,
+        // never later when a history finishes loading.
+        navigatedTo.current = null;
         if (!pressed) return closePalette(false);
         flushSync(() => closePalette(false));
         const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
@@ -2293,9 +2299,12 @@ export function Shell({
     [drawerBack, setPanel, stillOnMachine, sayInChat],
   );
   const showComputer = useCallback(() => {
+    const unmoved = focusUnmoved();
     setPanel(true);
     setWorkTab("computer");
-    requestAnimationFrame(() => document.getElementById("work-tab-computer")?.focus());
+    requestAnimationFrame(() => {
+      if (unmoved()) document.getElementById("work-tab-computer")?.focus();
+    });
   }, [setPanel, setWorkTab]);
   useEffect(() => {
     if (!watchLinkRef) return;
@@ -2531,8 +2540,6 @@ export function Shell({
     },
     [drawerBack, setPanel],
   );
-  // The whole window is the pane's only while it shows a handed-over file in Files.
-  const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
   // The host is told which bot is on screen, so a focused window silences that bot alone, and which
   // chat, so it can say whether somebody is at it (#5276). None is behind the Work pane as a drawer,
   // a file in the whole window, or a dialog, also one a message opened.
@@ -2764,6 +2771,7 @@ export function Shell({
           <RailEdge
             width={railWidth}
             windowWidth={shellWidth}
+            undocks={(next) => panelOpen && !routines && !settingsShown && drawerBeside(next)}
             shellRef={shellRef}
             controls="bots-rail"
             fold={fold}

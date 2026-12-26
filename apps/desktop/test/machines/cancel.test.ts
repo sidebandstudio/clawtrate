@@ -602,6 +602,22 @@ it("#6058: Cancel just as the yes arrives remembers a removal lost on the origin
   expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
 });
 
+it("#6058: only the cancelling app shows a pending removal until this engine confirms it is gone", async () => {
+  const store = protectedStore();
+  const { runtime, box, device } = await leftBehind(store);
+  await savedRemoval(store.dir);
+  const unlisted = [{ computer: "box" }];
+  await vi.waitFor(() => expect(runtime.client.state.pendingRemovals).toEqual(unlisted));
+  const another = await pc({}, { remote: box });
+  expect(another.runtime.client.state.pendingRemovals).toBeUndefined();
+  await runtime.close();
+  const next = await pc({}, { remote: box, store });
+  await vi.waitFor(() => expect(next.runtime.client.state.pendingRemovals).toEqual(unlisted));
+  await box.owner.call("device.revoke", { deviceId: device.id });
+  expect((await next.run(() => next.runtime.add("box"))).status).toBe("done");
+  expect(next.runtime.client.state.pendingRemovals).toBeUndefined();
+});
+
 it("#6058: a failed retry still lets Add finish and saves the removal when storage returns", async () => {
   const store = protectedStore();
   store.box.available = async () => false;
@@ -612,12 +628,16 @@ it("#6058: a failed retry still lets Add finish and saves the removal when stora
   expect((await run(() => runtime.add("box"))).status).toBe("done");
   expect(dropped.lost).toHaveBeenCalledOnce();
   expect((await box.devices()).some(({ id }) => id === device.id)).toBe(true);
+  const listed = runtime.client.state.botHomes!.find((home) => home.kind === "ssh")!;
+  expect(runtime.client.state.pendingRemovals).toEqual([{ homeId: listed.id }]);
   dropped.restore();
   await runtime.close();
   expect(await readdir(store.dir)).toHaveLength(2);
   const later = await pc({}, { remote: box, store });
   await later.connected();
   expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  await later.runtime.written();
+  expect(later.runtime.client.state.pendingRemovals).toBeUndefined();
   expect(await readdir(store.dir)).toEqual(["machine"]);
 });
 

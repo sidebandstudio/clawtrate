@@ -1824,7 +1824,7 @@ function BotRow({
   // The bot whose own it is has it already: there is nothing to turn on or off.
   if (row.kind === "own" && row.skill.botId === bot.id)
     return (
-      <SettingsRow {...look}>
+      <SettingsRow {...look} line={bot.theme}>
         <span>{W.itsOwn}</span>
       </SettingsRow>
     );

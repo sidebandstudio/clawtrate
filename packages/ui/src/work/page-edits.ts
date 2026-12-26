@@ -14,7 +14,7 @@
 import {
   activeRun,
   isActive,
-  randomId,
+  newSendId,
   type ChatFile,
   type Transcript,
   type TranscriptItem,
@@ -422,7 +422,7 @@ export function startEditRun(
   const run: EditRun = {
     version,
     notes,
-    sendId: randomId(),
+    sendId: newSendId(),
     messageId: null,
     held: true,
     before: new Set(versions),

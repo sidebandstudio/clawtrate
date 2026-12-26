@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -63,6 +64,7 @@ import {
   Live,
   openRecord,
   readBotFile,
+  recheckFolder,
   startEngine,
   writeBotFile,
   type EngineRecord,
@@ -1983,6 +1985,83 @@ describe("bringing bots over again after Undo", () => {
     expect(e.record.shell().bots).toHaveLength(2);
   });
 
+  /** Marks the bot's folder missing while a change waits, and lets the change fail there. */
+  async function missingAfterAChange(e: Engine, botId: string, folder: string) {
+    const release = hold("bot.change");
+    await ask(e.peer, "command", "bot.update", { botId, model: "other" });
+    await recheckFolder(e.record, e.botsRoot, botId);
+    writeFileSync(folder, "");
+    release();
+    await vi.waitFor(() => {
+      expect(e.record.view((state) => state.botWorkWaiting(botId))).toBe(false);
+    });
+    rmSync(folder);
+    expect(e.record.view((state) => state.bot(botId))).toMatchObject({
+      status: "ready",
+      failure: "missing",
+    });
+  }
+
+  it.each([
+    ["found missing", "own", null],
+    ["found missing", "another bot's", "botReplaced"],
+    ["found missing", "an empty", "botUnconfirmed"],
+    ["found missing", "no", "botMissing"],
+    ["found missing while a change waited", "own", null],
+    ["found missing while a change waited", "another bot's", "botReplaced"],
+    ["found missing while a change waited", "an empty", "botUnconfirmed"],
+    ["not looked at since", "own", null],
+    ["not looked at since", "another bot's", "botReplaced"],
+    ["not looked at since", "an empty", "botUnconfirmed"],
+    ["not looked at since", "no", "botMissing"],
+  ])(
+    "#2112: bringing over again into a bot %s, with %s folder at its path (left as: %s)",
+    async (state, there, left) => {
+      const made = makeHome();
+      const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+      const botId = (await importAll(e)).bots[0]?.botId as string;
+      const folder = join(e.botsRoot, botId);
+      const away = join(e.home, "away");
+      renameSync(folder, away);
+      if (state === "found missing") await recheckFolder(e.record, e.botsRoot, botId);
+      if (state === "found missing while a change waited")
+        await missingAfterAChange(e, botId, folder);
+      if (there === "own") renameSync(away, folder);
+      else if (there !== "no") mkdirSync(folder);
+      if (there === "another bot's") {
+        const settings = JSON.parse(readFileSync(join(away, "bot.json"), "utf8")) as object;
+        writeFileSync(join(folder, "bot.json"), JSON.stringify({ ...settings, createdAt: 1 }));
+        copyFileSync(join(away, "SOUL.md"), join(folder, "SOUL.md"));
+      }
+      write(join(made.mainWorkspace, "SOUL.md"), "# Changed since\n");
+      write(join(made.mainWorkspace, "memory/new.md"), "New.\n");
+      write(
+        join(made.mainWorkspace, "skills/fresh/SKILL.md"),
+        "---\nname: fresh\ndescription: New.\n---\n",
+      );
+      const before = existsSync(folder) && treeHash(folder);
+
+      const row = await importAll(e);
+      expect(row.status).toBe("done");
+      // The other bot comes over whichever folder is there.
+      expect(row.bots[1]?.left).not.toHaveProperty("botMissing");
+      const failure = e.record.view((view) => view.bot(botId))?.failure;
+      if (left === null) {
+        expect(row.bots[0]?.came).toMatchObject({ files: 1, filesUpdated: 1 });
+        expect(readFileSync(join(folder, "SOUL.md"), "utf8")).toBe("# Changed since\n");
+        expect(failure).toBeNull();
+      } else {
+        expect(existsSync(folder) && treeHash(folder)).toEqual(before);
+        expect(row.bots[0]?.came).toEqual({});
+        expect(row.bots[0]?.left).toMatchObject({ [left]: 1 });
+        expect(row.bots[0]?.items).toContainEqual({ code: left, where: "Pebble" });
+        // An empty folder may be the bot's own with its settings lost, so the bot stays ready.
+        const unsure = state === "not looked at since" && there === "an empty";
+        expect(failure).toBe(unsure ? null : "missing");
+      }
+    },
+  );
+
   /** Holds bot work of `kind` until the returned function is called. */
   function hold(kind: string): () => void {
     let release = () => {};
@@ -3330,6 +3409,45 @@ describe("a bot's main chat", () => {
     release();
     return running;
   }
+
+  it("#2112: a bot whose folder is swapped between two pages of a chat gets no more of it until its own is back", async () => {
+    const { e, mainOfBot, after } = await twoPages();
+    let folder = "";
+    after(1, () => {
+      const main = mainOfBot();
+      folder = join(e.botsRoot, e.record.view((state) => state.task(main)?.botId) as string);
+      renameSync(folder, `${e.home}-away`);
+      mkdirSync(folder);
+    });
+    const first = await importAll(e);
+    expect(first.status).toBe("done");
+    // Made by this run, so it is given with what came, and Undo can remove it.
+    expect(first.bots[0]).toMatchObject({ made: true, left: { folderReplaced: 1 } });
+    const written = e.record.snapshot(mainOfBot()).messages.length;
+    expect(first.bots[0]?.came.messages).toBe(written);
+    expect(written).toBeLessThan(all);
+    expect(readdirSync(folder)).toEqual([]);
+
+    rmdirSync(folder);
+    renameSync(`${e.home}-away`, folder);
+    await importAll(e);
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+    expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
+  });
+
+  it("#2112: a bot already here that got only messages before its folder went is said to have got some of it", async () => {
+    const { e, after, stopImport } = await twoPages();
+    after(1, stopImport);
+    expect((await importAll(e)).status).toBe("stopped");
+    const folder = join(e.botsRoot, e.record.shell().bots[0]!.id);
+    after(1, () => renameSync(folder, join(e.home, "away")));
+    const { came, left, made } = (await importAll(e)).bots[0]!;
+    expect(made).toBeUndefined();
+    // No file and no skill: only messages say that something came.
+    expect(came.messages).toBeGreaterThan(0);
+    expect([came.files, came.filesUpdated, came.skills]).toEqual([undefined, undefined, undefined]);
+    expect(left).toMatchObject({ folderMissing: 1 });
+  });
 
   it("cuts a main chat short when its database stays mid-write part way, waiting once, and finishes it on the next import", async () => {
     const { made, e, mainOfBot } = await twoPages();

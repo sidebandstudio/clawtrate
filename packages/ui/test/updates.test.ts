@@ -15,6 +15,7 @@ import { updateEntry } from "../src/update-entry.ts";
 import { versionLabel } from "../src/version-label.ts";
 import {
   attemptLine,
+  chatStillSending,
   cleanupLine,
   inspectionFailureDetails,
   inspectionFailureLine,
@@ -49,6 +50,7 @@ function render(
   state: DesktopUpdateState,
   extra: Partial<DesktopUpdateSnapshot> = {},
   pending: UpdateTrack | null = null,
+  onOpenSending: (() => void) | null = null,
 ) {
   const s = { ...snapshot, ...extra, state };
   const html = renderToStaticMarkup(
@@ -68,6 +70,7 @@ function render(
         setBackgroundDownload: async () => {},
         setIdleInstall: async () => {},
         moveToApplications: async () => {},
+        onOpenSending,
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -576,6 +579,18 @@ const failure = {
   durationMs: 84,
   system: "macOS 27.2.1",
 } as const;
+it("#1903: Updates reports the download and the unfinished check when inspection fails", () => {
+  for (const details of [{ failure }, {}]) {
+    const { html } = render(verified, {
+      install: { kind: "unavailable-in-this-build", reason: "inspection-failed", ...details },
+    });
+    expect(firstRow(html)).toContain("Clawtrate 1.1.0 was downloaded.");
+    expect(html).toContain(
+      `role="status">Clawtrate 1.1.0 was downloaded. Couldn't finish checking the downloaded update.`,
+    );
+    expect(html).not.toContain("downloaded and checked");
+  }
+});
 it("F-231: a failed inspection says where it stopped, under the message it explains", () => {
   const install = {
     kind: "unavailable-in-this-build",
@@ -904,6 +919,36 @@ it("F-231: offers background downloads only where Download itself is offered", (
       render({ kind: "nothing-newer" }, { install: { kind: "unavailable-in-this-build", reason } })
         .html,
     ).not.toContain(label);
+});
+
+it("#5864: an update that installs by itself says that it waits for a message, with a way to its chat", () => {
+  const state = { kind: "verified", version: "1.1.0", size: 9, offerId: "o" } as const;
+  const install = { kind: "restart-available", offerId: "o" } as const;
+  const waits = { install, backgroundDownload: true, idleInstall: true } as const;
+  const line = "Waiting for a message that hasn't been sent yet.";
+  const byItself = { ...waits, installsByItself: true } as const;
+  const shown = render(state, byItself, null, () => {});
+  expect(shown.html).toContain(line);
+  expect(shown.actions).toEqual(expect.arrayContaining(["Restart to Update", "Open chat"]));
+  // With none on its way, or an update left for Restart to Update, nothing waits for one.
+  expect(render(state, byItself).html).not.toContain(line);
+  expect(render(state, waits, null, () => {}).html).not.toContain(line);
+});
+
+it("#5864: the chat an update waits for is the one with a message still on its way", () => {
+  const at = (...outbox: object[]) =>
+    chatStillSending({
+      connection: { ...initialState.connection, engine: true },
+      bots: [{ id: "ada" }, { id: "otto" }],
+      tasksByBot: { ada: [{ key: "t1" }], otto: [{ key: "t2" }] },
+      transcripts: { t1: { outbox: [] }, t2: { outbox } },
+    } as never);
+  expect(at({ status: "sending", onItsWay: true })).toEqual({ botId: "otto", key: "t2" });
+  expect(at()).toBeNull();
+  // The engine has these already.
+  expect(
+    at({ status: "queued" }, { status: "sending", onItsWay: true, unanswered: true }),
+  ).toBeNull();
 });
 
 it("Settings › Updates as cards: one card, this build and its action first; Credits and licenses are in Advanced (#3888)", () => {

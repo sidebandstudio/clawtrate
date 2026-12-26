@@ -378,6 +378,7 @@ describe("bots on another computer", () => {
     const other = await otherComputer();
     const dir = tempDir("kept-");
     const store = () => sealedComputerStore(join(dir, "machine"), fakeBox());
+    const first = store();
     const { code, key } = (await other.owner.call("device.code.create", { host: null })) as {
       code: string;
       key: string;
@@ -385,7 +386,7 @@ describe("bots on another computer", () => {
     const runtime = await withOtherComputer({
       local,
       store: {
-        ...store(),
+        ...first,
         save: async () => {
           throw new Error("No room");
         },
@@ -408,6 +409,7 @@ describe("bots on another computer", () => {
     });
     await runtime.written();
     expect(await other.devices()).toHaveLength(1);
+    expect(first.cancelled!.pending(runtime.removalHome)).toEqual([{ computer: "studio" }]);
     const queue = store().cancelled!;
     const engine = other.owner.state.connection.gatewayId!;
     const tunnel = vi.fn(() => refusingSocket("credential"));
@@ -472,6 +474,12 @@ describe("bots on another computer", () => {
     await runtime.written();
     expect(await store().load()).toEqual(before);
     expect(await other.devices()).toHaveLength(2);
+    const home = runtime.client.state.botHomes!.find((home) => home.kind === "code")!;
+    expect(saved.cancelled!.pending(runtime.removalHome)).toEqual([{ homeId: home.id }]);
+    const engineId = other.owner.state.connection.gatewayId!;
+    const route = `ws://${other.host}/ws`;
+    expect(runtime.removalHome(engineId, "A".repeat(43), route)).toBeUndefined();
+    expect(runtime.removalHome("different", other.owner.engineKey!, route)).toBeUndefined();
     runtime.client.stop();
     const next = await app(local, store());
     await connectedTo(next.runtime, "studio");
@@ -1734,6 +1742,37 @@ it("#3971: the chat a window has open stays open when the computer in use is add
   expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
   await expect.poll(() => [...window.openTasks()]).toEqual([key]);
   await until(runtime.client.store, read);
+});
+
+it("#6091: the other computer's engine hears which of its chats somebody is at, and when nobody is", async () => {
+  const other = await otherComputer();
+  await seedOther(other.owner);
+  const said: unknown[] = [];
+  const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
+  const { runtime } = await app(await thisMac(), store, undefined, (url) => {
+    const socket = new WebSocket(url);
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as { kind?: string; payload?: { taskId: string | null } };
+      if (frame.kind === "task.present") said.push(frame.payload!.taskId);
+      send(data);
+    }) as typeof socket.send;
+    return socket as unknown as EngineSocket;
+  });
+  const window = runtime.session({});
+  onTestFinished(() => window.dispose());
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  const key = await until(
+    runtime.client.store,
+    (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((task) => task.title === "Water the roses")?.key,
+  );
+  await window.apply({ type: "openSession", key });
+  window.present!(key);
+  window.present!(null);
+  expect(said).toEqual([key, null]);
 });
 
 /**

@@ -151,7 +151,7 @@ export function ComputersList({
 }) {
   const bridge = useBridge();
   const infoId = useId();
-  const { connection, discovery, bots, botHomes } = useClawtrateState();
+  const { connection, discovery, bots, botHomes, pendingRemovals } = useClawtrateState();
   const wait = useWait(connection);
   // Once the host stopped trying it, not connected, its bots shown or not.
   const waiting = connection.otherComputer?.current
@@ -183,6 +183,14 @@ export function ComputersList({
       <SettingsPage>
         {add && <PageAction>{add}</PageAction>}
         <BackgroundEngineCard />
+        {pendingRemovals?.map(
+          ({ homeId, computer }, index) =>
+            homeId === undefined && (
+              <p key={index} className="settings-note" role="status">
+                {computersWords.pendingRemoval(computer, true)}
+              </p>
+            ),
+        )}
         {removed && (
           <p className="settings-note mh-removed" role="status" data-testid="machine-removed">
             {removed.line}

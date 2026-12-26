@@ -8,7 +8,8 @@
 // word: files past the message's limit, the camera off for the app, a device with no camera, or a
 // picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
 // While the field is focused, images pasted into it, Paste or Command+V, are added the same way
-// to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read.
+// to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read. Beside words
+// typed for a secret, none is added, and the line says why (#5923).
 
 import type { SendLimits } from "@clawtrate/core";
 import {
@@ -28,11 +29,13 @@ import {
   chipsMaxHeight,
   couldNotOpen,
   notAdded,
+  notKeptNote,
   pastedLine,
   removeName,
   type AttachedView,
   type ChipRow,
 } from "../presentation/attachments.ts";
+import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
@@ -54,11 +57,12 @@ export function useAttach(
   /** The field is focused, so a paste of images is the draft's. */
   pasting: boolean,
 ) {
-  const { attached, pickers, redact } = useRuntime();
+  const { attached, drafts, pickers, redact } = useRuntime();
   const chips = useSyncExternalStore(attached.subscribe, () => attached.get(draft));
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
+  const gone = chips.filter((chip) => chip.gone);
   // The file limit as it is now, for a pick that comes back to this draft.
   const latest = useRef({ draft, most: view.most });
   useLayoutEffect(() => {
@@ -68,11 +72,15 @@ export function useAttach(
     if (!pasting) return;
     return pickers.pasted(({ files, unread }) => {
       const { draft: to, most } = latest.current;
+      if (drafts.secret(to)) {
+        for (const file of files) pickers.remove(file.uri);
+        return setSaid({ draft: to, line: SECRET_IN_BOX });
+      }
       const cut = attached.add(to, files, { generation: attached.generation(), most });
       const line = pastedLine(unread, cut, most);
       setSaid(line === null ? null : { draft: to, line });
     });
-  }, [pasting, pickers, attached]);
+  }, [pasting, pickers, attached, drafts]);
 
   const choose = async (
     item: (typeof MENU)[number],
@@ -104,7 +112,9 @@ export function useAttach(
       rows: view.rows.map((row) => ({ ...row, name: redact(row.name) })),
     } satisfies AttachedView,
     chips,
-    count: chips.length,
+    /** The files that go with the message: not those gone (`notKept`). */
+    count: chips.filter((chip) => !chip.gone).length,
+    notKept: gone.length === 0 ? null : notKeptNote(gone.map((chip) => redact(chip.name))),
     line: said?.draft === draft ? said.line : null,
     /** "+"'s menu; `chosen` hears a choice before its picker opens. */
     menu: (chosen: () => void): MenuActions => ({
