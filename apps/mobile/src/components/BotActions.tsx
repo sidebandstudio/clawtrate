@@ -29,7 +29,6 @@ import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { homeArrangement } from "../lists.ts";
 import { copyOffer } from "../../../../packages/ui/src/bots/copy-words.ts";
-import { createViewer } from "../host/share.ts";
 import {
   arrangementPlace,
   BOT_ACTION_WORDS as W,
@@ -58,7 +57,7 @@ import { useTheme } from "../theme/index.ts";
 import type { SwipeAction } from "./SwipeRow.tsx";
 import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
-import { shareBot } from "./BotCopy.tsx";
+import { ShareSheet } from "./BotCopy.tsx";
 import { usePictureAgain } from "./PictureAgain.tsx";
 import { TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
@@ -102,7 +101,7 @@ export function useBotActions({
   /** Home on screen, not covered by Settings or New bot. */
   active?: boolean;
 }) {
-  const { send, redact, arrangements, client, shareFile } = useRuntime();
+  const { send, redact, arrangements, client } = useRuntime();
   const picture = usePictureAgain();
   const { scheme } = useTheme();
   const writes = canOperate(state.connection);
@@ -151,6 +150,9 @@ export function useBotActions({
         }).includes("section")))
   )
     setMoving(null);
+  const [sharing, setSharing] = useState<Bot | null>(null);
+  // Its share sheet would come up over the screen that covered Home.
+  if (sharing && !active) setSharing(null);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
   // What Home drew last, for a choice made later.
   const latest = useRef({ onNewTask, onProfile, onDuplicate, pending: still, kept });
@@ -158,16 +160,6 @@ export function useBotActions({
     latest.current = { onNewTask, onProfile, onDuplicate, pending: still, kept };
   });
   const mounted = useRef(false);
-  // Home on screen: a Share… whose file is written after Home has gone or been covered presents
-  // no sheet.
-  const viewer = useRef(createViewer());
-  useEffect(() => {
-    viewer.current.leave();
-    if (!active) return;
-    const shown = createViewer();
-    viewer.current = shown;
-    return () => shown.leave();
-  }, [active]);
   // The owner of Home's sheets: putting them away never closes another screen's.
   const owner = useRef({});
   const dismiss = () => dismissSheet(owner.current);
@@ -419,11 +411,6 @@ export function useBotActions({
     await copyTaskLink(task, at.gatewayId, redact);
   };
 
-  const share = (bot: Bot) =>
-    shareBot(send, shareFile, bot.id, viewer.current, picture.draw).catch((error: unknown) =>
-      tell(`Couldn't share ${bot.name}. ${refusalWords(error, redact)}`),
-    );
-
   /** A bot's row or tile, held: its sheet; with VoiceOver, the same choices as actions. */
   const held = (bot: Bot, shown: BotPlace): HeldBot => {
     if (stamp.gatewayId === null) return {};
@@ -445,7 +432,7 @@ export function useBotActions({
       if (action === "copy") {
         if (main) void copyMain(main, offer.at);
       } else if (action === "duplicate") latest.current.onDuplicate?.(bot);
-      else if (action === "share") void share(bot);
+      else if (action === "share") setSharing(bot);
       else if (action) act(bot, action, offer);
     };
     const menu = botMenu(bot.name, actions, place);
@@ -527,6 +514,9 @@ export function useBotActions({
           act(moving.bot, "section", moving.offer, choice);
         }}
       />
+    ),
+    shareSheet: sharing && (
+      <ShareSheet bot={sharing} draw={picture.draw} onClose={() => setSharing(null)} />
     ),
     held,
     swipe,

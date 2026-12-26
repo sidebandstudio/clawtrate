@@ -1,8 +1,9 @@
 // Duplicate, Share and Import a bot on iPhone (F-048, F-049, F-265), on an engine, in the desktop's
 // words (packages/ui/src/bots/copy-words.ts and file-words.ts). Duplicate asks only for the copy's
 // name and opens the copy; a refused name says why under the field and keeps what was typed.
-// Share writes the bot's Clawtrate file, its instruction files left out as Export leaves them
-// unless chosen, and hands it to the system's share sheet: it goes only where the person sends it.
+// Share first shows what the bot's Clawtrate file holds, its instruction files left out as Export
+// leaves them unless chosen, and Share there hands exactly that to the system's share sheet: it
+// goes only where the person sends it.
 // Import reads a chosen file in core's order and shows what Add Bot would make; nothing is made
 // before Add Bot, and then the engine reads the file again itself.
 
@@ -26,6 +27,14 @@ import {
   type ImportModelCheck,
   type ReadStamp,
 } from "@clawtrate/core";
+import { HStack, Host, List, RNHostView, Section, Spacer, Toggle, VStack } from "@expo/ui/swift-ui";
+import {
+  background,
+  listRowBackground,
+  listStyle,
+  scrollContentBackground,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
 import {
@@ -53,12 +62,16 @@ import {
   settingsRow,
   sizeRefusal,
 } from "../../../../packages/ui/src/bots/file-words.ts";
-import { JOB_PROMPT, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { JOB_PROMPT, JOB_ROW, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
-import type { ShareFile, Viewer } from "../host/share.ts";
+import { createViewer } from "../host/share.ts";
+import { refusalWords } from "../presentation/composer.ts";
+import { modelName } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { BotJobInput } from "./BotJobInput.tsx";
+import { Words } from "./FormWords.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
@@ -76,22 +89,22 @@ const openedOn = (connection: ConnectionState): ReadStamp => ({
 });
 
 /**
- * Share…: the bot's Clawtrate file, as Export writes it with no instruction file chosen, offered
- * in the share sheet, its picture drawn again by `draw` (PictureAgain.tsx). Throws with the
- * words to show.
+ * What Share… offers: the bot's Clawtrate file, as Export writes it with no instruction file
+ * chosen, its picture drawn again by `draw` (PictureAgain.tsx). `personalityLeftOut`: the bot's
+ * Personality is longer than a job, so the file holds none of it (#5908). Throws with the words to
+ * show.
  */
-export async function shareBot(
+export async function readShare(
   send: Send,
-  share: ShareFile,
   botId: string,
-  viewer: Viewer,
   draw: (url: string) => Promise<string | null>,
 ) {
   // Loaded only now: the host module starts Expo's runtime, which screens drawn alone don't have.
   const { APP_VERSION } = await import("../host/index.ts");
   const read = await send({ type: "readBotExport", botId });
   const { picture } = read;
-  const bytes = writeBotFile({
+  const soul = read.files["SOUL.md"];
+  const file: BotFile = {
     writtenBy: `Clawtrate ${APP_VERSION}`,
     name: read.name,
     label: read.label,
@@ -101,8 +114,179 @@ export async function shareBot(
     effort: read.effort,
     job: read.job,
     instructions: {},
-  });
-  return share(botFileName(read.name), bytes, viewer);
+  };
+  return {
+    file,
+    personalityLeftOut:
+      read.job === null &&
+      soul.state !== "missing" &&
+      !(soul.state === "present" && soul.text.trim() === ""),
+    defaultModel: read.defaultModel ?? null,
+  };
+}
+
+/** The file Share hands on: what the sheet shows, its job left out when the switch is off. */
+export const sharedFile = (file: BotFile, withJob: boolean): BotFile =>
+  withJob ? file : { ...file, job: null };
+
+/**
+ * Share <Bot>: one sheet before the system's share sheet, with exactly what the file will hold:
+ * the bot's picture, name and model, and its whole job, which a switch leaves out. A longer
+ * Personality is never in it, and the sheet says so. The share sheet closed without sending comes
+ * back here; sent or saved, this closes too.
+ */
+export function ShareSheet({
+  bot,
+  draw,
+  onClose,
+}: {
+  bot: Pick<Bot, "id" | "name">;
+  draw: (url: string) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const { send, shareFile, redact, client } = useRuntime();
+  const { c, scheme } = useTheme();
+  const animation = useSheetAnimation();
+  const [read, setRead] = useState<Awaited<ReturnType<typeof readShare>> | null>(null);
+  const [withJob, setWithJob] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The share sheet is presented over this one: once this has gone, none is.
+  const [viewer] = useState(createViewer);
+  const live = useRef(true);
+  useEffect(
+    () => () => {
+      live.current = false;
+      viewer.leave();
+    },
+    [viewer],
+  );
+  const failed = (failure: unknown) => {
+    if (live.current) setError(`Couldn't share ${bot.name}. ${refusalWords(failure, redact)}`);
+  };
+  useEffect(() => {
+    readShare(send, bot.id, draw).then((each) => live.current && setRead(each), failed);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const share = async () => {
+    if (read === null || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const bytes = writeBotFile(sharedFile(read.file, withJob));
+      if ((await shareFile(botFileName(read.file.name), bytes, viewer)) !== "dismissed")
+        return onClose();
+    } catch (failure) {
+      failed(failure);
+    }
+    if (live.current) setBusy(false);
+  };
+  const file = read?.file;
+  const model =
+    file?.model == null
+      ? read?.defaultModel
+      : modelName(client.store.get().accounts.models, file.model);
+  const line = [file?.label, model, file?.effort && levelWord(file.effort)]
+    .filter(Boolean)
+    .join(" · ");
+  const rows = [listRowBackground(c["bg-bubble"])];
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      presentationStyle="pageSheet"
+      animationType={animation}
+      allowSwipeDismissal
+      onRequestClose={onClose}
+    >
+      <ScreenFrame
+        testID="share-bot"
+        top={false}
+        accessibilityViewIsModal
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        <SheetHeader
+          id="share-bot"
+          bodyID="share-bot-body"
+          title={redact(`Share ${bot.name}`)}
+          cancel={{ testID: "share-bot-cancel", label: "Cancel", onPress: onClose }}
+          action={{
+            testID: "share-bot-send",
+            label: "Share",
+            disabled: file === undefined,
+            busy,
+            onPress: () => void share(),
+          }}
+        />
+        <Host testID="share-bot-body" style={{ flex: 1 }} colorScheme={scheme}>
+          <List
+            modifiers={[
+              listStyle("insetGrouped"),
+              scrollContentBackground("hidden"),
+              background(c.bg),
+              tint(c.accent),
+            ]}
+          >
+            {file && (
+              <Section
+                modifiers={rows}
+                {...(read?.personalityLeftOut && {
+                  footer: (
+                    <Words color="text-muted" sub testID="share-bot-personality">
+                      Personality isn't included.
+                    </Words>
+                  ),
+                })}
+              >
+                <HStack spacing={12}>
+                  {file.picture !== null && (
+                    <RNHostView matchContents>
+                      <Image
+                        testID="share-bot-picture"
+                        source={{ uri: file.picture }}
+                        accessibilityIgnoresInvertColors
+                        style={{
+                          width: TOUCH.avatarRow,
+                          height: TOUCH.avatarRow,
+                          borderRadius: TOUCH.avatarRow / 2,
+                        }}
+                      />
+                    </RNHostView>
+                  )}
+                  <VStack alignment="leading" spacing={2}>
+                    <Words testID="share-bot-name">{redact(file.name)}</Words>
+                    {line !== "" && (
+                      <Words color="text-muted" sub testID="share-bot-model">
+                        {redact(line)}
+                      </Words>
+                    )}
+                  </VStack>
+                  <Spacer />
+                </HStack>
+              </Section>
+            )}
+            {file?.job != null && (
+              <Section modifiers={rows}>
+                <Toggle
+                  testID="share-bot-job"
+                  label={JOB_ROW}
+                  isOn={withJob}
+                  onIsOnChange={setWithJob}
+                />
+                {withJob && <Words testID="share-bot-job-text">{redact(file.job)}</Words>}
+              </Section>
+            )}
+            {error !== null && (
+              <Section modifiers={rows}>
+                <Words color="danger" testID="share-bot-error">
+                  {error}
+                </Words>
+              </Section>
+            )}
+          </List>
+        </Host>
+      </ScreenFrame>
+    </Modal>
+  );
 }
 
 /** A pageSheet with Cancel, a title and the sheet's one filled button, and the body below. */

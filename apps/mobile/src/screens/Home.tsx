@@ -1244,6 +1244,7 @@ function HomeInner({
         {roster()}
         {taskHosts}
         {actions.sectionSheet}
+        {actions.shareSheet}
         {actions.pictureAgain}
       </>
     );
@@ -1449,6 +1450,7 @@ function HomeInner({
       {/* Every bot's, not only those with rows: settling a bot's last row keeps its line with Undo. */}
       {taskHosts}
       {actions.sectionSheet}
+      {actions.shareSheet}
       {actions.pictureAgain}
     </ScreenFrame>
   );
