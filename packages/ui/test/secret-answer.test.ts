@@ -8,18 +8,29 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { Composer } from "../src/Composer.tsx";
+import { Composer, followDraft, keepTakenBack } from "../src/Composer.tsx";
 import { sayWhy, whyBack } from "../src/draft-why.ts";
 import { readDraft } from "../src/kept-drafts.ts";
-import { earlierWords, SECRET_WORDS, secretAnswerTo, writeWords } from "../src/secret-draft.ts";
+import {
+  earlierWords,
+  mayGo,
+  SECRET_WORDS,
+  secretAnswerTo,
+  writeWords,
+} from "../src/secret-draft.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
+// What waits beside the box is looked for among all that is stored.
+beforeAll(() => {
+  Object.defineProperty(globalThis.localStorage, "length", { get: () => storage.size });
+  globalThis.localStorage.key = (at) => [...storage.keys()][at] ?? null;
+});
 const KEY = "made-up-gate-key";
 const CLOSED = `${SECRET_WORDS.closed.title} ${SECRET_WORDS.closed.text}`;
 const OPEN = `${SECRET_WORDS.open.title} ${SECRET_WORDS.open.text}`;
@@ -72,6 +83,12 @@ const again = (secret: boolean) =>
     ...{ options: [], status: "open", ...(secret && { secret }) },
   });
 
+/** A message of the person's that waits for the run to end. */
+const queued = (text: string) =>
+  event(4, "message.sent", {
+    ...{ messageId: "m2", role: "person", text, ordinal: 2, startsTurn: "u2" },
+  });
+
 let boxes = 0;
 /**
  * One composer over the question of `record`. What it sends is refused once `refuse` is called.
@@ -81,13 +98,15 @@ async function box(
   record: ReturnType<typeof asked>,
   beside: Record<string, unknown> = {},
   words = "",
+  engine = true,
 ) {
   storage.clear();
   const sent: BridgeCommand[] = [];
   const notices: { title: string; reason: string | null }[] = [];
   let connected = true;
+  let takenBack = "";
   const on = { gatewayId: "e1", target: 1, connectedAt: 9 };
-  const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
+  const may = { status: "connected", engine, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, ...on, ...may };
   const state = { ...initialState, connection } as unknown as ClawtrateState;
   let refuse = (_: Error) => {};
@@ -102,6 +121,7 @@ async function box(
         return Promise.resolve(
           command.keys.map((key) => ({ link: { gateway: "e1", key }, title: "" })),
         );
+      if (type === "takeBackMessage") return Promise.resolve({ text: takenBack, attachments: [] });
       if (type !== "answerQuestion" && type !== "sendMessage" && type !== "createTask")
         return Promise.resolve(type === "listArchived" ? { tasks: [], more: false } : null);
       sent.push(command);
@@ -114,10 +134,16 @@ async function box(
     storage.set(`clawtrate.draft-${part}.${gateway}|t1`, JSON.stringify(value));
   if (words) storage.set(`clawtrate.draft.${home}`, words);
   const none = () => {};
+  /** Its record as the box is given it. A gateway holds a message back until its run ends. */
+  const given = (now: typeof record) => {
+    const transcript = transcriptOf("t1", now, 50);
+    const outbox = transcript.outbox.map((each) => ({ ...each, status: "held" as const }));
+    return engine ? transcript : { ...transcript, outbox };
+  };
   const draw = (now: typeof record) => {
     const composer = createElement(Composer, {
       ...{ bot: { id: "ada", name: "Ada" }, gateway, gatewayId: "e1", taskKey: "t1" },
-      ...{ transcript: transcriptOf("t1", now, 50), connected, canAnswer: connected },
+      ...{ transcript: given(now), connected, canAnswer: connected },
       ...{
         notesHost: {},
         notices: [],
@@ -133,7 +159,11 @@ async function box(
       ...{ onReview: none, onDismissNotice: none, onClearNotices: none },
       onAnnounce: none,
     } as unknown as ComponentProps<typeof Composer>);
-    const children = createElement(ThreadLinksContext.Provider, { value: LISTED }, composer);
+    const children = createElement(
+      ThreadLinksContext.Provider,
+      { value: { ...LISTED, engine } },
+      composer,
+    );
     return createElement(BridgeProvider, { bridge, children });
   };
   let tree!: ReturnType<typeof create>;
@@ -147,6 +177,15 @@ async function box(
     )[0];
   const field = () => found("composer-input")!.props as unknown as Field;
   return {
+    /** Edit on the message that waits, whose words are `text`. */
+    async takeBack(text: string) {
+      takenBack = text;
+      const [edit] = tree.root.findAll(
+        (node) => node.type === "button" && textOf(node).trim() === "Edit",
+      );
+      await act(() => (edit!.props.onClick as () => void)());
+      await settle();
+    },
     sent: () => sent.splice(0),
     /** What is said over the box of the words in it. */
     why: () => whyBack(home).map(({ title }) => title),
@@ -351,8 +390,9 @@ it("#4124: a message refused while a secret is asked for waits beside the box, a
     if (typed) {
       expect([on.value(), on.says()]).toEqual([KEY, CLOSED]);
       await on.clear();
-      await settle();
     }
+    // It is asked for and locked first, over several steps.
+    for (let step = 0; step < 100 && sends() !== ""; step += 1) await settle();
     expect([on.value(), on.says(), draft(), sends()]).toEqual([
       ...["Water the beds", null, "Water the beds", ""],
     ]);
@@ -567,4 +607,148 @@ it("#4124: a secret answer typed on while the message before it goes out leaves 
     expect(draft()).toBe(first);
     expect(kept()).not.toContain(KEY);
   }
+});
+
+/** Pairs of a secret and a message that look alike. */
+const ALIKE = [
+  ["sesame", "say hello"],
+  ["Hello1234", "Hello there"],
+  ["on-sunday", "see you sunday"],
+  ["sesame", "sesame"],
+] as const;
+/** The message is all that is kept. */
+const onlyKept = (message: string) => expect([...storage.values()].join("\n")).toBe(message);
+
+it("#4124: a message that comes back while a secret is typed stays whole", async () => {
+  for (const engine of [true, false])
+    for (const [secret, message] of ALIKE) {
+      const record = applyEvents(asked(true), [queued(message)]);
+      const on = await box(record, {}, "", engine);
+      await on.type(secret);
+      await on.takeBack(message);
+      const text = engine ? `${message}\n\n${secret}` : `${secret}\n${message}`;
+      expect([on.value(), on.says()]).toEqual([text, OPEN]);
+      onlyKept(message);
+      for (const keys of KEYS) await on.send(keys);
+      expect(on.sent()).toEqual([]);
+      await on.clear();
+      expect([on.value(), on.says()]).toEqual([message, null]);
+      onlyKept(message);
+      await on.end();
+    }
+});
+
+it("#4124: a message refused with no room to wait stays whole beside a secret, and is back with Clear", async () => {
+  const store = globalThis.localStorage;
+  const { setItem } = store;
+  for (const [secret, message] of ALIKE) {
+    const on = await box(applyEvents(empty, []));
+    await on.type(message);
+    store.setItem = (name, value) => {
+      if (name.startsWith("clawtrate.draft-sending.")) throw new Error("full");
+      setItem(name, value);
+    };
+    try {
+      await on.send();
+      await on.show(asked(true));
+      await on.type(secret);
+      await on.refuse();
+      expect([on.value(), on.says(), draft()]).toEqual([`${message}\n${secret}`, OPEN, message]);
+      for (const keys of KEYS) await on.send(keys);
+      expect(on.sent().slice(1)).toEqual([]);
+      await on.clear();
+      expect([on.value(), draft()]).toEqual([message, message]);
+    } finally {
+      store.setItem = setItem;
+    }
+    await on.end();
+  }
+});
+
+it("#4124: a message that comes back to a chat with no box open stays whole beside a secret", () => {
+  for (const [at, [secret, message]] of ALIKE.entries()) {
+    storage.clear();
+    const home = `back-${at}|t1`;
+    writeWords(home, secret, { answers: "q1" });
+    keepTakenBack(
+      ...([`back-${at}`, { gatewayId: "e1", taskKey: "t1" }] as const),
+      { id: "m2", text: message } as never,
+      { text: message, attachments: [] },
+    );
+    expect([readDraft(home), earlierWords(home)]).toEqual([`${message}\n\n${secret}`, message]);
+    expect(draft()).toBe(message);
+    expect(mayGo(home, "hold", { id: "q1" })).toBe(false);
+  }
+});
+
+it("#4124: a draft that joins another while one holds a secret keeps the message whole", () => {
+  for (const [at, [secret, message]] of ALIKE.entries())
+    for (const listed of [true, false]) {
+      storage.clear();
+      const scope = `joins-${at}-${listed}`;
+      const [was, now] = [`${scope}|stand-in`, `${scope}|listed`];
+      writeWords(listed ? now : was, secret, { answers: "q1" });
+      writeWords(listed ? was : now, message, { answers: null });
+      followDraft(scope, null, "stand-in", "listed");
+      expect([readDraft(was), earlierWords(was)]).toEqual(["", ""]);
+      expect(readDraft(now)).toBe(listed ? secret : `${message}\n\n${secret}`);
+      expect([earlierWords(now), draft(), secretAnswerTo(now)]).toEqual([message, message, "q1"]);
+      // Alone in the box the secret may go, beside the message it may not.
+      expect(mayGo(now, "hold", { id: "q1" })).toBe(listed);
+    }
+});
+
+it("#4124: where nothing tells the place of what came back beside a secret, nothing of it is kept and nothing goes", () => {
+  for (const [at, [secret, message]] of ALIKE.entries()) {
+    storage.clear();
+    const key = `untold-${at}`;
+    writeWords(key, secret, { answers: "q1" });
+    // Also with a place that doesn't fit.
+    for (const place of [undefined, { from: 0, to: 1 }]) {
+      const text = `${message}\n${readDraft(key)}`;
+      writeWords(key, text, { answers: null, message: true, at: place });
+      expect([readDraft(key), earlierWords(key), kept()]).toEqual([text, "", ""]);
+    }
+    writeWords(key, message, { answers: "q1" });
+    expect(mayGo(key, "hold", { id: "q1" })).toBe(false);
+  }
+});
+
+it("#4124: an answer refused while another question's secret is typed goes to neither until Clear", async () => {
+  for (const [second, first] of ALIKE) {
+    const record = asked(true);
+    const on = await box(record);
+    await on.type(first);
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+    const next = applyEvents(record, [elsewhere, again(true)]);
+    await on.show(next);
+    await on.type(second);
+    expect(on.says()).toBeNull();
+    await on.refuse();
+    expect([on.value(), on.says()]).toEqual([`${first}\n${second}`, OPEN]);
+    for (const keys of KEYS) await on.send(keys);
+    expect([on.sent(), kept()]).toEqual([[], ""]);
+    await on.clear();
+    expect([on.value(), on.says()]).toEqual(["", null]);
+    await on.type(second);
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q2" }]);
+    await on.end();
+  }
+});
+
+it("#4124: words said to Dictate before a secret was asked for don't go with it", async () => {
+  const on = await box(working);
+  await on.press("dictate");
+  await on.show(asked(true));
+  await on.type("sesame");
+  await on.press("dictation-done");
+  await settle();
+  expect(on.value()).toContain("sesame");
+  expect(on.value()).toContain(KEY);
+  expect(on.says()).toBe(OPEN);
+  for (const keys of KEYS) await on.send(keys);
+  expect([on.sent(), kept()]).toEqual([[], ""]);
+  await on.end();
 });

@@ -37,8 +37,10 @@ const secretAt = (key: string) => (isSecretDraft(key) ? secrets.get(key) : undef
 export interface Written {
   /** The question that what is new in them answers with a secret; null for none. */
   answers: string | null;
-  /** What is new in them is a message that came back, whatever the box holds. */
+  /** What is new in them is a message that came back, whatever the box holds: set aside with `at`. */
   message?: true;
+  /** Not all of them is its answer: that is held back until the box is empty. */
+  mixed?: true;
   /** Where what is new stands, when known: around it all is as it was. */
   at?: { from: number; to: number } | undefined;
   /** The words of the message that has just gone out of them. */
@@ -63,7 +65,7 @@ function changed(was: string, now: string, at: Written["at"]) {
 
 /** Writes the words of `key`. A secret answer stays one until they are empty. */
 export function writeWords(key: string, words: string, how: Written): void {
-  const { answers, message, sent } = how;
+  const { answers, message, mixed, sent } = how;
   const held = secretAt(key);
   const was = readDraft(key);
   const to = held?.to ?? answers;
@@ -79,14 +81,20 @@ export function writeWords(key: string, words: string, how: Written): void {
   const rest = was.length - (words.length - until);
   // Where some of the message was changed and nothing says to what, it may still be there.
   const unsure = !sure && stood.slice(from, rest).includes(true);
-  if (message) setAside(key, words.slice(from, until).trim(), true);
+  // Only where its place is told: else nothing says which of these words are the message.
+  if (message && sure) setAside(key, words.slice(from, until).trim(), true);
+  // A message, or the answer to another question, holds the answer back.
+  const other = message === true || (answers !== null && answers !== to);
   secrets.set(key, {
     to,
-    stood: [
-      ...stood.slice(0, from),
-      ...Array.from({ length: until - from }, () => message === true || unsure),
-      ...stood.slice(rest),
-    ],
+    stood:
+      mixed || (message && !sure)
+        ? Array.from({ length: words.length }, () => true)
+        : [
+            ...stood.slice(0, from),
+            ...Array.from({ length: until - from }, () => other || unsure),
+            ...stood.slice(rest),
+          ],
   });
   writeDraft(key, words, true, earlierWords(key));
 }
@@ -119,6 +127,12 @@ export function othersWords(key: string): string {
   const kept = keptDraft(key);
   const own = isSecretDraft(key) ? "" : readDraft(key);
   return kept === both(earlierWords(key), own) ? "" : kept;
+}
+/** Whether the secret answer in the box of `key` stands beside something else. */
+export const isMixed = (key: string): boolean => secretAt(key)?.stood.includes(true) === true;
+/** `words` are never put in with the secret answer of `key`: they are set aside for its box. */
+export function putAside(key: string, words: string): void {
+  if (words.trim()) setAside(key, words);
 }
 /** What is set aside for `from` is set aside for `to`: its draft goes there. */
 export function moveEarlier(from: string, to: string): void {

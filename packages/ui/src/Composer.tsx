@@ -77,9 +77,11 @@ import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import {
   earlierWords,
+  isMixed,
   mayGo,
   moveEarlier,
   othersWords,
+  putAside,
   SECRET_WORDS,
   secretAnswerTo,
   takeEarlier,
@@ -342,7 +344,8 @@ export function followDraft(
   listedAs.set(was, now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   // With what another window keeps there, unless storage didn't take this one's own.
-  if (!unkeptDrafts().has(now)) there.text = joined(there.text, othersWords(now));
+  if (secretAnswerTo(now) !== null) putAside(now, othersWords(now));
+  else if (!unkeptDrafts().has(now)) there.text = joined(there.text, othersWords(now));
   // Another window may have taken what is held here to the conversation already, and then left
   // nothing kept at the stand-in.
   if (
@@ -355,16 +358,19 @@ export function followDraft(
     moveQuotes(gatewayId, from, to);
     return box.text !== "" && box.text === there.text;
   }
-  const answers = secretAnswerTo(was) ?? secretAnswerTo(now);
-  // This window's words, and what another typed at the stand-in since.
-  const mine = { text: joined(box.text, othersWords(was)), handTo: box.handTo };
+  const answers = secretAnswerTo(was);
+  const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
+  // This window's words, and what another typed at the stand-in since: beside a secret set aside.
+  const others = othersWords(was);
+  if (answers !== null) putAside(was, others);
+  const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
   if (holds(there)) {
     markArrived(was);
   } else if (!moveKept(was, now)) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     // As one draft there, and in this window whatever storage does.
-    writeWords(was, mine.text, { answers });
+    writeWords(was, mine.text, { answers, ...mixed });
     writeDraftHandTo(was, box.handTo);
     writeDraftChips(was, box.chips);
     writeDraftTasks(was, box.tasks);
@@ -383,8 +389,21 @@ export function followDraft(
   keepFiles(scope, from, []);
   const alone = there.text.trim() === "" && (mine.text.trim() !== "" || !there.handTo);
   const both = givenBack(there, mine);
-  const text = alone ? mine.text : joined(both.refused, both.typed);
-  writeWords(now, text, { answers });
+  const beside = secretAnswerTo(now) !== null;
+  if (beside) both.refused = there.text;
+  if (answers !== null) both.typed = mine.text;
+  let text = alone ? mine.text : joined(both.refused, both.typed);
+  let at: Written["at"];
+  if (!alone && answers !== null) {
+    if (both.refused !== there.text) writeWords(now, both.refused, { answers: null });
+    text = `${both.refused}\n\n${both.typed}`;
+    at = { from: both.refused.length, to: text.length };
+  } else if (!alone && beside) {
+    // Never in with a secret there.
+    putAside(now, both.typed);
+    text = there.text;
+  }
+  writeWords(now, text, { answers, ...mixed, at });
   writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
   const added = box.chips.filter(
     (chip) => !there.chips.some((each) => each.insert === chip.insert),
@@ -415,8 +434,14 @@ export function keepTakenBack(
   draftAnew(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
-  const text = kept.typed.trim() ? `${kept.refused}\n\n${kept.typed}` : kept.refused;
-  writeWords(home, text, { answers: null, message: true });
+  // A secret answer goes to no bot: no name goes in front of it.
+  if (secretAnswerTo(home) !== null) kept.typed = typed.text;
+  else if (kept.typed !== typed.text) writeWords(home, kept.typed, { answers: null });
+  const front = kept.typed.trim() ? `${kept.refused}\n\n` : kept.refused;
+  writeWords(home, kept.typed.trim() ? front + kept.typed : front, {
+    ...{ answers: null, message: true },
+    at: { from: 0, to: front.length },
+  });
   writeDraftHandTo(home, kept.handTo);
   writeDraftTasks(home, [...new Set([...readDraftTasks(home), ...(back.links ?? [])])]);
   const task = home.slice(home.indexOf("|") + 1);
@@ -1191,20 +1216,22 @@ export function Composer({
       answers: string | null = null,
     ) => {
       const current = readDraft(draftHome(draftNow.current));
-      const how: Written = answers === null ? { answers, message: true } : { answers };
+      const put = (text: string, from: number, to: number) =>
+        setText(text, { answers, ...(answers === null && { message: true }), at: { from, to } });
       if (!current.trim()) {
         // What is typed next goes on after the name put back, not into it.
         const back = from === "gone chip" ? `${words} ` : words;
         dictatedAt.current = { ...dictatedAt.current, start: back.length, end: back.length };
-        setText(back, how);
+        put(back, 0, back.length);
       } else if (from === "gateway edit") {
-        setText(`${current}\n${words}`, how);
+        const text = `${current}\n${words}`;
+        put(text, current.length, text.length);
       } else {
         const prefix =
           words + (from === "engine edit" ? "\n\n" : from === "gone chip" ? " " : "\n");
         const { start, end, ...at } = dictatedAt.current;
         dictatedAt.current = { ...at, start: start + prefix.length, end: end + prefix.length };
-        setText(prefix + current, how);
+        put(prefix + current, 0, prefix.length);
       }
     },
     [setText],
@@ -1219,8 +1246,10 @@ export function Composer({
       const home = draftHome(draftNow.current);
       const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
       const back = givenBack(meant, typed);
-      const begun = typed.text.trim() !== "" && secretAnswerTo(home) === null;
-      if (back.typed !== typed.text) setText(back.typed, { answers: null });
+      const held = secretAnswerTo(home) !== null;
+      const begun = typed.text.trim() !== "" && !held;
+      // A secret answer goes to no bot: no name goes in front of it.
+      if (!held && back.typed !== typed.text) setText(back.typed, { answers: null });
       if (answers !== null && begun) {
         // Never into a message: that one stays kept, and is back once the answer went.
         const { length } = back.refused;
@@ -1352,7 +1381,8 @@ export function Composer({
         place < back.from ? place : Math.min(place, box.length) + back.text.length - box.length;
       const { start, end } = dictatedAt.current;
       dictatedAt.current = { ...dictatedAt.current, start: moved(start), end: moved(end) };
-      setText(back.text, { answers: null });
+      const to = back.from + back.text.length - box.length;
+      setText(back.text, { answers: null, message: true, at: { from: back.from, to } });
     },
     [setText],
   );
@@ -1369,7 +1399,7 @@ export function Composer({
       if (became.found === "sent") {
         if (!there) return null;
         const rest = box.slice(send.text.length).replace(/^\s+/, "");
-        setText(rest, { answers: null, sent: send.text });
+        setText(rest, { answers: null, sent: send.text, at: { from: 0, to: 0 } });
         setHandTo(null);
         const files = send.files.map(({ info }) => info?.id);
         changeFiles((current) => current.filter(({ info }) => !info || !files.includes(info.id)));
@@ -1444,7 +1474,8 @@ export function Composer({
     (words: string) => {
       const { start, end, answers } = dictatedAt.current;
       const placed = placeWords(readDraft(draftHome(draftNow.current)), start, end, words);
-      setText(placed.text, { answers });
+      // Said as no answer, it holds a secret one in the box back.
+      setText(placed.text, { answers, ...(answers === null && { mixed: true }) });
       caretAt.current = placed.caret;
     },
     [setText],
@@ -1486,7 +1517,8 @@ export function Composer({
           ? placeWords(draft, under + at.current.start, under + at.current.end, words).text
           : joined(draft, words);
       draftAnew(home);
-      writeWords(home, text, { answers: at.current.answers });
+      const { answers } = at.current;
+      writeWords(home, text, { answers, ...(answers === null && { mixed: true }) });
       draftWritten(home);
     };
   }, [dictation]);
@@ -2142,7 +2174,7 @@ export function Composer({
       endWhy(draftHome(draftNow.current));
       const was = before === left ? null : before;
       tookOut.current = { text: was, files: taken, chips, tasks: sentKeys };
-      setText(left, { answers: null, sent: words });
+      setText(left, { answers: null, sent: words, at: { from: 0, to: 0 } });
       setQueueFor(null);
       changeFiles((current) => current.filter((file) => !taken.includes(file)));
       setTokens((current) => current.filter((token) => !chips.includes(token)));
@@ -2188,7 +2220,8 @@ export function Composer({
         if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
         if (asBefore) {
           asPressed(home, pressed, before);
-          setText(before, { answers: null, message: true });
+          const at = { from: 0, to: before.length - left.length };
+          setText(before, { answers: null, message: true, at });
           setHandTo(goingTo);
         } else if (!full) {
           if (words !== "") restoreSent(pressed, words);
