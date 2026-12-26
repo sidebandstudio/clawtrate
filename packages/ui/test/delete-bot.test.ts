@@ -332,6 +332,20 @@ describe("Delete bot…: the result", () => {
     expect(view.lines[0]!.text).not.toMatch(/Pip/);
   });
 
+  it("#6116: a held file explains why cleanup waits for the next start", () => {
+    const left = (filesLeft: "busy" | "unavailable" | "changed") =>
+      resultView("Pip", answered({ filesLeft }), "this computer")!;
+    expect(left("busy")).toMatchObject({
+      title: "Pip and its chats were deleted",
+      tone: "warn",
+      lines: [
+        { text: expect.stringMatching(/open in another program.*next time the engine starts/) },
+      ],
+    });
+    expect(left("unavailable").lines[0]?.text).not.toContain("open in another program");
+    expect(left("changed").lines[0]?.text).toContain("left it alone");
+  });
+
   it("F-050: a task-record clean-up that failed is said without a claim about folders", () => {
     const view = resultView(
       "Pip",

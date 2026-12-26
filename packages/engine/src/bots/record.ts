@@ -115,7 +115,7 @@ import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { botProposalReceipt, botProposalSettled, botProposalUnfit } from "./bot-proposal.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
-import type { FolderGone } from "./trash.ts";
+import { forgetRemoval } from "./purge.ts";
 import {
   asksWithoutText,
   goneHandoffs,
@@ -238,7 +238,7 @@ export interface BotView {
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
-  botWorkWaiting(id: string): boolean;
+  botWorkWaiting(id: string, kind?: "bot.purge"): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
   botNamesComing(): { id: string; name: string }[];
   /** Whether a turn of one of the bot's tasks is queued or running. */
@@ -519,8 +519,8 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       if (row?.arriving !== 1) return undefined;
       return String(row.source).slice(MACHINE_SOURCE.length).split(":")[0];
     },
-    botWorkWaiting: (id) =>
-      db.prepare(`SELECT ${botWorkWaitingSql("?")} AS waiting`).get(id)?.waiting === 1,
+    botWorkWaiting: (id, kind) =>
+      db.prepare(`SELECT ${botWorkWaitingSql("?", kind)} AS waiting`).get(id)?.waiting === 1,
     botNamesComing: () =>
       db
         .prepare(
@@ -659,8 +659,9 @@ const idTaken = (state: StateView, id: string): boolean =>
 export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** SQL for whether file work queued for the bot whose id is the SQL `id` has not settled yet. */
-export const botWorkWaitingSql = (id: string): string =>
-  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE 'bot.%'
+export const botWorkWaitingSql = (id: string, kind?: "bot.purge"): string =>
+  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running')
+     AND ${kind === "bot.purge" ? "kind = 'bot.purge'" : "kind LIKE 'bot.%'"}
      AND json_extract(payload_json, '$.botId') = ${id})`;
 
 /** A bot other than `self` that has `name` or is about to; a removed bot's name is free. */
@@ -760,7 +761,9 @@ export interface DeletedBy {
 }
 
 /** A removed bot's folder goes back in place. */
-function restoration(row: BotRow | undefined): Decision {
+function restoration(state: StateView, row: BotRow | undefined): Decision {
+  if (row?.status === "removed" && state.botWorkWaiting(row.id, "bot.purge"))
+    return { refused: "That bot is being deleted with its folder." };
   if (row?.status === "removed" && row.removedEntry === null) {
     return { refused: "That bot had no folder to put back." };
   }
@@ -782,7 +785,7 @@ export function deletionUndone(state: StateView, botId: string): Decision {
     const refused = `Another bot is called ${other.name} now. Rename it first, then press Undo.`;
     return { refused, refusedKind: "undo-unfinished" };
   }
-  const put = restoration(row);
+  const put = restoration(state, row);
   return "refused" in put ? put : { ...put, made: [botId] };
 }
 
@@ -1043,9 +1046,11 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   }
   if (work === "purge" && ok) {
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
-    const { folder } = command.payload as { folder?: FolderGone };
-    const went = folder === "trash" || folder === "deleted" ? { folder } : {};
-    return purged(state, { botId, ...went });
+    const { folder, filesLeft } = command.payload;
+    if (filesLeft === "busy" || filesLeft === "unavailable" || filesLeft === "changed")
+      return purged(state, { botId, filesLeft });
+    if (folder === "trash" || folder === "deleted") return purged(state, { botId, folder });
+    return purged(state, { botId });
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // A failed removal or a write that finished before the loss cannot confirm a return.
@@ -1882,12 +1887,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       return removal(state.bot(botId), command.at, deletedBy(state, command));
     }),
 
-  "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
+  "bot.restore": (state, command) => decide(() => restoration(state, state.bot(botIdOf(command)))),
 
   "bot.purge": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
+      if (state.botWorkWaiting(botId)) return { refused: "The bot's folder is still in use." };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },
@@ -2456,6 +2462,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (is === "ready" && was === "removed") {
       botChanged(db, id, "restored", event.occurredAt);
       forgetDeleted(db, id);
+      forgetRemoval(db, id, false);
     }
     // A copy's files the person gave its source: given to it in the commit it is ready in.
     if (is === "ready" && Array.isArray(payload.references)) {
@@ -2475,6 +2482,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
     botChanged(db, id, "purged", event.occurredAt);
+    const { filesLeft } = event.payload;
+    forgetRemoval(db, id, filesLeft === "busy" || filesLeft === "unavailable");
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(

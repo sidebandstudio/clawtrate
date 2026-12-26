@@ -2034,7 +2034,7 @@ export function removeBot(
   });
 }
 
-function removedEntry(root: string, entry: string): { from: string; id: string } {
+export function removedEntry(root: string, entry: string): { from: string; id: string } {
   const id = REMOVED_ENTRY.exec(entry)?.[1];
   if (id === undefined || isDeviceName(id)) throw new BotError("invalid", "not a removed bot");
   const removed = join(root, REMOVED);

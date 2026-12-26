@@ -16,7 +16,7 @@ import {
   type BotDeleteRead,
   type ChangedReason,
 } from "@clawtrate/core";
-import type { BotTeamLeft, ShellBot } from "@clawtrate/engine/wire";
+import type { BotPurged, BotTeamLeft, ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
@@ -113,7 +113,7 @@ async function changed(
 const answered = (
   deleteFiles: boolean,
   purgeFailed: boolean,
-  folder?: "trash" | "deleted",
+  purged?: BotPurged,
 ): BotDeleteOutcome => ({
   kind: "answered",
   deleteFiles,
@@ -124,7 +124,8 @@ const answered = (
   failed: [],
   failedOmitted: 0,
   purgeFailed,
-  ...(folder !== undefined && { folder }),
+  ...(purged?.folder && { folder: purged.folder }),
+  ...(purged?.filesLeft && { filesLeft: purged.filesLeft }),
   listed: false,
 });
 
@@ -176,9 +177,9 @@ export const BOT_ADMIN_COMMANDS = {
     }
     if (!deleteFiles) return answered(false, false);
     // Where its folder went comes in `bot.purged`, before the shell that drops the bot.
-    let folder: "trash" | "deleted" | undefined;
+    let result: BotPurged | undefined;
     const unpurged = client.onBotPurged((purged) => {
-      if (purged.botId === botId) folder = purged.folder;
+      if (purged.botId === botId) result = purged;
     });
     try {
       const purged = await removal(client, "bot.purge", botId);
@@ -188,7 +189,7 @@ export const BOT_ADMIN_COMMANDS = {
         botId,
         (bot) => bot === undefined || bot.failure !== null,
       );
-      return answered(true, gone !== undefined, folder);
+      return answered(true, gone !== undefined, result);
     } finally {
       unpurged();
     }

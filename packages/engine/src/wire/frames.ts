@@ -4515,6 +4515,8 @@ export interface DevicePaired {
 export interface BotPurged {
   botId: string;
   folder?: "trash" | "deleted";
+  /** The chats are gone. A folder that changed is left alone, the others wait for startup. */
+  filesLeft?: "busy" | "unavailable" | "changed";
   copy?: { failure: BotFailure; file?: string };
 }
 
