@@ -71,6 +71,21 @@ describe("reach", () => {
     }
   });
 
+  it("#6066: keeps the network error on Windows when ssh-keygen is missing", async () => {
+    const missing = { code: null, missing: true } as const;
+    const said = "ssh: connect to host studio.example.com port 22: Network unreachable\r\r\n";
+    const transport = fakeTransport(failing(said, missing));
+    expect(await reach(transport, "studio")).toEqual({ state: "unreachable" });
+    for (const other of [
+      UNKNOWN,
+      "Host key for studio has changed.\r\nHost key verification failed.\r\n",
+      "Permission denied (publickey).\r\n",
+    ]) {
+      const mixed = fakeTransport(failing(other + said, missing));
+      expect(await reach(mixed, "studio")).toEqual({ state: "ssh-failed" });
+    }
+  });
+
   it("reaches a box the settings know, as their user, without a lookup", async () => {
     const transport = fakeTransport(ALL_GOOD);
     expect(await reach(transport, "studio")).toEqual({
