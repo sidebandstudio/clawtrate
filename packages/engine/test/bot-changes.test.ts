@@ -2,18 +2,21 @@
 // the record keeps of it, what the bot's page is answered, and the one line the owner is sent in a
 // chat. People are stand-ins written into the record. No agent runs.
 import { createHash, randomUUID } from "node:crypto";
+import type * as fs from "node:fs";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   keepBefore,
@@ -33,6 +36,17 @@ import type { From } from "../src/turns/speaker.ts";
 import type { DeletedBots, Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+
+/** Files another program has open, so they can't be opened: a stand-in for Windows' refusal. */
+const open = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof fs>();
+  const openSync: typeof fs.openSync = (path, ...rest) => {
+    if (open.has(String(path))) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    return original.openSync(path, ...rest);
+  };
+  return { ...original, openSync, default: { ...original, openSync } };
+});
 
 const OWNERS: From = { allowed: "owner", owner: true };
 const KITS: From = { allowed: "manage", owner: false, person: "kit" };
@@ -1258,4 +1272,69 @@ it("#3617: a link in a bot's folder is told apart by where it leads, and the eng
     symlinkSync(elsewhere, e.file("skills/invoices"));
   });
   expect((await e.changes(e.me))[0]).toMatchObject({ what: "skill", run: { by: { name: "kit" } } });
+});
+
+it("#6170: a file that can't be read for a moment, and is as it was, is no change of a run", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  mkdirSync(e.file("site"));
+  mkdirSync(e.file("notes"));
+  mkdirSync(e.file("tools"));
+  e.write("AGENTS.md", "Be kind.\n");
+  e.write("CLAUDE.md", "@notes/house.md\n");
+  e.write("notes/house.md", "Be brief.\n");
+  e.write("site/AGENTS.md", "Be quick.\n");
+  e.write("tools/check.sh", "One.\n");
+  const servers = { tides: { command: "node", args: ["tools/check.sh"] } };
+  e.write(".mcp.json", JSON.stringify({ mcpServers: servers }));
+  const { turnId } = e.begins(KITS);
+  const before = await e.changes(e.me);
+  for (const path of [
+    "skills/invoices/SKILL.md",
+    "AGENTS.md",
+    "notes/house.md",
+    "site/AGENTS.md",
+    "tools/check.sh",
+  ]) {
+    const file = e.file(path);
+    onTestFinished(() => void open.delete(file));
+    e.itself(turnId, () => open.add(file));
+    expect(await e.changes(e.me), `${path} is held`).toEqual(before);
+    e.itself(turnId, () => open.delete(file));
+    expect(await e.changes(e.me), `${path} is let go`).toEqual(before);
+  }
+  // One that is held and has changed is told all the same.
+  const file = e.file("AGENTS.md");
+  e.itself(turnId, () => {
+    e.write("AGENTS.md", "Be kinder.\n");
+    open.add(file);
+  });
+  expect((await e.changes(e.me))[0]).toMatchObject({ what: "instructions" });
+});
+
+it("#6170: outside a bot's runs, a file that can't be read for a moment is no change, and what it holds is compared once it can be read", async () => {
+  const e = await engine();
+  const file = e.file("AGENTS.md");
+  onTestFinished(() => void open.delete(file));
+  e.write("AGENTS.md", "Be kind.\n");
+  utimesSync(file, 1700000000, 1700000000);
+  e.looks();
+  const last = () => new Map(JSON.parse(e.record.lastLook(e.otto)!).files).get("AGENTS.md");
+  const read = last();
+  open.add(file);
+  e.looks();
+  expect(last()).toEqual(read);
+  open.delete(file);
+  e.looks();
+  expect(await e.changes(e.me)).toEqual([]);
+  // Changed while it was held, so it is told once, not again as it can be read.
+  open.add(file);
+  e.write("AGENTS.md", "Be quick.\n");
+  e.looks();
+  const told = await e.changes(e.me);
+  expect(told).toMatchObject([{ what: "instructions", outside: true }]);
+  open.delete(file);
+  e.looks();
+  expect(await e.changes(e.me)).toEqual(told);
+  expect(statSync(file).size).toBe(10);
 });
