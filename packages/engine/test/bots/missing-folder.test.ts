@@ -85,6 +85,23 @@ const putBack = (root: string, own: boolean) =>
     at: own ? 0 : 5,
   });
 
+/** Losing a folder during a queued write leaves the bot ready but marked missing. */
+async function markMissingDuringWrite(record: EngineRecord) {
+  commit(record, "bot.update", { botId: BOT_ID, model: "newer" }, "update");
+  commit(record, "bot.folder", { botId: BOT_ID, missing: true }, "missing");
+  const payload = { botId: BOT_ID, work: "change", ok: false, failure: "unavailable" };
+  const worker = record.startWorker({
+    handlers: { "bot.change": async () => ({ kind: "bot.settle", payload }) },
+  });
+  await worker.drain();
+  await worker.stop();
+  expect(record.view((state) => state.bot(BOT_ID))).toMatchObject({
+    status: "ready",
+    failure: "missing",
+    pending: 0,
+  });
+}
+
 describe("a bot missing its folder", () => {
   it.each(["linux", "win32"])(
     "#2112: startup on %s waits for queued writes and checks the bot's own folder before repair",
@@ -132,6 +149,94 @@ describe("a bot missing its folder", () => {
       expect(row()).toMatchObject({ status: "ready", failure: null, model: "newer" });
       expect(existsSync(file)).toBe(true);
       expect(scan).toHaveBeenCalledTimes(platform === "win32" ? 2 : 0);
+    },
+  );
+
+  it("#2112: startup and each late folder check leave other ready and waiting bots alone", async () => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const ready = ["notes", "plans"];
+    const found = [putBack(botsRoot, true)];
+    for (const id of [...ready, "back"]) {
+      found.push(createBot(botsRoot, { id, name: id, agent: "codex", at: 1 }));
+    }
+    commit(record, "bot.check", { found, present: found.map((bot) => bot.id) }, "adopt");
+    commit(record, "bot.folder", { botId: "back", missing: true }, "missing-back");
+    await markMissingDuringWrite(record);
+
+    const row = (id: string) => record.view((state) => state.bot(id));
+    const waiting = row(BOT_ID);
+    const others = ready.map(row);
+    for (const bot of others) expect(bot).toMatchObject({ status: "ready", failure: null });
+    // An unverified event can revoke access even when the row still says ready.
+    const settled: unknown[] = [];
+    record.subscribe(({ kind, payload }) => {
+      if (kind === "bot.settled") settled.push(payload);
+    });
+    const last = Promise.withResolvers<"safe">();
+    const scan = vi
+      .spyOn(skills, "skillLinkCheck")
+      .mockImplementation(async (folder) =>
+        folder === join(botsRoot, BOT_ID) ? last.promise : "safe",
+      );
+    onTestFinished(() => void scan.mockRestore());
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const checked = checkBots({ record, botsRoot });
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(settled).toEqual([]);
+    expect(row("back")).toMatchObject({ status: "failed", failure: "missing" });
+    expect(row(BOT_ID)).toEqual(waiting);
+    expect(ready.map(row)).toEqual(others);
+
+    await record.view((state) => state.folderChecks.get("back")!.done);
+    expect(settled).toMatchObject([{ botId: "back", status: "ready", failure: null }]);
+    expect(row(BOT_ID)).toEqual(waiting);
+    expect(ready.map(row)).toEqual(others);
+    const back = row("back");
+    expect(back).toMatchObject({ status: "ready", failure: null });
+
+    last.resolve("safe");
+    await checked;
+    expect(settled).toMatchObject([{ botId: "back" }, { botId: BOT_ID, failure: null }]);
+    expect(row(BOT_ID)).toMatchObject({ status: "ready", failure: null, model: "newer" });
+    expect(row("back")).toEqual(back);
+    expect(ready.map(row)).toEqual(others);
+  });
+
+  it.each(["folder", "status"])(
+    "#2112: a late startup scan cannot repair a bot after its %s changes",
+    async (change) => {
+      const botsRoot = tempDir("bots-");
+      const record = testRecord(recordPath(), { botsRoot });
+      await markMissingDuringWrite(record);
+      putBack(botsRoot, true);
+      const folder = join(botsRoot, BOT_ID);
+      const file = join(folder, "CLAUDE.md");
+      const answer = Promise.withResolvers<"safe">();
+      const scan = vi.spyOn(skills, "skillLinkCheck").mockReturnValue(answer.promise);
+      onTestFinished(() => void scan.mockRestore());
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const checked = checkBots({ record, botsRoot });
+      expect(scan).toHaveBeenCalledOnce();
+      if (change === "folder") {
+        renameSync(folder, join(botsRoot, ".aside"));
+        // Same id and creation time, but the scan saw the previous folder.
+        putBack(botsRoot, true);
+      } else {
+        commit(record, "bot.folder", { botId: BOT_ID, missing: true }, "missing-again");
+      }
+      unlinkSync(file);
+      const before = record.view((state) => state.bot(BOT_ID));
+      expect(before).toMatchObject({
+        status: change === "folder" ? "ready" : "failed",
+        failure: "missing",
+      });
+      answer.resolve("safe");
+      await checked;
+      expect(existsSync(file)).toBe(false);
+      expect(record.view((state) => state.bot(BOT_ID))).toEqual(before);
     },
   );
 
