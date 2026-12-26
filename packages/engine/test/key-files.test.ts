@@ -184,6 +184,9 @@ describe("a key file, by what is in it", () => {
     };
     for (const [name, content] of Object.entries(files))
       expect(kind(name, content), name).toBe("secret");
+    // As Windows PowerShell writes a file, two bytes a letter.
+    const wide = "\uFEFFHOST=example.com\r\nDB_PASSWORD=decoy-7f3a\r\n";
+    expect(kind("vars.txt", Buffer.from(wide, "utf16le"))).toBe("secret");
   });
 
   it("#2112: is packed with a key, or packed so that nobody can say", () => {
@@ -229,6 +232,7 @@ describe("an ordinary file of a skill", () => {
         "export OPENAI_API_KEY=sk-...",
         "password: use a long one",
       ].join("\n"),
+      "docs/short.md": keyBlock("PRIVATE KEY", madeUp(32)),
       "docs/auth.txt": "The token is sent in a header.\nAuthorization: Bearer <token>\n",
       "scripts/login.py": [
         "import os",
