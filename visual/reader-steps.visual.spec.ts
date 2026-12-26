@@ -62,16 +62,19 @@ type Fixture = {
   };
 };
 
-const reportGone = (page: Page) =>
-  page.evaluate(() => {
+const reportGone = (page: Page, delay = false) =>
+  page.evaluateHandle((wait) => {
     const bridge = (window as unknown as Fixture).clawtrateFixture;
     const invoke = bridge.invoke.bind(bridge);
     const report = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
+    const { promise, resolve } = Promise.withResolvers<void>();
+    if (!wait) resolve();
     bridge.invoke = (command) =>
       command.type === "readChatFile" && command.artifactId === report
-        ? Promise.resolve({ status: "failed", message: "This file is gone.", gone: true })
+        ? promise.then(() => ({ status: "failed", message: "This file is gone.", gone: true }))
         : invoke(command);
-  });
+    return resolve;
+  }, delay);
 
 /** Change the open task's history as a new message or a reread would. */
 const history = (page: Page, change: string, ...names: string[]) =>
@@ -197,6 +200,26 @@ test.describe("reader steps light", () => {
 
 test.describe("reader steps behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  for (const focus of ["Next", "composer"]) {
+    const outcome = focus === "Next" ? "focus moves to the preview" : "focus stays in the composer";
+    test(`#1501: when a late reply removes the file buttons, ${outcome}`, async ({ page }) => {
+      await open(page);
+      const reply = await reportGone(page, true);
+      await history(page, "only", "disk-report.md", "disk_sizes.py");
+      await opener(page, "disk-report.md").click();
+      await expect(reader(page)).toHaveAttribute("data-state", "loading");
+      await next(page).click();
+      const preview = reader(page).locator(".reader-body");
+      await expect(preview).toBeVisible();
+      await expect(next(page)).toBeFocused();
+      const composer = page.getByTestId("composer-input");
+      if (focus === "composer") await composer.focus();
+      await reply.evaluate((release) => release());
+      await expect(steps(page)).toHaveCount(0);
+      await expect(focus === "Next" ? preview : composer).toBeFocused();
+    });
+  }
 
   for (const source of ["chat", "Sent in chat"]) {
     test(`#1501: the reader opened from ${source} skips a file found gone during comparison`, async ({

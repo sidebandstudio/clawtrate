@@ -417,6 +417,14 @@ export function FilesTab({
         )
       : [];
   const stepFocus = useRef<Step | null>(null);
+  const lostStepFocus = useRef(false);
+  // Check before the buttons leave the page. A late read can remove them after a move.
+  const watchSteps = useCallback((controls: HTMLSpanElement | null) => {
+    if (!controls) return;
+    return () => {
+      lostStepFocus.current = controls.contains(document.activeElement);
+    };
+  }, []);
   const announceStep = useRef<ArtifactRequest | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
@@ -437,12 +445,15 @@ export function FilesTab({
     const name = level.request.file.name;
     announce(place ? `${name}, ${placeWords(place)}` : name);
   }, [level, place, announce]);
-  // The last file has no step buttons. Give it the same focus as a file opened directly.
+  // The only file left has no step buttons. Give it the same focus as a file opened directly.
+  const hasSteps = place !== null;
   useLayoutEffect(() => {
-    if (place || !stepFocus.current) return;
+    const lost = lostStepFocus.current;
+    lostStepFocus.current = false;
+    if (hasSteps || wide || level.kind !== "artifact" || (!stepFocus.current && !lost)) return;
     stepFocus.current = null;
     focusNext.current = previewTarget();
-  }, [place]);
+  }, [level, hasSteps, wide]);
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
@@ -513,7 +524,7 @@ export function FilesTab({
       watch.disconnect();
       release();
     };
-  }, [level]);
+  }, [level, hasSteps]);
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -759,7 +770,12 @@ export function FilesTab({
           stepper={place ? { place, onStep: (to) => step(place, to) } : null}
           steps={
             place && (
-              <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
+              <ReaderSteps
+                place={place}
+                onStep={(to) => step(place, to)}
+                focusRef={stepFocus}
+                controlsRef={watchSteps}
+              />
             )
           }
         />
