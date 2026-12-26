@@ -593,7 +593,13 @@ export function ArtifactReader({
     } else {
       const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
       if (body) selectContents(body);
-      const said = body ? "Couldn't copy. The text is selected." : "Couldn't copy.";
+      // Formatted JSON can be cut even when its source fits. Check the view selected now.
+      const selected = body?.closest("[data-laid-out]") ? content.layout : content.preview;
+      const said = !body
+        ? "Couldn't copy."
+        : selected?.cut
+          ? "Couldn't copy. Only the preview is selected. Save to get the whole file."
+          : "Couldn't copy. The text is selected.";
       setActionNote(said);
       announce(said);
     }
