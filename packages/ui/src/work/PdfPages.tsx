@@ -32,6 +32,7 @@ import {
   heldPages,
   pageOfEnd,
   readSelection,
+  sameSelection,
   selectedPages,
   textGoes,
   type Selected,
@@ -533,7 +534,7 @@ export function PdfPageList({
     const scroller = scrollerRef.current;
     if (!scroller) return;
     let all: {
-      range: Range;
+      matches: ReturnType<typeof sameSelection>;
       controller: AbortController;
       done: ReturnType<typeof readSelection>;
       text?: string | null;
@@ -542,7 +543,7 @@ export function PdfPageList({
     // Read only for a selection with pages missing, and keep plain text instead of pinning
     // every layer the person scrolls past.
     const prepare = (range: Range | null) => {
-      if (all && all.range === range && allLayers(range, scroller)) return all;
+      if (all?.matches(range)) return all;
       if (all) {
         all.controller.abort();
         all = null;
@@ -553,7 +554,7 @@ export function PdfPageList({
       if (scroller.querySelectorAll(".pdf-text:not(:empty)").length === shown) return null;
       const controller = new AbortController();
       const done = readSelection(file, shown, controller.signal);
-      all = { range, controller, done };
+      all = { matches: sameSelection(range), controller, done };
       done.then(
         ({ text, from, cut }) => {
           if (all?.done !== done) return;
@@ -591,6 +592,7 @@ export function PdfPageList({
     let version = 0;
     const invalidate = () => {
       version++;
+      if (all && all.text === undefined) setCopyNote("");
     };
     const onCopy = (event: ClipboardEvent) => {
       const selection = document.getSelection();
@@ -622,7 +624,7 @@ export function PdfPageList({
         }
         const data = reading.done.then(({ text }) => {
           const live = document.getSelection();
-          if (!current() || !live?.rangeCount || live.getRangeAt(0) !== range)
+          if (!current() || !live?.rangeCount || !reading.matches(live.getRangeAt(0)))
             throw new Error("The copy was cancelled.");
           return new Blob([text], { type: "text/plain" });
         });

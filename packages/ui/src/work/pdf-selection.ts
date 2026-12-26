@@ -9,6 +9,17 @@
 import { MAX_PDF_HELD_TEXT_CHARS } from "@clawtrate/core";
 import { readText } from "./pdf.ts";
 
+/** Newly measured pages can add layers after Select all without changing the selection. */
+export function sameSelection(range: Range) {
+  const { startContainer, startOffset, endContainer, endOffset } = range;
+  return (live: Range | null) =>
+    live === range &&
+    live.startContainer === startContainer &&
+    live.startOffset === startOffset &&
+    live.endContainer === endContainer &&
+    live.endOffset === endOffset;
+}
+
 /** The exact boundaries Select all sets around the text layers, never a passage inside them. */
 export function allLayers(range: Range, scroller: Element): boolean {
   const first = range.startContainer.childNodes[range.startOffset];
