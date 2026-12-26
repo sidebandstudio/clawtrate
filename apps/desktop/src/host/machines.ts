@@ -83,6 +83,7 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
+import { cancelledDevices, revokeCancelled } from "./cancelled-devices.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
@@ -93,6 +94,7 @@ import {
   botHome,
   BUSY,
   calledBy,
+  closeWait,
   codeBusy,
   ENGINE_CODE_MS,
   homeHere,
@@ -224,6 +226,8 @@ export type KeptMachines = KeptMachine & { others?: KeptMachine[] };
 
 /** Where the kept machines live between starts. */
 export interface MachineStore {
+  /** Separate from the list. Only a cancelled device's own removal can use its sign-in. */
+  cancelled?: ReturnType<typeof cancelledDevices>;
   load(): Promise<KeptMachines | null>;
   /** Whether it is kept as this store keeps anything, as `ComputerStore.save` says it. */
   save(kept: KeptMachines | null): Promise<boolean>;
@@ -283,12 +287,14 @@ const settledEntry = ({ removing: _, unsure: _unsure, ...kept }: KeptMachine): K
  * The kept machines, sealed as the other computers' are. Two entries are the same machine by their
  * id or by their pairing: a name alone doesn't say so, as two may have the same one.
  */
-export const sealedMachineStore = (path: string, box: SecretBox | null): MachineStore =>
-  sealedListStore<KeptMachine>(path, box, {
+export const sealedMachineStore = (path: string, box: SecretBox | null): MachineStore => ({
+  ...sealedListStore<KeptMachine>(path, box, {
     usable: isKept,
     marks: (kept) => [`id ${idOf(kept)}`, `device ${kept.device.id}`],
     fields: keptFields,
-  });
+  }),
+  cancelled: cancelledDevices(path, box),
+});
 
 export type MachinesOptions = {
   /** The other computer's runtime, over this computer's engine. */
@@ -637,6 +643,7 @@ export const ownJoins = (
 
 export async function withMachines(options: MachinesOptions): Promise<MachinesRuntime> {
   const { computers, transport, store: kept$, pkg, deviceName } = options;
+  const cancelled = kept$.cancelled ?? cancelledDevices("", null);
   const views = options.views ?? null;
   const open = options.open ?? throughSocket;
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
@@ -1678,6 +1685,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /** Settles once a quit has waited `quitWaitMs`: nothing there is waited on any longer. */
   const quitWaited = Promise.withResolvers<void>();
+  const quitLimit = new AbortController();
+  void quitWaited.promise.then(() => quitLimit.abort());
   /**
    * Lets go of a session there, the revoke within the wait, then of its client and forward. Says
    * whether that engine took the revoke.
@@ -1701,22 +1710,26 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     return taken;
   };
 
-  /** Once every session an add or a Connect again made there and gave up is let go of (`endMade`). */
-  let endings: Promise<unknown> = Promise.resolve();
+  // Bound: the engines on which a cancelled pairing is still ending.
+  const endings = new Map<string, Promise<void>>();
   /**
    * Lets go, once, of the session `pairing` made there, or is still making: its code may be used
    * already, so its answer is waited for, within the revoke's wait. One that waits for a yes there
-   * is left (`leaveWait`, by its `socket`). It holds nothing but a quit.
+   * is left by closing its socket. A new connection there waits for the outcome before retrying.
    */
   const endMade = (
     pairing: EngineClient,
     device: () => PairedDevice | null,
     held: Held,
+    engineId: string,
+    key: string | undefined,
+    dial: (key: string) => EngineSocket,
     socket: EngineSocket | null = null,
   ) => {
     const heard = new Promise<void>((resolve) => {
       const end = () => {
         clearTimeout(timer);
+        quitLimit.signal.removeEventListener("abort", end);
         stop();
         resolve();
       };
@@ -1725,15 +1738,43 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       };
       const timer = setTimeout(end, revokeWaitMs);
       const stop = pairing.store.subscribe(check);
-      void quitWaited.promise.then(end);
-      check();
+      quitLimit.signal.addEventListener("abort", end);
+      if (quitLimit.signal.aborted) end();
+      else check();
     });
-    const over = heard.then(async () => {
-      if (!waitsForYes(pairing)) return letGo(pairing, device()?.id ?? "", held);
-      await Promise.race([leaveWait(pairing, socket, device, revokeWaitMs), quitWaited.promise]);
-      await held.close();
-    });
-    endings = Promise.all([endings, over]);
+    const over = heard
+      .then(async () => {
+        const waiting = waitsForYes(pairing);
+        if (waiting) {
+          // An older engine without a key: keep the immediate try, never save an unpinned sign-in.
+          if (!key) {
+            await Promise.race([
+              leaveWait(pairing, socket, device, revokeWaitMs),
+              quitWaited.promise,
+            ]);
+            return;
+          }
+          await Promise.race([closeWait(pairing, socket, revokeWaitMs), quitWaited.promise]);
+          pairing.stop();
+        } else if (await letGo(pairing, device()?.id ?? "", null)) return;
+
+        const made = device();
+        if (!made || !key) return;
+        const entry = { engineId, key, deviceId: made.id, token: made.token };
+        // A connection still closing takes nothing. End the session on a fresh one.
+        if (
+          waiting &&
+          (await revokeCancelled(entry, dial, revokeWaitMs, quitLimit.signal).catch(() => false))
+        )
+          return;
+        await cancelled.remember(entry);
+      })
+      .finally(() => held.close());
+    endings.set(engineId, over);
+    const done = () => {
+      if (endings.get(engineId) === over) endings.delete(engineId);
+    };
+    void over.then(done, done);
   };
 
   /**
@@ -1858,6 +1899,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         Number(new URL(link.url).port || 80) === made.enginePort ? way(url, link.key!) : null,
       shows: (key) => showsKey(way(url, key)),
     };
+    const removeDial = (key: string) => way(url, key);
+    // The retry gets the normal time to sign in over SSH, even when that alone would have
+    // used up the whole wait on Cancel.
+    await endings.get(engineId);
+    await cancelled.retry(engineId, removeDial, FORWARD_TIMEOUT_MS + revokeWaitMs, signal);
+    if (signal.aborted || closed) {
+      await held.close();
+      return CONNECT_FAILED;
+    }
     const pairsOnPress = why === "add" || why === "again";
     const known = machine.kept?.key;
     let itsKey: string | undefined;
@@ -2005,7 +2055,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         over = true;
         // Still on its way there, as after a Cancel while `ssh` signs in: the code never goes.
         if (!sent) pairing.pause();
-        endMade(pairing, () => paired, held, socket);
+        endMade(pairing, () => paired, held, engineId, itsKey, removeDial, socket);
         refresh();
         return outcome in NOT_LET_IN ? NOT_LET_IN[outcome as keyof typeof NOT_LET_IN] : refused();
       } else {
@@ -2015,7 +2065,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     watching.end();
     if (next === null || device === null || signal.aborted || closed || machine.dropped) {
-      if (pairs && next !== null) endMade(next, () => device, held);
+      if (pairs && next !== null) endMade(next, () => device, held, engineId, itsKey, removeDial);
       else {
         if (next !== null) leave(next);
         await held.close();
@@ -3435,7 +3485,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       );
       // Every write either list was asked for, including any those endings asked: each lands whole
       // or not at all, so a quit cut short leaves each file as it was or as written.
-      await Promise.all([flushed, computers.written(), written(), endings]);
+      await Promise.all([flushed, computers.written(), written(), ...endings.values()]);
       clearTimeout(limit);
     },
   };
