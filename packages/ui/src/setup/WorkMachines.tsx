@@ -102,6 +102,7 @@ export function WorkPage({
   /** Leaves Settings, for a bot's own. */
   onClose: () => void;
 }) {
+  const bridge = useBridge();
   const bots = useBotsOn(machine);
   const { botsElsewhere, connection, engineAgents, accounts } = useClawtrateState();
   const decides = (botId: string) => {
@@ -117,7 +118,9 @@ export function WorkPage({
               <span className="settings-card-title other-wrap">
                 {W.twoConnected(machine.name)}.
               </span>
-              <small>{W.twoConnectedLine(machine.name, hereOf(connection))}</small>
+              <small>
+                {W.twoConnectedLine(machine.name, hereOf(connection, bridge.info.setup?.platform))}
+              </small>
             </span>
           ) : machine.connected ? (
             <State tone="ok" word={W.connectedWord} />

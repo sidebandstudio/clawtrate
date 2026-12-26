@@ -276,6 +276,12 @@ const hidden = (element: Element) =>
   element.hasAttribute("hidden") ||
   element.classList.contains("visually-hidden");
 
+/** A drag that stops before the diagram's source keeps the label without copying its button. */
+function diagramLabel(part: Element | DocumentFragment): string {
+  const alt = part.querySelector(".md-diagram-open img")?.getAttribute("alt");
+  return alt ? tag("p", textOf(alt)) : "";
+}
+
 /** One node of the selected part, as the clean form has it. `inCell`: inside a table's cell. */
 function fromDom(node: Node, inCell = false): string {
   if (node.nodeType === TEXT) {
@@ -295,8 +301,8 @@ function fromDom(node: Node, inCell = false): string {
   inTime();
   const name = node.tagName.toUpperCase();
   const inner = () => [...node.childNodes].map((child) => fromDom(child, inCell)).join("");
-  // A picture is its text alternative. (A diagram's picture is in a button, never copied; its
-  // source, drawn as code under it, is what a selection of it gives.)
+  if (name === "FIGURE" && node.classList.contains("md-diagram"))
+    return inner() || diagramLabel(node);
   if (name === "IMG") {
     const alt = node.getAttribute("alt");
     return alt ? textOf(alt) : "";
@@ -355,10 +361,20 @@ export function plainOfSelection(selection: Selection): string {
       : [];
   const stand = pictures.map((img) => {
     const text = img.ownerDocument.createTextNode(img.getAttribute("alt")!);
-    img.after(text);
+    // A range ending just after the picture would leave text inserted there outside it.
+    img.before(text);
     return text;
   });
   try {
+    // Chromium keeps the start of a mouse drag tied to the picture even after the range
+    // includes its new text. Set the same endpoints again, keeping a backwards drag backwards.
+    if (stand.length && range?.startContainer.childNodes[range.startOffset] === stand[0])
+      selection.setBaseAndExtent(
+        selection.anchorNode!,
+        selection.anchorOffset,
+        selection.focusNode!,
+        selection.focusOffset,
+      );
     // A no-break space is a space, as the browser's own copy writes it.
     return selection.toString().replaceAll("\u00a0", " ");
   } finally {
@@ -403,6 +419,9 @@ export function htmlOfSelection(
     const code = holders.findIndex((each) => each.tagName.toUpperCase() === "PRE");
     let html =
       code === -1 ? fromDom(fragment) : tag("pre", tag("code", textOf(codeText(fragment))));
+    // A selection inside the figure can clone just its button, leaving the figure here.
+    if (!html && at && isElement(at) && at.classList.contains("md-diagram"))
+      html = diagramLabel(fragment);
     for (const holder of holders.slice(code + 1)) {
       const name = holder.tagName.toUpperCase();
       if (name === "A") html = link(webAddress(holder.getAttribute("href")), html);

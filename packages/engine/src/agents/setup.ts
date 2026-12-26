@@ -107,6 +107,8 @@ import { copyOf, npmLaunch, UPDATES, type Copy, type CopyHost } from "./update.t
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
+/** How long a sign-in's own look for its program has, and again the check right before its start. */
+export const SIGN_IN_FIND_MS = 10_000;
 /** How recent a look at an agent must be for a client that follows the shell to get it without another. */
 export const FOLLOW_LOOK_MS = 60_000;
 /**
@@ -433,6 +435,7 @@ export type SignInAnswer =
       /**
        * With `signing-in`, when the one under way is for another of the agent's subscriptions: the
        * sentence that says which. An app from before shows a sign-in that didn't finish. With
+       * `could-not-start`, when the program wasn't found in time: the sentence that says so. With
        * `account-needed`: where the person can choose, for an app that has no such choice.
        */
       line?: string;
@@ -1413,7 +1416,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         // same deadline, since a PATH folder on a share may never answer.
         if (windows !== undefined) {
           const program = answer.found
-            ? await Promise.race([windowsSignInProgram(target.agent, env, windows), cutShort])
+            ? await Promise.race([
+                windowsSignInProgram(target.agent, env, windows, cut.signal),
+                cutShort,
+              ])
             : undefined;
           if (program === "cut" || cut.signal.aborted) return unfinished("timed-out");
           startsHere.set(target.agent, program !== undefined);
@@ -2083,12 +2089,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * (the first on the agents' PATH), the arguments exactly its sign-in's, the folder the engine's
    * home, and the environment exactly a session's (the agents' own, with a named subscription's
    * home variable, and on Windows what Codex's own launcher would set). It throws before anything
-   * starts.
+   * starts. `signal` ends its look for the program.
    */
   const checkSignIn = async (
     target: Target,
     launch: ProgramLaunch,
-    away = false,
+    away: boolean,
+    signal: AbortSignal,
   ): Promise<void> => {
     const sign = SIGN_INS[target.agent];
     // A home for a kind with no home of its own is never started.
@@ -2101,7 +2108,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const found =
       windows === undefined
         ? undefined
-        : await windowsSignInProgram(target.agent, session, windows);
+        : await windowsSignInProgram(target.agent, session, windows, signal);
     const program = windows === undefined ? await programOnPath(sign.program, env) : found?.path;
     // Away, its arguments are its away sign-in's, and nothing opens a browser here.
     const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : (found?.env ?? session);
@@ -2118,6 +2125,38 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       !sameEnv(launch.env, expected)
     )
       throw new Error("refusing a sign-in the engine doesn't start");
+  };
+
+  /** A sign-in not started, since the look for its program didn't end in time: it says so. */
+  const tooLate = (
+    { agent }: Target,
+    release: (outcome: { line: string }) => void,
+  ): SignInAnswer => {
+    const line = `Couldn't check ${AGENT_NAMES[agent]} in time. Try again.`;
+    release({ line });
+    return { result: "failed", reason: "could-not-start", line };
+  };
+  /**
+   * What `find` gives, or `late` after `SIGN_IN_FIND_MS`, or at once when `going` is stopped: a
+   * PATH folder on a share that is gone may never answer. `find` is told to stop looking then.
+   */
+  const foundInTime = async <T>(
+    going: SignIn,
+    find: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T | "late"> => {
+    const cut = new AbortController();
+    const late = new Promise<"late">((resolve) =>
+      cut.signal.addEventListener("abort", () => resolve("late"), { once: true }),
+    );
+    const stop = (): void => cut.abort();
+    const cancel = clock.after(SIGN_IN_FIND_MS, stop);
+    going.cancel.push(stop);
+    try {
+      return await Promise.race([find(cut.signal), late]);
+    } finally {
+      cancel();
+      going.cancel = going.cancel.filter((each) => each !== stop);
+    }
   };
 
   /**
@@ -2196,6 +2235,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (looked === "stopped" || going.over || closed)
       return { result: "failed", reason: "could-not-start" };
     const startable = looked.state === "not-signed-in" || looked.state === "unknown";
+    if (!looked.finished && looked.checkFailed === "timed-out") return tooLate(target, release);
     if (!looked.finished || !startable) {
       const there = looked.state === "ready" ? "already" : "not-found";
       release(looked.finished ? there : "could-not-start");
@@ -2233,10 +2273,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return deviceSignIn(target, going, adapter, chosen, release);
     }
     const away = going.away !== undefined;
-    const launch = await adapter
-      .signInLaunch?.(away ? { ...given, away } : given)
-      .catch(() => undefined);
+    const launch = await foundInTime(
+      going,
+      async (signal) =>
+        await adapter
+          .signInLaunch?.({ ...given, signal, ...(away && { away }) })
+          .catch(() => undefined),
+    );
     if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+    if (launch === "late") return tooLate(target, release);
     // Never started on a folder other than the one checked.
     if (stale(target)) {
       release();
@@ -2249,8 +2294,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (away) return pasteSignIn(target, going, launch, release);
     let child: SetUpChild;
     try {
-      await checkSignIn(target, launch);
+      const checked = await foundInTime(going, (signal) =>
+        checkSignIn(target, launch, false, signal),
+      );
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      if (checked === "late") return tooLate(target, release);
       // Checked again after the wait: never started on a folder other than the one checked.
       if (stale(target)) {
         release();
@@ -2287,12 +2335,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     target: Target,
     going: SignIn,
     launch: ProgramLaunch,
-    release: () => void,
+    release: (outcome?: SignInOutcome | { line: string }) => void,
   ): Promise<SignInAnswer> => {
     let child: AwayChild;
     try {
-      await checkSignIn(target, launch, true);
+      const checked = await foundInTime(going, (signal) =>
+        checkSignIn(target, launch, true, signal),
+      );
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      if (checked === "late") return tooLate(target, release);
       if (stale(target)) {
         release();
         return { result: "failed", reason: "could-not-start" };
@@ -2335,7 +2386,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     going: SignIn,
     adapter: AgentAdapter,
     input: DeviceSignInInput,
-    release: () => void,
+    release: (outcome?: SignInOutcome | { line: string }) => void,
   ): Promise<SignInAnswer> => {
     // A stop, or the engine closing, while it is still starting ends its program at once.
     const starting = new AbortController();
@@ -2344,9 +2395,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       () => ({ failed: "could-not-start" }) as const,
     );
     if ("failed" in answer) {
+      const { failed } = answer;
       const over = going.over || closed;
+      if (!over && failed === "find-late") return tooLate(target, release);
       release();
-      return { result: "failed", reason: over ? "could-not-start" : answer.failed };
+      const reason = over || failed === "find-late" ? "could-not-start" : failed;
+      return { result: "failed", reason };
     }
     const device = answer.started;
     if (going.over || closed) {

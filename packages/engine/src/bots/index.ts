@@ -1286,13 +1286,15 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
  * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
  * and links only. Answers what was left as it was. On Windows it waits for the program that makes
  * the links, which `signal` stops. It works only in the folder found to be the bot's: the one at
- * its path, by its ids, before and after its `bot.json` is read.
+ * its path, by its ids, before and after its `bot.json` is read. `noLinkAt` answers where none goes
+ * (`LibraryCopies.waiting`).
  */
 export async function linkBotSkills(
   root: string,
   id: string,
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
+  noLinkAt?: () => readonly string[],
 ): Promise<LeftSkill[]> {
   // A settings or library edit may already be making these links. A turn waits for
   // its helper before listing the skills, up to the helper's normal time limit.
@@ -1302,7 +1304,7 @@ export async function linkBotSkills(
     if (signal.aborted) return [];
   }
   try {
-    return await linkNow(root, id, calls, signal);
+    return await linkNow(root, id, calls, signal, noLinkAt);
   } catch (error) {
     return guard(label(id), () => {
       throw error;
@@ -1311,18 +1313,29 @@ export async function linkBotSkills(
 }
 
 /** A settings edit reports linking errors directly. Only Windows needs a separate program. */
-export function linkAfterSkillEdit(root: string, id: string): void {
-  if (process.platform === "win32") void linkBotSkills(root, id).catch(() => {});
-  else guard(label(id), () => linkNow(root, id));
+export function linkAfterSkillEdit(
+  root: string,
+  id: string,
+  noLinkAt?: () => readonly string[],
+): void {
+  if (process.platform === "win32") {
+    void linkBotSkills(root, id, undefined, undefined, noLinkAt).catch(() => {});
+  } else guard(label(id), () => linkNow(root, id, undefined, undefined, noLinkAt));
 }
 
-function linkNow(root: string, id: string, calls?: Partial<SkillCalls>, signal?: AbortSignal) {
+function linkNow(
+  root: string,
+  id: string,
+  calls?: Partial<SkillCalls>,
+  signal?: AbortSignal,
+  noLinkAt?: () => readonly string[],
+) {
   const before = SYSTEM_CALLS.stat(join(root, id));
   const { folder } = openBot(root, id);
   if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
     throw new BotError("invalid", "a folder changed while it was in use");
   }
-  return linkSkills(folder, calls, signal, { dev: before.dev, ino: before.ino });
+  return linkSkills(folder, calls, signal, { dev: before.dev, ino: before.ino }, noLinkAt?.());
 }
 
 /**
@@ -1488,6 +1501,9 @@ async function readNames(id: string, at: string, take: (name: string) => void): 
 /** A page of a folder all of whose names are gone once looked at is read again at most this often. */
 const FOLDER_PAGE_TRIES = 2;
 
+/** On Windows, how long the checks of one page's files may take in all; the rest are left out. */
+const FOLDER_CHECKS_MAX_MS = 30_000;
+
 /**
  * One folder of the bot's folder (its top for ""), a page of `limit` entries in the order of
  * their exact names after the exact name `after`: an entry identified as a link is listed as one,
@@ -1518,11 +1534,13 @@ export async function listBotFolder(
   });
   let disappeared = 0;
   let remaining: number | undefined;
+  let until: number | undefined;
   for (;;) {
     const release = process.platform === "win32" ? await holdFolders(id, folders) : undefined;
     let page;
     try {
-      page = await folderPage(id, folders, parts, after, limit);
+      until ??= performance.now() + FOLDER_CHECKS_MAX_MS;
+      page = await folderPage(id, folders, parts, after, limit, until);
     } finally {
       if (release) await release();
     }
@@ -1564,6 +1582,7 @@ async function folderPage(
   parts: readonly string[],
   after: string | null,
   limit: number,
+  until: number,
 ): Promise<
   | { entries: FolderEntry[]; next: string | null }
   | { skipThrough: string; count: number }
@@ -1608,7 +1627,9 @@ async function folderPage(
     const allPresent = found.size === limit;
     // The same page supplies @ suggestions. Check only this page, one file at a time.
     for (const [name, entry] of found) {
-      if (entry.isFile() && !(await checkFolderFile(folders, name, entry))) found.delete(name);
+      if (!entry.isFile()) continue;
+      const checked = performance.now() < until && (await checkFolderFile(folders, name, entry));
+      if (!checked) found.delete(name);
     }
     guard(label(id), () => confirmFolders(folders));
     if (!found.size && allPresent && kept.length > limit) {

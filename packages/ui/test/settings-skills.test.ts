@@ -60,6 +60,7 @@ function stateOf(bots: Bot[], more: Partial<ClawtrateState["connection"]> = {}):
       engine: true,
       library: true,
       gatewayId: "engine-1",
+      canOperate: true,
       canManage: true,
       ...more,
     },
@@ -1045,7 +1046,7 @@ describe("Settings › Skills", () => {
     expect(page.text(foot)).toContain("It changed again.");
   });
 
-  it("#4321: a device that only reads sees what's different and nothing to press; an engine from before offers none of it", async () => {
+  it("#4321: a Member sees what's different and nothing to press; an engine from before offers none of it", async () => {
     const library = { shared: [shared("tide", stands("wren", { changed: true }))], own: [] };
     const reading = await mount(library, {
       state: stateOf(BOTS, { libraryOwn: true, canManage: false }),
@@ -1058,6 +1059,28 @@ describe("Settings › Skills", () => {
     const before = await mount(library);
     await before.open("shared:s-tide");
     expect(before.shown()).not.toContain(W.see);
+  });
+
+  it("#2112: a device that may only read is told in a sentence that it can't open a bot's files; nothing is asked of the engine and nothing failed", async () => {
+    const library = { shared: [shared("tide", stands("wren", { changed: true }))], own: [] };
+    const only = { libraryOwn: true, canOperate: false, canManage: false };
+    const files = vi.fn(() => filesOf("Ask.", "a"));
+    const page = await mount(library, { state: stateOf(BOTS, only), files });
+    await page.open("shared:s-tide");
+    await page.press(`${W.see}: Wren`);
+    expect(page.shown()).toContain(W.different);
+    expect(page.shown()).toContain(
+      "This device can't open a bot's files, so it can't show what's different.",
+    );
+    expect(files).not.toHaveBeenCalled();
+    expect(page.shown()).not.toContain(W.comparing);
+    expect(page.shown()).not.toContain(W.again);
+    expect(page.all((node) => node.props.role === "alert")).toEqual([]);
+    // Once it may, the page it is on compares them.
+    await page.become(stateOf(BOTS, { ...only, canOperate: true }));
+    expect(files).toHaveBeenCalledTimes(2);
+    expect(page.shown()).not.toContain(W.cantOpen);
+    expect(page.shown()).toContain(W.nothing);
   });
 
   it("#4321: the same skill on several bots is joined from its row, with Undo; not where one of them can't be shared", async () => {

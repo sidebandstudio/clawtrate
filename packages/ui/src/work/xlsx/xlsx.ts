@@ -21,7 +21,7 @@ import {
   MAX_XLSX_TEXT,
 } from "@clawtrate/core";
 import { intIn, resolveTarget } from "../docx/docx.ts";
-import { elements, parseXml, xmlText, type XmlNode } from "../docx/xml.ts";
+import { elements, parseXml, unescape as unescapeXml, xmlText, type XmlNode } from "../docx/xml.ts";
 import { openZip, type Zip } from "../docx/zip.ts";
 import type { Table } from "../table.ts";
 
@@ -356,48 +356,87 @@ async function read(bytes: Uint8Array): Promise<Workbook> {
 
 // A sheet --------------------------------------------------------------------------------------
 
-const ROW = /<((?:[A-Za-z_][\w.-]*:)?row)\b([^>]*?)\/?>/g;
+// Track every element's depth. A quoted > does not close a tag, and comments, processing
+// instructions and CDATA can contain text that looks like a tag.
+const TAG =
+  /<!--|<\?|<!\[CDATA\[|<(\/?)([A-Za-z_][\w.:-]*)(?=[\s/>])([^<>"']*(?:(?:"[^"<]*"|'[^'<]*')[^<>"']*)*)>/g;
 /** One attribute and its value, in either quote, as the XML reader reads it (docx/xml.ts). */
 const ATTR = /\s*([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
 
 /**
- * A row tag's own `r`, its attributes taken one by one as the XML reader takes them: never from
- * another attribute's name or value.
+ * Read each attribute in turn so another attribute's name or value can't stand in for
+ * a row or cell's own `r`.
  */
-function rowNumberOf(attrs: string): string | undefined {
+function referenceOf(attrs: string): string | undefined {
   let r: string | undefined;
   ATTR.lastIndex = 0;
   for (let match = ATTR.exec(attrs); match; match = ATTR.exec(attrs))
     if (match[1] === "r") r = match[2] ?? match[3];
-  return r;
+  return r === undefined ? undefined : unescapeXml(r);
 }
 
 /**
  * The sheet's XML up to the rows the table view draws, closed so it parses, and the last row
  * number the whole sheet names. Only its text is scanned past those rows; nothing is kept of it.
  */
-export function sheetHead(text: string): { text: string; lastRow: number; merges: string | null } {
+export function sheetHead(text: string) {
   let count = 0;
+  let depth = 0;
+  let root: string | undefined;
+  let rootTag = "";
+  let data: string | undefined;
   let cutAt = -1;
   let lastRow = 0;
-  ROW.lastIndex = 0;
-  for (let match = ROW.exec(text); match; match = ROW.exec(text)) {
-    count += 1;
-    const row = intIn(rowNumberOf(match[2]!), 1, SHEET_ROWS);
-    lastRow = Math.max(lastRow, row ?? lastRow + 1);
-    if (count === MAX_TABLE_ROWS + 1) cutAt = match.index;
+  let needsAddress = false;
+  TAG.lastIndex = 0;
+  for (let match = TAG.exec(text); match; match = TAG.exec(text)) {
+    const [, closing, name, attrs = ""] = match;
+    if (!name) {
+      const end = match[0] === "<!--" ? "-->" : match[0] === "<?" ? "?>" : "]]>";
+      const at = text.indexOf(end, TAG.lastIndex);
+      if (at < 0) throw new XlsxUnreadable("unclosed markup");
+      TAG.lastIndex = at + end.length;
+      continue;
+    }
+    if (closing) {
+      depth -= 1;
+      if (depth === 1 && name === data) break;
+      if (depth === 2) needsAddress = false;
+      continue;
+    }
+    const parentDepth = depth;
+    const selfClosing = attrs.endsWith("/");
+    if (!selfClosing) depth += 1;
+    const tag = local(name);
+    if (parentDepth === 0) {
+      root = name;
+      rootTag = match[0];
+    } else if (parentDepth === 1 && tag === "sheetData") {
+      if (selfClosing) break;
+      data = name;
+    } else if (parentDepth === 2 && data && tag === "row") {
+      const row = intIn(referenceOf(attrs), 1, SHEET_ROWS);
+      needsAddress = row === null && !selfClosing;
+      lastRow = Math.max(lastRow, row ?? lastRow + 1);
+      count += 1;
+      if (count === MAX_TABLE_ROWS + 1) cutAt = match.index;
+    } else if (parentDepth === 3 && needsAddress && tag === "c") {
+      // With no number on the row, its first addressed cell places the whole row.
+      const ref = cellRef(referenceOf(attrs));
+      if (!ref) continue;
+      needsAddress = false;
+      lastRow = Math.max(lastRow, ref.row);
+    }
   }
-  if (cutAt < 0) return { text, lastRow, merges: null };
-  const data = /<((?:[A-Za-z_][\w.-]*:)?sheetData)\b/.exec(text)?.[1];
-  const root = /<(?![?!])([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)[\s>/]/.exec(text);
+  if (cutAt < 0) return { text, lastRow, truncated: false, merges: null };
   if (!data || !root) throw new XlsxUnreadable("no sheet data");
   // The merged ranges come after the rows: read on their own, with the root's namespaces.
   const merges = /<((?:[A-Za-z_][\w.-]*:)?mergeCells)\b[\s\S]*?<\/\1>/.exec(text.slice(cutAt))?.[0];
-  const rootTag = text.slice(root.index, text.indexOf(">", root.index) + 1);
   const spaces = rootTag.match(/\sxmlns(?::[\w.-]+)?="[^"]*"/g)?.join("") ?? "";
   return {
-    text: `${text.slice(0, cutAt)}</${data}></${root[1]}>`,
+    text: `${text.slice(0, cutAt)}</${data}></${root}>`,
     lastRow,
+    truncated: true,
     merges: merges ? `<merges${spaces}>${merges}</merges>` : null,
   };
 }
@@ -419,10 +458,22 @@ function sheetOf(
   let nextRow = 1;
   for (const row of data ? elements(data) : []) {
     if (local(row.name) !== "row") continue;
-    const rowNumber = intIn(row.attrs.r, 1, SHEET_ROWS) ?? nextRow;
+    const rowCells = elements(row);
+    let rowNumber = intIn(row.attrs.r, 1, SHEET_ROWS);
+    if (rowNumber === null) {
+      for (const c of rowCells) {
+        if (local(c.name) !== "c") continue;
+        const ref = cellRef(c.attrs.r);
+        if (ref) {
+          rowNumber = ref.row;
+          break;
+        }
+      }
+      rowNumber ??= nextRow;
+    }
     nextRow = rowNumber + 1;
     let nextCol = 1;
-    for (const c of elements(row)) {
+    for (const c of rowCells) {
       if (local(c.name) !== "c") continue;
       const ref = cellRef(c.attrs.r);
       const col = ref?.col ?? nextCol;
@@ -431,8 +482,11 @@ function sheetOf(
       if (value !== "") cells.push({ col, row: ref?.row ?? rowNumber, text: value });
     }
   }
-  const empty = cells.length === 0;
-  if (empty) return { table: { rows: [[""]], columns: 1, totalRows: 1, widest: 1 }, empty };
+  if (!cells.length)
+    return {
+      table: { rows: [], columns: 0, totalRows: head.lastRow, widest: 0 },
+      empty: !head.truncated,
+    };
   // The table starts at the first row and column the sheet uses.
   let firstRow = Infinity;
   let firstCol = Infinity;
@@ -489,7 +543,7 @@ function sheetOf(
         if (r !== from.row - firstRow || k !== from.col - firstCol) rows[r]![k] = "";
   }
   const totalRows = Math.max(keptRows, Math.max(head.lastRow, firstRow) - firstRow + 1);
-  return { table: { rows, columns, totalRows, widest }, empty };
+  return { table: { rows, columns, totalRows, widest }, empty: false };
 }
 
 /** A cell's text, as the file stored it. */

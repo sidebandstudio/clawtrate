@@ -139,7 +139,9 @@ export interface NamedReport {
  * the session. Each part below the folder is then looked at in turn, as the list is read, and no
  * link is followed: a path with a link on the way, the last part included, is outside, so it stays
  * outside once the link is gone, and so is one whose walk cannot say where it leads (`pathFacts`),
- * as when a folder on the way changes meanwhile; a work item that reported it so names it outside
+ * as when a folder on the way changes meanwhile (but one that only lacks the native check's answer
+ * keeps its path, and each list and read checks it again and gives nothing of it until that
+ * works); a work item that reported it so names it outside
  * from then on, however the folder changes, as it spelled it, and on Windows with a stream or
  * periods and spaces at the end of any part, and in another case or with any part in another
  * spelling where either is a short name, which any long one may have, unless the folder above a
@@ -319,7 +321,7 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     linkLookups += parts.length;
     try {
       const facts = pathFacts(folder, parts, seen, verify);
-      return facts.linked || facts.unsure === true;
+      return facts.linked || (facts.unsure === true && !facts.unchecked);
     } catch {
       return true;
     }

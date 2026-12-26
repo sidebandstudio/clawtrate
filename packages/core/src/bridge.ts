@@ -426,7 +426,9 @@ export type BridgeCommand =
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
-  | { type: "machineVerify"; homeId?: string }
+  // A first Add has no home yet. Match its SSH name and the check the window showed.
+  | { type: "machineVerify"; key: number; target: string; homeId?: never }
+  | { type: "machineVerify"; key: number; homeId: string; target?: never }
   // The engine's own update, run on that machine over SSH: for one too old to be asked
   // (`updateEngine`). It goes on as `engineUpdate` shows it. `stops`: the person was told which bots
   // at work it stops; without it, it starts only while none is at work.
@@ -5164,11 +5166,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
+      if (command.type === "otherComputerRead")
+        return { type: command.type, text: command.text, ...byOf(command.by) };
       return {
         type: command.type,
         text: command.text,
         ...byOf(command.by),
-        ...(command.type === "otherComputerRead" || command.homeId === undefined
+        ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
@@ -5385,9 +5389,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
+    case "machineVerify": {
+      const key = count(command.key, Number.MAX_SAFE_INTEGER, "check key");
+      if (command.homeId === undefined)
+        return {
+          type: command.type,
+          key,
+          target: shortText(command.target, MAX_SSH_NAME_CHARS, "machine"),
+        };
+      return { type: command.type, key, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    }
     case "machineRemove":
     case "machineForget":
-    case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machineUpdateEngine":

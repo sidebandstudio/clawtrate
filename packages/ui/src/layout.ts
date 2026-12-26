@@ -10,8 +10,14 @@ export const ONE_PANE_BELOW = 688;
 export const DOCK_FROM = 960;
 
 /** Observe only the part of a width the caller uses. A drag within a layout
- * shouldn't render the whole shell for every pixel the divider travels. */
-function useWidthValue<T>(ref: RefObject<HTMLElement | null>, select: (width: number) => T) {
+ * shouldn't render the whole shell for every pixel the divider travels. The observer
+ * answers at the end of a frame, so once `resizedBy` changes, the width is read before
+ * that frame starts. */
+function useWidthValue<T>(
+  ref: RefObject<HTMLElement | null>,
+  select: (width: number) => T,
+  resizedBy?: unknown,
+) {
   const [value, setValue] = useState<T | null>(null);
   useLayoutEffect(() => {
     const element = ref.current;
@@ -22,6 +28,10 @@ function useWidthValue<T>(ref: RefObject<HTMLElement | null>, select: (width: nu
     observer.observe(element);
     return () => observer.disconnect();
   }, [ref, select]);
+  useLayoutEffect(() => {
+    const width = ref.current?.getBoundingClientRect().width;
+    if (width !== undefined) setValue((measured) => (measured === null ? null : select(width)));
+  }, [ref, select, resizedBy]);
   return value;
 }
 
@@ -33,6 +43,7 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>): number | nu
   return useWidthValue(ref, pixels);
 }
 
-export function useMainLayout(ref: RefObject<HTMLElement | null>) {
-  return useWidthValue(ref, mainLayout);
+/** `settings`: whether Settings is shown, which can give the sidebar, and so this pane, another width. */
+export function useMainLayout(ref: RefObject<HTMLElement | null>, settings: boolean) {
+  return useWidthValue(ref, mainLayout, settings);
 }

@@ -262,6 +262,72 @@ describe("a spreadsheet, bounded", () => {
     expect(single.text).toBe(quoted(sheetHead(long).text));
   });
 
+  it("#1531: cell addresses place unnumbered rows and the cells that follow them", async () => {
+    const xml = sparse(10, () => "").replace(
+      "</sheetData>",
+      "<row><c><v>11</v></c></row></sheetData>",
+    );
+    const table = (await one(xml)).sheets[0]!.table;
+    expect(table.totalRows).toBe(11);
+    expect(table.rows[0]).toEqual(["1"]);
+    expect(table.rows.slice(9)).toEqual([["10"], ["11"]]);
+    const far = (await one(sparse(701, () => ""))).sheets[0]!.table;
+    expect(far.totalRows).toBe(701);
+    expect(far.rows).toEqual([["1"]]);
+  });
+
+  it("#1531: only rows inside sheet data count towards the preview limit", async () => {
+    const xml = sheetXml([[{ n: "1" }]])
+      .replace("<sheetData>", '<!-- <row r="800"/> --><sheetData>')
+      .replace(
+        "</sheetData>",
+        '<!-- <row r="900"/> --></sheetData><extLst><ext><row r="1000"/></ext></extLst>',
+      );
+    expect((await one(xml)).sheets[0]!.table.totalRows).toBe(1);
+  });
+
+  it("#1531: nested sheet data and rows leave the worksheet's own row limit intact", async () => {
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS + 1 }, (_, i) => [{ n: String(i + 1) }]),
+    )
+      .replace(
+        "<sheetData>",
+        '<sheetPr><extLst><ext xmlns:vendor="urn:example"><vendor:sheetData/></ext></extLst></sheetPr><sheetData>',
+      )
+      .replace("</row>", '<extLst><ext><row r="900"/></ext></extLst></row>');
+    const head = sheetHead(xml);
+    expect(head.truncated).toBe(true);
+    expect(head.lastRow).toBe(MAX_TABLE_ROWS + 1);
+    expect(head.text).not.toContain(`r="A${MAX_TABLE_ROWS + 1}"`);
+    const table = (await one(xml)).sheets[0]!.table;
+    expect(table.rows).toHaveLength(MAX_TABLE_ROWS);
+    expect(table.rows.at(-1)).toEqual([String(MAX_TABLE_ROWS)]);
+    expect(table.totalRows).toBe(MAX_TABLE_ROWS + 1);
+  });
+
+  it("#1531: XML character references put cells and rows at the decoded address", async () => {
+    const xml = sparse(10, () => "").replace('r="A10"', 'r="A&#49;0"');
+    const table = (await one(xml)).sheets[0]!.table;
+    expect(table.rows[9]).toEqual(["10"]);
+    expect(table.totalRows).toBe(10);
+    const far = sparse(701, (n) => (n === 1 ? 'r="1"' : 'r="&#x37;01"'));
+    expect(sheetHead(far).lastRow).toBe(701);
+  });
+
+  it("#1531: a sheet with no values before the row limit keeps its cutoff notice", async () => {
+    const blank = Array.from({ length: MAX_TABLE_ROWS }, () => []);
+    const xml = sheetXml([...blank, [{ n: "12" }]]).replace(
+      `<row r="${MAX_TABLE_ROWS + 1}"><c r="A${MAX_TABLE_ROWS + 1}">`,
+      '<row><c r="A701">',
+    );
+    const full = (await one(xml)).sheets[0]!;
+    expect(full.table.totalRows).toBe(701);
+    expect(full.table.rows).toEqual([]);
+    expect(full.empty).toBe(false);
+    const empty = (await one(sheetXml(blank))).sheets[0]!;
+    expect(empty.empty).toBe(true);
+  });
+
   it("F-651: a row's number is never taken from another attribute, its name or its value, and stays within a sheet's rows", async () => {
     // An r in an extension's namespace, and one inside an extension attribute's value.
     const tags = [`r='1' x14ac:note='r="700"'`, `x14ac:r="700" r='2'`];

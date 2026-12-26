@@ -36,15 +36,14 @@ import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
-import { folderOf, shownFolder, taskFileKey } from "./files-format.ts";
+import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
-import { Reader, type View } from "./Reader.tsx";
+import { Reader } from "./Reader.tsx";
 import {
   handedFiles,
   opens,
-  placeIn,
   placeOf,
   placeWords,
   rowOf,
@@ -53,6 +52,7 @@ import {
   type ReaderPlace,
 } from "./reader-steps.ts";
 import { comparableName } from "./artifact.ts";
+import { useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
   gatewayOf,
@@ -66,6 +66,7 @@ import {
   entryName,
   isDocument,
   sentEntries,
+  sentPlace,
   sentRowKey,
   shownSent,
   type SentDocument,
@@ -105,8 +106,7 @@ export type Level =
       /** On the engine, the other computer it was changed on (`TaskFile.worksOn`). */
       worksOn?: string;
       size: number | null;
-      view: View | null;
-      step: StepRef | null;
+      open: FileRequest | null;
       from: string | null;
     }
   | { kind: "artifact"; request: ArtifactRequest; from: string | null };
@@ -276,7 +276,10 @@ export function FilesTab({
   useEffect(() => {
     // A handed-over file is never part of the remembered place: it belongs to one gateway.
     rememberPlace(taskKey, {
-      stack: stack.filter((each) => each.kind !== "artifact"),
+      // A step chooses the view only for that press. A restored reader uses its saved place.
+      stack: stack
+        .filter((each) => each.kind !== "artifact")
+        .map((each) => (each.kind === "file" && each.open ? { ...each, open: null } : each)),
       scroll: scrolls.current,
     });
     onPathChange(
@@ -334,8 +337,7 @@ export function FilesTab({
           ? { name: request.path.split("/").pop()!, folder: folderOf(request.path) }
           : {}),
         size: null,
-        view: request.view,
-        step: request.step,
+        open: request,
         from: `task:${request.path}`,
       },
     ]);
@@ -398,10 +400,11 @@ export function FilesTab({
 
   // Previous and Next move through the files of the list the file was opened from (F-633): the
   // conversation, or "Sent in chat" (F-635).
+  useGoneChanges();
   const place =
     level.kind === "artifact" && level.request.taskKey === taskKey
       ? level.request.list === "files"
-        ? placeIn(sent.rows, level.request.file)
+        ? sentPlace(sent.rows, level.request.file)
         : placeOf(transcript, level.request)
       : null;
   // The other text files handed over in this task, to compare the open one with (F-638).
@@ -415,6 +418,15 @@ export function FilesTab({
         )
       : [];
   const stepFocus = useRef<Step | null>(null);
+  const lostStepFocus = useRef(false);
+  // Check before the buttons leave the page. A late read can remove them after a move.
+  const watchSteps = useCallback((controls: HTMLSpanElement | null) => {
+    if (!controls) return;
+    return () => {
+      lostStepFocus.current = controls.contains(document.activeElement);
+    };
+  }, []);
+  const announceStep = useRef<ArtifactRequest | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
     // A file the group opened, or one restored with its task, has no request in the pane.
@@ -422,12 +434,27 @@ export function FilesTab({
     choose();
     const moved = steppedRequest(level.request, target);
     if (artifactRequest) stepped.set(artifactRequest, moved);
-    stepFocus.current = to;
+    stepFocus.current = wide ? null : to;
+    announceStep.current = moved;
     focusNext.current = null;
     setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));
-    const at = from.at + (to === "previous" ? -1 : 1);
-    announce(`${target.file.name}, ${placeWords({ at, count: from.count })}`);
   };
+  // Announce the place the new reader shows. A gone file drops out of the count as we leave it.
+  useEffect(() => {
+    if (level.kind !== "artifact" || level.request !== announceStep.current) return;
+    announceStep.current = null;
+    const name = level.request.file.name;
+    announce(place ? `${name}, ${placeWords(place)}` : name);
+  }, [level, place, announce]);
+  // The only file left has no step buttons. Give it the same focus as a file opened directly.
+  const hasSteps = place !== null;
+  useLayoutEffect(() => {
+    const lost = lostStepFocus.current;
+    lostStepFocus.current = false;
+    if (hasSteps || wide || level.kind !== "artifact" || (!stepFocus.current && !lost)) return;
+    stepFocus.current = null;
+    focusNext.current = previewTarget();
+  }, [level, hasSteps, wide]);
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
@@ -498,7 +525,7 @@ export function FilesTab({
       watch.disconnect();
       release();
     };
-  }, [level]);
+  }, [level, hasSteps]);
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -627,8 +654,7 @@ export function FilesTab({
                     }
                   : {}),
                 size: file.size,
-                view: null,
-                step: null,
+                open: null,
                 from: null,
               },
               taskFileKey(file),
@@ -673,8 +699,7 @@ export function FilesTab({
                     path: entry.path,
                     ...(connection.engine ? { name: entry.name, folder: level.shown ?? "" } : {}),
                     size: entry.size,
-                    view: null,
-                    step: null,
+                    open: null,
                     from: null,
                   },
                   `folder:${entry.path}`,
@@ -684,8 +709,9 @@ export function FilesTab({
       )}
       {level.kind === "file" && (
         <Reader
-          key={`${levelKey(level)}:${request?.nonce ?? 0}`}
+          key={`${levelKey(level)}:${level.open?.nonce ?? 0}`}
           bridge={bridge}
+          visible={visible}
           source={
             level.source === "task"
               ? {
@@ -714,8 +740,8 @@ export function FilesTab({
           }
           list={level.source === "task" ? files.list : null}
           now={now}
-          initialView={level.view}
-          focusStep={level.step}
+          initialView={level.open?.view ?? null}
+          focusStep={level.open?.step ?? null}
           backLabel={backLabel(stack)}
           onBack={back}
           onShowInChat={onShowInChat && ((step) => onShowInChat(step, { path: level.path }))}
@@ -744,7 +770,12 @@ export function FilesTab({
           stepper={place ? { place, onStep: (to) => step(place, to) } : null}
           steps={
             place && (
-              <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
+              <ReaderSteps
+                place={place}
+                onStep={(to) => step(place, to)}
+                focusRef={stepFocus}
+                controlsRef={watchSteps}
+              />
             )
           }
         />
@@ -887,9 +918,7 @@ function TaskLevel({
   const all = list?.files ?? [];
   const unchecked = list?.unchecked ?? 0;
   const uncheckedNote = unchecked > 0 && (
-    <p className="files-note">
-      {unchecked} {unchecked === 1 ? "file" : "files"} couldn't be checked.
-    </p>
+    <p className="files-note">{uncheckedSentence(unchecked)}</p>
   );
   // A file being written that the list does not have yet shows at the top of Changed.
   const writingNew: TaskFile[] = unchecked
@@ -1102,11 +1131,23 @@ function TaskLevel({
   );
 
   const form = taskListForm(files);
+  // Until the task list arrives, only sent files and their pins are on screen.
+  const searchable = form === "list" ? total : entries.length;
+  const matches = form === "list" ? shown : sentRows.length + pinned.length;
+  const search = searchable > 0 && (
+    <LibrarySearch
+      key="search"
+      filter={filter}
+      onFilter={onFilter}
+      status={narrowed ? `${matches} of ${searchable} files` : null}
+    />
+  );
   if (form === "loading") {
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
-        {shown > 0 && (
+        {search}
+        {matches > 0 && (
           <div onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
@@ -1119,7 +1160,8 @@ function TaskLevel({
   if (form === "failed") {
     return (
       <>
-        {shown > 0 && (
+        {search}
+        {matches > 0 && (
           <div onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
@@ -1157,13 +1199,7 @@ function TaskLevel({
           </button>
         </div>
       )}
-      {total > 0 && (
-        <LibrarySearch
-          filter={filter}
-          onFilter={onFilter}
-          status={narrowed ? `${shown} of ${total} files` : null}
-        />
-      )}
+      {search}
       {total > 0 && shown === 0 && pinnedOnly && !filter.query.trim() ? (
         <div className="work-empty" data-testid="library-no-pins" ref={listRef}>
           <span className="empty-mark">
