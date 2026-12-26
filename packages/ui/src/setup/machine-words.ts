@@ -599,8 +599,9 @@ export const MACHINES_WORDS = {
     bots === 1 ? `Its working folder stays on ${name}.` : `Their working folders stay on ${name}.`,
   /** Two computers have connected as `name`: everywhere its connection is spoken of. */
   twoConnected: (name: string) => `Two computers have connected as ${name}`,
-  twoConnectedLine: (name: string) =>
-    `That can happen after a Mac is copied to a new one. Remove ${name} here, then connect the one you want to keep.`,
+  /** Said by the kind of this computer, `here`: the engine isn't told what `name` is. */
+  twoConnectedLine: (name: string, here: string) =>
+    `That can happen after a ${here === "this PC" ? "PC" : "Mac"} is copied to a new one. Remove ${name} here, then connect the one you want to keep.`,
   foldersOnBoth: (bots: number) =>
     `${bots === 1 ? "Its working folder stays" : "Their working folders stay"} on both computers, and each may hold work the other doesn't. Check both before you erase one.`,
   noBotsThere: (name: string, home: string) => `${name} stops running bots for ${home}.`,
