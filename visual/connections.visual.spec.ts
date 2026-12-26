@@ -75,6 +75,28 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("list"));
       });
 
+      test("#5506: Manage matches the Activity button's height and icon size and keeps a full touch target", async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme);
+        const activity = page.getByRole("button", { name: "Activity", exact: true });
+        const height = (await activity.boundingBox())!.height;
+        const icon = (await activity.locator(".icon").boundingBox())!;
+        await account(page, "desk@example.com");
+        const manage = page.getByRole("button", { name: "Manage Google" });
+        const box = (await manage.boundingBox())!;
+        expect(box).toMatchObject({ width: height, height });
+        expect(await manage.locator(".icon").boundingBox()).toMatchObject({
+          width: icon.width,
+          height: icon.height,
+        });
+        if (size.phone) {
+          // Just inside the 44px target, outside the visible circle.
+          await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2 + 21);
+          await expect(page.getByTestId("connections-more")).toBeVisible();
+        }
+      });
+
       test("#3635: an account with its bots, all off, and one waiting to be confirmed", async ({
         page,
       }) => {
