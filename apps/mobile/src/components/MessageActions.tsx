@@ -99,7 +99,7 @@ export { HeldContent } from "./Markdown.tsx";
 import { VerticalBarHost } from "./VerticalBar.tsx";
 import { ChatMenuButton, HeldMenu } from "./ChatMenuButton.tsx";
 import type { MenuActions } from "../presentation/chat-menu.ts";
-import { InlineQuoteBar } from "./ReplyQuotes.tsx";
+import { InlineQuoteBar, passageFill } from "./ReplyQuotes.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -1300,12 +1300,7 @@ export function ReplyBar({
         accessible
         testID={answer ? "answer-bar" : undefined}
         accessibilityLabel={text === undefined ? title : `${title}: ${text}`}
-        style={{
-          flex: 1,
-          borderLeftWidth: answer ? 0 : 2,
-          borderLeftColor: c["accent-line"],
-          paddingLeft: answer ? 0 : S["space-2"],
-        }}
+        style={answer ? { flex: 1 } : { flex: 1, ...passageFill(c) }}
       >
         <Txt
           size={S["text-sm"]}

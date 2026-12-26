@@ -1357,6 +1357,17 @@ describe("words in the quote bar (#5921)", () => {
     quiet("quote-excerpt");
   });
 
+  it("the message a reply answers sits on the same quiet fill above the box, with no coloured edge", async () => {
+    const { drawn } = await quoteChat();
+    await hold(drawn, theirs(drawn));
+    await choose("Reply");
+    const [target] = one(drawn, "reply-bar").findAll(
+      (node) => typeof node.type === "string" && node.props.accessible === true,
+    );
+    expect(target!.props.style).toMatchObject({ backgroundColor: LIGHT["bg-selected"] });
+    expect(target!.props.style.borderLeftWidth).toBeUndefined();
+  });
+
   it("#5921: a quote refused after the person went to another computer goes back to its own chat, with its comment", async () => {
     const { answer, drawn } = await quoteChat();
     await quoteInBar(drawn, "Is this right?");
