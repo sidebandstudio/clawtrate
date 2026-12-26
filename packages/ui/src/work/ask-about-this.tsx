@@ -211,7 +211,7 @@ export function useAskAboutThis({
     }
     const range = selection.getRangeAt(0);
     const saved = selectedPdf.current;
-    const same = saved?.matches(range) && body.contains(range.startContainer);
+    const same = saved !== null && saved.matches(range) && body.contains(range.startContainer);
     const quote = same ? saved.quote : selectionQuote(body, range, title);
     if (!same)
       selectedPdf.current =
