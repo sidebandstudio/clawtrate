@@ -144,12 +144,15 @@ import {
   onComposerSent,
   reachable,
   useFieldEmpty,
+  useWhyBack,
   type AddDraft,
   type AttachFiles,
   type NeedsYou,
   type Notice,
   SHORT_WINDOW,
 } from "./Composer.tsx";
+import { endWhy, sayWhy } from "./draft-why.ts";
+import { useWaitingSends, WaitingSends } from "./WaitingSends.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -3078,15 +3081,22 @@ export function Conversation({
   }, []);
 
   const taskKey = task?.key ?? null;
+  const whyKey = draftHome(`${draftScope ?? ""}|${taskKey ?? ""}`);
+  const whyHere = useWhyBack(whyKey);
+  // The chat's own draft, and its stand-in's: what came back to either may wait for the box.
+  const draftKeys = [whyKey, ...(standIn === null ? [] : [`${draftScope ?? ""}|${standIn}`])];
+  const waitingSends = useWaitingSends(draftKeys);
   const addNotice = useCallback(
-    (notice: Omit<Notice, "id">) => {
+    ({ back, ...notice }: Omit<Notice, "id">) => {
       if (!taskKey) return;
+      // Its words may come back long after the press, with this chat or all of this gone meanwhile.
+      if (back) return sayWhy(draftHome(`${draftScope ?? ""}|${taskKey}`), notice);
       setNotices((current) => [
         ...current,
         { ...notice, task: taskKey, id: `${Date.now()}:${Math.random()}` },
       ]);
     },
-    [taskKey],
+    [taskKey, draftScope],
   );
   const stopNotices: Notice[] =
     transcript && bot
@@ -3099,6 +3109,7 @@ export function Conversation({
   const hasLive =
     !!transcript &&
     (exchanges.length > 0 ||
+      waitingSends.length > 0 ||
       transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
@@ -3341,6 +3352,16 @@ export function Conversation({
           <ServiceWaitsContext.Provider value={serviceWaits}>
             <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
           </ServiceWaitsContext.Provider>
+          {connection.engine && (
+            <WaitingSends
+              waiting={waitingSends}
+              taskKey={task.key}
+              keys={draftKeys}
+              box={!closed && !othersChat}
+              connected={interactive && online && held === null}
+              onAnnounce={onAnnounce}
+            />
+          )}
           {folder && (
             <MissingFolder
               botId={bot.id}
@@ -3598,6 +3619,7 @@ export function Conversation({
                   },
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
+                ...whyHere,
               ]}
               needsYou={needs?.line ?? null}
               onReview={review}
@@ -3605,9 +3627,11 @@ export function Conversation({
               onDismissNotice={(id) => {
                 setNotices((current) => current.filter((notice) => notice.id !== id));
                 setDismissedStops((current) => new Set(current).add(id));
+                endWhy(whyKey, id);
               }}
               onClearNotices={() => {
                 setNotices((current) => current.filter((notice) => notice.task !== task.key));
+                endWhy(whyKey);
                 setDismissedStops((current) => {
                   const next = new Set(current);
                   for (const notice of stopNotices) next.add(notice.id);
