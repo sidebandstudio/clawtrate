@@ -146,6 +146,21 @@ export function gatewayWords(connection: ConnectionState): string {
   return trying && state === "Offline" ? OFFLINE_TRYING_AGAIN : state;
 }
 
+/** What the row of the computer the bots run on says of it, beside its `dot`. */
+export function hereWords(
+  connection: ConnectionState,
+  dot: ReturnType<typeof connectionDot>,
+): string {
+  if (connection.status === "connected") return "Running";
+  return (
+    backgroundFoot(connection) ??
+    backgroundUpdating(connection) ??
+    (dot === "error" && connection.status !== "error"
+      ? OTHER_WORDS.notResponding
+      : gatewayWords(connection))
+  );
+}
+
 type Section = SettingsSection;
 
 /** Each section's mark in the list; on the engine the Gateway's place is Computers. */
@@ -635,13 +650,7 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected"
-          ? "Running"
-          : (backgroundFoot(connection) ??
-            backgroundUpdating(connection) ??
-            (dot === "error" && connection.status !== "error"
-              ? OTHER_WORDS.notResponding
-              : gatewayWords(connection)))}
+        {hereWords(connection, dot)}
       </span>
     ),
     toNav,

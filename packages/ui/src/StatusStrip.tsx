@@ -131,6 +131,27 @@ const restartStrip = (text: string, long: boolean): Strip => ({
 });
 
 /**
+ * The strip while the engine is known to restart on its update, or null: this Mac's background
+ * bots, whoever began it and however long it takes, or any engine whose update this window follows.
+ * The line at the message box asks the same (`awayReason`).
+ */
+export function engineRestart(
+  { connection, engineUpdate }: Pick<ClawtrateState, "connection" | "engineUpdate">,
+  stage: WaitStage | null,
+): Strip | null {
+  if (!connection.engine || unreachedWords(connection)) return null;
+  if (backgroundRestarting(connection))
+    return restartStrip(
+      BACKGROUND_WORDS.restarting,
+      connection.backgroundEngine?.update?.long === true,
+    );
+  if (backgroundStopped(connection) || engineUpdate?.phase !== "restarting") return null;
+  const tries = connection.status === "connecting" || connection.status === "reconnecting";
+  if (!tries || stage === null || stage === "unreached" || stage === "stopped") return null;
+  return restartStrip(restartingSaid(connection), engineUpdate.long === true);
+}
+
+/**
  * The one strip for the conversation, from state the shell already has. The
  * footer's dot and words and the composer read the same connection state, so
  * the three always agree.
@@ -170,14 +191,10 @@ export function stripFor(
       ...(otherComputer?.lan && { whole: true as const }),
       ...(unreached.settings && { settings: true as const }),
     };
-  // This Mac's background bots, the app on them: their engine restarts on its update, whoever began
-  // it, however long that takes.
-  if (backgroundRestarting(connection))
-    return restartStrip(
-      BACKGROUND_WORDS.restarting,
-      connection.backgroundEngine?.update?.long === true,
-    );
-  // Their engine stopped.
+  // Nothing to press: the client tries again every second until the engine is back.
+  const restart = engineRestart(state, stage);
+  if (restart) return restart;
+  // This Mac's background bots, the app on them: their engine stopped.
   if (backgroundStopped(connection))
     return {
       tone: "danger",
@@ -225,12 +242,8 @@ export function stripFor(
           countdown: false,
         };
       // On the engine, one calm wait through every try: its bot at work, no countdown, and
-      // Retry now as before. The restart of its own update is said as such, with nothing to
-      // press: the client tries again every second until the engine is back.
+      // Retry now as before.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
-        const update = state.engineUpdate;
-        if (update?.phase === "restarting")
-          return restartStrip(restartingSaid(connection), update.long === true);
         return {
           tone: "busy",
           text: waitLine(stage, machineName(connection)),
