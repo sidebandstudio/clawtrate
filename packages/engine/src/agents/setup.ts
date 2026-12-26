@@ -2062,9 +2062,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (signIn.over) return;
       // Its folder replaced: retired, with no look of the one now there.
       if (stale(target)) return dropStale(target, signIn);
-      const looked = await look(target);
+      const signedIn = (looked: LookResult) => looked.finished && looked.state === "ready";
+      // One under way began before that, so it may have missed what was saved: only its yes counts.
+      const early = looks.has(lookKey(target));
+      let ready = signedIn(await look(target));
+      if (early && !ready && !signIn.over) ready = signedIn(await look(target));
       if (signIn.over) return;
-      const ready = looked.finished && looked.state === "ready";
       if (!ready && how === "completed") {
         signIn.cancel.push(
           clock.after(SIGN_IN_DONE_WAIT_MS, () => endSignIn(target, signIn, "failed", false)),
