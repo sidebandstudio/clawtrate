@@ -26,6 +26,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import * as helper from "../src/bots/hold-windows.ts";
 import { FILE_GONE, FILE_UNREADABLE, startEngine } from "../src/index.ts";
 import { changeNamer } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
@@ -340,7 +341,6 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
   }, 40_000);
 
   it("#2111: a turn prepares file reports before opening the session and releases them at the end", async () => {
-    const helper = await import("../src/bots/hold-windows.ts");
     const { prepareReports } = helper;
     const calls: string[] = [];
     const prepare = vi.spyOn(helper, "prepareReports").mockImplementation(async () => {
