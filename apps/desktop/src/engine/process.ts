@@ -3,6 +3,7 @@
 // starts it again when it ends unasked, and stops it when the app quits.
 import { serveComputer, type ComputerReply } from "./computer.ts";
 import type { ComputerHost } from "@clawtrate/engine";
+import { startBlocked } from "@clawtrate/engine/update-words";
 import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine/file-not-removed";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
@@ -475,6 +476,8 @@ export function heldDetail(
       const here = platform === "darwin" ? "this Mac" : "this computer";
       return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
     }
+    const blocked = startBlocked(held.reason);
+    if (blocked !== undefined) return `${blocked} Try again.`;
     const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
     return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
   }
