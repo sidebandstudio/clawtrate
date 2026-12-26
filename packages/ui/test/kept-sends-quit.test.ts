@@ -285,3 +285,57 @@ it("#5864: a reply in a thread and a message, both on their way at the same quit
   await repliesNow.leave();
   await bedsNow.leave();
 }, 40_000);
+
+it("#5864: a quit puts nothing in the box, and the next start puts back only what didn't arrive, once and in the order it was sent", async () => {
+  const line = { dead: false };
+  const first = await engine([[], [], []]);
+  const me = await peer(first.address, { withhold: () => line.dead });
+  const ada = await bot(me, "Ada");
+  const { key } = await me.apply({ type: "newTask", botId: ada, label: "Beds" });
+  const app = await start(me);
+  const beds = await app.chat(ada, key);
+  // Its answer is on its way back as the engine goes silent: the page can't know that it arrived.
+  me.hold.when = () => true;
+  await beds.send("Water the beds");
+  await expect
+    .poll(() => me.hold.frames.some(({ frame }) => frame.t === "result"), { interval: 5 })
+    .toBe(true);
+  line.dead = true;
+  await beds.send("Then rake them");
+  await beds.send("Then feed them");
+  await app.quit();
+  // Not in the box as the page ends, nor on the disk as typed words.
+  expect([beds.words(), app.said]).toEqual(["", []]);
+  const drafts = () => [...kept].filter(([name]) => name.startsWith("clawtrate.draft."));
+  expect(drafts()).toEqual([]);
+  expect(sendings()).toHaveLength(3);
+  await beds.leave();
+  await first.close();
+
+  const next = await engine([[], [], [], []], { home: first.home });
+  const later = await peer(next.address);
+  await until(later.client, (state) => state.tasksByBot[ada]?.length);
+  const why = {
+    title: "This message wasn't sent.",
+    reason: "Clawtrate closed before it went out. It's back here.",
+  };
+  const again = await start(later);
+  const now = await again.chat(ada, key);
+  await waitUntil(() => sendings().length === 0, "all three messages");
+  expect(now.words()).toBe("Then rake them\nThen feed them");
+  expect(again.said).toEqual([why, why]);
+  expect(inChat(later, key)).toEqual(["Water the beds"]);
+  await again.quit();
+  await now.leave();
+
+  // They are a draft from here on: another start finds them as they are.
+  const last = await peer(next.address);
+  await until(last.client, (state) => state.tasksByBot[ada]?.length);
+  const third = await start(last);
+  const still = await third.chat(ada, key);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(still.words()).toBe("Then rake them\nThen feed them");
+  expect(third.said).toEqual([]);
+  expect(inChat(last, key)).toEqual(["Water the beds"]);
+  await still.leave();
+}, 40_000);
