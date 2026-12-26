@@ -68,8 +68,8 @@ export function SelectText({
     bot: string;
     /** The composer holds nothing else: Send may go with the passage alone. */
     offersSend: () => boolean;
-    /** False when the draft can't take another. */
-    onAdd: (passage: Passage, comment: string) => boolean;
+    /** Why the draft didn't take it, or null once added. */
+    onAdd: (passage: Passage, comment: string) => string | null;
     /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
     onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
@@ -191,8 +191,9 @@ export function SelectText({
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    if (quote.onAdd(quoting.passage, comment)) onClose();
-                    else setQuoteNote(QUOTE_WORDS.full);
+                    const refused = quote.onAdd(quoting.passage, comment);
+                    if (refused === null) onClose();
+                    else setQuoteNote(refused);
                   }}
                 />
                 {quoting.sends && (

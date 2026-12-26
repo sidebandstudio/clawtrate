@@ -772,7 +772,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const rows = new Map<string, DraftPreview>();
       for (const key of order) {
         if (gatewayOf(key) !== engineId || taskOf(key).startsWith("field:new:")) continue;
-        const text = bodyOf(chips.get(key) ?? null, get(key)).trim();
+        // Typed for a secret, the words show only in the box (#5923).
+        const text = answerOf(answers.get(key))?.secret
+          ? "Unsent answer"
+          : bodyOf(chips.get(key) ?? null, get(key)).trim();
         if (text || getTaskKeys(key).length)
           rows.set(taskOf(key), { text, at: edited.get(key) ?? 0 });
       }

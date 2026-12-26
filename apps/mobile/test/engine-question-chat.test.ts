@@ -16,6 +16,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
 import { createDrafts } from "../src/drafts.ts";
+import { homeWork } from "../src/lists.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
@@ -1009,6 +1010,36 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await press(one(renderer, "add-to-chat"));
     expect(textOf(one(renderer, "add-to-chat-note"))).toBe(refused);
     expect(all(renderer, "select-text")).toHaveLength(1);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5923: a task's row says Unsent answer for words typed for a secret, which the box still shows", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, runtime, chat } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    const { state } = chat.me.client;
+    const rows = runtime.drafts.list(state.connection.gatewayId);
+    expect(rows.get(chat.key)?.text).toBe("Unsent answer");
+    const row = homeWork(state, {}, rows).all.find((each) => each.key === chat.key);
+    expect(row?.preview).toBe("Unsent answer");
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5923: while words typed for a secret stand in the box, Add to draft adds no quote and says so", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await act(async () =>
+      one(renderer, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: 5 } },
+      }),
+    );
+    await press(one(renderer, "select-quote"));
+    await press(one(renderer, "quote-add"));
+    expect(textOf(one(renderer, "quote-note"))).toBe("Send or clear the answer in the box first.");
+    expect(all(renderer, "quote-sheet")).toHaveLength(1);
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
   });
 

@@ -526,13 +526,17 @@ export function useMessageActions({
           replying: replying?.draft === draft,
         }),
       onAdd: (passage: Passage, comment: string) =>
-        addQuote(place, {
-          title: botName,
-          where: null,
-          text: passage.text,
-          cut: passage.cut,
-          reply: { messageId, at: passage.at, comment },
-        }) === "added",
+        drafts.secret(draft)
+          ? SECRET_IN_BOX
+          : addQuote(place, {
+                title: botName,
+                where: null,
+                text: passage.text,
+                cut: passage.cut,
+                reply: { messageId, at: passage.at, comment },
+              }) === "added"
+            ? null
+            : QUOTE_WORDS.full,
       // Only the passage and its comment go: no words, files or links of the draft. `shown`: the
       // bar or sheet it was sent from is still there to say why it didn't go.
       onSend: async (passage: Passage, comment: string, shown: () => boolean) => {
