@@ -490,13 +490,25 @@ export class OwnSettings {
   }
 
   /**
-   * Whether a call that asks nobody names a listed place on another computer: by its last name
-   * alone, as nothing there is looked at.
+   * Whether the whole path with these `names` ends as a listed file's does: one of `.claude`'s only
+   * in a folder of that name, as many a program has a `settings.json`.
+   */
+  #endsAsListed(names: readonly string[]): boolean {
+    const [last = "", above = ""] = names.toReversed();
+    return this.#files.some((file) => {
+      const [folder, name] = namesOf(file).slice(-2);
+      return isNameOf(last, name!) && (folder !== ".claude" || isNameOf(above, folder));
+    });
+  }
+
+  /**
+   * Whether a call that asks nobody names a listed place on another computer: by how its path ends,
+   * as nothing there is looked at.
    */
   namesThere(what: Reaching): boolean {
     const look = "path" in what ? this.#near() : this.#nearIn();
     const byName = (path: string) =>
-      look.other(path) !== undefined && this.#endsListed(namesOf(path).slice(1));
+      look.other(path) !== undefined && this.#endsAsListed(namesOf(path).slice(1));
     return this.#found(what, { ...look, byName }) !== "none";
   }
 

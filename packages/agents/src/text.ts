@@ -27,13 +27,19 @@ export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
 const BREAKS = new RegExp(NOT_ONE_LINE.source, "gu");
 
 /**
+ * An agent's words made one line, so that none of them stands on a card like one of the engine's own
+ * lines there.
+ */
+export const oneLine = (value: string): string =>
+  value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
+
+/**
  * Every text taken from a program, made one line and cut: to `max` characters as a person sees
  * them, then to as many code points, since one character can hold any number of marks. Empty when
  * nothing of it is left.
  */
 export function cleanText(value: string, max: number): string {
-  const line = value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
-  const seen = graphemes(line).slice(0, max).join("");
+  const seen = graphemes(oneLine(value)).slice(0, max).join("");
   return [...seen].slice(0, max).join("").trim();
 }
 

@@ -2,7 +2,7 @@
 // another computer. These run on any system, with Windows' path rules in place of its own and a
 // made-up disk: any look at another computer is written down and fails.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { heldFolder, settingsRefusalText } from "../../src/claude/plain.ts";
+import { heldFolder, settingsRefusalOf, settingsRefusalText } from "../../src/claude/plain.ts";
 
 vi.mock("node:path", async (original) => {
   const { win32 } = (await original()) as { win32: object };
@@ -111,6 +111,15 @@ describe("a bot that asks before changes, as it starts", () => {
       { "C:\\src\\.git": `${AWAY}\\r\\.git` },
     ],
     ["a link for .git", {}, { [`${BOT}\\.git`]: AWAY }],
+  ])(
+    "#NNNN: doesn't start with its git data on another computer, and nothing looks there: %s",
+    async (_, files, links) => {
+      expect(await start(files, links)).toBe("git-elsewhere");
+      expect(disk.looked).toEqual([]);
+    },
+  );
+
+  it.each([
     ["a link for .claude", {}, { [OWN]: AWAY }],
     ["a link for its settings file", {}, { [`${OWN}\\settings.json`]: `${AWAY}\\s.json` }],
     ["one for its own settings file", {}, { [`${OWN}\\settings.local.json`]: `${AWAY}\\s.json` }],
@@ -124,8 +133,13 @@ describe("a bot that asks before changes, as it starts", () => {
 
   it("#NNNN: is told so in words a person can act on", () => {
     expect(settingsRefusalText("Pip", "elsewhere")).toBe(
-      "Pip's folder takes its settings from another computer, so they can't be checked. Keep them in the folder itself, or turn off Ask before changes.",
+      "Pip's folder takes its settings from another computer, so Clawtrate can't check them. Put them in the bot's own folder, then try again.",
     );
+    expect(settingsRefusalText("Pip", "git-elsewhere")).toBe(
+      "Pip's folder keeps its git data on another computer, so Clawtrate can't check the settings there. Use a folder with its git data on this computer, then try again.",
+    );
+    for (const refusal of ["elsewhere", "git-elsewhere"])
+      expect(settingsRefusalOf(refusal)).toBe(refusal);
   });
 
   it.each([

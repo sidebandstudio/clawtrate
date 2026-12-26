@@ -14,9 +14,15 @@ import {
   SKILL_COMMAND_THERE,
 } from "../src/claude/asks.ts";
 import { askThere, describeAsk } from "../src/codex/requests.ts";
-import { otherComputerWords, sharesIn, withoutWritten } from "../src/other-computers.ts";
+import {
+  ACCESS_BLOCKED,
+  otherComputerWords,
+  sharesIn,
+  withoutWritten,
+} from "../src/other-computers.ts";
 import { leadsOut, type Lookups, near } from "../src/paths.ts";
 import { ruleRefusal } from "../src/rule-check.ts";
+import type { Blocked } from "../src/rules.ts";
 import {
   commandWords,
   OWN_SETTINGS_REFUSAL,
@@ -514,7 +520,17 @@ describe("a bot with full access on a working computer", () => {
     expect(await run("Bash", { command: "ls" }, "\\\\nas.example\\docs")).toEqual({});
   });
 
-  it("#NNNN: is refused a change that names one of its settings files there, by the name alone", async () => {
+  it.each([
+    "\\\\nas.example\\p\\.vscode\\settings.json",
+    "\\\\nas.example\\p\\app\\settings.json",
+    "\\\\nas.example\\p\\app\\settings.local.json",
+    "shared\\settings.json",
+  ])("#NNNN: may change another program's settings there: %s", async (path) => {
+    expect(await run("Write", { file_path: path, content: "x" })).toEqual({});
+    expect(await run("Bash", { command: `echo x > '${path}'` })).toEqual({});
+  });
+
+  it("#NNNN: is refused a change that names one of its settings files there, by its name", async () => {
     const there = "\\\\localhost\\C$";
     for (const path of [
       `${there}\\work\\work.json`,
@@ -523,7 +539,10 @@ describe("a bot with full access on a working computer", () => {
       `${there}\\work\\work.json.`,
       `${there}\\bots\\pip\\bot.json`,
       `${there}\\bots\\pip\\.claude\\settings.json`,
+      `${there}\\bots\\pip\\.claude\\settings.local.json`,
+      `${there}\\bots\\pip\\CLAUDE~1\\SETTIN~1.JSO`,
       "shared\\bot.json",
+      "shared\\.claude\\settings.json",
     ]) {
       expect(await run("Write", { file_path: path, content: "x" }), path).toBe("refused");
       expect(await run("Bash", { command: `echo x > '${path}'` }), path).toBe("refused");
@@ -730,11 +749,16 @@ describe("a card's words for another computer", () => {
 
 describe("a question of Codex's", () => {
   const own = new OwnSettings(BOT);
+  const rows: Blocked[] = [];
+  beforeEach(() => void (rows.length = 0));
   const put = (method: string, params: object, { hook = false, over = () => false } = {}) => {
     const about = { turnId: "t", itemId: "item-1", cwd: BOT, ...params };
     const changed = () => ["\\\\nas.example\\docs\\a.txt"];
     const ask = describeAsk(method, about, own, undefined, changed)!;
-    return askThere(ask, method, about, own, { folder: BOT, changed, hook, over });
+    return askThere(ask, method, about, own, {
+      ...{ folder: BOT, changed, hook, over },
+      blocked: (row) => rows.push(row),
+    });
   };
   const asked = (...given: Parameters<typeof put>) => {
     const ask = put(...given);
@@ -821,6 +845,8 @@ describe("a question of Codex's", () => {
     ["a path that isn't whole", wants({ read: [DOCS, "shared\\a.txt"] })],
     ["a path that climbs", wants({ read: [`${DOCS}\\a\\..\\..\\b\\c`] })],
     ["a wildcard", wants({ read: [`${DOCS}\\*`] })],
+    ["a part that ends in a dot", wants({ read: [`${DOCS}\\plans.\\a.txt`] })],
+    ["a part that ends in a space", wants({ read: [DOCS, `${DOCS}\\plans `] })],
     ["something unknown", wants({ read: [DOCS], execute: [DOCS] })],
     [
       "more than a card shows",
@@ -837,7 +863,15 @@ describe("a question of Codex's", () => {
     expect(put(access, params, { hook: true })).toMatchObject({
       refused: { why: expect.stringMatching(/may only name places to read or to write/u) },
     });
+    expect(rows).toEqual([ACCESS_BLOCKED.unclear, ACCESS_BLOCKED.unclear]);
     expect(disk.looked).toEqual([]);
+  });
+
+  it("#NNNN: for more access is refused when its check goes wrong, with no word of an answer", async () => {
+    const { reply } = asked(access, wants({ read: [DOCS] }));
+    vi.spyOn(own, "checkThere").mockRejectedValueOnce(new Error("broken"));
+    expect(await reply([{ optionId: "accept" }])).toEqual({ permissions: {}, scope: "turn" });
+    expect(rows).toEqual([ACCESS_BLOCKED.failed]);
   });
 
   it("#NNNN: for more access on this computer alone stays as it is", () => {
@@ -860,6 +894,7 @@ describe("a question of Codex's", () => {
     const { reply } = asked(command, { command: `echo {} > '${to}'` });
     disk.yes = ["localhost"];
     expect(await reply([{ optionId: "accept" }])).toEqual({ decision: "decline" });
+    expect(rows).toEqual([]);
   });
 
   it("#NNNN: stays as it is on this computer", () => {
@@ -880,12 +915,15 @@ describe("a Codex bot's run", () => {
     };
     const card = (id: string) =>
       codex.events.of("request").findLast((event) => event.id === id && event.status === "open");
-    const wants = (path: string, id: string) => {
+    const wants = (path: string, id: string, access: "read" | "write" = "read") => {
       codex.say(
         "item/permissions/requestApproval",
         {
           ...{ itemId: `item-${id}`, cwd: BOT, reason: null },
-          permissions: { network: null, fileSystem: { read: [path], write: null } },
+          permissions: {
+            network: null,
+            fileSystem: { read: null, write: null, [access]: [path] },
+          },
         },
         id,
       );
@@ -921,8 +959,35 @@ describe("a Codex bot's run", () => {
     await begin("turn-1");
     expect(wants(`${DOCS}\\*`, "a")).toBeUndefined();
     expect(codex.answers.get("a")).toEqual({ permissions: {}, scope: "turn" });
+    // The chat says what was asked and why not, in words that another computer's engine has too.
+    const row = codex.events.of("work_item").findLast(({ status }) => status === "failed");
+    expect(row).toMatchObject({ turnId: "turn-1", blocked: ACCESS_BLOCKED.unclear });
+    expect(blockedBy(undefined, row?.blocked?.rule)).toEqual(ACCESS_BLOCKED.unclear);
     await session.close();
   });
+
+  it.each([
+    ["the bot's settings files are there", "\\\\localhost\\C$\\bots\\pip", "localhost", "settings"],
+    ["that computer doesn't answer", "\\\\still.example\\docs", "still.example", "silent"],
+  ] as const)(
+    "#NNNN: shows in the chat why a yes gave no access: %s",
+    async (_, path, name, why) => {
+      const { codex, session, begin, wants } = await open();
+      await begin("turn-1");
+      expect(wants(path, "a", "write")).toBeDefined();
+      Object.assign(disk, {
+        yes: [name],
+        ...(why === "silent" && { answers: new Promise(() => {}) }),
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await session.respond({ requestId: "a", answer: { optionId: "accept" } });
+      await vi.advanceTimersByTimeAsync(10_000).finally(() => vi.useRealTimers());
+      expect(codex.answers.get("a")).toEqual({ permissions: {}, scope: "turn" });
+      const rows = codex.events.of("work_item").filter(({ blocked }) => blocked !== undefined);
+      expect(rows).toMatchObject([{ status: "failed", blocked: ACCESS_BLOCKED[why] }]);
+      await session.close();
+    },
+  );
 
   it("#NNNN: has no yes go out once it was stopped", async () => {
     const { codex, session, begin, wants } = await open();

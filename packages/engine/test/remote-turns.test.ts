@@ -2982,13 +2982,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       new FolderSettingsError(".claude/settings.json"),
       /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
     ],
-    [
-      new FolderSettingsError("unchecked"),
-      /'s folder can't be checked right now\. Try again, or turn off Ask before changes\./,
-    ],
+    [new FolderSettingsError("unchecked"), /'s folder can't be checked right now\. Try again\."/],
     [
       new FolderSettingsError("elsewhere"),
-      /'s folder takes its settings from another computer, so they can't be checked\./,
+      /'s folder takes its settings from another computer, so Clawtrate can't check them\. Put them in the bot's own folder, then try again\./,
+    ],
+    [
+      new FolderSettingsError("git-elsewhere"),
+      /'s folder keeps its git data on another computer, so Clawtrate can't check the settings there\. Use a folder with its git data on this computer, then try again\./,
     ],
   ])(
     "#5080: a bot that asks before changes says why it doesn't start on another computer, %#",

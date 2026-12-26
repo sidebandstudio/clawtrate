@@ -46,7 +46,7 @@ import type {
   RequestEvent,
   RequestOption,
 } from "../adapter.ts";
-import { computerOf, otherComputerWords } from "../other-computers.ts";
+import { ACCESS_BLOCKED, computerOf, otherComputerWords } from "../other-computers.ts";
 import {
   homeOf,
   isFileInside,
@@ -89,7 +89,7 @@ import {
   type EngineServer,
 } from "../engine-tools.ts";
 import { cronDateWords, cronWords } from "../schedule-words.ts";
-import { cleanText, offerWords, plainly, shownPath } from "../text.ts";
+import { cleanText, offerWords, oneLine, plainly, shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
@@ -133,7 +133,8 @@ const UNCHECKED_BLOCKED: Blocked = {
 
 /**
  * What a row says of a call `rule` refused on another machine, in this engine's own words: `rule`
- * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the four above. Else none.
+ * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the four above or of
+ * `ACCESS_BLOCKED`. Else none.
  */
 export const blockedBy = (rules: BotRules | undefined, rule: unknown): Blocked | undefined =>
   [
@@ -141,6 +142,7 @@ export const blockedBy = (rules: BotRules | undefined, rule: unknown): Blocked |
     TOO_LONG_BLOCKED,
     NO_ANSWER_BLOCKED,
     UNCHECKED_BLOCKED,
+    ...Object.values(ACCESS_BLOCKED),
     ...(rules?.deny ?? []).map((each) => ({ what: deniedWords(each), rule: denyRule(each) })),
     ...(rules?.writeOnly ? [{ what: "changing files", rule: writeOnlyRule(rules.writeOnly) }] : []),
   ].find((each) => each.rule === rule);
@@ -1919,13 +1921,11 @@ function approvalAction(
   if (toolName.startsWith("mcp__")) return { kind: "tool", tool: toolName };
   const exact = { exact: true } as const;
   if (typeof input.command === "string" && input.command.trim() !== "") {
-    const { description } = input;
+    const reason = typeof input.description === "string" ? oneLine(input.description) : "";
     return {
       kind: "command",
       command: input.command,
-      ...(typeof description === "string" && description.trim() !== ""
-        ? { reason: description.trim() }
-        : {}),
+      ...(reason !== "" && { reason }),
       ...(unchecked ? {} : exact),
     };
   }

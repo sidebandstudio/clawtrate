@@ -30,6 +30,29 @@ describe("F-721: what a Codex approval asks to do", () => {
     ).toEqual({ kind: "command", command: "ls -la" });
   });
 
+  it.each(["\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"])(
+    "#NNNN: has Codex's reason in one line, so none of it looks like Clawtrate's own: %j",
+    (end) => {
+      const own = "If you allow this, it lasts until the end of this run.";
+      const reason = ["Tidy up", own, "Thanks"].join(end);
+      const asks = (method: string, more: object) =>
+        describeAsk(method, { ...ids, reason, ...more })!.parts[0]!;
+      const line = `Tidy up ${own} Thanks`;
+      for (const [method, more, what] of [
+        ["item/fileChange/requestApproval", {}, "Change files"],
+        ["item/commandExecution/requestApproval", { command: "ls" }, "ls"],
+        ["execCommandApproval", { command: ["ls"] }, "ls"],
+      ] as const) {
+        const { action, prompt } = asks(method, more);
+        expect(action?.reason, method).toBe(line);
+        expect(prompt, method).toBe(`${line}\n${what}`);
+      }
+      const permissions = { network: { enabled: true }, fileSystem: null };
+      const { prompt } = asks("item/permissions/requestApproval", { permissions });
+      expect(prompt).toBe(`${line}\nNetwork`);
+    },
+  );
+
   it("is a change of the files its item named, each as an approval shows a path", () => {
     const changed = (id: string) => (id === "item-1" ? ["/work/a.md", "/work/b\nc.md"] : []);
     expect(actionOf("item/fileChange/requestApproval", ids, changed)).toEqual({

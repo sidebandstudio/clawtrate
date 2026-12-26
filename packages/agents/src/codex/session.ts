@@ -972,6 +972,12 @@ export class CodexSession implements AgentSession {
             changed: (id) => turn.changes.get(id),
             hook: this.#hookAsks.has(rpcId),
             over: () => turn.stopping || this.#turn !== turn,
+            blocked: (row) =>
+              this.#emit({
+                ...{ type: "work_item", turnId: turn.id, id: `access-${rpcId}` },
+                ...{ kind: "tool_call", status: "failed", title: "request_permissions" },
+                blocked: row,
+              }),
           });
     if ("refused" in there) return this.#reply(rpcId, there.refused);
     // A card can omit a move's destination or shorten a path. Check the original again at reply.

@@ -2,6 +2,7 @@
 // it. Nothing here looks at a path, and on another system no path names a computer.
 
 import { sep } from "node:path";
+import type { Blocked } from "./rules.ts";
 import { plainly, shownPath } from "./text.ts";
 
 const WINDOWS = sep === "\\";
@@ -163,3 +164,21 @@ export function otherComputerWords(
   ];
   return says.length === 0 ? undefined : says.join("\n");
 }
+
+/** At most this many places can be granted at once where one is on another computer. */
+export const PLACES_MAX = 8;
+const MORE_ACCESS = "more access on another computer";
+/** What a row in the chat says of a refused request for more access there, by why it was refused. */
+export const ACCESS_BLOCKED = {
+  unclear: {
+    what: MORE_ACCESS,
+    rule: `each place must be named by its full path, ${PLACES_MAX} at most, with nothing else in the request`,
+  },
+  settings: { what: MORE_ACCESS, rule: "access there can't include a bot's settings files" },
+  silent: {
+    what: MORE_ACCESS,
+    rule: "that computer didn't answer, so the path couldn't be checked",
+  },
+  /** The check itself went wrong. */
+  failed: { what: MORE_ACCESS, rule: "that computer has to answer a check first" },
+} as const satisfies Record<string, Blocked>;

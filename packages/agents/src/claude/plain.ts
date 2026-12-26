@@ -328,18 +328,21 @@ type SettingsPlace = (typeof SETTINGS_FILES)[Source];
 
 /**
  * Why a bot that asks before changes can't work in its folder: this settings file can't be read for
- * certain, so what it forbids isn't known, the folder can't be looked at (`unchecked`), or a link or
- * a checkout takes its settings from another computer (`elsewhere`), where nothing is looked at.
+ * certain, so what it forbids isn't known, the folder can't be looked at (`unchecked`), or a link
+ * takes its settings, or its git data and with it a checkout's settings, to another computer
+ * (`elsewhere`, `git-elsewhere`), where nothing is looked at.
  */
-export type SettingsRefusal = SettingsPlace | "unchecked" | "elsewhere";
+export type SettingsRefusal = SettingsPlace | "unchecked" | "elsewhere" | "git-elsewhere";
 
 /** The sentence for it, `whose` being the bot's name. */
 export const settingsRefusalText = (whose: string, refusal: SettingsRefusal): string =>
   refusal === "unchecked"
-    ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder can't be checked right now. Try again, or turn off Ask before changes.`
+    ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder can't be checked right now. Try again.`
     : refusal === "elsewhere"
-      ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder takes its settings from another computer, so they can't be checked. Keep them in the folder itself, or turn off Ask before changes.`
-      : `A settings file in ${whose}'s folder can't be read (${refusal}). Fix or remove it, then try again.`;
+      ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder takes its settings from another computer, so Clawtrate can't check them. Put them in the bot's own folder, then try again.`
+      : refusal === "git-elsewhere"
+        ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder keeps its git data on another computer, so Clawtrate can't check the settings there. Use a folder with its git data on this computer, then try again.`
+        : `A settings file in ${whose}'s folder can't be read (${refusal}). Fix or remove it, then try again.`;
 
 /**
  * What a turn ends with when its program can't go on as the bot's folder is now. `again` asks for the
@@ -350,7 +353,7 @@ export const folderChangedLine = (again: boolean): string =>
 
 /** The refusal another computer's engine sent, checked again: undefined for what is none. */
 export const settingsRefusalOf = (given: unknown): SettingsRefusal | undefined =>
-  (["unchecked", "elsewhere", ...Object.values(SETTINGS_FILES)] as const).find(
+  (["unchecked", "elsewhere", "git-elsewhere", ...Object.values(SETTINGS_FILES)] as const).find(
     (each) => each === given,
   );
 
@@ -560,7 +563,7 @@ async function serversAt(path: string, here: Near): Promise<string[]> {
  */
 async function otherCheckout(folder: string, here: Near): Promise<string | undefined> {
   const settled = (path: string) => {
-    if (here.leads(path) !== undefined) throw new FolderSettingsError("elsewhere");
+    if (here.leads(path) !== undefined) throw new FolderSettingsError("git-elsewhere");
     return path;
   };
   const git = settled(join(folder, ".git"));
