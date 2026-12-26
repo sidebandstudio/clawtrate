@@ -86,7 +86,8 @@ export function dateOf(cell: string): number | null {
     return null;
   // A date alone is midnight UTC; with a time and no zone, the time as written, in UTC.
   const zoned = /[zZ]|[+-]\d{2}:?\d{2}$/.test(text.slice(10));
-  const value = Date.parse(text.length === 10 || zoned ? text : `${text.replace(" ", "T")}Z`);
+  const iso = text.replace(" ", "T");
+  const value = Date.parse(iso.length === 10 || zoned ? iso : `${iso}Z`);
   return Number.isFinite(value) ? value : null;
 }
 

@@ -131,6 +131,13 @@ describe("#1370 F-640: scales and their ticks", () => {
     expect(dateOf("0001-02-29")).toBeNull();
   });
 
+  it("#1584: years 0 to 99 survive a space before a time with a zone", () => {
+    expect([dateOf("0000-02-29 00:00Z"), dateOf("0099-01-01 03:00+02:00")]).toEqual([
+      Date.parse("0000-02-29T00:00Z"),
+      Date.parse("0099-01-01T03:00+02:00"),
+    ]);
+  });
+
   it("F-640: dates have ticks at whole days, months or years as the span asks", () => {
     const days = dateTicks(Date.UTC(2026, 4, 14), Date.UTC(2026, 4, 21));
     expect(days.ticks[0]!.words).toBe("14 May");
