@@ -416,7 +416,14 @@ const WHOLE_TEXT =
  * line break mode, so each word is its own line of text in a wrapping row. It never shrinks.
  * Wrapping, the row is read as one text with the whole name, and `style` lays out the row.
  */
-export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
+export function Name({
+  renderPart,
+  ...props
+}: ComponentProps<typeof Txt> & {
+  children: string;
+  /** Style a word, or the whole name when it stays together, at its offset in the name. */
+  renderPart?: (part: string, offset: number) => ReactNode;
+}) {
   const {
     children,
     numberOfLines,
@@ -428,9 +435,8 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
     ...text
   } = props;
   const { fontScale } = useWindowDimensions();
-  const words = children.split(/\s+/).filter(Boolean);
-  if (numberOfLines !== undefined || words.length === 0 || WHOLE_TEXT.test(children)) {
-    return <Txt {...props} />;
+  if (numberOfLines !== undefined || !children.trim() || WHOLE_TEXT.test(children)) {
+    return <Txt {...props}>{renderPart ? renderPart(children, 0) : children}</Txt>;
   }
   const scale = Math.min(fontScale, maxFontSizeMultiplier || fontScale);
   const space = (text.size ?? S["text-base"]) * scale * SPACE_EM;
@@ -438,7 +444,7 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
   return (
     <View
       testID={testID}
-      accessible
+      accessible={text.accessible ?? true}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={children}
       onLayout={onLayout}
@@ -448,7 +454,7 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
         style,
       ]}
     >
-      {words.map((word, index) => (
+      {Array.from(children.matchAll(/\S+/g), ({ 0: word, index: offset }, index) => (
         <Txt
           key={index}
           {...text}
@@ -457,7 +463,7 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
           ellipsizeMode="tail"
           style={{ maxWidth: "100%" }}
         >
-          {word}
+          {renderPart ? renderPart(word, offset) : word}
         </Txt>
       ))}
     </View>
