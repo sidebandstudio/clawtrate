@@ -365,7 +365,7 @@ describe("bots on another computer", () => {
         1000,
         AbortSignal.timeout(5000),
       );
-    await retry("B".repeat(43));
+    await retry("E".repeat(43));
     expect(open).not.toHaveBeenCalled();
     expect(readdirSync(dir)).toHaveLength(1);
     await retry(key);
