@@ -3,6 +3,7 @@
 // person; with a file there, they read it exactly as before. Every box here is a fake: no real
 // secure storage is touched.
 
+import type { EngineSocket } from "@clawtrate/engine-client";
 import type { SecretBox } from "@clawtrate/core/node";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -206,4 +207,207 @@ describe.each(stores)("%s", (_, make, kept) => {
     await only.save(kept);
     expect(readdirSync(dirname(path))).toEqual(["store"]);
   });
+});
+
+describe("checking the list before removing a device", () => {
+  const kept = { ...computer, engineId: "study" };
+  const pending = async (path: string) => {
+    const queue = sealedComputerStore(path, box().box).cancelled!;
+    const slot = queue.reserve("Study");
+    if ("waiting" in slot) throw new Error("Full too soon");
+    slot.remember({
+      engineId: kept.engineId,
+      key: "A".repeat(43),
+      deviceId: kept.device.id,
+      token: kept.device.token,
+    });
+    await queue.flush();
+  };
+
+  it("#6058: a locked launch protects the device a later write restores from a copy", async () => {
+    const dir = tempDir("kept-");
+    const path = join(dir, "store");
+    await sealedComputerStore(`${path}.unopened-1`, box().box).save(kept);
+    await pending(path);
+    let available = false;
+    const store = sealedComputerStore(path, box(async () => available).box);
+    expect(await store.load()).toBeNull();
+    available = true;
+    let dials = 0;
+    const retry = () =>
+      store.cancelled!.retry(
+        kept.engineId,
+        () => {
+          dials++;
+          throw new Error("Must not remove the saved device");
+        },
+        1000,
+        AbortSignal.timeout(5000),
+      );
+    await retry();
+    expect(dials).toBe(0);
+    expect(await store.save(null)).toBe(true);
+    expect(await store.load()).toEqual({ ...kept, current: false });
+    await retry();
+    expect(dials).toBe(0);
+    expect(readdirSync(dir)).toEqual(["store"]);
+  });
+
+  it("#6058: a cancelled removal shares the first copy read with startup and Try now reads again", async () => {
+    const dir = tempDir("kept-");
+    const path = join(dir, "store");
+    const { box: sealer } = box();
+    await sealedComputerStore(`${path}.unopened-1`, sealer).save(kept);
+    await pending(path);
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const store = sealedComputerStore(path, {
+      ...sealer,
+      async decrypt(bytes) {
+        const text = await sealer.decrypt(bytes);
+        if ("host" in JSON.parse(text)) {
+          reading.resolve();
+          await release.promise;
+        }
+        return text;
+      },
+    });
+    const stop = new AbortController();
+    const retry = store.cancelled!.retry(
+      kept.engineId,
+      () => {
+        throw new Error("Must not dial");
+      },
+      1000,
+      stop.signal,
+    );
+    await reading.promise;
+    stop.abort();
+    await retry;
+    const load = store.load();
+    try {
+      expect(await settlesWithin(load, STILL_WAITING_MS)).toBe(false);
+    } finally {
+      release.resolve();
+    }
+    const restored = { ...kept, current: false };
+    expect(await load).toEqual(restored);
+    await store.save(await load);
+    const later = sealedComputerStore(path, sealer);
+    expect(await later.load()).toEqual(restored);
+    await later.save({ ...restored, called: "Office" });
+    expect(await store.load()).toEqual({ ...restored, called: "Office" });
+  });
+
+  it.each([
+    ["list", "now"],
+    ["list", "after restart"],
+    ["copy", "now"],
+    ["copy", "after restart"],
+  ])("#6058: an unreadable %s allows only a known SSH cancellation %s", async (file, when) => {
+    const dir = tempDir("kept-");
+    const path = join(dir, "machine");
+    const other = join(dir, "other");
+    const { box: sealer } = box();
+    writeFileSync(file === "list" ? other : `${other}.unopened-1`, "unreadable");
+    await pending(path);
+    const queue = sealedMachineStore(path, sealer).cancelled!;
+    const store = sealedComputerStore(other, sealer, queue);
+    expect(await store.load()).toBeNull();
+    const code = queue.reserve("Study", "code");
+    if ("waiting" in code) throw new Error("Full too soon");
+    code.remember({
+      engineId: kept.engineId,
+      key: "A".repeat(43),
+      deviceId: "code-device",
+      token: "code-session",
+    });
+    const slot = queue.reserve("Study", "ssh");
+    if ("waiting" in slot) throw new Error("Full too soon");
+    slot.remember({
+      engineId: kept.engineId,
+      key: "A".repeat(43),
+      deviceId: "new-device",
+      token: "new-session",
+    });
+    await queue.flush();
+    const sent: string[] = [];
+    const dial = () => {
+      const socket: EngineSocket = {
+        readyState: 1,
+        onopen: null,
+        onclose: null,
+        onerror: null,
+        onmessage: null,
+        send(data) {
+          sent.push(JSON.parse(data).credential);
+          this.onmessage?.({ data: JSON.stringify({ t: "refused", reason: "revoked" }) } as never);
+        },
+        close() {},
+      };
+      queueMicrotask(() => socket.onopen?.(undefined as never));
+      return socket;
+    };
+    const removals =
+      when === "now"
+        ? queue
+        : sealedComputerStore(other, sealer, sealedMachineStore(path, sealer).cancelled).cancelled!;
+    await removals.retry(kept.engineId, dial, 1000, AbortSignal.timeout(5000));
+    expect(sent).toEqual(["new-session"]);
+    expect(readdirSync(dir).filter((name) => name.startsWith("machine.cancelled-"))).toHaveLength(
+      2,
+    );
+  });
+
+  it.each(["finishes", "is cancelled"])(
+    "#6058: a removal racing the first list decryption waits until it %s",
+    async (end) => {
+      const dir = tempDir("kept-");
+      const path = join(dir, "store");
+      const { box: sealer } = box();
+      await sealedComputerStore(path, sealer).save(kept);
+      await pending(path);
+      const reading = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const removal = Promise.withResolvers<void>();
+      const store = sealedComputerStore(path, {
+        ...sealer,
+        async decrypt(bytes) {
+          const text = await sealer.decrypt(bytes);
+          if ("host" in JSON.parse(text)) {
+            reading.resolve();
+            await release.promise;
+          } else removal.resolve();
+          return text;
+        },
+      });
+      const load = store.load();
+      await reading.promise;
+      const stop = new AbortController();
+      let dials = 0;
+      const retry = store.cancelled!.retry(
+        kept.engineId,
+        () => {
+          dials++;
+          throw new Error("Must not remove the saved device");
+        },
+        1000,
+        stop.signal,
+      );
+      try {
+        await removal.promise;
+        expect(await settlesWithin(retry, STILL_WAITING_MS)).toBe(false);
+        if (end === "is cancelled") {
+          stop.abort();
+          expect(await settlesWithin(retry, STILL_WAITING_MS)).toBe(true);
+        }
+      } finally {
+        release.resolve();
+        await Promise.all([load, retry]);
+      }
+      expect(await load).toEqual(kept);
+      expect(dials).toBe(0);
+      expect(readdirSync(dir).length).toBe(end === "is cancelled" ? 2 : 1);
+    },
+  );
 });

@@ -16,7 +16,7 @@ import {
 import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -28,6 +28,7 @@ import {
   deviceNameOf,
   ENGINE_CODE_MS,
   SEEN_CODES,
+  retryCodeRemovals,
   sealedComputerStore,
   withOtherComputer,
   type ComputerStore,
@@ -236,6 +237,250 @@ const connectedTo = (runtime: OtherComputerRuntime, name: string) =>
   );
 
 describe("bots on another computer", () => {
+  it("#6058: a full removal list leaves the setup code unused until a place opens", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), null);
+    const removals = store.cancelled!;
+    const slots = Array.from({ length: 100 }, () => {
+      const slot = removals.reserve("Study");
+      if ("waiting" in slot) throw new Error("Full too soon");
+      return slot;
+    });
+    const { runtime, dialled } = await app(local, store);
+    const link = await other.link();
+    expect(await runtime.connect(link)).toMatchObject({
+      kind: "failed",
+      reason: expect.stringContaining("Study"),
+    });
+    expect(dialled).toEqual([]);
+    slots[0]!.release();
+    expect(await runtime.connect(link)).toEqual({ kind: "connected" });
+    expect(removals.full).toBe(false);
+    expect(await other.devices()).toHaveLength(1);
+  });
+
+  it("#6058: saving the same device releases its pending removal and keeps other engines pending", async () => {
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), null);
+    const queue = store.cancelled!;
+    const device = { id: "desk", token: "stand-in" };
+    for (const engineId of ["study", "office"]) {
+      const slot = queue.reserve(engineId);
+      if ("waiting" in slot) throw new Error("Full too soon");
+      slot.remember({ engineId, key: engineId, deviceId: device.id, token: device.token });
+    }
+    await store.save({
+      engineId: "study",
+      device,
+      host: "study.example.com",
+      name: null,
+      current: false,
+    });
+    expect(queue.heldFor("study")).toBeNull();
+    expect(queue.heldFor("office")).toBe("office");
+  });
+
+  it("#6058: a refused setup code returns the last place for the next join", async () => {
+    const other = await otherComputer();
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), null);
+    const queue = store.cancelled!;
+    for (let i = 0; i < 99; i++) queue.reserve("Study");
+    const { runtime } = await app(await thisMac(), store);
+    expect(await runtime.connect(engineLink(other.host, "ABCDEFGHIJKLMNOPQRST"))).toMatchObject({
+      kind: "used",
+    });
+    expect(queue.full).toBe(false);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    expect(queue.full).toBe(false);
+  });
+
+  it("#6058: a full queue tries saving again after the removal times out", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const dir = tempDir("kept-");
+    const box = fakeBox();
+    let writable = false;
+    box.available = async () => writable;
+    const store = sealedComputerStore(join(dir, "machine"), box);
+    const queue = store.cancelled!;
+    const key = "A".repeat(43);
+    for (let i = 0; i < 100; i++) {
+      const slot = queue.reserve("Study");
+      if ("waiting" in slot) throw new Error("Full too soon");
+      if (i === 0)
+        slot.remember({
+          engineId: "old",
+          key,
+          via: `ws://${other.host}/ws`,
+          deviceId: "old",
+          token: "stand-in",
+        });
+    }
+    await queue.flush();
+    const runtime = await withOtherComputer({
+      local,
+      store,
+      deviceName: "Studio Mac",
+      revokeWaitMs: 200,
+      open: (url) => {
+        if (writable) return new WebSocket(url) as unknown as EngineSocket;
+        writable = true;
+        return {
+          readyState: 0,
+          onopen: null,
+          onclose: null,
+          onmessage: null,
+          onerror: null,
+          close() {},
+          send() {},
+        };
+      },
+    });
+    onTestFinished(() => runtime.stop());
+    const { code } = (await other.owner.call("device.code.create", {})) as { code: string };
+    expect(await runtime.connect(engineLink(other.host, code, undefined, key))).toEqual({
+      kind: "connected",
+    });
+    expect(readdirSync(dir).filter((name) => name.startsWith("machine.cancelled-"))).toHaveLength(
+      1,
+    );
+    expect(queue.full).toBe(false);
+  });
+
+  it("#6058: a Wi-Fi removal waits for the saved key even when the engine id matches", async () => {
+    const dir = tempDir("kept-");
+    const queue = sealedComputerStore(join(dir, "machine"), fakeBox()).cancelled!;
+    const slot = queue.reserve("Study", "code");
+    if ("waiting" in slot) throw new Error("Full too soon");
+    const key = "A".repeat(43);
+    slot.remember({ engineId: "study", key, deviceId: "old", token: "stand-in", via: "lan" });
+    await queue.flush();
+    const open = vi.fn(() => refusingSocket("credential"));
+    const retry = (pin: string) =>
+      retryCodeRemovals(
+        queue,
+        open,
+        { host: "studio.local:4900", lan: { pin, hosts: [] } },
+        "study",
+        1000,
+        AbortSignal.timeout(5000),
+      );
+    await retry("E".repeat(43));
+    expect(open).not.toHaveBeenCalled();
+    expect(readdirSync(dir)).toHaveLength(1);
+    await retry(key);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("#6058: a tunnel to the same engine leaves a failed Wi-Fi removal for the next Wi-Fi connection", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const dir = tempDir("kept-");
+    const store = () => sealedComputerStore(join(dir, "machine"), fakeBox());
+    const { code, key } = (await other.owner.call("device.code.create", { host: null })) as {
+      code: string;
+      key: string;
+    };
+    const runtime = await withOtherComputer({
+      local,
+      store: {
+        ...store(),
+        save: async () => {
+          throw new Error("No room");
+        },
+      },
+      deviceName: "Studio Mac",
+      open: (_, kept) => {
+        expect(kept?.lan?.pin).toBe(key);
+        const socket = new WebSocket(`ws://${other.host}/ws`) as unknown as EngineSocket;
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          if (JSON.parse(data).kind === "device.revoke") socket.close();
+          else send(data);
+        };
+        return socket;
+      },
+    });
+    onTestFinished(() => runtime.stop());
+    expect(await runtime.connect(engineLink("studio.local:4900", code, key))).toMatchObject({
+      kind: "failed",
+    });
+    await runtime.written();
+    expect(await other.devices()).toHaveLength(1);
+    const queue = store().cancelled!;
+    const engine = other.owner.state.connection.gatewayId!;
+    const tunnel = vi.fn(() => refusingSocket("credential"));
+    const signal = new AbortController().signal;
+    await retryCodeRemovals(
+      queue,
+      tunnel,
+      { host: "studio.example.com", key },
+      engine,
+      1000,
+      signal,
+    );
+    expect(tunnel).not.toHaveBeenCalled();
+    expect(readdirSync(dir)).toHaveLength(1);
+    await retryCodeRemovals(
+      queue,
+      (_, kept) => {
+        expect(kept?.lan?.pin).toBe(key);
+        return new WebSocket(`ws://${other.host}/ws`) as unknown as EngineSocket;
+      },
+      { host: "moved.local:4900", lan: { pin: key, hosts: [] } },
+      engine,
+      1000,
+      signal,
+    );
+    expect(await other.devices()).toEqual([]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("#6058: a failed setup code write leaves the saved sign-in usable and removes only the new device after restart", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const dir = tempDir("kept-");
+    const store = () => sealedComputerStore(join(dir, "other"), fakeBox());
+    const saved = store();
+    let fail = false;
+    const { runtime } = await app(
+      local,
+      {
+        ...saved,
+        save: async (list) => {
+          if (fail) throw new Error("No room");
+          return saved.save(list);
+        },
+      },
+      undefined,
+      (url) => {
+        const socket = new WebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          if (fail && JSON.parse(String(data)).kind === "device.revoke") socket.close();
+          else send(data);
+        };
+        return socket as unknown as EngineSocket;
+      },
+    );
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await runtime.written();
+    const before = await store().load();
+    fail = true;
+    expect(await runtime.connect(await other.link())).toMatchObject({ kind: "failed" });
+    await runtime.written();
+    expect(await store().load()).toEqual(before);
+    expect(await other.devices()).toHaveLength(2);
+    runtime.client.stop();
+    const next = await app(local, store());
+    await connectedTo(next.runtime, "studio");
+    await vi.waitFor(async () => {
+      expect((await other.devices()).map(({ id }) => id)).toEqual([before!.device.id]);
+      expect(readdirSync(dir)).toEqual(["other"]);
+    });
+  });
+
   it("pairs once by the link, then lists only that engine's bots and tasks; this Mac's come back unchanged", async () => {
     const local = await thisMac();
     const other = await otherComputer();

@@ -7,7 +7,23 @@ import { createHash, randomUUID } from "node:crypto";
 import { open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-type Cancelled = { engineId: string; key: string; deviceId: string; token: string };
+type Cancelled = {
+  engineId: string;
+  key: string;
+  deviceId: string;
+  token: string;
+  /** A setup code's address or the LAN listener. Absent for SSH and codes made without a host. */
+  via?: string;
+};
+type Pending = Cancelled & { origin?: "ssh" | "code" };
+type Saved = { engineId?: string; device: { id: string; token: string } };
+const kept = (list: Saved[], entry: Cancelled) =>
+  list.some(
+    ({ device, engineId }) =>
+      device.token !== "" &&
+      device.id === entry.deviceId &&
+      (engineId === undefined || engineId === entry.engineId),
+  );
 const MAX_PENDING = 100;
 export type RemovalSlot = {
   remember(entry: Cancelled): void;
@@ -76,8 +92,22 @@ const REMOVAL =
 export function cancelledDevices(path: string, box: SecretBox | null) {
   // Reserve before sending a code. A late yes exchanges its reservation for the device,
   // so even a failed removal and failed write together can never displace an older one.
-  const held = new Map<string, { computer: string; entry?: Cancelled }>();
+  const held = new Map<string, { computer: string; entry?: Pending }>();
   const writes = new Map<string, Promise<void>>();
+  let protectedList: ((ssh: boolean) => Promise<Saved[] | null>) | undefined;
+  // The first list read can be waiting on secure storage long after this connection ends.
+  const savedBeforeRemoval = async (signal: AbortSignal, ssh: boolean) => {
+    if (!protectedList) return [];
+    if (signal.aborted) return null;
+    const stopped = Promise.withResolvers<null>();
+    const stop = () => stopped.resolve(null);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await Promise.race([protectedList(ssh), stopped.promise]);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  };
   const prefix = (engineId: string) => `${basename(path)}.cancelled-${hash(engineId)}-`;
   const file = ({ engineId, deviceId }: Cancelled) => prefix(engineId) + hash(deviceId);
   const at = (name: string) => join(dirname(path), name);
@@ -91,7 +121,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     writes.set(name, writing);
     return writing;
   };
-  const seal = (name: string, entry: Cancelled) => {
+  const seal = (name: string, entry: Pending) => {
     if (!box || writes.has(name) || writes.size >= MAX_PENDING) return;
     const save = async () => {
       if (!(await box.available())) return;
@@ -117,10 +147,23 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   };
 
   return {
+    /** A saved device wins over a stale pending removal. Null means the list is locked. */
+    protect(read: (ssh: boolean) => Promise<Saved[] | null>) {
+      protectedList = read;
+    },
+    saved(list: Saved[]) {
+      for (const { entry } of held.values()) if (entry && kept(list, entry)) forget(entry);
+    },
     get full() {
       return held.size >= MAX_PENDING;
     },
-    reserve(computer: string): RemovalSlot | { waiting: string } {
+    /** A setup link can show the key before the app has room to send its code and learn the id. */
+    heldFor(key: string, via?: string) {
+      for (const { entry } of held.values())
+        if (entry?.key === key && entry.via === via) return entry.engineId;
+      return null;
+    },
+    reserve(computer: string, origin?: Pending["origin"]): RemovalSlot | { waiting: string } {
       if (held.size >= MAX_PENDING) {
         return { waiting: held.values().next().value!.computer };
       }
@@ -130,8 +173,9 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
         release() {
           held.delete(id);
         },
-        remember(entry) {
+        remember(device) {
           if (!held.delete(id)) return;
+          const entry = origin ? { ...device, origin } : device;
           const name = file(entry);
           held.set(name, { computer, entry });
           seal(name, entry);
@@ -152,7 +196,14 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       await Promise.all(writes.values());
     },
 
-    async retry(engineId: string, dial: Dial, waitMs: number, signal: AbortSignal) {
+    async retry(
+      engineId: string,
+      dial: (key: string, via?: string) => EngineSocket,
+      waitMs: number,
+      signal: AbortSignal,
+      key?: string,
+      routes: readonly (string | undefined)[] = [undefined],
+    ) {
       const start = prefix(engineId);
       const names = new Set([...held.keys()].filter((name) => name.startsWith(start)));
       if (box) {
@@ -174,7 +225,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
           if (entry) seal(name, entry);
           else {
             if (!box || !(await box.available()) || signal.aborted) continue;
-            entry = JSON.parse(await box.decrypt(await readFile(at(name)))) as Cancelled;
+            entry = JSON.parse(await box.decrypt(await readFile(at(name)))) as Pending;
             if (
               entry.engineId !== engineId ||
               typeof entry.key !== "string" ||
@@ -185,7 +236,19 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
             )
               continue;
           }
-          if (await revokeCancelled(entry, dial, waitMs, signal, true)) {
+          // A different listener can refuse a live session as an unknown credential.
+          const { via } = entry;
+          if (!routes.includes(via) || (key !== undefined && entry.key !== key)) continue;
+          const list = await savedBeforeRemoval(
+            signal,
+            entry.origin === "ssh" && via === undefined,
+          );
+          if (signal.aborted) return;
+          if (list === null) continue;
+          if (
+            kept(list, entry) ||
+            (await revokeCancelled(entry, (key) => dial(key, via), waitMs, signal, true))
+          ) {
             if (name === final) await forget(entry);
             else await rm(at(name), { force: true });
           }
