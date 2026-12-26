@@ -441,9 +441,12 @@ export const Markdown = memo(function Markdown({
   text,
   tree,
   reply = false,
+  person = false,
 }: {
   text: string;
   reply?: boolean;
+  /** React Markdown escapes raw HTML as text in a person's message. Elsewhere omit it. */
+  person?: boolean;
   tree?: Root | undefined;
 }) {
   useCleanCopy();
@@ -472,7 +475,7 @@ export const Markdown = memo(function Markdown({
         rehypePlugins={REHYPE_PLUGINS}
         components={reply ? replyComponents : plainComponents}
         urlTransform={keepLinks}
-        skipHtml
+        skipHtml={!person}
       >
         {text}
       </ReactMarkdown>

@@ -324,7 +324,7 @@ export function PersonText({
           inPart && rest.startsWith("> Quoting ") ? (
             <p className="cut-quote">{rest}</p>
           ) : (
-            <Markdown text={rest} />
+            <Markdown text={rest} person />
           );
         return bubble(
           cut ? (

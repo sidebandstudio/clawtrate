@@ -383,6 +383,50 @@ describe("a whole read gives the message by what it is (#1295)", () => {
   });
 });
 
+describe("#5887: tags in a person's own message", () => {
+  const person = (text: string) =>
+    render(createElement(PersonText, { text, bubble: (words) => words }), reads(undefined).value);
+
+  it.each([
+    ["block", "<div>Fix this title</div>", "&lt;div&gt;Fix this title&lt;/div&gt;"],
+    ["inline tag", "What does <Button> do?", "What does &lt;Button&gt; do?"],
+    ["unclosed tag", "<div>Still here", "&lt;div&gt;Still here"],
+    ["break", "One<br>two", "One&lt;br&gt;two"],
+    ["comment", "<!-- keep this -->", "&lt;!-- keep this --&gt;"],
+    ["list item", "- Press <kbd>Enter</kbd>", "Press &lt;kbd&gt;Enter&lt;/kbd&gt;"],
+    ["quote", "> <div>Quoted</div>", "&lt;div&gt;Quoted&lt;/div&gt;"],
+    ["script", "<script>example()</script>", "&lt;script&gt;example()&lt;/script&gt;"],
+  ])("#5887: a %s is plain text in the bubble", (_, text, expected) => {
+    const html = person(text);
+    expect(html).toContain(expected);
+    expect(html).not.toMatch(/<(?:div>|button|br|kbd|script|code|pre|!--)/i);
+  });
+
+  it("#5887: a web address beside a tag stays a link", () => {
+    const html = person("See <Button> at <https://example.com>");
+    expect(html).toContain("&lt;Button&gt;");
+    expect(html).toContain('<a href="https://example.com"');
+  });
+
+  it("#5887: only the tag inside backticks is code", () => {
+    const html = person("Compare <b> with `<strong>`");
+    expect(html).toContain("Compare &lt;b&gt; with ");
+    expect(html).toContain("<code>&lt;strong&gt;</code>");
+  });
+
+  it("#5887: Show all draws tags and Copy takes the original message", async () => {
+    const text = '> Quoting "example.md":\n> <b>Title</b>\n\nExplain <i>this</i>.';
+    const whole = item("user", text, false);
+    const cut = { itemId: whole.id };
+    const start = text.slice(0, -5);
+    const { value } = reads({ status: "read", item: whole }, whole);
+    const html = render(createElement(PersonText, { text: start, cut, bubble: (w) => w }), value);
+    expect(html).toContain("&lt;b&gt;Title&lt;/b&gt;");
+    expect(html).toContain("Explain &lt;i&gt;this&lt;/i&gt;.");
+    await expect(wholeMessageText({ role: "user", text: start, cut }, value)).resolves.toBe(text);
+  });
+});
+
 describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
   const QUOTED = [
     '> Quoting "[notes](https://example.com/notes).md", line 2:',
