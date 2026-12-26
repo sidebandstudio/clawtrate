@@ -491,6 +491,53 @@ test.describe("markdown outline behaviour", () => {
     permissions: ["clipboard-read", "clipboard-write"],
   });
 
+  async function compareNote(page: Page) {
+    const compare = reader(page).getByTestId("reader-compare");
+    if (await compare.isVisible()) await compare.click();
+    else {
+      await reader(page).getByTestId("reader-more").click();
+      await page.getByRole("menuitem", { name: "Compare with…" }).click();
+    }
+    await reader(page)
+      .getByRole("button", { name: /watering-note\.md/ })
+      .click();
+    await expect(reader(page).getByTestId("compare-lines")).toBeVisible();
+  }
+
+  for (const view of ["the report", "Compare"]) {
+    test(`#1500: shrinking the window in ${view} after a jump to the last heading keeps the end in view`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: WIDE.width, height: 1100 });
+      await open(page);
+      await show(page, "garden-plan.md", "markdown");
+      await openList(page);
+      await items(page).last().click();
+      await expect(heading(page, OUTLINE_LONG_HEADING)).toBeFocused();
+      await still(page);
+      if (view === "Compare") await compareNote(page);
+      await page.setViewportSize({ width: WIDE.width, height: 560 });
+      if (view === "Compare") await reader(page).getByTestId("compare-close").click();
+      await still(page);
+      await page.locator(".work-sections").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
+      await still(page);
+      await expect(reader(page).getByText(/^The last walk round/)).toBeInViewport();
+    });
+  }
+
+  test("#1500: closing Compare restores the last heading under the title row", async ({ page }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    await openList(page);
+    await items(page).last().click();
+    await still(page);
+    expect(Math.abs((await belowRow(page, OUTLINE_LONG_HEADING)) - 8)).toBeLessThanOrEqual(1);
+    await compareNote(page);
+    await reader(page).getByTestId("compare-close").click();
+    await still(page);
+    expect(Math.abs((await belowRow(page, OUTLINE_LONG_HEADING)) - 8)).toBeLessThanOrEqual(1);
+  });
+
   for (const view of ["docked", "with Outline open", "in the whole window"]) {
     test(`#1601: Back focuses the Library after reading a chat file ${view}`, async ({ page }) => {
       await open(page);

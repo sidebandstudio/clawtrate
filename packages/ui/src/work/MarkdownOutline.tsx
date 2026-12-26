@@ -123,6 +123,35 @@ export function useOutline({
     );
     setFound(outline ? { outline, elements } : null);
   }, [on, drawn, bodyRef]);
+
+  // A jump near the end can need room below the report. Give it back once the reader
+  // scrolls above that space, so scrolling down by hand still ends at the last paragraph.
+  const paneHeight = useRef(0);
+  useLayoutEffect(() => {
+    const report = found?.elements[0]?.closest<HTMLElement>("[data-markdown]");
+    if (!report) return;
+    const scroller = scrollerOf(report);
+    const release = () => {
+      if (!report.style.marginBottom) return;
+      const bottom = scroller.getBoundingClientRect().bottom;
+      if (scroller.scrollTop === 0 || report.getBoundingClientRect().bottom >= bottom)
+        report.style.marginBottom = "";
+    };
+    // A shorter pane can scroll past the last paragraph with the old space in place.
+    const resize = new ResizeObserver(() => {
+      if (scroller.clientHeight < paneHeight.current) report.style.marginBottom = "";
+      paneHeight.current = scroller.clientHeight;
+    });
+    resize.observe(scroller);
+    scroller.addEventListener("scrollend", release);
+    return () => {
+      resize.disconnect();
+      scroller.removeEventListener("scrollend", release);
+      // Compare hides this same report and restores its scroll position before Outline returns.
+      if (!report.closest(".reader-body[hidden]")) report.style.marginBottom = "";
+    };
+  }, [found]);
+
   const start = useCallback(() => {
     if (!open) toggleRef.current();
   }, [open]);
@@ -263,25 +292,6 @@ function OutlineControl({
   const cut = outlineCut(outline);
 
   const placed = () => placement(bodyRef.current, outline, elements);
-
-  // A jump near the end can need room below the report. Give it back once the reader
-  // scrolls above that space, so scrolling down by hand still ends at the last paragraph.
-  useLayoutEffect(() => {
-    const report = elements[0]?.closest<HTMLElement>("[data-markdown]");
-    if (!report) return;
-    const scroller = scrollerOf(report);
-    const release = () => {
-      if (!report.style.marginBottom) return;
-      const bottom = scroller.getBoundingClientRect().bottom;
-      if (scroller.scrollTop === 0 || report.getBoundingClientRect().bottom >= bottom)
-        report.style.marginBottom = "";
-    };
-    scroller.addEventListener("scrollend", release);
-    return () => {
-      scroller.removeEventListener("scrollend", release);
-      report.style.marginBottom = "";
-    };
-  }, [elements]);
 
   // While the list is open it keeps marking the section at the top, as the view moves.
   useEffect(() => {
