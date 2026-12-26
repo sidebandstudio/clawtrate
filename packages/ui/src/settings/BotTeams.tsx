@@ -139,9 +139,6 @@ export function botToAsk(
   );
 }
 
-/** The last description this page put in a message box, for the next one to take its place. */
-let described: string | null = null;
-
 type Sheet = { team: BotTeam | null; step: Step };
 type Step = "bots" | "roles";
 
@@ -259,25 +256,15 @@ export function BotTeamsSection({
     onOpenBot !== null &&
     gatewayId !== null &&
     asked !== undefined;
-  /**
-   * That bot's chat, with words to finish in a message box that holds nothing, or only such words
-   * of this page, unchanged: they may name another team. A description the person gave goes after
-   * a draft, and only another one takes its place, so neither is lost. Nothing is sent.
-   */
+  // The person's descriptions go after one another. Only our untouched suggestions give way.
   const ask = (botId: string, text: string, typed = false) => {
     const taskKey = botMainConversationKey(botId, tasksByBot[botId]);
-    const over = [
-      TEAM_PAGE_WORDS.describe,
-      ...(botTeams ?? []).map(({ name }) => TEAM_PAGE_WORDS.change(name)),
-      ...(typed && described !== null ? [described] : []),
-    ];
-    if (typed) described = text;
     addLinkWords({
       gatewayId: gatewayId!,
       taskKey,
       text,
+      team: true,
       ...(!typed && { onlyEmpty: true }),
-      over,
     });
     onOpenBot!(botId);
   };
