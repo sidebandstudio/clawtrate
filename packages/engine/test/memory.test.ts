@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
@@ -29,6 +37,19 @@ import {
 } from "../src/memory/index.ts";
 import type { MemorySource } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
+
+/** A program holding a notes file open can keep the system from removing it. */
+const held = vi.hoisted(() => ({ path: undefined as string | undefined }));
+vi.mock("node:fs", async (actual) => {
+  const fs = await actual<typeof import("node:fs")>();
+  return {
+    ...fs,
+    rmSync: (...args: Parameters<typeof fs.rmSync>) => {
+      if (args[0] === held.path) throw Object.assign(new Error("File in use"), { code: "EBUSY" });
+      return fs.rmSync(...args);
+    },
+  };
+});
 
 /** Runs just before each write of a bot's file, by its name: how a test changes a file meanwhile. */
 const writing = vi.hoisted(() => ({ before: undefined as ((name: string) => void) | undefined }));
@@ -64,7 +85,7 @@ function setUp() {
   db.close();
   record.commit({ id: "create", kind: "task.create", payload: { botId: id }, at: 1 });
   const place = { record, botsRoot, profile: join(home, "profile") };
-  return { place, record, botsRoot, id, home };
+  return { place, record, botsRoot, id, home, path };
 }
 
 const items = (place: ReturnType<typeof setUp>["place"], id: string) =>
@@ -222,6 +243,76 @@ describe("memory edge cases", () => {
     watchMemory(place, () => 3000)();
     expect(existsSync(notes)).toBe(false);
     expect(record.memoryRows().files()).not.toContain(`bot/${id}/memory/tasks/${TASK}.md`);
+  });
+
+  it("#6115: a deleted chat's held notes stay recorded until a start can remove them, leaving the other chat alone", () => {
+    const { place, record, botsRoot, id, path } = setUp();
+    const [other] = record.commit({
+      id: "other",
+      kind: "task.create",
+      payload: { botId: id },
+      at: 2,
+    }).receipt.made;
+    const stop = watchMemory(place, () => 3000);
+    addItem(place, id, "task", "Delete this.", TASK, 1000);
+    addItem(place, id, "task", "Keep this.", other, 1000);
+    const tasks = join(botsRoot, id, "memory", "tasks");
+    const notes = join(tasks, `${TASK}.md`);
+    const key = `bot/${id}/memory/tasks/${TASK}.md`;
+    held.path = notes;
+    try {
+      record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+      stop();
+      expect(record.view((state) => state.task(TASK))).toBeUndefined();
+      expect(existsSync(notes)).toBe(true);
+      expect(record.memoryRows().files()).toContain(key);
+      expect(listMemory(place, id).items.map((item) => item.text)).toEqual(["Keep this."]);
+      record.close();
+
+      const restarted = testRecord(path);
+      watchMemory({ ...place, record: restarted }, () => 4000)();
+      expect(restarted.memoryRows().files()).toContain(key);
+      expect(existsSync(notes)).toBe(true);
+      restarted.close();
+    } finally {
+      held.path = undefined;
+    }
+
+    const released = testRecord(path);
+    watchMemory({ ...place, record: released }, () => 5000)();
+    expect(existsSync(notes)).toBe(false);
+    expect(released.memoryRows().files()).not.toContain(key);
+    expect(released.memoryRows().kept(key).size).toBe(0);
+    expect(readFileSync(join(tasks, `${other}.md`), "utf8")).toBe("- Keep this.\n");
+  });
+
+  it("#6115: a linked notes folder stays untouched and the engine retries even notes it never saw", () => {
+    const { place, record, botsRoot, id, home } = setUp();
+    const outside = join(home, "outside");
+    mkdirSync(outside);
+    const other = join(outside, `${TASK}.md`);
+    writeFileSync(other, "Leave this alone.");
+    const tasks = join(botsRoot, id, "memory", "tasks");
+    const notes = join(tasks, `${TASK}.md`);
+    mkdirSync(tasks, { recursive: true });
+    writeFileSync(notes, "Delete this.");
+    const saved = join(home, "saved");
+    renameSync(tasks, saved);
+    symlinkSync(outside, tasks, "junction");
+    const stop = watchMemory(place, () => 3000);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    stop();
+    watchMemory(place, () => 4000)();
+    expect(readFileSync(other, "utf8")).toBe("Leave this alone.");
+    const key = `bot/${id}/memory/tasks/${TASK}.md`;
+    expect(record.memoryRows().files()).toContain(key);
+
+    unlinkSync(tasks);
+    renameSync(saved, tasks);
+    watchMemory(place, () => 5000)();
+    expect(existsSync(notes)).toBe(false);
+    expect(record.memoryRows().files()).not.toContain(key);
+    expect(readFileSync(other, "utf8")).toBe("Leave this alone.");
   });
 
   it("#3546: a save of formatted text already there is found as it would be saved, and written once", () => {
