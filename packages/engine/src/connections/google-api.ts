@@ -506,6 +506,8 @@ export interface CalendarEvent {
   attendees?: string[];
   /** The guests `attendees` doesn't name: past the most it holds, or without an address. */
   attendees_left_out?: number;
+  /** Only the organizer sees the guests, so Google may have given this account none but itself. */
+  attendees_hidden?: true;
 }
 
 export interface MailMessage {
@@ -594,6 +596,9 @@ export function googleApi(testOrigin?: string) {
     const each = record(item);
     const time = full ? whenThere : when;
     const guests = list(each.attendees);
+    const hidden =
+      record(each.guestPermissions).guestsCanSeeGuests === false &&
+      record(each.organizer).self !== true;
     const attendees = guests
       .slice(0, MAX_ADDRESSES)
       .map((one) => cut(record(one).email, FIELD_CHARS))
@@ -608,6 +613,7 @@ export function googleApi(testOrigin?: string) {
         description: cut(each.description, BODY_CHARS),
         attendees,
         attendees_left_out: guests.length - attendees.length,
+        ...(hidden && { attendees_hidden: true as const }),
       }),
     };
   };

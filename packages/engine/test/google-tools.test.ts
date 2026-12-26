@@ -2188,6 +2188,7 @@ it("#5935: a list says how many events it doesn't name and whether there may be 
   const said = async (input: Frame, structuredContent: object) => {
     s.fake.calendarAnswer = { body: { result: { structuredContent } } };
     const { text } = await read(input);
+    expect(text).not.toContain("next-made-up");
     const { events: listed, ...rest } = JSON.parse(text) as { events: unknown[] };
     return [listed.length, rest];
   };
@@ -2211,7 +2212,30 @@ it("#5935: a list says how many events it doesn't name and whether there may be 
   // Each was one request, and Activity counts what the bot was given of it.
   expect(s.fake.api).toHaveLength(7);
   expect(s.history(desk).map(({ count }) => count)).toEqual([49, 50, 50, 2, 1, 1, 0]);
-  expect((await read()).text).not.toContain("next-made-up");
+});
+
+it("#5935: a list too long for one answer stays whole JSON, and says how many events it leaves out", async () => {
+  const { s, read } = await calendars();
+  const long = "x".repeat(1000);
+  for (const [count, more] of [
+    [49, false],
+    [50, true],
+  ] as const) {
+    s.fake.events = Array.from({ length: count }, (_, at) => ({
+      id: `${at}`.padEnd(1000, "-"),
+      summary: long,
+      location: long,
+    }));
+    const { text } = await read();
+    const said = JSON.parse(text) as {
+      events: unknown[];
+      left_out: number;
+      more_possible: boolean;
+    };
+    expect(said.left_out).toBeGreaterThan(0);
+    expect(said.events.length + said.left_out).toBe(count);
+    expect(said.more_possible).toBe(more);
+  }
 });
 
 it("#5935: one event says how many of its guests it doesn't name", async () => {
@@ -2230,8 +2254,30 @@ it("#5935: one event says how many of its guests it doesn't name", async () => {
     const { event } = JSON.parse(text) as { event: { attendees: string[] } };
     expect(event).toMatchObject({ attendees_left_out: leftOut });
     expect(event.attendees).toHaveLength(named);
+    expect(event).not.toHaveProperty("attendees_hidden");
     expect(text).not.toContain("No address");
     expect((await read()).text).not.toContain("attendees");
+  }
+});
+
+it("#5935: one event says when only its organizer sees who else is invited", async () => {
+  const { s, read } = await calendars();
+  for (const [organizer, guestsCanSeeGuests, hidden] of [
+    [{ email: "ferry@example.com" }, false, true],
+    [{ email: "ferry@example.com" }, true, undefined],
+    [{ email: DESK, self: true }, false, undefined],
+  ] as const) {
+    s.fake.events = [
+      {
+        id: "ev1",
+        organizer,
+        guestPermissions: { guestsCanSeeGuests },
+        attendees: [{ email: DESK }],
+      },
+    ];
+    const { event } = JSON.parse((await read({ event_id: "ev1" })).text) as { event: object };
+    expect(Reflect.get(event, "attendees_hidden")).toBe(hidden);
+    expect(event).toMatchObject({ attendees: [DESK], attendees_left_out: 0 });
   }
 });
 
@@ -2504,6 +2550,10 @@ it("#5392: when Google's own daily limit is used up the bot hears so, and a limi
   expect(counted()).toBe(answers.length);
   expect(s.history(desk).map(({ outcome }) => outcome)).toEqual(answers.map(() => "failed"));
   expect(s.fake.refreshes).toBe(0);
+  // Gmail's own words stay as they are.
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  s.fake.apiStatus = 429;
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual(NOT_REACHED);
 });
 
 it("#5392: a calendar read that never went to Google counts for nothing", async () => {
