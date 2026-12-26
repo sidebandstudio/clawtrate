@@ -44,7 +44,7 @@ export function createCheckInScheduler(options: {
    * Looks at the bot's folder again before its routine fires: a folder gone marks the bot missing,
    * and one put back since it was found missing runs the routine instead of failing it.
    */
-  recheckBot?: (botId: string, signal: AbortSignal) => void | Promise<void>;
+  recheckBot?: (botId: string, signal: AbortSignal) => void | Promise<void | "unchecked">;
   /**
    * The name of the machine the bot works on when that isn't connected now, or when `two` computers
    * have connected on its join; else undefined.

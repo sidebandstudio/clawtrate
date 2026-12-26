@@ -40,7 +40,7 @@ import {
   referenceFiles,
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
-import { recheckFolder } from "./bots/work.ts";
+import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
@@ -815,7 +815,7 @@ export function ownBots(options: {
   };
 
   return {
-    bringBack(botId, parent) {
+    async bringBack(botId, parent) {
       const row = record.view((state) => state.bot(botId));
       if (row === undefined || row.status === "removed") return;
       const here = join(botsRoot, botId);
@@ -830,7 +830,9 @@ export function ownBots(options: {
           return;
         }
       }
-      return recheckFolder(record, botsRoot, botId);
+      if ((await recheckFolder(record, botsRoot, botId)) === "unchecked") {
+        throw new MoveRefused(FOLDER_UNCHECKED);
+      }
     },
 
     read: look,

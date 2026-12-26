@@ -243,7 +243,9 @@ describe("the program that makes a bot's skill junctions", () => {
       await checkBots({ record, botsRoot });
       expect(row()).toMatchObject({ failure: "missing" });
       const count = programs().length;
-      expect(await check()).toEqual(missing);
+      expect(await check()).toEqual({
+        refused: "The folder is back. Clawtrate couldn't check its skill links yet.",
+      });
       expect(programs()).toHaveLength(count + 1);
       const edit = botCallers({ record, botsRoot })["bot.file.write"]!;
       expect(edit({ botId, name: "USER.md", text: "New", hash: null })).toHaveProperty("refused");
@@ -259,6 +261,20 @@ describe("the program that makes a bot's skill junctions", () => {
       expect(row()).toMatchObject({ status: "ready", failure: null });
     });
   }
+
+  it("#2112: an incomplete scan never reports a different bot's folder as back", async () => {
+    const botsRoot = tempDir("junction-return-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    const check = () => read({ botId, name: "SOUL.md" }, new AbortController().signal);
+    const missing = await check();
+    expect(missing).toMatchObject({ refused: expect.stringContaining("folder is missing") });
+    createBot(botsRoot, { id: botId, name: "Other", agent: "codex", at: 1 });
+    failPowerShell("stopped");
+    expect(await check()).toEqual(missing);
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+  });
 
   it("#2112: startup checks a found folder while settling other bots and ignores a later claim", async () => {
     const botsRoot = tempDir("junction-start-");
@@ -335,6 +351,21 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(await moving).toMatchObject({ folder: join(botsRoot, botId) });
     expect(read).toHaveBeenCalledOnce();
     expect(record.view((state) => state.bot(botId)?.failure)).toBeNull();
+  });
+
+  it("#2112: a move leaves the folder in place and reports an unfinished link check", async () => {
+    const botsRoot = tempDir("junction-move-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    const own = ownBots({ record, botsRoot, closeBot: async () => {} });
+    failPowerShell("stopped");
+    await expect(leavingFor(own, tempDir("move-"), "home/join", botId)).rejects.toThrow(
+      "The folder is back. Clawtrate couldn't check its skill links yet.",
+    );
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+    expect(existsSync(join(botsRoot, botId, "bot.json"))).toBe(true);
   });
 
   it("#2112: passes a name with spaces and Unicode as one word and checks the reply", async () => {

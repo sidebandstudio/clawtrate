@@ -628,21 +628,30 @@ export async function carriesLinksOut(
   seen?: SeenId,
   signal?: AbortSignal,
 ): Promise<boolean> {
+  return (await skillLinkCheck(folder, moving, seen, signal)) !== "safe";
+}
+
+/** Check again can tell an incomplete scan apart from a link known to lead out. */
+export async function skillLinkCheck(
+  folder: string,
+  moving: boolean,
+  seen?: SeenId,
+  signal?: AbortSignal,
+): Promise<"safe" | "unsafe" | "unchecked"> {
   const home = resolve(folder);
   const top = topAt(home);
   if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
-    return true;
+    return "unchecked";
   }
-  return judged(
-    home,
-    moving,
-    await scanPlaces(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1, signal),
-  );
+  const read = await scanPlaces(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1, signal);
+  if (read === undefined || read.some(({ state }) => state === "bad" || state === "more")) {
+    return "unchecked";
+  }
+  return judged(home, moving, read) ? "unsafe" : "safe";
 }
 
 /** Whether the places of the folder `home`, as they were read, carry a link out of it. */
-function judged(home: string, moving: boolean, read: readonly PlaceRead[] | undefined): boolean {
-  if (read === undefined) return true;
+function judged(home: string, moving: boolean, read: readonly PlaceRead[]): boolean {
   return SKILL_PLACES.some((place, index) => {
     const found = read[index];
     if (found?.state === "none") return false;

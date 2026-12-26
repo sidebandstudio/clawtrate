@@ -112,7 +112,7 @@ import {
   writtenByPerson,
 } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
-import { carriesLinksOut, folderSeen, isSkillName } from "./skills.ts";
+import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 import { OWNER_DOES } from "../devices/roles.ts";
 
@@ -469,15 +469,29 @@ async function movable(botsRoot: string, from: string): Promise<{ dev: bigint; i
   return seen;
 }
 
+export const FOLDER_UNCHECKED = "The folder is back. Clawtrate couldn't check its skill links yet.";
+
 /** A missing folder can come back in place only with the same skill links allowed at startup. */
-async function returningFolder(botsRoot: string, botId: string) {
+async function returningFolder(
+  botsRoot: string,
+  botId: string,
+  checking?: Pick<Bot, "id" | "createdAt">,
+) {
   if (process.platform !== "win32") return undefined;
   const folder = join(botsRoot, botId);
   const seen = folderSeen(folder);
-  if (seen === undefined || (await carriesLinksOut(folder, false, seen))) {
-    throw new BotError("not-found", "no such bot");
+  if (seen === undefined) throw new BotError("not-found", "no such bot");
+  const result = await skillLinkCheck(folder, false, seen);
+  if (result === "safe") return seen;
+  // A queued write must still report the folder as missing until it passes the check.
+  if (
+    result === "unchecked" &&
+    checking &&
+    folderIdentity(botsRoot, checking, botId, seen) === "own"
+  ) {
+    throw new BotError("unavailable", asMessage(FOLDER_UNCHECKED));
   }
-  return seen;
+  throw new BotError("not-found", "no such bot");
 }
 
 function folderChanged(
@@ -502,7 +516,7 @@ export function recheckFolder(
   botsRoot: string,
   botId: string,
   signal?: AbortSignal,
-): void | Promise<void> {
+): void | Promise<void | "unchecked"> {
   const row = record.view((state) => state.bot(botId));
   if (row?.status !== "ready" && row?.failure !== "missing") return;
   const back = row.failure === "missing" && process.platform === "win32";
@@ -516,12 +530,13 @@ export function recheckFolder(
       return;
     }
     if (seen === undefined) return;
-    return carriesLinksOut(folder, false, seen, signal).then((unsafe) => {
-      if (unsafe || signal?.aborted) return;
+    return skillLinkCheck(folder, false, seen, signal).then((result) => {
+      if (result === "unsafe" || signal?.aborted) return;
       const current = record.view((state) => state.bot(botId));
       if (current?.failure !== "missing" || current.createdAt !== row.createdAt) return;
-      if (folderIdentity(botsRoot, current, botId, seen) === "own")
-        folderChanged(record, botId, "own");
+      if (folderIdentity(botsRoot, current, botId, seen) !== "own") return;
+      if (result === "unchecked") return "unchecked" as const;
+      folderChanged(record, botId, "own");
     });
   }
   const identity = folderIdentity(botsRoot, row, botId, seen);
@@ -973,7 +988,8 @@ export function botReaders(options: {
       };
       try {
         // A folder put back under the same name must still belong to this bot.
-        const seen = row.failure === "missing" ? await returningFolder(botsRoot, botId) : undefined;
+        const seen =
+          row.failure === "missing" ? await returningFolder(botsRoot, botId, row) : undefined;
         const own = row.failure === "missing" ? row.createdAt : undefined;
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own, seen);
         if (row.failure === "missing") folderChanged(record, botId, "own");
