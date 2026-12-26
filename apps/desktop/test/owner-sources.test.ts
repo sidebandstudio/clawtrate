@@ -235,7 +235,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/notifications.ts:createNotifier>told":
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
-    "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
+    "at most one task key for each task the state lists, with a timer and its notice, until the timer fires, the task's status changes or the task goes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
   "apps/desktop/src/main/dictate-record.ts:record>recording.samples":

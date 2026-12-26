@@ -16,8 +16,6 @@ export const MAX_NOTICE_LINE_CHARS = 120;
 export const MAX_NOTICE_BODY_CHARS = 144;
 /** Notifications the host keeps for their choice at once; the oldest is closed first. */
 export const MAX_NOTICES_SHOWN = 16;
-/** "Finished." notices waiting to see whether the task asks or fails at once. */
-export const MAX_NOTICES_HELD = 16;
 /** Bots switched off kept on this device. */
 export const MAX_NOTIFICATIONS_OFF = 64;
 /** The longest bot id a switch is kept for, in characters, as the bridge takes one. */
@@ -559,9 +557,10 @@ export function createNotifier(options: NotifierOptions) {
   let before: NoticeState | null = null;
   // The gateway the states are of: its address and, once known, its identity.
   let gateway: { url: string | null; id: string | null } | null = null;
-  // At most `MAX_NOTICES_HELD`, each until its wait ends or its task's status changes. One whose
-  // task's end is still being checked has no timer: it waits for the check (`settling`), on the
-  // connection its rows were read on (`read`).
+  // At most one for each task the state lists, until its wait ends, its task's status changes or
+  // the task goes: however many end together, each waits. One whose task's end is still being
+  // checked has no timer: it waits for the check (`settling`), on the connection its rows were
+  // read on (`read`).
   const held = new Map<
     string,
     { timer: unknown; notice: TaskNotice; read?: NoticeState["discovery"]["tasksRead"] }
@@ -656,11 +655,10 @@ export function createNotifier(options: NotifierOptions) {
         release(notice.taskKey);
         // A run whose end is still being checked may yet have failed: nothing until it is known.
         if (notice.event === "finished" && options.settling?.(notice.taskKey)) {
-          if (held.size < MAX_NOTICES_HELD)
-            held.set(notice.taskKey, { timer: null, notice, read: state.discovery.tasksRead });
+          held.set(notice.taskKey, { timer: null, notice, read: state.discovery.tasksRead });
           continue;
         }
-        if (notice.event !== "finished" || held.size >= MAX_NOTICES_HELD) {
+        if (notice.event !== "finished") {
           options.show(notice);
           continue;
         }

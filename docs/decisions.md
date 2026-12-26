@@ -250,7 +250,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_MERMAID_SLICES` 8: slices of a pie chart, as many as its colours tell apart
   - `MAX_MERMAID_SOURCE_CHARS` 10,000: characters of a diagram's source
   - `MAX_MERMAID_SVG_CHARS` 1,000,000: characters of the picture a diagram's worker hands the page
-  - `MAX_NOTICES_HELD` 16: "Finished." notifications waiting a moment to give way to a question, an approval or a failure of the same task
   - `MAX_NOTICES_SHOWN` 16: system notifications the desktop app keeps for their choice, the oldest closed first
   - `MAX_NOTICE_BODY_CHARS` 144: a notification's text, the task's name and its sentence
   - `MAX_NOTICE_LINE_CHARS` 120: a notification's title, and the task's name in its text

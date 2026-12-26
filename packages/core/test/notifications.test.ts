@@ -5,7 +5,7 @@ import {
   inQuietHours,
   MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
-  MAX_NOTICES_HELD,
+  MAX_NOTICES_SHOWN,
   MAX_REQUESTS_TOLD,
   NOTICE_SETTLE_MS,
   NOTICE_WORDS,
@@ -565,12 +565,23 @@ describe("one notification per event (section 2)", () => {
     expect(shown.at(-1)?.requestId).toBe("q1");
   });
 
-  it("F-204 past the held notices, a Finished. shows at once rather than being lost", () => {
-    const { shown, notifier } = harness();
-    const keys = Array.from({ length: MAX_NOTICES_HELD + 1 }, (_, at) => `agent:marlow:${at}`);
+  it("#1414: however many tasks finish together, each Finished. waits, and gives way to its task's question", () => {
+    const { shown, timers, notifier, fire } = harness();
+    const keys = Array.from({ length: MAX_NOTICES_SHOWN + 4 }, (_, at) => `agent:marlow:${at}`);
+    const last = keys.at(-1)!;
+    const done = keys.map((key) => task(key, { status: "done" }));
     notifier.update(state({ marlow: keys.map((key) => running(key)) }), true);
-    notifier.update(state({ marlow: keys.map((key) => task(key, { status: "done" })) }), true);
-    expect(shown).toHaveLength(1);
+    notifier.update(state({ marlow: done }), true);
+    expect(shown).toEqual([]);
+    expect(timers.map((each) => each.ms)).toEqual(keys.map(() => NOTICE_SETTLE_MS));
+    // The last of them asks at once: its question is all that is shown of it.
+    const asks = task(last, { status: "waiting", waitingFor: "question", waitingSince: 3 });
+    notifier.update(state({ marlow: [...done.slice(0, -1), asks] }), true);
+    expect(shown.map((each) => [each.taskKey, each.event])).toEqual([[last, "question"]]);
+    fire();
+    expect(shown.slice(1).map((each) => [each.taskKey, each.event])).toEqual(
+      keys.slice(0, -1).map((key) => [key, "finished"]),
+    );
   });
 
   it("F-204 a Finished. isn't shown if its bot is brought on screen or switched off while it waits", () => {
