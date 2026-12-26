@@ -429,7 +429,7 @@ function calendarRange(input: { from?: unknown; to?: unknown }):
       to: string;
     }
   | undefined {
-  const from = input.from === undefined ? Date.now() : zonedTime(String(input.from));
+  const from = input.from === undefined ? Date.now() : Date.parse(String(input.from));
   if (from === undefined) return undefined;
   const to = input.to === undefined ? from + 7 * DAY_MS : zonedTime(String(input.to));
   if (to === undefined) return undefined;
