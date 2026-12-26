@@ -185,6 +185,44 @@ test.describe("the sidebar's width, desktop", () => {
     );
   });
 
+  test("#1410: in the rail of pictures Tab goes through the sidebar as it is shown, from the top down", async ({
+    page,
+  }) => {
+    await keepWidth(page, "railWidth", "72");
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await rail(page).getByRole("button", { name: "Expand sidebar" }).focus();
+    const names: string[] = [];
+    let above = -1;
+    // Every stop until Tab leaves the sidebar.
+    for (let stop = 0; stop < 30; stop++) {
+      const at = await rail(page).evaluate((element) => {
+        const focused = document.activeElement;
+        if (!focused || !element.contains(focused)) return null;
+        const name = focused.getAttribute("aria-label") ?? focused.textContent ?? "";
+        return { name: name.split(/[,.]/)[0]!, top: focused.getBoundingClientRect().top };
+      });
+      if (!at) break;
+      expect(at.top, `${at.name} is below the stop before it`).toBeGreaterThan(above);
+      above = at.top;
+      names.push(at.name);
+      await page.keyboard.press("Tab");
+    }
+    expect(names).toEqual([
+      "Expand sidebar",
+      "Search",
+      "New task",
+      "Add a bot",
+      "Otto",
+      "Juniper",
+      "Marlow",
+      "Pip",
+      "Quartermaster of the Family Calendar and Errands",
+      "Routines",
+      "This Mac",
+      "Settings",
+    ]);
+  });
+
   test("#792: in the rail, a picture opens its bot, Search opens the search window, and the machine menu opens on screen", async ({
     page,
   }) => {
