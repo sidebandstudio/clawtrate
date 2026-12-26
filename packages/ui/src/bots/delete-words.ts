@@ -374,6 +374,13 @@ export function resultView(
     }
     // Whatever failed once the request left: the list, read again, says whether it is listed.
     case "unconfirmed":
+      if (outcome.moveFailed && outcome.listed === true)
+        return {
+          title: `${name} wasn't deleted`,
+          tone: "warn",
+          lines: [{ text: outcome.message }],
+          check: false,
+        };
       return {
         title: gone ? unlistedTitle(name) : `${who} didn't confirm the delete`,
         tone: "warn",

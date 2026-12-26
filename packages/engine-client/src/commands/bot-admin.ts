@@ -1,5 +1,6 @@
 // Deleting a bot, and its picture: what their dialogs read before anything is written, and the write.
 import {
+  BOT_FILE_BUSY,
   confirmMatches,
   confirmTargetOf,
   endsWithBot,
@@ -26,6 +27,13 @@ import { heldTo, pictureOf, untilBot } from "./bots.ts";
 
 export const NOT_CONFIRMED = "What was typed isn't the bot's name, so nothing was deleted.";
 
+function moveFailure(failure: ShellBot["failure"]): string | undefined {
+  if (failure === "file-busy") return BOT_FILE_BUSY;
+  if (failure === "move-denied")
+    return "Check that Clawtrate has permission to move the folder. If another program has a file open, close it and try again.";
+  return undefined;
+}
+
 /** Why Undo of a delete brought nothing back, or why nothing says so yet. */
 export const RESTORE_REFUSED = {
   folderGone: "Its folder is gone.",
@@ -39,6 +47,8 @@ export const RESTORE_REFUSED = {
 
 /** Why the engine's restore left the bot as it is, and whether another try may bring it back. */
 export function whyNotBack(bot: ShellBot | undefined): { message: string; again: boolean } {
+  const message = bot && moveFailure(bot.failure);
+  if (message) return { message, again: true };
   switch (bot?.failure) {
     case null:
       return { message: RESTORE_REFUSED.unconfirmed, again: true };
@@ -136,8 +146,7 @@ async function removal(
   botId: string,
 ): Promise<"done" | BotDeleteOutcome> {
   try {
-    // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
-    // at work instead, so nothing of another bot's is ever stopped.
+    // Only this bot's turns stop on removal. An older engine refuses a bot at work.
     await client.command(kind, kind === "bot.remove" ? { botId, stopWork: true } : { botId });
     return "done";
   } catch (error) {
@@ -169,11 +178,21 @@ export const BOT_ADMIN_COMMANDS = {
     const left = await untilBot(
       client,
       botId,
-      (bot) => bot === undefined || bot.status === "removed" || bot.failure !== before,
+      (bot) =>
+        bot === undefined ||
+        bot.status === "removed" ||
+        (bot.failure !== null &&
+          (bot.failure !== before || moveFailure(bot.failure) !== undefined)),
     );
     if (left !== undefined && left.status !== "removed") {
-      const message = "The engine couldn't put the bot's folder away.";
-      return { kind: "unconfirmed", message, deleteFiles, listed: true };
+      const reason = moveFailure(left.failure);
+      return {
+        kind: "unconfirmed",
+        ...(reason && { moveFailed: true }),
+        message: reason ?? "The engine couldn't put the bot's folder away.",
+        deleteFiles,
+        listed: true,
+      };
     }
     if (!deleteFiles) return answered(false, false);
     // Where its folder went comes in `bot.purged`, before the shell that drops the bot.

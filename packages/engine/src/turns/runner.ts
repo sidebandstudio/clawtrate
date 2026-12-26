@@ -630,9 +630,9 @@ export interface TurnRunner {
   close(): Promise<void>;
   /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
-   * closed. Windows refuses to move a folder a program is running in.
+   * closed. Before a removal, close only idle sessions so a failed move leaves work running.
    */
-  closeBot(botId: string): Promise<void>;
+  closeBot(botId: string, idleOnly?: boolean): Promise<void>;
   /**
    * Has each task's next turn of the bot open its session anew, going on with its conversation: a
    * file its program reads as it starts has changed. A running turn goes on as it is.
@@ -1707,8 +1707,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return ended;
   };
 
-  const closeBot = async (botId: string): Promise<void> => {
-    const closed = [...sessions].filter(([, held]) => held.botId === botId);
+  const closeBot = async (botId: string, idleOnly = false): Promise<void> => {
+    const closed = [...sessions].filter(
+      ([taskId, held]) => held.botId === botId && (!idleOnly || !active.has(taskId)),
+    );
     await Promise.all(closed.map(([taskId, held]) => closeSession(taskId, held)));
     await linking.get(botId);
     if (skills?.ended !== undefined && !(await skills.ended(botId, stopLinks.signal))) {

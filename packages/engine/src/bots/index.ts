@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { steadyPathFacts, type PathFacts } from "@clawtrate/agents";
 import { checkFolderFile, holdFolder, verifyPaths } from "./hold-windows.ts";
 import {
@@ -2020,6 +2021,52 @@ export function removeTaskNotes(root: string, id: string, taskId: string): void 
   });
 }
 
+/** Keep the first folder across waits. Each attempt checks its settings and destination again. */
+export async function retryBotMove<T>(
+  source: string,
+  move: () => T,
+  restoredAt?: string,
+): Promise<T> {
+  let seen: Folder | undefined;
+  for (let retries = 0; ; retries++) {
+    try {
+      if (!seen) seen = seeFolder(source);
+      // Another Undo can put this exact folder back while we wait.
+      else if (restoredAt && entryAt(source) === undefined)
+        confirmFolders([{ ...seen, path: restoredAt }]);
+      else confirmFolders([seen]);
+      return move();
+    } catch (error) {
+      const code = codeOf(error);
+      if (code !== "file-busy" && code !== "move-denied" && !HELD.has(code)) throw error;
+      if (retries === HELD_RETRIES) {
+        if (error instanceof BotError) throw error;
+        throw moveError(code);
+      }
+      await delay(HELD_WAIT_MS);
+    }
+  }
+}
+
+// Windows can report a sharing violation as EPERM. Only EBUSY identifies one for sure.
+function moveError(code: unknown): BotError {
+  return code === "EBUSY"
+    ? new BotError("file-busy", "a file is open in another program")
+    : new BotError("move-denied", "the folder could not be moved");
+}
+
+/** A held file can also block the read of bot.json before the rename. */
+function guardMove<T>(what: string, move: () => T): T {
+  return guard(what, () => {
+    try {
+      return move();
+    } catch (error) {
+      if (HELD.has(codeOf(error))) throw moveError(codeOf(error));
+      throw error;
+    }
+  });
+}
+
 /** Moves the bot's folder into `.removed`, so it can be put back. Returns the entry's name. */
 export function removeBot(
   root: string,
@@ -2027,7 +2074,7 @@ export function removeBot(
   at: number = Date.now(),
   createdAt?: number,
 ): string {
-  return guard(label(id), () => {
+  return guardMove(label(id), () => {
     checkTime(at);
     const removed = join(root, REMOVED);
     const entry = `${id}-${at}`;
@@ -2084,7 +2131,7 @@ export function movedBefore(root: string, id: string, at: number, createdAt: num
  * can't be used once it is back returns to `.removed`, so its folder is always where its row says.
  */
 export function restoreBot(root: string, entry: string, createdAt?: number): Bot {
-  return guard("a removed bot", () => {
+  return guardMove("a removed bot", () => {
     const back = REMOVED_ENTRY.exec(entry)?.[1];
     if (
       createdAt !== undefined &&
@@ -2095,7 +2142,9 @@ export function restoreBot(root: string, entry: string, createdAt?: number): Bot
     ) {
       return repairBot(root, back);
     }
-    const { from, id } = readRemoved(root, entry);
+    const { from, id, createdAt: original } = readRemoved(root, entry);
+    if (createdAt !== undefined && original !== createdAt)
+      throw new BotError("invalid", "not the removed bot");
     if (entryAt(join(root, id)) !== undefined) {
       throw new BotError("exists", "another folder has the bot's name");
     }

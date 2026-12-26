@@ -143,6 +143,31 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
     test.describe(`on the engine ${theme} ${size.name}`, () => {
       test.use(contextFor(size, theme));
 
+      test("#6117: a held file leaves the bot listed and says how to try Delete again", async ({
+        page,
+      }) => {
+        await openFixture(page, `${PIP}&access=admin&delresult=held`, theme);
+        await setConnection(page, {
+          engine: true,
+          computer: "this PC",
+          gatewayRequestedScopes: [],
+        });
+        await page.getByRole("button", { name: "Delete bot…" }).click();
+        const dialog = page.getByTestId("delete-bot");
+        await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+        await dialog.getByTestId("delete-type").fill("Pip");
+        await dialog.getByRole("button", { name: "Delete Pip" }).click();
+        await expect(dialog.getByRole("heading", { name: "Pip wasn't deleted" })).toBeVisible();
+        await expect(dialog.getByTestId("delete-result")).toHaveText(
+          "A file in the bot's folder is open in another program. Close the file there and try again.",
+        );
+        await settle(page);
+        await expect(page).toHaveScreenshot(`delete-bot-held-${theme}-${size.name}.png`);
+        await dialog.getByRole("contentinfo").getByRole("button", { name: "Close" }).click();
+        await expect(page.getByRole("button", { name: "Delete bot…" })).toBeVisible();
+        expect(await sentDeletes(page)).toHaveLength(1);
+      });
+
       test("#6116: deleting a bot with an open file says when Clawtrate will try again", async ({
         page,
       }) => {
@@ -284,6 +309,21 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
         await expect(notice).toHaveCount(0);
         expect(await sentRestores(page)).toBe(1);
+      });
+
+      test("#6117: Undo explains a held file and works again after it closes", async ({ page }) => {
+        const notice = await deletedOnEngine(page, theme, "&delresult=undoheld");
+        const undo = notice.getByRole("button", { name: "Undo" });
+        await undo.click();
+        await expect(notice).toContainText(
+          "Couldn't bring Pip back. A file in the bot's folder is open in another program. Close the file there and try again.",
+        );
+        await notice.hover();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`delete-bot-undo-held-${theme}-${size.name}.png`);
+        await undo.click();
+        await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
+        expect(await sentRestores(page)).toBe(2);
       });
 
       test("#4726: an Undo that can't bring the bot back says why and isn't offered again", async ({

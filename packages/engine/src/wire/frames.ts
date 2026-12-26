@@ -2630,6 +2630,8 @@ export interface PictureDescription {
 export type BotPicture = PictureFile | PictureDescription;
 
 export type BotErrorCode =
+  | "file-busy"
+  | "move-denied"
   | "invalid"
   | "not-found"
   | "exists"
