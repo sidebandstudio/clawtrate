@@ -322,10 +322,10 @@ describe("#3873: a bot copies a bot when the person asks", () => {
     await e.worker.drain();
     const { id: _id, name: _name, ...asked } = e.bot("asked")!;
     const { id: _other, name: _called, ...pressed } = e.bot("pressed")!;
-    // Of the two only when each was made differs, and that a bot opens no copy to more bots.
-    const made = { botSequence: 0, createdAt: 0, closedTo: null };
+    // Of the two only when each was made differs.
+    const made = { botSequence: 0, createdAt: 0 };
     expect({ ...asked, ...made }).toEqual({ ...pressed, ...made });
-    expect([asked.closedTo, pressed.closedTo]).toEqual([["kit"], null]);
+    expect([asked.closedTo, pressed.closedTo]).toEqual([["kit"], ["kit"]]);
     expect(JSON.parse(readFileSync(join(e.root, "asked", "bot.json"), "utf8"))).toMatchObject({
       closedTo: ["kit"],
     });
@@ -346,6 +346,27 @@ describe("#3873: a bot copies a bot when the person asks", () => {
     e.asked();
     await e.call(copyBot, { bot: "Writer" });
     expect(e.bot("writer-copy")).toMatchObject({ usesProfile: false });
+  });
+
+  it("a copy a bot made keeps both switches when its Undo is taken back, and a copy of an open bot is open", async () => {
+    const e = await bots();
+    e.asked();
+    await e.call(copyBot, { bot: "Writer", name: "Open" });
+    expect(e.bot("open")).toMatchObject({ usesProfile: true, closedTo: null });
+    const shut = { usesProfile: false, closedTo: ["kit"] };
+    e.ok("bot.update", { botId: "writer", ...shut });
+    await e.worker.drain();
+    await e.call(copyBot, { bot: "Writer", name: "Shut" });
+    const { makeId } = e.said().at(-1)!.line as { makeId: string };
+    e.ok("bot.make.undo", { makeId });
+    await e.worker.drain();
+    expect(e.bot("shut")).toMatchObject({ status: "removed", ...shut });
+    e.ok("bot.restore", { botId: "shut" });
+    await e.worker.drain();
+    expect(e.bot("shut")).toMatchObject({ status: "ready", ...shut });
+    expect(JSON.parse(readFileSync(join(e.root, "shut", "bot.json"), "utf8"))).toMatchObject({
+      closedTo: ["kit"],
+    });
   });
 
   it("#3873: a copy that fails leaves no bot, and the chat says it couldn't be made", async () => {
