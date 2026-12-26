@@ -372,7 +372,10 @@ it("#3634: a call refused for its own input, on an account it names, is logged a
       from: "2026-12-21T10:00:00Z",
       to: "2026-12-21T09:00:00Z",
     }),
-  ).toEqual({ refused: true, text: "from and to must be ISO 8601 times, with from before to." });
+  ).toEqual({
+    refused: true,
+    text: "Give from and to as ISO 8601 times with Z or an offset from UTC, with from before to.",
+  });
   expect(
     await s.call("bot-1", "save_gmail_draft", {
       account: DESK,

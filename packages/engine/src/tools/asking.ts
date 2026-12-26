@@ -19,7 +19,7 @@ import { DECLINE } from "../turns/commands.ts";
 import { AGENT_NAMES, isOffered } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
-import { draftAsked, refusedAccess } from "./google.ts";
+import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
@@ -89,6 +89,8 @@ function cardWords(
     const target = signInFor(state, input.agent, input.subscription);
     if (target !== undefined) return SIGN_IN_WORDS.card(target.program, target.name);
   }
+  const calendar = calendarAsked(state, tool, input);
+  if (calendar !== undefined) return calendar;
   const routine =
     typeof input.routine_id === "string" ? state.checkIn(input.routine_id) : undefined;
   const task =
@@ -185,12 +187,20 @@ export async function askPerson(
         context.offered?.from,
       ),
       meant: standsFor(state, botId, tool.name, input),
+      account: accountOf(state, tool.name, input),
     }));
   };
 
-  const { prompt, meant } = checked();
+  const { prompt, meant, account } = checked();
+  /** A no to a use of an account is in the history of the one the card named, as every refusal is. */
+  const refusedThere = (why: string) => {
+    if (account !== undefined) refusedAccess(record, botId, tool.name, input, account);
+    return notAllowed(why);
+  };
   const draft = record.view((state) => draftAsked(state, tool.name, input))?.draft;
-  const details = cardDetails(tool.name, input);
+  // A calendar read's card has all of it in its words.
+  const details =
+    usedFor(tool.name) === "calendar-read" ? undefined : cardDetails(tool.name, input);
   if (details?.textCut) return refuse(TOO_LONG);
   const requestId = `${ENGINE_CARD}${randomUUID()}`;
   const request = {
@@ -222,10 +232,10 @@ export async function askPerson(
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
     return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
-  if (!("optionId" in answer) || answer.optionId !== ALLOW) return notAllowed(DECLINED);
+  if (!("optionId" in answer) || answer.optionId !== ALLOW) return refusedThere(DECLINED);
   const now = checked();
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
   const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
-  if (reworded || now.meant !== meant) return notAllowed(CHANGED);
+  if (reworded || now.meant !== meant || now.account !== account) return refusedThere(CHANGED);
   return approved;
 }
