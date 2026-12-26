@@ -35,6 +35,8 @@ export type FolderStatus = "own" | "shared" | "unknown";
 
 /** What the dialog showed of the bot. A delete is sent only while all of it is unchanged. */
 export type BotDeleteReview = {
+  /** The engine's revision of the bot and its chats when the question opened. */
+  revision?: string;
   /** SHA-256 of the bot's whole name as the gateway gives it, however long; null when unlisted. */
   nameDigest: string | null;
   /** The gateway's creation record; null when it keeps none for this bot. */
@@ -117,6 +119,7 @@ export type ChangedReason =
   | "main"
   /** Another creation record: possibly another bot with the same id. */
   | "replaced"
+  | "messages"
   /** The workspace folder the gateway reports isn't the one the dialog showed. */
   | "moved"
   /** Another bot now uses the folder, or other bots than the dialog named. */
@@ -242,6 +245,7 @@ export const confirmMatches = (typed: string, target: ConfirmTarget): boolean =>
 
 /** What of a read the dialog showed, to send back with the delete. */
 export const reviewOf = (read: BotDeleteRead): BotDeleteReview => ({
+  ...(read.revision !== undefined && { revision: read.revision }),
   nameDigest: read.nameDigest,
   createdAt: read.createdAt,
   workspace: read.workspace,

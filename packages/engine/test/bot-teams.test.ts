@@ -58,8 +58,9 @@ async function setUp() {
   };
   /** A bot's command, with its folder's work done. */
   const settled = async (kind: string, payload: Given) => {
-    ok(kind, payload);
+    const made = ok(kind, payload);
     await worker.drain();
+    return made;
   };
   const read = <T>(kind: string, payload: Given = {}): T => {
     const answer = record.readers()[kind]!(payload);
@@ -425,6 +426,59 @@ describe("a bot of a bot team", () => {
     expect(s.left("june-two")).toEqual([]);
     s.ok("move.dropped", { botId: "june" });
     expect(s.teams()[0]?.members[1]).toMatchObject({ botId: "june", removed: true });
+  });
+});
+
+describe("the bot and chats reviewed for Delete", () => {
+  const review = (record: EngineRecord, botId: string) => {
+    const read = record.readers()["bot.delete.review"]?.({ botId });
+    if (!read || !("value" in read)) return null;
+    return read.value as { revision: string; teams: BotTeamLeft[] };
+  };
+
+  it("#5911: a review covers settled team chats only for the bot being deleted", async () => {
+    const s = await setUp();
+    const botId = "pip";
+    const teamId = s.homes();
+    const taskId = s.chat(teamId, botId);
+    s.ok("task.archive", { taskId });
+    const shown = review(s.record(), botId);
+    s.chat(teamId, "june");
+    expect(review(s.record(), botId)?.revision).toBe(shown?.revision);
+    s.ok("task.restore", { taskId });
+    s.ok("task.archive", { taskId });
+    const removed = s.send("bot.remove", { botId, ifRevision: shown?.revision ?? null });
+    expect(removed.refusedKind).toBe("bot-changed");
+    expect(shown?.teams).toEqual(s.left(botId));
+    expect(readScope("bot.delete.review")).toBe("manage");
+  });
+
+  it("#5911: a purge after pruning takes only the bot its move put away", async () => {
+    const s = await setUp();
+    const botId = "pip";
+    const ifRevision = review(s.record(), botId)?.revision;
+    const ifRemoval = await s.settled("bot.remove", { botId, ifRevision });
+    await s.settled("bot.remove", { botId: "june" });
+    expect(s.record().prune(1_000_000_000_000)).toBeGreaterThan(0);
+    const wrong = s.send("bot.purge", { botId: "june", ifRemoval });
+    expect(wrong.refusedKind).toBe("bot-changed");
+    expect(ifRemoval).toEqual(expect.any(String));
+    await s.settled("bot.purge", { botId, ifRemoval });
+    expect(s.record().view((state) => state.bot(botId))).toBeUndefined();
+    // An older app still sends just the id in both commands.
+    await s.settled("bot.purge", { botId: "june" });
+  });
+
+  it("#5911: once Undo is queued even the right removal cannot purge the folder", async () => {
+    const s = await setUp();
+    const botId = "pip";
+    const ifRevision = review(s.record(), botId)?.revision;
+    const ifRemoval = await s.settled("bot.remove", { botId, ifRevision });
+    const restoring = s.settled("bot.restore", { botId });
+    const purge = s.send("bot.purge", { botId, ifRemoval });
+    await restoring;
+    expect(purge.refusedKind).toBe("bot-changed");
+    expect(s.record().view((state) => state.bot(botId)?.status)).toBe("ready");
   });
 });
 

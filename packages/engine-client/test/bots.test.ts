@@ -9,9 +9,11 @@ import {
   jobDigest,
   MAX_INSTRUCTION_EDIT_BYTES,
   PICTURE_REFUSED,
+  parseBridgeCommand,
   pictureDigest,
   PictureSaveRefused,
   reviewOf,
+  type BotDeleteRead,
 } from "@clawtrate/core";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -437,6 +439,168 @@ describe("deleting a bot the dialog no longer shows as it is", () => {
   });
 });
 
+describe("the chats a bot's Delete question covers", () => {
+  const remove = (me: Peer, shown: BotDeleteRead, deleteFiles: boolean) => {
+    const command = parseBridgeCommand({
+      type: "deleteBot",
+      botId: shown.botId,
+      stamp: shown.stamp,
+      deleteFiles,
+      reviewed: reviewOf(shown),
+      typed: shown.confirm.text,
+    });
+    if (command.type !== "deleteBot") throw new Error("Expected Delete.");
+    return me.apply(command);
+  };
+
+  const sent = (me: Peer, kind: string) =>
+    me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
+
+  it.each([false, true])(
+    "#5911: a finished conversation after the warning survives until reviewed again, folder removal = %s",
+    async (deleteFiles) => {
+      const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+      const me = await peer(address, {
+        reshape(frame) {
+          if (frame.kind === "bot-changed") frame.reason = "Changed elsewhere.";
+        },
+      });
+      const botId = await bot(me);
+      const writer = await peer(address);
+      await until(writer.client, () => writer.client.bot(botId));
+      const { key } = await writer.apply({ type: "newTask", botId, label: "Plan" });
+      const shown = await me.apply({ type: "readBotDelete", botId });
+      await writer.apply({ type: "openSession", key });
+      await writer.apply({
+        type: "sendMessage",
+        key,
+        text: "Keep this",
+        mode: "auto",
+        attachmentIds: [],
+      });
+      await until(writer.client, () => writer.client.record(key)?.turns[0]?.status === "finished");
+
+      const answer = await remove(me, shown, deleteFiles);
+      expect(answer).toMatchObject({ kind: "changed", reason: "messages" });
+      expect(sent(me, "bot.remove")[0]?.payload).toMatchObject({ ifRevision: shown.revision });
+      expect(sent(me, "bot.purge")).toHaveLength(0);
+      expect(writer.client.bot(botId)?.status).toBe("ready");
+      expect(writer.client.record(key)?.messages.map((m) => m.text)).toContain("Keep this");
+      if (answer.kind !== "changed") throw new Error("Expected another question.");
+      expect(answer.read.revision).toMatch(/^[a-f0-9]{64}$/);
+      expect(answer.read.revision).not.toBe(shown.revision);
+      expect(sent(me, "bot.delete.review")).toHaveLength(2);
+      expect(sent(me, "bot.teams")).toHaveLength(0);
+      expect(await remove(me, answer.read, deleteFiles)).toMatchObject({
+        kind: "answered",
+        purgeFailed: false,
+      });
+      if (deleteFiles) {
+        expect(sent(me, "bot.purge")[0]?.payload).toMatchObject({ ifRemoval: expect.any(String) });
+      }
+    },
+  );
+
+  it("#5911: an old Delete leaves a new chat's run and its waiting message alone", async () => {
+    const forever = { sleep: () => new Promise<void>(() => {}) };
+    const { address } = await engine([[{ type: "pause", ms: 1 }]], { agent: { clock: forever } });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    await me.apply({ type: "sendMessage", key, text: "Wait", mode: "auto", attachmentIds: [] });
+    const turns = () => me.client.record(key)?.turns;
+    await until(me.client, () => turns()?.[0]?.status === "running");
+    await me.apply({ type: "sendMessage", key, text: "Next", mode: "queue", attachmentIds: [] });
+    await until(me.client, () => turns()?.some((turn) => turn.status === "queued"));
+    expect(await remove(me, shown, false)).toMatchObject({ kind: "changed", reason: "messages" });
+    expect(turns()).toMatchObject([
+      { status: "running", stopRequested: false },
+      { status: "queued" },
+    ]);
+  });
+
+  it("#5911: the first words of a reply already under way leave Delete bot valid", async () => {
+    let write = () => {};
+    const ready = new Promise<void>((resolve) => (write = resolve));
+    const sleep = (ms: number) => (ms === 1 ? ready : new Promise<void>(() => {}));
+    const { address } = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["First words"], unfinished: true },
+          { type: "pause", ms: 2 },
+        ],
+      ],
+      { agent: { clock: { sleep } } },
+    );
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Start" });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, () => me.client.record(key)?.turns[0]?.status === "running");
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    write();
+    await until(me.client, () => me.client.record(key)?.messages.at(-1)?.text === "First words");
+    expect(await remove(me, shown, false)).toMatchObject({ kind: "answered" });
+    expect(shown.revision).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("#5911: a delayed purge cannot take a later removal after Undo", async () => {
+    const { address } = await engine([]);
+    let lost = true;
+    const me = await peer(address, { withhold: (frame) => lost && frame.kind === "bot.purge" });
+    const botId = await bot(me);
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    const pending = remove(me, shown, true);
+    await expect.poll(() => sent(me, "bot.purge").length).toBe(1);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+
+    const other = await peer(address);
+    await connected(other.client);
+    const undo = () => other.apply({ type: "restoreBot", botId, stamp: stamp(other.client) });
+    expect(await undo()).toEqual({ kind: "restored" });
+    const { key } = await other.apply({ type: "newTask", botId, label: "New work" });
+    // Leave the engine's clock alone. The two moves can have the very same folder name.
+    const again = await other.apply({ type: "readBotDelete", botId });
+    expect(await remove(other, again, false)).toMatchObject({ kind: "answered" });
+
+    lost = false;
+    me.clock.advance(RETRY_FIRST_MS);
+    expect(await pending).toMatchObject({ kind: "unconfirmed", deleteFiles: true });
+    const purges = sent(me, "bot.purge");
+    expect(purges).toEqual([purges[0], purges[0]]);
+    expect(await undo()).toEqual({ kind: "restored" });
+    expect(other.client.state.tasksByBot[botId]?.some((task) => task.key === key)).toBe(true);
+  });
+
+  it.each(["bot.remove", "bot.purge"])(
+    "#5911: after a reconnect to an older engine the app never repeats a guarded %s",
+    async (kind) => {
+      const { address } = await engine([]);
+      let lost = true;
+      const me = await peer(address, {
+        withhold: (frame) => lost && frame.kind === kind,
+        reshape(frame) {
+          if (!lost && frame.t === "welcome") delete frame.botDeleteGuards;
+        },
+      });
+      const botId = await bot(me);
+      const shown = await me.apply({ type: "readBotDelete", botId });
+      const pending = remove(me, shown, true);
+      await expect.poll(() => sent(me, kind).length).toBe(1);
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      lost = false;
+      me.clock.advance(RETRY_FIRST_MS);
+      expect(await pending).toMatchObject({ kind: "unconfirmed" });
+      expect(sent(me, kind)).toHaveLength(1);
+    },
+  );
+});
+
 describe("Undo of a delete that kept the bot's folder", () => {
   /** Ada, deleted with her folder kept as the dialog does it, on a peer made with `options`. */
   async function deleted(options: Parameters<typeof peer>[1] = {}) {
@@ -628,7 +792,9 @@ describe("deleting a bot whose task is running", () => {
         deleteFiles,
         purgeFailed: false,
       });
-      expect(sent(me)).toEqual([["bot.remove", { botId, stopWork: true }]]);
+      expect(sent(me)).toEqual([
+        ["bot.remove", { botId, stopWork: true, ifRevision: expect.any(String) }],
+      ]);
       expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
       // A bot whose folder is kept keeps its tasks on the engine: the turn's end is read back.
       if (!deleteFiles) expect(me.client.record(key)?.turns[0]?.status).toBe("stopped");

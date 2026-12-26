@@ -4702,6 +4702,7 @@ export type RefusalKind =
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
+  | "bot-changed"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
@@ -4808,6 +4809,8 @@ export type ServerFrame =
        * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
        */
       botTeams?: { proposals?: true; open?: true };
+      /** A guarded removal checks the bot's chats and returns the move a purge must name. */
+      botDeleteGuards?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */

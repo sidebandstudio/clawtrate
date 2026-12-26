@@ -488,6 +488,8 @@ export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string
         : `${name} is no longer on ${on}. Nothing was sent.`;
     case "main":
       return `${mainBotLine(name)} Nothing was sent.`;
+    case "messages":
+      return "This bot has new messages.";
     case "replaced":
       return `The bot you reviewed has changed on ${at}. Nothing was sent. Check what goes, then delete again.`;
     case "moved":
