@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { readBotBytes } from "../bots/index.ts";
+import { wantsRoom } from "../not-written.ts";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload } from "../types.ts";
 import { MAX_SENT_FILE_BYTES } from "../wire/frames.ts";
@@ -29,6 +30,7 @@ export interface ReplyFiles {
    * task: one the bot already handed in it, or one handed now with `commit`. `before` runs once,
    * before the first file is handed, so the reply has its place first. `sent` keeps the files it
    * pointed at, by path: the same reply handed again, as when it could not be written, keeps them.
+   * `noRoom` is told the name of each file there was no room to copy, whose link stays as written.
    */
   hand(
     taskId: string,
@@ -36,6 +38,7 @@ export interface ReplyFiles {
     commit: (kind: string, payload: Payload) => CommitResult | undefined,
     before: () => void,
     sent: Map<string, string>,
+    noRoom: (name: string) => void,
   ): string;
 }
 
@@ -75,7 +78,7 @@ export function createReplyFiles(options: {
 }): ReplyFiles {
   const { record, botsRoot, files, sweep } = options;
   return {
-    hand(taskId, text, commit, before, sent) {
+    hand(taskId, text, commit, before, sent, noRoom) {
       const botId = record.view((state) => state.task(taskId)?.botId);
       if (botId === undefined || !text.includes("](")) return text;
       const folder = join(botsRoot, botId);
@@ -107,8 +110,11 @@ export function createReplyFiles(options: {
         let hash: string;
         try {
           hash = files.hold(bytes);
-        } catch {
-          return null; // No room for its copy: the words go all the same, its link as written.
+        } catch (error) {
+          // The words go all the same, its link as written, and nothing of the copy stays.
+          sweep();
+          if (wantsRoom(error)) noRoom(path.split("/").at(-1)!);
+          return null;
         }
         try {
           // A file the bot already handed in this task, by its bytes: that one, with no second card.
