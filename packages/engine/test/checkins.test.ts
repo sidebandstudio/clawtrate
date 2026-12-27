@@ -2052,12 +2052,38 @@ describe("skipping one run of a repeating routine", () => {
     },
   );
 
+  it("#6513: a new schedule cannot offer a time already skipped before a clock change", async () => {
+    const e = engine();
+    e.clock.set(slot - MINUTE);
+    const checkInId = create(e, everyFive);
+    skipSlot(e, checkInId, slot);
+    e.clock.set(slot + five);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    e.clock.set(slot - MINUTE);
+    const edit = (schedule: object) => e.command("checkin.update", { checkInId, schedule }).receipt;
+    expect(edit({ kind: "once", at: slot })).toMatchObject({
+      status: "refused",
+      error: expect.stringContaining("Choose another time"),
+    });
+    e.command("checkin.disable", { checkInId });
+    expect(edit({ kind: "once", at: slot }).status).toBe("refused");
+    e.command("checkin.enable", { checkInId });
+    expect(edit({ kind: "every", anchor: slot, ms: HOUR }).status).toBe("accepted");
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot + HOUR);
+    e.clock.set(slot + HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(2);
+  });
+
   it.each([
     { count: 0, after: "run", first: 0 },
     { count: 1, after: "run", first: 2 },
     { count: 2, after: "run", first: 3 },
     { count: 2, after: "undo", first: 2 },
     { count: 1, after: "late run", first: 4 },
+    { count: 1, after: "pause through a run", first: 3 },
     { count: 1, after: "edit", first: 0 },
     { count: 1, after: "retry", first: 1 },
   ])(
@@ -2091,7 +2117,24 @@ describe("skipping one run of a repeating routine", () => {
         if (after !== "retry") skipSlot(from, checkInId, at);
         from.clock.set(at + MINUTE);
       }
-      if (after === "undo") {
+      if (after === "pause through a run") {
+        from.command("checkin.disable", { checkInId });
+        from.clock.set(due + five - MINUTE);
+        from.command("checkin.enable", { checkInId });
+        from.clock.set(due + five);
+        expect(from.scheduler.tick()).toBe(1);
+        await from.worker.drain();
+        from.clock.set(due - MINUTE);
+        home.clock.set(due - MINUTE);
+        from.command("checkin.disable", { checkInId });
+        await expect(move()).rejects.toThrow(/run.*move/);
+        from.command("checkin.enable", { checkInId });
+        expect(checkIn(from.record, checkInId)?.nextRunAt).toBe(due);
+        await expect(move()).rejects.toThrow(/run.*move/);
+        expect(list(home.record)).toHaveLength(0);
+        from.clock.set(due);
+        expect(from.scheduler.tick()).toBe(1);
+      } else if (after === "undo") {
         skipSlot(from, checkInId, due);
         skipSlot(from, checkInId, due, false);
         expect(from.command("checkin.run", { checkInId }).receipt.error).toBeNull();
@@ -2100,7 +2143,9 @@ describe("skipping one run of a repeating routine", () => {
         expect(from.scheduler.tick()).toBe(1);
       }
       await from.worker.drain();
-      expect(from.agent.started).toHaveLength(after === "retry" ? 0 : 1);
+      expect(from.agent.started).toHaveLength(
+        after === "retry" ? 0 : after === "pause through a run" ? 2 : 1,
+      );
       if (after === "edit") {
         const schedule = { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" };
         expect(from.command("checkin.update", { checkInId, schedule }).receipt.error).toBeNull();

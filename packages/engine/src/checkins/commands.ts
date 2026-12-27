@@ -966,10 +966,17 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       if (checkIn.skipAt !== undefined) fields.skipAt = null;
       if (checkIn.skipThrough !== undefined) fields.skipThrough = null;
       if (checkIn.movedThrough !== undefined) fields.movedThrough = null;
-      if (checkIn.enabled) {
-        const next = nextRun(schedule, command.at);
-        if (next === null) return { refused: PASSED };
-        fields.nextRunAt = next;
+      const upcomingOnce = schedule.kind === "once" && schedule.at > command.at;
+      if (checkIn.enabled || upcomingOnce) {
+        // A new schedule drops the skip but still shares this routine's fire receipts.
+        const next = state.nextCheckInRun({ id: checkIn.id, schedule }, command.at);
+        if (next === null)
+          return {
+            refused: upcomingOnce
+              ? "This routine already ran or skipped that time. Choose another time."
+              : PASSED,
+          };
+        if (checkIn.enabled) fields.nextRunAt = next;
       }
     }
     // A bot's own change of it says whose it is instead (`checkin.bot.change`).

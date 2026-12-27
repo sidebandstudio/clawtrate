@@ -725,7 +725,17 @@ export function ownBots(options: {
     const routines = listed.flatMap(({ id }) =>
       record.view((state) => {
         const each = state.checkIn(id);
-        return each === undefined ? [] : [routineOf(each, state.googleReadIn(id))];
+        if (each === undefined) return [];
+        const routine = routineOf(each, state.googleReadIn(id));
+        // The other computer receives one cutoff, so it cannot see a gap after a clock change.
+        if (
+          routine.skipThrough !== undefined &&
+          (each.nextRunAt ?? state.nextCheckInRun(each, now()) ?? Infinity) <= routine.skipThrough
+        )
+          throw new MoveRefused(
+            "The clock went back. Wait until the next routine run time to move this bot.",
+          );
+        return [routine];
       }),
     );
     const digest = createHash("sha256");
