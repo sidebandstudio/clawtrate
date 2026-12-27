@@ -435,11 +435,9 @@ function nextCheckInRun(db: DatabaseSync, checkIn: CheckIn, after: number): numb
   const { schedule, skipAt, skipThrough, movedThrough } = checkIn;
   const from = Math.max(after, movedThrough ?? after);
   let next = nextRun(schedule, from, skipAt ?? skipThrough ?? movedThrough);
-  // A late tick can cross a run already recorded before the first pending skip.
-  const until = skippedThrough(checkIn);
-  if (until === undefined || next === null || next > until) return next;
+  // Undo clears the pending skip, but a clock change can still bring back a decided slot.
   const receipt = db.prepare("SELECT kind, accepted_at FROM receipts WHERE command_id = ?");
-  while (next !== null && next <= until) {
+  while (next !== null) {
     const decided = receipt.get(fireCommandId(checkIn.id, next));
     if (!decided) break;
     // A tick covers the time it caught up through. A skip covers only its own slot.
@@ -929,7 +927,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         writeMeta(db, FIRST_TASK + run.checkInId, run.taskId);
     }
     // A late cron tick has a receipt for the original due time, even when it ran a later slot.
-    if (fields.skipThrough !== undefined) decideSlot(db, event, run.slot, "checkin.fire");
+    if ("nextRunAt" in fields) decideSlot(db, event, run.slot, "checkin.fire");
     setFields(db, event, { ...last, ...fields });
   },
 };

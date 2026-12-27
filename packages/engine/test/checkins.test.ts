@@ -1341,7 +1341,7 @@ describe("a check-in's next run, its limits and its pages", () => {
     expect(messagesOf(e.record, id)).toEqual([]);
   });
 
-  it("a slot that comes back after the clock went back is stepped over, not replayed for ever", async () => {
+  it("after the clock goes back, resume offers the next undecided slot and never replays a run", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
     e.clock.set(T0 + HOUR);
@@ -1351,7 +1351,7 @@ describe("a check-in's next run, its limits and its pages", () => {
     e.clock.set(T0 + 0.5 * HOUR);
     e.command("checkin.disable", { checkInId: id });
     e.command("checkin.enable", { checkInId: id });
-    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + HOUR);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 2 * HOUR);
     e.clock.set(T0 + HOUR);
     expect(e.scheduler.tick()).toBe(0);
     expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 2 * HOUR);
@@ -1977,24 +1977,31 @@ describe("skipping one run of a repeating routine", () => {
   const five = 5 * MINUTE;
   const everyFive = { kind: "every", ms: five, anchor: slot };
 
-  it.each([everyFive, { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" }])(
-    "#6513: a late tick after rollback keeps the first $kind run after a pending skip",
-    async (schedule) => {
-      const e = engine();
-      e.clock.set(slot - MINUTE);
-      const checkInId = create(e, schedule);
-      e.clock.set(slot);
-      e.scheduler.tick();
-      await e.worker.drain();
-      skipSlot(e, checkInId, slot + five);
-      e.clock.set(slot - MINUTE);
-      e.command("checkin.disable", { checkInId });
-      e.command("checkin.enable", { checkInId });
-      e.clock.set(slot + 2 * five);
-      e.scheduler.tick();
-      await e.worker.drain();
-      expect(e.agent.started).toHaveLength(2);
-      expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([slot + 2 * five, slot]);
+  it.each([false, true])(
+    "#6513: a late tick after rollback keeps the first run after Skip (Undo %s)",
+    async (undo) => {
+      for (const schedule of [
+        everyFive,
+        { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" },
+      ]) {
+        const e = engine();
+        e.clock.set(slot - MINUTE);
+        const checkInId = create(e, schedule);
+        e.clock.set(slot);
+        e.scheduler.tick();
+        await e.worker.drain();
+        skipSlot(e, checkInId, slot + five);
+        if (undo) skipSlot(e, checkInId, slot + five, false);
+        const next = slot + (undo ? five : 2 * five);
+        e.clock.set(slot - MINUTE);
+        e.command("checkin.disable", { checkInId });
+        e.command("checkin.enable", { checkInId });
+        e.clock.set(next);
+        e.scheduler.tick();
+        await e.worker.drain();
+        expect(e.agent.started).toHaveLength(2);
+        expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([next, slot]);
+      }
     },
   );
 
@@ -2020,25 +2027,30 @@ describe("skipping one run of a repeating routine", () => {
     expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([restored, slot + five]);
   });
 
-  it("#6513: a late cron run after a skip cannot fire again at its catch-up time", async () => {
-    const e = engine();
-    e.clock.set(slot - MINUTE);
-    const checkInId = create(e, { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" });
-    skipSlot(e, checkInId, slot);
-    e.clock.set(slot + 18 * MINUTE);
-    e.scheduler.tick();
-    await e.worker.drain();
-    const caught = slot + 2 * five;
-    e.clock.set(caught - MINUTE);
-    e.command("checkin.disable", { checkInId });
-    e.command("checkin.enable", { checkInId });
-    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot + 4 * five);
-    e.clock.set(caught);
-    e.scheduler.tick();
-    await e.worker.drain();
-    expect(e.agent.started).toHaveLength(1);
-    expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([caught]);
-  });
+  it.each([false, true])(
+    "#6513: a late cron run cannot fire again after rollback (skip first %s)",
+    async (first) => {
+      const e = engine();
+      e.clock.set(slot - MINUTE);
+      const checkInId = create(e, { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" });
+      if (first) skipSlot(e, checkInId, slot);
+      const due = first ? slot + five : slot;
+      e.clock.set(due + 13 * MINUTE);
+      e.scheduler.tick();
+      await e.worker.drain();
+      const caught = due + five;
+      if (!first) skipSlot(e, checkInId, due + 3 * five);
+      e.clock.set(caught - MINUTE);
+      e.command("checkin.disable", { checkInId });
+      e.command("checkin.enable", { checkInId });
+      e.clock.set(caught);
+      e.scheduler.tick();
+      await e.worker.drain();
+      expect(e.agent.started).toHaveLength(1);
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot + 4 * five);
+      expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([caught]);
+    },
+  );
 
   it.each([
     { count: 0, after: "run", first: 0 },
