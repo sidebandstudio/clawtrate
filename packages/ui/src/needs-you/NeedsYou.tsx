@@ -29,7 +29,7 @@ export function NeedsYou({
   on: string | undefined;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
   asked: boolean;
-  onOpen: (botId: string, key: string) => void;
+  onOpen: (row: ListedRow) => void;
 }) {
   const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
   const empty = {
@@ -81,7 +81,7 @@ export function NeedsYou({
         ...now,
         settled: now.settled.filter((each) => each.asking.requestId !== row.asking.requestId),
       }));
-    onOpen(row.botId, row.taskKey);
+    onOpen(row);
   };
   return (
     <li className="rail-needs" data-testid="rail-needs-you">

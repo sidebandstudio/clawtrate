@@ -104,18 +104,17 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - paragraph: Stopped after 11m. Completed actions are not undone.
-    - 'region "Otto asks: Last year''s backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."':
+    - region "Earlier question from Otto":
       - heading "Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free." [level=2]
       - button "Dismiss Otto's question"
-      - radiogroup "Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."
-      - textbox "Type your own answer"
-      - button "Send this answer" [disabled]
+      - paragraph: This run ended. A reply starts a new run.
+      - button "Reply as a new message"
+    - paragraph: Stopped after 11m. Completed actions are not undone.
     - status
-  - text: Otto asked a question. What you type here answers it.
+  - text: This run ended. Your answer starts a new run.
   - button "Review"
   - button "Attach files"
-  - textbox "Type your answer, or pick one above": Send the plan
+  - textbox "Reply as a new message": Send the plan
   - 'button "How to send: Answer" [expanded]': Answer
   - button "Send answer"
   - menu "How to send":

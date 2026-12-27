@@ -32,7 +32,9 @@ const row = (ask: TaskAsking, taskKey = `task-${ask.requestId}`): NeedsYouRow =>
 
 describe("#3783: a row of what needs you", () => {
   it("leads with the question, says what answering changes and names the task it came from", () => {
-    const words = needsYouWords(row(asking("q1", "question", "Which bed\n  should I water?")));
+    const words = needsYouWords(
+      row(asking("q1", "question", "Which bed\n  should I water?", { live: true })),
+    );
     expect(words).toEqual({
       kind: "Question",
       decision: "Which bed should I water?",
@@ -41,6 +43,12 @@ describe("#3783: a row of what needs you", () => {
       label:
         "Question: Which bed should I water? Your answer lets Fern go on. From Fern · Water the beds. Opens the task to answer.",
     });
+  });
+
+  it("#6447: a question left open after Stop no longer promises to resume the run", () => {
+    const words = needsYouWords(row(asking("q1", "question", "Which bed?")));
+    expect(words.change).toBe("This run ended. Review the question.");
+    expect(words.label).not.toContain("to answer");
   });
 
   it("#4731: a question's link is its words, also cut by an older engine; an approval stays as written", () => {

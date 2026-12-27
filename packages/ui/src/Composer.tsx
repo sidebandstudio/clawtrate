@@ -98,6 +98,8 @@ import {
   draftArrived,
   isSecretDraft,
   keptDraft,
+  keepWords,
+  keptWords,
   letGoTyped,
   markArrived,
   moveKept,
@@ -1818,8 +1820,24 @@ export function Composer({
   // Said from the moment its question goes, until the box is empty. While one still asks, whatever
   // keeps every message back is why Send waits.
   const secretTo = secretAnswerTo(draftKey);
+  // Enter must not turn an unfinished answer into an instruction, or answer a different
+  // question after Stop. Keep just the request id alongside the draft across task switches.
+  const targetKey = `${draftKey}|answer-to`;
+  const [draftQuestion, setDraftQuestion] = useState(() => (text ? keptWords(targetKey) : ""));
+  const liveQuestion =
+    engine && !view.asMessage && view.mode === "hold" ? view.answers?.id : undefined;
+  const stillWaiting =
+    !view.asMessage && (draftQuestion === liveQuestion || draftQuestion === view.queueQuestion);
+  const changedQuestion =
+    !!draftQuestion && !!text && !secretTo && !!transcript && !view.offline && !stillWaiting;
+  const hasWords = text !== "";
+  useLayoutEffect(() => {
+    if (!hasWords && draftQuestion) setDraftQuestion("");
+    keepWords(targetKey, hasWords ? draftQuestion : "");
+  }, [targetKey, hasWords, draftQuestion]);
   const secretAsks = transcript?.questions.some(
-    ({ id, status }) => id === secretTo && status === "pending",
+    ({ id, status, runId }) =>
+      id === secretTo && status === "pending" && (!engine || runId === live?.id),
   );
   // Nothing asks for a secret any more: the message set aside for one is back, but never into it.
   const comesBack = transcript !== undefined && secret === null && secretTo === null;
@@ -1915,6 +1933,7 @@ export function Composer({
     handTo !== null && (files.length > 0 || quotes.length > 0 || readingFile !== null);
   const refused =
     secretStays !== null ||
+    changedQuestion ||
     handCarries ||
     linkRefused !== null ||
     files.some((file) => refusalOf(file) !== null) ||
@@ -1947,6 +1966,7 @@ export function Composer({
     (engineAway ? away : null) ??
     (refused
       ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
+        (changedQuestion ? "Review your draft before sending." : null) ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
         linkRefused ??
         quotesRefused ??
@@ -2068,6 +2088,7 @@ export function Composer({
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
       const home = draftHome(draftNow.current);
+      if (changedQuestion) return;
       if (!mayGo(home, quoteOnly ? "send" : how, handTo === null ? view.answers : null)) {
         // Said above the box already, unless another key or the menu asked for this.
         if (!secretStays && !view.offline && holding === null)
@@ -2158,6 +2179,7 @@ export function Composer({
             type: "answerQuestion",
             key: taskKey,
             questionId: question.id,
+            ...(engine && !view.asMessage && { liveOnly: true as const }),
             answers: answersOf(question.questions, {
               [question.questions[0]!.id]: typedDraft(words),
             }),
@@ -2169,6 +2191,7 @@ export function Composer({
         else {
           // Back in the box a secret is still one, also with its question gone by now.
           const answers = question.questions.some((each) => each.secret) ? question.id : null;
+          if (engine && !view.asMessage && !answers) setDraftQuestion(question.id);
           restoreMeant({ text: words, handTo: null }, "failed send", answers);
           onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         }
@@ -2587,6 +2610,8 @@ export function Composer({
       tokens,
       handTo,
       secretStays,
+      changedQuestion,
+      setDraftQuestion,
       linked,
       engine,
       taskKeys.length,
@@ -3447,9 +3472,11 @@ export function Composer({
       const waiting = shelf.some(
         (message) => message.status === "queued" || message.status === "held",
       );
-      if (view.mode === "hold" && view.answers && text.trim() && !waiting)
-        notice = `${bot.name} asked a question. What you type here answers it.`;
-      else if (engine && !view.asMessage && (hasContent || waiting))
+      if (view.mode === "hold" && view.answers && text.trim() && !waiting && !changedQuestion)
+        notice = view.asMessage
+          ? "This run ended. Your answer starts a new run."
+          : `${bot.name} asked a question. What you type here answers it.`;
+      else if (engine && !view.asMessage && !changedQuestion && (hasContent || waiting))
         notice = `${bot.name} asked a question. Queued messages still run if you stop.`;
       else if (!engine && text.trim())
         notice = `${bot.name} asked a question. A message sent now is held until you answer.`;
@@ -3466,6 +3493,26 @@ export function Composer({
         <span className="shelf-text">{notice}</span>
         <button type="button" className="button" data-size="sm" onClick={onReview}>
           Review
+        </button>
+      </div>,
+    );
+  }
+  if (changedQuestion) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" data-tone="warn" key="answer-changed">
+        <span className="shelf-text" role="status">
+          The question changed. Your draft is still here.
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => {
+            setDraftQuestion(liveQuestion ?? "");
+            focusRef.current?.focus();
+          }}
+        >
+          {liveQuestion ? "Use as answer" : view.asMessage ? "Use as new reply" : "Use as message"}
         </button>
       </div>,
     );
@@ -4059,6 +4106,8 @@ export function Composer({
                 const over = selected.current?.of === text ? selected.current.from : null;
                 selected.current = null;
                 const how = (event.nativeEvent as InputEvent | undefined)?.inputType;
+                if (!text && value && liveQuestion && !secretNow.current)
+                  setDraftQuestion(liveQuestion);
                 setText(value, {
                   answers: secretNow.current,
                   // Undo or Redo.

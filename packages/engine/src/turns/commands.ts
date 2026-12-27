@@ -649,9 +649,16 @@ const respond = (
   state: StateView,
   request: Pick<AgentRequest, "taskId" | "turnId" | "id">,
   answer: Answer,
+  liveOnly = false,
 ): NewEffect => ({
   kind: "request.respond",
-  payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  payload: {
+    taskId: request.taskId,
+    turnId: request.turnId,
+    requestId: request.id,
+    answer,
+    ...(liveOnly && { liveOnly: true }),
+  },
   ...diesOnMachine(state, request.turnId),
 });
 
@@ -1808,7 +1815,10 @@ const PERSON: Record<string, Decider> = {
     const sends =
       mail !== undefined &&
       (command.payload.answer as { optionId?: unknown } | null)?.optionId === MAIL_SEND;
-    if (request.action?.installClawtrate || sends) {
+    // A press on a live question is for that turn alone, even if Stop won the race.
+    const liveOnly =
+      request.kind === "question" && (command.payload.liveOnly === true || request.secret === true);
+    if (request.action?.installClawtrate || sends || liveOnly) {
       const turn = state.turn(request.turnId);
       if (turn?.status !== "running" || turn.stopRequested)
         return { refused: "That question is no longer open." };
@@ -1858,13 +1868,20 @@ const PERSON: Record<string, Decider> = {
       payload: {
         turnId: request.turnId,
         requestId: request.id,
-        answer: always ? { ...answer, always: true, ...givenOn(state, request.turnId) } : answer,
+        // Only the response to the program needs the private words, never the chat or its events.
+        answer: request.secret
+          ? null
+          : always
+            ? { ...answer, always: true, ...givenOn(state, request.turnId) }
+            : answer,
       },
     };
     if (state.turn(request.turnId)?.status === "running") {
-      // A question's answer is the person's message too; an approval's decision is the card's.
+      // Only an ordinary question's answer is also a message in the chat.
       const said: NewEvent[] =
-        request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
+        request.kind === "question" && !request.secret
+          ? answerInTurn(state, request, answer, newId)
+          : [];
       // An email approved is sending from that moment, in the record; one declined is declined.
       if (mail !== undefined && "optionId" in answer) {
         const next = answer.optionId === MAIL_SEND ? "sending" : "declined";
@@ -1884,7 +1901,7 @@ const PERSON: Record<string, Decider> = {
       }
       return {
         events: [answered, ...forGood.events, ...said],
-        effects: [respond(state, request, answer)],
+        effects: [respond(state, request, answer, liveOnly)],
       };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
@@ -2681,7 +2698,19 @@ const RUNNER: Record<string, Decider> = {
   "request.forward"(state, command, newId) {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
-    if (request?.status !== "answered" || answer == null) return NOTHING;
+    if (request?.status !== "answered") return NOTHING;
+    // The program stopped waiting after the answer was recorded. Do not turn it into an instruction.
+    if (request.secret || command.payload.liveOnly === true) {
+      const payload = {
+        messageId: newId(),
+        role: "system",
+        status: "whole",
+        ordinal: nextOrdinal(state, request.taskId),
+        text: "The run stopped waiting before it could take your answer. No new message was sent.",
+      };
+      return { events: [{ kind: "message.sent", taskId: request.taskId, payload }], effects: [] };
+    }
+    if (answer == null) return NOTHING;
     // It has a turn of its own already: a restart left it to the person (`maybeGiven`).
     const { taskId, turnId } = request;
     const own = ({ answers, turnId: at }: Message) =>
@@ -2867,7 +2896,7 @@ function maybeGiven(state: StateView, newId: () => string): NewEvent[] {
     const answer = request?.answer as Answer | null | undefined;
     // Only a question's answer is a message (`answerInTurn`): an approval's stays with its card.
     const message = request ? answerOfTurn(state, request) : state.message(messageId ?? "");
-    if (message === undefined || message.turnId !== turnId) return [];
+    if (message === undefined || message.turnId !== turnId || request?.secret) return [];
     // Not handed yet, it never went.
     if (!request && (message.status !== "steered" || !state.given(message.id))) return [];
     const { taskId } = turn;

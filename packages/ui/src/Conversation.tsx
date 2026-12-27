@@ -986,11 +986,16 @@ const TranscriptView = memo(function TranscriptView({
     holdingQuestion.current = question !== null;
     if (question) {
       const band = Number.parseFloat(getComputedStyle(element).scrollPaddingTop);
-      top =
-        element.scrollTop +
-        question.getBoundingClientRect().top -
-        element.getBoundingClientRect().top -
-        band;
+      const start = element.scrollTop - element.getBoundingClientRect().top - band;
+      top = start + question.getBoundingClientRect().top;
+      // A prompt taller than the chat would leave every answer below the box.
+      const first = question.querySelector('.option[tabindex="0"], textarea');
+      if (first) {
+        const room = element.clientHeight - band;
+        const answer = first.getBoundingClientRect();
+        if (start + answer.bottom > top + room)
+          top = start + answer.top - Math.max(0, (room - answer.height) / 2);
+      }
     }
     element.scrollTop = top;
     pinAt(element.scrollTop);

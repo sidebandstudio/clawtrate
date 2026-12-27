@@ -1228,8 +1228,8 @@ describe("#3617: what each role may ask for", () => {
       kind: "question",
       prompt: "Which?",
       options: [],
+      // Only an ordinary answer creates the message this legacy record needs.
       status: "open",
-      secret: true,
     };
     e.commit("turn.request", question);
     const answer = e.commit(

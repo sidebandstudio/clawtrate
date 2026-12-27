@@ -334,8 +334,20 @@ export function focusPending(ref: CardRef): void {
   const first =
     decision ??
     element.querySelector<HTMLElement>(
-      ref.kind === "question" ? '.option[tabindex="0"], textarea' : "summary, button:enabled",
+      ref.kind === "question"
+        ? '.option[tabindex="0"], textarea, [data-reply]'
+        : "summary, button:enabled",
     );
+  // A long prompt can fill the chat. Keep its end and the first answer together.
+  if (ref.kind === "question" && first) {
+    const chat = element.closest(".transcript");
+    if (
+      chat &&
+      element.getBoundingClientRect().bottom >
+        chat.getBoundingClientRect().bottom - parseFloat(getComputedStyle(chat).scrollPaddingBottom)
+    )
+      scrollToMessage(first, "center");
+  }
   (first ?? element).focus({ preventScroll: true });
 }
 

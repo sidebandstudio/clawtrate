@@ -945,7 +945,7 @@ export function secretAsked(
   if (!transcript || !card || !asked?.secret || !asked.allowsOther || more) return null;
   const run = currentRun(transcript);
   if (card.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
-  if (!run) return options.engine && lastInChat(card, transcript) ? card.id : null;
+  if (!run) return null;
   const waits = options.engine
     ? run.pendingCards.some(({ kind }) => kind === "question")
     : questionPending(transcript, run);
@@ -1009,10 +1009,10 @@ export function composerFor(
   if (!run && transcript && options.engine && first && !message) {
     // Its run has ended, which the person can't see: words typed under the card still answer it.
     const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
-    if (takesWords && lastInChat(first, transcript)) {
+    if (takesWords && !first.questions[0]!.secret && lastInChat(first, transcript)) {
       const instead = options.queueFor === first.id;
       return {
-        placeholder: instead ? `Message ${options.bot}` : "Type your answer, or pick one above",
+        placeholder: instead ? `Message ${options.bot}` : "Reply as a new message",
         mode: instead ? "send" : "hold",
         stoppable: null,
         stopping: false,

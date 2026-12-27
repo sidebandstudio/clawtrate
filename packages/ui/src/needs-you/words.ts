@@ -127,7 +127,9 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const change = row.service
     ? serviceChange(row.service, botName)
     : asking.kind !== "approval"
-      ? `Your answer lets ${botName} go on.`
+      ? asking.live
+        ? `Your answer lets ${botName} go on.`
+        : "This run ended. Review the question."
       : asking.ownerOnly && on !== undefined
         ? `${botName} waits until you allow it on ${on}.`
         : allows.length > 0
@@ -143,7 +145,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
     from,
     label: settled
       ? `${NO_LONGER_WAITING}: ${decision} From ${from}. Opens the task.`
-      : `${kind}: ${decision} ${change} From ${from}. Opens the task to answer.`,
+      : `${kind}: ${decision} ${change} From ${from}. Opens the task to ${asking.kind === "question" && !asking.live ? "review" : "answer"}.`,
   };
 }
 

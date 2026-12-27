@@ -82,6 +82,59 @@ describe("open requests", () => {
     expect(requests()[0]).toMatchObject({ status: "answered", secret: true });
   });
 
+  it("#6447: Stop wins over a live answer in transit and a deliberate late reply still works", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    ask(record, turnId, "q");
+    run(record, "turn.end", { turnId, status: "stopped" });
+    const next = started(record, taskId);
+    ask(record, next, "q");
+    const pressed = { turnId, requestId: "q", answer: { optionId: "yes" }, liveOnly: true };
+    const late = run(record, "request.answer", pressed);
+    expect(late.receipt.status).toBe("refused");
+    expect(late.events).toEqual([]);
+    expect(record.snapshot(taskId).turns).toHaveLength(2);
+    expect(listed(record, taskId).asking).toMatchObject({
+      turnId: next,
+      requestId: "q",
+      live: true,
+    });
+    expect(answer(record, taskId, turnId, "q").receipt.status).toBe("accepted");
+    expect(record.snapshot(taskId).turns.map((t) => t.status)).toEqual([
+      "stopped",
+      "running",
+      "queued",
+    ]);
+  });
+
+  it("#6447: a private answer never becomes a chat message, even on Stop or a failed handoff", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    for (const requestId of ["first", "second"])
+      run(record, "turn.request", {
+        turnId,
+        requestId,
+        kind: "question",
+        secret: true,
+        prompt: "Which?",
+        options: [],
+        status: "open",
+      });
+    const send = (requestId: string) =>
+      run(record, "request.answer", { turnId, requestId, answer: { text: "sample" } });
+    const live = send("first");
+    expect(live.receipt.status).toBe("accepted");
+    expect(live.events.map((event) => event.kind)).toEqual(["request.answered"]);
+    run(record, "turn.end", { turnId, status: "stopped" });
+    run(record, "request.forward", { turnId, requestId: "first" });
+    expect(send("second").receipt.status).toBe("refused");
+    const snapshot = record.snapshot(taskId);
+    expect(snapshot.turns).toHaveLength(1);
+    expect(JSON.stringify(snapshot)).not.toContain("sample");
+  });
+
   it("#4317: a waiting task's request is live while its turn runs, and not once that turn has ended", () => {
     const record = testRecord();
     const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));

@@ -270,6 +270,23 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
   // pieces (#3880).
   const pointed = /\bpoint at ((?:row|page) \d+(?: of \S+)?)/i.exec(text)?.[1];
   if (pointed) return [{ type: "say", pieces: ["See ", `${pointed}.`] }];
+  if (/^Ask a (paint|tape) question$/i.test(text)) {
+    const material = /paint/i.test(text) ? "paint" : "tape";
+    const list = Array.from({ length: 32 }, (_, i) => `${i + 1}. Shelf ${i + 1}`).join("\n");
+    return [
+      {
+        type: "ask",
+        id: "color",
+        kind: "question",
+        prompt: `${list}\n\nChoose a ${material} color.`,
+        options: [
+          { id: "blue", label: "Blue" },
+          { id: "green", label: "Green" },
+        ],
+      },
+      { type: "say", pieces: [`I marked the ${material} color.`] },
+    ];
+  }
   if (/\bquestion\b/i.test(text))
     return [
       {

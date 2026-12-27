@@ -13,6 +13,7 @@
 // one still waiting for the person at the end.
 
 import {
+  isActive,
   serviceWaitId,
   takesAnswer,
   type BotMessageCard,
@@ -167,7 +168,9 @@ export function placeCards(
       card.status === "pending" ? [refKey({ kind: "approval", id: card.id })] : [],
     ),
     ...input.questions.flatMap((card) =>
-      card.status === "pending" ? [refKey({ kind: "question", id: card.id })] : [],
+      card.status === "pending" && !pastQuestion(card, input.runs)
+        ? [refKey({ kind: "question", id: card.id })]
+        : [],
     ),
   ]);
   const starts = new Set(input.runs.map((run) => run.anchorItemId));
@@ -225,6 +228,17 @@ function itemOf(message: InterSessionMessage, items: TranscriptItem[]): string |
   return items.some((item) => item.id === message.itemId) ? message.itemId : null;
 }
 
+export function isEngineQuestion(card: QuestionCard): boolean {
+  return (card.raw as { kind?: unknown } | null)?.kind === "question";
+}
+
+/** An engine question can stay open after the run that asked it. Only a new message can answer it. */
+export function pastQuestion(card: QuestionCard, runs: TaskActivity["runs"]): boolean {
+  if (!isEngineQuestion(card)) return false;
+  const run = runs.find(({ id }) => id === card.runId);
+  return run !== undefined && !isActive(run.state);
+}
+
 /**
  * The oldest pending card this connection can act on, which "Review", ⌘J and "Needs you" go to:
  * an approval only with approval access, a question only with question access, and neither where the
@@ -238,6 +252,7 @@ export function oldestPending(
 }
 
 type PendingInput = Pick<TaskActivity, "approvals" | "questions"> & {
+  runs?: TaskActivity["runs"];
   /** What waits from Slack and Discord: the engine tells of it only to who may answer it. */
   services?: readonly { id: string; at: number }[];
 };
@@ -255,6 +270,10 @@ export const pendingCards = (
 
 /** Every pending card, the oldest first, also one that is someone else's to answer. */
 export function openCards(input: PendingInput): CardRef[] {
+  // While a run is active, an earlier question is history, even if this device can't
+  // answer the live one. Keep the original order among requests that really wait.
+  const runs = input.runs ?? [];
+  const active = runs.some((run) => isActive(run.state));
   return [
     ...input.approvals
       .filter((card) => card.status === "pending")
@@ -264,7 +283,10 @@ export function openCards(input: PendingInput): CardRef[] {
       })),
     ...input.questions
       // A form Clawtrate can't answer stays readable in the transcript, but is no place to send anyone.
-      .filter((card) => card.status === "pending" && card.ordinary)
+      .filter(
+        (card) =>
+          card.status === "pending" && card.ordinary && (!active || !pastQuestion(card, runs)),
+      )
       .map((card) => ({
         at: card.createdAt ?? 0,
         ref: { kind: "question", id: card.id } as CardRef,

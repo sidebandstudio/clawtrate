@@ -1734,6 +1734,7 @@ export function Shell({
     if (settingsShown) onCloseSettings?.();
     if (only) {
       arriveAtCard(only.taskKey, only.asking.requestId);
+      setNoticesChosen((count) => count + 1);
       return true;
     }
     setRoutines(null);

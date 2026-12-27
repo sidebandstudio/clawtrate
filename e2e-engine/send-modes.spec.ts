@@ -275,7 +275,12 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await page.getByTestId("send").click();
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
+  await card.getByRole("button", { name: "Reply as a new message" }).click();
   await card.getByRole("radio", { name: "North bed" }).click();
+  await expect(
+    transcript(page).locator('[data-role="user"]').filter({ hasText: "North bed" }),
+  ).toHaveCount(0);
+  await card.getByRole("button", { name: "Send as new message" }).click();
   await expect(card).toHaveCount(0);
   await expect(said(page, "North bed")).toBeVisible();
 });
@@ -289,10 +294,10 @@ test("#5356: words typed after Stop answer the open question, as while the bot w
   await expect(card).toHaveAttribute("data-state", "pending");
   await page.getByRole("button", { name: "Stop Fenugreek" }).click();
   await expect(transcript(page).getByText(/^Stopped after/)).toBeVisible();
-  await expect(field(page)).toHaveAttribute("placeholder", "Type your answer, or pick one above");
+  await expect(field(page)).toHaveAttribute("placeholder", "Reply as a new message");
   await field(page).fill("The herb bed");
   await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
-    "Fenugreek asked a question. What you type here answers it.",
+    "This run ended. Your answer starts a new run.",
   );
   await field(page).press("Enter");
   await expect(card).toHaveCount(0);
@@ -322,7 +327,8 @@ test("F-468: Wait explains that a queued message runs even if you stop before an
   await expect(queued).toHaveCount(0);
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
-  await expect(card.getByRole("radio", { name: "North bed" })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "Reply as a new message" })).toBeEnabled();
+  await expect(card.getByRole("radio")).toHaveCount(0);
   await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
 });
 
@@ -403,4 +409,83 @@ test("F-058: two tasks of one bot run at the same time", async ({ page }) => {
   await tasksOf(page, "Sedum").getByTestId("main-task").click();
   await page.getByRole("button", { name: "Stop Sedum" }).click();
   await expect(page.getByRole("button", { name: "Stop Sedum" })).toHaveCount(0);
+});
+
+test("#6447: after Stop, Needs you, Review and the keyboard reach the new question and leave the draft alone", async ({
+  page,
+}) => {
+  await seedBot(URL, "Maple");
+  await newBot(page, "Aster");
+  const cards = page.getByTestId("question-card");
+  const paint = cards.filter({ hasText: "Choose a paint color." });
+  const tape = cards.filter({ hasText: "Choose a tape color." });
+  const blue = tape.getByRole("radio", { name: "Blue" });
+  const review = page.getByTestId("needs-you").getByRole("button", { name: "Review" });
+  await send(page, "Ask a paint question");
+  await expect(paint).toBeVisible();
+  await send(page, "Ask a tape question", "Alt+Enter");
+  await expect(shelf(page).getByRole("button", { name: "Cancel" })).toBeVisible();
+  await page.getByRole("button", { name: "Stop Aster" }).click();
+  await expect(tape).toBeVisible();
+  await field(page).fill("Order more brushes");
+  await botRow(page, "Maple").click();
+  await expect(tape).toHaveCount(0);
+  await botRow(page, "Aster").click();
+  await review.click();
+  await expect(blue).toBeFocused();
+  await expect(blue).toBeInViewport({ ratio: 1 });
+  await expect(paint.getByRole("radio")).toHaveCount(0);
+  await expect(paint.getByRole("button", { name: "Reply as a new message" })).toBeVisible();
+  await page.reload();
+  const row = page.getByTestId("rail-need").filter({ hasText: "Aster" });
+  await expect(row).toHaveCount(1);
+  await row.click();
+  await expect(blue).toBeFocused();
+  await expect(blue).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 650 });
+  await field(page).focus();
+  await page.keyboard.press("ControlOrMeta+j");
+  await expect(blue).toBeFocused();
+  await expect(blue).toBeInViewport({ ratio: 1 });
+  await expect(tape.getByRole("radio", { name: "Green" })).toBeInViewport({ ratio: 1 });
+  await expect(tape.getByRole("textbox")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Enter");
+  await expect(said(page, "I marked the tape color.")).toHaveCount(1);
+  await expect(said(page, "Blue")).toHaveCount(1);
+  await expect(tape).toHaveCount(0);
+  await expect(shelf(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Order more brushes");
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("Order more brushes");
+  await expect(said(page, "Order more brushes")).toHaveCount(0);
+});
+
+test("#6447: only a deliberate late reply queues and cancelling it leaves the typed answer for the live run", async ({
+  page,
+}) => {
+  await newBot(page, "Pansy");
+  await send(page, "Ask a paint question");
+  const cards = page.getByTestId("question-card");
+  const earlier = cards.filter({ hasText: "Choose a paint color." });
+  const live = cards.filter({ hasText: "Choose a tape color." });
+  await expect(earlier).toBeVisible();
+  await send(page, "Ask a tape question", "Alt+Enter");
+  await expect(shelf(page).getByRole("button", { name: "Cancel" })).toBeVisible();
+  await page.getByRole("button", { name: "Stop Pansy" }).click();
+  await expect(live).toBeVisible();
+  await expect(earlier).toContainText("A reply waits until the current run ends.");
+  await earlier.getByRole("button", { name: "Reply as a new message" }).click();
+  await earlier.getByRole("radio", { name: "Blue" }).click();
+  await expect(shelf(page)).toHaveCount(0);
+  await earlier.getByRole("button", { name: "Send as new message" }).click();
+  await expect(shelf(page)).toContainText("Blue");
+  await shelf(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(earlier.getByRole("button", { name: "Reply as a new message" })).toBeVisible();
+  await expect(earlier.getByRole("radio")).toHaveCount(0);
+  await send(page, "Blue");
+  await expect(said(page, "I marked the tape color.")).toHaveCount(1);
+  await expect(said(page, "Blue")).toHaveCount(1);
+  await expect(earlier).toBeVisible();
+  await expect(live).toHaveCount(0);
+  await expect(shelf(page)).toHaveCount(0);
 });

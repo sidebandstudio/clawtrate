@@ -3666,7 +3666,9 @@ export const Rail = memo(function Rail({
               place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
               asked={needsAsked}
-              onOpen={openTask}
+              onOpen={(row) => {
+                if (row.settled || onShowWaiting(row)) openTask(row.botId, row.taskKey);
+              }}
             />
           )}
           {!pinnedFirst && botsHead}

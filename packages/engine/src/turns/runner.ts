@@ -4180,6 +4180,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       mustCommit(taskId, `${turnId}:${requestId}:forward`, "request.forward", {
         turnId,
         requestId,
+        ...(effect.payload.liveOnly === true && { liveOnly: true }),
       });
       return undefined;
     },

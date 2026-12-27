@@ -206,6 +206,21 @@ describe("#3617: whom a chat waits for", () => {
     expect(openCards(both)).toHaveLength(2);
   });
 
+  it("#6447: two live approvals keep arrival order and an inaccessible question never redirects Review to an old one", () => {
+    const both = chat(MINE, MINE, { kind: "question", you: NEITHER });
+    const old = { ...both.questions[0]!, id: "old", runId: "before", createdAt: 1, ...MINE };
+    const shown = {
+      ...both,
+      questions: [old, ...both.questions],
+      runs: [{ ...both.runs[0]!, id: "before", state: "stopped" as const }, ...both.runs],
+    };
+    expect(pendingCards(shown, MAY)).toEqual(
+      both.approvals.map(({ id }) => ({ kind: "approval", id })),
+    );
+    expect(pendingCards(shown, { ...MAY, canApprove: false })).toEqual([]);
+    expect(pendingCards(shown, { ...MAY, canAnswer: false })).toHaveLength(2);
+  });
+
   it("#3617: someone who may allow a card in another person's chat reads that it waits for them", () => {
     expect(read(chat(MINE), false)).toMatchObject({ ...YOU, ...YOUR_STEP, bar: 1 });
   });

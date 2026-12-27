@@ -383,7 +383,14 @@ export const TASK_COMMANDS = {
   },
 
   async answerQuestion(command, { client, mine }) {
-    const request = requestOf(client, mine(command.key), command.questionId, "question");
+    const key = mine(command.key);
+    const request = requestOf(client, key, command.questionId, "question");
+    const liveOnly = command.liveOnly || request.secret;
+    if (liveOnly) {
+      // An older engine ignores liveOnly. Check what this client already knows too.
+      const turn = client.record(key)?.turns.find((each) => each.id === request.turnId);
+      if (turn?.status !== "running" || turn.stopRequested) throw new Error(NOT_OPEN_QUESTION);
+    }
     const keys = Object.keys(command.answers);
     const given = command.answers[ANSWER];
     if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
@@ -392,6 +399,7 @@ export const TASK_COMMANDS = {
       turnId: request.turnId,
       requestId: request.id,
       answer,
+      ...(liveOnly && { liveOnly: true }),
     });
   },
   async dismissQuestion(command, { client, mine }) {
@@ -401,6 +409,7 @@ export const TASK_COMMANDS = {
   async answerLateQuestion(command, { client, mine }) {
     const id = cardId({ turnId: command.runId, id: command.toolCallId });
     const request = requestOf(client, mine(command.key), id, "question");
+    if (request.secret && command.choice !== "skip") throw new Error(NOT_OPEN_QUESTION);
     const ids = { turnId: request.turnId, requestId: request.id };
     const { made } =
       command.choice === "skip"

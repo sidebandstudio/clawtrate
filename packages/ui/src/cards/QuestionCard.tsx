@@ -4,7 +4,13 @@
 // together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
+import {
+  isActive,
+  questionKind,
+  takesAnswer,
+  type QuestionCard as Question,
+  type QuestionItem,
+} from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
@@ -45,6 +51,7 @@ import {
   type Drafts,
 } from "./question-draft.ts";
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
+import { isEngineQuestion, pastQuestion } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
 import { QuestionText } from "../Markdown.tsx";
@@ -278,20 +285,21 @@ function PendingQuestion({
   const items = card.questions;
   const several = items.length > 1;
   const plain = asksApproval(card);
-  const instant = answersAtOnce(items);
+  const past = pastQuestion(card, env.transcript.runs);
+  const [replying, setReplying] = useState(false);
+  const secret = items.some((item) => item.secret);
+  const readOnly = readsOnly(env.connected, env.connection.canAnswer) || !takesAnswer(card);
+  const showAnswers = !past || (replying && !secret && !readOnly);
+  const shownItems = showAnswers ? items : [];
+  const instant = !past && answersAtOnce(items);
   const draftKey = draftKeyOf(env, card.id);
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
   const setDrafts = (next: Drafts) => {
-    keptDrafts.set(
-      draftKey,
-      next,
-      items.some((item) => item.secret),
-    );
+    keptDrafts.set(draftKey, next, secret);
     setDraftsState(next);
   };
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
   const draftFor = (id: string) => draftOf(drafts, id);
-  const readOnly = readsOnly(env.connected, env.connection.canAnswer);
   // Where the card was drawn: a press goes stamped with it, never with the connection at the press.
   const [shown] = useState(() => shownStamp(env.connection));
   const [pressing, setPressing] = useState(false);
@@ -299,7 +307,7 @@ function PendingQuestion({
   const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
 
-  const ready = readyToSend(items, drafts);
+  const ready = showAnswers && readyToSend(items, drafts);
 
   const press = (command: QuestionPress) => {
     if (busy) return;
@@ -320,6 +328,7 @@ function PendingQuestion({
       key: env.taskKey,
       questionId: card.id,
       answers: answersOf(items, next),
+      ...(isEngineQuestion(card) && !past && { liveOnly: true as const }),
     });
 
   const dismiss = () => press(dismissPress(card, env.taskKey));
@@ -408,12 +417,12 @@ function PendingQuestion({
     <section
       className="card request"
       data-kind="question"
-      data-state="pending"
-      data-pending={answerOnly ? undefined : "true"}
+      data-state={past ? "ended" : "pending"}
+      data-pending={answerOnly || past ? undefined : "true"}
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={questionName(card, name)}
+      aria-label={past ? `Earlier question from ${name}` : questionName(card, name)}
       aria-busy={busy || undefined}
       data-testid="question-card"
       onKeyDown={onCardKey}
@@ -444,7 +453,31 @@ function PendingQuestion({
           </button>
         )}
       </header>
-      {items.map((item, number) => {
+      {past && !readOnly && (
+        <>
+          <p className="request-ended">
+            {secret
+              ? "This run ended. A private answer can’t be sent as a message."
+              : env.transcript.runs.some((run) => isActive(run.state))
+                ? "This run ended. A reply waits until the current run ends."
+                : "This run ended. A reply starts a new run."}
+          </p>
+          {!secret && (
+            <div className="request-actions">
+              <button
+                type="button"
+                className="button"
+                data-reply=""
+                aria-expanded={replying}
+                onClick={() => setReplying(!replying)}
+              >
+                {replying ? "Cancel reply" : "Reply as a new message"}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {shownItems.map((item, number) => {
         const draft = draftFor(item.id);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
         const title = titleWords(card, item);
@@ -541,7 +574,7 @@ function PendingQuestion({
           <b>{QUESTION_WORDS.couldNotSend}</b> {failure}
         </p>
       )}
-      {!instant && !readOnly && (
+      {showAnswers && !instant && !readOnly && (
         <div className="request-actions">
           <button
             type="button"
@@ -551,9 +584,11 @@ function PendingQuestion({
             aria-disabled={busy || undefined}
             onClick={() => submit()}
           >
-            {sendWords(busy, several)}
+            {past ? "Send as new message" : sendWords(busy, several)}
           </button>
-          <span className="request-foot question-count">{progressWords(items, drafts)}</span>
+          {!past && (
+            <span className="request-foot question-count">{progressWords(items, drafts)}</span>
+          )}
         </div>
       )}
       <CardFoot disclosure={raw} raw={questionRaw(card, engineMachine(env.connection))} />

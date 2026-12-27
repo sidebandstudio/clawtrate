@@ -72,6 +72,7 @@ const ANSWERS = {
   modeWord: "Answer",
   menu: "hold",
 };
+const LATE = { ...ANSWERS, placeholder: "Reply as a new message" };
 const AS_BEFORE = { placeholder: "Message Ada", mode: "send", modeWord: null, menu: "idle" };
 
 it("#5356: typing an answer still counts once the run has ended, until the person sends a message instead", () => {
@@ -81,37 +82,35 @@ it("#5356: typing an answer still counts once the run has ended, until the perso
     const ended = chat(asks("q1"), ends(status));
     const { id } = ended.questions[0]!;
     const view = composerFor(ended, HERE);
-    expect(view).toMatchObject({ ...ANSWERS, answers: { id }, stoppable: null, asMessage: true });
+    expect(view).toMatchObject({ ...LATE, answers: { id }, stoppable: null, asMessage: true });
     expect(composerFor(ended, { ...HERE, queueFor: id })).toMatchObject({
       ...{ placeholder: "Message Ada", mode: "send", modeWord: "Message", menu: "hold" },
     });
     // Chosen for another question, it says nothing of this one.
-    expect(composerFor(ended, { ...HERE, queueFor: "another" })).toMatchObject(ANSWERS);
+    expect(composerFor(ended, { ...HERE, queueFor: "another" })).toMatchObject(LATE);
   }
-  // The older of two, as while the bot waits, and a secret one as any other.
+  // The older of two, as while the bot waits. A secret can never become a late message.
   const two = chat(asks("q1"), asks("q2", { secret: true }), ends("stopped"));
   expect(composerFor(two, HERE).answers?.id).toBe(two.questions[0]!.id);
   const secret = composerFor(chat(asks("q1", { secret: true }), ends("stopped")), HERE);
-  expect(secret).toMatchObject(ANSWERS);
-  expect(secret.answers?.questions[0]?.secret).toBe(true);
+  expect(secret).toMatchObject({ ...AS_BEFORE, answers: null });
 });
 
 it("#4124: words typed where a secret is asked for are its answer, however they begin and whatever is beside them", () => {
-  for (const told of [[], [ends("stopped")]]) {
-    const asks1 = chat(asks("q1", { secret: true }), ...told);
-    const { id } = asks1.questions[0]!;
-    // It may begin as a command does.
-    expect(composerFor(asks1, { ...HERE, command: true })).toMatchObject({
-      ...ANSWERS,
-      answers: { id },
-    });
-    for (const more of [{}, { command: true }, { wordsOnly: false }])
-      expect(secretAsked(asks1, { ...HERE, ...more })).toBe(id);
-    expect(secretAsked(asks1, { ...HERE, connected: false, canAnswer: false })).toBe(id);
-    // The person writes a message instead, or may not answer here.
-    expect(secretAsked(asks1, { ...HERE, queueSends: true, queueFor: id })).toBeNull();
-    expect(secretAsked(asks1, { ...HERE, canAnswer: false })).toBeNull();
-  }
+  const asks1 = chat(asks("q1", { secret: true }));
+  const { id } = asks1.questions[0]!;
+  // It may begin as a command does.
+  expect(composerFor(asks1, { ...HERE, command: true })).toMatchObject({
+    ...ANSWERS,
+    answers: { id },
+  });
+  for (const more of [{}, { command: true }, { wordsOnly: false }])
+    expect(secretAsked(asks1, { ...HERE, ...more })).toBe(id);
+  expect(secretAsked(asks1, { ...HERE, connected: false, canAnswer: false })).toBe(id);
+  // The person writes a message instead, or may not answer here.
+  expect(secretAsked(asks1, { ...HERE, queueSends: true, queueFor: id })).toBeNull();
+  expect(secretAsked(asks1, { ...HERE, canAnswer: false })).toBeNull();
+  expect(secretAsked(chat(asks("q1", { secret: true }), ends("stopped")), HERE)).toBeNull();
   expect(secretAsked(chat(asks("q1")), HERE)).toBeNull();
   const passed = chat(asks("q1", { secret: true }), ends("stopped"), person("m2", 2));
   expect(secretAsked(passed, HERE)).toBeNull();
@@ -301,6 +300,36 @@ it.each([
   },
 );
 
+it("#6447: a draft for a waiting question cannot go to another run or become a late message on Enter", async () => {
+  const at = await box(chat(asks("q1")));
+  await at.type("Blue");
+  await at.now(chat(asks("q1"), ends("stopped")));
+  await at.enter();
+  await at.now(
+    chat(
+      asks("q1"),
+      ends("stopped"),
+      person("m2", 2, { startsTurn: "u2" }),
+      ["turn.began", { turnId: "u2", canSteer: true }],
+      asks("q1", { turnId: "u2" }),
+    ),
+  );
+  await at.enter();
+  expect(at.sent).toEqual([]);
+  await at.close();
+});
+
+it("#6447: a private answer already in the box stays there when the run stops", async () => {
+  const ask = asks("q1", { secret: true });
+  const at = await box(chat(ask));
+  await at.type("sample");
+  await at.now(chat(ask, ends("stopped")));
+  await at.enter();
+  await at.enter({ altKey: true });
+  expect(at.sent).toEqual([]);
+  await at.close();
+});
+
 it("#5356: an older run's open question doesn't keep the newest from being answered", () => {
   const later: Told[] = [
     ...[asks("q1"), ends("stopped"), person("m2", 2, { startsTurn: "u2" })],
@@ -314,7 +343,7 @@ it("#5356: an older run's open question doesn't keep the newest from being answe
   expect(waits).toMatchObject({ ...ANSWERS, answers: { id: second(waiting) } });
   const ended = chat(...later, ends("stopped", { turnId: "u2" }));
   const after = composerFor(ended, HERE);
-  expect(after).toMatchObject({ ...ANSWERS, answers: { id: second(ended) } });
+  expect(after).toMatchObject({ ...LATE, answers: { id: second(ended) } });
   // The newest answered, the older one stays open on its own card and takes no typed words.
   const done = chat(...later, asks("q2", { turnId: "u2", status: "answered" }));
   expect(composerFor(done, HERE).answers).toBeNull();

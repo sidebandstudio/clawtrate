@@ -530,6 +530,32 @@ describe("starting the engine", () => {
     expect(next.agent.prompts).toEqual([]);
   });
 
+  it("#6447: a program that stops waiting after a live answer was accepted gets no queued instruction", async () => {
+    const first = scripted([ASK], {
+      respond: async () => {
+        throw new Error("No longer waiting");
+      },
+    });
+    const { engine } = await start(newHome(), first.agents);
+    const peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Choose");
+    await eventOf(peer, "request.changed");
+    const turnId = (await snapshot(peer, taskId)).turns[0]!.id;
+    await command(peer, "request.answer", {
+      turnId,
+      requestId: "q1",
+      answer: { text: "Blue" },
+      liveOnly: true,
+    });
+    const shown = await snapshotWhen(peer, taskId, ({ messages }) =>
+      messages.some((m) => m.role === "system"),
+    );
+    expect(shown.messages.at(-1)?.text).toContain("No new message was sent");
+    expect(shown.turns).toHaveLength(1);
+    expect(first.counts.started).toBe(1);
+  });
+
   it("keeps an answer the closing engine could not hand on, and forwards it at the next start", async () => {
     const home = newHome();
     const gate = deferred();
