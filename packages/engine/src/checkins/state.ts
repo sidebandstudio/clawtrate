@@ -435,10 +435,11 @@ function nextCheckInRun(db: DatabaseSync, checkIn: CheckIn, after: number): numb
   const { schedule, skipAt, skipThrough, movedThrough } = checkIn;
   const from = Math.max(after, movedThrough ?? after);
   let next = nextRun(schedule, from, skipAt ?? skipThrough ?? movedThrough);
-  // A late checkin.advance could step past a restored run as well as the duplicate.
-  if (skipThrough === undefined || next === null || next > skipThrough) return next;
+  // A late tick can cross a run already recorded before the first pending skip.
+  const until = skippedThrough(checkIn);
+  if (until === undefined || next === null || next > until) return next;
   const receipt = db.prepare("SELECT kind, accepted_at FROM receipts WHERE command_id = ?");
-  while (next !== null && next <= skipThrough) {
+  while (next !== null && next <= until) {
     const decided = receipt.get(fireCommandId(checkIn.id, next));
     if (!decided) break;
     // A tick covers the time it caught up through. A skip covers only its own slot.

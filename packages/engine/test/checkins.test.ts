@@ -1977,6 +1977,27 @@ describe("skipping one run of a repeating routine", () => {
   const five = 5 * MINUTE;
   const everyFive = { kind: "every", ms: five, anchor: slot };
 
+  it.each([everyFive, { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" }])(
+    "#6513: a late tick after rollback keeps the first $kind run after a pending skip",
+    async (schedule) => {
+      const e = engine();
+      e.clock.set(slot - MINUTE);
+      const checkInId = create(e, schedule);
+      e.clock.set(slot);
+      e.scheduler.tick();
+      await e.worker.drain();
+      skipSlot(e, checkInId, slot + five);
+      e.clock.set(slot - MINUTE);
+      e.command("checkin.disable", { checkInId });
+      e.command("checkin.enable", { checkInId });
+      e.clock.set(slot + 2 * five);
+      e.scheduler.tick();
+      await e.worker.drain();
+      expect(e.agent.started).toHaveLength(2);
+      expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([slot + 2 * five, slot]);
+    },
+  );
+
   it("#6513: the first tick after rollback runs the restored slot past a skip and a completed run", async () => {
     const e = engine();
     e.clock.set(slot - MINUTE);
