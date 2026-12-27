@@ -2104,11 +2104,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (owner || (role !== undefined && role !== "member" && role !== "unassigned"));
     return record.view((state) => {
       const team = state.team();
-      if (!team && !named) return answer;
-      const shown = <T extends ShownCheckIn | ListedCheckIn>(routine: T): T => ({
-        ...(team ? routineFor(state, routine, viewer) : routine),
-        ...(named && whoseRoutine(state, routine, viewer)),
-      });
+      const now = clock.now();
+      const shown = <T extends ShownCheckIn | ListedCheckIn>(routine: T): T => {
+        // The clock on the device can be ahead of the one that decides Skip and Undo.
+        const { schedule, skipAt, nextRunAt } = routine;
+        const skipAction =
+          skipAt !== undefined && skipAt > now
+            ? "undo"
+            : routine.purpose !== "brief" &&
+                schedule.kind !== "once" &&
+                nextRunAt !== null &&
+                nextRunAt > now
+              ? "skip"
+              : undefined;
+        return {
+          ...(team ? routineFor(state, routine, viewer) : routine),
+          ...(named && whoseRoutine(state, routine, viewer)),
+          ...(skipAction && { skipAction }),
+        };
+      };
       if (kind === "checkin.get") {
         const { runGuard: guard, ...routine } = shown(answer.value as ShownCheckIn);
         const theirs = guard !== undefined && routine.cantReword !== true;

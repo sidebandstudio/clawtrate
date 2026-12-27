@@ -2520,6 +2520,8 @@ Each press names its card in the command, `proposal`: `{ messageId, proposalId, 
 
 When the engine offers `routineSkip`, `checkin.skip` takes `{ checkInId, slot, ifChange, skip }` with `manage` access. Set `skip` to true for the next time shown on an active repeating routine, or false to undo before that time. The engine compares both the time and the change id. A run can move the time without an edit, and an edit can bring back the same time.
 
+The list and detail reads offer \`skipAction\` (\`skip\` or \`undo\`) by the engine's clock. A device with a different time can still undo the skip. The engine checks the time again on each change.
+
 The routine keeps its schedule. The engine records the skipped time and calculates the following run without starting a turn or reporting a missed run. Pausing and restarting preserve the skip. One-time routines and briefs do not offer it.
 
 #### A deleted routine, and Undo

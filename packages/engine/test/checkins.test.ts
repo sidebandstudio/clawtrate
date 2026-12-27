@@ -2085,6 +2085,8 @@ describe("skipping one run of a repeating routine", () => {
     { count: 1, after: "late run", first: 4 },
     { count: 1, after: "pause through a run", first: 3 },
     { count: 1, after: "edit", first: 0 },
+    { count: 1, after: "edit at home", first: 2 },
+    { count: 1, after: "retry edited", first: 0 },
     { count: 1, after: "retry", first: 1 },
   ])(
     "#6513: moving back to 09:59 after $after with $count skipped slots",
@@ -2146,6 +2148,19 @@ describe("skipping one run of a repeating routine", () => {
       expect(from.agent.started).toHaveLength(
         after === "retry" ? 0 : after === "pause through a run" ? 2 : 1,
       );
+      if (after === "retry edited") {
+        const stop = home.record.subscribe(({ kind }) => {
+          if (kind === "checkin.created") {
+            const schedule = { kind: "every", ms: HOUR, anchor: slot };
+            expect(
+              from.command("checkin.update", { checkInId, schedule }).receipt.error,
+            ).toBeNull();
+          }
+        });
+        await expect(move()).rejects.toThrow();
+        stop();
+        expect(list(home.record)).toMatchObject([{ enabled: false }]);
+      }
       if (after === "edit") {
         const schedule = { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" };
         expect(from.command("checkin.update", { checkInId, schedule }).receipt.error).toBeNull();
@@ -2160,6 +2175,18 @@ describe("skipping one run of a repeating routine", () => {
       expect(home.command("bot.relocate", relocate).receipt.error).toBeNull();
       await home.worker.drain();
       const id = list(home.record, moved.botId)[0]!.id;
+      if (after === "edit at home") {
+        const schedule = { kind: "once", at: slot };
+        expect(home.command("checkin.update", { checkInId: id, schedule }).receipt.status).toBe(
+          "refused",
+        );
+      }
+      if (after === "retry edited")
+        expect(checkIn(home.record, id)?.schedule).toEqual({
+          kind: "every",
+          ms: HOUR,
+          anchor: slot,
+        });
       const expected = slot + first * five;
       expect(checkIn(home.record, id)?.nextRunAt).toBe(expected);
       expect(checkIn(home.record, id)?.skipAt).toBeUndefined();

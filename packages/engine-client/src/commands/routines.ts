@@ -17,6 +17,7 @@ import {
   onlyOthers,
   randomId,
   ROUTINE_FAILURES,
+  sameSchedule,
   sameStamp,
   savedAs,
   utf8Length,
@@ -86,6 +87,7 @@ export interface CheckIn {
   pausedReason: "person" | "imported" | "bot-removed" | "team" | "team-lost" | null;
   nextRunAt: number | null;
   skipAt?: number;
+  skipAction?: Routine["skipAction"];
   lastRunAt: number | null;
   lastStatus: string | null;
   lastError: string | null;
@@ -310,6 +312,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     deliveryChannel: null,
     nextRunAt: checkIn.nextRunAt,
     ...(checkIn.skipAt === undefined ? {} : { skipAt: checkIn.skipAt }),
+    ...(checkIn.skipAction && { skipAction: checkIn.skipAction }),
     lastRunAt: checkIn.lastRunAt,
     ...(typeof last?.endedAt === "number" ? { lastEndedAt: last.endedAt } : {}),
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
@@ -1070,7 +1073,10 @@ export const ROUTINE_COMMANDS = {
       if (!sameFields(fieldsOf(routine), expected) || (guards() && routine.change !== mine))
         return { status: "conflict", current: routine };
       const edit = withFilesOf(command.original, command.edit);
-      const keys = changedFields(command.original, edit);
+      // The same interval saved elsewhere already has an anchor. Sending it again resets the clock.
+      const keys = changedFields(command.original, edit).filter(
+        (key) => key !== "schedule" || !sameSchedule(routine.schedule, edit.schedule),
+      );
       if (keys.includes("files") && !keepsFiles(client)) return NO_ROUTINE_FILES;
       const payload = checkInFields(edit, keys);
       // A routine the engine named no change for takes no guard: it would refuse any.

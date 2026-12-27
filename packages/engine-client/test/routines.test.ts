@@ -76,6 +76,53 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#6513: saving the same interval as a second device preserves its anchor and skip", async () => {
+    const { address, clock } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const anchorMs = clock.now() + 60_000;
+    const schedule = { ...HOURLY, everyMs: 7_200_000, anchorMs };
+    const made = await me.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), schedule },
+      key: "draft-2",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id, change, nextRunAt } = made.routine;
+    const skipped = await me.apply({
+      type: "setRoutineSkip",
+      id,
+      skip: true,
+      ifChange: change ?? null,
+      slot: nextRunAt!,
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    if (skipped.status !== "saved" || !skipped.routine.change) throw new Error("not skipped");
+    const current = fieldsOf(skipped.routine);
+    const saved = await me.apply({
+      type: "updateRoutine",
+      id,
+      original: { ...current, schedule: HOURLY },
+      expected: { ...current, updatedAt: null },
+      edit: { ...current, name: "Evening", schedule: { ...HOURLY, everyMs: schedule.everyMs } },
+      ifChange: skipped.routine.change,
+      stamp: stamp(me.client),
+    });
+    expect(saved).toMatchObject({
+      status: "saved",
+      routine: {
+        name: "Evening",
+        schedule,
+        skipAt: nextRunAt,
+        skipAction: "undo",
+        nextRunAt: skipped.routine.nextRunAt,
+      },
+    });
+    expect(writes(me).at(-1)?.payload).not.toHaveProperty("schedule");
+  });
+
   it("skips only the run shown, reads the following local time across daylight saving and undoes that skip", async () => {
     const { address, clock } = await engine([]);
     const slot = Date.parse("2027-03-13T13:00:00Z");

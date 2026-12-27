@@ -714,20 +714,21 @@ export function createCheckIn(
   const existing = sourceId === null ? undefined : state.checkInOfSource(sourceId);
   if (existing !== undefined) {
     // A move can stop after the routine landed but before its bot left the other machine.
-    if (existing.movedThrough === movedThrough) return NOTHING;
+    if (existing.movedThrough === undefined && movedThrough === undefined) return NOTHING;
+    const rescheduled = !sameSchedule(existing.schedule, schedule);
+    if (!rescheduled && (movedThrough ?? -1) <= (existing.movedThrough ?? -1)) return NOTHING;
     if (
       existing.botId !== botId ||
       !state.bot(botId)?.arriving ||
       existing.pausedReason !== "imported" ||
-      !sameSchedule(existing.schedule, schedule) ||
       existing.purpose === "brief" ||
-      movedThrough === undefined ||
-      movedThrough < (existing.movedThrough ?? 0)
+      brief.purpose === "brief"
     )
       return {
         refused: "The routine changed during the move. Its skipped time could not be kept.",
       };
-    return { events: [changed(existing, { movedThrough, changeId: newId() })], effects: [] };
+    const change = { schedule, movedThrough: movedThrough ?? null, changeId: newId() };
+    return { events: [changed(existing, change)], effects: [] };
   }
   // Never import one the person removed.
   if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
@@ -965,7 +966,15 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
         return { refused: "A run is set to skip. Undo the skip before changing the schedule." };
       if (checkIn.skipAt !== undefined) fields.skipAt = null;
       if (checkIn.skipThrough !== undefined) fields.skipThrough = null;
-      if (checkIn.movedThrough !== undefined) fields.movedThrough = null;
+      // Only the previous computer has the receipts for those runs.
+      if (checkIn.movedThrough !== undefined) {
+        if (checkIn.movedThrough > command.at)
+          return {
+            refused:
+              "This computer's clock is behind the last run time. Wait for it to catch up before changing the schedule.",
+          };
+        fields.movedThrough = null;
+      }
       const upcomingOnce = schedule.kind === "once" && schedule.at > command.at;
       if (checkIn.enabled || upcomingOnce) {
         // A new schedule drops the skip but still shares this routine's fire receipts.
