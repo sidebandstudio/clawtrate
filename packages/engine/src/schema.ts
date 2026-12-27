@@ -61,6 +61,8 @@ export const MADE_BY_MIGRATION = 122;
 
 /** The messages by when they were sent, for a search (`tasks/state.ts`). */
 export const SEARCH_ORDER_MIGRATION = 123;
+/** The notes the home took of a bot that works on another computer (`bots/notes.ts`). */
+export const BOT_NOTES_MIGRATION = 124;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2380,6 +2382,16 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // A search reads the newest messages first, a page at a time. Without it, each page goes through
     // every message. The order they were stored in won't do: chats brought over are stored last.
     sql: "CREATE INDEX messages_by_time ON messages (created_at, id);",
+  },
+  {
+    version: BOT_NOTES_MIGRATION,
+    // For each bot that works on another computer, the notes the home last took from there
+    // (`NotesTaken`): when all were home, null when that isn't known, and each by its name, as JSON,
+    // null for one sent there from here. A bot at home has no row.
+    sql: `
+      CREATE TABLE bot_notes (bot_id TEXT PRIMARY KEY, taken_at INTEGER, notes TEXT);
+      INSERT INTO bot_notes SELECT id, NULL, '[]' FROM bots WHERE works_on IS NOT NULL;
+    `,
   },
 ];
 
