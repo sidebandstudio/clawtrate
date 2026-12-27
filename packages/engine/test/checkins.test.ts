@@ -1259,6 +1259,38 @@ describe("check-ins across daylight-saving changes", () => {
     }
   });
 
+  it("#6513: Undo while paused keeps the first run shifted by the spring jump", async () => {
+    const e = engine();
+    const shifted = utc("2026-03-08T07:30");
+    e.clock.set(utc("2026-03-08T06:50"));
+    const checkInId = create(e, cron("30 2 * * *", "America/New_York"));
+    skipSlot(e, checkInId, shifted);
+    e.command("checkin.disable", { checkInId });
+    skipSlot(e, checkInId, shifted, false);
+    e.clock.set(utc("2026-03-08T07:10"));
+    expect(e.command("checkin.enable", { checkInId }).receipt.error).toBeNull();
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(shifted);
+    e.clock.set(shifted);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(1);
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(utc("2026-03-09T06:30"));
+  });
+
+  it.each(["07:10", "07:35"])(
+    "#6513: waking at %s UTC after the spring jump still runs the daily 02:30 shifted to 03:30",
+    async (wake) => {
+      const e = engine();
+      const start = utc("2026-03-07T00:00");
+      e.clock.set(start);
+      const checkInId = create(e, cron("30 2 * * *", "America/New_York"));
+      await live(e, start, utc("2026-03-08T08:00"), [start, utc(`2026-03-08T${wake}`)]);
+      expect(timeline(e, checkInId).at(-1)).toEqual(["2026-03-08T07:30", "sent"]);
+      expect(e.agent.started).toHaveLength(1);
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(utc("2026-03-09T06:30"));
+    },
+  );
+
   it.each([false, true])(
     "#6513: resuming after the spring jump keeps the shifted run after a skip (undo Sunday: %s)",
     async (undo) => {

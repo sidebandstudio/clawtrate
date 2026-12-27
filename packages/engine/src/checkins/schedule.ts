@@ -141,11 +141,19 @@ const CRON_TRIES = 5000;
  * - In the hour a clock goes forward, a time that is not on the clock runs an hour later: a daily
  *   02:30 runs at 03:30 that day. A quarter-hourly schedule has no runs in that hour.
  * The library answers with a time before `after` when asked from the second pass of a repeated
- * hour; such an answer is stepped over along the schedule's own runs, never kept.
+ * hour; such an answer is stepped over along the schedule's own runs, never kept. Asked from the
+ * hour after a jump forward, it misses the run moved into that hour, so it is asked from before.
  */
 function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number | null {
   const cron = cronOf(schedule.expression, schedule.timeZone);
-  let from = after;
+  const zone = new Intl.DateTimeFormat("en", {
+    timeZone: schedule.timeZone,
+    timeZoneName: "longOffset",
+  });
+  const offset = (at: number) =>
+    zone.formatToParts(at).find((part) => part.type === "timeZoneName")?.value;
+  const hourBefore = after - 60 * 60_000;
+  let from = offset(hourBefore) === offset(after) ? after : hourBefore;
   let last = Number.NEGATIVE_INFINITY;
   for (let tries = 0; tries < CRON_TRIES; tries++) {
     const answer = cron.nextRun(new Date(from))?.getTime() ?? null;
@@ -158,19 +166,7 @@ function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number 
 }
 
 /** The first run strictly after `after`, or null when there is none. */
-export function nextRun(schedule: Schedule, after: number, skipAt?: number): number | null {
-  const next = nextSlot(schedule, after);
-  if (next === skipAt) return nextSlot(schedule, next);
-  if (schedule.kind !== "cron" || skipAt === undefined || skipAt >= after) return next;
-  // After a spring jump, asking from 03:10 can miss the 02:30 run shifted to 03:30.
-  // The skipped time still gives us the following run as it was shown before a pause.
-  const following = nextCron(schedule, skipAt);
-  return following !== null && following > after && (next === null || following < next)
-    ? following
-    : next;
-}
-
-function nextSlot(schedule: Schedule, after: number): number | null {
+export function nextRun(schedule: Schedule, after: number): number | null {
   switch (schedule.kind) {
     case "once":
       return schedule.at > after ? schedule.at : null;

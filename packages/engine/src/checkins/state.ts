@@ -272,7 +272,7 @@ export const toRun = (row: Row): CheckInRun => ({
   reason: orNull(row.reason, String),
 });
 
-type Scheduled = Pick<CheckIn, "id" | "schedule" | "skipAt" | "skipThrough" | "movedThrough">;
+type Scheduled = Pick<CheckIn, "id" | "schedule" | "skipAt" | "movedThrough">;
 
 export interface CheckInView extends RoutineFileView {
   /** Engine-only. Undefined for an ordinary chat, null for one detached from its team. */
@@ -434,17 +434,20 @@ export function skippedThrough({ skipAt, skipThrough, movedThrough }: CheckIn): 
 }
 
 function nextCheckInRun(db: DatabaseSync, checkIn: Scheduled, after: number): number | null {
-  const { schedule, skipAt, skipThrough, movedThrough } = checkIn;
-  const from = Math.max(after, movedThrough ?? after);
-  let next = nextRun(schedule, from, skipAt ?? skipThrough ?? movedThrough);
+  const { schedule, skipAt, movedThrough } = checkIn;
+  let next = nextRun(schedule, Math.max(after, movedThrough ?? after));
   // Undo clears the pending skip, but a clock change can still bring back a decided slot.
   const receipt = db.prepare("SELECT kind, accepted_at FROM receipts WHERE command_id = ?");
   while (next !== null) {
+    if (next === skipAt) {
+      next = nextRun(schedule, next);
+      continue;
+    }
     const decided = receipt.get(fireCommandId(checkIn.id, next));
     if (!decided) break;
     // A tick covers the time it caught up through. A skip covers only its own slot.
     const through = decided.kind === "checkin.fire" ? Number(decided.accepted_at) : next;
-    next = nextRun(schedule, Math.max(next, through), skipAt);
+    next = nextRun(schedule, Math.max(next, through));
   }
   return next;
 }
