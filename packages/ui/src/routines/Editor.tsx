@@ -9,6 +9,7 @@ import {
   fieldsOf,
   listedBots,
   randomId,
+  sameSchedule,
   type ClawtrateState,
   type Routine,
   type RoutineFields,
@@ -16,6 +17,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
@@ -37,6 +39,8 @@ import {
   problems,
   SCHEDULE_KINDS,
   nextRunLine,
+  scheduleOf,
+  skipGuard,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -50,6 +54,7 @@ import {
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
 import { inTeamChat } from "./runnable.ts";
+import { nextRunWords, runTimeWords } from "./words.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
@@ -127,18 +132,41 @@ function Preview({
   on,
   engine,
   edit,
+  routine,
+  current,
+  clearsSkip,
 }: {
   draft: Draft;
   now: number;
   on: string;
   engine: boolean;
   edit: PreviewEdit | undefined;
+  routine: Routine | undefined;
+  current: number;
+  clearsSkip: boolean;
 }) {
-  const { text, hasNext } = nextRunLine(draft, now, on, engine, edit);
+  const skipAt = routine?.skipAt;
+  const saved = routine && sameSchedule(routine.schedule, scheduleOf(draft)) ? routine : undefined;
+  const { text, hasNext } =
+    saved && saved.nextRunAt === null
+      ? { text: `Next run · ${nextRunWords(saved, current)}`, hasNext: true }
+      : nextRunLine(draft, now, on, engine, edit, saved?.nextRunAt ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
-      <span>{text}</span>
+      <span>
+        {text}
+        {routine?.skipAction === "undo" && skipAt !== undefined && (
+          <>
+            <br />
+            {saved
+              ? `Skipping · ${runTimeWords(routine, skipAt, current)}`
+              : clearsSkip
+                ? "Saving this schedule clears the skip."
+                : "Undo the skip before changing the schedule."}
+          </>
+        )}
+      </span>
     </p>
   );
 }
@@ -390,6 +418,9 @@ export function Editor({
   const over = () => {
     if (gateway !== null) keepSheet(keptAs(gateway, target), null);
   };
+  const previewed = changed ?? kept;
+  const previewNow = useNowUntil([previewed?.skipAt]);
+  const guard = previewed && skipGuard(connection, previewed);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -484,6 +515,7 @@ export function Editor({
             original,
             edit: fields,
             expected: { ...fieldsOf(against), updatedAt: against.updatedAt },
+            ...guard,
             stamp,
           })
         : bridge.invoke({
@@ -829,7 +861,16 @@ export function Editor({
   const current = changed ?? live ?? accepted;
   const edit = !deleted && original && current ? { original, current } : undefined;
   const preview = (
-    <Preview draft={draft} now={checkedAt ?? now} on={on} engine={engine} edit={edit} />
+    <Preview
+      draft={draft}
+      now={checkedAt ?? now}
+      on={on}
+      routine={previewed}
+      current={previewNow}
+      engine={engine}
+      edit={edit}
+      clearsSkip={!!guard}
+    />
   );
   let when: ReactNode;
   if (draft.locked) {

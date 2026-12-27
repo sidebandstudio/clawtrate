@@ -19,7 +19,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { editorEntry } from "../src/others-chat-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
-import { ENGINE_TARGETS } from "../src/routines/draft.ts";
+import { ENGINE_TARGETS, skipGuard } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
 
@@ -174,6 +174,69 @@ describe("the Routines page on the engine", () => {
       "Brought over, Otto, runs on schedule: false",
     ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
+  });
+
+  it("only an owner can replace the pending skip when editing the schedule", () => {
+    const job = {
+      ...routine("garden", "Garden", true),
+      change: "latest",
+      skipAt: 100,
+      skipAction: "undo" as const,
+    };
+    const { connection } = stateOf([job], {
+      connection: { routineSkip: true, routineGuards: true },
+    });
+    const manager = { ...connection, scopes: ["read", "operate", "manage"] };
+    expect(skipGuard(manager, job)).toBeUndefined();
+    expect(skipGuard(connection, job)).toEqual({ ifChange: job.change });
+    expect(skipGuard(connection, { ...job, skipAction: "skip" })).toBeUndefined();
+  });
+
+  it("offers one skip or its Undo only to a manager on a current list of repeating routines", () => {
+    const connection = { gatewayId: "engine", routineSkip: true };
+    const job = { ...routine("garden", "Garden", true), skipAction: "skip" as const };
+    const nav = { routine: job.id };
+    const state = stateOf([job], { connection });
+    const show = (each: Routine) => view(stateOf([each], { connection }), nav);
+    expect(show(job)).toContain("Skip next run");
+    const pending = { ...job, skipAction: "undo" as const, skipAt: Date.now() - 60_000 };
+    const skipped = show(pending);
+    expect(skipped).toContain("Skipping");
+    expect(skipped).toContain(">Undo<");
+    expect(skipped).not.toContain("Skip next run");
+    expect(show({ ...pending, skipAction: "skip" })).toContain("Skipped");
+    const paused = show({ ...pending, enabled: false, nextRunAt: null });
+    expect(paused).toContain(">Undo<");
+    expect(paused).not.toContain("Skip next run");
+    for (const change of [
+      { enabled: false },
+      { nextRunAt: null },
+      { purpose: "brief" as const },
+      { schedule: { ...job.schedule, kind: "at" as const, at: new Date().toISOString() } },
+    ])
+      expect(show({ ...job, ...change })).not.toContain("Skip next run");
+    for (const change of [
+      { routineSkip: false },
+      { canManage: false },
+      { status: "disconnected" as const },
+      { hello: state.routines.listedOn + 1 },
+    ])
+      expect(view(stateOf([job], { connection: { ...connection, ...change } }), nav)).not.toContain(
+        "Skip next run",
+      );
+    state.routines.status = "error";
+    expect(view(state, nav)).not.toContain("Skip next run");
+  });
+
+  it("keeps the recorded hourly start in the editor after a skip and after Undo", () => {
+    vi.useFakeTimers({ now: new Date(2026, 6, 15, 9, 37) });
+    onTestFinished(() => void vi.useRealTimers());
+    const at = new Date(2026, 6, 15, 10).getTime();
+    const job = routine("garden", "Garden", true);
+    expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00 AM");
+    const after = editor({ ...job, nextRunAt: at + 3_600_000, skipAt: at, skipAction: "undo" });
+    expect(after).toContain("at 11:00 AM");
+    expect(after).toContain("Skipping");
   });
 
   it("leaves out a chosen bot's own check-ins", () => {

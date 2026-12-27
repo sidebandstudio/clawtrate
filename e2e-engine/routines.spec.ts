@@ -148,6 +148,44 @@ test("F-191: the list shows each routine by its next run with its schedule in wo
   await expect(row(page, digest.name)).toBeVisible();
 });
 
+test("#6513: skip the time shown and undo after reopening, even if the device clock jumps", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Sage");
+  const { id, name, nextRunAt } = await seedRoutine(url(), {
+    botId,
+    name: "Water the herbs",
+    schedule: HOURLY,
+  });
+  const facts = view(page).getByTestId("routine-facts");
+  const skip = facts.getByRole("button", { name: "Skip next run" });
+  await openRoutines(page);
+  await openPage(page, name);
+  await expect(skip).toBeVisible();
+
+  // The clock on the device jumps after the engine offered the time.
+  await page.clock.setFixedTime(nextRunAt! + 1);
+  await skip.focus();
+  await skip.press("Enter");
+  await expect
+    .poll(() => readBack(id))
+    .toMatchObject({
+      skipAt: nextRunAt,
+      nextRunAt: nextRunAt! + 3_600_000,
+      enabled: true,
+    });
+  const undo = facts.getByRole("button", { name: "Undo", exact: true });
+  await expect.soft(undo).toBeFocused();
+  await openRoutines(page);
+  await openPage(page, name);
+  await expect(undo).toBeVisible();
+  await undo.press("Enter");
+  await expect(skip).toBeFocused();
+  await page.clock.setFixedTime(Date.now());
+  expect(await readBack(id)).toMatchObject({ nextRunAt, enabled: true });
+  expect((await runsOf(id)).runs).toHaveLength(0);
+});
+
 test("F-188 F-353: a routine's page shows its instruction, when it runs in words with its zone and next run, and where its runs go", async ({
   page,
 }) => {
