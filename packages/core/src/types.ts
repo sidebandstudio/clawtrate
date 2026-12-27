@@ -136,6 +136,7 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  routineSkip?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**

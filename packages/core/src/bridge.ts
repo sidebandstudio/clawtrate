@@ -1177,6 +1177,15 @@ export type BridgeCommand =
       listedOn: number;
       stamp: GatewayStamp;
     }
+  | {
+      type: "setRoutineSkip";
+      id: string;
+      slot: number;
+      skip: boolean;
+      ifChange: string | null;
+      listedOn: number;
+      stamp: GatewayStamp;
+    }
   /** On the engine: keep a routine on as it is, so its unread runs are counted anew. */
   | { type: "keepRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "confirmRoutineTeam"; id: string; proof: string; listedOn: number; stamp: GatewayStamp }
@@ -2554,6 +2563,7 @@ export type BridgeResultByType = {
   readRoutine: RoutineDetail | null;
   updateRoutine: RoutineWrite;
   setRoutineEnabled: RoutineWrite;
+  setRoutineSkip: RoutineWrite;
   keepRoutine: RoutineKeep;
   confirmRoutineTeam: RoutineWrite;
   runRoutineNow: RoutineRunNow;
@@ -4779,6 +4789,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : command.ifChange === undefined
             ? {}
             : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setRoutineSkip":
+      return {
+        type: "setRoutineSkip",
+        id: id(command.id, "routine id"),
+        slot: count(command.slot, Number.MAX_SAFE_INTEGER, "run time"),
+        skip: flag(command.skip),
+        ifChange: command.ifChange === null ? null : id(command.ifChange, "routine change"),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };

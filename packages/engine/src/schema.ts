@@ -76,6 +76,7 @@ export const SAVED_ANSWERS_MIGRATION = 128;
 export const APPS_MIGRATION = 129;
 /** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
 export const ROUTINE_FILES_MIGRATION = 131;
+export const ROUTINE_SKIP_MIGRATION = 132;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2715,6 +2716,13 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX check_in_files_by_hash ON check_in_files (hash);
       ALTER TABLE files ADD COLUMN for_routine INTEGER;
     `,
+  },
+  {
+    version: ROUTINE_SKIP_MIGRATION,
+    // The time a person chose to skip must survive a restart, even after the event is pruned.
+    sql: `ALTER TABLE check_ins ADD COLUMN skip_at INTEGER;
+          ALTER TABLE check_ins ADD COLUMN skip_through INTEGER;
+          ALTER TABLE check_ins ADD COLUMN moved_through INTEGER;`,
   },
 ];
 

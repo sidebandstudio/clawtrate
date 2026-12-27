@@ -169,6 +169,7 @@ export type Routine = {
   delivery: "none" | "announce" | "webhook" | "other";
   deliveryChannel: string | null;
   nextRunAt: number | null;
+  skipAt?: number;
   lastRunAt: number | null;
   /**
    * When the last run ended: its start plus its duration, when the gateway gives both. On the

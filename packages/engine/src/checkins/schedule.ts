@@ -31,7 +31,7 @@ export const isTooSoonAfter = (next: number, ran: number): boolean =>
 /** A cron expression's fields: minute, hour, day of the month, month and day of the week. */
 export const CRON_FIELDS = 5;
 
-const isTime = (value: unknown): value is number =>
+export const isTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME;
 
 function cronOf(expression: string, timeZone: string): Cron {
@@ -81,6 +81,9 @@ export function parseSchedule(value: unknown): Schedule | { refused: string } {
       return { refused: "A schedule is once, every or cron." };
   }
 }
+
+export const sameSchedule = (a: Schedule, b: unknown): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -155,7 +158,19 @@ function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number 
 }
 
 /** The first run strictly after `after`, or null when there is none. */
-export function nextRun(schedule: Schedule, after: number): number | null {
+export function nextRun(schedule: Schedule, after: number, skipAt?: number): number | null {
+  const next = nextSlot(schedule, after);
+  if (next === skipAt) return nextSlot(schedule, next);
+  if (schedule.kind !== "cron" || skipAt === undefined || skipAt >= after) return next;
+  // After a spring jump, asking from 03:10 can miss the 02:30 run shifted to 03:30.
+  // The skipped time still gives us the following run as it was shown before a pause.
+  const following = nextCron(schedule, skipAt);
+  return following !== null && following > after && (next === null || following < next)
+    ? following
+    : next;
+}
+
+function nextSlot(schedule: Schedule, after: number): number | null {
   switch (schedule.kind) {
     case "once":
       return schedule.at > after ? schedule.at : null;
@@ -175,8 +190,13 @@ export function nextRun(schedule: Schedule, after: number): number | null {
  * fire once, late. A `cron` run fires late only within the grace; past it, a later slot that is
  * itself within the grace fires instead.
  */
-export function slotToFire(schedule: Schedule, due: number, now: number): number | null {
+export function slotToFire(
+  schedule: Schedule,
+  due: number,
+  now: number,
+  next: (after: number) => number | null,
+): number | null {
   if (schedule.kind !== "cron" || now - due <= MISSED_GRACE_MS) return due;
-  const current = nextRun(schedule, now - MISSED_GRACE_MS - 1);
+  const current = next(now - MISSED_GRACE_MS - 1);
   return current !== null && current <= now && now - current <= MISSED_GRACE_MS ? current : null;
 }

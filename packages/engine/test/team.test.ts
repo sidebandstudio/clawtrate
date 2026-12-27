@@ -2381,6 +2381,7 @@ describe("#3617: what each role may ask for", () => {
       "checkin.update",
       "checkin.enable",
       "checkin.disable",
+      "checkin.skip",
       "checkin.keep",
       "checkin.confirmTeam",
       "checkin.remove",

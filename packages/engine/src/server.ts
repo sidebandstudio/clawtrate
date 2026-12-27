@@ -3929,6 +3929,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefRoutines: true,
       routineGuards: true,
       routineFiles: true,
+      routineSkip: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,
@@ -3947,7 +3948,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(machines && {
           moves: true as const,
           movesWeekLimit: true as const,
-          movesLimits: MOVED_LIMITS,
+          movesLimits: [...MOVED_LIMITS, "routineSkip"],
           // Only what its disk holds is said.
           ...Object.fromEntries(Object.entries(options.diskNames?.() ?? {}).filter(([, is]) => is)),
         }),

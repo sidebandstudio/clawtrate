@@ -42,7 +42,7 @@ import {
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
-import type { CheckIn } from "./checkins/state.ts";
+import { skippedThrough, type CheckIn, type ListedCheckIn } from "./checkins/state.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
@@ -322,6 +322,7 @@ export interface MovingRoutine {
   name: string;
   text: string;
   schedule: unknown;
+  skipThrough?: number;
   target: string;
   /** On here: on, or paused only because this engine dropped its bot in an earlier try. */
   on: boolean;
@@ -491,22 +492,26 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
   ];
 }
 
-const routineOf = (each: CheckIn, googleRead: GoogleRead[]): MovingRoutine => ({
-  from: each.id,
-  name: each.name,
-  text: each.text,
-  schedule: each.schedule,
-  target: each.target,
-  on: each.enabled || each.pausedReason === "bot-removed",
-  ...(each.taskId !== null && { task: each.taskId }),
-  ...(each.purpose === "brief" && {
-    purpose: each.purpose,
-    reads: each.reads,
-    deliver: each.deliver,
-  }),
-  ...marked(googleRead),
-  ...(each.files && { files: each.files.map(({ name, type, size }) => ({ name, type, size })) }),
-});
+function routineOf(each: CheckIn, googleRead: GoogleRead[]): MovingRoutine {
+  const skipThrough = skippedThrough(each);
+  return {
+    from: each.id,
+    name: each.name,
+    text: each.text,
+    schedule: each.schedule,
+    ...(skipThrough !== undefined && { skipThrough }),
+    target: each.target,
+    on: each.enabled || each.pausedReason === "bot-removed",
+    ...(each.taskId !== null && { task: each.taskId }),
+    ...(each.purpose === "brief" && {
+      purpose: each.purpose,
+      reads: each.reads,
+      deliver: each.deliver,
+    }),
+    ...marked(googleRead),
+    ...(each.files && { files: each.files.map(({ name, type, size }) => ({ name, type, size })) }),
+  };
+}
 
 /** The bot's settings as they go, with its picture file as base64 while its folder is here. */
 function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | string {
@@ -697,8 +702,11 @@ export function ownBots(options: {
       ...(others && hasGivenFiles(folder) && { othersFiles: true }),
     };
     const tasks = dropped ? [] : tasksOf(record, botId, now());
-    const listed = allOf<{ id: string }>(record, "checkins.list", { botId }, "checkIns");
+    const listed = allOf<ListedCheckIn>(record, "checkins.list", { botId }, "checkIns");
     if (tasks === undefined || listed === undefined) return UNREADABLE;
+    // Leave Undo on this computer until the skipped time passes.
+    if (listed.some(({ skipAt }) => skipAt !== undefined && skipAt > now()))
+      return "A routine is set to skip a run. Undo the skip or wait until that time passes, then move the bot.";
     /**
      * What is read of the bot, or of its chat `taskId`, after its own part went: refused once more
      * of a Google account was read there than that part says, as the home would hold it with too
@@ -967,6 +975,12 @@ export async function leavingFor(
     const missing = MOVED_LIMITS.filter(
       (limit) => isLimited(leaving, limit) && !limits.includes(limit),
     );
+    // The home's clock may still be before a skipped time that has passed here.
+    if (
+      !limits.includes("routineSkip") &&
+      leaving.routines.some((each) => each.skipThrough !== undefined)
+    )
+      throw new MoveRefused("Update Clawtrate on the other computer to keep the skipped run.");
     if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
     if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
     if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
@@ -1460,6 +1474,7 @@ export function moveLander(options: {
           schedule,
           target,
           source: from,
+          ...(routine.skipThrough !== undefined && { movedThrough: routine.skipThrough }),
           ...(open && { taskId }),
           ...(purpose === "brief" && { purpose, reads, deliver }),
           ...(files !== undefined && { lostFiles: files }),

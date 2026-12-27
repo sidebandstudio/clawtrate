@@ -103,6 +103,7 @@ export function welcomed(
     sendsAtReset: frame.sendsAtReset === true,
     routineGuards: frame.routineGuards === true,
     routineFiles: frame.routineFiles === true,
+    routineSkip: frame.routineSkip === true,
     checksBots: frame.checksBots === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
