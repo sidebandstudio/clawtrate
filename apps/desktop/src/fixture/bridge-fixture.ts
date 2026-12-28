@@ -124,6 +124,7 @@ import {
 } from "./bot-files.ts";
 import { BOT_PAGE_SCENES, botPageAnswer, botPageScene, isBotPageScene } from "./bot-pages.ts";
 import { callCommands } from "./calls.ts";
+import { appsCommand } from "./apps.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesBack, servicesCommand } from "./service-links.ts";
@@ -1130,6 +1131,11 @@ export function createFixtureBridge(
     if (teamed) {
       sent.push(command);
       return teamed;
+    }
+    const ofApp = appsCommand(command, () => state, set);
+    if (ofApp) {
+      sent.push(command);
+      return ofApp;
     }
     const called = callCommand(command, () => state, set);
     if (called) {
