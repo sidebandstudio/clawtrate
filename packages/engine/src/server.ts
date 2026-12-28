@@ -2574,6 +2574,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             return { t: "result", id, ok: false, reason: "not allowed" };
           if (permission && (permission !== "consent" || !mayGrant(scopes, role, declines)))
             return { t: "result", id, ok: false, reason: "not allowed" };
+          // A press taken while another task has the Mac would end the wait with nothing looked at.
+          const inUse =
+            request.status === "open" && request.action?.macBlocked !== undefined && !declines
+              ? tools?.macInUse?.(request.turnId)
+              : undefined;
+          if (inUse !== undefined) return { t: "result", id, ok: false, reason: inUse };
         }
       }
       // A call is started by the device that sends it, or the owner's own app: the server says

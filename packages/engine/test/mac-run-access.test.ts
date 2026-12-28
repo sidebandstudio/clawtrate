@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ComputerHost } from "../src/computer.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const PICTURE = { status: "picture", width: 160, height: 90, png: "AAAA" } as const;
@@ -151,7 +152,7 @@ async function studio(from: From, home = join(tempDir("engine-run-"), "home")) {
     return () => go();
   };
   return {
-    ...{ me, desk, app, welcome, bots, home, close, pictures, hold },
+    ...{ me, desk, app, welcome, bots, home, close, pictures, hold, computerHost },
     ...{ task, record, ask, card, answer, ended, allowed, canUse, end, shell },
   };
 }
@@ -321,4 +322,69 @@ it("#6463: the welcome says that one task's access can be ended, to an app that 
     macComputer: true,
     macTaskAccess: true,
   });
+});
+
+/** The id of the option a card offers under `label`. */
+const offered = (card: Frame, label: string) =>
+  String((card.options as Frame[]).find((each) => each.label === label)!.id);
+
+it("#6630: a rule set while an app that didn't open waits refuses the press, and the run may go on once it is gone", async () => {
+  const s = await studio("local");
+  const botId = s.bots.Ada;
+  await send(s.me, "call", "computer.set", { botId, on: true });
+  vi.mocked(s.computerHost.perform).mockResolvedValueOnce({ status: "unopened" });
+  const go = s.hold();
+  const taskId = await s.task();
+  await s.ask(taskId);
+  const card = await vi.waitFor(async () => {
+    const [request] = (await s.record(taskId)).requests;
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const rules = (deny: string[] | null) =>
+    send(s.me, "command", "bot.update", { botId, rules: deny && { deny } });
+  expect(await rules(["mcp__clawtrate__computer"])).toMatchObject({ ok: true });
+  expect(await s.answer(card, offered(card, "Check again"))).toMatchObject({ ok: true });
+  await vi.waitFor(async () =>
+    expect((await s.record(taskId)).messages.at(-1)?.text).toBe(RULED_OUT),
+  );
+  expect(s.pictures()).toBe(1);
+  // The same run, after its rules allow the Mac again.
+  expect(await rules(null)).toMatchObject({ ok: true });
+  go();
+  expect(await s.ended(taskId, 1)).toEqual({ said: SAW, cards: 1 });
+  expect(s.pictures()).toBe(2);
+});
+
+it("#6630: a run that was refused its press still leaves the Mac to another task that has it since", async () => {
+  const s = await studio("local");
+  for (const botId of Object.values(s.bots))
+    await send(s.me, "call", "computer.set", { botId, on: true });
+  const perform = vi.mocked(s.computerHost.perform);
+  perform.mockResolvedValueOnce({ status: "unopened" });
+  const go = s.hold();
+  const [one, other] = [await s.task(), await s.task("Bo")];
+  await s.ask(one);
+  const card = await vi.waitFor(async () => {
+    const [request] = (await s.record(one)).requests;
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const rules = (deny: string[] | null) =>
+    send(s.me, "command", "bot.update", { botId: s.bots.Ada, rules: deny && { deny } });
+  await rules(["mcp__clawtrate__computer"]);
+  await s.answer(card, offered(card, "Check again"));
+  await vi.waitFor(async () => expect((await s.record(one)).messages.at(-1)?.text).toBe(RULED_OUT));
+  await rules(null);
+  const picture = Promise.withResolvers<typeof PICTURE>();
+  perform.mockImplementationOnce(() => picture.promise);
+  await s.ask(other);
+  await vi.waitFor(() => expect(s.pictures()).toBe(2));
+  // The first run's next call needs no press, so only the check as it takes the Mac can hold it.
+  go();
+  expect((await s.ended(one, 1)).said).toBe("studio is already in use.");
+  expect(s.pictures()).toBe(2);
+  expect(perform.mock.lastCall![1].aborted).toBe(false);
+  picture.resolve(PICTURE);
+  expect(await s.ended(other, 1)).toEqual({ said: SAW, cards: 0 });
 });
