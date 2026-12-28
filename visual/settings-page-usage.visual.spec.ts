@@ -170,6 +170,38 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
   });
 }
 
+/** Between a phone and the smallest desktop window, where the sidebar leaves the page 424 px. */
+const BETWEEN = { name: "720", width: 720, height: 900 };
+
+test.describe("Usage in a narrow window with the sidebar", () => {
+  test.use(contextFor(BETWEEN));
+
+  test("#6724: Usage keeps every period in reach beside a long name in a narrow window with the sidebar", async ({
+    page,
+  }) => {
+    const usage = await openUsage(page, "dark", "historyremoved");
+    const removed = "Codex\u00a0·\u00a0Harbor Street bakery orders (removed)";
+    await addShop(page, "Harbor Street bakery orders");
+    await usage.getByRole("button", { name: `Filter to ${removed}`, exact: true }).click();
+    const picker = page.getByTestId("usage-accounts");
+    // 688 is the narrowest window with the sidebar.
+    for (const width of [688, BETWEEN.width]) {
+      await page.setViewportSize({ width, height: BETWEEN.height });
+      await expect(picker.locator(".u-scope-mark")).toBeInViewport({ ratio: 1 });
+      await expectPeriodsInReach(page, removed);
+    }
+    await picture(page, "settings-page-usage-removed-filter-dark-720.png");
+    // Where both fit, they stay on one row.
+    await page.setViewportSize({ width: 800, height: BETWEEN.height });
+    await expectPeriodsInReach(page, removed);
+    const [name, periods] = await Promise.all([
+      picker.boundingBox(),
+      page.getByRole("radiogroup", { name: "Usage range" }).boundingBox(),
+    ]);
+    expect(periods!.x).toBeGreaterThan(name!.x + name!.width);
+  });
+});
+
 test.describe("Usage on the engine", () => {
   test.use(contextFor(WIDE));
 

@@ -32,8 +32,13 @@
 .u-page {
   container: u-page / inline-size;
 }
+/* The periods go under a name too long to stand beside them, never off the page. */
+.sp-title-action:has(> .u-top) {
+  min-width: 0;
+}
 .u-top {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 9px;
@@ -940,16 +945,13 @@
     display: block;
   }
 }
-/* On a phone the choices take a row of their own, under the title, and the periods one more where a
-   long name needs it. */
+/* On a phone the choices take a row of their own, under the title. */
 @media (max-width: 687px) {
   .sp-title-action:has(> .u-top) {
     flex-basis: 100%;
-    min-width: 0;
   }
   .u-top {
     flex: 1;
-    flex-wrap: wrap;
     min-width: 0;
     justify-content: space-between;
   }
