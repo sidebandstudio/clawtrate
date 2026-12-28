@@ -739,6 +739,12 @@ describe("where the words go", () => {
     ["a negative number in ’these’", "Set x=’[-5]’ now", "7", "Set x=’7’ now"],
     ["a negative number in «these»", "Set «[-5]» now", "7", "Set «7» now"],
     ["a negative number in „these“", "Set „[-5]“ now", "7", "Set „7“ now"],
+    ["a negative number in quotes right after text", "把温度设为“[-5]”", "7", "把温度设为“7”"],
+    ["a negative number in ”these” right after text", "把温度设为”[-5]”", "7", "把温度设为”7”"],
+    ["a negative number in »these« right after text", "把温度设为»[-5]«", "7", "把温度设为»7«"],
+    ["a negative number after other quotes", "说“12”，设为“[-5]”", "7", "说“12”，设为“7”"],
+    ["a negative number after an apostrophe", "Don’t set x=’[-5]’ now", "7", "Don’t set x=’7’ now"],
+    ["a negative number in quotes after a letter", 'Set f"[-5]" now', "7", 'Set f"7" now'],
     ["a negative price after its sign", "Pay $[-5] now", "7", "Pay $7 now"],
     ["a negative name after an equals sign", "Set x2=[-y] now", "7", "Set x2=7 now"],
     ["only the minus after an equals sign", "Set x=[-]5 now", "7", "Set x=7 5 now"],
@@ -755,6 +761,15 @@ describe("where the words go", () => {
     ["the end of a range after «these»", "Rows «12»[-14] now", "15", "Rows «12»-15 now"],
     ["the end of a range after »these«", "Rows »12«[-14] now", "15", "Rows »12«-15 now"],
     ["the end of a range after „these“", "Rows „12“[-14] now", "15", "Rows „12“-15 now"],
+    ["the end of a range after « these »", "Rows « 12 »[-14] now", "15", "Rows « 12 »-15 now"],
+    ["the end of a range after quotes in text", "第“12”[-14]行", "15", "第“12”-15行"],
+    ["the end of a range in inches with ”", "Cut 12”[-14”] now", "15", "Cut 12”-15 now"],
+    [
+      "the end of a range after quotes with an apostrophe",
+      "It’s ’12’[-14] now",
+      "15",
+      "It’s ’12’-15 now",
+    ],
     ["the end of a code after C#", "Use C#[-5] now", "7", "Use C#-7 now"],
   ])("#6739: over %s, with the spaces there were", (_, marked, words, expected) => {
     const [start, end] = [marked.indexOf("["), marked.indexOf("]") - 1];
@@ -782,6 +797,9 @@ describe("where the words go", () => {
     ["a word after C#", "Use C#|", "not Java", "Use C# not Java"],
     ["a number after a price", "It costs 40€|", "50", "It costs 40€ 50"],
     ["a price after a sign with letters", "Pay US$|", "40", "Pay US$40"],
+    ["a word in empty quotes right after text", "他说“|”", "你好", "他说“你好”"],
+    ["a word after „these“", "Say „blau“|", "now", "Say „blau“ now"],
+    ["a word after a trailing apostrophe", "The boys’|", "room", "The boys’ room"],
     ["a number after its hash", "Order #|", "38", "Order #38"],
   ])("#6739: at the caret, %s", (_, marked, words, expected) => {
     const at = marked.indexOf("|");

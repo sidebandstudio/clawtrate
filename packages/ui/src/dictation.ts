@@ -370,11 +370,43 @@ export function createDictation(
 
 /** One number, time or code, or a part of one, as it is said: "95", ".95", "5:45", "A-38". */
 const FIGURE = /^[.,:/_-]?[\p{Lu}\p{N}]+(?:[.,:/_-][\p{Lu}\p{N}]+)*$/u;
+/** What closes each quote. The same sign opens in one language and closes in another: «12», »12«. */
+const CLOSED_BY: Record<string, string> = {
+  ...{ '"': '"', "'": "'", "`": "`", "“": "”", "„": "“”", "”": "”", "‘": "’", "‚": "‘’", "’": "’" },
+  ...{ "«": "»", "»": "«»", "‹": "›", "›": "‹›" },
+};
+/**
+ * What the quote at the end of `before` does, by those before it in its paragraph: one opened and not
+ * yet closed is closed by it. Null where no quote stands there.
+ */
+function quoteAtEnd(before: string): "opens" | "closes" | null {
+  const line = before.slice(before.lastIndexOf("\n") + 1);
+  if (!Object.hasOwn(CLOSED_BY, line.at(-1) ?? "")) return null;
+  const open: string[] = [];
+  let does: "opens" | "closes" = "opens";
+  for (const { 0: quote, index } of line.matchAll(/["'`“”„‘’‚«»‹›]/g)) {
+    const [prior, next] = [line[index - 1] ?? "", line[index + 1] ?? ""];
+    const inWord = /['’]/.test(quote) && /\p{L}/u.test(prior);
+    // As in "don’t".
+    if (inWord && /\p{L}/u.test(next)) continue;
+    const from = open.findLastIndex((each) => CLOSED_BY[each]!.includes(quote));
+    does = "closes";
+    if (from >= 0) open.length = from;
+    // Neither feet and inches, as in `12"`, nor an apostrophe, as in "the boys’ room", opens one.
+    else if (!(/\p{N}/u.test(prior) && /["'”’]/.test(quote)) && !(inWord && /\s/.test(next))) {
+      open.push(quote);
+      does = "opens";
+    }
+  }
+  return does;
+}
 /** What the words after it go straight on from: an open bracket or quote, a hash, a code's dash. */
-const OPENS = /(?:[([{]|(?<![\p{L}\p{N}])[“‘#]|[\p{L}\p{N}][/_-])$/u;
+const opens = (before: string) =>
+  /(?:[([{]|(?<![\p{L}\p{N}])#|[\p{L}\p{N}][/_-])$/u.test(before) ||
+  (/[“‘]$/.test(before) && quoteAtEnd(before) === "opens");
 /** Whether `words` go straight on from the end of `before`: also a price from its sign, but not "40€". */
 const goesOnFrom = (before: string, words: string) =>
-  OPENS.test(before) || (/(?<!\p{N})[$€£]$/u.test(before) && /^[.,]?\p{N}/u.test(words));
+  opens(before) || (/(?<!\p{N})[$€£]$/u.test(before) && /^[.,]?\p{N}/u.test(words));
 /** What stands between two parts of a figure: "." in "12.75", "-" in "12-14", ", " in "12, 14". */
 const SEPARATORS = "[.,:/_'’−\\p{Pd}]+";
 /** A dash that can be a minus: not the long one of a sentence. */
@@ -387,13 +419,13 @@ const STARTS_WITH_SEPARATOR = new RegExp(
 const STARTS_WITH_MINUS = new RegExp(`^${MINUS}`, "u");
 const STARTS_WITH_NEGATIVE = new RegExp(`^${MINUS}[.,]?\\p{N}`, "u");
 /**
- * What a dash goes on from, as in a range or a code: a word or number, also with what closes it, as in
- * "12€", "5%", `12"`, "11.", "C#", "(a)" and `"yes"`. After anything else, as in "x=-5", it is a minus.
- * The same quote opens in one language and closes in another, as in »12« and «12»: one that closes
- * comes right after what it holds.
+ * Whether a dash after `before` goes on from it, as in a range or a code: from a word or number, also
+ * with what closes it, as in "12€", "5%", `12"`, "11.", "C#", "(a)" and "“yes”". After anything else, as
+ * in "x=-5", it is a minus.
  */
-const BEFORE_DASH =
-  /(?:[\p{L}\p{N}\p{Pe}]|[\p{L}\p{N}\p{Pe}\p{Sc}%‰°.!?…][\p{Pi}\p{Pf}]|\p{N}[.'"′″]|\p{N}\s?[\p{Sc}%‰°]|\p{L}#|(?<![\p{L}\p{N}])(["'`])[\p{L}\p{N}][^"'`]*\1)$/u;
+const dashGoesOnFrom = (before: string) =>
+  /(?:[\p{L}\p{N}\p{Pe}]|\p{N}[.′″]|\p{N}\s?[\p{Sc}%‰°]|\p{L}#)$/u.test(before) ||
+  quoteAtEnd(before) === "closes";
 const ENDS_IN_SEPARATOR = new RegExp(`(?<=[\\p{L}\\p{N}])${SEPARATORS}\\s*$`, "u");
 const ENDS_IN_WORD = /[\p{L}\p{N}]$/u;
 const STARTS_WITH_WORD = /^[\p{L}\p{N}]/u;
@@ -414,11 +446,11 @@ function betweenThem(
   const figure = inFigure && (mark || FIGURE.test(words.replace(/[.,:/_-]$/, "")));
   const minus =
     STARTS_WITH_MINUS.test(over) &&
-    !BEFORE_DASH.test(before) &&
+    !dashGoesOnFrom(before) &&
     (figure || STARTS_WITH_NEGATIVE.test(over));
   let lead = "";
   if (/^\s/.test(over)) lead = " ";
-  else if (!STARTS_WITH_WORD.test(over) && !OPENS.test(before) && !minus) {
+  else if (!STARTS_WITH_WORD.test(over) && !opens(before) && !minus) {
     const kept = figure && STARTS_WITH_SEPARATOR.exec(over)?.[0];
     const bringOne = figure && !STARTS_WITH_WORD.test(words);
     if (!bringOne) lead = kept || (goesOnFrom(before, words) ? "" : " ");
