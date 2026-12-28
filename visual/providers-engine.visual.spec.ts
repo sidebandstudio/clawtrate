@@ -1749,7 +1749,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.getByRole("button", { name: "Change account" }).click();
       await settings.getByRole("radio", { name: /Work/ }).click();
       await expect(settings.getByRole("status")).toHaveText(
-        "Claude Code no longer lists this model. Choose another model.",
+        "Claude no longer lists this model. Choose another model.",
       );
       await expect(settings.getByRole("button", { name: "Keep this model" })).toHaveCount(0);
     });

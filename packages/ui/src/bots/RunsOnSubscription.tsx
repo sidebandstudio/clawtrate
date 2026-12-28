@@ -135,7 +135,7 @@ export function NotListed({
         {onKeep ? W.modelAsk(agent) : W.modelGone(agent)}
       </p>
       {onKeep && (
-        <div className="b-actions">
+        <div className="b-actions" style={{ margin: "8px 0 12px" }}>
           <button
             type="button"
             className="button"
