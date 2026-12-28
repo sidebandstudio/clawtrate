@@ -2063,15 +2063,14 @@ export type BridgeCommand =
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
   /**
    * Makes a saved app of an interactive page a bot published in the task `key`, and answers with
-   * its id: the page as it is, with what a person sets on it kept in the engine (`AppDetail.values`).
+   * its id: the page as it is, under its file's name, with what is set on it kept in the engine
+   * (`AppDetail.values`), `values` first. Its file names the app from then on (`ChatFile.app`).
    */
   | {
       type: "savePageAsApp";
       key: string;
       artifactId: string;
-      name: string;
-      icon: AppIcon;
-      tint: AppTint;
+      values: PageValues;
       stamp: GatewayStamp;
     }
   | {
@@ -3684,6 +3683,12 @@ function botTeamSettings(value: unknown): BotTeamSettings {
 }
 
 /** An app's name and look. What a name may be is the engine's to refuse. */
+function givenValues(value: unknown): PageValues {
+  const values = pageValuesOf(value);
+  if (values === null) throw new Error("invalid app values");
+  return values;
+}
+
 const appLook = ({ name, icon, tint }: Record<string, unknown>) => ({
   name: shortText(name, APP_NAME_MAX_CHARS * 2, "app name"),
   icon: oneOf(icon, APP_ICONS, "app icon"),
@@ -6631,7 +6636,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "page"),
-        ...appLook(command),
+        values: givenValues(command.values),
         stamp: gatewayStampOf(command.stamp),
       };
     case "renameApp":
@@ -6659,17 +6664,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
-    case "setAppValues": {
-      const values = pageValuesOf(command.values);
-      if (values === null) throw new Error("invalid app values");
+    case "setAppValues":
       return {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
-        values,
+        values: givenValues(command.values),
         stamp: gatewayStampOf(command.stamp),
       };
-    }
     case "undoAppChange":
       return {
         type: command.type,
