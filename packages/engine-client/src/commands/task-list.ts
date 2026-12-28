@@ -260,12 +260,19 @@ export const TASK_LIST_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("task.delete", { taskId: command.key });
   },
-  async listArchived({ botId, after }, { client }) {
-    const { tasks, next } = (await client.read("tasks.archived", {
+  async listArchived({ botId, after, stamp }, { client }) {
+    const payload = {
       botId,
       limit: MAX_ARCHIVED_LISTED,
       ...(after && { after: { at: after.archivedAt, id: after.key } }),
-    })) as { tasks: Task[]; next: unknown };
+    };
+    if (stamp) heldToHello(client, stamp);
+    const asked = stamp
+      ? client.readNow("tasks.archived", payload)
+      : client.read("tasks.archived", payload);
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { tasks, next } = (await asked) as { tasks: Task[]; next: unknown };
+    if (stamp) heldToHello(client, stamp);
     return { tasks: tasks.map(archived), more: next !== null };
   },
 

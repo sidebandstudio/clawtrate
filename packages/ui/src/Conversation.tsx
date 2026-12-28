@@ -201,6 +201,7 @@ import {
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
+import { earlierReader, findHistory } from "./find-history.ts";
 import {
   allowedOn,
   contextWords,
@@ -260,8 +261,16 @@ import { JUMP_OPENED, openedLine, openFoldsAround, runOfWorkingLine } from "./fo
 import { NewerContext, NewerNote, type Newer } from "./search/found.tsx";
 import {
   awayFrom,
+  chatOn,
+  keepLastRead,
+  lastReadOf,
+  onLeaving,
   onReturn,
+  placeAmong,
+  placeIn,
   readingLine,
+  returnedCaret,
+  sawThen,
   tookReturn,
   waitingFor,
   type MessagePlace,
@@ -686,9 +695,9 @@ const PLACE_WAIT_MS = 400;
 
 /**
  * The scrolling transcript of one task. Mounted per task, so opening a task
- * starts at its latest message. New output follows only a reader who is already
- * at the end; anyone reading older messages keeps their place and gets a
- * "Jump to latest" control instead.
+ * starts at its latest message, or where it was left in this window. New output
+ * follows only a reader who is already at the end; anyone reading older messages
+ * keeps their place and gets a "Jump to latest" control instead.
  */
 const TranscriptView = memo(function TranscriptView({
   exchanges,
@@ -700,6 +709,7 @@ const TranscriptView = memo(function TranscriptView({
   onAnnounce,
   wrap,
   whole,
+  readEarlier,
   approvalInView,
 }: {
   exchanges: ThemeExchange[];
@@ -713,6 +723,7 @@ const TranscriptView = memo(function TranscriptView({
   wrap: HTMLDivElement | null;
   /** Something looks for a message in the transcript, such as Find: every message is drawn. */
   whole: boolean;
+  readEarlier: (() => Promise<void>) | null;
   /** The approval "Needs you" points at is on screen, so the pill doesn't repeat it. */
   approvalInView: boolean;
 }) {
@@ -887,10 +898,13 @@ const TranscriptView = memo(function TranscriptView({
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
   const activity = `${activitySignature(items, live.echoes, live.signature)}${studio}`;
   // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end;
-  // and so does a chat gone back to from a search result (`returnTo`).
+  // and so does a chat gone back to from a search result (`returnTo`), or left before in this window.
+  const chat = chatOn(draftScopeOf(connection), task.key);
+  const [last] = useState(() => (waitingFor(task.key) ? undefined : lastReadOf(chat)));
   const [opensAt] = useState(() => {
     const back = waitingFor(task.key);
     if (back) return back.place;
+    if (last) return last.place && placeAmong(items, last.place);
     return connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null;
   });
   useEffect(() => tookReturn(task.key), [task.key]);
@@ -932,11 +946,42 @@ const TranscriptView = memo(function TranscriptView({
       clearTimeout(timer);
     };
   }, [firstDrawn]);
-  const [seenActivity, setSeenActivity] = useState(activity);
+  // What came while the reader was away is new to them.
+  const [seenActivity, setSeenActivity] = useState(() =>
+    last && !sawThen(last, activity) ? "" : activity,
+  );
   const [now] = useState(() => Date.now());
   // What each finished answer offers to open, kept while nothing it depends on changes.
   const [offers] = useState(() => citedAnswers());
   const newActivity = !atEnd && activity !== seenActivity;
+  // Only a recorded answer of a completed run can change the ordinary button.
+  // A first page, including the one that catches up on reconnect, sets the starting point.
+  const ended = useMemo(
+    () =>
+      new Map(
+        transcript.runs
+          .filter((run) => run.state === "completed" && run.textComplete && !run.error)
+          .map((run) => [run.id, run]),
+      ),
+    [transcript.runs],
+  );
+  const reply = items.findLast(
+    (item) =>
+      item.role === "assistant" &&
+      item.runId &&
+      ended.has(item.runId) &&
+      !item.progress &&
+      !item.callId &&
+      !item.skillNote &&
+      !item.updateRunId &&
+      !live.echoes.has(item.id) &&
+      !live.incomplete.has(item.id) &&
+      (itemText(item) !== "" || !!item.pictures?.length || !!item.files?.length),
+  );
+  const synced = liveOptions.current ? connection.hello : null;
+  const [seen, setSeen] = useState(() => ({ synced, reply: reply ?? items.at(-1) }));
+  if (seen.synced !== synced) setSeen({ synced, reply: reply ?? items.at(-1) });
+  const replied = synced !== null && seen.synced === synced && repliedSince(reply, seen.reply);
   // A screen or more from the end, the way back shows even with nothing new (#3006).
   const [farFromEnd, setFarFromEnd] = useState(false);
 
@@ -946,6 +991,9 @@ const TranscriptView = memo(function TranscriptView({
   const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   const lastTop = useRef(0);
+  // A long chat is read again from its newest messages. The place in an older one waits here for
+  // the pages before them, at the end, until the reader goes anywhere themselves (#6476).
+  const sought = useRef(opensAt === null ? (last?.place ?? null) : null);
   // What a pointer that is down here has pressed. Until it is up, the end is still followed, and
   // the view goes to it only after.
   const [press] = useState(pressPlace);
@@ -1029,6 +1077,11 @@ const TranscriptView = memo(function TranscriptView({
     const element = scroller.current;
     return following.current && !!element && !scrolledAway(element, followTop.current);
   }, []);
+  const seeReply = useCallback(() => {
+    const element = scroller.current;
+    if (!replied || !reply || !element) return;
+    if (followsEnd() || replyInView(element, reply.id)) setSeen({ synced, reply });
+  }, [replied, reply, followsEnd, synced]);
   const follow = useCallback(() => {
     const element = scroller.current;
     // A jump that opened a fold puts the view itself: its scroll is still to be seen (onScroll).
@@ -1077,6 +1130,7 @@ const TranscriptView = memo(function TranscriptView({
       if (
         !element ||
         asking.current ||
+        !readEarlier ||
         !earlierAvailable ||
         (source !== "quote" && element.scrollTop >= EARLIER_AT_PX)
       )
@@ -1085,7 +1139,7 @@ const TranscriptView = memo(function TranscriptView({
       askedFor.current = firstShown;
       asking.current = true;
       setLoadingEarlier(true);
-      void send({ type: "loadEarlier", key: task.key })
+      void readEarlier()
         .catch(() => {})
         .finally(() => {
           asking.current = false;
@@ -1093,7 +1147,7 @@ const TranscriptView = memo(function TranscriptView({
         });
       return true;
     },
-    [send, task.key, earlierAvailable, firstShown],
+    [readEarlier, earlierAvailable, firstShown],
   );
   useEffect(() => {
     if (!loadingEarlier) askEarlier("auto");
@@ -1178,10 +1232,12 @@ const TranscriptView = memo(function TranscriptView({
     else if (distance < NEAR_BOTTOM_PX) followTop.current = null;
     else pinAt(null);
     following.current = near;
+    if (!near) sought.current = null;
     setAtEnd(near);
     setFarFromEnd(!near && distance >= element.clientHeight);
     if (near) setSeenActivity(activity);
-  }, [activity, toEnd, pinAt, askEarlier, keepPlace, press]);
+    seeReply();
+  }, [activity, toEnd, pinAt, askEarlier, keepPlace, press, seeReply]);
   useEffect(() => {
     onScrollRef.current = onScroll;
   }, [onScroll]);
@@ -1211,6 +1267,7 @@ const TranscriptView = memo(function TranscriptView({
 
   const [jumps, setJumps] = useState(0);
   const jumpToLatest = useCallback(() => {
+    sought.current = null;
     setJumps((count) => count + 1);
     following.current = true;
     toEnd();
@@ -1306,10 +1363,42 @@ const TranscriptView = memo(function TranscriptView({
         element.scrollTop += awayFrom(turn, place, readingLine(element));
       }
       pinAt(null);
-      if (turn) keepShown(turn);
+      if (turn) keepShown(turn, returnedCaret(element, place));
     },
     [pinAt],
   );
+  useLayoutEffect(() => {
+    if (!sought.current || loadingEarlier) return;
+    const place = placeAmong(items, sought.current);
+    if (!followsEnd() || press.holding() || (!place && !transcript.hasMore)) {
+      sought.current = null;
+    } else if (place && firstDrawn === null) {
+      sought.current = null;
+      following.current = false;
+      toPlace(place);
+      setAtEnd(false);
+    } else if (!place && askedFor.current !== firstShown) askEarlier("quote");
+  }, [
+    items,
+    transcript.hasMore,
+    loadingEarlier,
+    firstDrawn,
+    firstShown,
+    askEarlier,
+    followsEnd,
+    toPlace,
+    press,
+  ]);
+  // Left, the chat keeps where it was being read. Hidden, it kept that as it went.
+  const keepRead = useRef(() => {});
+  useLayoutEffect(() => {
+    keepRead.current = () => {
+      const element = scroller.current;
+      if (!element || element.clientHeight === 0 || sought.current) return;
+      keepLastRead(chat, followsEnd() ? null : placeIn(element), seenActivity);
+    };
+  });
+  useLayoutEffect(() => onLeaving(() => keepRead.current()), []);
   // Back from a search result in this same chat to where the reader was, or to the latest message
   // when they were following it.
   useEffect(
@@ -1318,8 +1407,8 @@ const TranscriptView = memo(function TranscriptView({
         if (key !== task.key) return false;
         if (place === null) jumpToLatest();
         else {
-          toPlace(place);
           following.current = false;
+          toPlace(place);
           setAtEnd(false);
         }
         return true;
@@ -1332,6 +1421,8 @@ const TranscriptView = memo(function TranscriptView({
   useLayoutEffect(() => {
     if (opensAt !== null) toPlace(opensAt);
   }, [opensAt, toPlace]);
+  // After all that moves the view: a reply is seen where the reader ends up.
+  useLayoutEffect(seeReply, [seeReply, atEnd]);
 
   // The messages with files, each to save from its menu (#4313). Read again as messages come, not
   // as words do.
@@ -1411,11 +1502,6 @@ const TranscriptView = memo(function TranscriptView({
     // An answer that names a row or a page of the file its question quoted offers to open it there
     // (#3880), whatever is shown of the work: once its run has ended, under its last message. So
     // does the line of the files the person gave the bot that its run read (#3867).
-    const ended = new Map(
-      transcript.runs
-        .filter((run) => run.state === "completed" && run.textComplete && !run.error)
-        .map((run) => [run.id, run]),
-    );
     const answers = new Map<string, string>();
     for (const item of items)
       if (item.role === "assistant" && item.runId) answers.set(item.runId, item.id);
@@ -1606,6 +1692,7 @@ const TranscriptView = memo(function TranscriptView({
     changes,
     live,
     offers,
+    ended,
     transcript.runs,
     exchanges,
     now,
@@ -1778,7 +1865,7 @@ const TranscriptView = memo(function TranscriptView({
                   onClick={jumpToLatest}
                   data-testid="jump-latest"
                 >
-                  Jump to latest
+                  {replied ? "Jump to latest · New reply" : "Jump to latest"}
                   <ArrowDownIcon />
                 </button>
               )
@@ -1924,6 +2011,31 @@ export function activitySignature(
 ): string {
   const lastSaid = lastSaidItem(items, echoes);
   return `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${signature}`;
+}
+
+/**
+ * Whether `reply` came after what was seen: another message, and no older, as the newest one left
+ * is when a later one is deleted. The same reply read again is not another.
+ */
+function repliedSince(
+  reply: TranscriptItem | undefined,
+  seen: TranscriptItem | undefined,
+): boolean {
+  if (!reply) return false;
+  const known = seen && (seen.messageId ?? itemIdentity(seen.id));
+  return (
+    (reply.messageId ?? itemIdentity(reply.id)) !== known &&
+    (reply.timestamp ?? 0) >= (seen?.timestamp ?? 0)
+  );
+}
+
+/** Whether a reply is in view: all of a short one, or the start of a long one. */
+function replyInView(scroller: HTMLElement, id: string): boolean {
+  // A hidden transcript measures zero: nothing is in view there.
+  if (scroller.clientHeight === 0) return false;
+  const box = scroller.querySelector(`[data-item="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+  const foot = scroller.getBoundingClientRect().bottom;
+  return !!box && box.top + Math.min(box.height, NEAR_BOTTOM_PX) <= foot;
 }
 
 /** Under the message a run took and never answered, a routine's or a bot's too: one quiet line (#1244). */
@@ -2440,6 +2552,7 @@ function MissingFolder({
 
 export function Conversation({
   onCalling,
+  onSearch,
   aboveComposer,
   task,
   bot,
@@ -2477,6 +2590,7 @@ export function Conversation({
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
   onCalling?: (task: string | null) => void;
+  onSearch?: (query: string) => void;
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
@@ -2672,29 +2786,35 @@ export function Conversation({
   // Each notice belongs to the task it was raised in, and shows only there.
   const [notices, setNotices] = useState<Array<Notice & { task: string }>>([]);
   const [dismissedStops, setDismissedStops] = useState<Set<string>>(() => new Set());
-  const [finding, setFinding] = useState(false);
+  const [findingIn, setFindingIn] = useState<string | null>(null);
   const findOpener = useRef<HTMLElement | null>(null);
   // The control that last held focus in the conversation, for the recovery below.
   const lastFocus = useRef<HTMLElement | null>(null);
-  const canFind = task !== null && itemCount + (transcript?.live ? 1 : 0) > 0;
+  // A different chat must not inherit the query or take focus when a delayed page arrives.
+  const findKey =
+    task && itemCount + (transcript?.live ? 1 : 0) > 0
+      ? JSON.stringify([connection.target, machine, task.key, task.sessionId])
+      : null;
+  const finding = findingIn !== null && findingIn === findKey;
+  if (findingIn !== null && !finding) setFindingIn(null);
 
   // Cmd/Ctrl+F finds in the open conversation, while one is on screen.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
-      if (event.key.toLowerCase() !== "f" || inert || !canFind) return;
+      if (event.key.toLowerCase() !== "f" || inert || !findKey) return;
       if (!sectionRef.current?.checkVisibility()) return;
       event.preventDefault();
       if (!finding) findOpener.current = document.activeElement as HTMLElement | null;
-      setFinding(true);
+      setFindingIn(findKey);
       sectionRef.current.querySelector<HTMLInputElement>(".find-bar input")?.select();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [inert, canFind, finding]);
+  }, [inert, findKey, finding]);
 
   const closeFind = useCallback(() => {
-    setFinding(false);
+    setFindingIn(null);
     const opener = findOpener.current;
     findOpener.current = null;
     // Find gives focus back itself, below: the recovery for a control that has gone leaves it be.
@@ -3132,6 +3252,15 @@ export function Conversation({
   }, []);
 
   const taskKey = task?.key ?? null;
+  // The transcript can still show the previous connection's messages while its follow is pending.
+  // Scrolling and following a quote must wait for the same confirmation as Find.
+  const history = task
+    ? findHistory(task.key, given, current && !inert && !openError)
+    : "unavailable";
+  // A reload drops the page the host was reading, even when the same first message returns.
+  // Only share a pending read while that task's history stays current.
+  const earlierKey = current && given?.status === "ready" ? taskKey : null;
+  const readEarlier = useMemo(() => earlierReader(earlierKey, send), [earlierKey, send]);
   const whyKey = draftHome(`${draftScope ?? ""}|${taskKey ?? ""}`);
   const whyHere = useWhyBack(whyKey);
   // The chat's own draft, and its stand-in's: what came back to either may wait for the box.
@@ -3385,6 +3514,7 @@ export function Conversation({
         transcript={transcript}
         wrap={transcriptWrap}
         whole={finding || revealing}
+        readEarlier={history === "unavailable" ? null : readEarlier}
         approvalInView={approvalInView}
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
@@ -3549,8 +3679,16 @@ export function Conversation({
             <BackIcon />
           </button>
         </div>
-        {finding && canFind ? (
-          <FindBar scope={sectionRef} onClose={closeFind} />
+        {finding && task && transcriptState === "normal" ? (
+          <FindBar
+            scope={sectionRef}
+            history={history}
+            connectedAt={connection.connectedAt}
+            first={given?.items[0]?.id}
+            readEarlier={readEarlier}
+            onSearch={onSearch}
+            onClose={closeFind}
+          />
         ) : bot && team && !firstRun ? (
           <TeamHeading
             key={task!.key}

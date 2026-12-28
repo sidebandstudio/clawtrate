@@ -690,7 +690,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const named = words(title);
     // A handoff carries the files the person gave the turn so far, from the record alone. The
     // caller cannot supply ids or extend another task's linked-task access.
-    const checked = checkedMessage(state, taskId, { text: body });
+    // Keep the indentation of a helper's brief. Validation above still refuses blank requests.
+    const checked = checkedMessage(state, taskId, { text: tool === "message_bot" ? text : body });
     if ("refused" in checked) return checked;
     const { files, left } =
       handoff !== undefined && source

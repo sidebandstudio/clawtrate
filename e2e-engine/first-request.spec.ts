@@ -668,6 +668,7 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
     const dialog = await lostOnHome(page, home, work);
     const pressed = creates.sent[0]!;
     expect(pressed).toMatchObject({ account: home, provider: "claude", model: DEEP.id });
+    expect(pressed.permissions).toBe("full");
 
     // The connection drops and comes back to the same engine, on the same target: the Create goes
     // again by itself, as its press sent it, not on Work, where New bot starts.

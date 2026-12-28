@@ -14,7 +14,7 @@ import {
   whyCameBack,
 } from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { size } from "./file-limits.ts";
+import { messageFileDetail, messageFilePlaces } from "./same-name-files.ts";
 import { HAND_TO_WORDS } from "./hand-to.ts";
 import { FileIcon } from "./icons.tsx";
 import { heldOf, letGoIds } from "./kept-files.ts";
@@ -119,6 +119,7 @@ function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waitin
   const own = [...replies.map(({ comment }) => comment), words]
     .filter((each) => each.trim() !== "")
     .join("\n\n");
+  const places = messageFilePlaces(send.files);
   const missing = missingFilesReason(send.files.map(missingOf));
   // What the box says of its files is said there: nothing can be added to them here. And nothing is
   // being checked with no connection.
@@ -150,7 +151,7 @@ function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waitin
             <p key={at} className="sent-file">
               <FileIcon aria-hidden="true" />
               <span className="sent-file-name">{file.name}</span>
-              <span className="sent-file-size">{size(file.bytes)}</span>
+              <span className="sent-file-size">{messageFileDetail(file.bytes, places[at])}</span>
               {file.info === null && !file.held && (
                 <span className="sent-file-note">{MISSING_CHIP[file.missing ?? "gone"]}</span>
               )}

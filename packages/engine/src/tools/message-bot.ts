@@ -164,10 +164,10 @@ const startOf = (
 export const messageBot = defineTool({
   name: "message_bot",
   description:
-    "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
-    "which that bot works on by itself. On another computer you can only message bots working " +
-    "on that same computer. Your message is all it is given of this task, so say " +
-    "what it needs. files sends that bot its own copies of files, from your folder or from what " +
+    "Sends a message from you as a new task for another bot to do on its own. On another " +
+    "computer you can only message bots on that computer. Include the details the bot needs " +
+    "each time. Only in an open team chat may it also get recent messages, sometimes just the " +
+    "new ones. files sends that bot its own copies of files, from your folder or from what " +
     `the person gave you in this chat: at most ${MAX_MESSAGE_FILES}, and when one can't go, ` +
     "neither do the others nor the message. " +
     "With wait, holds until that bot's first turn ends and returns its reply; " +
