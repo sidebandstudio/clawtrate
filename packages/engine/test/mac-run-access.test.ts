@@ -425,6 +425,34 @@ it("#6630: a run that was refused its press still leaves the Mac to another task
   expect(await s.ended(other, 1)).toEqual({ said: SAW, cards: 0 });
 });
 
+it("#6630: access removed from a task settled while it waited isn't given back by its request, and it asks anew", async () => {
+  const s = await studio("local");
+  const taskId = await s.task();
+  await s.ask(taskId);
+  await s.answer(await s.card(taskId, 1), "allow_once");
+  await s.ended(taskId, 1);
+  vi.mocked(s.computerHost.perform).mockResolvedValueOnce({ status: "unopened" });
+  await s.ask(taskId);
+  const waits = await vi.waitFor(async () => {
+    const request = (await s.record(taskId)).requests[1];
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const pictures = s.pictures();
+  expect(await send(s.me, "command", "task.archive", { taskId, stop: true })).toMatchObject({
+    ok: true,
+  });
+  expect(settledOf(await s.shell())).toEqual([taskId]);
+  expect(await s.end(taskId)).toMatchObject({ ok: true });
+  expect(await s.answer(waits, offered(waits, "Check again"))).toMatchObject({ ok: false });
+  expect(settledOf(await s.shell())).toBeUndefined();
+  await send(s.me, "command", "task.restore", { taskId });
+  expect(await s.allowed()).toEqual([]);
+  await s.ask(taskId);
+  await s.card(taskId, 3);
+  expect(s.pictures()).toBe(pictures);
+});
+
 it("#6608: a settled task's access goes with the bot's switch, a higher level and the task, and a late Remove gives none", async () => {
   const s = await studio("local");
   const settle = async () => {
