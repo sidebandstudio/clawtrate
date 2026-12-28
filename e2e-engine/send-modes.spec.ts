@@ -527,10 +527,10 @@ test("#5888: a new task opened before Start as new task is answered stays open, 
       else ws.send(message);
     });
   });
-  await newBot(page, "Saxifrage");
+  await newBot(page, "Dittander");
   await field(page).fill("Check the greenhouse door.");
   await field(page).press("ControlOrMeta+Shift+Enter");
-  const made = tasksOf(page, "Saxifrage").getByTestId("task");
+  const made = tasksOf(page, "Dittander").getByTestId("task");
   await expect(made).toHaveCount(1);
   await made.click();
   await expect(made).toHaveAttribute("aria-current", "true");
