@@ -5221,6 +5221,31 @@ describe("the home's remote adapter", () => {
     }
   });
 
+  it("#5833: the file a bot on another computer wants to read is named as that computer found it", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const said = (id: string, place: unknown) => {
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const action = { kind: "tool", tool: "Read", place };
+      const about = { kind: "approval", status: "open", prompt: "Read: /x/a", options, action };
+      at.event({ type: "request", turnId: "t1", id, ...about });
+      return at.seen.find((each) => each.type === "request" && each.id === id);
+    };
+    const place = { name: "a", folder: "~/x" };
+    expect(said("file", { ...place, more: "dropped" })).toMatchObject({ action: { place } });
+    expect(said("file", place)).not.toHaveProperty("action.place.more");
+    const search = { ...place, search: true, asGiven: true };
+    expect(said("search", search)).toHaveProperty("action.place", search);
+    // One that doesn't fit is shown on no card.
+    for (const [at_, bad] of [
+      "a",
+      { name: "a" },
+      { ...place, search: "yes" },
+      { ...place, asGiven: 1 },
+    ].entries())
+      expect(said(`bad-${at_}`, bad)).toBeUndefined();
+  });
+
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {
     const at = await opened({ rules: { deny: ["shell"], writeOnly: ["habits.md"] } });
     await at.start("t1");

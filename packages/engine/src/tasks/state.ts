@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, pastFolder } from "@clawtrate/core";
-import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
@@ -240,6 +240,15 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
     ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(action.place === undefined
+      ? {}
+      : {
+          place: {
+            ...(action.place.search && { search: true as const }),
+            name: cutMiddle(action.place.name, ASKING_CALL_MAX_CHARS),
+            folder: cutMiddle(action.place.folder, ASKING_CALL_MAX_CHARS),
+          },
+        }),
     ...(action.exact === undefined ? {} : { exact: action.exact }),
   };
 }

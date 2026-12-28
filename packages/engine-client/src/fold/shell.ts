@@ -229,6 +229,15 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
               ? { paths: [...action.paths] }
               : {}),
             ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
+            ...(kind === "tool" && words(action.place?.name) && words(action.place.folder)
+              ? {
+                  place: {
+                    name: action.place.name,
+                    folder: action.place.folder,
+                    ...(action.place.search === true && { search: true as const }),
+                  },
+                }
+              : {}),
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
