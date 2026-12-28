@@ -50,6 +50,10 @@ export const HANDED_WORDS = {
   stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
   noReply: (bot: string) => `${bot}'s run finished without a reply.`,
   open: (bot: string) => `Open in ${bot}`,
+  /** Said once that bot's task shows the answer. */
+  shown: "Showing the answer",
+  /** Shown when that task has it no more, or further back than the app keeps. */
+  notThere: "That answer can't be shown here. This task is open at its latest message.",
 } as const;
 
 /** The task the message opened, as the list here holds it: absent where it isn't listed. */
@@ -95,7 +99,9 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const canOpen = task !== undefined && env.openTask !== null;
   const openTheirs = (from: Element) => {
     rememberReturn(env.taskKey, env.bot?.id ?? null, domId, from);
-    env.openTask!(to.id, handed.taskKey);
+    // At the answer itself, whatever that bot did in the task since.
+    const theirs = handed.answer?.theirId;
+    env.openTask!(to.id, handed.taskKey, theirs === undefined ? undefined : { messageId: theirs });
   };
   const openButton = canOpen && (
     <button

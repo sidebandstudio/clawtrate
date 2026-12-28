@@ -1442,9 +1442,10 @@ export type HandedTo = {
   end?: "failed" | "stopped" | "no-reply";
   /**
    * The first answer that came back to this task: a message from that bot, an item of its own here
-   * (`interSession`), so an app that draws no card for the hand-off still shows it.
+   * (`interSession`), so an app that draws no card for the hand-off still shows it. `theirId`: the
+   * message it begins at in that bot's own task (`taskKey`), absent where the engine doesn't say.
    */
-  answer?: { messageId: string; at: number };
+  answer?: { messageId: string; at: number; theirId?: string };
 };
 
 /**
