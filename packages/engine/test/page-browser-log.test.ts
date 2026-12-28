@@ -31,7 +31,6 @@ const stand = vi.hoisted(() => ({ plays: [] as Play[], all: [] as StandIn[] }));
 const ANSWERS: Record<string, object> = {
   "Target.createTarget": { targetId: "tab" },
   "Target.attachToTarget": { sessionId: "session" },
-  "Page.getFrameTree": { frameTree: { frame: { url: "data:text/html," } } },
   "Runtime.evaluate": { result: { objectId: "global" } },
   "Runtime.callFunctionOn": { result: { value: { height: 100, errors: [] } } },
   "Page.captureScreenshot": { data: "iVBORw0KGgo=" },
@@ -133,7 +132,7 @@ const exits = at("Runtime.callFunctionOn", (browser) =>
   ]),
 );
 const refuses = (message: string) =>
-  at("Page.getFrameTree", (browser, id) =>
+  at("Emulation.setEmulatedMedia", (browser, id) =>
     browser.answer(id, { error: { code: -32000, message } }),
   );
 const throws = (className: string) =>
@@ -167,10 +166,12 @@ const look = (log: (line: string) => void) =>
 it("#6955: the engine's log says how each of two browsers ended, and nothing of the page", async () => {
   stand.plays = [exits, refuses("Inspected target navigated or closed")];
   const lines: string[] = [];
-  await expect(look((line) => lines.push(line))).rejects.toThrow("crashed twice");
+  await expect(look((line) => lines.push(line))).rejects.toThrow("a fresh one could not finish it");
   expect(told(lines)).toEqual([
     EXITED,
-    stopped("Page.getFrameTree: command rejected (-32000, Inspected target navigated or closed)"),
+    stopped(
+      "Emulation.setEmulatedMedia: command rejected (-32000, Inspected target navigated or closed)",
+    ),
   ]);
 });
 
@@ -178,7 +179,7 @@ it.each([
   [
     "a refusal the browser words itself",
     refuses(PRIVATE),
-    "Page.getFrameTree: command rejected (-32000, another reason)",
+    "Emulation.setEmulatedMedia: command rejected (-32000, another reason)",
   ],
   [
     "a failure of the preview's own function",

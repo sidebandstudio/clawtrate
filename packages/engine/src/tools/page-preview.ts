@@ -44,14 +44,13 @@ export function browserPath() {
 interface Reply {
   targetId: string;
   sessionId: string;
-  result: { objectId: string; value?: unknown };
+  result: { objectId?: string; value?: unknown };
   exceptionDetails?: {
     lineNumber?: number;
     columnNumber?: number;
     exception?: { className?: string };
   };
   data: string;
-  frameTree: { frame: { url: string } };
 }
 
 /** A blank tab in the temporary browser, set to one size and look. */
@@ -120,8 +119,8 @@ export interface TabLook {
 }
 
 /**
- * Does `work` in a tab of a browser started for it alone, and once more in a fresh one after a
- * crash. `log` is told how each browser that failed ended, with nothing of the page.
+ * Does `work` in a tab of a browser started for it alone, and once more in a fresh one when the
+ * first failed. `log` is told how each browser that failed ended, with nothing of the page.
  */
 export async function inTab<T>(
   path: string,
@@ -142,14 +141,14 @@ export async function inTab<T>(
     }
   };
   try {
-    let first: Crashed;
+    let first: Failed;
     try {
       return await attempt();
     } catch (error) {
-      if (!(error instanceof Crashed) || signal.aborted) throw error;
+      if (!(error instanceof Failed) || signal.aborted) throw error;
       first = error;
     }
-    // A browser can crash on a machine that has just started or is loaded, through no fault of
+    // A browser can fail on a machine that has just started or is loaded, through no fault of
     // the page. One fresh browser, never more. A page's own errors come back as its report.
     try {
       return await attempt();
@@ -157,32 +156,47 @@ export async function inTab<T>(
       if (signal.aborted) throw error;
       // The bot receives only the refusal. Test reports can show which step failed
       // in each browser without printing page data, command arguments or Chrome's text.
-      const second = error instanceof Crashed ? error.message : "Capture did not finish";
+      const second = error instanceof Failed ? error.message : "Capture did not finish";
       throw new ToolRefusal(
-        error instanceof Crashed
-          ? "The temporary browser crashed twice while capturing the page. Nothing was published."
-          : "The temporary browser crashed while capturing the page, and a fresh one could not finish it. Nothing was published.",
+        !first.crashed
+          ? NOT_CAPTURED
+          : error instanceof Failed && error.crashed
+            ? "The temporary browser crashed twice while capturing the page. Nothing was published."
+            : "The temporary browser crashed while capturing the page, and a fresh one could not finish it. Nothing was published.",
         { cause: new Error(`${first.message}. ${second}.`) },
       );
     }
   } catch (error) {
     if (error instanceof ToolRefusal) throw error;
-    return refuse("Could not capture the page in a temporary browser. Nothing was published.");
+    return refuse(NOT_CAPTURED);
   } finally {
     active--;
   }
 }
 
-// The browser's process ended, its tab crashed or it lost the page, without the preview
-// stopping it. A time limit, a cancel or an oversized answer is not a crash.
-class Crashed extends Error {
+const NOT_CAPTURED = "Could not capture the page in a temporary browser. Nothing was published.";
+
+// The browser or its tab ended, or it could not do what it was asked, without the preview stopping
+// it: a fresh one may. A time limit, a cancel or an oversized answer is none of these.
+class Failed extends Error {
+  /** Whether the browser or its tab ended. Only then is anyone told that it crashed. */
+  readonly crashed: boolean;
   /** More on it for the engine's log, never a word of the page's or of the browser's own. */
   readonly detail: string | undefined;
-  constructor(message: string, detail?: string) {
+  constructor(message: string, crashed: boolean, detail?: string) {
     super(message);
+    this.crashed = crashed;
     this.detail = detail;
   }
 }
+/** The browser answered a command with an error. */
+class Refused extends Failed {}
+
+// The tab answers before its blank page is there: in the empty document it starts with, with an
+// error while one takes the other's place, or before the page has its body. This gives the page
+// itself once it is whole, and nothing until then.
+const LOADED =
+  'location.protocol === "data:" && document.readyState === "complete" ? globalThis : null';
 
 // The browser's output can repeat what a page logs, so the engine's log gets only what is matched
 // here: where in Chrome's own source an error was, the signal it died of, and its fixed refusals.
@@ -322,14 +336,16 @@ async function capture<T>(
     pending?.reject(ended);
   };
   let command = "Startup";
-  const crash = (reason: string, detail?: string) => new Crashed(command + ": " + reason, detail);
+  const crash = (reason: string) => new Failed(command + ": " + reason, true);
+  const failure = (reason: string, detail?: string) =>
+    new Failed(command + ": " + reason, false, detail);
   const later = (ms: number) => setTimeout(stop, Math.min(ms, deadline - Date.now()));
   // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
   // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
   let timer = later(30000);
   const cancel = () => stop();
   signal.addEventListener("abort", cancel, { once: true });
-  child.on("error", () => stop(crash("browser error")));
+  child.on("error", () => stop(failure("browser error")));
   child.on("exit", (code, signal) => stop(crash(`browser exited (${signal ?? code})`)));
   read.on("error", () => stop(crash("read failed")));
   write.on("error", () => stop(crash("write failed")));
@@ -355,12 +371,17 @@ async function capture<T>(
     while ((at = buffer.indexOf("\0")) !== -1) {
       try {
         const message = JSON.parse(buffer.slice(0, at));
-        if (gone(message)) stop(crash(message.method));
-        else if (message.id === seq && pending) {
+        if (gone(message)) {
+          // A tab the browser only let go of may still be there.
+          const left = /detached/i.test(message.method);
+          stop(left ? failure(message.method) : crash(message.method));
+        } else if (message.id === seq && pending) {
           // An error answer is the browser losing its page ("Cannot find context with specified
           // id"). A page's own errors arrive inside the report, never as one.
-          if (message.error) pending.reject(crash("command rejected", refusalOf(message.error)));
-          else if (!message.result) pending.reject(Error("Preview failed."));
+          if (message.error) {
+            const why = refusalOf(message.error);
+            pending.reject(new Refused(command + ": command rejected", false, why));
+          } else if (!message.result) pending.reject(Error("Preview failed."));
           else pending.resolve(message.result);
         }
       } catch {
@@ -376,7 +397,7 @@ async function capture<T>(
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
   }
-  let failed: Crashed | undefined;
+  let failed: Failed | undefined;
   try {
     // Chrome's own word on the tab: a crash or its end, as the browser sees it.
     await call("Target.setDiscoverTargets", { discover: true });
@@ -387,10 +408,15 @@ async function capture<T>(
     clearTimeout(timer);
     timer = later(14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
-    // The tab answers before its blank page commits. Run in the empty document it starts with,
-    // and the commit destroys the preview's context mid-run, which reads as a crash.
-    while (!(await call("Page.getFrameTree", {})).frameTree.frame.url.startsWith("data:"))
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    let objectId: string | undefined;
+    while (objectId === undefined) {
+      try {
+        ({ objectId } = (await call("Runtime.evaluate", { expression: LOADED })).result);
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+      }
+      if (objectId === undefined) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     // And the tab's own word, which Chrome sends once its domain is on.
     await call("Inspector.enable", {});
     const { width, height, dark } = look;
@@ -403,7 +429,6 @@ async function capture<T>(
     await call("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }],
     });
-    const { objectId } = (await call("Runtime.evaluate", { expression: "globalThis" })).result;
     return await work({
       call,
       async run<R>(functionDeclaration: string, input: object, key: keyof R & string) {
@@ -417,14 +442,14 @@ async function capture<T>(
         // The fixed function catches every error of the page, which runs in its own frame. If it
         // fails itself, the browser lost its document, and its empty answer is no report.
         if (report.exceptionDetails)
-          throw crash("preview threw", thrownAt(report.exceptionDetails));
+          throw failure("preview threw", thrownAt(report.exceptionDetails));
         const value = report.result.value as R | undefined;
-        if (value?.[key] === undefined) throw crash("missing report");
+        if (value?.[key] === undefined) throw failure("missing report");
         return value;
       },
     });
   } catch (error) {
-    if (error instanceof Crashed) failed = error;
+    if (error instanceof Failed) failed = error;
     throw error;
   } finally {
     const after = Math.round(performance.now() - began);
