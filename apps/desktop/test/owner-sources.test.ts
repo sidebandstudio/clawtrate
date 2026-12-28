@@ -300,6 +300,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, oldest released first. Each leaves when made and closed, failed or chosen. Kept through stop on both platforms and through computer removal on Windows",
   "apps/desktop/src/main/notifications.ts:startNotifications>choices":
     "on macOS, whether each of the last `MAX_REQUESTS_KEPT` notifications with an id was chosen or taken away, the oldest let go first",
+  "apps/desktop/src/main/notifications.ts:startNotifications>systemClosed":
+    "on macOS, at most `MAX_REQUESTS_KEPT` questions' and approvals' notifications the system closed, the oldest let go first; each goes when chosen, given back by Notification Center or its request no longer waits",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>several":
