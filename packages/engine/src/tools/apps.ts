@@ -487,7 +487,7 @@ interface Source {
 }
 
 /** What a refused call was to make, so the next one says only what changes. By task and app. */
-const drafts = new Map<string, Record<string, unknown> & Partial<Source>>();
+const drafts = new Map<string, Record<string, unknown> & Source>();
 const MAX_DRAFTS = 50;
 const draftKey = ({ taskId }: ToolContext, app = "") => `${taskId} ${app}`;
 function holdDraft(key: string, draft: Record<string, unknown> & Source): void {
@@ -496,11 +496,17 @@ function holdDraft(key: string, draft: Record<string, unknown> & Source): void {
   if (drafts.size > MAX_DRAFTS) drafts.delete(drafts.keys().next().value!);
 }
 
-/** The source the call gives, whole or as edits of `last`. */
-function sourceOf(given: SourceGiven, last: Source | undefined, context: ToolContext): Source {
+/** The source the call gives: whole, as edits of `last`, or none for that of the refused call `draft`. */
+function sourceOf(
+  given: SourceGiven,
+  draft: Source | undefined,
+  context: ToolContext,
+  last = draft,
+): Source {
   const { jsx, html, path, edits } = given;
-  if ([jsx, html, path, edits].filter((each) => each !== undefined).length !== 1)
-    return refuse("Give exactly one of jsx, html, path or edits.");
+  const ways = [jsx, html, path, edits].filter((each) => each !== undefined).length;
+  if (ways === 0 && draft !== undefined) return { kind: draft.kind, source: draft.source };
+  if (ways !== 1) return refuse("Give exactly one of jsx, html, path or edits.");
   let made: Source;
   if (edits) {
     if (last === undefined) return refuse("There is no source here to edit yet. Give all of it.");
@@ -557,7 +563,7 @@ async function looked(
   if (context.signal.aborted) return refuse("Cancelled.");
   if (problems.length > 0)
     return refuse(
-      `Nothing was made yet. Put these right, then call this again with only edits (and what else changes); the rest of the call is kept.\n- ${problems.join("\n- ")}`,
+      `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
     );
   const told = unchecked
     ? `It was not checked: ${unchecked} Say so, and ask the person to tell you what looks wrong.`
@@ -587,7 +593,7 @@ export const makeApp = defineTool({
     "Makes an app the person uses in this chat and can save: a small tool that keeps entries, such as a workout log, a budget or a packing list. First list_apps with making. One call writes, checks and shows it; do not preview or publish it otherwise. After a refusal give only what changes. Then say in a sentence what it does.",
   input: {
     name: z.string().max(APP_NAME_MAX_CHARS).optional().describe('Such as "Workout tracker".'),
-    icon: z.enum(APP_ICONS).optional(),
+    icon: z.enum(APP_ICONS).optional().describe("Needed, as tint is."),
     tint: z.enum(APP_TINTS).optional(),
     collections: COLLECTIONS.optional().describe("What it keeps."),
     ...SOURCE,
@@ -598,7 +604,7 @@ export const makeApp = defineTool({
     askerOf(context);
     const key = draftKey(context);
     const last = drafts.get(key) as (typeof input & Source) | undefined;
-    const version = sourceOf(input, last?.source === undefined ? undefined : last, context);
+    const version = sourceOf(input, last, context);
     const { name, icon, tint, collections = [], sample, check } = { ...last, ...input };
     const draft = { name, icon, tint, collections, sample, check, ...version };
     holdDraft(key, draft);
@@ -658,7 +664,7 @@ export const reviseApp = defineTool({
     const key = draftKey(context, app.id);
     const last = drafts.get(key) as (typeof input & Source) | undefined;
     const base = record.view((state) => state.appVersion(app.id, newest(app)))!;
-    const version = sourceOf(input, last?.source === undefined ? base : last, context);
+    const version = sourceOf(input, last, context, last ?? base);
     const { note, adds = [], sample, check } = { ...last, ...input };
     holdDraft(key, { note, adds, sample, check, ...version });
     // It takes the place of one that waits, and so brings what that one would add.

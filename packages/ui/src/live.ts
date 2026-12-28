@@ -397,7 +397,7 @@ export function clawtrateToolRow(
   // What changed, in full: "Added Bench press, 185 lb, to Workout tracker".
   const entries = code === "change_app_records" ? titleText(call.engineTitle) : null;
   if (entries !== null) return { action, running, done: entries, title: entries };
-  const app = code === "revise_app" ? titleText(call.engineTitle) : null;
+  const app = code === "revise_app" && call.existed !== true ? titleText(call.engineTitle) : null;
   if (app !== null) return { action, running, done: `New design for ${app}`, title: app };
   // Someone else's draft, which may be there too: who it is to is not said here.
   if (call.mayBeSaved === true)

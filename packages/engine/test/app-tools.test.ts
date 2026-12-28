@@ -375,6 +375,14 @@ describe("#6634: a bot makes an app", () => {
     expect((await e.call(run, readAppTool, { app: app!.id })).text).toContain("<p>Sets</p>");
   });
 
+  it("#6634: what a call left out can be given alone", async () => {
+    const e = await tools();
+    const run = e.asked();
+    const { icon, ...rest } = WORKOUT;
+    expect((await e.call(run, makeApp, rest)).refused).toMatch(/^An app's icon is one of: /);
+    expect(await e.call(run, makeApp, { icon })).toMatchObject({ title: "Workout tracker" });
+  });
+
   it("#6634: a form that reads itself as a page here can't is refused", async () => {
     const e = await tools();
     const jsx = `${JSX}\nconst read = (form) => new FormData(form);`;
