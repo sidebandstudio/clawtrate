@@ -309,6 +309,8 @@ function answer(
       return Promise.resolve();
     }
     case "useAppVersion":
+      if (command.proposalOnly && command.n !== listed?.proposed)
+        return new Error("That version isn't waiting for an answer.");
       return change({ version: command.n, proposed: null });
     case "setAsideAppVersion":
       return change({ proposed: null });

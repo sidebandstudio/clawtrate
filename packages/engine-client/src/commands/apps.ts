@@ -92,9 +92,9 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.purge", { appId });
   },
-  async useAppVersion({ appId, n, stamp }, { client }) {
+  async useAppVersion({ appId, n, proposalOnly, stamp }, { client }) {
     keepsApps(client, stamp);
-    await client.command("app.version.use", { appId, n });
+    await client.command("app.version.use", { appId, n, proposalOnly });
   },
   async setAsideAppVersion({ appId, n, stamp }, { client }) {
     keepsApps(client, stamp);

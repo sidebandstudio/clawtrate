@@ -296,7 +296,9 @@ test.describe("apps, desktop", () => {
     await view(page).getByRole("button", { name: "Use it" }).click();
     await expect(view(page)).not.toContainText("New design ready");
     await expect(heading(page, "Workouts")).toBeFocused();
-    expect(await sent(page, "useAppVersion")).toMatchObject([{ appId: "app-workouts", n: 3 }]);
+    expect(await sent(page, "useAppVersion")).toMatchObject([
+      { appId: "app-workouts", n: 3, proposalOnly: true },
+    ]);
   });
 
   test("#6634: Discard keeps the design in use", async ({ page }) => {
