@@ -3303,7 +3303,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const byRole = record.view((state) =>
         person !== null && state.team() && state.roleChangedSince(person, frame.after ?? 0)
           ? state.saidByRole(taskId)
-          : undefined,
+          : [],
       );
       const closed = accountsClosed(connection);
       const settled =
@@ -3314,7 +3314,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // an answer whose new wording the app doesn't have.
       if (
         result.mode === "snapshot" ||
-        byRole !== undefined ||
+        byRole.length > 0 ||
         (settled && !connection.settledPrompts)
       ) {
         const now = result.mode === "snapshot" ? result.snapshot : record.snapshot(taskId, limit);
@@ -3327,9 +3327,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 kind === "item.changed" ||
                 (CHANGES_ONE.has(kind) && sent.has(String(payload.messageId ?? payload.turnId))),
             )) &&
-          (byRole === undefined ||
-            (byRole.every((id) => sent.has(id)) &&
-              now.turns.every((turn) => turn.status !== "queued" || sent.has(turn.messageId))));
+          byRole.every((id) => sent.has(id));
         return sendSnapshot(connection, taskId, now, current);
       }
       const { events } = result;

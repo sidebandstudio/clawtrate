@@ -867,6 +867,36 @@ it.each(["writer", "link", "queued message"])(
   },
 );
 
+it("#5913: a role change while away sends no large chat again that says nothing by role", async () => {
+  const { me, chat, send, joins, port, commit } = await engine();
+  const sam = await joins("Sam", "manager");
+  const taskIds = [1, 2, 3].map(() => {
+    const taskId = chat(OWNERS);
+    const { turnId } = send(taskId, OWNERS);
+    const step = { kind: "command", status: "completed", title: "List" };
+    for (const itemId of ["a", "b", "c"])
+      commit("turn.item", { turnId, itemId, ...step, detail: "x".repeat(1024 * 1024) });
+    commit("turn.end", { turnId, status: "finished" });
+    return taskId;
+  });
+  const cursors = new Map<string, unknown>();
+  for (const taskId of taskIds) {
+    sam.peer.send({ t: "follow", stream: "task", taskId });
+    const { sequence } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    cursors.set(taskId, sequence);
+  }
+  sam.peer.socket.terminate();
+  await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
+  const { peer } = await welcomed(port, { credential: sam.token });
+  for (const [taskId, after] of cursors) peer.send({ t: "follow", stream: "task", taskId, after });
+  peer.send({ t: "ping" });
+  await until(peer, (frame) => frame.t === "pong");
+  const sent = peer.texts.map((text) => JSON.parse(text) as Frame);
+  expect(sent.filter(({ taskId }) => taskIds.includes(String(taskId)))).toEqual(
+    taskIds.map((taskId) => ({ t: "task.events", taskId, events: [] })),
+  );
+});
+
 it.each(["pin", "step", "reaction"])(
   "#5913: a reconnect after a %s and a role change replaces old words before advancing the cursor",
   async (what) => {
