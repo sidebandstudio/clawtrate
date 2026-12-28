@@ -407,13 +407,14 @@ const written = (
   by: KeptActor,
   writes: Written[],
   count: number,
+  from?: unknown,
 ): Decision =>
   writes.length === 0
     ? NOTHING
     : only({
         kind: "app.written",
         payload: { appId: app.id, changes: writes.length },
-        beside: { by, writes, count, collections: app.collections },
+        beside: { by, writes, count, from, collections: app.collections },
       });
 
 const RECORD_ID = /^[\w.:-]{1,64}$/;
@@ -425,6 +426,7 @@ export function writeRecords(
   ops: unknown,
   by: KeptActor,
   at: number,
+  from?: unknown,
 ): Decision {
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_APP_OPS)
     return { refused: APP_WRITE_BAD };
@@ -502,7 +504,7 @@ export function writeRecords(
       put("remove", null);
     } else return { refused: APP_WRITE_BAD };
   }
-  return written(app, by, writes, count);
+  return written(app, by, writes, count, from);
 }
 
 /** The app's new version by `payload`, on `before`'s shape, or why it is refused. */
@@ -717,7 +719,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     return writeRecords(state, app, command.payload.ops, personOf(state, command), command.at);
   },
 
-  /** `{ botId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
+  /** `{ botId, taskId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
   "app.write.bot"(state, { payload, at }) {
     const app = state.app(payload.appId);
     const by = botOf(state, payload.botId);
@@ -725,7 +727,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
     const asked = state.team() ? (payload.asked as string | null) : null;
-    return writeRecords(state, app, payload.ops, { ...by, asked }, at);
+    return writeRecords(state, app, payload.ops, { ...by, asked }, at, payload.taskId);
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */
@@ -922,6 +924,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
   },
   "app.written"(db, { payload, occurredAt: now }, beside) {
     const appId = appIdOf(payload);
+    passGoogleRead(db, beside.from, appId);
     const { by, writes, count } = beside as { by: KeptActor; writes: Written[]; count: number };
     const collections = beside.collections as AppCollection[];
     let changed = Number(stmt(db, "SELECT changed FROM apps WHERE id = ?").get(appId)?.changed);

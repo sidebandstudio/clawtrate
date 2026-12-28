@@ -768,6 +768,7 @@ export type KeptChatNote = ChatNote &
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {
   id: string;
+  app?: string;
   name: string;
   type: string;
   updates?: string;
