@@ -27,7 +27,13 @@ import {
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
-import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
+import {
+  bindConnectionSubject,
+  connectionHash,
+  localPerson,
+  LOCAL_PERSON,
+  shellConnections,
+} from "./connections/record.ts";
 import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
@@ -45,7 +51,7 @@ import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import { afterValues, paging, shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
 import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
@@ -75,6 +81,16 @@ import type {
   StoredEvent,
 } from "./types.ts";
 import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
+
+const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text,
+  CASE WHEN t.archived_at IS NOT NULL THEN t.title END AS archivedTitle
+  FROM messages m JOIN tasks t ON t.id = m.task_id
+  LEFT JOIN turns r ON r.id = m.turn_id AND r.task_id = t.id
+  JOIN bots b ON b.id = t.bot_id AND b.status IN ('ready', 'failed')
+    AND b.agent IN (SELECT value FROM json_each(?))
+  WHERE m.role = 'bot' AND m.status = 'whole' AND m.progress IS NOT 1 AND m.text <> ''
+    AND m.source IS NULL AND m.file_json IS NULL
+    AND (r.status = 'finished' OR (m.turn_id IS NULL AND m.from_task IS NOT NULL))`;
 
 export interface RecordOptions {
   botsRoot?: string;
@@ -376,6 +392,105 @@ export class EngineRecord {
           transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
+  }
+
+  // These marks never enter the events or receipts that another device can follow.
+  saveAnswer(
+    person: string | null,
+    kinds: ReadonlySet<string>,
+    { messageId, saved, saveId }: Payload,
+    at: number,
+  ) {
+    if (typeof messageId !== "string" || typeof saved !== "boolean")
+      return { refused: "Bad request." };
+    const db = this.#db;
+    return transaction(db, () => {
+      const who = person ?? localPerson(db);
+      if (!saved) {
+        if (typeof saveId !== "string") return { refused: "Bad request." };
+        // A second device may already have removed and saved the same answer again.
+        const removed = db
+          .prepare(
+            "DELETE FROM saved_answers WHERE message_id = ? AND person_id = ? AND save_id = ?",
+          )
+          .run(messageId, who, saveId);
+        if (
+          !removed.changes &&
+          db
+            .prepare("SELECT 1 FROM saved_answers WHERE message_id = ? AND person_id = ?")
+            .get(messageId, who)
+        )
+          return { refused: "This answer was saved again." };
+      } else {
+        const answer = db
+          .prepare(`SELECT 1 FROM (${ANSWERS}) WHERE messageId = ?`)
+          .get(JSON.stringify([...kinds]), messageId);
+        if (!answer) return { refused: "No such answer." };
+        db.prepare(
+          "INSERT OR IGNORE INTO saved_answers (person_id, message_id, saved_at, save_id) VALUES (?, ?, ?, ?)",
+        ).run(who, messageId, at, this.#newId());
+      }
+      return { value: { saved } };
+    });
+  }
+
+  savedAnswers(person: string | null, kinds: ReadonlySet<string>, payload: Payload) {
+    const pages = paging(payload);
+    const { messageId, offset = 0 } = payload;
+    const detail = messageId !== undefined;
+    if (
+      !pages ||
+      (detail ? typeof messageId !== "string" || pages.after : payload.offset !== undefined) ||
+      typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset > 0x7fffffff
+    )
+      return { refused: "Bad read." };
+    // Even fully escaped text must fit the web bridge. SQLite's text substr stops at NUL,
+    // so take enough bytes for whole code points, plus one to tell if more follow.
+    const chars = detail ? 32768 : 200;
+    const who = person ?? readMeta(this.#db, LOCAL_PERSON) ?? null;
+    const rows = this.#db
+      .prepare(
+        `SELECT a.messageId, a.taskId, a.botId, a.archivedTitle, s.saved_at AS savedAt, s.save_id AS saveId,
+                substr(CAST(a.text AS BLOB), ?, ?) AS chunk
+         FROM saved_answers s JOIN (${ANSWERS}) a ON a.messageId = s.message_id
+         WHERE s.person_id = ? ${detail ? "AND s.message_id = ?" : ""}
+           AND (? IS NULL OR s.saved_at < ? OR (s.saved_at = ? AND s.message_id < ?))
+         ORDER BY s.saved_at DESC, s.message_id DESC LIMIT ?`,
+      )
+      .all(
+        offset + 1,
+        4 * chars + 1,
+        JSON.stringify([...kinds]),
+        who,
+        ...(detail ? [String(messageId)] : []),
+        ...afterValues(pages.after),
+        pages.limit + 1,
+      );
+    // Inside a character, the words and every later offset would come out wrong.
+    if (offset && ((rows[0]?.chunk as Uint8Array | undefined)?.[0] ?? 0) >> 6 === 0b10)
+      return { refused: "Bad read." };
+    const answers = rows.slice(0, pages.limit).map((row) => {
+      const chunk = row.chunk as Uint8Array;
+      const text = Array.from(Buffer.from(chunk).toString("utf8")).slice(0, chars).join("");
+      const size = Buffer.byteLength(text);
+      return {
+        messageId: String(row.messageId),
+        taskId: String(row.taskId),
+        botId: String(row.botId),
+        savedAt: Number(row.savedAt),
+        saveId: String(row.saveId),
+        ...(row.archivedTitle !== null && { archivedTitle: String(row.archivedTitle) }),
+        text,
+        ...(size < chunk.byteLength && { nextOffset: offset + size }),
+      };
+    });
+    const last = answers.at(-1);
+    const next =
+      rows.length > pages.limit && last ? { at: last.savedAt, id: last.messageId } : null;
+    return { value: { answers, next } };
   }
 
   /** Capture the actor now. Only the returned function can finish this attempt. */

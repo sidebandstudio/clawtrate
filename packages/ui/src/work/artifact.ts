@@ -105,13 +105,12 @@ export function isPreviewedPicture(name: string, mimeType: string | null): boole
   return PREVIEWED_PICTURE_NAMES.has(extensionOf(name));
 }
 
-/**
- * Whether a file is named as text the reader compares (F-638): Markdown, code or plain text; not
- * a table, JSON, a page or an SVG, which are drawn as what they are.
- */
-export function comparableName(name: string, mimeType: string | null): boolean {
+/** The kind of comparison this file can join, before either file is read. */
+export function comparisonKind(name: string, mimeType: string | null) {
   const kind = kindOf(name, mimeType);
-  return kind === "markdown" || kind === "text" || kind === "code";
+  if (kind === "csv" || kind === "tsv") return "table";
+  if (kind === "markdown" || kind === "text" || kind === "code") return "text";
+  return null;
 }
 
 /**

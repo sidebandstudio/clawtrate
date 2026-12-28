@@ -10,7 +10,7 @@
 
 import type { ClawtrateState, Task } from "@clawtrate/core";
 import { useCallback, useEffect, useState } from "react";
-import { markSeen, type SeenMap } from "../../../packages/ui/src/unread.ts";
+import { markSeen, seenAt, type SeenMap } from "../../../packages/ui/src/unread.ts";
 import { unreadSeenOnPhone } from "./lists.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
 import { forgetFolded } from "./folded.ts";
@@ -34,9 +34,15 @@ const isTime = (value: unknown): value is number =>
 
 /** At most `MAX_READS_PER_GATEWAY`, the latest kept. */
 function bounded(seen: SeenMap): SeenMap {
-  const entries = Object.entries(seen).filter(([key, at]) => fits(key) && isTime(at));
+  const entries: [string, SeenMap[string]][] = [];
+  for (const [key, read] of Object.entries(seen)) {
+    if (!fits(key)) continue;
+    if (isTime(read)) entries.push([key, read]);
+    else if (isTime(read?.at) && isTime(read.marker))
+      entries.push([key, { at: read.at, marker: read.marker }]);
+  }
   if (entries.length <= MAX_READS_PER_GATEWAY) return Object.fromEntries(entries);
-  entries.sort((a, b) => b[1] - a[1]);
+  entries.sort((a, b) => seenAt(b[1])! - seenAt(a[1])!);
   return Object.fromEntries(entries.slice(0, MAX_READS_PER_GATEWAY));
 }
 

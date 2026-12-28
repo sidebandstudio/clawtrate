@@ -940,15 +940,28 @@ export function routineCommands(
           nextOffset: next < all.length ? next : null,
         });
       }
-      case "readCalendarRuns":
+      case "readCalendarRuns": {
         if (params.calendar === "fail")
           return Promise.reject(new Error("The gateway didn't answer in time."));
+        const { routines, omitted } = get().routines;
+        const { botId } = command;
+        // One bot's are read whole, as `readBotRoutines` gives them past the shared list.
+        const listed =
+          botId === undefined
+            ? routines
+            : (omitted > 0
+                ? [...fixtureRoutineList(now, params), ...outside.samples]
+                : routines
+              ).filter((each) => each.botId === botId);
         return Promise.resolve({
-          runs: get()
-            .routines.routines.flatMap(runsOf)
-            .filter((run) => run.runAt >= command.from && run.runAt < command.to),
-          partial: params.calendar === "partial",
+          runs: listed.flatMap(runsOf).filter((run) => {
+            const at = run.dueAt ?? run.runAt;
+            return at >= command.from && at < command.to;
+          }),
+          partial: params.calendar === "partial" || (botId === undefined && omitted > 0),
+          ids: listed.map((each) => each.id),
         });
+      }
       case "readRunConversation": {
         const routine = find(command.id);
         if (!routine) return Promise.reject(new Error("unknown routine"));

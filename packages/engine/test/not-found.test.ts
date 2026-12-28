@@ -83,6 +83,8 @@ describe("migration 12", () => {
         used_account: 0,
         read_unproven: 0,
         files_before: null,
+        ran_model: null,
+        ran_effort: null,
       })),
     );
     expect(after.prepare("SELECT count(*) AS n FROM items").get()).toEqual({ n: 1 });

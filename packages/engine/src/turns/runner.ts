@@ -1260,8 +1260,6 @@ interface Running {
   /** Makes each report's command id. */
   count: number;
   session?: Held;
-  /** The agent said it started: from then on it can be stopped or steered. */
-  started: boolean;
   /** The agent has answered: its subscription is in use. */
   answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
@@ -1386,7 +1384,6 @@ function newRunning(id: string, taskId: string): Running {
     prefix: id,
     sending: false,
     count: 0,
-    started: false,
     answered: false,
     ...newMarks(),
     stopRequested: false,
@@ -2059,7 +2056,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     delete turn.session;
     delete turn.told;
     delete turn.tellsText;
-    turn.started = false;
     turn.sending = false;
     const { markStarted, markEnded } = turn;
     Object.assign(turn, newMarks());
@@ -2810,10 +2806,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     switch (event.type) {
       case "turn_started":
-        turn.started = true;
         if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
-        // A stop sent before the agent had the turn is given once it has it.
+        // A Stop sent as it started is given again: a program may take one only once it has the turn.
         if (turn.stopRequested) interrupt(turn);
         return;
       case "message": {
@@ -4085,7 +4080,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its program has ended already: nothing is there to answer.
       if (endsLater?.has(turn)) return void finish(turn, "stopped");
       awaitStop(turn);
-      if (turn.started) interrupt(turn);
+      // Also while its program still starts: it ends the start, and takes nothing more.
+      if (turn.sending) interrupt(turn);
       return undefined;
     },
 

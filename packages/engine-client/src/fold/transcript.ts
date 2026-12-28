@@ -790,6 +790,12 @@ function itemOf(
     ...(message.call === undefined ? {} : { callId: message.call.id }),
     ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
     ...(message.progress && { progress: true }),
+    ...(bot &&
+      message.status === "whole" &&
+      !message.progress &&
+      !message.importedReply &&
+      !message.file &&
+      (message.turnId !== null || message.fromTask !== undefined) && { answerToSave: true }),
     ...(bot && typeof message.brief === "object" && message.brief !== null
       ? { routineBrief: routineBriefOf(message.brief) }
       : {}),
