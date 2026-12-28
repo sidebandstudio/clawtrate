@@ -482,7 +482,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(card, `approval-engine-connector-dark-${size.name}.png`);
     });
 
-    test("#3705: after Always allow the card is one line that says what the bot now does, with Rules", async ({
+    test("#3705: after Always allow the card is one line that says what was allowed, with Rules", async ({
       page,
     }) => {
       const held = record(false);
@@ -494,7 +494,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await turnIs(page, held);
       const line = transcript(page).getByTestId("approval-card");
       await expect(line).toHaveText(
-        `Always allowed. Otto runs ${EXACT.command} without asking. Rules`,
+        `Otto was allowed to run ${EXACT.command} without asking. Rules`,
       );
       await expect(line.getByRole("button", { name: "Rules" })).toBeVisible();
       await picture(line, `approval-engine-always-dark-${size.name}.png`);

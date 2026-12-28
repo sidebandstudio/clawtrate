@@ -314,9 +314,20 @@ const SAID_COMMAND_CHARS = 60;
 export function allowedDoes(action: AllowedAction): string {
   if (action.kind === "file_change") return `changes ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).does;
-  const [line = ""] = action.command.split("\n");
-  const cut = line.length > SAID_COMMAND_CHARS || line !== action.command;
-  return `runs ${cut ? `${line.slice(0, SAID_COMMAND_CHARS).trimEnd()}…` : line}`;
+  return `runs ${saidCommand(action.command)}`;
+}
+
+/** The same after "to": "run git status", "change notes.md". */
+function allowedTo(action: AllowedAction): string {
+  if (action.kind === "file_change") return `change ${fileName(action.path)}`;
+  if (action.kind === "tool") return toolUse(action.tool).always;
+  return `run ${saidCommand(action.command)}`;
+}
+
+function saidCommand(command: string): string {
+  const [line = ""] = command.split("\n");
+  const cut = line.length > SAID_COMMAND_CHARS || line !== command;
+  return cut ? `${line.slice(0, SAID_COMMAND_CHARS).trimEnd()}…` : line;
 }
 
 /** How far a tool allowed for good goes, under its row's title. */
@@ -418,7 +429,7 @@ export function neverAskWords(names: readonly string[]): {
   };
 }
 
-/** The chat's line after "Always allow"; with the computer it counts on, when that is another. */
+/** The iPhone's line after "Always allow"; with the computer it counts on, when that is another. */
 export const alwaysAllowedLine = (
   name: string,
   action: AllowedAction,
@@ -426,6 +437,16 @@ export const alwaysAllowedLine = (
 ): string => {
   const there = action.on === undefined ? "" : `On ${computer ?? "that computer"}, `;
   return `Always allowed. ${there}${name} ${allowedDoes(action)} without asking.`;
+};
+
+/**
+ * The Mac's line after "Always allow", with the computer it was given on when that is another. It
+ * stays in the chat after Rules takes the action back, so it says what was allowed then, never what
+ * the bot may do now.
+ */
+export const wasAllowedLine = (name: string, action: AllowedAction, computer?: string): string => {
+  const there = action.on === undefined ? "" : `On ${computer ?? "another computer"}, `;
+  return `${there}${name} was allowed to ${allowedTo(action)} without asking.`;
 };
 
 // "Ask first" (`Bot.askFirst`): the tools a bot asks about before each use, beside its rules.
