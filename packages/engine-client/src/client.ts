@@ -1069,6 +1069,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         shellFollow = {
           ...{ t: "follow", stream: "shell" },
           ...(frame.botTeams && { botTeams: true as const }),
+          ...(frame.apps && { apps: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
         };
         send(shellFollow);

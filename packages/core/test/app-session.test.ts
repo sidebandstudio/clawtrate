@@ -93,7 +93,7 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
       };
     },
     async write(id, change) {
-      engine.writes.push(structuredClone({ id, change }));
+      engine.writes.push(JSON.parse(JSON.stringify({ id, change })));
       const act = instead("write");
       const other = (await act) as AppWriteOutcome | undefined;
       if (other) return other;
