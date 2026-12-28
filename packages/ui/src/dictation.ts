@@ -370,10 +370,49 @@ export function createDictation(
 
 /** One number, time or code, or a part of one, as it is said: "95", ".95", "5:45", "A-38". */
 const FIGURE = /^[.,:/_-]?[\p{Lu}\p{N}]+(?:[.,:/_-][\p{Lu}\p{N}]+)*$/u;
-/** What the words after it go straight on from: an open bracket or quote, a price's sign, a code's dash. */
-const OPENS = /(?:[([{“‘$€£#]|[\p{L}\p{N}][/_-])$/u;
+/** What the words after it go straight on from: an open bracket or quote, a hash, a code's dash. */
+const OPENS = /(?:[([{“‘]|(?<![\p{L}\p{N}])#|[\p{L}\p{N}][/_-])$/u;
+/** Whether `words` go straight on from the end of `before`: also a price from its sign, but not "40€". */
+const goesOnFrom = (before: string, words: string) =>
+  OPENS.test(before) || (/(?<!\p{N})[$€£]$/u.test(before) && /^[.,]?\p{N}/u.test(words));
+/** What stands between two parts of a figure: "." in "12.75", "-" in "12-14", ", " in "12, 14". */
+const SEPARATORS = "[.,:/_'’−\\p{Pd}]+";
+const STARTS_WITH_SEPARATOR = new RegExp(`^${SEPARATORS}\\s*(?=[\\p{L}\\p{N}]|$)`, "u");
+const ENDS_IN_SEPARATOR = new RegExp(`(?<=[\\p{L}\\p{N}])${SEPARATORS}\\s*$`, "u");
 const ENDS_IN_WORD = /[\p{L}\p{N}]$/u;
 const STARTS_WITH_WORD = /^[\p{L}\p{N}]/u;
+
+/**
+ * What stands on each side of `words` put over `over`. What kept two words or numbers apart there still
+ * does: a space that was selected with them, a figure's own separator unless `words` bring one, and a
+ * space in place of anything else.
+ */
+function betweenThem(
+  before: string,
+  over: string,
+  after: string,
+  words: string,
+  inFigure: boolean,
+): [lead: string, trail: string] {
+  const mark = /^[^\p{L}\p{N}]+$/u.test(words);
+  const figure = inFigure && (mark || FIGURE.test(words.replace(/[.,:/_-]$/, "")));
+  let lead = "";
+  if (/^\s/.test(over)) lead = " ";
+  else if (!STARTS_WITH_WORD.test(over) && !OPENS.test(before)) {
+    const kept = figure && STARTS_WITH_SEPARATOR.exec(over)?.[0];
+    const bringOne = figure && !STARTS_WITH_WORD.test(words);
+    if (!bringOne) lead = kept || (goesOnFrom(before, words) ? "" : " ");
+  }
+  let trail = "";
+  if (!ENDS_IN_WORD.test(over) && /^[\p{L}\p{N}([{“‘$€£#]/u.test(after)) {
+    // With the letter before it: a sign alone, as in "-5", keeps nothing apart.
+    const kept = figure && ENDS_IN_SEPARATOR.exec(before.slice(-1) + over)?.[0];
+    if (figure && mark) trail = /\s$/.test(over) ? " " : "";
+    else if (kept) trail = kept[0] === words.at(-1) ? kept.slice(1) : kept;
+    else trail = " ";
+  }
+  return [lead, trail];
+}
 
 /**
  * The draft with `words` put where the caret was (`start` to `end`, a selection replaced), and where
@@ -395,23 +434,20 @@ export function placeWords(
   // Inside a figure: it goes on after the caret, and what was said is a part of one.
   const run = /\S*$/.exec(before)![0] + over + /^\S*/.exec(after)![0];
   const figure = FIGURE.test(words) && /\p{N}/u.test(run);
-  let lead: boolean;
-  let trail: boolean;
+  let lead: string;
+  let trail: string;
   if (over) {
-    // A space that was selected with the words, or punctuation that kept two words apart.
-    lead =
-      /^\s/.test(over) || (!figure && ENDS_IN_WORD.test(before) && !STARTS_WITH_WORD.test(over));
-    trail =
-      /\s$/.test(over) || (!figure && STARTS_WITH_WORD.test(after) && !ENDS_IN_WORD.test(over));
+    [lead, trail] = betweenThem(before, over, after, words, /\p{N}/u.test(run));
   } else {
     const inside = figure && /\S$/.test(before) && /^[.,:/_-]?[\p{L}\p{N}]/u.test(after);
-    const goesOn = OPENS.test(before) || (/\p{N}[.,:]$/u.test(before) && /^\p{N}+$/u.test(words));
-    lead = !inside && !goesOn;
-    trail = !inside && STARTS_WITH_WORD.test(after);
+    const goesOn =
+      goesOnFrom(before, words) || (/\p{N}[.,:]$/u.test(before) && /^\p{N}+$/u.test(words));
+    lead = inside || goesOn ? "" : " ";
+    trail = !inside && STARTS_WITH_WORD.test(after) ? " " : "";
   }
-  const placed = before + (lead && before && !/\s$/.test(before) ? " " : "") + words;
+  const placed = before + (before && !/\s$/.test(before) ? lead : "") + words;
   return {
-    text: placed + (trail && after && !/^\s/.test(after) ? " " : "") + after,
+    text: placed + (after && !/^\s/.test(after) ? trail : "") + after,
     caret: placed.length,
   };
 }

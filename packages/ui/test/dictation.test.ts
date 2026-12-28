@@ -690,6 +690,33 @@ describe("where the words go", () => {
     ],
     ["a number with the space before it", "Room[ 12] now", "38", "Room 38 now"],
     ["punctuation between two words", "Wait[,] please", "and", "Wait and please"],
+    // A separator that was selected too still stands between the two parts, whether it was said or not.
+    ["the cents with their dot, said without it", "Pay 12[.75] now", "50", "Pay 12.50 now"],
+    ["the minutes with their colon", "Meet at 5[:30]", "45", "Meet at 5:45"],
+    ["the minutes with their colon, said too", "Meet at 5[:30]", ":45", "Meet at 5:45"],
+    ["the end of a range with its dash", "Rows 12[-14] now", "15", "Rows 12-15 now"],
+    ["the end of a range with its dash, said too", "Rows 12[-14] now", "-15", "Rows 12-15 now"],
+    ["the end of a range with a long dash", "Rows 12[–14] now", "15", "Rows 12–15 now"],
+    ["the amount with its dot", "Pay [12.]75 now", "50", "Pay 50.75 now"],
+    ["the amount with its dot, said too", "Pay [12.]75 now", "50.", "Pay 50.75 now"],
+    ["the hour with its colon", "Meet at [5:]30", "6", "Meet at 6:30"],
+    ["the start of a range with its dash", "Rows [12-]14", "11", "Rows 11-14"],
+    ["the start of a code with its dash", "Order [A-]12", "B", "Order B-12"],
+    ["thousands with both commas", "Pay 1[,250,]000 now", "400", "Pay 1,400,000 now"],
+    ["the next number of a list", "Rows 12[, 14] now", "15", "Rows 12, 15 now"],
+    ["the first number of a list", "Rows [12, ]14 now", "11", "Rows 11, 14 now"],
+    ["the end of a price range", "Pay 12€[-14€] now", "15", "Pay 12€-15 now"],
+    ["only the dot, with another separator", "Pay 12[.]75 now", ",", "Pay 12,75 now"],
+    ["only the dot, with a number", "Pay 12[.]75 now", "50", "Pay 12.50.75 now"],
+    ["the start of a range, said with a period", "Rows [12-]14 now", "11.", "Rows 11.-14 now"],
+    ["only a minus sign", "Set it to [-]5 now", "7", "Set it to 7 5 now"],
+    ["a sign that isn't a separator", "Take 12[%] now", "50", "Take 12 50 now"],
+    ["the cents with a word", "Pay 12[.75] now", "euros", "Pay 12 euros now"],
+    ["a whole number with its sign", "Set it to [-5] now", "7", "Set it to 7 now"],
+    ["the cents of a price with no whole part", "Pay $[.75] now", "50", "Pay $.50 now"],
+    ["a whole price after its sign", "Pay $[12.75] now", "50", "Pay $50 now"],
+    ["punctuation after a price", "It costs 40€[,] month", "per", "It costs 40€ per month"],
+    ["punctuation after C#", "Use C#[,] Java", "not", "Use C# not Java"],
   ])("#6739: over %s, with the spaces there were", (_, marked, words, expected) => {
     const [start, end] = [marked.indexOf("["), marked.indexOf("]") - 1];
     const placed = placeWords(marked.replace(/[[\]]/g, ""), start, end, words);
@@ -712,6 +739,11 @@ describe("where the words go", () => {
     ["a number after a label", "Total:|", "95", "Total: 95"],
     ["a sentence after one that ends in a number", "Put 12.|", "Then wait", "Put 12. Then wait"],
     ["a word before a number", "Put |12", "about", "Put about 12"],
+    ["a word after a price", "It costs 40€|", "per month", "It costs 40€ per month"],
+    ["a word after C#", "Use C#|", "not Java", "Use C# not Java"],
+    ["a number after a price", "It costs 40€|", "50", "It costs 40€ 50"],
+    ["a price after a sign with letters", "Pay US$|", "40", "Pay US$40"],
+    ["a number after its hash", "Order #|", "38", "Order #38"],
   ])("#6739: at the caret, %s", (_, marked, words, expected) => {
     const at = marked.indexOf("|");
     expect(placeWords(marked.replace("|", ""), at, at, words)).toEqual({
