@@ -723,6 +723,16 @@ export function MessageActions({
     };
   }, [showing, turnRef, placeSoon]);
 
+  // Scrolling can make room below a tall reply without resizing it or moving the
+  // pointer off it. Only track a bar the pointer has already brought up.
+  useEffect(() => {
+    if (!hovered || filesOnly || role !== "assistant") return;
+    const transcript = turnRef.current?.closest(".transcript");
+    if (!transcript) return;
+    transcript.addEventListener("scroll", placeSoon);
+    return () => transcript.removeEventListener("scroll", placeSoon);
+  }, [hovered, filesOnly, role, turnRef, placeSoon]);
+
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
   // size: Jump to latest when a reply comes, and the status strip, which widens the transcript's
   // mask without resizing it, when the connection drops. Also when the transcript's view or its

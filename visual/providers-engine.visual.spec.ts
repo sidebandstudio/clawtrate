@@ -8,6 +8,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
+import { signedOutRun } from "./engine-subscriptions.ts";
 import {
   contextFor,
   escapeSettings,
@@ -1056,55 +1057,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("first run opened from a chat's card still closes to the chat", async ({ page }) => {
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await expect(page.getByTestId("turn-error")).toBeVisible();
-      await page.evaluate(() => {
-        const { clawtrateFixture } = window as unknown as {
-          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-        };
-        const row = (agent: "claude" | "codex", state: "ready" | "not-signed-in") => ({
-          agent,
-          state,
-          canInstall: true,
-          canSignIn: true,
-          installCommand: null,
-          installing: false,
-          installUnfinished: false,
-          signingIn: false,
-          lastSignIn: null,
-        });
-        clawtrateFixture.setState((state) => ({
-          ...state,
-          connection: {
-            ...state.connection,
-            engine: true,
-            computer: "this Mac",
-            scopes: ["read", "operate", "manage", "owner"],
-          },
-          engineAgents: [row("claude", "not-signed-in"), row("codex", "ready")],
-          accounts: {
-            ...state.accounts,
-            bindings: state.accounts.bindings.map((each) =>
-              each.botId === "otto" ? { ...each, provider: "claude" } : each,
-            ),
-          },
-          transcripts: Object.fromEntries(
-            Object.entries(state.transcripts).map(([key, transcript]) => [
-              key,
-              {
-                ...transcript,
-                runs: transcript.runs.map((run) =>
-                  run.error ? { ...run, error: { message: "", kind: "not-signed-in" } } : run,
-                ),
-              },
-            ]),
-          ),
-        }));
+      const row = (agent: "claude" | "codex", state: "ready" | "not-signed-in") => ({
+        agent,
+        state,
+        canInstall: true,
+        canSignIn: true,
+        installCommand: null,
+        installing: false,
+        installUnfinished: false,
+        signingIn: false,
+        lastSignIn: null,
       });
+      await signedOutRun(
+        page,
+        [row("claude", "not-signed-in"), row("codex", "ready")],
+        "not-signed-in",
+      );
+      await keepCommands(page);
       const card = page.getByTestId("agent-missing");
       await card.getByRole("button", { name: "Sign in" }).click();
-      const firstRun = page.getByTestId("first-run");
-      await expect(firstRun).toBeVisible();
-      await firstRun.getByRole("button", { name: "Done" }).click();
-      await expect(firstRun).toHaveCount(0);
+      const repair = page.getByTestId("run-sign-in");
+      await expect(repair).toBeVisible();
+      await repair.getByRole("button", { name: "Back" }).click();
+      await expect(repair).toHaveCount(0);
       await expect(settingsPage(page)).toHaveCount(0);
       await expect(card).toBeVisible();
     });

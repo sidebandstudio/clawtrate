@@ -5091,6 +5091,17 @@ describe("the home's remote adapter", () => {
     expect(said("search", search)).toHaveProperty("action", search);
   });
 
+  it("#6585: whose words a command's reason is, and the bot's folder, come from another computer too", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const read = { kind: "command", command: "cat notes.md", reason: "Read the notes" };
+    const action = { ...read, botReason: true, folder: "." };
+    const options = [{ id: "allow_once", label: "Allow" }];
+    const about = { kind: "approval", status: "open", prompt: "Read", options, action };
+    at.event({ type: "request", turnId: "t1", id: "read", ...about });
+    expect(at.seen.find(({ type }) => type === "request")).toHaveProperty("action", action);
+  });
+
   it("#5080: what a bot on another computer wants to read from a connected service is said as that computer says it", async () => {
     const at = await opened();
     await at.start("t1");

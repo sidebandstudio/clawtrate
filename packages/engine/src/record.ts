@@ -46,6 +46,7 @@ import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
@@ -1042,7 +1043,10 @@ export class EngineRecord {
 
   #write(command: Command): { result: CommitResult; queued: boolean } {
     const db = this.#db;
-    const fingerprint = connectionHash(command.kind, command.payload);
+    const fingerprint =
+      command.kind === "checkin.confirmTeam"
+        ? teamCreateHash(command)
+        : connectionHash(command.kind, command.payload);
     const reserved = db
       .prepare(
         `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, connection_hash)

@@ -323,10 +323,24 @@ export function BotMessageCardView({
     else env.openTask!(opens!.botId, opens!.key);
   };
 
+  const canNavigate = canOpen || (task !== null && env.openTask !== null);
+  const openButton = canNavigate && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      title={task ? undefined : `Open in ${recipient.name}`}
+      aria-label={task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`}
+      onClick={(event) => openTheirs(event.currentTarget)}
+    >
+      {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
+    </button>
+  );
+
   // One short line in the conversation, centred, that names the recipient; opened, the exchange.
   // While the message is in flight the recipient's Clawling works and a sweep crosses the line;
   // when an event confirms where it went, the motion ends and the Clawling lands.
-  return (
+  const receipt = (
     <details
       ref={ref}
       className="peer-line"
@@ -417,19 +431,7 @@ export function BotMessageCardView({
               Show the approval
             </button>
           )}
-          {(canOpen || (task && env.openTask)) && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              aria-label={
-                task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`
-              }
-              onClick={(event) => openTheirs(event.currentTarget)}
-            >
-              {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
-            </button>
-          )}
+          {openButton}
           {more && openExchange && recipient.id !== null && (
             <button
               type="button"
@@ -440,7 +442,7 @@ export function BotMessageCardView({
                   taskKey: env.taskKey,
                   me: { id: sender.id, name: sender.name },
                   other: { id: recipient.id!, name: recipient.name },
-                  openTask: canOpen || (task && env.openTask) ? openTheirs : null,
+                  openTask: canNavigate ? openTheirs : null,
                   opener: event.currentTarget,
                   cardId: domId,
                 })
@@ -452,6 +454,16 @@ export function BotMessageCardView({
         </CardFoot>
       </div>
     </details>
+  );
+
+  if (!card.engine) return receipt;
+  // Keep the disclosure mounted as the send settles. Only a bound run has an exact arrival.
+  const shortcut = !open && shown === "sent" && !task && card.recipientRunId !== null;
+  return (
+    <div className="peer-line peer-send">
+      {receipt}
+      {shortcut && openButton}
+    </div>
   );
 }
 
@@ -485,7 +497,9 @@ export function LineSummary({
     <summary aria-label={name} title={first} onAnimationEnd={onLanded}>
       {mark ?? <Avatar bot={bot} state={face} />}
       <span className="peer-line-verb">{verb}</span>
-      <span className="peer-line-who">{who}</span>
+      <span className="peer-line-who" title={who}>
+        {who}
+      </span>
       {first && <span className="peer-line-first">{first}</span>}
       {word && (
         <span className="state" data-tone={tone ?? undefined}>

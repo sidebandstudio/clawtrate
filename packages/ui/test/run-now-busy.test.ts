@@ -66,6 +66,7 @@ async function drawn() {
         actions,
         ...{ onOpen: nothing, onOpenTask: nothing, onOpenBot: nothing, onMenu: nothing },
         announce: nothing,
+        onDetails: nothing,
       }),
     );
   }

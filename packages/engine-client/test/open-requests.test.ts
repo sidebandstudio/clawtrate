@@ -121,6 +121,35 @@ describe("open requests", () => {
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("inWords");
   });
 
+  it("#6585: an approval keeps its title and the call of its kind, whatever else an engine sends", () => {
+    const calls = { command: "rm a.txt", paths: ["notes/plan.md"], tool: "WebSearch" };
+    const shown = (action: object, more: object = {}) => {
+      const about = { requestId: "a0", turnId: "turn-1", kind: "approval", prompt: "Asks" };
+      const asking = { ...about, createdAt: 1, action, ...more } as NonNullable<
+        ShellTask["asking"]
+      >;
+      const task = taskOf(row({ asking }), undefined);
+      const state = { ...initialState, tasksByBot: { ada: [task] } };
+      expect(enforceState(state).tasksByBot.ada?.[0]?.asking).toEqual(task.asking);
+      return task.asking;
+    };
+    const { command, paths, tool } = calls;
+    const kinds = {
+      command: { command },
+      file_change: { paths },
+      tool: { tool },
+      access: { paths },
+    };
+    for (const [kind, call] of Object.entries(kinds)) {
+      expect(shown({ kind, ...call })?.action).toEqual({ kind, ...call });
+      expect(shown({ kind, ...calls })?.action).toEqual({ kind, ...call });
+    }
+    expect(shown({ kind: "command", command }, { title: "Delete a.txt?" })?.title).toBe(
+      "Delete a.txt?",
+    );
+    expect(shown({ kind: "command", command })).not.toHaveProperty("title");
+  });
+
   it("#3923: leaves out a list it can't take whole: absent, too long or of another shape", () => {
     expect(taskOf(row({}), undefined)).not.toHaveProperty("openRequests");
     const full = taskOf(row({ openRequests: open(MAX_OPEN_REQUEST_IDS) }), undefined);

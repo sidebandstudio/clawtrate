@@ -45,7 +45,7 @@ import { allowedOn, atStart, availableMac, engineMachine, machineName } from "..
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
-import { alwaysAllowedLine } from "../bots/rule-words.ts";
+import { wasAllowedLine } from "../bots/rule-words.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
@@ -276,12 +276,12 @@ const named = (card: Approval, on: string | undefined): Approval =>
     ? { ...card, plugin: { ...card.plugin, title: macAsk(card.plugin.title, on) } }
     : card;
 
-/** What the bot now does without asking, with the computer it counts on when that is another. */
+/** What "Always allow" let the bot do, with the computer it was given on when that is another. */
 function AlwaysAllowed({ name, action }: { name: string; action: AllowedAction }) {
   const computer = useClawtrateSelector(
     ({ workMachines }) => workMachines?.find((each) => each.id === action.on)?.name,
   );
-  return <>{alwaysAllowedLine(name, action, computer)}</>;
+  return <>{wasAllowedLine(name, action, computer)}</>;
 }
 
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
@@ -921,9 +921,10 @@ function PendingApproval({
   const failureOrSending = phase !== "choose";
   const failed = phase === "unknown" || retrying;
   const formShown = formOpen && view.always;
-  // An agent's own reason has no line breaks: these are the engine's lines.
+  // An agent's own reason has no line breaks, and is said to be the bot's: any others are the engine's.
   const reasons = view.reason?.split("\n").map((line, at) => (
     <p className="request-reason" data-leads={view.asked?.command || undefined} key={at}>
+      {view.reasonLabel && `${view.reasonLabel}: `}
       {line}
     </p>
   ));
@@ -939,7 +940,7 @@ function PendingApproval({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${view.title}${view.title.endsWith("?") ? " Needs your answer." : ". Needs approval."}`}
+      aria-label={`${view.title}${view.title.endsWith("?") ? " Needs your answer." : `${view.title.endsWith(".") ? "" : "."} Needs approval.`}`}
       data-testid="approval-card"
       onKeyDown={onKeyDown}
       {...track}

@@ -5,7 +5,7 @@
 // (`open-chat-helpers.ts`). Wide and at phone width, dark and light.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, picture, settle, SIZES } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import {
   openTeamChat,
@@ -157,7 +157,7 @@ for (const [size, theme] of [
       await page.keyboard.type("ot");
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("hand-to")).toHaveText(
-        "Only Otto answers. Everyone on the team can read it.",
+        "Only Otto answers. Any bot on the team may see messages here.",
       );
       await expect(page.getByTestId("send")).toHaveAccessibleName("Send to Otto");
       await expect(box(page)).toHaveValue("How many bathrooms does it have? ");
@@ -288,14 +288,14 @@ for (const [size, theme] of [
       await open(page, "empty", { theme });
       await expect(chat(page)).toContainText("Decide whether a listing is worth a tour");
       await expect(page.getByTestId("team-first")).toHaveText(
-        "Pip answers, or the bot you name with @. Everyone on the team reads this chat.",
+        "Pip answers, or the bot you name with @. Any bot on the team may see messages here.",
       );
       await shot(page, "empty");
       await then(page, "closing", { route: "lead" });
       await expect(page.getByTestId("team-switched")).toHaveCount(0);
       await change(page, "other-route");
       await expect(page.getByTestId("team-switched")).toContainText(
-        "This chat goes on as before: the others get only what Pip sends them. In the Team chat everyone reads along. It starts empty.",
+        "In this chat, your messages still go to Pip by default. Start a message with @ to send just that message to another bot. Any bot on the team may see messages in the Team chat. It starts empty.",
       );
       await shot(page, "switched");
       await page.getByRole("button", { name: "Open Team chat" }).click();
@@ -722,5 +722,47 @@ test.describe("a team's open chat", () => {
       /^Otto\s*Working$/,
       /^Marlow\s*Not asked$/,
     ]);
+  });
+});
+
+test.describe("Settings over a Team chat that is still opening", () => {
+  test.use(contextFor(WIDE));
+
+  test("#6517: opening Settings cancels Open Team chat, and what is typed there stays", async ({
+    page,
+  }) => {
+    await open(page, "closing", { route: "lead" });
+    await change(page, "other-route");
+    const gate = await page.evaluateHandle(() => {
+      const { clawtrateFixture: fixture } = window as unknown as {
+        clawtrateFixture: Fixture & { invoke(command: BridgeCommand): Promise<unknown> };
+      };
+      fixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: true, canOperate: true },
+      }));
+      const held = Promise.withResolvers<void>();
+      const invoke = fixture.invoke;
+      fixture.invoke = async (command) => {
+        const answer = await invoke(command);
+        if (command.type === "openBotTeamChat") await held.promise;
+        return answer;
+      };
+      return { release: () => held.resolve() };
+    });
+    await page.getByRole("button", { name: "Open Team chat" }).click();
+    await expect.poll(() => sent(page, "openBotTeamChat")).toHaveLength(1);
+    await page.keyboard.press("ControlOrMeta+,");
+    await page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("button", { name: "Bot teams", exact: true })
+      .click();
+    await page.getByRole("button", { name: "New team", exact: true }).click();
+    const name = page.getByRole("textbox", { name: "Team name" });
+    await name.fill("Trips next spring");
+    await gate.evaluate((held) => held.release());
+    await settle(page);
+    await expect(page.getByTestId("settings")).toBeVisible();
+    await expect(name).toHaveValue("Trips next spring");
   });
 });
