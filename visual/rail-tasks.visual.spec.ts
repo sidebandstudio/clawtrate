@@ -278,7 +278,7 @@ for (const size of SIZES) {
           await page.getByRole("menuitem", { name: "Delete…" }).click();
           const dialog = page.getByRole("dialog", { name: /^Delete/ });
           await expect(dialog).toContainText(
-            "An app made here that you haven't saved goes too, with its entries.",
+            "An app made here that you haven't saved goes too, with everything kept in it.",
           );
           await expect(dialog).toHaveScreenshot(`rail-delete-app-dark-${size.name}.png`);
         });

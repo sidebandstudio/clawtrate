@@ -1880,7 +1880,10 @@ export const Rail = memo(function Rail({
 
   const remove = async (
     bot: Bot,
-    task: { key: string; title: string; status?: Task["status"]; archivedAt?: number | null },
+    task: Pick<Task, "key" | "title" | "cantWrite"> & {
+      status?: Task["status"];
+      archivedAt?: number | null;
+    },
     trigger: HTMLElement | null,
     listed: boolean,
     // Where the row was read; a menu that holds its task passes the stamp it opened with.
@@ -1898,6 +1901,7 @@ export const Rail = memo(function Rail({
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
       await unsavedApps(task.key, shown),
+      task.cantWrite === true,
     );
     setDialog({
       botId: bot.id,

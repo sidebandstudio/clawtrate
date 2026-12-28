@@ -22,18 +22,25 @@ vi.mock("react-dom", async (original) => ({
 }));
 setUpRailWorld();
 
-const ONE = "An app made here that you haven't saved goes too, with its entries.";
-const SEVERAL = "Apps made here that you haven't saved go too, with their entries.";
+const ONE = "An app made here that you haven't saved goes too, with everything kept in it.";
+const SEVERAL = "Apps made here that you haven't saved go too, with everything kept in them.";
 
 it("#6634: the question before a delete says one or several unsaved apps go too, and nothing for none", () => {
   const body = (apps?: number) => deleteQuestion("Lifts", "Otto", true, "this Mac", apps).body;
   expect(body(1).slice(1)).toEqual([ONE, "Its run is stopped first."]);
   expect(body(2).slice(1)).toEqual([SEVERAL, "Its run is stopped first."]);
   for (const none of [undefined, 0]) expect(body(none)).toHaveLength(2);
+  // In someone else's chat the app was theirs to save.
+  expect(deleteQuestion("Lifts", "Otto", false, "this Mac", 2, true).body[1]).toBe(
+    "Apps made here that haven't been saved go too, with everything kept in them.",
+  );
 });
 
-/** Otto with four chats: one and two apps nobody saved, one saved, and none. */
-async function chats() {
+/**
+ * Otto with four chats: one and two apps nobody saved, one saved, and none. `theirs`: the sidebar has
+ * them as another person's, as a Manager's does.
+ */
+async function chats(theirs = false) {
   const first = await engine(Array.from({ length: 4 }, () => [{ type: "say", pieces: ["Yes."] }]));
   const maker = await peer(first.address);
   const botId = await bot(maker, "Otto");
@@ -69,7 +76,9 @@ async function chats() {
   const { address } = await engine([], { home: first.home });
   const me = await peer(address);
   await until(me.client, ({ apps, tasksByBot }) => apps && tasksByBot[botId]);
-  const tree = await drawRail(me);
+  const listed = me.client.state.tasksByBot[botId]!;
+  const marked = listed.map((task) => ({ ...task, cantWrite: true as const }));
+  const tree = await drawRail(me, theirs ? { tasksByBot: { [botId]: marked } } : {});
   await pressBot(tree, botId);
 
   const rect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
@@ -120,6 +129,14 @@ it("#6634: Delete on a chat names the apps nobody saved, which then go with it, 
   // Settling takes none.
   await s.me.apply({ type: "archiveTask", key: s.two, stop: false, stamp: at });
   expect(s.me.client.state.apps!.filter((app) => app.taskId === s.two)).toHaveLength(2);
+  await s.close();
+});
+
+it("#6634: Delete on another person's chat says that its app hasn't been saved, not that you haven't", async () => {
+  const s = await chats(true);
+  expect((await s.question(s.one)).slice(1)).toEqual([
+    "An app made here that hasn't been saved goes too, with everything kept in it.",
+  ]);
   await s.close();
 });
 

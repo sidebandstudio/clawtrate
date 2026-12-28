@@ -156,11 +156,13 @@ export function deleteQuestion(
   on?: string,
   /** The apps made in it that nobody saved: they go with it, and a saved one stays. */
   unsavedApps = 0,
+  /** It is another person's chat, whose apps were theirs to save. */
+  theirs = false,
 ): TaskQuestion {
   const apps =
     unsavedApps === 1
-      ? "An app made here that you haven't saved goes too, with its entries."
-      : "Apps made here that you haven't saved go too, with their entries.";
+      ? `An app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
+      : `Apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
   return {
     title: `Delete “${title}”?`,
     body: [
