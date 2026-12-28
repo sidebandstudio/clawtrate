@@ -2658,6 +2658,11 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         updated_by TEXT NOT NULL,
         PRIMARY KEY (app_id, id)
       );
+      CREATE TABLE app_removed_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
       CREATE TABLE app_changes (
         app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
         change INTEGER NOT NULL,

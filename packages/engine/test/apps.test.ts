@@ -26,6 +26,7 @@ import {
   APP_ICONS,
   MAX_APP_CHANGES,
   MAX_APP_OPS,
+  MAX_APP_RECORD_BYTES,
   MAX_APP_RECORDS,
   MAX_APP_SOURCE_BYTES,
   MAX_APP_VERSIONS,
@@ -33,6 +34,7 @@ import {
   type AppChangesRead,
   type AppRecord,
 } from "../src/wire/frames.ts";
+import { MAX_CLIENT_FRAME_BYTES } from "../src/wire/protocol.ts";
 import { appSetUp, JSX, OWNER, SETS, type AppSetUp } from "./app-record.ts";
 import { addPerson, recordAt } from "./helpers.ts";
 
@@ -335,6 +337,28 @@ describe("a write", () => {
     ).toBeNull();
   });
 
+  it("#6634: a full write fits one client frame with escaped text in both set and was", async () => {
+    const s = await appSetUp();
+    const fields = ["exercise", "b", "c"].map((key) => ({ key, label: key, type: "text" }));
+    const appId = s.make({ collections: [{ ...SETS, fields }] });
+    const full = (value: string) => {
+      const values = { exercise: value.repeat(4000), b: value.repeat(4000), c: "" };
+      values.c = "x".repeat(MAX_APP_RECORD_BYTES - Buffer.byteLength(JSON.stringify(values)));
+      return values;
+    };
+    const was = full('"');
+    const values = full("\\");
+    const ids = Array.from({ length: MAX_APP_OPS }, (_, i) => String(i).padStart(64, "0"));
+    const ops = ids.map((id) => set(id, values, was));
+    const frame = { t: "command", id: appId, kind: "app.write", payload: { appId, ops } };
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThan(MAX_CLIENT_FRAME_BYTES);
+    s.ok("app.write", { appId, ops: ids.map((id) => add(id, was)) });
+    s.ok("app.write", frame.payload);
+    expect(s.write(appId, add("large", { ...values, c: values.c + "x" })).error).toBe(
+      APP_RECORD_LARGE,
+    );
+  });
+
   it("#6634: leaves no value in an event, a receipt or a refusal", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -610,8 +634,8 @@ describe("catching up", () => {
   it("#6634: comes in parts when much changed, none of them past what it holds", async () => {
     const s = await appSetUp();
     const appId = s.make();
-    for (let part = 0; part < 5; part += 1)
-      s.write(appId, ...Array.from({ length: 100 }, (_, i) => add(`r${part}-${i}`)));
+    for (let part = 0; part < 500 / MAX_APP_OPS; part += 1)
+      s.write(appId, ...Array.from({ length: MAX_APP_OPS }, (_, i) => add(`r${part}-${i}`)));
     const first = s.changes(appId, 0) as Exclude<AppChangesRead, { reset: true }>;
     expect(first.records).toHaveLength(200);
     expect(first.changed).toBe(200);
@@ -624,8 +648,8 @@ describe("catching up", () => {
     const fields = ["a", "b", "c"].map(text);
     const appId = s.make({ collections: [{ key: "big", label: "Big", one: "one", fields }] });
     const long = "x".repeat(4000);
-    for (let part = 0; part < 2; part += 1) {
-      const ops = Array.from({ length: 100 }, (_, i) => ({
+    for (let part = 0; part < 200 / MAX_APP_OPS; part += 1) {
+      const ops = Array.from({ length: MAX_APP_OPS }, (_, i) => ({
         ...{ op: "add", id: `r${part}-${i}`, collection: "big" },
         values: { a: long, b: long, c: long },
       }));
@@ -639,17 +663,34 @@ describe("catching up", () => {
     expect(followed(s, appId)).toHaveLength(200);
   });
 
+  it("#6634: only undo can bring back a removed id, even after changes expire", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a");
+    s.ok("app.undo", { appId, change: 1 });
+    s.ok("apps.expire", { before: s.clock.now });
+    s.reopen();
+    expect(s.activity(appId).changes).toEqual([]);
+    expect(s.write(appId, add("a")).error).toBe(APP_ENTRY_REMOVED);
+    s.add(s.make(), "a");
+    s.ok("app.remove", { appId });
+    s.ok("app.purge", { appId });
+    expect(s.db.prepare("SELECT * FROM app_removed_records").all()).toEqual([]);
+  });
+
   it("#6634: starts over once its place is further back than the changes kept", async () => {
     const s = await appSetUp();
     const appId = s.make();
-    for (let part = 0; part <= MAX_APP_CHANGES / 100; part += 1)
-      s.write(appId, ...Array.from({ length: 100 }, (_, i) => add(`r${part}-${i}`)));
-    const total = MAX_APP_CHANGES + 100;
+    s.ok("app.write", { appId, ops: [add("gone"), { op: "remove", id: "gone", revision: 1 }] });
+    for (let part = 0; part <= MAX_APP_CHANGES / MAX_APP_OPS; part += 1)
+      s.write(appId, ...Array.from({ length: MAX_APP_OPS }, (_, i) => add(`r${part}-${i}`)));
+    expect(s.write(appId, add("gone")).error).toBe(APP_ENTRY_REMOVED);
+    const total = 2 + MAX_APP_CHANGES + MAX_APP_OPS;
     expect(s.db.prepare("SELECT COUNT(*) AS n FROM app_changes").get()).toEqual({
       n: MAX_APP_CHANGES,
     });
-    expect(s.changes(appId, 99)).toEqual({ reset: true });
-    expect(s.changes(appId, 100)).not.toEqual({ reset: true });
+    expect(s.changes(appId, total - MAX_APP_CHANGES - 1)).toEqual({ reset: true });
+    expect(s.changes(appId, total - MAX_APP_CHANGES)).not.toEqual({ reset: true });
     s.ok("apps.expire", { before: s.clock.now });
     expect(s.changes(appId, total - 1)).toEqual({ reset: true });
     expect(s.changes(appId, total)).toEqual({ records: [], removed: [], changed: total });
@@ -842,8 +883,8 @@ it("#6634: an app of a bot the reader's app can't show isn't there", async () =>
 it("#6634: an export has the app with its first page, and every entry", async () => {
   const s = await appSetUp();
   const appId = s.make();
-  for (let part = 0; part < 3; part += 1)
-    s.write(appId, ...Array.from({ length: 100 }, (_, i) => add(`r${part}-${i}`)));
+  for (let part = 0; part < 300 / MAX_APP_OPS; part += 1)
+    s.write(appId, ...Array.from({ length: MAX_APP_OPS }, (_, i) => add(`r${part}-${i}`)));
   const first = s.read<{ next: string; records: unknown[] }>("app.export", { appId });
   expect(first).toMatchObject({
     app: { name: "Lifts", collections: [SETS], source: JSX, kind: "jsx", version: 1 },

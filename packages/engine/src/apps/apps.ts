@@ -141,6 +141,7 @@ export interface AppView {
   /** What the bot may do with the app's records: anything with one it made. */
   appLevel(app: Pick<KeptApp, "id" | "botId">, botId: string): AppLevel;
   appRecord(id: string, recordId: string): KeptRecord | undefined;
+  removedRecord(id: string, recordId: string): boolean;
   appChange(id: string, change: unknown): KeptAppChange | undefined;
   /** The newest change kept of a record. */
   lastAppChange(id: string, recordId: string): KeptAppChange | undefined;
@@ -256,6 +257,9 @@ export const appView = (db: DatabaseSync): AppView => {
       const row = one("SELECT * FROM app_records WHERE app_id = ? AND id = ?", id, recordId);
       return row && toRecord(row);
     },
+    removedRecord: (id, recordId) =>
+      one("SELECT 1 FROM app_removed_records WHERE app_id = ? AND id = ?", id, recordId) !==
+      undefined,
     appChange(id, change) {
       if (!Number.isSafeInteger(change)) return undefined;
       const sql = "SELECT * FROM app_changes WHERE app_id = ? AND change = ?";
@@ -383,8 +387,7 @@ function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: 
         if (same) continue;
         return conflict(APP_ENTRY_THERE);
       }
-      if (now.has(id) || state.lastAppChange(app.id, id) !== undefined)
-        return conflict(APP_ENTRY_REMOVED);
+      if (now.has(id) || state.removedRecord(app.id, id)) return conflict(APP_ENTRY_REMOVED);
       count += 1;
       if (count > MAX_APP_RECORDS) return { refused: APP_RECORDS_FULL };
       put("add", {
@@ -823,6 +826,10 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       const id = (after ?? before)!.id;
       if (after === null) {
         stmt(db, "DELETE FROM app_records WHERE app_id = ? AND id = ?").run(appId, id);
+        stmt(db, "INSERT OR IGNORE INTO app_removed_records (app_id, id) VALUES (?, ?)").run(
+          appId,
+          id,
+        );
       } else {
         stmt(
           db,
