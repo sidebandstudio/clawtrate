@@ -117,8 +117,14 @@ it.skipIf(!browserPath())(
     });
     expect(pressed.problems).toEqual([]);
     const entered = await looked("jsx", LOG, {
-      check: `${fill} document.querySelector("input").dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await see("Row 95");`,
+      check: `${fill}
+        const enter = isComposing => document.querySelector("input").dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing }));
+        let sent = 0;
+        document.addEventListener("submit", () => sent++);
+        enter(true);
+        if (sent) throw new Error("Enter submitted while composing.");
+        enter(false); await see("Row 95");`,
     });
     expect(entered.problems).toEqual([]);
     const missing = await looked("jsx", LOG, { check: `await press("Save");` });
