@@ -282,6 +282,10 @@ const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
 // How long each Edit whose answer was lost has been asked for with a connection, by its id.
 const unanswered = new Map<string, number>();
 
+/** Under a message that came back: `plain`, or, set aside, that it isn't in the box yet. */
+const reasonBack = (drafts: Drafts, key: string, plain: string | null, unsure = false) =>
+  !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
+
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
   title: string;
@@ -443,9 +447,6 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState(kept);
   useEffect(() => onNotice?.(notice), [onNotice, notice]);
-  /** Under a message that came back: `plain`, or, set aside, that it isn't in the box yet. */
-  const reasonBack = (key: string, plain: string | null, unsure = false) =>
-    !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
   // Edit's too: the field takes the focus with nothing in it, so VoiceOver hears why.
   const asideSaid = useRef(asideAt);
   useEffect(() => {
@@ -1192,7 +1193,12 @@ export function Composer({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
-            reason: reasonBack(where, refusalWords(error, redact) || null, unsureSend(error)),
+            reason: reasonBack(
+              drafts,
+              where,
+              refusalWords(error, redact) || null,
+              unsureSend(error),
+            ),
             ...(quiet && { quiet }),
           });
         }
@@ -1316,7 +1322,7 @@ export function Composer({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({
           title: backTitle(error, M.notStarted),
-          reason: reasonBack(where, refusalWords(error, redact) || null, unsureSend(error)),
+          reason: reasonBack(drafts, where, refusalWords(error, redact) || null, unsureSend(error)),
           ...(quiet && { quiet }),
         });
       } else {
@@ -1380,7 +1386,11 @@ export function Composer({
         ({ found }) => {
           // An answer after the wait ran out finds its words in the box already.
           if (drafts.editEnded(id, found !== "sent") && found !== "sent")
-            setNotice({ title: W.takenBack, reason: reasonBack(draftKey, null), quiet: true });
+            setNotice({
+              title: W.takenBack,
+              reason: reasonBack(drafts, draftKey, null),
+              quiet: true,
+            });
         },
         () => {},
       );
@@ -1390,7 +1400,10 @@ export function Composer({
         unanswered.set(id, waited);
         if (waited < UNSURE_MS) continue;
         drafts.editEnded(id, true);
-        setNotice({ title: W.unsure, reason: reasonBack(draftKey, W.mayHaveArrived, true) });
+        setNotice({
+          title: W.unsure,
+          reason: reasonBack(drafts, draftKey, W.mayHaveArrived, true),
+        });
       }
     }, TICK_MS);
     return () => clearInterval(clock);
