@@ -125,8 +125,9 @@ export function quitAsk(own: Engine, background: Background, update = false): Qu
 }
 
 /**
- * What a client's engine said while a question held this process: an answer to a read comes after
- * it. An engine that is gone says so instead, and one that says nothing is waited for `ms`.
+ * What a client's engine has said by now, also while a question held this process: an answer to a
+ * read comes after it. An engine that is gone says so instead, and one that says nothing is waited
+ * for `ms`.
  */
 export async function caughtUp(
   clients: Pick<EngineClient, "readNow" | "store">[],
@@ -151,14 +152,16 @@ export async function caughtUp(
 }
 
 /**
- * Asks before a quit that stops a bot's run. With background bots, Quit is held until what was
- * asked is known to be so still (`caughtUp`: the dialog holds the process, so nothing changes here
- * while it is up). It asks again when the quit would stop a bot it didn't name, or when the ones it
- * said keep working may not. A quit asked for meanwhile is the same one.
+ * Asks before a quit that stops a bot's run. A question on the window is answered later, and the
+ * chat behind it goes on (#6308): the quit is held meanwhile. One that holds the process is answered
+ * at once, with nothing changed here while it was up. After the first kind, and with background
+ * bots, Quit is held until what was asked is known to be so still (`caughtUp`). It asks again when
+ * the quit would stop a bot it didn't name, or when the ones it said keep working may not. A quit
+ * asked for meanwhile is the same one.
  */
 export function quitAsker(app: {
   now(): { own: Engine; background: Background };
-  show(dialog: QuitDialog): number;
+  show(dialog: QuitDialog, update: boolean): number | Promise<number>;
   caughtUp(): Promise<void>;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
   quit(): void;
@@ -167,12 +170,10 @@ export function quitAsker(app: {
 }) {
   let asking = false;
   let agreed = false;
-  const answerTo = (ask: QuitAsk) => {
-    const answer = app.show(ask.dialog);
-    return answer === 0 ? "keep" : answer === 1 ? "stop" : "cancel";
-  };
-  const hold = async (said: QuitAsk) => {
-    let answer: ReturnType<typeof answerTo> = "stop";
+  const named = (answer: number): "keep" | "stop" | "cancel" =>
+    answer === 0 ? "keep" : answer === 1 ? "stop" : "cancel";
+  const hold = async (said: QuitAsk, shown: number | Promise<number>) => {
+    let answer = named(await shown);
     while (answer === "stop") {
       await app.caughtUp();
       const { own, background } = app.now();
@@ -184,7 +185,7 @@ export function quitAsker(app: {
       )
         break;
       said = next;
-      answer = answerTo(said);
+      answer = named(await app.show(said.dialog, false));
     }
     asking = false;
     if (answer !== "stop") return app.stayed(answer);
@@ -197,14 +198,14 @@ export function quitAsker(app: {
     const { own, background } = app.now();
     const ask = quitAsk(own, background, update);
     if (ask === null) return undefined;
-    asking = background !== null;
-    const answer = answerTo(ask);
-    if (answer === "stop" && ask.dialog.detail !== undefined) {
-      void hold(ask);
+    asking = true;
+    const shown = app.show(ask.dialog, update);
+    if (typeof shown !== "number" || (named(shown) === "stop" && ask.dialog.detail !== undefined)) {
+      void hold(ask, shown);
       return "cancel";
     }
     asking = false;
-    return answer;
+    return named(shown);
   };
 }
 

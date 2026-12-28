@@ -157,6 +157,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
+  type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
 } from "./menu-bar.ts";
@@ -370,6 +371,8 @@ let calling: ReturnType<typeof bindCall> | undefined;
 const sendsGoing = createSendsGoing(() => quitting);
 const callChecks = new AbortController();
 let endingSession = false;
+/** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
+const goes = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
@@ -1311,6 +1314,7 @@ const unsentHere = () =>
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
 function quitNow(): void {
   quitting = true;
+  goes.abort();
   computer?.close();
   menuItem.quit();
   app.quit();
@@ -1414,6 +1418,7 @@ async function main(): Promise<void> {
     // Electron receives macOS's will-power-off notification for logout too.
     powerMonitor.on("shutdown", () => {
       endingSession = true;
+      goes.abort();
       computer?.close();
     });
     // The updater closes windows before before-quit. It already asked before staging.
@@ -1425,6 +1430,7 @@ async function main(): Promise<void> {
       if (!window || putAway)
         closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
       quitting = true;
+      goes.abort();
       computer?.close();
       menuItem.quit();
     });
@@ -2385,13 +2391,32 @@ function openWindow(): void {
   else bringForward();
 }
 
+/**
+ * Shows a quit's question on the window in sight, where the chat behind it goes on (#6308). With no
+ * window there it holds this process, as macOS has it, and so it does for an update's restart and
+ * the move to Applications, which wait for the answer where they stand.
+ */
+function showQuit(question: QuitDialog, update: boolean): number | Promise<number> {
+  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
+  if (quitting || endingSession) return 1;
+  const options = { ...question, defaultId: 0, cancelId: 2 };
+  const open = window && !window.isDestroyed() && !putAway ? window : null;
+  const over = open?.isVisible() && !open.isMinimized() ? open : null;
+  if (update || !over) return dialog.showMessageBoxSync(options);
+  // Quit from the Dock or the menu bar, another app may be in front of it.
+  app.focus({ steal: true });
+  over.focus();
+  const gone = new Promise<number>((resolve) => over.once("closed", () => resolve(2)));
+  const answered = dialog
+    .showMessageBox(over, { ...options, signal: goes.signal })
+    .then(({ response }) => response);
+  // Taken away as this Mac shuts down, its answer is that Clawtrate goes.
+  return Promise.race([answered, gone]).then((answer) => (endingSession ? 1 : answer));
+}
+
 const askQuit = quitAsker({
   now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
-  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
-  show: (question) =>
-    quitting || endingSession
-      ? 1
-      : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
+  show: showQuit,
   caughtUp: () => {
     const background = inBackground();
     return caughtUp([

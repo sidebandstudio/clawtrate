@@ -445,6 +445,78 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(log).toEqual(["quit: stop"]);
   });
 
+  /** The app's quits with each question on the window: `answers` are the ones that still stand. */
+  function onWindow(now: { own: Engine | null; background: Background }) {
+    const log: string[] = [];
+    const shown: string[] = [];
+    const answers: ((answer: number) => void)[] = [];
+    const ask = quitAsker({
+      now: () => now,
+      show({ message }) {
+        shown.push(message);
+        return new Promise<number>((resolve) => answers.push(resolve));
+      },
+      caughtUp: async () => {},
+      quit: () => void log.push(`quit: ${ask()}`),
+      stayed: (answer) => void log.push(answer),
+    });
+    const answer = (given: number) => {
+      answers.shift()!(given);
+      return decided();
+    };
+    return { ask, answer, log, shown };
+  }
+
+  it.each([
+    [0, "keep"],
+    [1, "quit: stop"],
+    [2, "cancel"],
+  ])(
+    "#6308: a question on the window holds the quit until its answer, and a second quit asks nothing (%s: %s)",
+    async (given, becomes) => {
+      const { ask, answer, log, shown } = onWindow({
+        own: engine({ Otto: ["running"] }),
+        background: null,
+      });
+      expect([ask(), ask()]).toEqual(["cancel", "cancel"]);
+      await decided();
+      expect([shown.length, log]).toEqual([1, []]);
+      await answer(given);
+      expect([shown.length, log]).toEqual([1, [becomes]]);
+    },
+  );
+
+  it.each([
+    [0, "keep"],
+    [1, "quit: stop"],
+    [2, "cancel"],
+  ])(
+    "#6308: with the run over while its question stands, the answer does what it says (%s: %s)",
+    async (given, becomes) => {
+      const now = { own: engine({ Otto: ["running"] }), background: null };
+      const { ask, answer, log, shown } = onWindow(now);
+      ask();
+      now.own = engine({ Otto: ["idle"] });
+      await answer(given);
+      expect([shown.length, log]).toEqual([1, [becomes]]);
+    },
+  );
+
+  it("#6308: a bot that starts working while the question stands on the window is asked about before it is stopped", async () => {
+    const now = { own: engine({ Otto: ["running"], Ada: ["idle"] }), background: null };
+    const { ask, answer, log, shown } = onWindow(now);
+    ask();
+    now.own = engine({ Otto: ["idle"], Ada: ["running"] });
+    await answer(1);
+    expect(log).toEqual([]);
+    expect(shown).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "Ada is still working. Quit and stop it?",
+    ]);
+    await answer(2);
+    expect(log).toEqual(["cancel"]);
+  });
+
   it("#4124: a held quit waits for each engine's answer, and never past its limit", async () => {
     const engine = (
       status: "connected" | "reconnecting",
@@ -556,9 +628,10 @@ describe("the main process's own part of a quit", () => {
     const confirm = part("function confirmQuit(", "\n}");
     expect(confirm.indexOf("endingSession) return;")).toBeLessThan(confirm.indexOf("askQuit("));
     expect(confirm).toContain("endingSession) return;");
-    expect(part("const askQuit", "\n});")).toMatch(
-      /quitting \|\| endingSession\s+\? 1\s+: dialog\.showMessageBoxSync/,
-    );
+    expect(part("const askQuit", "\n});")).toContain("show: showQuit,");
+    const show = part("function showQuit(", "\n}");
+    expect(show).toContain("if (quitting || endingSession) return 1;");
+    expect(show.indexOf("return 1;")).toBeLessThan(show.indexOf("dialog"));
   });
 
   it("#5730: the move's small window closing doesn't quit a start that goes on, nor does one of Clawtrate's own come beside it", () => {
