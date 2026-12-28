@@ -39,31 +39,91 @@ export function browserPath() {
   return paths.find((path) => existsSync(path));
 }
 
+interface Reply {
+  targetId: string;
+  sessionId: string;
+  result: { objectId: string; value?: unknown };
+  exceptionDetails?: object;
+  data: string;
+  frameTree: { frame: { url: string } };
+}
+
+/** A blank tab in the temporary browser, set to one size and look. */
+interface Tab {
+  call(method: string, params: object): Promise<Reply>;
+  /** Runs a fixed function in the tab. What it returns has a `key`, or the tab lost it. */
+  run<T>(source: string, input: object, key: keyof T & string): Promise<T>;
+}
+
+/** The browser the engine can look at a page with, or why there is none. */
+export function pageBrowser(): { path: string } | { none: string } {
+  // On Linux, Chrome will not start as root with its sandbox on, and the sandbox stays on.
+  if (process.platform === "linux" && process.getuid?.() === 0)
+    return {
+      none: "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on.",
+    };
+  const path = browserPath();
+  return path
+    ? { path }
+    : { none: "Preview needs Chrome, Chromium or Edge installed on the engine." };
+}
+
 let active = 0;
+export const previewsRunning = () => active;
+
 export async function previewInChrome(
   preview: string,
   input: PageInput,
   signal: AbortSignal,
 ): Promise<ToolResult> {
-  // On Linux, Chrome will not start as root with its sandbox on, and the sandbox stays on.
-  if (process.platform === "linux" && process.getuid?.() === 0)
-    return refuse(
-      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent.",
-    );
-  const path = browserPath();
-  if (!path)
-    return refuse(
-      "Preview needs Chrome, Chromium or Edge installed on the engine. No page was sent.",
-    );
+  const browser = pageBrowser();
+  if ("none" in browser) return refuse(browser.none + " No page was sent.");
   if (signal.aborted) return refuse("Cancelled.");
   if (active >= 2) return refuse("Two page previews are running. Try again shortly.");
+  const { width, dark } = input;
+  return inTab(browser.path, { width, height: 960, dark }, signal, async ({ call, run }) => {
+    const report = await run<{ height: number; errors: string[] }>(preview, input, "height");
+    const offset = Math.min(input.offset ?? 0, Math.max(0, report.height - 1));
+    const height = Math.min(report.height - offset, 1800);
+    const text = JSON.stringify({ ...report, offset, capturedHeight: height });
+    if (!height || report.errors.length) return { text };
+    // Chrome redraws the page to capture beyond the viewport. That redraw can place a canvas
+    // at the wrong scale and leave the end of a tall page unpainted. Move the viewport to the
+    // part asked for and capture only that.
+    await call("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await call("Runtime.evaluate", { expression: `scrollTo(0, ${offset})` });
+    const { data } = await call("Page.captureScreenshot", { format: "png" });
+    if (data.length > 4 * 1024 * 1024)
+      return { text: text + "\nImage too large. Preview at a narrower width." };
+    return { text, png: data };
+  });
+}
+
+export interface TabLook {
+  width: number;
+  height: number;
+  dark: boolean;
+}
+
+/** Does `work` in a tab of a browser started for it alone, and once more in a fresh one after a crash. */
+export async function inTab<T>(
+  path: string,
+  look: TabLook,
+  signal: AbortSignal,
+  work: (tab: Tab) => Promise<T>,
+): Promise<T> {
   active++;
   // One time limit for the whole preview, a second browser included: a start, then the page.
   const deadline = Date.now() + 44000;
   const attempt = async () => {
     const folder = await mkdtemp(join(tmpdir(), "clawtrate-preview-"));
     try {
-      return await capture(path, folder, preview, input, signal, deadline);
+      return await capture(path, folder, look, work, signal, deadline);
     } finally {
       await rm(folder, { force: true, recursive: true, maxRetries: 3 });
     }
@@ -106,14 +166,14 @@ class Crashed extends Error {}
 
 // A private Chromium DevTools pipe, with no listening port and a disposable
 // profile. One command at a time. The browser never sees a real task or token.
-async function capture(
+async function capture<T>(
   path: string,
   folder: string,
-  preview: string,
-  input: PageInput,
+  look: TabLook,
+  work: (tab: Tab) => Promise<T>,
   signal: AbortSignal,
   deadline: number,
-) {
+): Promise<T> {
   // Helpers can keep the pipes open on Mac or write to the profile on Linux
   // after Chrome exits. Stop the preview's own group before removing its folder.
   const privateGroup = process.platform === "darwin" || process.platform === "linux";
@@ -161,14 +221,6 @@ async function capture(
   interface Message {
     method?: string;
     params?: { targetId?: string; sessionId?: string };
-  }
-  interface Reply {
-    targetId: string;
-    sessionId: string;
-    result: { objectId: string; value?: { height: number; errors: string[] } };
-    exceptionDetails?: object;
-    data: string;
-    frameTree: { frame: { url: string } };
   }
   const pipe = write;
   let seq = 0;
@@ -265,47 +317,35 @@ async function capture(
       await new Promise((resolve) => setTimeout(resolve, 20));
     // And the tab's own word, which Chrome sends once its domain is on.
     await call("Inspector.enable", {});
-    const { width } = input;
-    await call("Emulation.setDeviceMetricsOverride", {
-      width,
-      height: 960,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await call("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-color-scheme", value: input.dark ? "dark" : "light" }],
-    });
-    const { objectId } = (await call("Runtime.evaluate", { expression: "globalThis" })).result;
-    const report = await call("Runtime.callFunctionOn", {
-      objectId,
-      functionDeclaration: preview,
-      arguments: [{ value: input }],
-      returnByValue: true,
-      awaitPromise: true,
-    });
-    // The fixed function catches every error of the page, which runs in its own frame. If it
-    // fails itself, the browser lost its document, and its empty answer is no report.
-    const { value } = report.result;
-    if (report.exceptionDetails) throw crash("preview threw");
-    if (typeof value?.height !== "number") throw crash("missing report");
-    const offset = Math.min(input.offset ?? 0, Math.max(0, value.height - 1));
-    const height = Math.min(value.height - offset, 1800);
-    const text = JSON.stringify({ ...value, offset, capturedHeight: height });
-    if (!height || value.errors.length) return { text };
-    // Chrome redraws the page to capture beyond the viewport. That redraw can place a canvas
-    // at the wrong scale and leave the end of a tall page unpainted. Move the viewport to the
-    // part asked for and capture only that.
+    const { width, height, dark } = look;
     await call("Emulation.setDeviceMetricsOverride", {
       width,
       height,
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await call("Runtime.evaluate", { expression: `scrollTo(0, ${offset})` });
-    const { data } = await call("Page.captureScreenshot", { format: "png" });
-    if (data.length > 4 * 1024 * 1024)
-      return { text: text + "\nImage too large. Preview at a narrower width." };
-    return { text, png: data };
+    await call("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }],
+    });
+    const { objectId } = (await call("Runtime.evaluate", { expression: "globalThis" })).result;
+    return await work({
+      call,
+      async run<R>(functionDeclaration: string, input: object, key: keyof R & string) {
+        const report = await call("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration,
+          arguments: [{ value: input }],
+          returnByValue: true,
+          awaitPromise: true,
+        });
+        // The fixed function catches every error of the page, which runs in its own frame. If it
+        // fails itself, the browser lost its document, and its empty answer is no report.
+        if (report.exceptionDetails) throw crash("preview threw");
+        const value = report.result.value as R | undefined;
+        if (value?.[key] === undefined) throw crash("missing report");
+        return value;
+      },
+    });
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);

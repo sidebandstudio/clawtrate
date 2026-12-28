@@ -6,6 +6,7 @@
 // that an app changed, and what is written goes beside it (`NewEvent.beside`), into these tables.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import { forgetGoogleReadIn, passGoogleRead } from "../connections/google-models.ts";
 import { stmt } from "../statements.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import type {
@@ -89,7 +90,7 @@ export type KeptActor =
   /** `made`: when it was, as a later bot can have its id. `asked`: who it wrote an entry for. */
   | { bot: string; name: string; made: number; asked?: string | null };
 
-const writer = (by: KeptActor) => ("bot" in by ? by.asked : by.person);
+export const writer = (by: KeptActor) => ("bot" in by ? by.asked : by.person);
 
 export interface KeptRecord {
   id: string;
@@ -143,6 +144,8 @@ export interface AppView {
   appsFull(): string | undefined;
   /** Whether an app was removed, or a change of a record made, by `before`: `apps.expire` clears them. */
   oldApps(before: number): boolean;
+  /** The apps in use the bot may read: its own, then those a person let it use. */
+  appsFor(botId: string): KeptApp[];
   expiringPages(before: number): PageApp[];
   /** A move would leave even a recently removed app behind. */
   hasApps(botId: string): boolean;
@@ -169,6 +172,7 @@ const SUMMARY = `apps.id, apps.bot_id, apps.name, apps.icon, apps.tint, apps.sav
   apps.pinned_at, apps.opened_at, apps.version, apps.proposed, apps.changed, apps.updated_at`;
 const VISIBLE = `FROM apps JOIN bots ON bots.id = apps.bot_id WHERE bots.status <> 'removed'`;
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
+const DETAIL = `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id ${IN_USE}`;
 export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE} AND apps.removed_at IS NOT NULL`;
 
 const PAGE_APP = `SELECT apps.id, apps.bot_id, apps.task_id, apps.file_id,
@@ -231,11 +235,7 @@ export const appView = (db: DatabaseSync): AppView => {
   return {
     app(id) {
       if (typeof id !== "string") return undefined;
-      const row = one(
-        `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id
-        ${IN_USE} AND apps.id = ?`,
-        id,
-      );
+      const row = one(`${DETAIL} AND apps.id = ?`, id);
       return row && toApp(row);
     },
     removedApp(id) {
@@ -254,6 +254,15 @@ export const appView = (db: DatabaseSync): AppView => {
          UNION ALL SELECT 1 FROM app_changes WHERE at <= ?1 LIMIT 1`,
         before,
       ) !== undefined,
+    appsFor: (botId) =>
+      stmt(
+        db,
+        `${DETAIL} AND (apps.bot_id = ?1
+           OR EXISTS (SELECT 1 FROM app_access WHERE app_id = apps.id AND app_access.bot_id = ?1))
+         ORDER BY apps.bot_id <> ?1, apps.updated_at DESC`,
+      )
+        .all(botId)
+        .map(toApp),
     expiringPages: (before) =>
       stmt(
         db,
@@ -393,19 +402,32 @@ function titleOf(collections: AppCollection[], record: KeptRecord): string {
 /** One change of a write, before it has its number. */
 type Written = Omit<KeptAppChange, "change" | "at" | "by">;
 
-const written = (app: KeptApp, by: KeptActor, writes: Written[], count: number): Decision =>
+const written = (
+  app: Pick<KeptApp, "id" | "collections">,
+  by: KeptActor,
+  writes: Written[],
+  count: number,
+  from?: unknown,
+): Decision =>
   writes.length === 0
     ? NOTHING
     : only({
         kind: "app.written",
         payload: { appId: app.id, changes: writes.length },
-        beside: { by, writes, count, collections: app.collections },
+        beside: { by, writes, count, from, collections: app.collections },
       });
 
 const RECORD_ID = /^[\w.:-]{1,64}$/;
 
 /** All of `ops`, in order, each on the records as those before it leave them; or none of them. */
-function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: number): Decision {
+export function writeRecords(
+  state: Pick<StateView, "appRecord" | "removedRecord">,
+  app: Pick<KeptApp, "id" | "collections" | "recordCount">,
+  ops: unknown,
+  by: KeptActor,
+  at: number,
+  from?: unknown,
+): Decision {
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_APP_OPS)
     return { refused: APP_WRITE_BAD };
   if (Buffer.byteLength(JSON.stringify(ops)) > MAX_APP_WRITE_BYTES)
@@ -431,7 +453,7 @@ function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: 
     const collection = app.collections.find((each) => each.key === key);
     if (op.op === "add") {
       if (collection === undefined) return { refused: APP_NO_COLLECTION };
-      const fits = fitting(collection, op.values);
+      const fits = fitting(collection, op.values, "add");
       if ("refused" in fits) return fits;
       const made = whole(collection, fits.values);
       if ("refused" in made) return made;
@@ -457,7 +479,7 @@ function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: 
       if (!Object.keys(set).every((each) => Object.hasOwn(was, each)))
         return { refused: APP_UPDATE_BAD };
       if (before === null || collection === undefined) return conflict(APP_ENTRY_REMOVED);
-      const fits = fitting(collection, set);
+      const fits = fitting(collection, set, "update");
       if ("refused" in fits) return fits;
       const { values } = fits;
       const is = filled(collection, before.values);
@@ -482,7 +504,7 @@ function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: 
       put("remove", null);
     } else return { refused: APP_WRITE_BAD };
   }
-  return written(app, by, writes, count);
+  return written(app, by, writes, count, from);
 }
 
 /** The app's new version by `payload`, on `before`'s shape, or why it is refused. */
@@ -694,10 +716,10 @@ export const APP_DECIDERS: Record<string, Decider> = {
   "app.write"(state, command) {
     const app = state.app(command.payload.appId);
     if (app === undefined) return { refused: APP_GONE };
-    return write(state, app, command.payload.ops, personOf(state, command), command.at);
+    return writeRecords(state, app, command.payload.ops, personOf(state, command), command.at);
   },
 
-  /** `{ botId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
+  /** `{ botId, taskId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
   "app.write.bot"(state, { payload, at }) {
     const app = state.app(payload.appId);
     const by = botOf(state, payload.botId);
@@ -705,7 +727,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
     const asked = state.team() ? (payload.asked as string | null) : null;
-    return write(state, app, payload.ops, { ...by, asked }, at);
+    return writeRecords(state, app, payload.ops, { ...by, asked }, at, payload.taskId);
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */
@@ -813,6 +835,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       ...[app.id, app.botId, app.taskId, app.fileId ?? null, app.name, app.icon, app.tint],
       ...[app.saved ? 1 : 0, JSON.stringify(beside.adds), values, now],
     );
+    passGoogleRead(db, app.taskId, app.id);
     addVersion(db, { appId: app.id, n: 1, now }, beside, "used");
   },
   "file.app"(db, { taskId, sequence, payload }) {
@@ -883,10 +906,13 @@ export const APP_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE apps SET removed_at = NULL WHERE id = ?").run(appIdOf(payload));
   },
   "app.purged"(db, { payload }) {
+    forgetGoogleReadIn(db, appIdOf(payload));
     db.prepare("DELETE FROM apps WHERE id = ?").run(appIdOf(payload));
   },
   "apps.expired"(db, { payload }) {
     const before = Number(payload.before);
+    for (const { id } of db.prepare("SELECT id FROM apps WHERE removed_at <= ?").all(before))
+      forgetGoogleReadIn(db, String(id));
     db.prepare("DELETE FROM apps WHERE removed_at <= ?").run(before);
     const old = db
       .prepare(
@@ -898,6 +924,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
   },
   "app.written"(db, { payload, occurredAt: now }, beside) {
     const appId = appIdOf(payload);
+    passGoogleRead(db, beside.from, appId);
     const { by, writes, count } = beside as { by: KeptActor; writes: Written[]; count: number };
     const collections = beside.collections as AppCollection[];
     let changed = Number(stmt(db, "SELECT changed FROM apps WHERE id = ?").get(appId)?.changed);

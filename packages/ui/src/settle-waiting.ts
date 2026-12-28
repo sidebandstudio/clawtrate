@@ -77,7 +77,7 @@ export async function takeBackBeforeSettling(
         const behind = editsKept(home()).some(({ at, unsure }) => unsure && at > written);
         if (behind && kept?.leaves()) return lookAgain();
         if (draftGoesElsewhere(stamp, key) && kept?.beside()) return;
-        keepTakenBack(scope, place, back, back);
+        keepTakenBack(scope, place, { ...back, id: messageId }, back);
       },
     );
     storeAgain(home(), place);

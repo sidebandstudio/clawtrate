@@ -2623,6 +2623,15 @@ describe("#3617: what each role may ask for", () => {
         "check_app_update",
         "open_voice_settings",
       ],
+      // Theirs who wrote every word of the turn, each of what they put in the app (`app-tools.test.ts`).
+      apps: [
+        "list_apps",
+        "read_app",
+        "read_app_records",
+        "change_app_records",
+        "make_app",
+        "revise_app",
+      ],
       // Theirs who connected the account.
       connected: ["read_calendar", "read_gmail", "save_gmail_draft", "send_gmail"],
       // Refused in a turn with a Member's words: a bot's settings and routines, then its memory.

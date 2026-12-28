@@ -11,8 +11,10 @@ import {
   type OutgoingMessage,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { keptReason } from "./draft-why.ts";
 import type { HandTo } from "./hand-to.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
+import { PRIVATE_FILE, unnamed } from "./private-files.ts";
 import type { HeldQuote } from "./quotes.ts";
 
 /** What became of one, as the host says it. */
@@ -25,7 +27,7 @@ export type KeptSendFile = {
   info: AttachmentInfo | null;
   /** The app holds it under this id, on this device, while the engine doesn't have it. */
   held?: AttachmentInfo;
-  /** `held` in memory alone, as it was added while a secret was asked for. */
+  /** Added while a secret was asked for: `held` in memory alone, and kept without its name. */
   besideSecret?: true;
   /** `held` in memory alone, and why (`Attached.unkept`). */
   unkept?: "full" | "other";
@@ -83,7 +85,27 @@ const START = "clawtrate.draft-sending.";
 export const isKeptSend = (name: string): boolean => name.startsWith(START);
 /** Those this window sends or asks about now, each with its draft, and whether that was dropped. */
 const here = new Map<string, { key: string; dropped?: true }>();
-onDropped((which) => {
+/**
+ * This window's own with a file added beside a secret, whole, by the name each is kept under: what
+ * the storage has of it says neither that file's name nor a reason that may (#6804).
+ */
+const whole = new Map<string, { send: KeptSend; stored: string }>();
+const withoutNames = (send: KeptSend): KeptSend => ({
+  ...send,
+  ...(send.said && { said: { ...send.said, reason: keptReason(send.said.reason) } }),
+  files: send.files.map((file) =>
+    file.besideSecret
+      ? {
+          ...file,
+          name: PRIVATE_FILE,
+          info: file.info && unnamed(file.info),
+          ...(file.held && { held: unnamed(file.held) }),
+        }
+      : file,
+  ),
+});
+onDropped((which, dropped) => {
+  for (const name of dropped.keys()) whole.delete(name);
   for (const each of here.values()) if (which(each.key)) each.dropped = true;
   changed();
 });
@@ -229,7 +251,10 @@ export function keepSend(key: string, send: KeptSend) {
 
 function put(name: string, send: KeptSend): boolean {
   try {
-    storage().setItem(name, JSON.stringify(send));
+    const isPrivate = send.files.some(({ besideSecret }) => besideSecret);
+    const stored = JSON.stringify(isPrivate ? withoutNames(send) : send);
+    storage().setItem(name, stored);
+    if (isPrivate) whole.set(name, { send, stored });
     changed();
     return true;
   } catch {
@@ -238,6 +263,7 @@ function put(name: string, send: KeptSend): boolean {
 }
 
 function remove(name: string): void {
+  whole.delete(name);
   try {
     storage().removeItem(name);
     removed();
@@ -259,7 +285,9 @@ const texts = (value: unknown): string[] =>
 /** One as this app wrote it; null for anything else. */
 function read(name: string): KeptSend | null {
   try {
-    const kept = JSON.parse(storage().getItem(name) ?? "null") as KeptSend | null;
+    const stored = storage().getItem(name) ?? "null";
+    const mine = whole.get(name);
+    const kept = mine?.stored === stored ? mine.send : (JSON.parse(stored) as KeptSend | null);
     if (typeof kept?.id !== "string" || typeof kept.text !== "string") return null;
     return {
       ...kept,

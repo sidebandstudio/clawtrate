@@ -381,7 +381,9 @@ Object.assign(Element.prototype, {
   hasPointerCapture(pointerId) {
     return captures.get(pointerId) === this;
   },
-  scrollIntoView() {},
+  scrollIntoView() {
+    if (asApp) afterDraw({ scrollIntoView: nodeId(this) });
+  },
 });
 // Where a person scrolled each element. Set by a script, the drawn element scrolls too.
 const scrolled = new WeakMap();
@@ -1030,6 +1032,8 @@ env.pageFailed = (error, stack) =>
 env.addEventListener("error", (event) => failed(event, event.message));
 env.addEventListener("unhandledrejection", (event) => failed(event, event.reason));
 env.addEventListener("message", ({ data }) => {
+  const interaction = /^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type);
+  if (asApp && (data.ping || interaction)) env.pageApp.checkDay?.();
   if (data.ping) {
     send({ pong: true });
     return;
@@ -1064,7 +1068,7 @@ env.addEventListener("message", ({ data }) => {
     }
     return;
   }
-  if (/^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type)) start();
+  if (interaction) start();
   const pointer = /^pointer/.test(data.type) ? data.props?.pointerId : undefined;
   if (data.type === "pointerdown") down.add(pointer);
   const held = captures.get(pointer);
@@ -1087,6 +1091,7 @@ env.addEventListener("message", ({ data }) => {
     if (node.type === "radio" && data.checked && node.name)
       for (const other of document.querySelectorAll('input[type="radio"]')) {
         if (other === node || other.name !== node.name) continue;
+        if (other.closest("form") !== node.closest("form")) continue;
         if (data.edit !== undefined) edits.set(other, data.edit);
         userEdit(other, "checked", false);
       }
@@ -1113,6 +1118,36 @@ env.addEventListener("message", ({ data }) => {
     if (data.value !== undefined || data.type === "click") invalidate();
   }
 });
+// The frame may send no form, and its browser then fires no submit event either. What a press of
+// the form's button or Enter in a field does is done here instead, so a page's own handler runs.
+const submits = 'button:not([type]),button[type="submit"],input[type="submit"]';
+// `:disabled` doesn't know a disabled fieldset here.
+const isOff = (button) => button.hasAttribute("disabled") || button.closest("fieldset[disabled]");
+// A listener higher up can still cancel the action. Stopping propagation alone does not.
+const dispatch = Element.prototype.dispatchEvent;
+Element.prototype.dispatchEvent = function (event) {
+  const allowed = dispatch.call(this, event);
+  if (!allowed) return false;
+  if (event.type === "click") {
+    const button = this.closest(submits);
+    const form = button?.closest("form");
+    if (form && !isOff(button))
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  } else if (
+    event.type === "keydown" &&
+    this.localName === "input" &&
+    !/^(button|submit|reset)$/.test(this.type) &&
+    event.key === "Enter" &&
+    !event.isComposing
+  ) {
+    const form = this.closest("form");
+    const button = form?.querySelector(submits);
+    if (button) {
+      if (!isOff(button)) button.click();
+    } else form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  }
+  return true;
+};
 env.pageMounted = () => {
   document.dispatchEvent(new Event("DOMContentLoaded"));
   env.dispatchEvent(new HostEvent("load"));

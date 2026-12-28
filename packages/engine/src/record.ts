@@ -49,6 +49,7 @@ import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { helperChanges } from "./checkins/helper.ts";
 import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
@@ -1141,6 +1142,11 @@ export class EngineRecord {
          VALUES (?, ?, ?, ?, 'refused', ?)`,
       ).run(decision.seal, sealed.kind, command.at, log.headSequence(db), sealed.line);
     }
+    const helpers = helperChanges(db, state, decision.events, command, this.#newId);
+    if (helpers) {
+      decision.events.push(...helpers.events);
+      decision.effects.push(...helpers.effects);
+    }
     const unmarked = sentUnmarked(command, decision.events);
     const using = chatsStillUsing(state, decision.events, unmarked);
     const cards = cardsOverAccounts(state, decision.events);
@@ -1153,6 +1159,7 @@ export class EngineRecord {
     const events = [...decision.events, ...changed].map((event) =>
       this.#append(command, stamped(command.kind, command.from, event, team)),
     );
+    for (const event of helpers?.restored() ?? []) events.push(this.#append(command, event));
     // A line about words taken back goes as a waiting message does, so every app drops it.
     for (const { kind, taskId } of decision.events) {
       if (kind !== "turn.cancelled" || taskId == null || !state.team()) continue;

@@ -528,6 +528,9 @@ export function DeleteBot({
                 <li key={each.id}>{routineStopLine(each, now)}</li>
               ))}
             </ul>
+            {routines.on.some((each) => each.lead !== undefined) && (
+              <p className="b-hint">Team routines pause until you check the team.</p>
+            )}
             {undo && <p className="b-hint">{routinesUndoLine(routines)}</p>}
           </div>
         )}

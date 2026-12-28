@@ -202,6 +202,7 @@ export function RunsOnSheet({
   // Nothing is promised of a bot whose move here hasn't ended: it goes to none of these yet.
   const hereLine = (account: GatewayAccount) =>
     bot?.arriving ? null : nextHereLine(state, chat, providerName(account, accounts.accounts));
+  const moves = W.moves(botName, connection.waitsAsSent === true, chat === undefined);
   const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
     // Held since the question opened: the question goes, and the row says why.
@@ -403,15 +404,13 @@ export function RunsOnSheet({
             />
           )}
           {/* One whose move here hasn't ended goes to none of these yet. */}
-          {!bot?.arriving && (
-            <p className="b-hint">{W.moves(botName, connection.waitsAsSent === true)}</p>
-          )}
+          {!bot?.arriving && <p className="b-hint">{moves}</p>}
         </div>
       </div>
       {asking && !needsYes(state, bot, asking.provider) && (
         <Confirm
           title={W.changeTitle(providerName(asking, accounts.accounts))}
-          text={hereLine(asking) ?? W.moves(botName, connection.waitsAsSent === true)}
+          text={hereLine(asking) ?? moves}
           action={W.change}
           plain
           busy={moving !== null}

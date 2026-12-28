@@ -782,6 +782,7 @@ function itemOf(
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.status === "steered" && message.callsBefore === 0 ? { beforeFirstCall: true } : {}),
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     ...(message.turnId !== null && (message.status === "steered" || message.answers !== undefined)
       ? { intoRun: message.turnId }
@@ -794,6 +795,7 @@ function itemOf(
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...((message.quotes || message.replyTo) &&
       message.commandId && { idempotencyKey: message.commandId }),
@@ -1118,6 +1120,7 @@ function outgoing(
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {
       replyToId: message.replyTo.messageId,

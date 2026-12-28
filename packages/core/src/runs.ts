@@ -972,6 +972,7 @@ export type OutgoingMessage = {
    */
   idempotencyKey?: string;
   quotes?: TranscriptItem["quotes"];
+  app?: string;
   /**
    * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
    * waits for the turn before it. Absent on every other message.
