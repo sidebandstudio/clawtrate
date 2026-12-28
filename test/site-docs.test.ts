@@ -257,6 +257,25 @@ it("the Mac guide says a new bot works without asking, and has Bot teams right a
   const sections = tags("sec").map(idOf);
   expect(sections[sections.indexOf("daily-work") + 1]).toBe("bot-teams");
   expect(plain(section("bot-teams"))).toContain(
-    "Each bot keeps its own permissions; joining shares no logins, accounts, memory or other chats.",
+    "Each bot keeps its own permissions; joining shares no logins, accounts, memory or other chats. In some team chats, though, any bot on the team may see the messages there, including details from your accounts.",
+  );
+});
+
+it("the Mac guide says when a team routine can go on, and that closing Find keeps the chat where it is", () => {
+  const plain = (id: string) =>
+    page
+      .split(` id="${id}"`)[1]!
+      .split("</section>")[0]!
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ");
+  const daily = plain("daily-work");
+  expect(daily).toContain(
+    "If its original chat is settled, choose Reopen original chat first. Reopening the chat doesn’t resume the routine.",
+  );
+  expect(daily).toContain(
+    "An older team routine may also pause after an update if Clawtrate couldn’t confirm its team. Only then does its page offer Keep using this team.",
+  );
+  expect(plain("search")).toContain(
+    "Closing Find doesn’t take you back to the line you were reading before.",
   );
 });

@@ -1576,22 +1576,26 @@
             </p>
             <p>
               Scheduled work for a bot team stays in its original chat and pauses if the team or its
-              chat changes. An older team routine may also pause after an update and ask you to
-              check its team before it runs again. Open it in <b>Routines</b>, or choose
-              <b>See why</b> in the team’s chat. The routine’s page names the chat it posts in and
-              the lead bot. Choose <b>Keep using this team</b> to confirm the team as it stands. If
-              the routine was on before the update, <b>Keep using this team</b>
-              resumes its schedule. If you had paused it yourself before the update, it confirms the
-              team and leaves the routine paused. When a paused team routine can run again, use:
+              chat changes. Open it in <b>Routines</b>, or choose <b>See why</b> in the team’s chat.
+              If the team changed, the routine can’t run until the team is as it was. If its
+              original chat is settled, choose <b>Reopen original chat</b> first. Reopening the chat
+              doesn’t resume the routine. When a paused team routine can run again, use:
             </p>
             <ul>
-              <li><b>Reopen original chat</b></li>
               <li>
                 <b>Resume schedule</b> (which starts at the next planned time and skips runs missed
                 while paused)
               </li>
               <li><b>Run once now</b> (which leaves it paused)</li>
             </ul>
+            <p>
+              An older team routine may also pause after an update if Clawtrate couldn’t confirm its
+              team. Only then does its page offer <b>Keep using this team</b>. The page names the
+              chat it posts in and the lead bot. Choose <b>Keep using this team</b> to confirm the
+              team as it stands. If the routine was on before the update, that resumes its schedule.
+              If you had paused it yourself before the update, it confirms the team and leaves the
+              routine paused.
+            </p>
             <p>
               To delete a bot, choose <b>Delete bot…</b> under <b>Manage</b> on the bot’s page. The
               dialog says what goes, what stays and whether you can undo it. If you can, leave
@@ -1623,9 +1627,10 @@
             <p>
               In a team’s chat, messages go to the lead bot, or to any teammate you name with
               <b>@</b>. Each bot keeps its own permissions; joining shares no logins, accounts,
-              memory or other chats. Click the team’s name at the top of the chat to open
-              <b>Who can see this?</b>, then choose <b>Bot teams</b> to open its settings and
-              <b>Edit team</b> or <b>Remove team</b>.
+              memory or other chats. In some team chats, though, any bot on the team may see the
+              messages there, including details from your accounts. To check, click the team’s name
+              at the top of the chat to open <b>Who can see this?</b> From there, choose
+              <b>Bot teams</b> to open its settings and <b>Edit team</b> or <b>Remove team</b>.
             </p>
           </section>
           <section class="sec" id="other-machines" aria-labelledby="other-machines-title">
@@ -3179,8 +3184,9 @@
             </ul>
             <p>
               Find in a chat also searches older messages that aren’t loaded yet and shows
-              <b>Searching earlier messages…</b> while it does. When you close Find, the chat
-              returns to the line you were reading.
+              <b>Searching earlier messages…</b> while it does. Closing Find doesn’t take you back
+              to the line you were reading before. If you open another chat and come back while
+              Clawtrate is still open, the chat opens at the line where you left it.
             </p>
           </section>
           <section
