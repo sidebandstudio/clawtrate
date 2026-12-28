@@ -998,8 +998,11 @@ function RunEndingCard({
         }
       : null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
-  // `asRan`: only while the bot works as the run did, on its plan and computer.
-  const tryAgain = (pastWeek = false, asRan = false) => {
+  // `asRan`: only while the bot works as the run did, on its plan and computer. Always so for one
+  // whose agent was missing or signed out on another computer: its words and files go nowhere else.
+  const elsewhere =
+    there !== undefined && (run.error?.kind === "not-found" || run.error?.kind === "not-signed-in");
+  const tryAgain = (pastWeek = false, asRan = elsewhere) => {
     if (!resend || behind) return;
     beforeRetry();
     const past = {
