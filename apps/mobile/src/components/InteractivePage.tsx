@@ -9,12 +9,7 @@
 // desktop's rules (`packages/ui/src/work/page-edits.ts`): the latest version once it can be read,
 // and the last that worked when a later one doesn't start.
 
-import {
-  pageValuesOf,
-  toBase64,
-  type ChatFile,
-  type TranscriptItem,
-} from "@clawtrate/core";
+import { pageValuesOf, toBase64, type ChatFile, type TranscriptItem } from "@clawtrate/core";
 import { requireNativeView } from "expo";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Modal, View, type ViewProps } from "react-native";

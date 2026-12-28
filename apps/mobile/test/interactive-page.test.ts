@@ -87,6 +87,7 @@ vi.mock("../src/theme/index.ts", () => ({
   }),
   S: {},
 }));
+vi.mock("../src/components/AppCard.tsx", () => ({ AppCard: "AppCard" }));
 vi.mock("../src/components/ScreenFrame.tsx", () => ({
   ScreenFrame: "ScreenFrame",
   ClockRow: "ClockRow",
