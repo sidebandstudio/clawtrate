@@ -349,6 +349,7 @@ function Screens({
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown =
     routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
+  const [overApps, setOverApps] = useState(false);
   const [stackName, setStackName] = useState<string>("home");
   const [ready, becameReady] = useReducer((count: number) => count + 1, 0);
   const workFirst = !!engine;
@@ -804,7 +805,17 @@ function Screens({
       : undefined;
   const newApp =
     appBot &&
-    (() => open({ name: "new", botId: appBot.id, key: null, starts: COMPOSER_WORDS.newAppStart }));
+    (() => {
+      if (shown.name === "new" && shown.starts && !shown.key) return;
+      const request: NewRoute = {
+        name: "new",
+        botId: appBot.id,
+        key: null,
+        starts: COMPOSER_WORDS.newAppStart,
+      };
+      if (overApps) nav.dispatch(StackActions.replace("new", request));
+      else push(request);
+    });
   // Where it was made, over the app, so Back returns to it as it was; that chat gone, a new one.
   const editApp = (app: AppSummary) => {
     const { botId, taskId } = app;
@@ -896,7 +907,7 @@ function Screens({
   const sections = duo && verticalBar;
   const show = panesFor(shown, split, searching, workFirst ? left : undefined);
   const inRoutines = sections && show.list === "routines";
-  const inApps = duo && show.list === "apps";
+  const inApps = duo && (show.list === "apps" || overApps);
   const ownList = inRoutines || inApps;
   const allRoutines: RoutinesRoute = { name: "routines", botId: null, id: null, ...here };
   // An engine that keeps no apps has Routines beside Bots; with apps, Routines is on Home.
@@ -939,7 +950,8 @@ function Screens({
   const statusInList = statusPane(show) === "list";
   const splitChat = split && show.chat === "task";
   const hidden =
-    ((splitChat && !!shownTask) || (sections && ownList && show.chat === show.list)) && listHidden;
+    ((splitChat && !!shownTask && !overApps) || (sections && ownList && show.chat === show.list)) &&
+    listHidden;
   // While the list owns the vertical bar, the chat pane's screens leave it alone. A routine's
   // page, or an app's, holds it for its own actions.
   const listBarActive =
@@ -1115,7 +1127,8 @@ function Screens({
   ) => {
     if (route.from === "home") return "Back to Home";
     if (route.name === "task" && route.from === "routines") return HISTORY_BACK;
-    if (below?.name === "search" || below?.name === "all") return backTo(below, undefined);
+    if (below?.name === "search" || below?.name === "all" || below?.name === "apps")
+      return backTo(below, undefined);
     if (!task.isMain) return undefined;
     const belowBot =
       (below?.name === "task" || below?.name === "new") &&
@@ -1187,7 +1200,9 @@ function Screens({
           onOwnMark={() => openSettings(true)}
           onSetUpBot={setUpBot}
           setupAsk={setupAsks.forTask(task, state)}
-          sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
+          sidebar={
+            split && under?.name !== "apps" ? { hidden: listHidden, toggle: toggleList } : undefined
+          }
           onInfo={
             duo
               ? (opened, file, model) =>
@@ -1245,6 +1260,11 @@ function Screens({
   const followShown = () => {
     const route = nav.getCurrentRoute();
     setStackName(route?.name ?? "home");
+    // Sending the request or removing its tag leaves the same app under the chat.
+    setOverApps(
+      (route?.name === "new" || route?.name === "task") &&
+        nav.getRootState()?.routes.at(-2)?.name === "apps",
+    );
     // Undo waits only while the apps are in front.
     if (route && route.name !== "apps") appActions.forget();
     if (duo && route?.name === "all") {
@@ -1309,6 +1329,7 @@ function Screens({
       onBack={() => chooseSection("bots")}
       onOpen={(id) => {
         setListHidden(false);
+        if (overApps) return openChatApp(id);
         if (shown.name !== "apps" || shown.id === null) push({ ...allApps, id });
         else if (shown.id !== id) nav.dispatch(StackActions.replace("apps", { ...allApps, id }));
       }}
@@ -1505,7 +1526,7 @@ function Screens({
   };
   const screens = (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
-      {ownList && !settingsInline && show.chat !== show.list && <VerticalBar actions={[]} />}
+      {ownList && !settingsInline && show.chat === "none" && <VerticalBar actions={[]} />}
       {listPane}
       {/* The navigator keeps its place in either posture, so its screens stay mounted. */}
       {split && stackName === "search" && (
@@ -1652,6 +1673,7 @@ function Screens({
             >
               {({ navigation, route }) => {
                 const params = route.params;
+                const under = below(navigation.getState().routes, route.key);
                 const bot = state.bots.find((each) => each.id === params.botId);
                 const task = routeTask(state, params);
                 const goBack = () => navigation.goBack();
@@ -1659,25 +1681,20 @@ function Screens({
                   (focused) =>
                     bot &&
                     (task ? (
-                      chat(
-                        params,
-                        task,
-                        bot,
-                        below(navigation.getState().routes, route.key),
-                        focused,
-                        goBack,
-                      )
+                      chat(params, task, bot, under, focused, goBack)
                     ) : (
                       <ThreadLinksContext.Provider value={threadLinks}>
                         <NewTask
                           key={workFirst ? "new" : bot.id}
                           backMenu={backMenu}
                           backLabel={
-                            params.from === "home"
-                              ? "Back to Home"
-                              : params.from === "all"
-                                ? "Back to All tasks"
-                                : undefined
+                            under?.name === "apps"
+                              ? APPS_WORDS.back
+                              : params.from === "home"
+                                ? "Back to Home"
+                                : params.from === "all"
+                                  ? "Back to All tasks"
+                                  : undefined
                           }
                           choices={
                             workFirst && !params.app && !(params.starts && state.bots.length === 1)

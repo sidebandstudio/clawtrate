@@ -401,11 +401,20 @@ vi.mock("../src/screens/ConversationList.tsx", () => ({
     }),
 }));
 vi.mock("../src/screens/NewTask.tsx", () => ({
-  NewTask: ({ bot, edit, starts, onBack, onCreated, onSwitch }: ComponentProps<typeof NewTask>) => {
+  NewTask: ({
+    bot,
+    edit,
+    starts,
+    onBack,
+    backLabel,
+    onCreated,
+    onSwitch,
+  }: ComponentProps<typeof NewTask>) => {
     const links = useContext(ThreadLinksContext);
     return createElement(
       "NewTask",
-      { botId: bot.id, edit, starts, onBack, onCreated, onSwitch, links },
+      { botId: bot.id, edit, starts, onBack, backLabel, onCreated, onSwitch, links },
+      useVerticalBar() && createElement(VerticalBar, { actions: [] }),
       createElement(NavBar, { title: "New task" }),
     );
   },
@@ -2102,6 +2111,70 @@ it("#6634: the open Duo has Apps beside Bots, its list on the left and the app o
   expect(bar(root).find((item) => item.selected)?.id).toBe("section-bots");
   expect(host(root, "AppPage")).toHaveLength(0);
 });
+
+it("#6634: New app stays beside Apps across a fold and Back from its chat restores the open app", async () => {
+  native.shape = openDuo;
+  const renderer = await engineHome([workouts]);
+  const { root } = renderer;
+  const list = () => host(front(root, "left"), "Apps")[0]!;
+  await pressBar(root, "section-apps");
+  await press(list());
+  const { page } = shown(root, "AppPage").props;
+  await press(list(), "onNew");
+  const request = shown(root, "NewTask");
+  expect(
+    bar(root)
+      .filter((item) => item.selected)
+      .map((item) => item.id),
+  ).toEqual(["section-apps"]);
+  await press(list(), "onNew");
+  expect(shown(root, "NewTask")).toBe(request);
+  for (const shape of [foldedDuo, openDuo]) {
+    native.shape = shape;
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(shown(root, "NewTask")).toBe(request);
+  }
+  expect(list()).toBeDefined();
+  await act(async () => request.props.onCreated(second.key));
+  expect(shown(root, "Chat").props).toMatchObject({
+    name: second.key,
+    backLabel: "Back to Apps",
+    onToggleSidebar: undefined,
+  });
+  expect(list()).toBeDefined();
+  await back(root);
+  expect(shown(root, "AppPage").props.page).toBe(page);
+});
+
+it("#6634: Back from New app on the Duo restores the empty Apps pane", async () => {
+  native.shape = openDuo;
+  const { root } = await engineHome([workouts]);
+  await pressBar(root, "section-apps");
+  await press(host(front(root, "left"), "Apps")[0]!, "onNew");
+  await back(root);
+  expect(host(front(root, "left"), "Apps")).toHaveLength(1);
+  expect(shown(root, "EmptyPane").props.body).toBe("Pick an app");
+});
+
+it.each(["workouts", "books"])(
+  "#6634: editing %s stays beside Apps even after removing the tag",
+  async (id) => {
+    native.shape = openDuo;
+    const { root } = await engineHome([workouts, books]);
+    await pressBar(root, "section-apps");
+    await press(host(front(root, "left"), "Apps")[0]!, id === "books" ? "onOther" : "onPress");
+    const page = shown(root, "AppPage");
+    await press(page);
+    const edit = shown(root, id === "books" ? "NewTask" : "Chat");
+    expect(edit.props.edit.id).toBe(id);
+    await act(async () => edit.props.edit.remove());
+    expect(host(front(root, "left"), "Apps")).toHaveLength(1);
+    expect(edit.props.backLabel).toBe("Back to Apps");
+    if (id === "books") await press(host(front(root, "left"), "Apps")[0]!, "onOther");
+    else await back(root);
+    expect(shown(root, "AppPage")).toBe(page);
+  },
+);
 
 it("#6634: with apps, the open Duo's Routines is on Home, and Bots leads back from it", async () => {
   native.shape = openDuo;
