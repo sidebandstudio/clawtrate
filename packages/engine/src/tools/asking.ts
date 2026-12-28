@@ -186,7 +186,11 @@ export async function askPerson(
         state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
         context.offered?.from,
       ),
-      meant: standsFor(state, botId, tool.name, input),
+      // The same schedule and words in a team chat can come to mean a different audience.
+      meant:
+        tool.name === "schedule_check_in" && input.new_task_each_time !== true
+          ? state.teamDestination(context.taskId)
+          : standsFor(state, botId, tool.name, input),
     }));
   };
   const accountNow = () => record.view((state) => accountOf(state, tool.name, input));

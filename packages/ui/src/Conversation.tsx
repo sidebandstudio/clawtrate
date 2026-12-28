@@ -212,6 +212,7 @@ import {
 } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
+import { HeldLines } from "./routines/HeldLine.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
@@ -1684,6 +1685,7 @@ const TranscriptView = memo(function TranscriptView({
                     {keptApart(<BudgetLine bot={bot} />)}
                     <TrailingCards except={live.drawsCards} />
                     <VoiceKeyLines taskId={task.key} />
+                    <HeldLines taskKey={task.key} />
                     {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
                     {teamView ? (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />

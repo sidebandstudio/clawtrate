@@ -103,6 +103,7 @@ export function useRoutineActions(
       undoing = false,
       /** An Undo's: the change it undoes, so it does nothing once another has superseded it. */
       ifChange?: string | null,
+      confirmation?: string,
     ): Promise<boolean> {
       putPending(routine.id, enabled);
       if (!undoing) haptic("align");
@@ -113,19 +114,31 @@ export function useRoutineActions(
       const failed = (text: string | null) =>
         undoing && text !== null ? tell({ tone: "danger", text }) : putNote(routine.id, text);
       try {
-        const result = await bridge.invoke({
-          type: "setRoutineEnabled",
-          id: routine.id,
-          enabled,
-          // Undo of a resume puts back one that came over with its bot as it was.
-          ...(undoing && !enabled && routine.pausedReason === "imported"
-            ? { pausedReason: "imported" as const }
-            : {}),
-          ...(ifChange === undefined ? {} : { ifChange }),
-          listedOn,
-          stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
-        });
+        const stamp = await screenStamp(bridge, { gatewayId, target, connectedAt });
+        const result =
+          confirmation !== undefined
+            ? await bridge.invoke({
+                type: "confirmRoutineTeam",
+                id: routine.id,
+                proof: confirmation,
+                listedOn,
+                stamp,
+              })
+            : await bridge.invoke({
+                type: "setRoutineEnabled",
+                id: routine.id,
+                enabled,
+                // Undo of a resume puts back one that came over with its bot as it was.
+                ...(undoing && !enabled && routine.pausedReason === "imported"
+                  ? { pausedReason: "imported" as const }
+                  : {}),
+                ...(ifChange === undefined ? {} : { ifChange }),
+                listedOn,
+                stamp,
+              });
         if (result.status !== "saved") failed(switchNote(word, result));
+        else if (confirmation !== undefined)
+          tell({ tone: "info", text: ROUTINE_SAID.resumed(routine.name) });
         else if (undoing) {
           // Put back: the trackpad says so only once the engine has.
           haptic("return");

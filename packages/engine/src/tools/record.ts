@@ -6,6 +6,7 @@ import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
+import { teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
@@ -617,6 +618,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         return { refused: "A started task names the turn that started it." };
       }
       if (source.status !== "running" || source.stopRequested) return { refused: TURN_STOPPED };
+      const why = teamRunRefusal(state, source.id, tool === "message_bot" ? botId : undefined);
+      if (why) return { refused: why };
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
     const handoff = command.payload.handoff;
@@ -794,6 +797,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "A message names the turn that sent it." };
     }
     if (state.task(source.taskId)?.botId !== botId) return { refused: "That task is not yours." };
+    const stale = teamRunRefusal(state, source.id);
+    if (stale) return { refused: stale };
     if (target === undefined) return { refused: WRITE_REFUSED.gone };
     if (target.botId !== botId) return { refused: WRITE_REFUSED.otherBot };
     if (target.id === source.taskId) return { refused: WRITE_REFUSED.here };
@@ -849,6 +854,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const turn = state.runningTurn(task.id);
     if (turn?.worksOn !== undefined && turn.worksOn !== bot.worksOn)
       return { refused: MOVED_DURING_RUN };
+    const stale =
+      (turn && teamRunRefusal(state, turn.id)) ??
+      (target === "one-task" ? teamChatRefusal(state, task.id) : undefined);
+    if (stale) return { refused: stale };
     // The tasks its runs make are started by this one, and held to the same chain.
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };

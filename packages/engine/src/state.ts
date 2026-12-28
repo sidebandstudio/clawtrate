@@ -26,6 +26,7 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { scheduledTeamOf } from "./checkins/team-target.ts";
 import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
@@ -47,6 +48,8 @@ import {
 import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { askedIn } from "./tools/tool.ts";
+import { WRITE_TOOL, writeAsk, writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
   isChatNote,
@@ -878,6 +881,21 @@ export function stateView(
         .all(taskId)
         .map((row) => String(row.id)),
     ...turns,
+    detachedWrite(messageId) {
+      const kept = readMeta(db, DETACHED_WRITE + messageId);
+      if (kept === undefined) return oldWrittenOrigin(db, messageId);
+      return JSON.parse(kept) as { id: string | null; taskId: string };
+    },
+    detachedTeam(taskId, messageId) {
+      const kept = readMeta(db, DETACHED_TEAM + taskId);
+      if (kept === undefined) return oldTeamOrigin(db, taskId, messageId);
+      const { message, id, chat } = JSON.parse(kept) as {
+        message: string;
+        id: string | null;
+        chat: string;
+      };
+      return message === messageId ? { id, taskId: chat } : undefined;
+    },
     waitingMail: (connectionId) =>
       [...pendingMail].flatMap(([id, mail]) => {
         if (mail.connectionId !== connectionId) return [];
@@ -976,6 +994,173 @@ function handOff(db: DatabaseSync, event: StoredEvent, to: KeptHandedTo): void {
        bot_id, turn_id, reply_back)
      VALUES (?, ?, NULL, ?, 'person', ?, ?, 2)`,
   ).run(to.taskId, event.taskId, text(event, "messageId"), to.botId, String(first.id));
+}
+
+/** A sender deleted before the engine kept written origins. Its routine and
+ * events can be gone too. The start effect identifies the chat and the run's
+ * receipt names the ids it made. Only the exact turn's accepted message_task
+ * receipt for this destination and message can establish the link. */
+function oldWrittenOrigin(db: DatabaseSync, messageId: string) {
+  const source = db
+    .prepare(
+      `SELECT m.from_task AS chat, m.task_id AS child FROM messages m
+     JOIN receipts r ON json_extract(r.made_json, '$[0]') = m.from_task
+     WHERE m.id = ? AND r.kind = 'botTeam.chat' AND r.status = 'accepted'
+       AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = m.from_task)`,
+    )
+    .get(messageId);
+  if (!source) return undefined;
+  const candidates = db.prepare(
+    `SELECT made.value AS id FROM effects e JOIN receipts r ON r.command_id = e.command_id
+     JOIN json_each(r.made_json) made
+     WHERE e.task_id = ? AND e.kind = 'turn.start' AND r.status = 'accepted'
+       AND r.kind IN ('checkin.fire', 'checkin.run', 'checkin.run.reviewed')`,
+  );
+  const state = stateView(db);
+  const same = writeAsk(String(source.child));
+  for (const row of candidates.iterate(String(source.chat))) {
+    if (askedIn(state, WRITE_TOOL, String(row.id), same).made.some((ids) => ids[0] === messageId))
+      return { id: null, taskId: String(source.chat) };
+  }
+  return undefined;
+}
+
+const DETACHED_WRITE = "detached-write:";
+const DETACHED_TEAM = "detached-team:";
+
+/** Older records lost the handoff when the task that asked was deleted. Only the
+ * helper's opening message can trace the work back to the original team chat. */
+function oldTeamOrigin(db: DatabaseSync, taskId: string, messageId: string) {
+  // A helper may have asked another helper. The chain survives either deletion.
+  // It identifies the chat, but only the original turn or message proves a run.
+  const parent = db
+    .prepare(
+      `SELECT json_extract(r.made_json, '$[0]') AS chat, m.first_message_id AS first
+       FROM messages m JOIN tasks t ON t.id = m.task_id
+       JOIN receipts r ON json_extract(r.made_json, '$[0]') IN (
+         SELECT t.started_by_task UNION ALL
+         SELECT json_extract(value, '$.taskId') FROM json_each(t.chain_json)
+       )
+       WHERE m.id = ? AND t.id = ? AND m.ordinal = 1 AND t.started_by_task IS NOT NULL
+         AND r.kind = 'botTeam.chat' AND r.status = 'accepted'
+         AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = t.started_by_task)`,
+    )
+    .get(messageId, taskId);
+  if (!parent) return undefined;
+  const chat = String(parent.chat);
+  // A person may also have sent words into the lead's turn. Its exact turn id
+  // still links the call to its run even when those words replaced the first id.
+  const origin = db
+    .prepare(
+      `SELECT json_extract(o.payload_json, '$.turnId') AS source
+       FROM events o JOIN turns t ON t.id = json_extract(o.payload_json, '$.firstTurnId')
+       WHERE o.task_id = ? AND o.kind = 'task.origin'
+         AND json_extract(o.payload_json, '$.taskId') = ?
+         AND t.task_id = o.task_id AND t.message_id = ?`,
+    )
+    .get(taskId, chat, messageId);
+  if (origin?.source != null) {
+    const run = db
+      .prepare(
+        `SELECT json_extract(payload_json, '$.run.checkInId') AS id FROM events
+         WHERE task_id IS NULL AND kind = 'checkin.ran'
+           AND json_extract(payload_json, '$.run.taskId') = ?
+           AND json_extract(payload_json, '$.run.turnId') = ? LIMIT 1`,
+      )
+      .get(chat, origin.source);
+    if (typeof run?.id === "string") return { id: run.id, taskId: chat };
+  }
+  if (parent.first == null) return undefined;
+  // A handed steer can replace the run's message as the first id. If the chat
+  // survived, follow that steer to the exact turn that received it.
+  const steered = db
+    .prepare(
+      `SELECT original.check_in_id AS id FROM messages s
+       JOIN turns t ON t.id = s.turn_id AND t.task_id = s.task_id
+       JOIN messages original ON original.id = t.message_id AND original.task_id = t.task_id
+       WHERE s.id = ? AND s.task_id = ? AND s.status = 'steered'
+         AND s.by_client = 1 AND s.handed_at IS NOT NULL`,
+    )
+    .get(parent.first, chat);
+  if (typeof steered?.id === "string") return { id: steered.id, taskId: chat };
+  // After pruning, the first message can still be one that a routine started in
+  // this very chat. A manual run's receipt need not name the routine itself.
+  const started = db
+    .prepare(
+      `SELECT m.check_in_id AS id FROM effects e JOIN receipts r ON r.command_id = e.command_id
+       LEFT JOIN messages m ON m.id = :first AND m.task_id = e.task_id
+       WHERE e.task_id = :chat AND e.kind = 'turn.start' AND r.status = 'accepted'
+         AND r.kind IN ('checkin.fire', 'checkin.run', 'checkin.run.reviewed')
+         AND :first IN (SELECT value FROM json_each(r.made_json)) LIMIT 1`,
+    )
+    .get({ chat, first: parent.first });
+  if (!started) return undefined;
+  // The chat may still be intact even though the intermediate helper is gone.
+  return { id: typeof started.id === "string" ? started.id : null, taskId: chat };
+}
+
+/**
+ * A helper keeps its first message and any retry of it when the task that asked goes
+ * away. Before losing the handoff and its source turn, keep just the ids that bind
+ * that message to a team routine. Later messages in the same task are independent.
+ */
+function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
+  const helpers = db.prepare(
+    `SELECT h.task_id, h.turn_id, t.message_id FROM handoffs h
+     JOIN turns t ON t.id = h.turn_id AND t.task_id = h.task_id
+     WHERE h.source_task_id IN (${tasks}) AND h.source_turn_id IS NOT NULL`,
+  );
+  let state: StateView | undefined;
+  for (const row of helpers.all(id)) {
+    state ??= stateView(db);
+    const source = scheduledTeamOf(state, String(row.turn_id));
+    if (!source) continue;
+    const kept = { message: row.message_id, id: source.id, chat: source.taskId };
+    writeMeta(db, DETACHED_TEAM + row.task_id, JSON.stringify(kept));
+  }
+  // An older engine could already have deleted the middle helper. A steer
+  // still in the lead's chat proves the last helper's origin only until this
+  // deletion. Look for those orphaned openings only when such a steer exists.
+  const steers = `SELECT s.id FROM messages s JOIN turns t ON t.id = s.turn_id AND t.task_id = s.task_id
+     JOIN messages original ON original.id = t.message_id AND original.task_id = t.task_id
+     WHERE s.task_id IN (${tasks}) AND s.status = 'steered' AND s.by_client = 1
+       AND s.handed_at IS NOT NULL AND original.check_in_id IS NOT NULL`;
+  if (db.prepare(steers).get(id)) {
+    const orphans = db.prepare(
+      `SELECT m.task_id, m.id FROM messages m JOIN tasks t ON t.id = m.task_id
+       WHERE m.ordinal = 1 AND m.first_message_id IN (${steers})
+         AND t.started_by_task IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = t.started_by_task)`,
+    );
+    for (const row of orphans.iterate(id)) {
+      const key = DETACHED_TEAM + row.task_id;
+      if (readMeta(db, key) !== undefined) continue;
+      const source = oldTeamOrigin(db, String(row.task_id), String(row.id));
+      if (!source) continue;
+      writeMeta(db, key, JSON.stringify({ message: row.id, id: source.id, chat: source.taskId }));
+    }
+  }
+  // A task can receive several follow-ups, even from different turns of the same
+  // sender. Only a message_task receipt identifies which turn sent each one.
+  const writes = db.prepare(
+    `SELECT id FROM messages WHERE from_task IN (${tasks}) AND task_id NOT IN (${tasks})
+       AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL`,
+  );
+  for (const row of writes.all(id, id)) {
+    state ??= stateView(db);
+    const message = state.message(String(row.id));
+    const sender = message && writtenFrom(state, message);
+    if (!sender) continue;
+    const source = scheduledTeamOf(state, sender.id);
+    if (source) writeMeta(db, DETACHED_WRITE + row.id, JSON.stringify(source));
+  }
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (
+       SELECT ? || id FROM messages WHERE task_id IN (${tasks}) AND from_task IS NOT NULL)`,
+  ).run(DETACHED_WRITE, id);
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (SELECT ? || id FROM tasks WHERE id IN (${tasks}))`,
+  ).run(DETACHED_TEAM, id);
 }
 
 /** Built-in projectors, one an event kind. */
@@ -1164,6 +1349,10 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
+        if (kind === "turn.cancelled" && event.payload.answerKept !== true) {
+          const key = DETACHED_WRITE + text(event, "messageId");
+          db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        }
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (
@@ -1185,6 +1374,14 @@ export const PROJECTORS: Record<string, Projector> = {
   ...CHANGE_PROJECTORS,
   ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
+  "task.deleted"(db, event) {
+    keepTeamOrigins(db, "?", String(event.taskId));
+    TASK_PROJECTORS["task.deleted"]!(db, event);
+  },
+  "bot.purged"(db, event) {
+    keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
+    BOT_PROJECTORS["bot.purged"]!(db, event);
+  },
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,

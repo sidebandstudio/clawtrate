@@ -22,6 +22,7 @@ import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
+import { teamRunRefusal } from "../checkins/team-target.ts";
 import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
@@ -691,6 +692,27 @@ function refusedForWork(
   if (person !== work.person) return ONLY_THEIRS;
   return always === undefined ? undefined : NOT_FOR_GOOD;
 }
+
+/** Whether an answer says no, or skips. Any other lets the run go on with what it asked. */
+export const saysNo = (answer: unknown): boolean =>
+  DECLINES.has(String((answer as { optionId?: unknown } | null)?.optionId));
+
+/**
+ * Why an answer isn't taken in a routine's run whose team chat is no longer the one it was made for
+ * (`teamRunRefusal`), or as a new turn once that run has ended. A no is, and an approval whose run
+ * ended only closes.
+ */
+function refusedForTeam(
+  state: StateView,
+  { payload }: Command,
+  request: AgentRequest,
+): string | undefined {
+  if (request.kind === "approval" && saysNo(payload.answer)) return undefined;
+  const running = state.turn(request.turnId)?.status === "running";
+  if (!running && request.kind !== "question") return undefined;
+  return teamRunRefusal(state, request.turnId);
+}
+
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
@@ -1353,6 +1375,8 @@ export function replyRun(
   });
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
   if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
+  // The routine that asked may not go on in that chat.
+  if (teamRunRefusal(state, turn.id) !== undefined) return late();
   if (state.bot(source.botId)?.failure === "missing") return late();
   if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
   const answer = cutAtWord(
@@ -1814,7 +1838,8 @@ const PERSON: Record<string, Decider> = {
         return { refused: "That question is no longer open." };
     }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
-    const refused = refusedForWork(state, command, request);
+    const refused =
+      refusedForWork(state, command, request) ?? refusedForTeam(state, command, request);
     if (refused !== undefined) return { refused };
     if (request.stopAsking !== undefined) {
       const given = answerOf(command.payload, request);
@@ -2000,11 +2025,25 @@ export const whyTaskNotRunnable = (
 const ranOn = (turn: Turn): { subscriptionId?: string } =>
   turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
 
+/** A turn of a routine's run that may not go on (`teamRunRefusal`), ended failed with that reason. */
+const failedForTeam = (
+  state: StateView,
+  command: Command,
+  turn: Turn,
+  failureMessage: string,
+  newId: () => string,
+): ReturnType<Decider> => {
+  const payload = { turnId: turn.id, status: "failed", failureKind: "other", failureMessage };
+  return RUNNER["turn.end"]!(state, { ...command, payload }, newId);
+};
+
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
   "turn.begin"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
+    const stale = teamRunRefusal(state, turn.id);
+    if (stale !== undefined) return failedForTeam(state, command, turn, stale, newId);
     const subscriptionId = text(command, "subscriptionId");
     // A retry runs on the subscription it was asked for, never one its bot was moved to since, and
     // only in the folder it may run in.
@@ -2053,6 +2092,8 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const attempt = state.attempt(turn.id);
     if (attempt?.phase !== "queued" || attempt.recoveredAt === null) return NOTHING;
+    const stale = turn.stopRequested ? undefined : teamRunRefusal(state, turn.id);
+    if (stale !== undefined) return failedForTeam(state, command, turn, stale, newId);
     const on = {
       subscriptionId: text(command, "subscriptionId") ?? "",
       model: text(command, "model") ?? null,
@@ -2717,7 +2758,9 @@ const RUNNER: Record<string, Decider> = {
     // nothing is sent again. An archived task's is set aside for its next turn (`answerAsMessage`).
     if (
       request.kind === "question" &&
-      (whyTaskNotRunnable(state, request) !== undefined || leftItsMachine(state, request.turnId))
+      (whyTaskNotRunnable(state, request) !== undefined ||
+        leftItsMachine(state, request.turnId) ||
+        teamRunRefusal(state, request.turnId) !== undefined)
     ) {
       return NOTHING;
     }
