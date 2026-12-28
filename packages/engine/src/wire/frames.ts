@@ -2468,6 +2468,12 @@ export interface AgentRequest {
    */
   secret?: true;
   /**
+   * A question whose agent's program takes one of `options` alone: an answer in words is refused,
+   * and an app offers no field for one. None where the program takes words, where nobody knows, and
+   * from an older engine or computer.
+   */
+  optionsOnly?: true;
+  /**
    * What became of the answer to a `secret` question, whose words the record never has: `sending`
    * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
    * `not-given` when the program never got it: open again if the engine ended first, else closed.

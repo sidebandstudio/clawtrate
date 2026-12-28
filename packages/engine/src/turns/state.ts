@@ -335,6 +335,7 @@ function keptDetails(
   | "address"
   | "ruleAsked"
   | "secret"
+  | "optionsOnly"
   | "delivery"
   | "unanswered"
   | "byOwner"
@@ -348,7 +349,7 @@ function keptDetails(
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
   const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...kinds } = more;
-  const { routineTarget, ...action } = kinds;
+  const { routineTarget, optionsOnly, ...action } = kinds;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -358,6 +359,7 @@ function keptDetails(
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
+    ...(optionsOnly === true ? { optionsOnly: true as const } : {}),
     ...(delivery == null ? {} : { delivery: delivery as NonNullable<AgentRequest["delivery"]> }),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
@@ -384,6 +386,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
+    optionsOnly: payload.optionsOnly === true ? true : undefined,
     delivery: undefined,
     unanswered: undefined,
     accountsClosed: undefined,
