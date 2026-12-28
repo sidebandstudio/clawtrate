@@ -3346,6 +3346,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /** A page of the chat was kept as an app: its card says so on every device that has it open. */
+  const pageKept = ({ payload }: StoredEvent): void => {
+    const { taskId, fileId } = payload.app as { taskId: string; fileId?: string };
+    if (fileId === undefined) return;
+    for (const connection of connections)
+      if (connection.tasks.has(taskId))
+        sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+  };
+
   const unfollowTask = (connection: Connection, taskId: string): void => {
     connection.tasks.delete(taskId);
     connection.unseen.delete(taskId);
@@ -4517,6 +4526,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       purged(event.payload);
       tasksGone();
     }
+    if (event.kind === "app.made") pageKept(event);
     if (inShell(event)) queueShell();
     if (
       event.kind === "turn.ended" ||
