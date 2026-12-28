@@ -834,7 +834,7 @@ test.describe("#4657: Try it and a draft", () => {
   };
 
   for (const [what, { query = "", hold, still, words = "" }] of Object.entries(held))
-    test(`#4657: Try it adds nothing to a chat that holds ${what}, and sends nothing`, async ({
+    test(`#4657: Try it adds nothing to a chat that holds ${what}, says so, and sends nothing`, async ({
       page,
     }) => {
       if (what === "a linked task") {
@@ -852,6 +852,9 @@ test.describe("#4657: Try it and a draft", () => {
       await card.getByRole("button", { name: "Try it" }).click();
       await expect(settingsPage(page)).toHaveCount(0);
       await settle(page);
+      await expect(composer(page).getByTestId("left-out")).toContainText(
+        "Your draft is still here. The example wasn't added to it.",
+      );
       await still(page);
       await expect(field(page)).toHaveValue(words);
       expect(await sends(page)).toEqual([]);
