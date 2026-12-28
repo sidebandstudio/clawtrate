@@ -2985,6 +2985,7 @@ const RUNNER: Record<string, Decider> = {
         agent: String(command.payload.agent),
         rules: bot.rules,
         askFirst: bot.askFirst,
+        kept: true,
       }),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),

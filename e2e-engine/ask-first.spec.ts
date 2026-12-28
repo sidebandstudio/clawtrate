@@ -35,7 +35,7 @@ test("Ask before changes: on for a bot made with no choice sent, off from the re
   const row = await askFirst(page, "Heron");
   await expect(row).toBeChecked();
   await expect(page.getByTestId("bot-ask-first-line")).toHaveText(
-    "Heron asks you before it changes anything or runs a command that changes something.",
+    "Heron asks you before it changes anything or runs a command that changes something, unless that was already allowed.",
   );
 
   await row.click();

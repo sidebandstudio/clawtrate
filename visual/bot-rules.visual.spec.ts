@@ -656,8 +656,7 @@ test.describe("Changing a bot's rules", () => {
         }));
       }, asks);
     const line = page.getByTestId("bot-ask-first-line");
-    const does =
-      "Otto asks you before it changes anything or runs a command that changes something.";
+    const does = "Otto asks you before it changes anything or runs a command.";
     await show(true);
     await expect(line).toHaveText(`${does} ${asksWithout}`);
     await show(false);

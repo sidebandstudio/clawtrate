@@ -7,6 +7,7 @@ import { ASK_FIRST_LABEL, askFirstLine, neverAsksLine, ruleAsksLine } from "./wo
 
 export function BotAskFirst({
   name,
+  agent,
   permissions,
   admin,
   cant = null,
@@ -17,6 +18,8 @@ export function BotAskFirst({
   save,
 }: {
   name: string;
+  /** The agent it runs on, once that is known: which commands it asks about differs. */
+  agent: string | null;
   /** As the bot's record has it; a bot whose record names none never asks. */
   permissions: "full" | "ask" | undefined;
   admin: boolean;
@@ -49,7 +52,7 @@ export function BotAskFirst({
         [
           notYet ??
             cant ??
-            (on ? askFirstLine(name) : free ? ruleAsksLine(name) : neverAsksLine(name)),
+            (on ? askFirstLine(name, agent) : free ? ruleAsksLine(name) : neverAsksLine(name)),
           ...(without === null || (notYet ?? cant) !== null || going === false || free
             ? []
             : [without]),
