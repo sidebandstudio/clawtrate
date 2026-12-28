@@ -88,6 +88,7 @@ import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
+import { byItselfLine } from "./bots/by-itself.ts";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NeedsSubscriptionLine } from "./bots/WorksOn.tsx";
 import { NOT_NOW, offerScope } from "./bots/setup-offers.ts";
@@ -117,7 +118,7 @@ import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
-import { TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
+import { teamReceives, TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
 import { askedFrom, waitsElsewhere } from "./team-chat/reads.ts";
 import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
 import { OPEN_CHAT_WORDS } from "./team-chat/words.ts";
@@ -1799,11 +1800,10 @@ const TranscriptView = memo(function TranscriptView({
                     <VoiceKeyLines taskId={task.key} />
                     <HeldLines taskKey={task.key} />
                     {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
-                    {teamView ? (
+                    {teamView && (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />
-                    ) : (
-                      task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />
                     )}
+                    {task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />}
                   </QuoteNavigation>
                 </MessageFilesProvider>
               </FollowingContext.Provider>
@@ -1907,12 +1907,14 @@ const TranscriptView = memo(function TranscriptView({
  * A main conversation with nothing in it. A starter's (F-676) says what to ask it for, while its
  * job is still the starter's own; any other bot's, or one whose job isn't read yet, says what all do.
  * The job is the one `JobLine` takes: read on each connection, or saved since in Settings. A bot
- * nobody has written to offers an example of a first message (`onExample`).
+ * nobody has written to (`fresh`) says what it does by itself and when it asks, and offers an example
+ * of a first message (`onExample`).
  */
 function MainEmpty({
   bot,
   connection,
   first,
+  fresh,
   fieldEmpty,
   onExample,
 }: {
@@ -1920,6 +1922,8 @@ function MainEmpty({
   connection: ConnectionState;
   /** The conversation first setup has just opened. */
   first: boolean;
+  /** Nobody has written to the bot, in any of its tasks. */
+  fresh: boolean;
   /** While the message field holds words, the example keeps its place unseen, so nothing moves. */
   fieldEmpty: boolean;
   /** Puts the words in the message field, unsent; null where no example is offered. */
@@ -1946,6 +1950,7 @@ function MainEmpty({
   const shown = read?.botId === bot.id && read.at === at ? read : undefined;
   const savedJob = useSavedJob(bot.id, offerScope(shown?.stamp), shown?.since ?? 0);
   const job = savedJob ?? shown?.job;
+  const byItself = useClawtrateSelector((s) => (fresh ? byItselfLine(s, bot) : null));
   return (
     <EmptyState
       under
@@ -1957,6 +1962,7 @@ function MainEmpty({
           : ((job && starterAsk(job, bot.name)) ??
             `Ask ${bot.name} anything. Bigger work can go in its own task.`)
       }
+      does={byItself}
     >
       {onExample && (
         <button
@@ -1981,6 +1987,7 @@ function EmptyState({
   bot,
   title,
   body,
+  does = null,
   busy = false,
   children,
   job,
@@ -1994,6 +2001,8 @@ function EmptyState({
   title: string;
   under?: boolean;
   body: string | null;
+  /** What the bot does by itself and when it asks, under the body. */
+  does?: string | null;
   busy?: boolean;
   children?: ReactNode;
   /** A bot's whole job, as written, above its action: "What it's for". */
@@ -2007,6 +2016,11 @@ function EmptyState({
         {figure ?? (bot && <Avatar bot={bot} />)}
         {under ? <h2 className="empty-title">{title}</h2> : <h1 tabIndex={-1}>{title}</h1>}
         {body && <p>{body}</p>}
+        {does && (
+          <p className="empty-does" data-testid="does-by-itself">
+            {does}
+          </p>
+        )}
         {job && (
           <section className="empty-job" aria-label={JOB_ROW} data-testid="setup-ask-job">
             <h2>{JOB_ROW}</h2>
@@ -3336,6 +3350,7 @@ export function Conversation({
 
   const hasComposer =
     !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
+  const receives = team && task?.teamChat ? teamReceives(team, task.teamChat, bots) : null;
   const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
@@ -3504,22 +3519,21 @@ export function Conversation({
         )}
       </EmptyState>
     );
-  } else if (itemCount === 0 && !hasLive && openTeam && team) {
-    body = <TeamStart team={team} chat={task.teamChat!} />;
+  } else if (itemCount === 0 && !hasLive && team && (openTeam || receives)) {
+    body = <TeamStart team={team} chat={task.teamChat!} lead={bot} />;
   } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
   } else if (itemCount === 0 && !hasLive && task.isMain === true) {
-    // Offered while nobody has written to the bot, in any of its tasks.
-    const offersExample =
-      hasComposer &&
-      setupAsk === null &&
-      !bot.archivedTasks &&
-      (tasksByBot[bot.id] ?? []).every((each) => each.key === task.key);
+    // Nobody has written to the bot, in any of its tasks.
+    const fresh =
+      !bot.archivedTasks && (tasksByBot[bot.id] ?? []).every((each) => each.key === task.key);
+    const offersExample = hasComposer && setupAsk === null && fresh;
     body = (
       <MainEmpty
         bot={bot}
         connection={connection}
         first={firstConversation}
+        fresh={fresh}
         fieldEmpty={fieldEmpty}
         onExample={offersExample ? (words) => addDraft.current?.(words, []) : null}
       />
@@ -3840,6 +3854,7 @@ export function Conversation({
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,
+                      receives,
                     }
                   : null
               }

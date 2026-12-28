@@ -17,6 +17,7 @@ import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
+import { APP_PROJECTORS, appView } from "./apps/apps.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
@@ -634,10 +635,12 @@ export function stateView(
     string,
     { turnId: string; botId: string; connectionId: string }
   > = new Map(),
+  movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
   return {
     modelsThere,
+    movingBots,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
@@ -979,6 +982,7 @@ export function stateView(
     ...makeView(db),
     ...botTeamView(db),
     ...botTeamChatView(db),
+    ...appView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -1259,8 +1263,8 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   ...TURN_PROJECTORS,
   /** The turn's input given to the agent's program, and the unlinks its note told. */
-  "turn.handed"(db, event) {
-    TURN_PROJECTORS["turn.handed"]?.(db, event);
+  "turn.handed"(db, event, beside) {
+    TURN_PROJECTORS["turn.handed"]?.(db, event, beside);
     for (const { messageId, taskId } of event.payload.told as {
       messageId: string;
       taskId: string;
@@ -1279,8 +1283,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     PERSON_TURN_EVENTS.map((kind) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        TURN_PROJECTORS[kind]?.(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        TURN_PROJECTORS[kind]?.(db, event, beside);
         if (kind === "turn.cancelled" && event.payload.answerKept !== true) {
           const key = DETACHED_WRITE + text(event, "messageId");
           db.prepare("DELETE FROM meta WHERE key = ?").run(key);
@@ -1306,13 +1310,13 @@ export const PROJECTORS: Record<string, Projector> = {
   ...CHANGE_PROJECTORS,
   ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
-  "task.deleted"(db, event) {
+  "task.deleted"(db, event, beside) {
     keepTeamOrigins(db, "?", String(event.taskId));
-    TASK_PROJECTORS["task.deleted"]!(db, event);
+    TASK_PROJECTORS["task.deleted"]!(db, event, beside);
   },
-  "bot.purged"(db, event) {
+  "bot.purged"(db, event, beside) {
     keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
-    BOT_PROJECTORS["bot.purged"]!(db, event);
+    BOT_PROJECTORS["bot.purged"]!(db, event, beside);
   },
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
@@ -1325,6 +1329,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,
+  ...APP_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,
@@ -1332,8 +1337,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     Object.entries(RETRY_PROJECTORS).map(([kind, project]) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        project(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        project(db, event, beside);
         refreshTask(db, event);
       },
     ]),

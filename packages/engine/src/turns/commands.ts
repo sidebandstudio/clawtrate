@@ -15,6 +15,7 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
+import { doesByItself } from "../bots/ask-words.ts";
 import { ownerTold } from "../bots/changes.ts";
 import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
@@ -271,18 +272,19 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
 }
 
 /**
- * A `turn.asks-without` line's sentence, and the one in the bot's settings (`ShellBot.asksWithout`):
- * `parts` as `ASK_PARTS` names them, with commas between.
+ * What a bot works without while it asks first, for its settings (`ShellBot.asksWithout`), beside
+ * its switch: `parts` as `ASK_PARTS` names them, with commas between.
  */
 export function asksWithoutText(bot: string, agent: string, parts: string): string {
   const named = parts.split(",");
   const added = named.filter((part) => part !== "helpers").map((part) => `the ${part}`);
   const [last, ...before] = added.toReversed();
-  const start = `While ${bot} asks before changes, it works without`;
-  if (last === undefined) return `${start} helpers on ${agent}.`;
+  const start = `While ${bot} asks before changes, it`;
+  const alone = `${start} can't hand parts of its work to helper agents on ${agent}.`;
+  if (last === undefined) return alone;
   const list = before.length === 0 ? last : `${before.toReversed().join(", ")} and ${last}`;
-  const helpers = named.includes("helpers") ? " helpers, and without" : "";
-  return `${start}${helpers} ${list} you added to ${agent}.`;
+  const without = `works without ${list} you added to ${agent}.`;
+  return named.includes("helpers") ? `${alone} It also ${without}` : `${start} ${without}`;
 }
 
 /** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
@@ -2865,9 +2867,10 @@ const RUNNER: Record<string, Decider> = {
   },
 
   /**
-   * What a bot works without on its program while it asks first (`parts`), in one line of words, so
-   * an app of any version shows it. Once a bot, in the chat a person writes in, never in one that a
-   * routine or another bot began; and once more when the parts change, or asking first was off.
+   * What a bot does by itself and when it asks, while it asks first, in one line of words, so an app
+   * of any version shows it. Once a bot, in the chat a person writes in, never in one that a routine
+   * or another bot began; and once more after asking first was off. What it works without for that
+   * (`parts`) is kept for its settings, which say it beside the switch, never the chat.
    */
   "turn.asks-without"(state, command, newId) {
     const taskId = text(command, "taskId") ?? "";
@@ -2877,22 +2880,24 @@ const RUNNER: Record<string, Decider> = {
     if (task === undefined || turn?.taskId !== taskId || parts === undefined) return NOTHING;
     if (!state.sentByClient(turn.messageId) || !state.begunByPerson(taskId)) return NOTHING;
     const { botId } = task;
-    if (state.saidWithout(botId) === parts) return NOTHING;
-    const agent = AGENT_NAMES[command.payload.agent as BotAgent];
+    const said = state.saidWithout(botId);
+    if (said === parts) return NOTHING;
+    const kept = { kind: "bot.asks-without", payload: { botId, parts } };
+    const bot = state.bot(botId);
+    if (said !== undefined || bot === undefined) return { events: [kept], effects: [] };
     const payload = {
       messageId: newId(),
       role: "system",
-      text: asksWithoutText(state.bot(botId)?.name ?? "this bot", agent, parts),
+      text: doesByItself(bot.name, {
+        permissions: "ask",
+        agent: String(command.payload.agent),
+        rules: bot.rules,
+        askFirst: bot.askFirst,
+      }),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
     };
-    return {
-      events: [
-        { kind: "message.sent", taskId, payload },
-        { kind: "bot.asks-without", payload: { botId, parts } },
-      ],
-      effects: [],
-    };
+    return { events: [{ kind: "message.sent", taskId, payload }, kept], effects: [] };
   },
 
   /**

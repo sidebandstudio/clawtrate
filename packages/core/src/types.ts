@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -200,6 +201,9 @@ export type ConnectionState = {
    * commands (`shell`) and going online (`web`). Absent from an engine that can't.
    */
   askFirst?: { tools: string[]; on: Record<string, string[]> };
+  /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
+  apps?: boolean;
+  engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
   /**
@@ -489,6 +493,13 @@ export type AllowedAction = (
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];
 
+/**
+ * A subscription that turns of a bot's tasks began on (`GatewayAccount.subscription`), and those
+ * tasks (`Task.key`): they finish there though the bot has moved since. A bot can have several, each
+ * once. `removed`: that one is gone, and was this agent's, by this name.
+ */
+export type JobsOn = { id: string; removed?: { agent: string; name: string }; tasks: string[] };
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
@@ -607,6 +618,8 @@ export type Bot = {
   weekLimit?: WeekLimit | null;
   /** On the engine, when its last counted run ended: `readBotWeek` has more to say from then on. */
   usedAt?: number;
+  /** On the engine, where its running tasks run; absent while none runs on the engine's computer. */
+  jobsOn?: JobsOn[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
@@ -1073,6 +1086,8 @@ export type ChatFile = {
   updates?: string;
   /** For a page's revision, the page's first version, when the engine names it. */
   page?: string;
+  /** The app this page was made as: it is drawn as that app, whatever version that is at now. */
+  app?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -1281,6 +1296,8 @@ export type TranscriptItem = {
    * then.
    */
   steerWaiting?: true;
+  /** The engine recorded this steer before the turn's first call (`callsBefore` was zero). */
+  beforeFirstCall?: true;
   /**
    * On the engine, the run a person's message was sent into: a steer, or their answer to a question
    * of a run still going (`Message.turnId`). An answer given after that run has its own here. Absent
@@ -2629,6 +2646,8 @@ export type ClawtrateState = {
   serviceLinks?: ServiceLinksState;
   /** On an engine that keeps them, the bot teams, in the order they were made. */
   botTeams?: BotTeam[];
+  /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
+  apps?: AppSummary[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**

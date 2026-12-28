@@ -4,6 +4,8 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { shellApps } from "./apps/apps.ts";
+import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
@@ -146,7 +148,8 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
-    row.refused_kind === "week-limit"
+    row.refused_kind === "week-limit" ||
+    row.refused_kind === "app-record-changed"
       ? row.refused_kind
       : null,
   refusedDetail:
@@ -168,6 +171,8 @@ export type MarkTurn = (
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
+  readonly movingBots = new Set<string>();
   /** Only while a send call lives. No connection or device identity on the card or in its answer. */
   readonly pendingMail = new Map<
     string,
@@ -354,7 +359,7 @@ export class EngineRecord {
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false): Shell {
+  shell(at = Date.now(), computer = false, apps = false): Shell {
     return transaction(
       this.#db,
       () => ({
@@ -381,6 +386,7 @@ export class EngineRecord {
           ),
         ),
         botTeams: shellBotTeams(this.#db),
+        ...(apps && { apps: shellApps(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -399,6 +405,12 @@ export class EngineRecord {
           transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
+  }
+
+  /** A read of apps (`apps/reads.ts`), which goes by who asks. */
+  readApp(kind: string, payload: Payload, who: AppReadFor): ReturnType<Reader> {
+    const db = this.#db;
+    return transaction(db, () => readApp(db, this.#state(db), kind, payload, who), "DEFERRED");
   }
 
   // These marks never enter the events or receipts that another device can follow.
@@ -1038,7 +1050,14 @@ export class EngineRecord {
 
   /** The rows of `db` to read, with what only a running engine knows. */
   #state(db: DatabaseSync): StateView {
-    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere, this.pendingDrafts);
+    return stateView(
+      db,
+      this.#botsRoot,
+      this.pendingMail,
+      this.modelsThere,
+      this.pendingDrafts,
+      this.movingBots,
+    );
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
@@ -1208,7 +1227,7 @@ export class EngineRecord {
         String(command.payload.removedBy ?? "owner"),
       );
     if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
-    project(this.#db, stored);
+    project(this.#db, stored, event.beside ?? {});
     return stored;
   }
 

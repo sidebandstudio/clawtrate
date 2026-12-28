@@ -9,6 +9,7 @@ import {
   expect,
   openFixture,
   OTTO_DISK,
+  pictureOnly,
   settle,
   SIZES,
   type Theme,
@@ -103,18 +104,18 @@ for (const [size, theme] of [
   test.describe(`library pins ${theme} ${size.name}`, () => {
     test.use(contextFor(size, theme));
 
-    test("a row's pin on hover matches its baseline", async ({ page }) => {
-      test.skip(size.phone === true, "A phone has no hover: its pins always show.");
-      await open(page, theme);
-      await rest(page);
-      await library(page)
-        .getByRole("button", { name: /^plan\.json, sent/ })
-        .hover();
-      await expect(pin(page, "plan.json")).toHaveCSS("opacity", "1");
-      await expect(pin(page, "loop-stops.csv")).toHaveCSS("opacity", "0");
-      await expect(page).toHaveScreenshot(`library-pin-hover-${theme}-${size.name}.png`);
-    });
-
+    if (!size.phone) {
+      test("a row's pin on hover matches its baseline", async ({ page }) => {
+        await open(page, theme);
+        await rest(page);
+        await library(page)
+          .getByRole("button", { name: /^plan\.json, sent/ })
+          .hover();
+        await expect(pin(page, "plan.json")).toHaveCSS("opacity", "1");
+        await expect(pin(page, "loop-stops.csv")).toHaveCSS("opacity", "0");
+        await expect(page).toHaveScreenshot(`library-pin-hover-${theme}-${size.name}.png`);
+      });
+    }
     test("a row's pin on keyboard focus matches its baseline", async ({ page }) => {
       await open(page, theme);
       await rest(page);
@@ -348,20 +349,6 @@ test.describe("library pins behaviour", () => {
     expect(await sentCommands(page)).toEqual([]);
   });
 
-  test("a pinned file that is gone loses its pin without a word", async ({ page }) => {
-    // In this scene a refresh finds that a command removed notes/media-box.md.
-    await open(page, "dark", `${OTTO_DISK}&panel=open&tab=files&files=commands`);
-    await pin(page, "media-box.md").click();
-    await expect(pinned(page).locator(".file-name")).toHaveText(["media-box.md"]);
-    await library(page).getByRole("button", { name: "Refresh the file list" }).click();
-    const row = library(page).locator(".file-row").filter({ hasText: "media-box.md" });
-    await expect(row).toContainText("Missing");
-    await expect(pinned(page)).toHaveCount(0);
-    await expect(library(page).getByRole("button", { name: /pin media-box\.md$/i })).toHaveCount(0);
-    await expect(library(page).getByRole("alert")).toHaveCount(0);
-    await expect.poll(() => stored(page)).toEqual({});
-  });
-
   test("keeps at most 100 pins for a bot, dropping the oldest without a word", async ({ page }) => {
     await open(page);
     await pin(page, "media-box.md").click();
@@ -522,3 +509,52 @@ test.describe("library pins at phone width", () => {
     await expect(unpin(page, "loop-stops.csv")).toBeFocused();
   });
 });
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`missing pins at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("#6741: Pinned names a missing file, checks again and keeps the pin until Unpin", async ({
+      page,
+    }) => {
+      // Here a command removes the file on the next refresh. A reload starts with it back in place.
+      await open(page, "dark", `${OTTO_DISK}&panel=open&tab=files&files=commands`);
+      await pin(page, "media-box.md").click();
+      const panel = library(page);
+      const showPinned = async () => {
+        await panel.getByRole("button", { name: "Filter and sort" }).click();
+        await panel.getByRole("button", { name: "Pinned", exact: true }).click();
+      };
+      await showPinned();
+      const refresh = panel.getByRole("button", { name: "Refresh the file list" });
+      const row = pinned(page).locator(".file-row");
+      const note = panel.getByTestId("library-pins-missing");
+      await refresh.click();
+      await expect(row).toContainText("Missing");
+      await expect(pinned(page).locator(".file-name")).toHaveText(["media-box.md"]);
+      await expect(note).toContainText("media-box.md isn't there now.");
+      await rest(page);
+      await pictureOnly(page).toHaveScreenshot(`library-pin-missing-dark-${size.name}.png`);
+      await recordCommands(page);
+      await note.getByRole("button", { name: "Check again" }).click();
+      await expect.poll(() => sentCommands(page)).toContain("listTaskFiles");
+      await expect(unpin(page, "media-box.md")).toBeVisible();
+      await page.reload();
+      await expect(unpin(page, "media-box.md")).toBeVisible();
+      await expect(row).not.toContainText("Missing");
+      await expect(note).toHaveCount(0);
+      await showPinned();
+      await refresh.click();
+      await expect(row).toContainText("Missing");
+      await unpin(page, "media-box.md").click();
+      await expect(pinned(page)).toHaveCount(0);
+      await expect(note).toHaveCount(0);
+      await expect(panel.getByTestId("library-no-pins")).toContainText("No pinned files");
+      await rest(page);
+      await pictureOnly(page).toHaveScreenshot(`library-pin-removed-dark-${size.name}.png`);
+      await panel.getByRole("button", { name: "Show all files" }).click();
+      await expect(panel.getByRole("button", { name: /pin media-box\.md$/i })).toHaveCount(0);
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+      await expect.poll(() => stored(page)).toEqual({});
+    });
+  });
+}

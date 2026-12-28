@@ -354,15 +354,18 @@ export const TASK_COMMANDS = {
       return { text, attachments: [], links };
     }
     type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes">;
-    // An engine from before it said when leaves `createdAt` out.
-    let message: (Waits & { createdAt?: number }) | undefined;
+    // An engine from before it said when, or what sent it, leaves those out.
+    type Said = Partial<Pick<Message, "createdAt" | "commandId">>;
+    let message: (Waits & Said) | undefined;
+    const inChat = () => client.record(key)?.messages.find((each) => each.id === messageId);
     if (settling) {
       heldTo(client, settling);
       const read = await client.read("task.waiting", { taskId: key, messageId });
       heldTo(client, settling);
       message = (read as { message?: Message }).message;
-    } else message = client.record(key)?.messages.find((each) => each.id === messageId);
+    } else message = inChat();
     if (message === undefined) throw new Error(NOT_WAITING);
+    const sendId = message.commandId === undefined ? inChat()?.commandId : message.commandId;
     const back = {
       text: wordsOf(message),
       attachments: message.files.map((file) => ({
@@ -374,6 +377,7 @@ export const TASK_COMMANDS = {
       links: message.links.map((link) => link.taskId),
       ...(settling && message.quotes && { quotes: message.quotes }),
       ...(settling && message.createdAt !== undefined && { at: message.createdAt }),
+      ...(message.files.length > 0 && sendId !== undefined && { sendId }),
     };
     if (command.look) return back;
     const { editId } = command;

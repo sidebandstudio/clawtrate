@@ -52,6 +52,7 @@ import {
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
+import { changeRequest } from "./change-request.ts";
 import type { StepRef } from "./links.tsx";
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
@@ -148,6 +149,7 @@ export function Reader({
   backLabel,
   onBack,
   onShowInChat,
+  onShowRequest,
   announce,
   headingRef,
   heading,
@@ -168,6 +170,8 @@ export function Reader({
   onBack: () => void;
   /** Null while the chat draws no steps, with Show commands off (#3888). */
   onShowInChat: ((step: StepRef) => void) | null;
+  /** Goes to the request before the change, by its item's id. */
+  onShowRequest?: ((itemId: string) => void) | undefined;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   /** What the head calls it where that isn't the file's name. */
@@ -769,7 +773,6 @@ export function Reader({
         >
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
-              key={changeIds(changes)}
               bridge={bridge}
               engine={engine}
               taskKey={source.key}
@@ -779,6 +782,8 @@ export function Reader({
               checkout={checkout}
               focusStep={focusStep}
               onShowInChat={onShowInChat}
+              transcript={transcript}
+              onShowRequest={onShowRequest}
               now={now}
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
@@ -1200,18 +1205,9 @@ const actionTitle = (source: FileSource, name: string) =>
       ? `Edited ${name}`
       : `Patched ${name}`;
 
-export function ChangesView({
-  bridge,
-  engine,
-  taskKey,
-  path,
-  name,
-  changes,
-  checkout,
-  focusStep,
-  onShowInChat,
-  now,
-}: {
+const TIME_ONLY = "Only the time of this change was recorded.";
+
+type ChangesProps = {
   bridge: ClawtrateBridge;
   engine: boolean;
   taskKey: string;
@@ -1221,8 +1217,32 @@ export function ChangesView({
   checkout: boolean;
   focusStep: StepRef | null;
   onShowInChat: ((step: StepRef) => void) | null;
+  /** The task's messages and calls, in the order the engine recorded. */
+  transcript?: Transcript | undefined;
+  onShowRequest?: ((itemId: string) => void) | undefined;
   now: number;
-}) {
+};
+
+/** A different task or file can reuse every run and call ID. Leave its reads behind too. */
+export function ChangesView(props: ChangesProps) {
+  const key = JSON.stringify([props.taskKey, props.path, changeIds(props.changes)]);
+  return <ChangesList key={key} {...props} />;
+}
+
+function ChangesList({
+  bridge,
+  engine,
+  taskKey,
+  path,
+  name,
+  changes,
+  checkout,
+  focusStep,
+  onShowInChat,
+  transcript,
+  onShowRequest,
+  now,
+}: ChangesProps) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
     changes.map((source) => ({ source, hunks: null, state: "loading" })),
   );
@@ -1293,7 +1313,17 @@ export function ChangesView({
     }
   }, [focusStep, steps]);
 
+  const requestPrefix = useId();
+  const requests = useMemo(
+    () => (engine ? changes.map((source) => changeRequest(transcript, taskKey, source)) : []),
+    [engine, changes, transcript, taskKey],
+  );
   const both = steps.length > 0 && checkout;
+  // The engine keeps when a file changed, not what it held before. A difference is never worked out
+  // from the file as it is now. Said once every change is read: for all of them, or on its own row.
+  const timeOnly = (change: StepChange) => engine && change.state === "ready" && !change.hunks;
+  const allTimeOnly = steps.every(timeOnly);
+  const allRead = steps.every((change) => change.state !== "loading");
   return (
     <div className="changes" ref={listRef} data-testid="changes">
       {steps.length > 0 && (
@@ -1302,15 +1332,24 @@ export function ChangesView({
           <p className="change-summary">
             {steps.length} {steps.length === 1 ? "change" : "changes"} in this task
           </p>
-          {steps.map((change) => {
+          {allTimeOnly && (
+            <p className="change-note">
+              {steps.length === 1 ? TIME_ONLY : "Only the times of these changes were recorded."}
+            </p>
+          )}
+          {steps.map((change, index) => {
             const counts = change.hunks ? patchCounts(change.hunks) : null;
             const head = actionTitle(change.source, name);
+            const request = requests[index];
+            const asked = request?.itemId ?? null;
+            const description = request ? `${requestPrefix}-request-${index}` : undefined;
             return (
               <section
                 className="change"
                 key={changeId(change.source)}
                 data-step={changeId(change.source)}
                 aria-label={head}
+                aria-describedby={description}
               >
                 <p className="change-head">
                   <strong>{head}</strong>
@@ -1325,18 +1364,38 @@ export function ChangesView({
                       type="button"
                       className="button"
                       data-size="sm"
+                      aria-describedby={description}
                       onClick={() => onShowInChat(change.source)}
                     >
                       Show in chat
                     </button>
                   )}
+                  {onShowRequest && asked !== null && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      aria-describedby={description}
+                      onClick={() => onShowRequest(asked)}
+                    >
+                      Show request
+                    </button>
+                  )}
                 </p>
+                {request && (
+                  <p className="change-note" id={description}>
+                    {request.words}
+                  </p>
+                )}
                 {change.source.created && <p className="change-note">Created in this task</p>}
                 {change.state === "loading" && <div className="skeleton-row" aria-busy="true" />}
                 {change.state === "too-large" && (
                   <p className="change-note">This change is too large for the gateway to send.</p>
                 )}
                 {change.state === "unavailable" && <p className="change-note">{change.reason}</p>}
+                {allRead && timeOnly(change) && !allTimeOnly && (
+                  <p className="change-note">{TIME_ONLY}</p>
+                )}
                 {change.hunks && <PatchView hunks={change.hunks} />}
               </section>
             );
