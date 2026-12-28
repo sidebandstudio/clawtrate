@@ -10,6 +10,7 @@ import {
   type ConnectionState,
   type HostInfo,
   type Routine,
+  type RoutineHistoryRun,
   type RoutineRun,
   type Task,
 } from "@clawtrate/core";
@@ -305,7 +306,8 @@ describe("the Routines page on the engine", () => {
     expect(words(report)).toBe(said);
     expect(view(stateOf([{ ...waiting, waitsDue: due }]))).toContain(said);
     const row = run({ turn: "running", sessionKey: "t1", ...report });
-    answer([{ ...row, name: "Morning check", botId: "otto" }]);
+    const inHistory: RoutineHistoryRun = { ...row, name: "Morning check", botId: "otto" };
+    answer([inHistory]);
     for (const nav of [{ mode: "history" as const }, { routine: "r1" }]) {
       const html = view(stateOf([waiting]), nav);
       expect(html).toContain(said);
