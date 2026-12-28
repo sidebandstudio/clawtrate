@@ -635,6 +635,23 @@ describe("#6653: the row of a command that ran on a drive or left the bot's fold
       expect(does(command, DRIVE), command).toEqual({ changes });
   });
 
+  // Unlike "D:", "D:/" says where: the top of that drive.
+  it.each([
+    ["cd D:/ && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd D:/. && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd D:/ && cd drafts && rm a.md", { changes: "Delete \u201cD:/drafts/a.md\u201d" }],
+    ["cd D: && cd D:/ && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["bash -c 'cd D:/ && rm a.md'", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd D:/ && cat a.md", { reads: "cat \u201cD:/a.md\u201d" }],
+    ["cd D:/ && ls", { reads: "ls \u201cD:/\u201d" }],
+    ["ls D:/", { reads: "ls \u201cD:/\u201d" }],
+    ["cd D:/ && cd bots/fern && rm a.md", { changes: "Delete a.md" }],
+    ["cd D:/ && cat bots/fern/notes.md", { reads: "cat notes.md", said }],
+  ])("#6653: the top of a drive is a place that is known: %s", (command, row) => {
+    for (const start of [undefined, FERN, DRIVE])
+      expect(does(command, DRIVE, start), String(start)).toEqual(row);
+  });
+
   it("#6653: a read after a drive alone isn't taken for one in the bot's folder", () => {
     for (const command of [
       "cd D: && cat bots/fern/notes.md",

@@ -538,7 +538,8 @@ const placeOf = (path: string, from: string): string =>
   )
     .replace(/(?<=.)\/(?:\.?\/)+/gu, "/")
     .replace(/^\.\/(?=.)/u, "")
-    .replace(/(?<=.)\/\.?$/u, "");
+    // "D:/" keeps its "/": without it, it would be wherever that drive was left.
+    .replace(/(?<=^[a-z]:\/)\.$|(?<=.)(?<!^[a-z]:)\/\.?$/iu, "");
 
 /** The folder a text goes to from `start` before the rest of it; null where that isn't written out. */
 function folderFor(text: string, start: string): string | null {
