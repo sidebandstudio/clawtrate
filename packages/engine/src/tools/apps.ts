@@ -17,6 +17,7 @@ import {
 import { grown } from "../apps/shape.ts";
 import { keptFromBot } from "../connections/google-models.ts";
 import { readIn, readService, turnPerson, wordsCount, wordsMayUse } from "../turns/speaker.ts";
+import { cutAtWord } from "../tasks/commands.ts";
 import type { CommitResult, StateView } from "../types.ts";
 import {
   APP_FIELD_TYPES,
@@ -132,7 +133,9 @@ function repeated(context: ToolContext, tool: string, same: unknown) {
         const receipt = state.receipt(askId(tool, id, same, n));
         if (receipt === undefined) break;
         // The person may have asked for it once more.
-        const spoken = turns.slice(at).some((each) => state.personSpokeIn(each, receipt.acceptedAt));
+        const spoken = turns
+          .slice(at)
+          .some((each) => state.personSpokeIn(each, receipt.acceptedAt));
         if (receipt.status === "accepted" && !spoken) return receipt;
       }
     return undefined;
@@ -180,7 +183,9 @@ const labelled = (given: Given, there: readonly AppCollection[] = []) =>
       fields: collection.fields.map((field) => ({
         ...field,
         label:
-          field.label ?? was?.fields.find(({ key }) => key === field.key)?.label ?? wordsOf(field.key),
+          field.label ??
+          was?.fields.find(({ key }) => key === field.key)?.label ??
+          wordsOf(field.key),
       })),
     };
   });
@@ -329,18 +334,24 @@ export const readAppRecords = defineTool({
   },
 });
 
-/** An entry in the person's words: its first text and, beside it, its first number with its unit. */
-function entryWords({ one, fields }: AppCollection, values: AppValues): string {
+/** The most of a call's title its row in the chat shows (`ENGINE_ROW_TITLE_CHARS`). */
+const TITLE_CHARS = 60;
+
+/**
+ * An entry in the person's words, its text cut to leave the whole at most `most` long: its first
+ * text and, beside it, its first number with its unit.
+ */
+function entryWords({ one, fields }: AppCollection, values: AppValues, most: number): string {
   const text = fields.find(
     ({ key, type }) => (type === "text" || type === "choice") && values[key] != null,
   );
   const number = fields.find(({ key, type }) => type === "number" && values[key] != null);
   const unit = number && /[,(]\s*([^,()]{1,12})\)?$/.exec(number.label)?.[1]?.trim();
-  const said = [
-    ...(text ? [String(values[text.key]).replace(/\s+/g, " ").trim()] : []),
-    ...(number ? [`${values[number.key]}${unit ? ` ${unit}` : ""}`] : []),
-  ].join(", ");
-  return said || `one ${one}`;
+  const amount = number && `${values[number.key]}${unit ? ` ${unit}` : ""}`;
+  const name = text && String(values[text.key]).replace(/\s+/g, " ").trim();
+  if (!name) return amount ?? `one ${one}`;
+  const after = amount === undefined ? "" : `, ${amount}`;
+  return `${cutAtWord(name, Math.max(12, most - after.length))}${after}`;
 }
 
 type Done = { op: "add" | "update" | "remove"; collection: AppCollection; values: AppValues };
@@ -352,8 +363,10 @@ function changeWords(app: KeptApp, changes: readonly Done[]): string {
     update: ["Changed", "in"],
     remove: ["Removed", "from"],
   }[first!.op];
-  if (changes.length === 1)
-    return `${verb} ${entryWords(first!.collection, first!.values)}, ${place} ${app.name}`;
+  if (changes.length === 1) {
+    const rest = `${verb} , ${place} ${app.name}`.length;
+    return `${verb} ${entryWords(first!.collection, first!.values, TITLE_CHARS - rest)}, ${place} ${app.name}`;
+  }
   const alike = changes.every(
     ({ op, collection }) => op === first!.op && collection === first!.collection,
   );
@@ -447,7 +460,10 @@ export const changeAppRecords = defineTool({
 });
 
 const SOURCE = {
-  jsx: z.string().optional().describe("The React component, as list_apps with making describes it."),
+  jsx: z
+    .string()
+    .optional()
+    .describe("The React component, as list_apps with making describes it."),
   html: z.string().optional().describe("Instead of jsx: plain HTML, with app.records(key)."),
   path: z.string().optional().describe("Instead: a .jsx, .tsx or .html file in your folder."),
   edits: z
@@ -460,7 +476,9 @@ const CHECK = z
   .string()
   .max(4096)
   .optional()
-  .describe('Uses the app once: await fill("Weight", 190); await press("Log set"); await see("190");');
+  .describe(
+    'Uses the app once: await fill("Weight", 190); await press("Log set"); await see("190");',
+  );
 
 type SourceGiven = z.infer<z.ZodObject<typeof SOURCE>>;
 interface Source {
@@ -531,6 +549,11 @@ async function looked(
   );
   const given = { page, collections, sample: { ...sample, ...filled }, ...(check && { check }) };
   const { problems, png, unchecked } = await checkApp(given, context.signal);
+  // The page's copy of a form has neither, which shows only once the person sends it.
+  if (/\bnew FormData\b|(?:[tT]arget|form|current)\.reset\(\)/.test(source))
+    problems.push(
+      "The source uses FormData or reset(), which a form here hasn't got: keep what is typed in state, and set that.",
+    );
   if (context.signal.aborted) return refuse("Cancelled.");
   if (problems.length > 0)
     return refuse(
@@ -545,7 +568,17 @@ async function looked(
 /** The app in the chat, once: it is drawn there as whatever version it runs. */
 function show(context: ToolContext, app: Pick<KeptApp, "id" | "name">, page: string): void {
   const name = `${app.name.replace(/[\\/:*?"<>|\p{Cc}]/gu, "-")}.html`;
-  deliver(context, name, Buffer.from(page), PAGE, undefined, undefined, undefined, undefined, app.id);
+  deliver(
+    context,
+    name,
+    Buffer.from(page),
+    PAGE,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    app.id,
+  );
 }
 
 export const makeApp = defineTool({
@@ -582,7 +615,10 @@ export const makeApp = defineTool({
     if (refused !== undefined) return refuse(refused);
     const shape = grown([], payload.collections);
     if ("refused" in shape) return refuse(shape.refused);
-    const { page, told, png } = await looked(context, version, shape.collections, { sample, check });
+    const { page, told, png } = await looked(context, version, shape.collections, {
+      sample,
+      check,
+    });
     // Words can have joined the turn while it was looked at.
     askerOf(context);
     const id = nextAskId(context, "make_app", look);

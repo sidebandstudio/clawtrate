@@ -850,6 +850,9 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",
     ...["read_app_settings", "change_app_setting", "check_app_update", "open_voice_settings"],
+    // An app's entries only as far as they are of whoever asks (`tools/apps.ts`).
+    ...["list_apps", "read_app", "read_app_records", "change_app_records"],
+    ...["make_app", "revise_app"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],
   ];

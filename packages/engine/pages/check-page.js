@@ -8,14 +8,18 @@ const calledOf = (el) => {
 const called = (name, selector) => {
   const all = Array.from(document.querySelectorAll(selector));
   const found =
-    all.find((el) => calledOf(el) === lower(name)) ?? all.find((el) => calledOf(el).includes(lower(name)));
+    all.find((el) => calledOf(el) === lower(name)) ??
+    all.find((el) => calledOf(el).includes(lower(name)));
   if (found) return found;
   const there = all.map(calledOf).filter(Boolean).slice(0, 20).join(", ");
   throw new Error(`check: nothing is called "${name}". There is: ${there || "nothing"}.`);
 };
 const after = () => new Promise((resolve) => setTimeout(resolve, 60));
 const press = async (name) => {
-  called(name, "button,summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]").click();
+  called(
+    name,
+    "button,summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]",
+  ).click();
   await after();
 };
 const fill = async (name, value) => {
@@ -26,7 +30,9 @@ const fill = async (name, value) => {
 };
 const shows = (text) =>
   lower(document.body.textContent).includes(lower(text)) ||
-  Array.from(document.querySelectorAll("input,textarea")).some((el) => lower(el.value).includes(lower(text)));
+  Array.from(document.querySelectorAll("input,textarea")).some((el) =>
+    lower(el.value).includes(lower(text)),
+  );
 const see = async (text) => {
   for (let tries = 0; !shows(text); tries += 1) {
     if (tries === 15) throw new Error(`check: "${text}" isn't on the page.`);

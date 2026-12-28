@@ -269,7 +269,7 @@ function whyNotNow(state: StateView, retry: Retry): RetryWhy | undefined {
 
 /** `message` as `message.send` takes it, to go again: its words, files, quotes, links and reply. */
 function sameAgain(state: StateView, message: Message): Record<string, unknown> {
-  const { taskId, text, files, quotes, replyTo } = message;
+  const { taskId, text, files, quotes, replyTo, app } = message;
   // A link the person took back stays taken back.
   const links = message.links.filter((link) => link.state !== "unlinked");
   return {
@@ -279,6 +279,7 @@ function sameAgain(state: StateView, message: Message): Record<string, unknown> 
     ...(quotes?.length && { quotes }),
     ...(links.length > 0 && { links: links.map((link) => link.taskId) }),
     ...(replyTo && state.message(replyTo.messageId) && { replyTo: replyTo.messageId }),
+    ...(app !== undefined && state.app(app) && { app }),
   };
 }
 

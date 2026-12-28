@@ -27,10 +27,12 @@ async function _check({ frame, worker, page, probe, views, records, collections,
         removed.push(op.id);
         continue;
       }
-      if (op.op === "update" && !was) return tell(view, { appReply: { n, error: "That entry was removed." } });
+      if (op.op === "update" && !was)
+        return tell(view, { appReply: { n, error: "That entry was removed." } });
       const now = Date.now();
       const id = was?.id ?? `added-${said.writes.length}`;
-      const { fields = [] } = collections.find(({ key }) => key === (op.collection ?? was?.collection)) ?? {};
+      const { fields = [] } =
+        collections.find(({ key }) => key === (op.collection ?? was?.collection)) ?? {};
       const unset = Object.fromEntries(fields.map((field) => [field.key, field.default ?? null]));
       const record = {
         ...(was ?? { id, collection: op.collection, createdAt: now }),
@@ -57,7 +59,12 @@ async function _check({ frame, worker, page, probe, views, records, collections,
       const { dark } = view;
       tell(view, {
         ...{ runtime: worker, source: page, dark, fills: true, app: { connected: true } },
-        theme: { "--background": dark ? canvas.dark : canvas.light },
+        theme: {
+          "--foreground": dark ? "#f2f2f2" : "#191a1b",
+          "--background": dark ? canvas.dark : canvas.light,
+          "--primary": dark ? "#36e3cb" : "#007868",
+          "--muted-foreground": dark ? "#a6aaae" : "#616468",
+        },
         check: view.probed
           ? `setTimeout(async()=>{\n${probe}\n;console.log(${JSON.stringify(done)})},50);`
           : "",
@@ -86,8 +93,13 @@ async function _check({ frame, worker, page, probe, views, records, collections,
     said.errors.push("check did not finish in 4 seconds.");
   if (!said.errors.length) {
     for (const { element, width, dark } of all) {
-      const back = (dark ? canvas.dark : canvas.light).match(/\w\w/g).map((part) => parseInt(part, 16));
-      element.contentWindow.postMessage({ inspectPage: { touch: width < 500, dark, canvas: back } }, "*");
+      const back = (dark ? canvas.dark : canvas.light)
+        .match(/\w\w/g)
+        .map((part) => parseInt(part, 16));
+      element.contentWindow.postMessage(
+        { inspectPage: { touch: width < 500, dark, canvas: back } },
+        "*",
+      );
     }
     if (!(await until((view) => view.inspected, 4000)) && !said.errors.length)
       said.errors.push("The app never came to rest. Draw only when something changed.");

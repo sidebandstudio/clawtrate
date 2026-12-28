@@ -65,7 +65,13 @@ export function sampleRecords(collections: readonly AppCollection[], sample: App
       const day = Object.values(values).find((value) => /^\d{4}-\d\d-\d\d$/.test(String(value)));
       const time = day ? Date.parse(`${day}T12:00:00Z`) : now - (entries.length - at) * DAY_MS;
       records.push({
-        ...{ id: randomUUID(), collection: key, values, createdAt: time + at, updatedAt: time + at },
+        ...{
+          id: randomUUID(),
+          collection: key,
+          values,
+          createdAt: time + at,
+          updatedAt: time + at,
+        },
         by: { kind: "person", name: "You", you: true },
       });
     }

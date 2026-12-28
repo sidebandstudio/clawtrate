@@ -6,6 +6,7 @@
 // that an app changed, and what is written goes beside it (`NewEvent.beside`), into these tables.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import { stmt } from "../statements.ts";
 import type {
   Command,
@@ -735,6 +736,7 @@ function purge(db: DatabaseSync, id: string): void {
        AND json_extract(file_json, '$.app') = ?1`,
   ).run(id);
   db.prepare("DELETE FROM apps WHERE id = ?").run(id);
+  forgetGoogleReadIn(db, id);
 }
 
 export const APP_PROJECTORS: Record<string, Projector> = {

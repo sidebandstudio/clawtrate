@@ -7,7 +7,10 @@
     "button,input,select,textarea,summary,[role=button],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=menuitem]";
   let changed = performance.now();
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const words = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+  const words = (text) =>
+    String(text ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
   const short = (text) => (text.length > 40 ? text.slice(0, 40) + "..." : text);
   const round = (n) => Math.round(n * 10) / 10;
 
@@ -16,7 +19,9 @@
     const id = el.id ? "#" + el.id : "";
     const kind = el.localName === "input" ? `[type=${el.type}]` : "";
     const classes = Array.from(el.classList, (name) => "." + name).join("");
-    const text = short(el.getAttribute("aria-label") || words(el.textContent) || el.placeholder || "");
+    const text = short(
+      el.getAttribute("aria-label") || words(el.textContent) || el.placeholder || "",
+    );
     return `<${el.localName}${kind}${id}${classes}>` + (text ? ` "${text}"` : "");
   };
   const isShown = (el) => {
@@ -51,16 +56,23 @@
     }
     return colors.get(color);
   };
-  const over = ([r, g, b, a], [x, y, z]) => [r * a + x * (1 - a), g * a + y * (1 - a), b * a + z * (1 - a)];
+  const over = ([r, g, b, a], [x, y, z]) => [
+    r * a + x * (1 - a),
+    g * a + y * (1 - a),
+    b * a + z * (1 - a),
+  ];
   const light = (color) => {
-    const [r, g, b] = color.map((n) => (n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4));
+    const [r, g, b] = color.map((n) =>
+      n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4,
+    );
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
   const contrast = (a, b) => {
     const [low, high] = [light(a), light(b)].sort((x, y) => x - y);
     return (high + 0.05) / (low + 0.05);
   };
-  const hex = (color) => "#" + color.map((n) => Math.round(n).toString(16).padStart(2, "0")).join("");
+  const hex = (color) =>
+    "#" + color.map((n) => Math.round(n).toString(16).padStart(2, "0")).join("");
   /** The nearest color of the same hue that can be read on `back`. */
   const readable = (color, back, needed) => {
     const end = contrast([0, 0, 0], back) > contrast([255, 255, 255], back) ? 0 : 255;
@@ -107,7 +119,9 @@
         (el) => isShown(el) && el.getBoundingClientRect().right > innerWidth + 1 && !isCut(el),
       );
       const ends = past.filter((el) => !past.some((other) => other !== el && el.contains(other)));
-      const at = ends[0] ? `${written(ends[0])} reaches ${Math.round(ends[0].getBoundingClientRect().right)} px` : `it is ${wide} px wide`;
+      const at = ends[0]
+        ? `${written(ends[0])} reaches ${Math.round(ends[0].getBoundingClientRect().right)} px`
+        : `it is ${wide} px wide`;
       say(
         "wide",
         `The page scrolls sideways: ${at} of ${innerWidth}`,
@@ -125,17 +139,31 @@
             ? "put it in a <label> with its words, or give it aria-label; a placeholder is no name"
             : "give it words or aria-label",
         );
-      const typed = /^(select|textarea)$/.test(el.localName) || (el.localName === "input" && !/^(checkbox|radio|range|button|color)$/.test(el.type));
+      const typed =
+        /^(select|textarea)$/.test(el.localName) ||
+        (el.localName === "input" && !/^(checkbox|radio|range|button|color)$/.test(el.type));
       const size = parseFloat(getComputedStyle(el).fontSize);
       if (typed && size < 16)
-        say("zoom", `${written(el)} has ${round(size)} px text`, "an iPhone zooms the page when a field under 16 px is tapped: use font-size 16px");
+        say(
+          "zoom",
+          `${written(el)} has ${round(size)} px text`,
+          "an iPhone zooms the page when a field under 16 px is tapped: use font-size 16px",
+        );
       if (!touch) continue;
       // A tap on its label is a tap on a checkbox.
-      const boxes = [el, ...(typed ? [] : (el.labels ?? []))].filter(isShown).map((each) => each.getBoundingClientRect());
-      const width = Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left));
-      const height = Math.max(...boxes.map((box) => box.bottom)) - Math.min(...boxes.map((box) => box.top));
+      const boxes = [el, ...(typed ? [] : (el.labels ?? []))]
+        .filter(isShown)
+        .map((each) => each.getBoundingClientRect());
+      const width =
+        Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left));
+      const height =
+        Math.max(...boxes.map((box) => box.bottom)) - Math.min(...boxes.map((box) => box.top));
       if (Math.min(width, height) < TOUCH - 0.5)
-        say("touch", `${written(el)} is ${round(width)} by ${round(height)} px`, `make it at least ${TOUCH} by ${TOUCH}: min-height, min-width or padding`);
+        say(
+          "touch",
+          `${written(el)} is ${round(width)} by ${round(height)} px`,
+          `make it at least ${TOUCH} by ${TOUCH}: min-height, min-width or padding`,
+        );
     }
 
     const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -143,7 +171,8 @@
     for (let text = texts.nextNode(); text; text = texts.nextNode()) {
       const el = text.parentElement;
       if (!text.data.trim() || !isShown(el)) continue;
-      if (el.closest(":disabled,[aria-disabled=true],[aria-hidden=true],option,style,title,desc")) continue;
+      if (el.closest(":disabled,[aria-disabled=true],[aria-hidden=true],option,style,title,desc"))
+        continue;
       const style = getComputedStyle(el);
       const drawn = el.namespaceURI.endsWith("svg") ? style.fill : style.color;
       if (!/^(rgb|hsl|color|lab|lch|oklab|oklch)/.test(drawn)) continue;

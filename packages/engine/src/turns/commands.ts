@@ -14,6 +14,7 @@ import {
   ruledOut,
   sameAllowed,
 } from "@clawtrate/agents";
+import { APP_GONE } from "../apps/apps.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { ownerTold } from "../bots/changes.ts";
 import { putOnAllowed } from "../bots/allowed.ts";
@@ -1528,6 +1529,10 @@ const PERSON: Record<string, Decider> = {
       };
     const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
+    const { app } = command.payload;
+    const about = app === undefined ? undefined : state.app(app);
+    if (app !== undefined && (!about || state.appLevel(about, task.botId) === "none"))
+      return { refused: APP_GONE };
     const call = saidIn(state, task, command.payload.call);
     if (typeof call === "string") return { refused: call };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
@@ -1535,6 +1540,7 @@ const PERSON: Record<string, Decider> = {
       byClient: true as const,
       ...checked.carries,
       ...(replyTo && { replyTo }),
+      ...(about && { app: about.id }),
       ...(call && { call }),
     };
     const running = state.runningTurn(taskId);
