@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -198,6 +199,8 @@ export type ConnectionState = {
    * commands (`shell`) and going online (`web`). Absent from an engine that can't.
    */
   askFirst?: { tools: string[]; on: Record<string, string[]> };
+  /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
+  apps?: boolean;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
   /**
@@ -1045,6 +1048,8 @@ export type ChatFile = {
   updates?: string;
   /** For a page's revision, the page's first version, when the engine names it. */
   page?: string;
+  /** The app this page was made as: it is drawn as that app, whatever version that is at now. */
+  app?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -2543,6 +2548,8 @@ export type ClawtrateState = {
   serviceLinks?: ServiceLinksState;
   /** On an engine that keeps them, the bot teams, in the order they were made. */
   botTeams?: BotTeam[];
+  /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
+  apps?: AppSummary[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
