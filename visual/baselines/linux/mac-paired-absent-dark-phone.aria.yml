@@ -1,0 +1,6 @@
+- region "Clawtrate isn't installed on Studio Mac":
+  - heading "Clawtrate isn't installed on Studio Mac" [level=2]
+  - button "About checking again"
+  - paragraph: At Studio Mac or over Screen Sharing, put Clawtrate in Applications and open it once, then check again.
+  - button "Check again"
+  - button "Not now"

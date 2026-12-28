@@ -216,7 +216,8 @@ textarea {
   color: var(--text);
 }
 
-.unfold:disabled {
+.unfold:disabled,
+.unfold[aria-disabled="true"] {
   cursor: default;
 }
 
@@ -3553,6 +3554,27 @@ button.thread-link:hover {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--text-faint);
+}
+
+.find-history {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  font-size: var(--text-sm);
+}
+
+.find-history .button {
+  flex: none;
 }
 
 .find-bar .icon-button {

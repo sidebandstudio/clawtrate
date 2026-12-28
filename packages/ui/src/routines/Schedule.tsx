@@ -212,7 +212,8 @@ function Mark({ routine, wait }: { routine: Routine; wait: string | undefined })
 
 /**
  * Under the row of a one-time routine whose time came at its bot's weekly or daily run limit: that
- * it didn't run, with Run now; and under any row, a Run now the weekly limit refused.
+ * it didn't run, with Run now; and under any row, a Run now that failed, that
+ * found it already running or that the engine didn't confirm.
  */
 function RowRun({
   routine,
@@ -230,7 +231,12 @@ function RowRun({
         <RunAtLimit routine={routine} actions={actions} />
       </div>
     );
-  if (!routine.notRun) return null;
+  if (!routine.notRun)
+    return note && note.status !== "starting" ? (
+      <p className="r-row-note" role="status" data-testid="routine-run-note">
+        {runNoteWords(note, false)}
+      </p>
+    ) : null;
   return (
     <div className="r-row-note r-run-status" role="status" data-testid="routine-not-run">
       <span>

@@ -17,6 +17,7 @@ import {
   type BotTeamSettings,
   type BridgeCommand,
   type ClawtrateState,
+  type Task,
 } from "@clawtrate/core";
 
 const SCENES = [
@@ -71,6 +72,7 @@ let failing = false;
 let unconfirmed = false;
 /** How many teams were made here: a removed one's id is never given again. */
 let teamsMade = 0;
+let chatsMade = 0;
 /** The teams removed here, for Undo, each with where it stood. */
 const removed = new Map<string, { team: BotTeam; at: number }>();
 
@@ -235,9 +237,31 @@ export function botTeamsCommand(
     }
     case "openBotTeamChat": {
       const team = teams.find((each) => each.id === command.teamId);
-      const task = get().tasksByBot[team?.leadBotId ?? ""]?.[0];
-      if (failing || !task) return Promise.reject(new Error("That team is no longer available."));
-      return Promise.resolve({ key: task.key, botId: team!.leadBotId! });
+      const botId = team?.leadBotId;
+      if (failing || !team || !botId)
+        return Promise.reject(new Error("That team is no longer available."));
+      if (team.chatKey !== null) return Promise.resolve({ key: team.chatKey, botId });
+      const key = `team-chat-${++chatsMade}`;
+      const botIds = [botId, ...team.members.map((m) => m.botId).filter((id) => id !== botId)];
+      const task: Task = {
+        key,
+        botId,
+        sessionId: null,
+        title: team.name,
+        preview: null,
+        updatedAt: null,
+        status: "idle",
+        unread: false,
+        noMessages: true,
+        teamChat: { teamId: team.id, route: team.route, botIds, atWork: false },
+      };
+      const state = get();
+      set({
+        ...state,
+        botTeams: teams.map((each) => (each.id === team.id ? { ...each, chatKey: key } : each)),
+        tasksByBot: { ...state.tasksByBot, [botId]: [task, ...(state.tasksByBot[botId] ?? [])] },
+      });
+      return Promise.resolve({ key, botId });
     }
     case "stopBotTeam": {
       if (failing) return Promise.reject(new Error("That isn't a bot team's chat."));
@@ -253,6 +277,17 @@ export function botTeamsCommand(
         ]),
       );
       set({ ...get(), tasksByBot });
+      return Promise.resolve();
+    }
+    // The lead's own setting, from the team's page.
+    case "setBotPermissions": {
+      const { botId, permissions } = command;
+      if (failing) return Promise.reject(new Error("The engine couldn't save that."));
+      const { bots } = get();
+      set({
+        ...get(),
+        bots: bots.map((bot) => (bot.id === botId ? { ...bot, permissions } : bot)),
+      });
       return Promise.resolve();
     }
     default:

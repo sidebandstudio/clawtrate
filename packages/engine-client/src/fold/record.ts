@@ -300,8 +300,9 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   if (!own) return shown;
   const lead = /^\s*…?/u.exec(shown)![0].length;
   const rest = shown.slice(lead);
-  const trail = /…?\s*$/u.exec(rest)![0].length;
-  let body = rest.slice(0, rest.length - trail);
+  // Matching trailing whitespace from every tab in a long saved answer can take seconds.
+  let body = rest.trimEnd().replace(/…$/u, "");
+  const trail = rest.slice(body.length);
   const longest = (fits: (length: number) => boolean) => {
     for (let length = own.length - 1; length >= OWN_PIECE_CHARS; length -= 1)
       if (fits(length)) return length;
@@ -311,7 +312,7 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   if (start > 0) body = HELD_MARK + body.slice(start);
   const end = longest((length) => body.endsWith(own.slice(0, length)));
   if (end > 0) body = body.slice(0, -end) + HELD_MARK;
-  return shown.slice(0, lead) + body + rest.slice(rest.length - trail);
+  return shown.slice(0, lead) + body + trail;
 }
 
 /** `value` with `hide` over its strings; the same value when nothing was hidden. */

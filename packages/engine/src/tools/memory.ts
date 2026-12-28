@@ -158,11 +158,17 @@ export const forgetTool = defineTool({
       .describe("The item's text, or its id."),
   },
   run({ scope, item }, context) {
-    const { botId, taskId } = context;
+    const { botId, taskId, itemId } = context;
     const place = placeFor(context, scope, false);
-    const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now());
+    const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now(), itemId);
     if (gone === undefined) return refuse(`Nothing like that is in ${WHERE[scope]}.`);
-    return { text: `Forgot from ${WHERE[scope]}: ${gone}`, title: gone };
+    return {
+      text: `Forgot from ${WHERE[scope]}: ${gone.text}`,
+      title: gone.text,
+      ...(itemId === undefined && {
+        placed: (row: string) => placeChange(place, botId, gone.id, row, scope),
+      }),
+    };
   },
 });
 

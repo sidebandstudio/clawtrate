@@ -19,7 +19,7 @@ test.describe("a draft", () => {
     await open(page);
     const reply = card(page, "reply");
     await expect(reply).toHaveCount(1);
-    await expect(reply.locator(".draft-head")).toHaveText("DraftReply on XNot sent");
+    await expect(reply.locator(".draft-head")).toHaveText("Draft 1Reply on XNot sent");
     await expect(reply.getByTestId("draft-author")).toHaveText("Rin Okabe@rin");
     await expect(reply.getByTestId("draft-quote")).toHaveText(
       "Most apps are a chat box glued to someone else's work. Prove me wrong.",
@@ -35,7 +35,7 @@ test.describe("a draft", () => {
     );
     await expect(card(page, "message").locator(".draft-fields")).toHaveText("ToSam Ortiz");
     await expect(card(page, "post").locator(".draft-head")).toHaveText(
-      "DraftPost on BlueskyNot sent",
+      "Draft 4Post on BlueskyNot sent",
     );
     // No discard badge under a draft's message: the card says it.
     await expect(page.getByTestId("reactions")).toHaveCount(0);

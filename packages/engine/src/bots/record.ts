@@ -82,6 +82,7 @@ import {
 import {
   BOT_CONTENT_TOO_LARGE,
   BOT_EFFORT_CHANGED,
+  BOT_REPLACED,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
   missingFolderWords,
@@ -1312,10 +1313,13 @@ function newOn(state: StateView, { events, effects }: Exclude<Decision, { refuse
   const agents: unknown[] = [];
   const goes = events.find((event) => event.kind === "bot.relocated")?.payload;
   for (const { kind, payload } of events) {
-    if (kind === "bot.reserved") agents.push((payload.bot as Bot).agent);
+    // Work on another computer runs on that computer's agents, a copy made there too.
+    if (kind === "bot.reserved") {
+      const { id, agent } = payload.bot as Bot;
+      if (goes?.botId !== id || goes.worksOn === null) agents.push(agent);
+    }
     if (kind !== "bot.set") continue;
     const row = state.bot(String(payload.botId));
-    // Work on another computer runs on that computer's agents.
     if (row === undefined || (goes ?? row).worksOn !== null) continue;
     const to = (payload.set as Payload).agent ?? row.agent;
     if (to !== row.agent || goes !== undefined) agents.push(to);
@@ -1698,6 +1702,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      // `madeAt`, when the bot the person chose for was made: one remade under its id is another.
+      if ("madeAt" in payload && payload.madeAt !== row.createdAt) return { refused: BOT_REPLACED };
       // Only Remove: an action gets on the list by a person's "Always allow" alone (`putOnAllowed`).
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];

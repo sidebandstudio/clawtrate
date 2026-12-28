@@ -24,7 +24,7 @@ import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
 import { viewerZone, zoneCity } from "./schedule.ts";
-import { deleteLastRunLine } from "./words.ts";
+import { DELETE_CHANGED, deleteGuard, deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import type { RailNotice } from "../RailActions.tsx";
@@ -71,6 +71,8 @@ export function useRoutineActions(
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [runs, setRuns] = useState<Record<string, RunNote>>({});
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  /** Each routine's last Run now press: only its answer says how Run now went. */
+  const presses = useRef(new Map<string, number>());
   /**
    * Run-now replies that only mean the gateway took the request: "Running" is
    * said when the run is seen on the routine, not on the reply alone.
@@ -153,6 +155,9 @@ export function useRoutineActions(
   /** Whether the run started. */
   const runNow = useCallback(
     async (routine: Routine, pastWeek = false): Promise<boolean> => {
+      const press = (presses.current.get(routine.id) ?? 0) + 1;
+      presses.current.set(routine.id, press);
+      clearTimeout(timers.current.get(routine.id));
       putRun(routine.id, { status: "starting" });
       let result: RoutineRunNow;
       try {
@@ -166,6 +171,8 @@ export function useRoutineActions(
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
       }
+      // A press from the menu can come while an earlier one waits: that one's answer says nothing.
+      if (presses.current.get(routine.id) !== press) return false;
       if (result.status === "started") {
         putRun(routine.id, null);
         queued.current.add(routine.id);
@@ -327,54 +334,75 @@ export function SwitchNoteLine({ note }: { note: string | undefined }) {
   );
 }
 
-/** The delete confirmation (F-352): it says what deleting loses, and keeps the reason if it fails. */
+/**
+ * The delete confirmation (F-352): it says what deleting loses, and keeps the reason if it fails.
+ * One held to a version changed since asks again about the routine as it is now.
+ */
 export function DeleteRoutine({
   routine,
+  changed = false,
   listedOn,
   shown,
   onCancel,
   onDeleted,
 }: {
   routine: Routine;
+  /** Opened after a delete of an earlier version was refused: it says so first. */
+  changed?: boolean;
   /** The list the routine was shown from (`RoutinesState.listedOn`). */
   listedOn: number;
   /** Where that list was drawn: the confirmation keeps the one it opened with. */
   shown: ShownStamp;
   onCancel: () => void;
   /**
-   * `restorable`: the engine keeps it for an hour, so Undo can put it back; `change`, the id of the
-   * delete, which that Undo names.
+   * The routine as it was deleted. `restorable`: the engine keeps it for an hour, so Undo can put
+   * it back; `change`, the id of the delete, which that Undo names.
    */
-  onDeleted: (restorable: boolean, change?: string) => void;
+  onDeleted: (routine: Routine, restorable: boolean, change?: string) => void;
 }) {
   const bridge = useBridge();
+  const { connection } = useClawtrateState();
   // The machine the routine is on.
-  const who = atStart(machineName(useClawtrateState().connection));
+  const who = atStart(machineName(connection));
   const [opened] = useState(shown);
+  // The version the question shows, and the one a press deletes.
+  const [asked, setAsked] = useState(routine);
+  const [askedAgain, setAskedAgain] = useState(changed);
   const [status, setStatus] = useState<"idle" | "deleting" | "unknown" | "checking" | "present">(
     "idle",
   );
   const [error, setError] = useState<string | null>(null);
   const [now] = useState(() => Date.now());
   const checkButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const needsCheck = status === "unknown" || status === "checking";
   useEffect(() => {
     if (status === "unknown") checkButton.current?.focus();
   }, [status]);
-  const last = deleteLastRunLine(routine, now);
+  useEffect(() => {
+    if (askedAgain) cancelButton.current?.focus();
+  }, [askedAgain, asked]);
+  const last = deleteLastRunLine(asked, now);
   const remove = async () => {
+    const shownNow = asked;
+    const guard = deleteGuard(connection, shownNow);
     setStatus("deleting");
     setError(null);
     try {
       const result = await bridge.invoke({
         type: "removeRoutine",
-        id: routine.id,
+        id: shownNow.id,
+        ...guard,
         listedOn,
         stamp: await screenStamp(bridge, opened),
       });
-      if (result.status === "removed") return onDeleted(result.restorable === true, result.change);
+      if (result.status === "removed")
+        return onDeleted(shownNow, result.restorable === true, result.change);
       if (result.status === "unknown") return setStatus("unknown");
-      setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
+      if (result.status === "conflict") {
+        setAsked(result.current);
+        setAskedAgain(true);
+      } else setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
       setStatus("idle");
     } catch {
       setStatus("unknown");
@@ -384,8 +412,8 @@ export function DeleteRoutine({
     setStatus("checking");
     setError(null);
     try {
-      const fresh = await bridge.invoke({ type: "readRoutine", id: routine.id });
-      if (fresh === null) return onDeleted(false);
+      const fresh = await bridge.invoke({ type: "readRoutine", id: asked.id });
+      if (fresh === null) return onDeleted(asked, false);
       setStatus("present");
     } catch (failure) {
       setError(errorText(failure));
@@ -405,7 +433,12 @@ export function DeleteRoutine({
       testId="routine-delete"
     >
       <div className="b-confirm">
-        <h2 id="r-delete-title">Delete {routine.name}?</h2>
+        {askedAgain && !needsCheck && status !== "present" && (
+          <Note tone="warn" testId="delete-changed">
+            <p role="alert">{DELETE_CHANGED}</p>
+          </Note>
+        )}
+        <h2 id="r-delete-title">Delete {asked.name}?</h2>
         <p id="r-delete-text">
           It won&apos;t run again, and Clawtrate can&apos;t show its runs afterwards. {last}
         </p>
@@ -455,6 +488,7 @@ export function DeleteRoutine({
                 type="button"
                 className="button"
                 data-variant="quiet"
+                ref={cancelButton}
                 onClick={onCancel}
                 disabled={status === "deleting"}
                 data-b-focus=""
@@ -663,9 +697,10 @@ function ZoneDialog({
       return;
     }
     const next = fresh.filter(willChange);
+    // One changed since it was listed is checked again too: each write is held to the one shown.
     if (
       next.length !== changes.length ||
-      next.some((job) => !changes.some((each) => each.id === job.id))
+      next.some((job) => !changes.some((each) => each.id === job.id && each.change === job.change))
     ) {
       setShown(fresh);
       setReconfirm(true);

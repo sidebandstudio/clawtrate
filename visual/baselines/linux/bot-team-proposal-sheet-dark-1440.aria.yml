@@ -50,6 +50,7 @@
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "Devbox, running."
   - button "Settings"

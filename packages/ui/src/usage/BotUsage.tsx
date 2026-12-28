@@ -321,7 +321,6 @@ type BotSettingsProps = ComponentProps<typeof BotSettings>;
  * it is open (bots.md section 8).
  */
 export function BotSettingsWithUsage(props: BotSettingsProps & { task: Task | null }) {
-  const { task, ...settings } = props;
   const [page, setPage] = useState<{ botId: string; form: boolean; seq: number } | null>(null);
   // A request from outside the pane ("Raise budget" above the composer), shown once.
   const request = useUsageRequest();
@@ -363,12 +362,12 @@ export function BotSettingsWithUsage(props: BotSettingsProps & { task: Task | nu
   };
   return (
     <BotSettings
-      {...settings}
+      {...props}
       usagePage={
         open ? (
           <BotUsagePage
             bot={props.bot}
-            task={task}
+            task={props.task}
             announce={props.announce}
             openForm={page.form ? page.seq : 0}
             onBack={back}

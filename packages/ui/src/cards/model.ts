@@ -457,7 +457,9 @@ export function whoAllows(
       action?.installClawtrate === true ||
       action?.macControl !== undefined
       ? "Only an Owner can allow this."
-      : "Only a Manager or the owner can allow this.";
+      : action?.macBlocked !== undefined
+        ? "Only an Owner can check again."
+        : "Only a Manager or the owner can allow this.";
   // A device the owner marked still can't allow this one: only their own app can.
   if (!byOwner) return `This can only be allowed in Clawtrate on ${machine}.`;
   return `Only the owner can allow this. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;

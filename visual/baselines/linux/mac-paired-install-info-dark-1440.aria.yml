@@ -2,5 +2,7 @@
   - heading "Otto wants to use Studio Mac" [level=2]
   - button "About installing Clawtrate" [expanded]
   - note: Allowing access also installs Clawtrate on Studio Mac. It runs without opening a window.
+  - button "Allow for this run"
   - button "Allow for this task"
   - button "Always allow"
+  - button "Don't allow"

@@ -95,6 +95,10 @@
     "test/own-mark.test.ts",
     "test/help-repairs.test.ts",
     "test/strip-countdown.test.ts",
+    "test/briefs.test.ts",
+    "test/push-address.test.ts",
+    "test/push-choices.test.ts",
+    "test/push-computers.test.ts",
     "src/env.d.ts",
     "render-env.d.ts"
   ]

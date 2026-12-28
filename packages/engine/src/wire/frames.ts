@@ -326,6 +326,8 @@ export interface Message {
    * doesn't ask for it (`connection.understands` with `progress`).
    */
   progress?: true;
+  /** Imported bot messages have no original run outcome or progress marks. */
+  importedReply?: true;
   /**
    * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
    * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
@@ -684,6 +686,8 @@ export interface MessageReply {
 export interface AnsweredRequest {
   turnId: string;
   requestId: string;
+  /** The single final message of a finished turn that took this answer. */
+  replyId?: string;
 }
 
 /** How much of the message it answers a reply keeps. */
@@ -2184,6 +2188,27 @@ export interface ReferenceNow {
 export type MacLevel = "control" | "view";
 
 /**
+ * Why a bot couldn't start using its engine's Mac, as the engine found it there. With Clawtrate's app:
+ * `absent`, `old`, `copies` or `outside` Applications, or `unopened` when it never answered. `unknown`:
+ * the look itself failed, which says nothing of why.
+ */
+export type MacBlock =
+  | "locked"
+  | "display"
+  | "absent"
+  | "old"
+  | "copies"
+  | "outside"
+  | "unopened"
+  | "unknown";
+
+/**
+ * The option of a card for this Mac (`computer: "consent"`) that lasts for its run alone, beside
+ * `allow_once`, which lasts for the task. An app from before it offers only the options it knows.
+ */
+export const ALLOW_RUN = "allow_run";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
@@ -2193,6 +2218,11 @@ export interface RequestAction {
   macLevel?: "view";
   /** A bot that may only look asks for control: `given` once the level went up with a yes to it. */
   macControl?: "asked" | "given";
+  /**
+   * The Mac couldn't be used yet, for this reason, and the call waits. A yes looks once more and
+   * grants nothing. Its kind is `access`.
+   */
+  macBlocked?: MacBlock;
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
   /** A draft a bot asks to save in Gmail (`save_gmail_draft`). Its kind is `access`. */
@@ -2690,6 +2720,8 @@ export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
 /** Why `bot.update` with `effortWas` is refused: the effort is no longer the one the menu showed. */
 export const BOT_EFFORT_CHANGED = "That bot's effort changed since it was read.";
+/** Why `bot.update` with `madeAt` is refused: the bot with that id now was made at another time. */
+export const BOT_REPLACED = "That bot was replaced since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
 export const MAC_OWN_WINDOW = "Clawtrate can't be used through the screen. Use it on this device.";
 
@@ -2748,10 +2780,21 @@ export type MemorySource =
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
+/**
+ * What `bot.memory.remove` answers (#6390): the item as its file held it, and `undo`, with which
+ * `bot.memory.put-back` puts exactly that back.
+ */
+export interface MemoryCut {
+  undo: string;
+  text: string;
+}
+
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
   /** The same while its file and text stay the same: what `bot.memory.item` names. */
   id: string;
+  /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
+  revision?: string;
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
@@ -2759,6 +2802,8 @@ export interface MemoryEntry {
   cantChange?: true;
   /** The size limit cuts it, or leaves it out, when the bot's next turn starts (#5363). */
   leftOut?: true;
+  /** `bot.memory.remove` refuses it: it is too large to come back with Undo (#6390). */
+  tooLarge?: true;
   /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
   file: string;
   text: string;
@@ -2810,6 +2855,8 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
+    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    revision?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;
@@ -3534,6 +3581,7 @@ export interface T3CodeHere {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
+  replyInProgress?: true;
   /**
    * The last thing the person, the bot or another bot said, on one line and cut; empty when nobody
    * said anything. No line of Clawtrate's own, except a routine's missed run, which is whole.
@@ -3621,8 +3669,8 @@ export interface ShellTask extends Task {
   usesMac?: true;
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
-   * a connection that may change Mac access (`computer.set`) alone. What the bot may do there is
-   * its `macLevel`. An app from before it ignores it.
+   * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.
+   * What the bot may do there is its `macLevel`. An app from before it ignores it.
    */
   mayUseMac?: true;
 }
@@ -4293,6 +4341,8 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
+  savedAnswers?: number;
   /**
    * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
@@ -4853,6 +4903,11 @@ export type ServerFrame =
       macComputer?: true;
       /** The Mac accepts grants but has no remote screen or input. */
       macAccessOnly?: true;
+      /**
+       * To a connection that may change Mac access: each task with a yes of its own says so
+       * (`mayUseMac`), and `computer.task.end` ends one.
+       */
+      macTaskAccess?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
       /**
@@ -4929,6 +4984,12 @@ export type ServerFrame =
        * id never has. Absent from an engine before it.
        */
       at?: number;
+      /**
+       * For `checkin.run`: whether it sent the routine's message or was skipped as its last run
+       * hadn't finished. Absent for any other run's status, once a repeat's events are no longer
+       * kept, and from an engine before it.
+       */
+      runOutcome?: "sent" | "skipped-busy";
     }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of

@@ -192,6 +192,7 @@ describe("F-631: a table shown only in part", () => {
       createElement(ArtifactView, {
         file: csv,
         bot: "Pip",
+        sender: "Pip",
         sentAt: null,
         phase,
         view: "preview",

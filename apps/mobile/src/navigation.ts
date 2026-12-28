@@ -104,8 +104,11 @@ export function tappedRoute(
     read.connectedAt !== connection.connectedAt
   )
     return null;
-  const listed = state.tasksByBot[tap.botId]?.some((task) => task.key === tap.taskId);
-  return listed ? conversationRoute(state, { botId: tap.botId, key: tap.taskId }) : HOME;
+  // By the task alone: a newer engine names the bot by a code or the task's id (#6376).
+  const bot = Object.entries(state.tasksByBot).find(([, tasks]) =>
+    tasks.some((task) => task.key === tap.taskId),
+  );
+  return bot ? conversationRoute(state, { botId: bot[0], key: tap.taskId }) : HOME;
 }
 
 /** A main conversation can be opened before the gateway lists its session. */

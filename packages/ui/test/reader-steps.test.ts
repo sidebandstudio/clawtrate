@@ -190,6 +190,7 @@ describe("F-633: Previous and Next in the reader move through the task's files a
       createElement(ArtifactView, {
         file: A[0]!,
         bot: "Pip",
+        sender: "Pip",
         sentAt: null,
         phase: { status: "loading" },
         view: "preview",
