@@ -1060,11 +1060,23 @@ test("#4249: sending on Ask shows as Ask, says who approves, and today's emails 
   await expect(shown.getByTestId("access-send")).toHaveText("Ask");
   await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
   await expect(shown.getByText("Not available yet.")).toHaveCount(0);
+  // Save drafts' explanation says the same as the row (#6672).
+  const about = shown.getByRole("button", { name: "About Save drafts" });
+  await about.click();
+  await expect(shown.getByText(/^Google has one permission/)).toContainText(
+    "An email goes only when Send email is on Ask and you approve that email.",
+  );
+  await page.keyboard.press("Escape");
   await expect(
     shown.getByText("Only the person who connected this account can approve an email."),
   ).toBeVisible();
   await tab(page, "Otto").click();
   await expect(shown.getByTestId("access-send")).toHaveText("Off");
+  await about.click();
+  await expect(shown.getByText(/^Google has one permission/)).toHaveText(
+    "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it.",
+  );
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Back to Connections" }).click();
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   const rows = page.getByTestId("access-today").getByRole("listitem");
