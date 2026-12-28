@@ -1,0 +1,6 @@
+- figure "The picture didn't load. About this picture Try again The gateway timed out before the picture could be downloaded.":
+  - alert:
+    - text: The picture didn't load.
+    - button "About this picture" [expanded]
+    - button "Try again"
+    - note: The gateway timed out before the picture could be downloaded.
