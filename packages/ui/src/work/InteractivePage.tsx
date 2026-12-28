@@ -10,8 +10,18 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
-import { useClawtrateState } from "../bridge.tsx";
+import {
+  APP_NAME_MAX_CHARS,
+  gatewayStamp,
+  randomId,
+  type AppFrame,
+  type AppSession,
+  type ChatFile,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import { OpenAppContext, useSaving } from "../apps/AppCard.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
@@ -131,17 +141,21 @@ export const interactivePage = (file: ChatFile) =>
 // A version drawn in place of another starts, until it has values of its own, with `start`. While
 // `marking`, the person's pointer and keys go to marking, not to the page (`onMark`). One `away`
 // goes on starting under the version drawn in its place, where nothing reaches it, and says how
-// tall it is once it is drawn.
+// tall it is once it is drawn. One opened as an app has its records from `app`'s session, and with
+// `fills` it fills its place and scrolls there.
 export function PageSurface({
   source,
   title,
   result,
+  app,
+  fills = false,
   start,
   marking = false,
   away = false,
   pins,
   onClose,
   onHeight,
+  onControls,
   onMark,
   onStarted,
   onLate,
@@ -150,12 +164,16 @@ export function PageSurface({
   source: string;
   title: string;
   result?: string;
+  app?: AppSession;
+  fills?: boolean;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
   pins?: readonly Pin[];
   onClose: () => void;
   onHeight: (height: number) => void;
+  /** Whether the page has something to press or fill in. */
+  onControls?: (has: boolean) => void;
   onMark?: (report: MarkReport) => void;
   /** The page started. */
   onStarted?: () => void;
@@ -197,6 +215,7 @@ export function PageSurface({
   const startedNow = useEffectEvent(() => onStarted?.());
   const late = useEffectEvent(() => onLate?.());
   const failed = useEffectEvent(() => onFailed?.());
+  const controls = useEffectEvent((has: boolean) => onControls?.(has));
   const marks = useRef({ marking, pins: pins ?? [] });
   marks.current = { marking, pins: pins ?? [] };
   const pinKey = (pins ?? []).map((pin) => pin.key).join(",");
@@ -226,6 +245,7 @@ export function PageSurface({
     const frame = element.current;
     if (!frame || !runtime) return;
     let started = false;
+    let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
     function open() {
@@ -239,7 +259,8 @@ export function PageSurface({
             : {
                 source,
                 runtime: runtime!.worker,
-                kept: result === undefined ? [] : pageValues(result),
+                kept: result === undefined ? (app?.values() ?? []) : pageValues(result),
+                ...(app && { app: { connected: app.state.connected }, fills }),
               }),
           dark: styles.colorScheme === "dark",
           theme: {
@@ -278,6 +299,15 @@ export function PageSurface({
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
         open();
+        records?.close();
+        records =
+          app?.open((message) =>
+            frame.contentWindow?.postMessage({ openPage: true, ...message }, "*"),
+          ) ?? null;
+        return;
+      }
+      if (data.appWrite) {
+        records?.receive({ appWrite: data.appWrite });
         return;
       }
       if (data.escape) {
@@ -286,6 +316,7 @@ export function PageSurface({
       }
       if ("kept" in data) {
         if (result !== undefined) keepPageValues(result, data.kept);
+        else records?.receive({ kept: data.kept });
         return;
       }
       if (data.started && !up) {
@@ -329,6 +360,7 @@ export function PageSurface({
       } else if (Number.isFinite(data.height)) {
         clearTimeout(timeout);
         setSlow(false);
+        controls(data.controls === true);
         sized(Math.min(16000, Math.max(80, Math.ceil(data.height))));
       }
     }
@@ -342,12 +374,13 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
+      records?.close();
       clearTimeout(timeout);
       theme.disconnect();
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, result, error, runtime, attempt]);
+  }, [source, result, app, fills, error, runtime, attempt]);
   const note = (words: string) => (
     <p className="handed-note" role="status">
       {words}{" "}
@@ -399,9 +432,26 @@ const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
  */
 export function InteractivePage(props: { taskKey: string; file: ChatFile } & PageTools) {
   const { taskKey, file } = props;
+  const bridge = useBridge();
   const { connection, transcripts } = useClawtrateState();
   const transcript = transcripts[taskKey];
   useEditsTick();
+  const keepsApps =
+    connection.apps === true && connection.status === "connected" && connection.canManage;
+  // The page as it is, with what is set on it here.
+  const saveAsApp = async (page: ChatFile) => {
+    const stamp = gatewayStamp(connection);
+    const artifactId = page.artifactId!;
+    const looks = { icon: "box", tint: "blue" } as const;
+    const { appId } = await bridge.invoke({
+      ...{ type: "savePageAsApp", key: taskKey, artifactId, stamp },
+      ...{ name: titleOf(page).slice(0, APP_NAME_MAX_CHARS), ...looks },
+    });
+    const values = pageValues(pageResult(taskKey, artifactId));
+    if (values.length > 0)
+      await bridge.invoke({ type: "setAppValues", appId, writeId: randomId(), values, stamp });
+    return appId;
+  };
   const items = transcript?.items ?? NO_ITEMS;
   // Met before the page is drawn, so its notes are there on a new version from its first draw.
   const files = useMemo(() => meetVersions(pageFiles(items)), [items]);
@@ -422,6 +472,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
       latest={versions.at(-1)?.artifactId ?? null}
       transcript={transcript}
       revises={connection.pageRevisions === true}
+      {...(keepsApps && !props.onStop && { onSaveAsApp: saveAsApp })}
     />
   );
 }
@@ -490,6 +541,7 @@ function PageSheet({
   latest,
   transcript,
   revises,
+  onSaveAsApp,
   ...tools
 }: {
   taskKey: string;
@@ -505,6 +557,8 @@ function PageSheet({
   transcript: Transcript | undefined;
   /** The engine gives a bot the page its edits are for. Without that they can't be applied. */
   revises: boolean;
+  /** Makes an app of a version, and answers with its id. */
+  onSaveAsApp?: (file: ChatFile) => Promise<string>;
 } & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
@@ -525,6 +579,10 @@ function PageSheet({
   // Use the same initial viewport as preview_page for full-height layouts.
   // Pages with natural height shrink or grow to fit after the first paint.
   const [height, setHeight] = useState(720);
+  const [controls, setControls] = useState(false);
+  const [saved, setSaved] = useState<{ version: string | null; appId: string } | null>(null);
+  const [appNote, savingApp, saveApp] = useSaving();
+  const openApp = useContext(OpenAppContext);
   const [revision, restart] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
@@ -718,8 +776,37 @@ function PageSheet({
             <div className="interactive-tools">
               <span className="interactive-title">{title}</span>
               <span className="interactive-status" role="status">
-                {tools.note?.(shownFile)}
+                {appNote ??
+                  (saved?.version === version && !openApp ? "In Apps" : tools.note?.(shownFile))}
               </span>
+              {saved && saved.version === version
+                ? openApp && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      onClick={() => openApp(saved.appId)}
+                    >
+                      Open in Apps
+                    </button>
+                  )
+                : onSaveAsApp &&
+                  controls &&
+                  drawn !== null && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      aria-disabled={savingApp || undefined}
+                      onClick={() =>
+                        saveApp(async () =>
+                          setSaved({ version, appId: await onSaveAsApp(shownFile) }),
+                        )
+                      }
+                    >
+                      Save as app
+                    </button>
+                  )}
               {tools.onStop && (
                 <button
                   type="button"
@@ -840,6 +927,7 @@ function PageSheet({
                           else markOff();
                         }}
                         onHeight={setHeight}
+                        onControls={setControls}
                         onMark={(report) => {
                           if ("hover" in report) setHover(report.hover);
                           else if ("pinned" in report) {
