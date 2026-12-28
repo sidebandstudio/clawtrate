@@ -33,7 +33,7 @@ const view = (apps: AppSummary[]) => {
   return createElement(AppsView, {
     ...{ state, nav: { app: "gym", chat: true }, onNav: none, onClose: none, onChat: none },
     ...{ onCloseChat: none, onMade: none, interactive: true, narrow: false, phone: false },
-    ...{ openBot: null, strip: null },
+    ...{ openBot: null, strip: null, request: null, onRequest: none },
   });
 };
 
