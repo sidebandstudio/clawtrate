@@ -23,7 +23,8 @@ import {
   type ArtifactPhase,
   type ArtifactRequest,
 } from "./ArtifactReader.tsx";
-import { comparisonKind } from "./artifact.ts";
+import { ARTIFACT_WORDS, comparisonKind } from "./artifact.ts";
+import { visibleText } from "./compare.ts";
 import { collect, isShown, type Shown } from "./content.ts";
 import { folderOf } from "./files-format.ts";
 import type { Handed } from "./reader-steps.ts";
@@ -59,22 +60,25 @@ async function readNow(
   bridge: ClawtrateBridge,
   from: { botId: string; key: string },
   { path, name, size }: { path: string; name: string; size: number | null },
-): Promise<{ read: Shown; content: Content } | { words: string }> {
+): Promise<{ read: Shown; content: Content } | { words: string; retry: boolean }> {
   const read = await bridge
     .invoke({ type: "readWorkspaceFile", ...from, path, size })
     .then((answer) => collect(bridge, answer))
     .catch(() => null);
   if (read && isShown(read)) {
     const content = textPhase(name, read);
-    return content ? { read, content } : { words: COMPARE_WORDS.notText(name) };
+    return content ? { read, content } : { words: COMPARE_WORDS.notText(name), retry: false };
   }
-  if (read?.status === "missing") return { words: COMPARE_WORDS.gone(name) };
-  if (read?.status !== "cannot-show") return { words: COMPARE_WORDS.failed(name) };
+  // As the pane says it of a file that isn't there any more, or that it may not read.
+  if (read?.status === "failed" && read.retryable === false)
+    return { words: `${ARTIFACT_WORDS.failed(visibleText(name))} ${read.message}`, retry: false };
+  if (read?.status !== "cannot-show") return { words: COMPARE_WORDS.failed(name), retry: true };
   return {
     words:
       (read.facts.size ?? 0) > MAX_TRANSFER_BYTES
         ? COMPARE_WORDS.tooLong
         : COMPARE_WORDS.notText(name),
+    retry: false,
   };
 }
 
@@ -153,7 +157,7 @@ export function useWorkspaceCompare({
       filesIn(bridge, botId, folderOf(path)).catch(() => null),
     ]);
     if (mine !== generation.current) return;
-    if ("words" in opened) return setStage({ kind: "none", words: opened.words, retry: true });
+    if ("words" in opened) return setStage({ kind: "none", ...opened });
     if (found === null)
       return setStage({ kind: "none", words: COMPARE_WORDS.notFound, retry: true });
     const { read: now, content } = opened;

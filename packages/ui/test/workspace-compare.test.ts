@@ -7,6 +7,7 @@ import {
   type TaskFile,
   type Transcript,
 } from "@clawtrate/core";
+import { FILE_GONE } from "@clawtrate/engine/wire";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { stampTime } from "../src/format.ts";
@@ -71,7 +72,8 @@ async function library(held: Record<string, Held>) {
           transfer: transfer(text),
         };
       }
-      if (!held[path]) return { status: "missing", facts: null };
+      // As the engine's client says it.
+      if (!held[path]) return { status: "failed", message: FILE_GONE, retryable: false };
       const { text, at } = held[path];
       return {
         ...{
@@ -236,7 +238,7 @@ it("#6743: a file edited while it was open is compared as it is now, on the side
   }
 });
 
-it("#6743: a file removed while it was open says so and isn't compared, until it is there again", async () => {
+it("#6743: a file removed while it was open, or once it was listed, is said to be gone as the pane says it", async () => {
   const held = folder();
   const pane = await library(held);
   await pane.press(/^Parcel's workspace/);
@@ -246,13 +248,16 @@ it("#6743: a file removed while it was open says so and isn't compared, until it
   delete held["plans/beds.md"];
   await pane.press(/^Compare beds\.md with another file$/);
   expect(pane.choices()).toEqual([]);
-  expect(pane.words()).toContain("beds.md no longer exists.");
+  expect(pane.words()).toContain(`Couldn't open beds.md. ${FILE_GONE}`);
+  // It says a second try would find the same.
+  expect(pane.find(/^Try again$/)).toBeUndefined();
+  await pane.press(/^Cancel$/);
   held["plans/beds.md"] = beds;
-  await pane.press(/^Try again$/);
+  await pane.press(/^Compare beds\.md with another file$/);
   // The one chosen can go as well, after it was listed.
   delete held["plans/paths.md"];
   await pane.press(/^paths\.md/);
-  expect(pane.words()).toContain("paths.md no longer exists.");
+  expect(pane.words()).toContain(`Couldn't open paths.md. ${FILE_GONE}`);
   await pane.press(/^Close comparison$/);
   expect(pane.bodyHidden()).toBe(false);
 });
