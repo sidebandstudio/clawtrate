@@ -246,7 +246,7 @@ export function FilesTab({
   onShowInChat: ((step: StepRef, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: ((rowId: string) => void) | undefined;
-  /** "Show request" on a file's change: the message its run started from. */
+  /** "Show request" on a file's change: the request before that change. */
   onShowRequest?: ((itemId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
   onPathChange: (path: string | null) => void;

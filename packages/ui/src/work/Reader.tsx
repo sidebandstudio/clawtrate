@@ -170,7 +170,7 @@ export function Reader({
   onBack: () => void;
   /** Null while the chat draws no steps, with Show commands off (#3888). */
   onShowInChat: ((step: StepRef) => void) | null;
-  /** Goes to the message a change's run started from, by its item's id. */
+  /** Goes to the request before the change, by its item's id. */
   onShowRequest?: ((itemId: string) => void) | undefined;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
@@ -773,7 +773,6 @@ export function Reader({
         >
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
-              key={changeIds(changes)}
               bridge={bridge}
               engine={engine}
               taskKey={source.key}
@@ -1208,7 +1207,29 @@ const actionTitle = (source: FileSource, name: string) =>
 
 const TIME_ONLY = "Only the time of this change was recorded.";
 
-export function ChangesView({
+type ChangesProps = {
+  bridge: ClawtrateBridge;
+  engine: boolean;
+  taskKey: string;
+  path: string;
+  name: string;
+  changes: FileSource[];
+  checkout: boolean;
+  focusStep: StepRef | null;
+  onShowInChat: ((step: StepRef) => void) | null;
+  /** The task's messages and calls, in the order the engine recorded. */
+  transcript?: Transcript | undefined;
+  onShowRequest?: ((itemId: string) => void) | undefined;
+  now: number;
+};
+
+/** A different task or file can reuse every run and call ID. Leave its reads behind too. */
+export function ChangesView(props: ChangesProps) {
+  const key = JSON.stringify([props.taskKey, props.path, changeIds(props.changes)]);
+  return <ChangesList key={key} {...props} />;
+}
+
+function ChangesList({
   bridge,
   engine,
   taskKey,
@@ -1221,21 +1242,7 @@ export function ChangesView({
   transcript,
   onShowRequest,
   now,
-}: {
-  bridge: ClawtrateBridge;
-  engine: boolean;
-  taskKey: string;
-  path: string;
-  name: string;
-  changes: FileSource[];
-  checkout: boolean;
-  focusStep: StepRef | null;
-  onShowInChat: ((step: StepRef) => void) | null;
-  /** The task's, whose runs say which request each change belongs to. */
-  transcript?: Transcript | undefined;
-  onShowRequest?: ((itemId: string) => void) | undefined;
-  now: number;
-}) {
+}: ChangesProps) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
     changes.map((source) => ({ source, hunks: null, state: "loading" })),
   );
@@ -1307,6 +1314,10 @@ export function ChangesView({
   }, [focusStep, steps]);
 
   const requestPrefix = useId();
+  const requests = useMemo(
+    () => (engine ? changes.map((source) => changeRequest(transcript, taskKey, source)) : []),
+    [engine, changes, transcript, taskKey],
+  );
   const both = steps.length > 0 && checkout;
   // The engine keeps when a file changed, not what it held before. A difference is never worked out
   // from the file as it is now. Said once every change is read: for all of them, or on its own row.
@@ -1329,7 +1340,7 @@ export function ChangesView({
           {steps.map((change, index) => {
             const counts = change.hunks ? patchCounts(change.hunks) : null;
             const head = actionTitle(change.source, name);
-            const request = engine ? changeRequest(transcript, change.source.runId) : null;
+            const request = requests[index];
             const asked = request?.itemId ?? null;
             const description = request ? `${requestPrefix}-request-${index}` : undefined;
             return (

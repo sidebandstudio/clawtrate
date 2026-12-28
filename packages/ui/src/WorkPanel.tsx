@@ -147,7 +147,7 @@ export const WorkPanel = memo(function WorkPanel({
   onShowInChat: ((step: StepRef, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
-  /** "Show request" on a file's change: the message its run started from. */
+  /** "Show request" on a file's change: the request before that change. */
   onShowRequest?: (itemId: string) => void;
   onFilePath: (path: string | null) => void;
   /**

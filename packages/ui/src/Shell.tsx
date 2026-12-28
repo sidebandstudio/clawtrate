@@ -2346,7 +2346,8 @@ export function Shell({
       const still = stillOnMachine;
       const reveal = () => {
         if (!still()) return;
-        const found = taskKey !== null && revealStep(taskKey, call);
+        const here = () => still() && shownTranscript.current?.sessionKey === taskKey;
+        const found = taskKey !== null && revealStep(taskKey, call, here);
         sayInChat(found ? SHOWING_STEP : NOT_IN_CHAT, still);
         if (found) setBackTo({ path: from.path, step });
       };

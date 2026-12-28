@@ -2,6 +2,7 @@
 // was recorded of the change. Mounted through the real pane on a stand-in bridge. Every name is
 // made up.
 import {
+  fileChanges,
   initialState,
   newRun,
   type ClawtrateBridge,
@@ -13,6 +14,7 @@ import { createElement } from "react";
 import { expect, it, vi } from "vitest";
 import { requestRow, revealFileRow } from "../src/work/change-request.ts";
 import { revealStep, type StepRef } from "../src/work/links.tsx";
+import { ChangesView } from "../src/work/Reader.tsx";
 import { FilesTab } from "../src/work/FilesTab.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -20,9 +22,9 @@ setUpRailWorld();
 
 const PATH = "beds.md";
 /** A run's edit of the file, whose call shares its id with every other run's. */
-const edit = (at: number) =>
+const edit = (at: number, call = "call_1") =>
   ({
-    ...{ id: "tool:call_1", kind: "tool", title: "Edit", toolName: "edit", toolCallId: "call_1" },
+    ...{ id: `tool:${call}`, kind: "tool", title: "Edit", toolName: "edit", toolCallId: call },
     ...{ status: "done", startedAt: at, endedAt: at, argsText: null },
     files: { paths: [PATH], created: null },
   }) as unknown as Step;
@@ -36,11 +38,15 @@ const said = (id: string, text: string) => ({
   blocks: [{ kind: "text", text }],
 });
 
+type FollowUp = Pick<
+  Transcript["items"][number],
+  "steered" | "intoRun" | "followsCall" | "steerWaiting"
+>;
 let tasks = 0;
 /** The file's Changes, newest first, with the patch recorded for each run in `patches`. */
 async function changesOf(
   runs: ReturnType<typeof run>[],
-  items: ReturnType<typeof said>[],
+  items: (ReturnType<typeof said> & FollowUp)[],
   patches: Record<string, string> = {},
   commands = false,
 ) {
@@ -81,7 +87,13 @@ async function changesOf(
       };
     },
   } as unknown as ClawtrateBridge;
-  const transcript = { sessionKey: taskKey, runs, items, hasMore: false } as unknown as Transcript;
+  const transcript = {
+    sessionKey: taskKey,
+    status: "ready",
+    runs,
+    items,
+    hasMore: false,
+  } as unknown as Transcript;
   const shown: string[] = [];
   const steps: StepRef[] = [];
   let tree!: Renderer;
@@ -148,6 +160,93 @@ it("#6746: a file edited in two requests names each one's own words, goes back t
   expect(pane.ways().map((ways) => ways.length)).toEqual([1, 1]);
   for (const [way] of pane.ways()) await act(() => (way!.onClick as () => void)());
   expect(pane.shown).toEqual(["m2", "m1"]);
+});
+
+it("#6746: two changes in one run lead to the messages before each call, even at the same time", async () => {
+  const turn = { ...run("r1", 1, "m1"), steps: [edit(1), edit(1, "call_2")] };
+  const steer = { steered: true, intoRun: "r1", followsCall: "call_1" };
+  const pane = await changesOf(
+    [turn],
+    [
+      said("m1", "Write the list."),
+      { ...said("m2", "Add beans."), ...steer },
+      { ...said("m3", "Later."), ...steer, followsCall: "call_2" },
+      { ...said("m4", "Other run."), ...steer, intoRun: "r2" },
+      { ...said("m5", "Still waiting."), ...steer, steerWaiting: true },
+    ],
+    {},
+    true,
+  );
+  expect(pane.rows()).toEqual([["After “Add beans.”"], ["Run for “Write the list.”"]]);
+  for (const ways of pane.ways())
+    for (const button of ways) await act(() => (button.onClick as () => void)());
+  expect(pane.shown).toEqual(["m2", "m1"]);
+  expect(pane.steps.map((step) => step.stepId)).toEqual(["tool:call_2", "tool:call_1"]);
+});
+
+it("#6746: a missing call leaves the follow-up’s place unknown instead of linking the wrong message", async () => {
+  const steer = { steered: true, intoRun: "r1", followsCall: "missing" };
+  const pane = await changesOf(
+    [run("r1", 1, "m1")],
+    [said("m1", "Write the list."), { ...said("m2", "Add beans."), ...steer }],
+  );
+  expect(pane.rows()).toEqual([["The order of these messages and changes isn't known."]]);
+  expect(pane.ways()).toEqual([[]]);
+});
+
+it("#6746: reused run and call IDs cannot carry a request or a late difference into another task", async () => {
+  const runs = [{ ...run("r1", 1, "m1"), steps: [edit(1), edit(2, "call_2")] }];
+  const transcript = (sessionKey: string) =>
+    ({
+      sessionKey,
+      status: "ready",
+      runs,
+      items: [said("m1", `Write ${sessionKey}.`)],
+    }) as unknown as Transcript;
+  const changes = fileChanges(transcript("first"), PATH);
+  const read = (word: string) => ({
+    status: "available",
+    raw: { result: { details: { patch: `@@ -1 +1 @@\n-Beans\n+${word}\n` } } },
+  });
+  let finish!: () => void;
+  let resume!: () => void;
+  const late = new Promise<void>((resolve) => (finish = resolve));
+  const held = new Promise<void>((resolve) => (resume = resolve));
+  const bridge = {
+    async invoke({ key, stepId }: { key: string; stepId: string }) {
+      if (key === "first" && stepId === "tool:call_1") await late;
+      if (key === "second") await held;
+      return read(key);
+    },
+  } as unknown as ClawtrateBridge;
+  const draw = (taskKey: string, shown: Transcript) =>
+    createElement(ChangesView, {
+      ...{ taskKey, transcript: shown, bridge, engine: true, path: PATH, name: PATH, changes },
+      ...{ checkout: false, focusStep: null, onShowInChat: null, now: 3 },
+      onShowRequest() {},
+    });
+  let tree!: Renderer;
+  await act(async () => void (tree = create(draw("first", transcript("first")))));
+  const visible = () =>
+    tree.root
+      .findAll(({ props }) => props.className === "change-note" || props.className === "lc")
+      .map(textOf)
+      .join(" ");
+  expect(visible()).toContain("added: first");
+  await act(async () => tree.update(draw("second", transcript("first"))));
+  expect(visible()).not.toContain("first");
+  expect(tree.root.findAllByProps({ children: "Show request" })).toHaveLength(0);
+  await act(async () => tree.update(draw("second", transcript("second"))));
+  await act(async () => resume());
+  await act(async () => finish());
+  expect(visible()).not.toContain("first");
+  expect(visible()).toContain("Write second.");
+  expect(tree.root.findAllByProps({ className: "lc" }).map(textOf)).toEqual([
+    "removed: Beans",
+    "added: second",
+    "removed: Beans",
+    "added: second",
+  ]);
 });
 
 it("#6746: a recorded difference is shown, and only the change without one says so", async () => {
@@ -253,8 +352,28 @@ it("#6746: Show request reaches each message and Show in chat reaches that run�
     }
     expect(requestRow(main, pane.transcript, "another-task", "m1")).toBeNull();
     expect(requestRow(main, pane.transcript, pane.taskKey, "gone")).toBeNull();
+    const loading = { ...pane.transcript, status: "loading" as const };
+    expect(requestRow(main, loading, pane.taskKey, "m1")).toBeNull();
+    const cleared = { ...pane.transcript, items: [] };
+    expect(requestRow(main, cleared, pane.taskKey, "m1")).toBeNull();
     expect(scrolled).toEqual(["question2", "question1"]);
     expect(focused).toEqual(["question2", "step2", "question1", "step1"]);
+
+    // The task can change while the fold opens, even to the same run and call IDs.
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (work: () => void) => frames.push(work));
+    let current = pane.taskKey;
+    const here = () => current === pane.taskKey;
+    const call = { id: "call_1", runId: "r1" };
+    expect(revealStep(pane.taskKey, call, here)).toBe(true);
+    frames.shift()!();
+    current = "another-task";
+    main.innerHTML = `<div class="transcript">${row(1)}</div>`;
+    const other = main.querySelector<HTMLElement>("#step1")!;
+    other.focus = () => void focused.push("another task");
+    frames.shift()!();
+    expect(focused).not.toContain("another task");
+    expect(revealStep(pane.taskKey, call, here)).toBe(false);
 
     // Another task's chat, with a call of the same id: no change of this task leads there.
     main.innerHTML = `<div class="transcript">${row(9)}</div>`;
