@@ -19,7 +19,7 @@ const other = { botId: "other", role: "Compare" };
 const changed =
   "The team or its chat changed. Check the original team chat before running this routine again.";
 
-function scheduled() {
+function scheduled(twoHelpers = false) {
   const path = recordPath();
   let record = testRecord(path, { newId: randomUUID });
   let at = Date.UTC(2026, 11, 27, 15);
@@ -42,7 +42,7 @@ function scheduled() {
     name: "Review",
     route: "open",
     leadBotId: botId,
-    members: [lead, checker],
+    members: twoHelpers ? [lead, checker, other] : [lead, checker],
   });
   const taskId = ok("botTeam.chat", { teamId });
   const second = ok("botTeam.chat", { teamId });
@@ -92,6 +92,7 @@ function scheduled() {
     removeHelper: () =>
       ok("bot.settle", { botId: checker.botId, work: "remove", ok: true, entry: "checker-1" }),
     restoreHelper: () => ok("bot.settle", { botId: checker.botId, work: "restore", ok: true }),
+    tick,
     advanceTo: (time: number) => {
       at = time;
     },
@@ -617,6 +618,43 @@ it("#6783: Pause pressed while the helper is gone lasts through every Undo, unti
   expect(p.run("checkin.enable").status).toBe("accepted");
   expect(p.get()).toMatchObject({ enabled: true, pausedReason: null, nextRunAt: due });
 });
+
+it("#6783: Pause leaves an unrelated team hold and its change id alone", () => {
+  const p = scheduled();
+  p.ok("task.archive", { taskId: p.taskId });
+  expect(p.due()).toEqual([0, 0]);
+  const held = p.get();
+  expect(held.pausedReason).toBe("team");
+  expect(p.run("checkin.disable").made).toEqual([]);
+  expect(p.get()).toEqual(held);
+});
+
+it.each(["Pause", "an outdated Undo"])(
+  "#6783: with two helpers gone, %s determines whether the next slot runs after both return",
+  (action) => {
+    const p = scheduled(true);
+    const due = p.get().nextRunAt!;
+    p.removeHelper();
+    p.ok("bot.settle", { botId: other.botId, work: "remove", ok: true, entry: "other-1" });
+    const pause = action === "Pause";
+    const result = p.run("checkin.disable", pause ? {} : { ifChange: "old-resume" });
+    expect(result.status).toBe("accepted");
+    p.restart();
+    p.ok("bot.settle", { botId: other.botId, work: "restore", ok: true });
+    expect(p.get()).toMatchObject({ enabled: false, nextRunAt: null });
+    p.restoreHelper();
+    p.advanceTo(due);
+    expect(p.tick()).toBe(pause ? 0 : 1);
+    expect(p.tick()).toBe(0);
+    if (pause) {
+      expect(p.get()).toMatchObject({ enabled: false, nextRunAt: null });
+      expect(p.read("checkin.runs")).toMatchObject({ value: { runs: [] } });
+      expect(p.last()).toBeUndefined();
+    } else {
+      expect(p.last()?.status).toBe("queued");
+    }
+  },
+);
 
 it("#6783: a one-time team report due during the deletion stays off after Undo", () => {
   const p = scheduled();

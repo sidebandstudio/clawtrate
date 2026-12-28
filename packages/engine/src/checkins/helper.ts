@@ -5,12 +5,18 @@ import { hashText } from "../bots/files.ts";
 import type { Command, NewEvent, StateView } from "../types.ts";
 import { endWaitingRuns } from "../turns/commands.ts";
 import { nextRun } from "./schedule.ts";
-import { toCheckIn } from "./state.ts";
+import { type CheckIn, toCheckIn } from "./state.ts";
 import { CHANGED as TEAM_CHANGED, teamHold } from "./team-target.ts";
 
 export const HELPER_ROUTINES = `bot_id <> :bot AND enabled = 1 AND target = 'one-task' AND team_target IS NOT NULL
   AND task_id IN (SELECT task_id FROM bot_team_chats c JOIN bot_team_members m
     ON m.team_id = c.team_id WHERE m.bot_id = :bot)`;
+
+/** Only a helper deletion prefixes the change id with the removal's hash. An explicit
+ * Pause can still stop that automatic restart, once, from the app or the lead's tool. */
+export const canPause = (routine: CheckIn): boolean =>
+  routine.enabled ||
+  (routine.pausedReason === "team" && /^[a-f0-9]{64}:/.test(routine.changeId ?? ""));
 
 /** Take the deletion's identity before a restore clears it. The change id belongs to just
  * this pause. An edit, an earlier hold or a personal pause can't have this removal's mark. */

@@ -12,6 +12,7 @@ import {
   type RoutineScheduleKind,
   type TaskLine,
 } from "../wire/frames.ts";
+import { canPause } from "./helper.ts";
 import { CHECKIN_DECIDERS, clockTime, lineZone, restoreBlocked } from "./commands.ts";
 import {
   BOT_MIN_EVERY_MS,
@@ -222,7 +223,7 @@ function changeOf(
   const payload: Payload = { checkInId: checkIn.id };
   switch (change) {
     case "paused":
-      return checkIn.enabled ? { payload } : { refused: ALREADY_PAUSED };
+      return canPause(checkIn) ? { payload } : { refused: ALREADY_PAUSED };
     case "resumed":
       if (checkIn.enabled) return { refused: ALREADY_ON };
       return checkIn.pausedReason === "imported" ? { refused: CAME_OVER } : { payload };
