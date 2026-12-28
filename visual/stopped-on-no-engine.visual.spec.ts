@@ -151,13 +151,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     for (const [name, words, by] of [
-      ["ended", LINE, undefined],
+      ["ended", LINE, { you: true }],
       ["team", TEAM, { name: "Wren" }],
     ] as const)
       test(`#6832: a run that ended on the no says so once, as plain to read as a message: ${name}`, async ({
         page,
       }) => {
-        const chat = await show(page, record({ ...REFUSED, ...(by && { answeredBy: by }) }));
+        const chat = await show(page, record({ ...REFUSED, answeredBy: by }));
         const line = chat.getByTestId("stopped-on-no");
         await expect(line).toHaveText(words);
         await expect(chat.getByTestId("no-reply")).toHaveCount(0);

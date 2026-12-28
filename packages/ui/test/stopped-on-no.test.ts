@@ -42,7 +42,11 @@ const asked: AgentRequest = {
   ...{ status: "open", answer: null, createdAt: 20, itemId: "i1" },
   action: { kind: "command", command: "ls beds" },
 };
-const refused = { status: "answered", answer: { optionId: "decline" }, answeredAt: 30 };
+/** As the engine sends the person their own no in a team. */
+const refused = {
+  ...{ status: "answered", answer: { optionId: "decline" }, answeredAt: 30 },
+  answeredBy: { you: true as const },
+};
 const { itemId: _, ...unnamed } = asked;
 
 const message = (more: Partial<Message> & Pick<Message, "id" | "role" | "text">): Message => ({
@@ -163,12 +167,18 @@ it("#6832: a run that ended on the person's no says so once, also with words fro
   }
 });
 
-it("#6832: with a team, someone else's no isn't said to be yours", () => {
-  const by = (you?: true) => ({
-    request: { ...asked, ...refused, answeredBy: { name: "Wren", ...(you && { you }) } },
-  });
-  expect(ending(record(by()))).toContain(ELSES);
-  expect(ending(record(by(true)))).toContain(LINE);
+it("#6832: a no is said to be yours only where the record says so: never someone else's, nor one nobody is named for", () => {
+  const { answeredBy: _by, ...unsaid } = refused;
+  const said = (request: AgentRequest) => {
+    const words = ending(record({ request }));
+    expect(count(words, "so Juniper stopped")).toBe(1);
+    return words;
+  };
+  expect(said({ ...asked, ...refused, answeredBy: { name: "Kit", you: true } })).toContain(LINE);
+  for (const answeredBy of [{ name: "Wren" }, { owner: true }, { unknown: true }] as const)
+    expect(said({ ...asked, ...refused, answeredBy })).toContain(ELSES);
+  // A phone given to nobody said no before the team began, and Kit, who joined later, reads it.
+  expect(said({ ...asked, ...unsaid })).toContain(ELSES);
 });
 
 it("#6832: the line that says what to do next is in the colour of ordinary text, and a quiet one stays faint", () => {

@@ -1270,7 +1270,8 @@ function endedOnNo(
     ) ||
     requests.some((request) => drawnAs(request) === "question" && request.createdAt >= at);
   if (wentOn) return undefined;
-  return no.answeredBy && !no.answeredBy.you ? "other" : "you";
+  // Theirs only where the engine says so: a no from before a team began names nobody.
+  return no.answeredBy?.you === true ? "you" : "other";
 }
 
 /**
