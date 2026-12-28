@@ -878,7 +878,13 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.disable"(state, command, newId) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
-    if (!checkIn.enabled || superseded(state, checkIn.id, command)) return NOTHING;
+    if (superseded(state, checkIn.id, command)) return NOTHING;
+    if (!checkIn.enabled) {
+      if (checkIn.pausedReason !== "team") return NOTHING;
+      // Its team still holds it. A change of its own keeps an Undo of a deleted helper from turning
+      // it on (`helper.ts`).
+      return { events: [changed(checkIn, { changeId: newId() })], effects: [] };
+    }
     const reason = command.payload.pausedReason === "imported" ? "imported" : "person";
     const fields = { enabled: false, pausedReason: reason, nextRunAt: null, changeId: newId() };
     return { events: [changed(checkIn, fields)], effects: [] };
