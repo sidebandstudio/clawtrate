@@ -130,6 +130,25 @@ test.describe("Apps, what isn't in", () => {
     await expect(item).toHaveValue("Rice");
   });
 
+  for (const app of ["app-workouts", "app-shopping"]) {
+    test(`#6634: discarding an entry in ${app} leaves the form quiet`, async ({ page }) => {
+      await openFixture(page, ALONE("offline", app));
+      await expect(surface(page).getByText("Not connected")).toBeVisible();
+      const frame = inside(page);
+      const shopping = app === "app-shopping";
+      const milk = frame.getByRole("checkbox", { name: "Oat milk" });
+      if (shopping) await milk.check();
+      else await frame.getByRole("button", { name: "Log set" }).click();
+      await surface(page).getByRole("button", { name: "Discard" }).click();
+      if (shopping) await expect(milk).not.toBeChecked();
+      else {
+        await frame.getByRole("button", { name: "More reps" }).click();
+        await expect(frame.getByLabel("Reps", { exact: true })).toHaveValue("5");
+      }
+      await expect(frame.locator("#said")).toBeHidden();
+    });
+  }
+
   test("#6634: an entry that fails while connected offers retry and discard", async ({ page }) => {
     await openFixture(page, ALONE("unsaved"));
     const bar = page.getByRole("group", { name: "1 entry not saved" });
