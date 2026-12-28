@@ -20,6 +20,7 @@ import {
 } from "@clawtrate/core";
 import { OpenAppContext, useSaving } from "../apps/AppCard.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { CardEnvContext } from "../cards/context.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
@@ -434,8 +435,13 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   const { connection, transcripts } = useClawtrateState();
   const transcript = transcripts[taskKey];
   useEditsTick();
+  const othersChat = useContext(CardEnvContext)?.othersChat;
   const keepsApps =
-    connection.apps === true && connection.status === "connected" && connection.canManage;
+    connection.apps === true &&
+    connection.status === "connected" &&
+    connection.canManage &&
+    !othersChat &&
+    !connection.onlyReads;
   // The page as it is, with what is set on it here. Its file names its app from then on.
   const saveAsApp = (artifactId: string) =>
     bridge.invoke({

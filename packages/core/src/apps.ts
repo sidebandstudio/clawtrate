@@ -17,6 +17,7 @@ export const MAX_APP_RECORD_BYTES = 16 * 1024;
 export const MAX_APP_RECORDS = 20_000;
 /** The most changes one write makes, all or none of them. */
 export const MAX_APP_OPS = 50;
+export const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
 export const MAX_APP_VERSIONS = 50;
 /** The most records an app is sent at once; an engine may send fewer. */
 export const APP_RECORDS_PAGE = 200;
@@ -133,7 +134,7 @@ export interface AppSummary {
   version: number;
   /** A version a bot proposes, which waits for a person. */
   proposed: number | null;
-  /** Counts the changes of its records: another number says there is something to read. */
+  /** Advances when a record changes or the shape grows. */
   changed: number;
   updatedAt: number;
 }
@@ -217,7 +218,7 @@ export interface AppRecordsPage {
 
 /**
  * What changed after a change: the records as they are now, and those removed. `changed` is how far
- * it reads, which can be short of the app's newest. `reset`: too long ago, so all are read again.
+ * it reads, which can be short of the app's newest. `reset`: the shape grew or the changes expired. Read all records again.
  */
 export type AppChangesRead =
   | { reset: true }
@@ -307,5 +308,5 @@ export function appOpsOf(value: unknown): AppOp[] | null {
       ops.push({ op, id, revision: each.revision as number });
     } else return null;
   }
-  return ops;
+  return utf8Length(JSON.stringify(ops)) <= MAX_APP_WRITE_BYTES ? ops : null;
 }

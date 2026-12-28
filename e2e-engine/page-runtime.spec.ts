@@ -910,6 +910,8 @@ test("#6634: an app's page asks for changes of its records alone, and can't floo
     ask({ n: 107, ops: Array(${MAX_APP_OPS + 1}).fill(add) });
     ask({ n: "108", ops: [add] });
     ask({ n: 109, ops: [{ op: "remove", id: "x".repeat(65) }] });
+    const large = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ["k" + i, "é".repeat(4000)]));
+    ask({ n: 110, ops: Array(${MAX_APP_OPS}).fill({ ...add, values: large }) });
     ask(null); ask(7);
     postMessage({ kept: 7, appRecords: { changed: [] }, appReply: { n: 1, ids: [] } });
     const said = [];
