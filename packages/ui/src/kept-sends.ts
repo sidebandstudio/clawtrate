@@ -53,10 +53,10 @@ export type KeptSend = {
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
   /**
-   * Edit took it out, and its words go into the draft in the next write (#6623): how long the draft
-   * was on the disk before that. `true` once the next start found them there.
+   * Its words go back into the draft in the next write (#6623): how long the draft
+   * was on disk before that, counting a blank as empty. A boolean once the next start checked it.
    */
-  into?: number | true;
+  into?: number | boolean;
   /**
    * A new bot's first request (#6638): when its engine made that bot. Its id may be another bot's
    * by the next start, which is never given these words (`endSends`).
@@ -238,12 +238,14 @@ export function keepSend(key: string, send: KeptSend) {
 
 /** `send` as it is kept while its words go into the draft `home`: no longer than before, for a full store. */
 function goingInto(home: string, { emptied: _, ...send }: KeptSend): KeptSend {
-  return { ...send, into: keptDraft(home).length };
+  const words = keptDraft(home);
+  return { ...send, into: words.trim() ? words.length : 0 };
 }
 /** Whether the words of `send` got into the draft `home` before the app ended (`into`). */
 function gotInto(home: string, { into, text }: KeptSend): boolean {
+  if (typeof into !== "number") return into === true;
   const words = keptDraft(home);
-  return into === true || (words.length !== into && words.includes(text.trim()));
+  return words.length !== into && words.includes(text.trim());
 }
 
 function put(name: string, send: KeptSend): boolean {
@@ -580,7 +582,7 @@ async function recoverOnce(
       return false;
     }
     const said = settle(send, became, isBehind(keys, send), (home) => {
-      if (send.edit !== undefined) put(name, goingInto(home, send));
+      if (send.edit !== undefined || send.said) put(name, goingInto(home, send));
     });
     unwritten.delete(send.id);
     if (said === null) {
@@ -600,7 +602,6 @@ async function recoverOnce(
     return true;
   };
   const recover = async (name: string, send: KeptSend): Promise<boolean> => {
-    if (!send.said && !send.newTask) ids.add(send.id);
     if (here.has(send.id)) {
       again.add(send.id);
       return false;
@@ -616,6 +617,29 @@ async function recoverOnce(
     const now = again.delete(send.id) ? read(name) : null;
     return now === null ? known : recover(name, now);
   };
-  const all = await Promise.all(keptFor(keys).map(({ name, send }) => recover(name, send)));
+  const pending = keptFor(keys);
+  for (const { send } of pending) if (!send.said && !send.newTask) ids.add(send.id);
+  // Finish interrupted writes first. Otherwise an earlier message can put identical words
+  // into the draft, or be left behind a later one if this start also ends mid-write.
+  const writing = pending.filter(({ send }) => send.into !== undefined);
+  if (writing.length > 1) {
+    // Save each answer against the same draft before any of these can change it.
+    for (const { name, send } of writing) {
+      if (typeof send.into !== "number") continue;
+      if (here.has(send.id)) return false;
+      let saved = false;
+      await alone(send.id, () => {
+        const current = read(name);
+        if (!current || typeof current.into !== "number") return;
+        const into = !unwritten.has(send.id) && gotInto(keys[0]!, current);
+        saved = put(name, { ...current, into });
+        if (saved) send.into = into;
+      });
+      if (!saved) return false;
+    }
+  }
+  for (const { name, send } of writing.reverse()) if (!(await recover(name, send))) return false;
+  const rest = pending.filter(({ send }) => send.into === undefined);
+  const all = await Promise.all(rest.map(({ name, send }) => recover(name, send)));
   return all.every(Boolean);
 }

@@ -417,7 +417,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
    * The app as it starts on what the storage has. `engine.took`: the message is out of its chat.
    * While `engine.away`, it says nothing of it.
    */
-  async function startApp(engine: { took: boolean; away?: boolean }) {
+  async function startApp(engine: { took: boolean; away?: boolean; text?: string }) {
     const window = await openWindow();
     const { BridgeProvider } = await import("../src/bridge.tsx");
     const { ThreadLinksContext } = await import("../src/ThreadLink.tsx");
@@ -443,7 +443,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
         case "takeBackMessage":
           if (!command.look) engine.took = true;
           return {
-            text: QUOTED,
+            text: engine.text ?? QUOTED,
             ...{ attachments: [file("north"), file("south")], at: 1_000 },
           };
         case "findSent":
@@ -636,6 +636,61 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     },
     60_000,
   );
+
+  it.each([
+    ["And west gate", false],
+    ["And west", false],
+    ["And west", true],
+  ] as const)(
+    "#6623: recovering “%s” cannot stand in for a separate Edit of “And west” (both interrupted: %s)",
+    async (earlier, both) => {
+      const common = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+      const said = { title: "Back in the box", reason: null };
+      const state = both ? { edit: "m1", into: 0 } : { emptied: true, said };
+      const first = { ...common, id: "s1", at: 1, ...state, text: earlier };
+      const edit = { ...common, id: "s2", at: 2, edit: "m2", into: 0, text: "And west" };
+      for (const send of [first, edit])
+        kept.set(`clawtrate.draft-sending.${SCOPE}|t1|${send.id}`, JSON.stringify(send));
+      const engine = { took: true };
+      const app = await startApp(engine);
+      const ends = await endsOf(engine, () => app.open());
+      expect(app.holds().words).toEqual([earlier, "And west"]);
+      expect(app.sent).toEqual([]);
+      await app.close();
+      for (const end of ends) {
+        restore(end);
+        const again = await startApp(engine);
+        await again.open();
+        expect(again.holds().words).toEqual([earlier, "And west"]);
+        expect(again.sent).toEqual([]);
+        await again.close();
+      }
+    },
+  );
+
+  it("#6623: replacing a blank of the same length with Edit survives a quit on either side of the write", async () => {
+    kept.set(HOME, " ");
+    const engine = { took: false, text: "y" };
+    const app = await startApp(engine);
+    const ends = await endsOf(engine, () => app.takeBack("Edit"));
+    await app.close();
+    const cuts = ends.filter(({ storage }) =>
+      storage.some(
+        ([key, value]) => key.startsWith("clawtrate.draft-sending.") && value.includes('"into"'),
+      ),
+    );
+    expect(new Set(cuts.map(({ storage }) => new Map(storage).get(HOME)))).toEqual(
+      new Set([" ", "y"]),
+    );
+    for (const end of cuts) {
+      restore(end);
+      const again = await startApp(engine);
+      await again.open();
+      expect(again.words()).toBe("y");
+      expect(again.sent).toEqual([]);
+      await again.close();
+    }
+  });
 
   it("#6623: the same words typed before the engine answers are the person's own, and stay beside those that came back", async () => {
     const engine = { took: false };
