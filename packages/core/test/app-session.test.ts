@@ -392,6 +392,26 @@ describe("what a page writes", () => {
     },
   );
 
+  it("#6634: losing the answer after a restore cannot replay a removal on a different record", async () => {
+    const { page: here, engine, link, session, follow } = await opened({ a: { reps: 1 } });
+    let lost = () => {};
+    engine.next.write = () =>
+      new Promise((resolve) => (lost = () => resolve({ outcome: "unknown" })));
+    here.write({ op: "remove", id: "a" });
+    follow(false);
+    const other = fakeEngine({ a: { reps: 8 } });
+    Object.assign(link, other.link);
+    const next = known(1);
+    next.connection.engineStartId = "next";
+    session.follow(next);
+    await settled();
+    lost();
+    await settled();
+    expect(other.engine.writes).toEqual([]);
+    expect(session.state.unsaved).toBe(1);
+    expect(here.reps()).toEqual([8]);
+  });
+
   it("#6634: a refusal holds later edits of the same entry alone until retry", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } });
     follow(false);

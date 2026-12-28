@@ -103,7 +103,7 @@ interface Write {
   /** Storage can return separate entries in any order. */
   order: number;
   stands: "queued" | "going" | "held" | "blocked";
-  seen?: string;
+  seen: string | undefined;
   again: boolean;
   refused: string | null;
   reply(error?: string): void;
@@ -253,8 +253,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     if (!loaded) {
       for (const write of writes) {
         if (write !== active?.write && !current(write)) continue;
-        if (write.stands === "queued" && !landed(write) && snapshot(write.change) !== write.seen) {
-          write.stands = "held";
+        if (!held(write) && !landed(write) && snapshot(write.change) !== write.seen) {
+          if (write !== active?.write) write.stands = "held";
           write.refused = "An entry changed. Check it before trying again.";
         }
       }
@@ -362,7 +362,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         continue;
       }
       active = undefined;
-      if (
+      if (write.refused !== null) write.stands = "held";
+      else if (
         (said.outcome === "unknown" && !write.again) ||
         (said.outcome === "unsent" && !connected)
       ) {
@@ -620,7 +621,7 @@ function restored(kept: string | null): Write[] {
       return [
         {
           ...{ id, again: false, reply: () => {} },
-          ...(typeof seen === "string" && { seen }),
+          seen: typeof seen === "string" ? seen : undefined,
           order: typeof order === "number" ? order : 0,
           stands: typeof refused === "string" ? "held" : "queued",
           refused: typeof refused === "string" ? refused : null,
