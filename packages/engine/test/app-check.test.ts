@@ -147,11 +147,11 @@ it.skipIf(!browserPath())(
     const field = await looked("jsx", unsaved, { check: fill + 'await see("190");' });
     expect(field.problems.join()).toContain("isn't on the page");
     const fake = await looked("jsx", unsaved.replace("<main>", "<main><p>{weight}</p>"), {
-      check: fill + 'await see("190"); await wrote();',
+      check: fill + 'await see("190"); wrote();',
     });
     expect(fake.problems.join()).toContain("no entry was written");
     const saved = await looked("jsx", LOG, {
-      check: 'await fill("Exercise","Row");' + fill + 'await wrote(); await see("Row 190");',
+      check: 'await fill("Exercise","Row");' + fill + 'wrote(); await see("Row 190");',
     });
     expect(saved.problems).toEqual([]);
   },
@@ -174,5 +174,41 @@ it.skipIf(!browserPath())(
       { check },
     );
     expect(gone.problems.join()).toContain("That entry was removed.");
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: built-in app controls work in a form with long choices and a flat trend",
+  { timeout: 60_000 },
+  async () => {
+    const source = `import {useState} from "react";
+      import {Stepper, Pills, Trend, today, dayText} from "clawtrate/app";
+      export default function App() {
+        const [n, setN] = useState(1);
+        const [lift, pick] = useState("Row");
+        const day = today();
+        if (!/^\\d{4}-\\d\\d-\\d\\d$/.test(day) || !dayText(day)) throw Error("Missing day");
+        return <main className="split">
+          <form onSubmit={e => {e.preventDefault(); throw Error("Unexpected submit")}}>
+            <Stepper label="Load" value={n} onChange={setN} step={0.5} min={1}/>
+            <Pills label="Exercise" options={["Row", "A very long exercise name that needs more than one line", "x".repeat(90)]} value={lift} onChange={pick}/>
+            <p>{lift}: {n}</p>
+          </form>
+          <section>
+            <Trend points={[]}/>
+            <Trend points={[["Last", 12]]} unit="lb"/>
+            <Trend points={[["First", 9], ["Next", 9]]} unit="lb"/>
+          </section>
+        </main>
+      }`;
+    const result = await looked("jsx", source, {
+      check: `await press("Decrease Load"); await see("Row: 1");
+        await fill("Load", 2); await press("Increase Load"); await see("Row: 2.5");
+        await press("A very long"); await see("one line: 2.5");
+        await see("12 lb"); await see("First, 9 lb"); await see("Next, 9 lb");
+        if (document.querySelectorAll("svg").length !== 1 || document.querySelectorAll("circle").length !== 2)
+          throw Error("Expected one marked chart");`,
+    });
+    expect(result.problems).toEqual([]);
   },
 );

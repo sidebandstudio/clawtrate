@@ -1,6 +1,7 @@
 // Bundle these two modules once at build time. A downloaded page has no CDN dependency.
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { Stepper, Pills, Trend, today, dayText } from "./app-controls.jsx";
 globalThis.React = React;
 globalThis.ReactDOM = { createRoot };
 // `clawtrate/app`, for a page that is an app (#6634): its records as worker.js holds them.
@@ -10,6 +11,11 @@ const pageApp = () => {
 };
 const useView = () => React.useSyncExternalStore(pageApp().subscribe, pageApp().view);
 globalThis.ClawtrateApp = {
+  Stepper,
+  Pills,
+  Trend,
+  today,
+  dayText,
   useRecords(collection) {
     useView();
     return pageApp().records(collection);
