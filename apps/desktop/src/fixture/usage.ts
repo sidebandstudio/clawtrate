@@ -379,6 +379,13 @@ function report(
 
 /** A few runs by the sample bots, all on the one plan: Marlow's program reported nothing. */
 function workCounts(since: number, params: UsageParams, now: number): WorkCounts {
+  // The subscription removed had Otto's cleanup, and the new one of its name everything since.
+  const account = (task: string) =>
+    params.usage !== "historyremoved"
+      ? "codex:codex"
+      : task === "Weekly cleanup"
+        ? "shop-1"
+        : "codex:shop-2";
   const row = (
     botId: string,
     taskTitle: string,
@@ -394,7 +401,7 @@ function workCounts(since: number, params: UsageParams, now: number): WorkCounts
       use: {
         taskKey: `use:${taskTitle}`,
         taskTitle,
-        account: "codex:codex",
+        account: account(taskTitle),
         counted,
         partly,
         unreported,

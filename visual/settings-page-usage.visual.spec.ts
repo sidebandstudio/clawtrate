@@ -72,9 +72,17 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
           const [codex, ...others] = state.accounts.accounts;
           const label = "Harbor Street bakery orders";
           const shop = { ...codex!, id: "codex:shop-2", label };
+          const { limits } = state.usage!;
+          const [first] = limits.providers;
+          const windows = first!.windows.map((each) => ({ ...each, usedPercent: 10 }));
+          const left = { ...first!, account: shop.id, windows };
           return {
             ...state,
             accounts: { ...state.accounts, accounts: [codex!, shop, ...others] },
+            usage: {
+              ...state.usage!,
+              limits: { ...limits, providers: [...limits.providers, left] },
+            },
           };
         });
       });
@@ -85,6 +93,9 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
       await expect(list.getByRole("checkbox", { name: removed, exact: true })).toBeChecked();
       await picture(page, `settings-page-usage-removed-list-dark-${size.name}.png`);
       await page.keyboard.press("Escape");
+      // Only the one there is now has a live limit.
+      await expect(usage.getByTestId("limit")).toHaveCount(3);
+      await expect(usage.getByTestId("limits")).not.toContainText("(removed)");
 
       const filter = (to: string) =>
         usage.getByRole("button", { name: `Filter to ${to}`, exact: true });
@@ -98,10 +109,11 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
       await expect(picker).toHaveText(removed);
       await expect(bot("Pip")).toHaveCount(0);
       await expect(bot("Otto")).toContainText(removed);
-      // The name gives way in the filter, and the mark after it doesn't.
+      // Where the filter is too narrow for both, the name gives way and the mark doesn't. At phone
+      // width it goes across the page, and both fit.
       const cut = (part: string) =>
         picker.locator(part).evaluate((shown) => shown.scrollWidth > shown.clientWidth);
-      expect(await cut("span:first-child")).toBe(true);
+      expect(await cut("span:first-child")).toBe(!size.phone);
       expect(await cut(".u-scope-mark")).toBe(false);
       await picture(page, `settings-page-usage-removed-filter-dark-${size.name}.png`);
 
@@ -109,6 +121,9 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
       await bot("Otto").click();
       await expect(usage.locator(".u-key").filter({ hasText: removed })).toHaveCount(1);
       await expect(usage.getByTestId("usage-bot-accounts")).toContainText(removed);
+      await expect(usage.getByTestId("usage-work").filter({ hasText: removed })).toContainText(
+        "Weekly cleanup",
+      );
       await expect(
         usage.getByTestId("usage-bot-accounts").getByRole("button", { name: "Harbor Street" }),
       ).toHaveCount(1);
