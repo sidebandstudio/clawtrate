@@ -1574,7 +1574,8 @@ export function startWork(options: WorkOptions): Work {
       Buffer.byteLength(JSON.stringify({ t: "work", body })) <= WORK_FRAME_BYTES;
     /** Whether the event went home, whole or with less of it. */
     const sendEvent = (sid: string, event: AgentEvent): boolean => {
-      const body = { kind: "event", sid, event };
+      const whole = event.type === "message" && !event.streaming && !event.unfinished;
+      const body = { kind: "event", sid, event: whole ? { ...event, whole: true } : event };
       if (fits(body)) return (send(body), true);
       // What can't go whole goes without its call's input and detail, or its text cut.
       let less: AgentEvent = event;

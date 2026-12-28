@@ -700,13 +700,18 @@ function Screens({
     };
     const connectScreen = () => {
       // An ended session never reconnects by itself: a new code, or forgetting the computer.
-      if (ended && !codeSource)
+      if (ended && !codeSource) {
+        const other = machines.find(
+          (each) => each.client.state.connection.error?.code !== DEVICE_SESSION_ENDED,
+        );
         return (
           <SessionEnded
             computer={phoneMachine(connection, engineSession)}
             onScan={() => setCodeSource("scan")}
+            onAnother={other && (() => visitMachine(other, HOME))}
           />
         );
+      }
       if (engineView && !adding && !codeSource) {
         const machine = connectingMachine(connection, engineSession);
         const onAnother = setupCodes

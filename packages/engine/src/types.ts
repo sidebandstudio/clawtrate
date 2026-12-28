@@ -353,6 +353,8 @@ export interface StateView
    * marked it so themselves, else null.
    */
   unreadOf(person: string): ReadonlyMap<string, number | null>;
+  /** A new message or request can leave an unread chat's manual mark unchanged. */
+  newsAfter(taskId: string, sequence: number): boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
@@ -612,6 +614,13 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
+  /**
+   * Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. `now`:
+   * sent with Send now.
+   */
+  waitingBehind(
+    turn: Turn,
+  ): { messageId: string; turnId: string | null; given: boolean; now: boolean }[];
   /**
    * The turns waiting in the task of `message`, for the computer its run was on, in the order they
    * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run

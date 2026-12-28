@@ -19,34 +19,22 @@ async function open(page: Page) {
   await settle(page);
 }
 
-/** Record what Copy puts on the clipboard: over plain http it copies through a selection. */
-const recordCopies = (page: Page) =>
-  page.evaluate(() => {
-    const w = window as unknown as { copied: string | null };
-    w.copied = null;
-    document.execCommand = (command: string) => {
-      const area = document.body.lastElementChild;
-      if (command === "copy" && area instanceof HTMLTextAreaElement) w.copied = area.value;
-      return true;
-    };
-  });
-
 test.describe("a held token in a message", () => {
-  test.use(contextFor(WIDE));
+  test.use({ ...contextFor(WIDE), permissions: ["clipboard-read", "clipboard-write"] });
 
   test("F-689: a token this device holds shows as ••• in a bot's message and in what Copy text takes", async ({
     page,
   }) => {
     await open(page);
     await expect(turn(page).locator(".bubble")).toHaveText(SHOWN);
-    await recordCopies(page);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", { value: undefined });
+    });
     await turn(page).locator(".bubble").hover();
     await turn(page).getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Copy text" }).click();
     await expect(page.getByTestId("announcer")).toHaveText("Copied text");
-    expect(await page.evaluate(() => (window as unknown as { copied: string | null }).copied)).toBe(
-      SHOWN,
-    );
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(SHOWN);
   });
 });
 

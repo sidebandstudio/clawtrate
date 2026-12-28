@@ -144,6 +144,22 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#6456: a request that waits for its Mac says what the Mac needs, by name on another device", () => {
+    const words = (on?: string) =>
+      needsYouWords(
+        row(
+          asking("a", "approval", "studio is locked. Check again?", {
+            action: { kind: "access", macBlocked: "locked" },
+          }),
+        ),
+        false,
+        on,
+      );
+    const change = "Fern waits until someone checks again.";
+    expect(words()).toMatchObject({ decision: "This Mac is locked", change });
+    expect(words("studio")).toMatchObject({ decision: "studio is locked", change });
+  });
+
   it("#4299: an approval only the owner may allow says, on another device, where to allow it", () => {
     const change = (more: Partial<TaskAsking>, on?: string) =>
       needsYouWords(row(asking("a", "approval", "Open the page?", more)), false, on).change;
@@ -391,6 +407,25 @@ describe("#3783: a row of what needs you", () => {
     expect(html).toContain(`>${title}</h2>`);
     const listed = row(asking("a", "approval", MAC, { action: consent }));
     expect(needsYouWords(listed, false, allowedOn(connection)).decision).toBe(title);
+  });
+
+  it.each([
+    ["accessibility", "Allow Accessibility for Clawtrate"],
+    ["recording", "Allow Screen Recording for Clawtrate"],
+  ])("#6456: a wait for %s is setup in macOS, not a yes to the bot", (computer, prompt) => {
+    const listed = row(asking("a", "approval", prompt, { action: { kind: "access", computer } }));
+    for (const [on, mac] of [
+      [undefined, "this Mac"],
+      ["studio", "studio"],
+    ] as const) {
+      const words = needsYouWords(listed, false, on);
+      expect(words).toMatchObject({
+        ...{ kind: "Mac setup", decision: prompt },
+        change: `macOS has to allow this on ${mac} before Fern can go on.`,
+      });
+      expect(words.label).toContain(`Mac setup: ${prompt} macOS has to allow this on ${mac}`);
+      expect(words.label).not.toContain("Allowing lets");
+    }
   });
 
   it("settled, it is quiet: no longer waiting, with no line of what answering would change", () => {

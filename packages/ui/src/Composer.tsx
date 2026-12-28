@@ -1158,8 +1158,11 @@ export function Composer({
   /** The latest skill chosen to attach; only its answer sets the line. */
   const attachChoice = useRef(0);
   const [active, setActive] = useState(0);
-  /** Where the caret goes once the field shows the text just set, if somewhere. */
-  const caretAt = useRef<number | null>(null);
+  /**
+   * Where the caret goes once the field shows the text just set, if somewhere. A draft opened again
+   * starts with it at the end, not the browser's start: what is said or typed next goes on from there.
+   */
+  const caretAt = useRef<number | null>(text.length || null);
   /** Empties the box of a secret answer. A message set aside for that is back as it stood. */
   const clearSecret = useCallback(() => {
     const home = homeToWrite();
@@ -1678,6 +1681,12 @@ export function Composer({
   }, [dictation]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
+  // What Done says of words never settled holds for the draft as it left it: a change of the words,
+  // a send or the switch turned off ends it.
+  const unsettled = dictationLine?.kind === "unconfirmed" || dictationLine?.kind === "unheard";
+  useLayoutEffect(() => {
+    if (unsettled) return () => dictation?.clearLine();
+  }, [unsettled, text, dictation]);
   // A recording that waits: with Dictate off it does so out of sight, and is back with it.
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
@@ -1989,7 +1998,8 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
         onDismissNotice(notice.id);
-  }, [notices, onDismissNotice]);
+    if (unsettled) dictation?.clearLine();
+  }, [notices, onDismissNotice, unsettled, dictation]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
   // notices, as a reply to the message of the version on screen. Whatever is in the field stays
@@ -4217,6 +4227,8 @@ export function Composer({
                   longPressed.current = false;
                   return;
                 }
+                // A fast transcription can put Send under the second click on Done.
+                if (event.detail > 1) return;
                 if (event.detail > 0 && from !== null && from !== linkWordsIn.current) return;
                 void sendAs(view.mode);
               }}

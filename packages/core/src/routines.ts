@@ -226,6 +226,8 @@ export type RoutineRun = {
   jobId: string;
   runId: string | null;
   runAt: number;
+  /** On the engine: when it was due, which a run decided late (`runAt`) can be a day before. */
+  dueAt?: number;
   status: "ok" | "error" | "skipped" | "other";
   /** On the engine, for a skipped run: why. */
   skip?: RoutineSkip;
@@ -292,7 +294,7 @@ export type RunConversation =
        * On the engine: the run has ended, its reply is here in full and its chat holds nothing
        * newer. Whoever is shown it has read that chat.
        */
-      readsChat?: true;
+      readThrough?: number;
       omitted: number;
     }
   | { status: "none"; reason: "no-session" | "not-kept" | "too-long"; error: string | null };
@@ -309,8 +311,11 @@ export type RoutineHistoryRun = RoutineRun & { name: string; botId: string };
 /** Every routine's runs, or one bot's, newest first, and where the next older page starts. */
 export type RoutineHistory = { runs: RoutineHistoryRun[]; nextOffset: number | null };
 
-/** The calendar's recorded runs for its dates, and whether older ones in them were left unread. */
-export type CalendarRuns = { runs: RoutineRun[]; partial: boolean };
+/**
+ * The calendar's recorded runs for its dates, and whether some in them were left unread. `ids` are
+ * the routines whose runs were read, which the screen holds against those it shows.
+ */
+export type CalendarRuns = { runs: RoutineRun[]; partial: boolean; ids: string[] };
 
 const str = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
@@ -623,7 +628,12 @@ export type ProposalPress = {
 export type BriefRoutineEdit = Partial<
   Pick<NewBriefRoutine, "name" | "text" | "schedule" | "reads" | "deliver">
 >;
-export type RoutineRevision = RoutineFields & { updatedAt: number | null };
+/**
+ * What an edit is held to. `change`: the version shown (`Routine.change`). On an engine that keeps
+ * guards, a write goes only while it is still the routine's last change; never filled in with a
+ * newer one.
+ */
+export type RoutineRevision = RoutineFields & { updatedAt: number | null; change?: string };
 
 /** How a write ended. Only `saved` says the gateway shows the change. */
 export type RoutineWrite =
@@ -640,7 +650,10 @@ export type RoutineWrite =
   | { status: "refused"; error: string }
   /** Sent, with no answer that settles it: it may or may not have landed. */
   | { status: "unknown"; error: string }
-  /** It was changed elsewhere since the editor opened; nothing was written. */
+  /**
+   * It was changed elsewhere since the editor opened: nothing was written, or, where `current` is
+   * newer than this write, it changed again after it.
+   */
   | { status: "conflict"; current: Routine }
   | { status: "deleted" };
 
@@ -715,7 +728,9 @@ export type RoutineRemove =
     }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | { status: "refused"; error: string }
-  | { status: "unknown"; error: string };
+  | { status: "unknown"; error: string }
+  /** Held to a version that is no longer its last change (`removeRoutine.ifChange`): kept, as now. */
+  | { status: "conflict"; current: Routine };
 
 /** Undo of a delete (`restoreRoutine`): put back, gone for good, or not something this end can do. */
 export type RoutineRestore =
@@ -742,13 +757,15 @@ export function sameSchedule(a: RoutineSchedule, b: RoutineSchedule): boolean {
   return a.expr === b.expr && a.tz === b.tz && a.everyMs === b.everyMs && a.name === b.name;
 }
 
-export function fieldsOf(routine: Routine): RoutineFields {
+/** Its fields, with the version they were read at (`change`), which no field comparison reads. */
+export function fieldsOf(routine: Routine): RoutineFields & Pick<Routine, "change"> {
   return {
     name: routine.name,
     text: routine.text,
     schedule: routine.schedule,
     target: routine.target,
     delivery: routine.delivery,
+    ...(routine.change === undefined ? {} : { change: routine.change }),
   };
 }
 

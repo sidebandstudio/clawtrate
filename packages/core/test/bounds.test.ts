@@ -337,6 +337,7 @@ it("#4657: a bot's level on its Mac, and its line, card and request that name it
   for (const action of [
     { kind: "access", computer: "consent", macLevel: "view" },
     { kind: "access", macControl: "given" },
+    { kind: "access", macBlocked: "locked" },
   ])
     expect(enforce(APPROVAL, { action }).action).toEqual(action);
   const kept = enforce(STATE, { bots: [{ macLevel: "view" }] }) as ClawtrateState;

@@ -411,7 +411,13 @@ describe("a request handed to a task of the same bot", () => {
     expect((after.messages as Frame[])[2]!.text).toBe(
       `[Ready](clawtrate://file/${e.engineId}/${taskId}/${file.id})`,
     );
+    const save = (message: Frame) =>
+      e.peer.call("message.save", { messageId: message.id, saved: true });
+    const [, caption, answer] = after.messages as Frame[];
+    expect.soft(await save(output!)).toMatchObject({ ok: false });
+    expect.soft(await save(caption!)).toMatchObject({ ok: false });
     await command(e.peer, "task.delete", { taskId: child });
+    expect(await save(answer!)).toMatchObject({ ok: true });
     expect(await call("task.file", { taskId, fileId: file.id, offset: 0 })).toMatchObject({
       bytes: Buffer.from("The result").toString("base64"),
     });

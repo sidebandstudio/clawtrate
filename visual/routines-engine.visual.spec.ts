@@ -52,7 +52,7 @@ async function onEngine(page: Page, scene?: RunScene) {
                   blocks: [{ kind: "text", text: "Here are **yesterday's notes**." }],
                 },
               ],
-          ...(!waiting && { readsChat: true }),
+          ...(!waiting && { readThrough: 12 }),
           omitted: 0,
         };
       }

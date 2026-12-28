@@ -528,6 +528,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     }
   });
 
+  it("#6463: only the person can remove the Mac access given to an individual task", () => {
+    expect(actions.has("endTaskMac")).toBe(true);
+    expect(parity.person).toContain("endTaskMac");
+  });
+
   it("#4249: a bot never signs in to Google or takes an account away: a screen's press is the person's", () => {
     const google = [...kinds].filter((kind) => isGoogleCommand({ type: kind } as BridgeCommand));
     expect(sorted(google)).toEqual([

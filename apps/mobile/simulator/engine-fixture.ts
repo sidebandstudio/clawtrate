@@ -1169,6 +1169,19 @@ const clock = {
     }),
 };
 
+/** Runs each of `stops`, then removes `home`, each even when one before it failed, and throws every failure. */
+export async function closeHome(home: string, ...stops: (() => Promise<unknown>)[]): Promise<void> {
+  const failed: unknown[] = [];
+  for (const step of [...stops, () => rmSync(home, { recursive: true, force: true })])
+    try {
+      await step();
+    } catch (error) {
+      failed.push(error);
+    }
+  if (failed.length > 1) throw new AggregateError(failed, failed.map(String).join("; "));
+  if (failed.length === 1) throw failed[0];
+}
+
 export async function serveEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-engine-"));
   const credential = randomBytes(32).toString("base64url");
@@ -1211,10 +1224,7 @@ export async function serveEngine() {
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1263,8 +1273,7 @@ export async function serveBehindEngine() {
       finishUpdate: finish.resolve,
       close: async () => {
         finish.resolve();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        await closeHome(home, () => engine.close());
       },
     };
   } catch (error) {
@@ -1311,10 +1320,7 @@ export async function serveSignedOutEngine() {
         codexIn = false;
         await asOwner(url, credential, (client) => client.call("agents.look", { fresh: true }));
       },
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1395,10 +1401,7 @@ export async function serveKiroEngine() {
         signedIn = true;
         for (const end of underWay.splice(0)) end();
       },
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1450,10 +1453,7 @@ export async function serveFreeModelsEngine() {
             return (want === undefined || said === want) && said;
           }),
         ),
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1547,11 +1547,7 @@ export async function serveMachineEngine({ kiro = false } = {}) {
       drop,
       remove: () =>
         asOwner(url, credential, (client) => client.call("machine.remove", { machineId })),
-      close: async () => {
-        await drop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, drop, () => engine.close()),
     };
   } catch (error) {
     link.abort();
@@ -1629,8 +1625,7 @@ export async function serveJoinEngine() {
       join: async (name: string) => (await device(name)).welcomed,
       close: async () => {
         for (const client of clients) client.stop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        await closeHome(home, () => engine.close());
       },
     };
   } catch (error) {

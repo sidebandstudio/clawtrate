@@ -176,7 +176,7 @@ describe("#3365: a brief routine through the session, on an engine that keeps br
       id: made.routine.id,
       original,
       edit,
-      expected: { ...original, updatedAt: made.routine.updatedAt },
+      expected: { ...original, updatedAt: made.routine.updatedAt, change: made.routine.change! },
       stamp: stamp(me.client),
     });
     expect(routineWrites(me).at(-1)).toEqual({
@@ -184,6 +184,7 @@ describe("#3365: a brief routine through the session, on an engine that keeps br
       payload: {
         checkInId: made.routine.id,
         schedule: { kind: "cron", expression: "0 8 * * 1-5", timeZone: "America/New_York" },
+        ifChange: made.routine.change,
       },
     });
     expect(saved).toMatchObject({
@@ -595,7 +596,8 @@ describe("#3558: a brief routine that names its chat", () => {
       edit: { deliver: { chat: true, phone: false }, taskId: chat } as never,
       stamp: stamp(me.client),
     });
-    const { routine } = made;
+    // Held to the version that edit left.
+    const routine = (await me.apply({ type: "readRoutine", id: made.routine.id }))!;
     const original = {
       name: routine.name,
       text: routine.text,
@@ -608,7 +610,7 @@ describe("#3558: a brief routine that names its chat", () => {
       id: routine.id,
       original,
       edit: { ...original, name: "Weekday brief" },
-      expected: { ...original, updatedAt: routine.updatedAt },
+      expected: { ...original, updatedAt: routine.updatedAt, change: routine.change! },
       stamp: stamp(me.client),
     });
     await me.apply({

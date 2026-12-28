@@ -1,0 +1,6 @@
+- region "This Mac is locked":
+  - heading "This Mac is locked" [level=2]
+  - button "About checking again"
+  - paragraph: Unlock it, then check again.
+  - button "Check again"
+  - button "Not now"

@@ -1,35 +1,28 @@
-// F-613: a keyboard copy refused only after Escape put away the card behind an "i" falls back to
-// a selection in a helper, which takes focus from the "i" and gives it back; that is no new
-// arrival, so the card stays away. On the engine, in the reader's head: the file's Copy, then its
-// "i". The test decides when the clipboard refuses, so the order is the same on every run. At
-// 1440 px and the phone, where Copy is under More actions.
+// Refuse Copy only after Escape puts the file's explanation away.
 import { test } from "@playwright/test";
+import { OUTLINE_SCRIPT } from "../apps/desktop/src/fixture/bot-outline.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
-type Refusing = { refuseCopy: () => void; helperFocused: boolean };
+type Refusing = { refuseCopy: () => void };
 
 const FILE = "water_beds.py";
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(size.name, () => {
-    test.use(contextFor(size, "dark"));
+    test.use({ ...contextFor(size, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
 
     test("F-613: a copy that falls back after Escape leaves the card behind the i put away", async ({
       page,
     }) => {
-      await page.addInitScript(() => {
+      await openFixture(page, `scene=artifact-outline&${OTTO_DISK}&panel=closed&engine=on`, "dark");
+      await page.evaluate(async () => {
+        await navigator.clipboard.writeText("Keep this.");
         const self = window as unknown as Refusing;
-        self.helperFocused = false;
         navigator.clipboard.writeText = () =>
           new Promise((_, reject) => {
             self.refuseCopy = () => reject(new DOMException("Refused", "NotAllowedError"));
           });
-        document.addEventListener("focusin", (event) => {
-          if (event.target instanceof HTMLTextAreaElement && event.target.readOnly)
-            self.helperFocused = true;
-        });
       });
-      await openFixture(page, `scene=artifact-outline&${OTTO_DISK}&panel=closed&engine=on`, "dark");
       const opener = page
         .getByTestId("bot-file")
         .filter({ has: page.getByText(FILE, { exact: true }) })
@@ -58,12 +51,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(card).toBeHidden();
       await expect(about).toBeFocused();
 
-      // Now the clipboard refuses, and the copy falls back through the helper.
-      expect(await page.evaluate(() => (window as unknown as Refusing).helperFocused)).toBe(false);
+      const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+      expect(await clipboard()).toBe("Keep this.");
       await page.evaluate(() => (window as unknown as Refusing).refuseCopy());
-      await expect
-        .poll(() => page.evaluate(() => (window as unknown as Refusing).helperFocused))
-        .toBe(true);
+      await expect.poll(clipboard).toBe(OUTLINE_SCRIPT);
       await expect(about).toBeFocused();
       await expect(about).toHaveAttribute("aria-expanded", "false");
       await expect(card).toBeHidden();
