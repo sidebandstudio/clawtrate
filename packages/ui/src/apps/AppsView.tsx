@@ -37,6 +37,7 @@ import { AppPage, type AppPreview } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
 import { NewApp } from "./NewApp.tsx";
+import { pendingAppWrites } from "./open-apps.ts";
 import { APP_WORDS, APPS_EMPTY, deleteBody, deleteTitle, NEW_APP } from "./words.ts";
 import "./apps.css";
 
@@ -200,7 +201,11 @@ export function AppsView({
     });
     const show = (kind: "access" | "look" | "delete") => () =>
       setAction({ kind, app: each.id, trigger });
-    const past = (page: HistoryPage) => () => setAction({ kind: "history", app: each.id, page });
+    const past = (page: HistoryPage) => () => {
+      const engine = gatewayId ?? state.connection.saved?.engineId;
+      if (page === "Export" && engine) setUnsaved(pendingAppWrites(engine, each.id));
+      setAction({ kind: "history", app: each.id, page });
+    };
     const open = app !== null;
     return [
       ...(interactive && (!open || narrow)

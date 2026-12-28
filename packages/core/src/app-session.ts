@@ -647,6 +647,10 @@ function pageOpsOf(value: unknown): PageOp[] | null {
   return ops.includes(null) ? null : (ops as PageOp[]);
 }
 
+export function countStoredAppWrites(kept: string | null): number {
+  return restored(kept).length;
+}
+
 function restored(kept: string | null): Write[] {
   let entries: unknown;
   try {
