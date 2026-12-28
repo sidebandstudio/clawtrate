@@ -50,7 +50,7 @@ it("#6567: a new task and a routine's new task run on the bot's model, and a mod
     me.apply({ type: "setBotModel", botId, model, effort: null, stamp: stamp(me.client) });
   await choose("gpt-a");
   await until(me.client, () => me.client.bot(botId)?.model === "gpt-a");
-  const ran = () => agent.started.map((each) => each.choice.model);
+  const ran = () => agent.started.map((each) => each.choice?.model);
 
   const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
   await until(me.client, () => agent.started.length === 1);
@@ -97,5 +97,5 @@ it("#6567: a routine that keeps one task runs on that task's own model, also aft
   await until(again.client, (state) => state.routines.status === "loaded");
   await run(again, id, 1);
   expect(again.client.bot(botId)?.model).not.toBe("gpt-b");
-  expect(agent.started.map((each) => each.choice.model)).toEqual(["gpt-b"]);
+  expect(agent.started.map((each) => each.choice?.model)).toEqual(["gpt-b"]);
 });
