@@ -95,6 +95,7 @@ test.describe("Apps, what isn't in", () => {
     await expect(bar.getByText("Saves when you’re back online")).toBeVisible();
     await expect(bar.getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(inside(page).getByRole("button", { name: "Log set" })).toBeEnabled();
+    await expect(reps).toHaveValue("3");
     await expect(page).toHaveScreenshot("app-held-dark-1440.png");
     expect(await sent(page)).toEqual([]);
 
