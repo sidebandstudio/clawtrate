@@ -301,16 +301,9 @@ Open these files first:
 
 ## Run the tests
 
-Node 26 and pnpm 11. From the repository root:
+[Contributing](../CONTRIBUTING.md#setup) has the setup and the repository's checks. To run one package's unit tests from the repository root:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm --filter @clawtrate/engine typecheck
-pnpm --filter @clawtrate/agents typecheck
-pnpm --filter @clawtrate/import typecheck
-pnpm --filter @clawtrate/engine-client typecheck
-pnpm exec eslint packages/engine packages/agents packages/import packages/engine-client
-pnpm exec prettier --check packages/engine packages/agents packages/import packages/engine-client
 pnpm exec vitest run packages/engine/ --maxWorkers=2
 pnpm exec vitest run packages/agents/ --maxWorkers=2
 pnpm exec vitest run packages/import/ --maxWorkers=2
@@ -319,9 +312,7 @@ pnpm exec vitest run packages/engine-client/ --maxWorkers=2
 
 A path is matched as text, so keep the trailing `/`: `packages/engine` alone also runs `packages/engine-client`. Some engine tests have 5 seconds and time out when every core runs a test file; `--maxWorkers=2` keeps them in time.
 
-CI runs `pnpm lint`, `pnpm typecheck` and `pnpm test`, which cover the whole repository and take longer.
-
-No test starts a real agent program or reads a real home. Two stand-ins take the agent's place:
+No ordinary run starts a real agent program or reads a real home. Two stand-ins take the agent's place:
 
 - **The scripted agent** (`packages/agents/src/scripted.ts`). It plays one script a turn: say, work, ask, pause, end. An engine test passes it under a bot's agent kind, with a made-up environment:
 
@@ -339,11 +330,11 @@ No test starts a real agent program or reads a real home. Two stand-ins take the
 
 Tests make their folders with `tempDir` (`test/temp-dir.ts`). Each run gets its own temporary folder (`test/run-temp.ts`), and a run whose tests pass but leave something behind in it fails.
 
-One test is the exception, and it is off unless you turn it on. `packages/engine/test/situation-real.test.ts` runs only when `CLAWTRATE_REAL_AGENTS` is `codex` or `claude`. It then starts that agent program, signed in as it already is on your computer. It needs that program installed and signed in.
+The tests named `*-real.test.ts` are the exception, and each is off unless its own environment variable turns it on. The first lines of each say what it starts and needs. Some run the installed program in a throwaway home with a scripted model, and some refuse to run anywhere but a GitHub-hosted runner. Others, such as `packages/engine/test/situation-real.test.ts` (`CLAWTRATE_REAL_AGENTS` set to `codex` or `claude`), use the program signed in as it already is on your computer. Run one of those only when that account's owner asks for it.
 
 ### The proofs
 
-`packages/engine/proofs/clean-runner.ts` runs the engine against the real programs. `.github/workflows/engine-proofs.yml` runs it on GitHub-hosted `macos-15` and `ubuntu-latest` runners, which are thrown away after each job. It runs on a pull request to `clawtrate-engine-v2` that changes `packages/engine/src/agents/`, `service.ts`, `serve.ts`, `control.ts`, `bin.ts`, an adapter's `launch.ts`, `packages/engine/proofs/` or the workflow, and when started by hand. It is not a required check.
+`packages/engine/proofs/clean-runner.ts` runs the engine against the real programs. `.github/workflows/engine-proofs.yml` runs it on GitHub-hosted `macos-15` and `ubuntu-latest` runners, which are thrown away after each job. It runs on a pull request that changes one of the files it lists, and when started by hand. It is not a required check.
 
 Both the workflow and the script refuse to run unless `GITHUB_ACTIONS` and `RUNNER_ENVIRONMENT` say a GitHub-hosted runner, the account is `runner`, and the home is that account's usual one on a hosted macOS or Linux runner (the two paths are in the script). The workflow checks before anything is checked out, the script before it starts anything. Don't run it on your own computer; it refuses there.
 
@@ -1084,7 +1075,7 @@ Results are JSON with at most 50 events or 20 messages, each field cut, and a me
 
 ### Machines bots work on
 
-A machine bots work on is another computer that joins this engine, its home, so the home's bots can work there ([docs/design/machines.md](design/machines.md) §2 and §3). The home keeps the bots. The machine keeps its own rules.
+A machine bots work on is another computer that joins this engine, its home, so the home's bots can work there. The home keeps the bots. The machine keeps its own rules.
 
 Remote turns are off by default. A machine can still join and leave, but the home takes no work link. New turns for that machine and any still waiting at startup fail with "Running a bot on another computer isn't turned on yet." Only tests set `remoteTurns` when starting the engine. Neither the app nor `serve` enables it.
 
@@ -1278,7 +1269,7 @@ A bot that sends one document in several formats, such as a PDF and a Word file,
 
 A file a bot's whole reply links anyway arrives as a file (`tools/reply-files.ts`). When the runner saves the reply, it takes each inline link's destination, never its words: a path inside the bot's folder, absolute, relative to it, a `file:` address or a `sandbox:` one. It reads that file as `send_file` does, within `MAX_SENT_FILE_BYTES` and the task's room, and never through a link. A file whose bytes the bot already handed in the task (`handedFile`, by their hash) is that one. Any other is handed with `file.send` after the reply, which keeps its place first. The engine keeps a task-scoped hash of each path with the delivery it last named, even when two paths link the same bytes. When a reply links new bytes at the same path, the new file names the preceding hand-off in `updates`. Its card says “Updated”. Each earlier card and link still opens the bytes handed then. Each file is handed once however often it is linked, at most `MAX_LINKED_FILES` (8) a reply. The link's destination becomes the file's `clawtrate://file/` reference, its title kept. A path the engine can't hand, because it is missing, outside the folder, a link or too large, stays as the bot wrote it, and the app draws it as the link's words alone. For an illustration in the reply itself, the agent can include an explanation and a self-contained `html preview` or `svg preview` fence. The desktop app draws it with the same restrictions as a delivered HTML page. The reply stays ordinary text in the engine. A client without a preview still has the explanation and the source.
 
-For a study deck, interactive explanation or product mockup, the bot can use `preview_page` before `render_page`. Both accept one of `html`, `jsx` or a `path` in the bot’s own folder. HTML includes its CSS and classic scripts. A JSX or TSX component exports a default component or defines `App`. React and `react-dom/client` are built in. The resulting standalone file, including any libraries, can use up to 256 KiB. Pages should size to their content and use the available width. See [the display and its limits](design/work-pane.md#drawing-a-bots-html).
+For a study deck, interactive explanation or product mockup, the bot can use `preview_page` before `render_page`. Both accept one of `html`, `jsx` or a `path` in the bot’s own folder. HTML includes its CSS and classic scripts. A JSX or TSX component exports a default component or defines `App`. React and `react-dom/client` are built in. The resulting standalone file, including any libraries, can use up to 256 KiB. Pages should size to their content and use the available width.
 
 The bytes are kept once a content in `<home>/files/<sha256>` (`tools/files.ts`), and removed once no task holds them. One the system won't remove stays, and each sweep that finds one tells the engine's log `FILE_NOT_REMOVED_LINE` once, in `serve`'s output, with nothing of its name or path; the next sweep tries it again. A log that throws stops neither the sweep nor the engine, and `serve` drops a line its output can't take, as once the output's reader has closed (`logTo` in `start.ts`). An engine started without a log writes that line alone to standard error the same way, so a closed standard error never stops it either. In the desktop app the engine runs in a process of its own (`apps/desktop/src/engine/utility.ts`), which sends the main process `{ type: "file-not-removed" }` for that line and no other, over the port it is started with. The main process writes `[engine]` and the line to its standard error (`process.ts`), and drops a write that fails there the same way. It imports the line as `@clawtrate/engine/file-not-removed`, a file with no imports, so the window opens without loading the engine. The app keeps no log file, and a Windows app usually starts with no standard error attached, so there the line can reach no one. An agent is handed copies (`turns/files.ts`): `<home>/task-files/<taskId>/<fileId>/<safe name>`, made when a turn first carries the file and kept while the task is, so a later turn can read what an earlier one named. The copy's name is the engine's own making; the person's name goes beside the path in what the agent is told. What the agent writes there never reaches the store. Files another bot sent are the exception: the bot gets copies of its own in its folder (see [Files a bot sends another bot](#files-a-bot-sends-another-bot)), and only each copy's name is kept here. A task's folder goes when the task is deleted or its bot purged, and at start when it belongs to no task. A copy that fails fails the turn with `FILES_NOT_READY`, and the engine removes the copies made for that turn, trying again any the system refuses until the engine stops, so one still refused then stays until its task is deleted.
 
@@ -1818,7 +1809,7 @@ A chat of a [bot team](#bot-teams) is an ordinary task of the team's lead ([`bot
 
 #### An open chat
 
-A chat keeps the route it began with, so one that is open was open from its first word. Changing the team's route changes only chats opened afterwards. In an open chat the lead still answers, or the bot a person writes to with "@" ([`task.handTo`](#a-message-handed-to-another-bot)). What is said there starts no run, and every limit is the same.
+A chat keeps the route it began with, so one that is open was open from its first word. Changing the team's route changes only chats opened afterwards. In an open chat the lead still answers, or the bot a person writes to with "@" ([`task.handTo`](#a-persons-message-to-another-bot)). What is said there starts no run, and every limit is the same.
 
 When a request goes from the chat itself to another of its bots, by the lead's `message_bot` or a person's "@", that bot is given with it what was said in the chat before ([`turns/chat-note.ts`](../packages/engine/src/turns/chat-note.ts)). A task further down is given only its brief.
 
