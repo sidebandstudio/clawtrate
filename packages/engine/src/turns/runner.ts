@@ -83,6 +83,7 @@ import {
   type EffectHandler,
   type WorkerOptions,
 } from "../worker.ts";
+import { withoutAppNext } from "../tools/app-not-made.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
 import {
@@ -2932,7 +2933,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const title = files ? fileChangeTitle(changes ?? []) : event.title;
         const said = files
           ? withoutPaths(named ?? held.named.report([], item), event.changes ?? [], event.detail)
-          : event.detail;
+          : kind === "tool_call" && typeof event.detail === "string"
+            ? withoutAppNext(event.detail)
+            : event.detail;
         const detail =
           held.ownFolder === undefined || typeof said !== "string"
             ? said

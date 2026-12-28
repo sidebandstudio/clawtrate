@@ -157,7 +157,7 @@ export async function inTab<T>(
       // The bot receives only the refusal. Test reports can show which step failed
       // in each browser without printing page data, command arguments or Chrome's text.
       const second = error instanceof Failed ? error.message : "Capture did not finish";
-      throw new ToolRefusal(
+      throw new NotLookedAt(
         !first.crashed
           ? NOT_CAPTURED
           : error instanceof Failed && error.crashed
@@ -168,12 +168,14 @@ export async function inTab<T>(
     }
   } catch (error) {
     if (error instanceof ToolRefusal) throw error;
-    return refuse(NOT_CAPTURED);
+    throw new NotLookedAt(NOT_CAPTURED);
   } finally {
     active--;
   }
 }
 
+/** No browser could look at the page, through no fault found in it. */
+export class NotLookedAt extends ToolRefusal {}
 const NOT_CAPTURED = "Could not capture the page in a temporary browser. Nothing was published.";
 
 // The browser or its tab ended, or it could not do what it was asked, without the preview stopping

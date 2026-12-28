@@ -217,14 +217,14 @@ it("#6955: a helper that keeps a dead browser's output open doesn't hold up the 
   expect(stand.all[0]!.stderr.destroyed).toBe(true);
 });
 
-it("#6955: an app that can't be made leaves both browsers' ends in the engine's own log", async () => {
+it("#6955: an app that can't be made leaves both browsers' ends in the log, tells the bot to try once more and the person only what went wrong", async () => {
   stand.plays = [exits, exits];
   const input = {
     ...{ name: "Workouts", icon: "dumbbell", tint: "green" },
     ...{ collections: WORKOUT_COLLECTIONS, html: workoutsHtml() },
   };
   const agent = new ScriptedAgent({
-    turns: [[{ type: "tool", id: "make", tool: "make_app", input }]],
+    turns: [[{ type: "tool", id: "make", tool: "make_app", input, tell: true }]],
   });
   const lines: string[] = [];
   const engine = await startEngine({
@@ -257,4 +257,22 @@ it("#6955: an app that can't be made leaves both browsers' ends in the engine's 
   const browsers = () => lines.filter((line) => line.startsWith("A page's temporary browser"));
   await vi.waitFor(() => expect(browsers()).toHaveLength(2), { timeout: 10_000 });
   expect(told(browsers())).toEqual([EXITED, EXITED]);
+
+  const shown = await vi.waitFor(async () => {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const task = await until((frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    expect(task.turns).toMatchObject([{ status: "finished" }]);
+    return task;
+  });
+  const why =
+    "The temporary browser crashed twice while capturing the page. Nothing was published.";
+  // The scripted bot repeats what the tool answered it.
+  const messages = shown.messages as Frame[];
+  expect(messages.at(-1)).toMatchObject({
+    text: `${why} There is no app yet. Try once more. If it fails again, tell the person that the app couldn't be made.`,
+  });
+  // The row under "Couldn't make an app" is drawn from the call as recorded.
+  expect(shown.items).toMatchObject([{ id: "make", status: "failed", detail: why }]);
+  expect(messages.filter((message) => message.file)).toEqual([]);
 });
