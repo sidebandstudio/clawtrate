@@ -68,6 +68,7 @@ import {
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { useDraftsFull } from "./draft-copy.ts";
 import { NextRun } from "./NextRun.tsx";
 import {
   givenBack,
@@ -110,6 +111,7 @@ import {
   moveKept,
   readDraft,
   readDraftApp,
+  returnDraftApp,
   writeDraftApp,
   unkeptDrafts,
   writeDraft,
@@ -413,6 +415,7 @@ export function followDraft(
   const [was, now] = [`${scope ?? ""}|${from}`, `${scope ?? ""}|${to}`];
   const draftAt = (key: string, task: string) => ({
     text: readDraft(key),
+    app: readDraftApp(key),
     handTo: readDraftHandTo(key),
     chips: readDraftChips(key),
     tasks: readDraftTasks(key),
@@ -443,6 +446,8 @@ export function followDraft(
     !(holds(box) || earlierWords(was) || quotesKeptAt(gatewayId, from))
   ) {
     takeEarlier(was);
+    if (box.text && box.text === there.text && box.app !== null && there.app === null)
+      writeDraftApp(now, box.app);
     letGoTyped(was);
     arrivedAt.set(was, now);
     setDraftAnswers(was, null);
@@ -479,6 +484,10 @@ export function followDraft(
   // Taken away first: a full store has room for a draft once, not twice.
   moveEarlier(was, now);
   letGoTyped(was);
+  if (holds(there)) {
+    if (box.text) returnDraftApp(now, box.app ?? undefined);
+    writeDraftApp(was, null);
+  } else if (box.app !== readDraftApp(now)) writeDraftApp(now, box.app);
   writeDraft(was, "");
   writeDraftHandTo(was, null);
   writeDraftChips(was, []);
@@ -592,6 +601,7 @@ export function keepTakenBack(
   bringBack(place, taken.quotes, message.quotes);
   draftAnew(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+  returnDraftApp(home, back.app);
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
   // A secret answer goes to no bot: no name goes in front of it.
   if (secretAnswerTo(home) !== null) kept.typed = typed.text;
@@ -603,7 +613,6 @@ export function keepTakenBack(
   });
   setDraftAnswers(home, null);
   writeDraftHandTo(home, kept.handTo);
-  if (back.app) writeDraftApp(home, back.app);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
@@ -1106,6 +1115,10 @@ export function Composer({
     return home;
   }, []);
   const [text, setTextState] = useState(() => readDraft(draftKey));
+  const diskFull = useDraftsFull();
+  const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
+  const [sentApp, setSentApp] = useState<string>();
+  const besideApp = appId !== sentApp ? appId : undefined;
   // The words in the box, for the words still being heard as it goes.
   const boxNow = useRef(text);
   useLayoutEffect(() => {
@@ -1131,10 +1144,12 @@ export function Composer({
       const home = homeToWrite();
       writeWords(home, next, how);
       if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
+      else if (appId && readDraftApp(home) === null)
+        writeDraftApp(home, how.message ? "" : (restoredApp ?? besideApp ?? ""));
       storeDraftAnswers(home);
       draftWritten(home);
     },
-    [homeToWrite],
+    [homeToWrite, appId, besideApp, restoredApp],
   );
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
   // composer moves to another task.
@@ -1244,7 +1259,6 @@ export function Composer({
     },
     [homeToWrite],
   );
-  const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
   const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
@@ -1710,7 +1724,7 @@ export function Composer({
       }
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
-        if (send.app) writeDraftApp(home, send.app);
+        returnDraftApp(home, send.app);
         if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
       }
@@ -2376,11 +2390,13 @@ export function Composer({
     ],
   );
 
-  const [removedApp, setRemovedApp] = useState<string | null>(null);
   const apps = useClawtrateSelector((state) => state.apps);
-  const besideApp = appId !== removedApp ? appId : undefined;
   const tagged =
-    restoredApp === null ? besideApp : apps?.find((each) => each.id === restoredApp)?.id;
+    restoredApp === null
+      ? besideApp
+      : restoredApp === appId
+        ? appId
+        : apps?.find((each) => each.id === restoredApp)?.id;
   const app = handTo ? undefined : tagged;
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
@@ -2689,6 +2705,7 @@ export function Composer({
       endWhy(draftHome(draftNow.current));
       const was = before === left ? null : before;
       tookOut.current = { text: was, files: taken, chips, tasks: sentKeys };
+      if (app && app === besideApp) setSentApp(app);
       setText(left, { answers: null, sent: words, at: { from: 0, to: 0 } });
       setQueueFor(null);
       // By its key: a file is another object once its preview came or gave way
@@ -2741,7 +2758,10 @@ export function Composer({
         const { title, reason } = said;
         // It waits with its files, those the engine keeps and those held here.
         if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
-        if (restoredApp !== null && !goingTo) writeDraftApp(home, restoredApp);
+        if (!goingTo) {
+          if (asBefore) writeDraftApp(home, app ?? restoredApp);
+          else if (!full) returnDraftApp(home, app ?? restoredApp ?? undefined);
+        }
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
@@ -2857,7 +2877,6 @@ export function Composer({
             ...links,
           }),
         );
-        if (app && restoredApp === null) setRemovedApp(app);
         // It went, whatever its answer says: without the engine's id, Edit goes by `sendId` alone.
         if (marks) privateSent(draftHome(draftKey), sendId, answer?.messageId);
         // The reading view gives way to this conversation, at its latest message, where the reply
@@ -2950,7 +2969,7 @@ export function Composer({
       bot.name,
       newTasks,
       app,
-      setRemovedApp,
+      besideApp,
       taskKey,
       draftKey,
       setText,
@@ -3767,7 +3786,7 @@ export function Composer({
         }}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
-          if (back.app) writeDraftApp(draftHome(draftNow.current), back.app);
+          returnDraftApp(draftHome(draftNow.current), back.app);
           const taken = recalled(back.text);
           bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
@@ -4274,12 +4293,11 @@ export function Composer({
               key={app}
               id={app}
               onRemove={() => {
-                if (restoredApp === null) setRemovedApp(app);
-                else {
-                  const home = homeToWrite();
+                const home = homeToWrite();
+                if (readDraft(home)) {
                   writeDraftApp(home, "");
                   draftWritten(home);
-                }
+                } else setRestoredApp("");
                 focusRef.current?.focus();
               }}
             />
@@ -4483,6 +4501,11 @@ export function Composer({
             </p>
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
+          {diskFull && text !== "" && secret === null && (
+            <p className="attachments-note" role="status">
+              {unkeptNote("full")}
+            </p>
+          )}
           {dictating.phase !== "off" && (
             <DictationBar
               view={dictating}

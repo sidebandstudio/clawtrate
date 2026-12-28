@@ -42,5 +42,5 @@
       - paragraph: Works with any ChatGPT plan, even the free one. Not signed in.
       - button "Sign in"
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

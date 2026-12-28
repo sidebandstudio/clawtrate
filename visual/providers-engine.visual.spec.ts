@@ -19,6 +19,7 @@ import {
   picture,
   settingsPage,
   SIZES,
+  pictureOnly,
 } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -950,6 +951,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(card.getByRole("status")).toHaveText("Waiting for Codex");
       await picture(page, `providers-named-signing-in-dark-${size.name}.png`);
+
+      // Cancelled with no answer: it may still run, so no other start is offered (#6858).
+      await page.evaluate(() => {
+        const held = window as unknown as Removals;
+        const answer = held.clawtrateFixture.invoke.bind(held.clawtrateFixture);
+        held.clawtrateFixture.invoke = (command) =>
+          command.type === "stopAgentSignIn"
+            ? answer(command).then(() => Promise.reject(new Error("refused")))
+            : answer(command);
+      });
+      await card.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(card.getByRole("status")).toHaveText("Sign-in may still be running.");
+      await expect(card.locator(".fr-line")).toHaveText(
+        "Couldn't confirm that it stopped, so check again or cancel it again.",
+      );
+      await expect(card.getByRole("button")).toHaveText(["Check again", "Cancel"]);
+      expect(await commands(page)).toEqual([
+        { type: "signInAgent", agent: "codex", profileId: "codex:side" },
+        { type: "stopAgentSignIn", agent: "codex", profileId: "codex:side" },
+      ]);
+      await pictureOnly(page).toHaveScreenshot(`providers-named-stop-dark-${size.name}.png`);
     });
 
     test("Settings › Subscriptions: a subscription whose program isn't on this Mac says so in amber", async ({

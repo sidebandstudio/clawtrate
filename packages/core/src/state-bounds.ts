@@ -144,6 +144,7 @@ import {
 import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./chat-document.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import { MAX_START_TASKS_REASON_CHARS, type StartTasks } from "./start-tasks.ts";
+import { MAX_ARCHIVED_LISTED } from "./task-actions.ts";
 import {
   MAX_BUDGET_ID_CHARS,
   MAX_BUDGETS,
@@ -267,6 +268,7 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  SettledMacTask,
   WeekLimit,
 } from "./types.ts";
 import {
@@ -940,6 +942,7 @@ const pluginDetail = object<PluginApprovalDetail>()({
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile),
+  routineTarget: ENUM,
   toBot: object<ToBot>()({
     chat: object<NonNullable<ToBot["chat"]>>()({ messages: NUMBER, part: FLAG }),
   }),
@@ -1930,6 +1933,10 @@ const bot = flagged<Bot>()({
     { pool: "jobsOn" },
   ),
   archivedTasks: NUMBER,
+  settledMac: list(
+    MAX_ARCHIVED_LISTED,
+    object<SettledMacTask>()({ key: ID, title: text(MAX_TASK_LINE_CHARS), createdAt: NUMBER }),
+  ),
   worksOn: ID,
   needsSubscription: FLAG,
   needsModel: FLAG,

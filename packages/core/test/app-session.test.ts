@@ -460,6 +460,21 @@ describe("what a page writes", () => {
     expect(here.reps()).toEqual([8]);
   });
 
+  it("#6634: export counts a write awaiting its answer and the one queued behind it", async () => {
+    const { engine, session, page } = await opened({});
+    let answer = () => {};
+    engine.next.write = () => new Promise<void>((resolve) => (answer = resolve));
+    page.write(add(1));
+    page.write(add(2));
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(session.state).toMatchObject({ pending: 2, unsaved: 0 });
+    engine.next.changes = () => NEVER;
+    answer();
+    await settled();
+    expect(session.state.pending).toBe(1);
+  });
+
   it("#6634: a refusal holds later edits of the same entry alone until retry", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } });
     follow(false);

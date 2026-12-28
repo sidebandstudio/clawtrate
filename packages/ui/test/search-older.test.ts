@@ -691,3 +691,122 @@ it("#6505: deleting one settled chat and settling another together leaves no sta
   await act(async () => at.archives[0]!.answer([archivedGarden]));
   expect(at.rows()).toEqual(["> First"]);
 });
+
+/** A settled chat's message first, then the selected one, whose chat was just settled elsewhere. */
+const withChosenShedSettled = async (onOpen?: (target: unknown) => void) => {
+  const at = await open(onOpen);
+  await at.news({ ...oneSettled, tasksByBot: { ada: [shed] } });
+  await at.type("plum");
+  const found = twoRows();
+  const [first, second] = found.hits;
+  await at.answer({ ...found, hits: [{ ...first!, settled: true }, second!] });
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["First", "> Second"]);
+  await at.news({ bots: [{ id: "ada", name: "Ada", archivedTasks: 2 }] });
+  expect(at.archives).toHaveLength(1);
+  return at;
+};
+it("#6599: Enter reopens no other chat while the selected message's chat is checked", async () => {
+  const opened: unknown[] = [];
+  const at = await withChosenShedSettled((target) => opened.push(target));
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  expect(at.sent).toEqual([]);
+  expect(at.rows()).toEqual(["First"]);
+  await act(async () => at.archives[0]!.answer([archivedShed, archivedGarden]));
+  expect(at.rows()).toEqual(["First", "> Second"]);
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["shed"]);
+  expect(opened).toEqual([]);
+});
+it("#6599: another result chosen during the check stays selected and opens", async () => {
+  const at = await withChosenShedSettled();
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["> First"]);
+  await act(async () => at.archives[0]!.answer([archivedShed, archivedGarden]));
+  expect(at.rows()).toEqual(["> First", "Second"]);
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["chat"]);
+});
+it("#6599: Enter waits for a new choice when the selected message's chat turns out deleted", async () => {
+  const at = await withChosenShedSettled();
+  await act(async () => at.archives[0]!.answer([archivedGarden]));
+  expect(at.rows()).toEqual(["First"]);
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  await at.key("ArrowDown");
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["chat"]);
+});
+it("#6599: Enter reopens no other chat after a failed check or while it is tried again", async () => {
+  const at = await withChosenShedSettled();
+  await act(async () => at.archives[0]!.fail());
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  await at.press("Try again in Settled");
+  expect(at.archives).toHaveLength(2);
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  await act(async () => at.archives[1]!.answer([archivedShed, archivedGarden]));
+  expect(at.rows()).toEqual(["First", "Second"]);
+});
+it("#6599: a selected task found by its name stays selected after its chat is checked", async () => {
+  const opened: unknown[] = [];
+  const at = await open((target) => opened.push(target));
+  const selected = () =>
+    tree!.root
+      .findAllByProps({ role: "option", "aria-selected": true })
+      .map(({ props }) => String(props["aria-label"]));
+  await at.news(both);
+  await at.type("e");
+  await at.answer(part([]));
+  await at.key("ArrowDown");
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, Ada/)]);
+  await at.news({ ...oneSettled, tasksByBot: { ada: [garden] } });
+  expect(selected()).toEqual([]);
+  await at.key("Enter");
+  expect(opened).toEqual([]);
+  await act(async () => at.archives[0]!.answer([archivedShed]));
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, settled/)]);
+});
+it("#6599: a first result nobody moved to gives Enter to no other exact match while it is checked", async () => {
+  const at = await open();
+  await at.news({ ...oneSettled, tasksByBot: { ada: [garden] } });
+  await at.type("plum");
+  const found = twoRows(true);
+  const [first, second] = found.hits;
+  await at.answer({
+    ...found,
+    hits: [
+      { ...first!, snippet: "First plum" },
+      { ...second!, snippet: "Second plum" },
+    ],
+  });
+  expect(at.rows()).toEqual(["> First plum", "Second plum"]);
+  await at.news({ bots: [{ id: "ada", name: "Ada", archivedTasks: 2 }] });
+  expect(at.rows()).toEqual(["Second plum"]);
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+});
+it("#6599: a task first by its name is selected again after its check, above no other exact match", async () => {
+  const opened: unknown[] = [];
+  const at = await open((target) => opened.push(target));
+  const selected = () =>
+    tree!.root
+      .findAllByProps({ role: "option", "aria-selected": true })
+      .map(({ props }) => String(props["aria-label"]));
+  const twin = { ...shed, key: "twin", sessionId: "twin" };
+  await at.news({ tasksByBot: { ada: [shed, twin] } });
+  await at.type("shed");
+  await at.answer(part([]));
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, Ada/)]);
+  await at.news({ ...oneSettled, tasksByBot: { ada: [twin] } });
+  expect(selected()).toEqual([]);
+  await at.key("Enter");
+  expect(opened).toEqual([]);
+  await act(async () => at.archives[0]!.answer([archivedShed]));
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, settled/)]);
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["shed"]);
+  expect(opened).toEqual([]);
+});

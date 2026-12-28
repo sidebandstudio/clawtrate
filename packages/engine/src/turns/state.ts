@@ -346,12 +346,13 @@ function keptDetails(
   | "t3Code"
   | "stopAsking"
   | "files"
+  | "routineTarget"
   | "toBot"
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, toBot, ...action } = more;
+  const { unanswered, byOwner, t3Code, stopAsking, files, toBot, routineTarget, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -366,6 +367,7 @@ function keptDetails(
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
     ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
+    ...((routineTarget === "one-task" || routineTarget === "new-task") && { routineTarget }),
     ...(toBot != null ? { toBot: toBot as NonNullable<AgentRequest["toBot"]> } : {}),
   };
 }
@@ -391,6 +393,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
     toBot,
+    routineTarget: payload.routineTarget,
   };
   const json = JSON.stringify(kept);
   return json === "{}" ? null : json;
@@ -430,6 +433,7 @@ type TurnView = Pick<
   | "targetEnd"
   | "item"
   | "itemInput"
+  | "commandInputs"
   | "startingCalls"
   | "itemStartedTask"
   | "request"
@@ -600,6 +604,16 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId, itemId);
       return keptInput(row?.input_json);
     },
+    commandInputs: (turnIds) =>
+      new Map(
+        stmt(
+          db,
+          `SELECT turn_id, id, input_json FROM items
+             WHERE kind = 'command' AND turn_id IN (SELECT value FROM json_each(?))`,
+        )
+          .all(JSON.stringify(turnIds))
+          .map((row) => [`${row.turn_id}\0${row.id}`, keptInput(row.input_json)] as const),
+      ),
     startingCalls: (turnId) =>
       db
         .prepare(
