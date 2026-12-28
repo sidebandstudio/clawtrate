@@ -72,7 +72,7 @@ export const TEAM_CHAT_RECEIPT_MIGRATION = 127;
 /** Each person's saved replies, separate from the task's shared history. */
 export const SAVED_ANSWERS_MIGRATION = 128;
 /** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
-export const ROUTINE_FILES_MIGRATION = 131;
+export const ROUTINE_FILES_MIGRATION = 130;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
