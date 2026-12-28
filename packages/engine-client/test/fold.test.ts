@@ -120,6 +120,9 @@ describe("the task record", () => {
       ...done(3, { ranEffort: "low" }),
       ...done(4, { ranModel: "https://private.invalid/path", ranEffort: "private/level" }),
       ...done(5, {}),
+      ...done(6, { ranModel: "folder/name" }),
+      ...done(7, { ranModel: "/folder/name" }),
+      ...done(8, { ranModel: "folder/inner/name" }),
     ]);
     const changed = { ...record, task: { ...task, model: "later", effort: "medium" } };
     expect(
@@ -131,6 +134,9 @@ describe("the task record", () => {
       ["gpt-5.4-2026-03-05", "high"],
       ["next", null],
       [null, "low"],
+      [null, null],
+      [null, null],
+      [null, null],
       [null, null],
       [null, null],
     ]);

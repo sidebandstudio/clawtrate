@@ -546,6 +546,30 @@ describe("what a run used", () => {
     expect(sessions.map(({ payload }) => payload.model)).toEqual(["auto"]);
   });
 
+  it("#6491: a folder path an agent reports is never kept as the run's model, and a plain id is", async () => {
+    const e = engine(program());
+    const reported = ["folder/name", "/folder/name", "folder/inner/name", "plain-1.5"];
+    for (const model of reported) {
+      await e.run((turn, turnId) => {
+        turn.say({ type: "turn_settings", turnId, model });
+        turn.end("finished");
+      });
+    }
+    const ends = e
+      .record()
+      .eventsAfter(0)
+      .filter(({ kind }) => kind === "turn.ended");
+    const kept = [undefined, undefined, undefined, "plain-1.5"];
+    expect(ends.map(({ payload }) => payload.ranModel)).toEqual(kept);
+    e.restart();
+    expect(
+      e
+        .record()
+        .snapshot(e.taskId)
+        .turns.map(({ ranModel }) => ranModel),
+    ).toEqual(kept);
+  });
+
   it("#6491: a replacement process on the same conversation loses the retired settings", async () => {
     const e = engine(program(["c-1"], "old", "high"));
     const end = await e.run((turn) => {
