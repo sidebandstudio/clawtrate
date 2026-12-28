@@ -1903,9 +1903,11 @@ describe("skipping one run of a repeating routine", () => {
     { count: 2, after: "undo", first: 2 },
     { count: 1, after: "late run", first: 4 },
     { count: 1, after: "pause through a run", first: 3 },
-    { count: 1, after: "edit", first: 0 },
+    { count: 1, after: "edit", first: 2 },
+    { count: 1, after: "edit to other times", first: 2 / 5 },
     { count: 1, after: "edit at home", first: 2 },
-    { count: 1, after: "retry edited", first: 0 },
+    { count: 1, after: "equal edit at home", first: 2 },
+    { count: 1, after: "retry edited", first: 12 },
     { count: 1, after: "retry", first: 1 },
   ])(
     "#6513: moving back to 09:59 after $after with $count skipped slots",
@@ -1980,8 +1982,9 @@ describe("skipping one run of a repeating routine", () => {
         stop();
         expect(list(home.record)).toMatchObject([{ enabled: false }]);
       }
-      if (after === "edit") {
-        const schedule = { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" };
+      const cron = (expression: string) => ({ kind: "cron", expression, timeZone: "UTC" });
+      if (after === "edit" || after === "edit to other times") {
+        const schedule = cron(after === "edit" ? "*/5 * * * *" : "2-59/5 * * * *");
         expect(from.command("checkin.update", { checkInId, schedule }).receipt.error).toBeNull();
       }
       const moved = await move();
@@ -2000,6 +2003,16 @@ describe("skipping one run of a repeating routine", () => {
           "refused",
         );
       }
+      if (after === "equal edit at home") {
+        home.clock.set(due + MINUTE);
+        const schedule = cron("*/5 * * * *");
+        expect(
+          home.command("checkin.update", { checkInId: id, schedule }).receipt.error,
+        ).toBeNull();
+        home.command("checkin.disable", { checkInId: id });
+        home.clock.set(slot - MINUTE);
+        home.command("checkin.enable", { checkInId: id });
+      }
       if (after === "retry edited")
         expect(checkIn(home.record, id)?.schedule).toEqual({
           kind: "every",
@@ -2009,8 +2022,8 @@ describe("skipping one run of a repeating routine", () => {
       const expected = slot + first * five;
       expect(checkIn(home.record, id)?.nextRunAt).toBe(expected);
       expect(checkIn(home.record, id)?.skipAt).toBeUndefined();
-      for (let i = 0; i <= first; i++) {
-        home.clock.set(slot + i * five);
+      for (let at = slot; at < expected + five; at += five) {
+        home.clock.set(Math.min(at, expected));
         home.scheduler.tick();
         await home.worker.drain();
       }

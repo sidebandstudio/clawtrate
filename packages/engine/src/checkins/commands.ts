@@ -30,6 +30,7 @@ import {
   BOT_MIN_EVERY_MS,
   isTime,
   isTooSoonAfter,
+  lastRun,
   nextRun,
   parseSchedule,
   sameSchedule,
@@ -722,16 +723,27 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
           typeof command.payload.ifChange !== "string")
       )
         return { refused: "A run is set to skip. Undo the skip before changing the schedule." };
-      if (checkIn.skipAt !== undefined) fields.skipAt = null;
-      if (checkIn.skipThrough !== undefined) fields.skipThrough = null;
       // Only the previous computer has the receipts for those runs.
-      if (checkIn.movedThrough !== undefined) {
-        if (checkIn.movedThrough > command.at)
-          return {
-            refused:
-              "This computer's clock is behind the last run time. Wait for it to catch up before changing the schedule.",
-          };
-        fields.movedThrough = null;
+      if (checkIn.movedThrough !== undefined && checkIn.movedThrough > command.at)
+        return {
+          refused:
+            "This computer's clock is behind the last run time. Wait for it to catch up before changing the schedule.",
+        };
+      const { skipAt, ...unskipped } = checkIn;
+      const live = skipAt !== undefined && skipAt > command.at;
+      const through = skippedThrough(live ? unskipped : checkIn);
+      // A move carries the cutoff, not the receipts. It still holds when the new schedule's last
+      // time up to it was one of the old schedule's; any other time is the new schedule's to run.
+      const last =
+        through === undefined || isBrief || schedule.kind === "once"
+          ? null
+          : lastRun(schedule, through);
+      const decided = last !== null && nextRun(checkIn.schedule, last - 1) === last;
+      if (skipAt !== undefined) fields.skipAt = null;
+      if (decided) fields.skipThrough = through;
+      else {
+        if (checkIn.skipThrough !== undefined) fields.skipThrough = null;
+        if (checkIn.movedThrough !== undefined) fields.movedThrough = null;
       }
       const upcomingOnce = schedule.kind === "once" && schedule.at > command.at;
       if (checkIn.enabled || upcomingOnce) {
