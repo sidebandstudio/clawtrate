@@ -199,6 +199,13 @@ export const uncheckedAgent = (account: GatewayAccount): string =>
 export const NOT_SET_UP = "Not set up";
 
 /**
+ * Whether it has to be signed in first. An added subscription's `status` is its agent's: one whose
+ * own last look found it signed in answers while its agent's own is signed out.
+ */
+const needsSignIn = ({ status, ownSignIn }: GatewayAccount): boolean =>
+  status === "missing" && ownSignIn !== "ready";
+
+/**
  * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
  * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
  * checked, or has only free models that nobody chose yet. Null for one it can.
@@ -209,7 +216,7 @@ export function engineState(account: GatewayAccount, computer: string): string |
   if (account.programNeeds === "runs") return "Needs an update";
   if (account.programUntried !== undefined)
     return `Version ${account.programUntried} doesn't work yet`;
-  if (account.status === "missing") return "Not signed in";
+  if (needsSignIn(account)) return "Not signed in";
   if (account.freeModels === "offered") return NOT_SET_UP;
   return null;
 }
@@ -241,7 +248,7 @@ export function engineCreateLine(
     return `${agent} on ${computer} needs an update, so it can't run this bot.`;
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
     return `${agent} ${chosen.programUntried} can't run this bot yet.`;
-  if (chosen.status === "missing")
+  if (needsSignIn(chosen))
     return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
   if (chosen.status === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
@@ -387,6 +394,13 @@ export const ownSignedOut = (account: GatewayAccount): boolean =>
   account.ownSignIn === "not-found" ||
   (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
 
+/** Whether a new bot can start on it unasked: signed in where it signs in, and never moved. */
+export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
+  engineState(account, computer) === null &&
+  !ownSignedOut(account) &&
+  !account.neverSignedIn &&
+  !account.homeChanged;
+
 /**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
  * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
@@ -398,11 +412,7 @@ export function startingPlan(
   computer: string,
   now: number,
 ): string | null {
-  const answers = (each: GatewayAccount) =>
-    engineState(each, computer) === null &&
-    !ownSignedOut(each) &&
-    !each.neverSignedIn &&
-    !each.homeChanged;
+  const answers = (each: GatewayAccount) => canAnswer(each, computer);
   const usedUp = ({ out }: GatewayAccount) =>
     out !== undefined && (out.until === null || out.until > now);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
@@ -559,6 +569,7 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       account.programNeeds !== "runs" &&
       account.programUntried === undefined &&
       (account.status === "ok" ||
+        (account.status === "missing" && !needsSignIn(account)) ||
         // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.
         account.status === "unknown" ||
         account.status === "static" ||

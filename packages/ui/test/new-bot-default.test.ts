@@ -3,9 +3,14 @@
 // real engine in this process, whose agents are scripted. Every name is made up.
 import { realpathSync } from "node:fs";
 import { ScriptedAgent, type AgentLook } from "@clawtrate/agents";
-import { gatewayStamp, type AccountsState } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  type AccountsState,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { createElement } from "react";
-import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { bot, connected, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
@@ -13,7 +18,7 @@ import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 import { sendSetup } from "../src/bots/send-setup.ts";
 import type { SetupAsk } from "../src/bots/setup-ask.ts";
-import { startingPlan } from "../src/bots/words.ts";
+import { engineCreateLine, engineState, startingPlan } from "../src/bots/words.ts";
 import {
   act,
   bridgeFor,
@@ -44,6 +49,7 @@ beforeEach(() => {
     },
   });
 });
+afterEach(() => vi.useRealTimers());
 afterAll(() => vi.unstubAllGlobals());
 
 type Agent = "codex" | "claude";
@@ -54,7 +60,7 @@ const SIDE = "Side";
 
 /**
  * An engine with Codex and Claude Code signed in, `agent` with Work and Side beside its own.
- * `signedOut`: the one of those two whose own look finds it signed out.
+ * `signedOut`: the one whose own look finds it signed out, that agent's own included.
  */
 async function world(agent: Agent, signedOut?: string) {
   const homes = new Map<string | undefined, string>([[undefined, OWN]]);
@@ -90,12 +96,36 @@ async function world(agent: Agent, signedOut?: string) {
     [...ids].every(([name, id]) => {
       const { status, ownSignIn } = accounts().find((each) => each.id === id) ?? {};
       const looked = name === signedOut ? "not-signed-in" : "ready";
-      return status === "ok" && (name === OWN || ownSignIn === looked);
+      return (
+        status === (signedOut === OWN ? "missing" : "ok") && (name === OWN || ownSignIn === looked)
+      );
     }),
   );
   const bindingOf = (botId: string) =>
     me.client.state.accounts.bindings.find((each) => each.botId === botId);
-  const bridge = bridgeFor(me);
+  const plain = bridgeFor(me);
+  // One used up until then, in what the app is told: no scripted agent runs into its plan's limit.
+  let used: { name: string; until: number } | undefined;
+  const told = new WeakMap<ClawtrateState, ClawtrateState>();
+  const bridge: typeof plain = {
+    ...plain,
+    getState: () => {
+      const state = plain.getState();
+      if (used === undefined) return state;
+      const { name, until } = used;
+      if (!told.has(state))
+        told.set(state, {
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === id(name) ? { ...each, out: { until } } : each,
+            ),
+          },
+        });
+      return told.get(state)!;
+    },
+  };
 
   /** Opens Add a bot, or first setup. */
   const open = async (first = false) => {
@@ -129,6 +159,14 @@ async function world(agent: Agent, signedOut?: string) {
       next: () => press(() => button("Next")),
       choose: (name: string) => press(() => radio(id(name))),
       press: (words: string) => press(() => button(words)),
+      back: () =>
+        press(
+          () =>
+            all(({ props }) => props["aria-label"] === "Back to the picture" && !!props.onClick)[0],
+        ),
+      /** The one checked this moment. */
+      shown: checked,
+      off: () => button("Create")?.props.disabled ?? button("Create bot")?.props.disabled,
       checked: async () => {
         await waitUntil(() => checked() !== undefined, "a subscription checked");
         return checked();
@@ -165,6 +203,12 @@ async function world(agent: Agent, signedOut?: string) {
   };
   return {
     ...{ me, open, id, bindingOf },
+    /** `name` is used up for a minute from now, on a clock that `pass` moves. */
+    useUp: (name: string) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() });
+      used = { name, until: Date.now() + 60_000 };
+    },
+    pass: (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms))),
     startOn: async (name: string) => {
       await me.apply({ type: "setNewBotsStart", profileId: id(name) });
       await until(
@@ -288,6 +332,132 @@ it("#6729: with the last bot on it too, one signed out is still not where Add a 
   expect(await form.checked()).toBe(OWN);
 });
 
+it("#6729: a form with only the name first setup suggests typed in it keeps its subscription", async () => {
+  const at = await world("codex");
+  await at.before();
+  await at.startOn(WORK);
+  const form = await at.open();
+  await form.type("b-name", "Juniper");
+  await form.close();
+  await at.startOn(SIDE);
+  const again = await at.open();
+  expect(again.value("b-name")).toBe("Juniper");
+  await again.type("b-job", "Keeps the seed list.");
+  await again.next();
+  expect(await again.checked()).toBe(WORK);
+  await again.type("b-request", ASKED);
+  expect(await again.createAndAsk()).toMatchObject({ account: at.id(WORK), ranOn: WORK });
+  // The next one is a new form, on the default as it is now.
+  const next = await at.open();
+  await fill(next);
+  expect(await next.checked()).toBe(SIDE);
+});
+
+it("#6729: first setup with something typed shows the same subscription when it is opened again", async () => {
+  const at = await world("codex");
+  await at.startOn(WORK);
+  const form = await at.open(true);
+  expect(await form.checked()).toBe(WORK);
+  await form.type("b-job", "Keeps the seed list.");
+  await form.close();
+  await at.startOn(SIDE);
+  const again = await at.open(true);
+  expect(again.value("b-job")).toBe("Keeps the seed list.");
+  expect(await again.checked()).toBe(WORK);
+  await again.type("b-request", ASKED);
+  expect(await again.createAndAsk()).toMatchObject({ account: at.id(WORK), ranOn: WORK });
+});
+
+it("#6729: a subscription chosen by hand stays chosen in a form whose words were cleared", async () => {
+  const at = await world("codex");
+  await at.before();
+  await at.startOn(WORK);
+  const form = await at.open();
+  await fill(form);
+  await form.choose(OWN);
+  await form.back();
+  await form.type("b-name", "");
+  await form.type("b-job", "");
+  await form.close();
+  await at.startOn(SIDE);
+  const again = await at.open();
+  await fill(again);
+  expect(await again.checked()).toBe(OWN);
+});
+
+it.each([
+  ["codex", false],
+  ["claude", false],
+  ["codex", true],
+  ["claude", true],
+] as const)(
+  "#6729: with the %s sign-in of its own signed out, the default subscription that is signed in is checked and makes the bot (first setup: %s)",
+  async (agent, first) => {
+    const at = await world(agent, OWN);
+    await at.startOn(WORK);
+    const form = await at.open(first);
+    if (first) await form.type("b-job", "Keeps the seed list.");
+    else await fill(form);
+    expect(await form.checked()).toBe(WORK);
+    expect(form.off()).toBe(false);
+    await form.type("b-request", ASKED);
+    expect(await form.createAndAsk()).toMatchObject({ account: at.id(WORK), ranOn: WORK });
+    // With a bot there, the next one starts on it too, and another can be chosen for it by hand.
+    const next = await at.open();
+    await fill(next);
+    expect(await next.checked()).toBe(WORK);
+    await next.choose(SIDE);
+    expect(next.shown()).toBe(SIDE);
+    expect(next.off()).toBe(false);
+    await next.choose(OWN);
+    expect(next.shown()).toBe(SIDE);
+  },
+);
+
+for (const first of [false, true]) {
+  const where = first ? "first setup" : "Add a bot";
+  /** The form open, its default used up for a minute yet. */
+  const opened = async () => {
+    const at = await world("codex");
+    if (!first) await at.before();
+    await at.startOn(WORK);
+    at.useUp(WORK);
+    return { at, form: await at.open(first) };
+  };
+  const words = (form: Awaited<ReturnType<typeof opened>>["form"]) =>
+    first ? form.type("b-job", "Keeps the seed list.") : fill(form);
+
+  it(`#6729: ${where} left open with nothing typed starts on the default once its limit resets`, async () => {
+    const { at, form } = await opened();
+    if (first) expect(form.shown()).toBe(OWN);
+    await at.pass(61_000);
+    await words(form);
+    expect(form.shown()).toBe(WORK);
+    vi.useRealTimers();
+    await form.type("b-request", ASKED);
+    expect(await form.createAndAsk()).toMatchObject({ account: at.id(WORK), ranOn: WORK });
+  });
+
+  it(`#6729: ${where} keeps the subscription it showed once something is typed, also after the default's limit resets`, async () => {
+    const { at, form } = await opened();
+    await words(form);
+    expect(form.shown()).toBe(OWN);
+    await at.pass(61_000);
+    expect(form.shown()).toBe(OWN);
+    vi.useRealTimers();
+    await form.type("b-request", ASKED);
+    expect(await form.createAndAsk()).toMatchObject({ account: at.id(OWN), ranOn: OWN });
+  });
+
+  it(`#6729: ${where} keeps a subscription chosen by hand when the default's limit resets`, async () => {
+    const { at, form } = await opened();
+    if (!first) await fill(form);
+    await form.choose(SIDE);
+    await at.pass(61_000);
+    expect(form.shown()).toBe(SIDE);
+  });
+}
+
 it("#6729: first setup starts on it too", async () => {
   const at = await world("codex");
   await at.startOn(WORK);
@@ -302,6 +472,19 @@ it("#6729: the default of an agent the last bot isn't on doesn't move Add a bot 
   const form = await at.open();
   await fill(form);
   await expect(form.checked()).rejects.toThrow("Timed out");
+});
+
+it("#6729: with its agent's own signed out, only a subscription whose own look found it signed in can be chosen", () => {
+  const said = (ownSignIn?: string) => {
+    const row = { id: "codex:work", provider: "codex", status: "missing", ownSignIn };
+    const account = row as unknown as GatewayAccount;
+    return [engineState(account, "this Mac"), engineCreateLine(account, true, "this Mac")];
+  };
+  expect(said("ready")).toEqual([null, null]);
+  for (const own of [undefined, "unchecked", "not-signed-in", "not-found"])
+    expect(said(own), own).toEqual([
+      ...["Not signed in", "Codex isn't signed in on this Mac, so it can't run this bot."],
+    ]);
 });
 
 it("#6729: one that is used up, moved or never signed in is passed over, and one used up before is not", () => {
