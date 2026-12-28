@@ -31,8 +31,9 @@ import {
   unsure,
 } from "./task-model.ts";
 
-/** Whether `account`'s agent has another subscription that isn't signed out. */
+/** Whether `account` is an engine's subscription, its agent with another that isn't signed out. */
 const beside = (account: GatewayAccount, all: readonly GatewayAccount[]): boolean =>
+  account.subscription !== undefined &&
   all.some(
     (each) => each.provider === account.provider && each.id !== account.id && !signedOut(each),
   );
@@ -43,13 +44,13 @@ const beside = (account: GatewayAccount, all: readonly GatewayAccount[]): boolea
  * work: they have no list of computers, nor does their bot say one.
  */
 export function computersApart(
-  { connection, workMachines }: Pick<ClawtrateState, "connection" | "workMachines">,
+  state: Pick<ClawtrateState, "connection" | "workMachines">,
   bot: Bot,
   running: Transcript["running"],
 ): { run: string; next: string } | null {
-  const told = bot.worksOn !== undefined || workMachines !== undefined;
+  const told = bot.worksOn !== undefined || state.workMachines !== undefined;
   if (!told || running === undefined || running.worksOn === bot.worksOn) return null;
-  const name = (id: string | undefined) => computerName({ connection, workMachines }, id);
+  const name = (id: string | undefined) => computerName(state, id);
   return { run: name(running.worksOn), next: name(bot.worksOn) };
 }
 

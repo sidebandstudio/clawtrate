@@ -12,6 +12,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { writeDraftHandTo } from "../src/hand-to.ts";
+import { nextRun } from "../src/NextRun.tsx";
 import { keptModelChanges } from "../src/task-model.ts";
 import {
   act,
@@ -257,6 +258,20 @@ it("#6723: with several subscriptions the field names the one the next message r
   await here.setBot(true);
   expect(here.line()).toContain(FAST);
   expect(here.line()).toContain("Runs on Codex\u00a0·\u00a0Work");
+});
+
+it("#6723: an account the engine keeps no subscription for is never named", async () => {
+  const { me, finch } = await chat();
+  await me.client.command("subscription.add", {
+    ...{ agent: "codex", name: "Work", home: realpathSync(tempDir("next-run-")) },
+  });
+  await until(me.client, (state) => state.accounts.accounts.some(({ label }) => label === "Work"));
+  const now = me.client.state;
+  const its = now.bots.find(({ id }) => id === finch)!;
+  expect(nextRun(now, its, undefined).subscription).toBe("Codex");
+  const without = now.accounts.accounts.map(({ subscription: _, ...account }) => account);
+  const accounts = { ...now.accounts, accounts: without };
+  expect(nextRun({ ...now, accounts }, its, undefined).subscription).toBeNull();
 });
 
 it("#6723: a message for another bot shows what that bot runs on, with nothing here to turn off", async () => {

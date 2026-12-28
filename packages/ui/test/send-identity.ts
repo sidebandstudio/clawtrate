@@ -39,9 +39,9 @@ export const ASKS: ScriptStep[] = [
   ...ANSWER,
 ];
 
-type Files = readonly { readonly name: string; readonly path: string }[] | undefined;
+type Files = readonly { readonly name?: string; readonly path: string }[] | undefined;
 const read = (files: Files) =>
-  (files ?? []).map(({ name, path }) => [name, readFileSync(path, "utf8")]);
+  (files ?? []).map(({ name = "", path }) => [name, readFileSync(path, "utf8")]);
 
 /** `Field`, drawn as the app draws it on the engine `gatewayId`. */
 export const onEngine = (Field: () => unknown, gatewayId: string | null) =>
@@ -67,7 +67,7 @@ function recorded(agent: ScriptedAgent, where: (home?: string) => string, log: G
     openSession: async (input: Parameters<typeof open>[0]) => {
       const session = await open(input);
       let on = { model: null as string | null, fast: false };
-      const at = where(input.home);
+      const at = where(input?.home);
       const start = session.startTurn.bind(session);
       session.startTurn = async (given) => {
         on = { model: given.choice?.model ?? null, fast: given.choice?.fast === true };
