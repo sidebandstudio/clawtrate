@@ -152,8 +152,9 @@
   - button "Enable free models"
   - heading "Ask before changes" [level=4]
   - radiogroup "Ask before changes":
-    - radio "Ask me first" [checked]
-    - radio "Let it work without asking"
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
+  - paragraph: It can change or delete files and run commands on this Mac without checking with you.
   - text: First request
   - textbox "First request":
     - /placeholder: Something for Viral to do now
