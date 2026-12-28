@@ -172,6 +172,8 @@ it.each<[string, (path: string) => unknown, number]>([
   ["has two for the call", () => [listed("c1"), listed("c1", { id: "per_other" })], 1],
   ["has one with no id", () => [listed("c1", { id: undefined })], 1],
   ["has one with a blank id", () => [listed("c1", { id: " " })], 1],
+  ["has one with an id that can't be sent", () => [listed("c1", { id: "\ud800" })], 1],
+  ["fails outright", () => Promise.reject(new Error("closed")), 1],
   ["doesn't take the reason", (path) => (path === LIST ? [listed("c1")] : undefined), 2],
 ])("#6832: the no still holds when OpenCode's port %s", async (_, port, times) => {
   const { acp, asked, session, heard } = await turn(port);
@@ -182,6 +184,46 @@ it.each<[string, (path: string) => unknown, number]>([
   expect(asked).toHaveLength(times);
   expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
 });
+
+it("#6832: once a no that couldn't be sent with its reason is over, its call is looked up no more", async () => {
+  const { acp, session, heard, prompt } = await turn(() => [listed("c1", { id: "\ud800" })]);
+  const reply = acp.ask("session/request_permission", asks("c1"), 1);
+  await flush();
+  await session.respond(NO);
+  expect((await reply).result).toEqual(selected("reject"));
+  // While it was looked up, this would have ended the run as a question nobody can answer.
+  acp.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" });
+  prompt.answer({ stopReason: "end_turn" });
+  expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+});
+
+it.each([
+  ["OpenCode", OPENCODE],
+  ["Kiro", KIRO],
+] as const)(
+  "#6832: what a bot on %s writes on after a no is a message of its own, begun after it",
+  async (_, agent) => {
+    const { acp, session, heard } = await turn(undefined, agent);
+    acp.say("Let me look");
+    const reply = acp.ask("session/request_permission", asks("c1"), 1);
+    await flush();
+    acp.say(" at the beds.");
+    await session.respond(NO);
+    await reply;
+    acp.say("I can't see them without it.");
+    const last = new Map(heard.of("message").map((each) => [each.id, each]));
+    expect([...last.values()]).toMatchObject([
+      { text: "Let me look at the beds.", streaming: false },
+      { text: "I can't see them without it.", streaming: true },
+    ]);
+    // The first is whole before the no shows as answered.
+    const at = (match: (event: (typeof heard.events)[number]) => boolean) =>
+      heard.events.findIndex(match);
+    expect(at((event) => event.type === "message" && !event.streaming)).toBeLessThan(
+      at((event) => event.type === "request" && event.status === "answered"),
+    );
+  },
+);
 
 it("#6832: a second answer while the no is on its way is not taken, a yes neither", async () => {
   let go = () => {};

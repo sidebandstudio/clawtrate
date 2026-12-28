@@ -1240,9 +1240,9 @@ function gaveBack(
 
 /**
  * Whose no the turn finished on (`Run.endedOnNo`): its last answer declined an approval for a step
- * of its agent's own, and no message, no question and no step but thinking came after. A step whose
- * card the run's end closed never ran, so it doesn't count. None on one of the engine's own cards,
- * whose call hears the no itself.
+ * of its agent's own, and by the record's times no message, no question and no step but thinking
+ * began or went on after it. The refused step doesn't count, nor one whose card the run's end closed,
+ * which never ran. None on one of the engine's own cards, whose call hears the no itself.
  */
 function endedOnNo(
   turn: Turn,
@@ -1258,16 +1258,22 @@ function endedOnNo(
   const at = no?.answeredAt;
   if (no?.itemId === undefined || at === undefined) return undefined;
   if (drawnAs(no) !== "approval" || chosen(no) !== "deny") return undefined;
-  const step = work.find((item) => item.id === no.itemId);
-  const closed = new Set(
-    requests.flatMap(({ status, itemId }) => (status === "closed" ? [itemId] : [])),
-  );
+  const place = work.find((item) => item.id === no.itemId)?.ordinal ?? -1;
+  const neverRan = new Set([
+    no.itemId,
+    ...requests.flatMap(({ status, itemId }) => (status === "closed" ? [itemId] : [])),
+  ]);
+  // One that never ended was still running. An older engine kept no times: then its place says it.
+  const goesOn = ({ startedAt, endedAt, ordinal }: WorkItem) =>
+    endedAt === undefined ? startedAt !== undefined || ordinal > place : endedAt >= at;
   const wentOn =
-    messages.some((message) => message.turnId === turn.id && message.createdAt >= at) ||
-    work.some(
-      (item) =>
-        item.kind !== "thinking" && !closed.has(item.id) && item.ordinal > (step?.ordinal ?? -1),
+    messages.some(
+      ({ turnId, createdAt, text, file, files }) =>
+        turnId === turn.id &&
+        createdAt >= at &&
+        (text.trim() !== "" || file !== null || files.length > 0),
     ) ||
+    work.some((item) => item.kind !== "thinking" && !neverRan.has(item.id) && goesOn(item)) ||
     requests.some((request) => drawnAs(request) === "question" && request.createdAt >= at);
   if (wentOn) return undefined;
   // Theirs only where the engine says so: a no from before a team began names nobody.

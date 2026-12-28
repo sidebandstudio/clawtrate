@@ -108,7 +108,7 @@ export interface StartedProgram {
   readonly openQuestion?: (id: string, callId: string) => Promise<string | undefined>;
   /**
    * Tells it that the person said no to the call `callId`, with the reason that lets it go on
-   * (`AcpAgent.saysNo`). It never fails: the ordinary no follows either way.
+   * (`AcpAgent.saysNo`). The ordinary no follows, also when it fails.
    */
   readonly refuse?: (id: string, callId: string) => Promise<void>;
 }
@@ -851,6 +851,8 @@ export class AcpSession implements AgentSession {
     const { event, reply, refused } = this.#asks.answer(input.requestId, input.answer);
     const turn = this.#turn;
     const callId = refused?.toolCallId;
+    // What it writes on after a no is a message of its own, so the record says when it began.
+    if (refused && turn) for (const each of turn.updates.finish()) this.#emit(each);
     if (reply && refused && turn && callId !== undefined && this.#refuse) {
       // Taken for good from here: it shows at once, and nothing below makes it another answer.
       this.#emit(event);
@@ -871,7 +873,11 @@ export class AcpSession implements AgentSession {
     const rpc = this.#rpc;
     // Until the program has it, its call may no more run than while the question was open.
     turn.lookingUp.add(callId);
-    await refuse(this.#sessionId!, callId);
+    try {
+      await refuse(this.#sessionId!, callId);
+    } catch {
+      // The reason didn't get there. The no itself still does.
+    }
     turn.lookingUp.delete(callId);
     rpc.respond(reply.id, turn.stopping ? ask.cancelled : reply.result);
   }

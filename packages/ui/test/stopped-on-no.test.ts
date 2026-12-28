@@ -213,6 +213,52 @@ it("#6832: a run that went on after the no has no such line", () => {
   }
 });
 
+it.each<[string, Partial<WorkItem>, boolean]>([
+  // The no came at 30, to the step in place 1.
+  [
+    "began before the approval and ended after the no",
+    { ordinal: 0, startedAt: 15, endedAt: 35 },
+    false,
+  ],
+  ["began before the no and never ended", { ordinal: 0, startedAt: 15 }, false],
+  ["began after the no", { ordinal: 2, startedAt: 31, endedAt: 33 }, false],
+  ["is only known to have ended after the no", { ordinal: 0, endedAt: 31 }, false],
+  [
+    "began after the approval and ended before the no",
+    { ordinal: 2, startedAt: 25, endedAt: 28 },
+    true,
+  ],
+  ["ended before the approval", { ordinal: 0, startedAt: 5, endedAt: 9 }, true],
+  // From an engine that kept no times, its place is all there is.
+  ["has no times and stands after the refused one", { ordinal: 2 }, false],
+  ["has no times and stands before it", { ordinal: 0 }, true],
+])(
+  "#6832: beside a step that %s, the line stands only if nothing came after the no",
+  (_, step, stands) => {
+    const refusedStep = item("i1", 1, { startedAt: 18, endedAt: 34 });
+    const held = record({ items: [item("i2", 9, { status: "completed", ...step })] });
+    const timed = {
+      ...held,
+      items: held.items.map((each) => (each.id === "i1" ? refusedStep : each)),
+    };
+    expect(count(ending(timed), LINE)).toBe(stands ? 1 : 0);
+  },
+);
+
+it("#6832: words that only end what was said before the no don't take the line away, and any after it do", () => {
+  expect(
+    count(ending(record({ messages: [said("Let me look.", 10), said("\n", 31)] })), LINE),
+  ).toBe(1);
+  const on = record({ messages: [said("Let me look.", 10), said("I can't see them.", 31)] });
+  expect(ending(on)).not.toContain("so Juniper stopped");
+  // A file handed over after it has no words of its own.
+  const sheet = { id: "f1", name: "beds.txt", type: "text/plain", size: 3 };
+  for (const handed of [{ file: sheet }, { files: [sheet] }])
+    expect(ending(record({ messages: [{ ...said("", 31), ...handed }] }))).not.toContain(
+      "so Juniper stopped",
+    );
+});
+
 it("#6832: a later step that failed, or a later question, isn't put down to the no", () => {
   const { action: _action, ...plain } = unnamed;
   const question = { ...plain, id: "acp:2", kind: "question", createdAt: 31 } as const;
