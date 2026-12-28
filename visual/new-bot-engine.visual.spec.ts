@@ -478,7 +478,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-free-models-dark-${size.name}.png`);
-      // Chosen, its line stays under the select, which it describes.
+      // Chosen, its line stands over Create and describes the select.
       await row("opencode/two").click();
       const line = "Free. Its maker may use your chats.";
       await expect(newBot(page).getByTestId("model-note")).toHaveText(line);

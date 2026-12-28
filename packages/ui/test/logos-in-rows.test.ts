@@ -8,6 +8,7 @@ import {
   initialUsage,
   type AccountsState,
   type Bot,
+  type BotBinding,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -245,7 +246,13 @@ describe("the note above the composer for a limit near its end", () => {
     const state: ClawtrateState = {
       ...initialState,
       connection: connectionOf(engine),
-      accounts: { ...initialAccountsState, accounts: engine ? [...LIST, work] : [] },
+      accounts: {
+        ...initialAccountsState,
+        accounts: engine ? [...LIST, work] : [],
+        bindings: engine
+          ? ([{ botId: "ada", provider: "codex", account: work.id }] as BotBinding[])
+          : [],
+      },
       usage: { ...initialUsage, limits },
     };
     const bot = { id: "ada", name: "Ada", model: "codex/model-a" } as unknown as Bot;

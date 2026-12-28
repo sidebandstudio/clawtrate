@@ -9,6 +9,7 @@ import type {
   ClawtrateState,
   ConnectionState,
   CreatedBot,
+  CatalogModel,
   EngineAgentKind,
   HostInfo,
   ReadStamp,
@@ -52,7 +53,7 @@ import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { homeInside } from "../computer-title.ts";
 import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
-import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import { ModelPair, modelMenu, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
 import { makesBots } from "../whose.ts";
@@ -129,6 +130,7 @@ import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
 import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import {
+  canAnswer,
   cantAskLine,
   effortFor,
   engineCreateLine,
@@ -145,6 +147,10 @@ import {
   startingPlan,
   worksFreeLine,
 } from "./words.ts";
+import { useUsedUpClock } from "./used-up-clock.ts";
+
+/** The chosen model's note over Create, which describes the model's select. */
+const NOTE_ID = "b-model-note";
 
 type Picked = {
   provider: string;
@@ -168,6 +174,8 @@ type Draft = {
   picture: PictureDraft | null;
   /** An account id, or null: nothing chosen. */
   account: string | null;
+  /** New bot suggested that account: the person chose neither it nor a model on it. */
+  preset?: true | undefined;
   model: string | null;
   effort: string | null;
   /** The model and effort the person last chose, for a subscription chosen again that lists it. */
@@ -184,7 +192,10 @@ type Draft = {
 const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload: null };
 const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 
-const unchosen = { chosenOn: null, account: null, model: null, effort: null, picked: undefined };
+const unchosen = {
+  ...{ chosenOn: null, account: null, preset: undefined },
+  ...{ model: null, effort: null, picked: undefined },
+};
 const freshDraft = (homeId: string | undefined): Draft => ({
   id: randomId(),
   homeId,
@@ -207,6 +218,19 @@ const accountsReady = ({ accounts, connection }: ClawtrateState) =>
  */
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 
+/**
+ * Whether New bot suggested the subscription in the form and nothing else is in it, so it can still
+ * suggest another (#6729). Any name typed here is the person's, first setup's own included.
+ */
+const onlySuggested = (draft: Draft): boolean =>
+  draft.preset === true && draft.picked === undefined && draft.name.trim() === "" && isBlank(draft);
+
+/** New bot's form as it opens: the one kept, else a new one. */
+function openedForm(on: string | null, homeId: string | undefined): Draft {
+  const kept = openedDraft<Kept>(on, homeId)?.draft;
+  return { ...freshDraft(homeId), ...kept, ...(kept && onlySuggested(kept) && unchosen) };
+}
+
 type FirstDraft = {
   id: string;
   target: number;
@@ -219,6 +243,8 @@ type FirstDraft = {
   /** Whether they ask before changes, once the person chose. */
   permissions?: "full" | "ask";
   account: string | null;
+  /** The subscription it showed while none was chosen: with something typed, it shows it again. */
+  start?: string;
   /** What the person chose on OpenCode, on `account`: the bot starts on it whatever changes since. */
   picked?: Draft["picked"];
   /** The starter bots ticked: made once the first bot is whole. */
@@ -312,10 +338,7 @@ export function NewBot({
           picked: firstDraftFor(connection)?.picked,
           ...choiceOf(firstDraftFor(connection)),
         }
-      : {
-          ...freshDraft(botHomeId),
-          ...openedDraft<Kept>(connection.gatewayId, botHomeId)?.draft,
-        },
+      : openedForm(connection.gatewayId, botHomeId),
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
   const [stepState, setStepState] = useState<"look" | "account" | "connect">(() =>
@@ -335,6 +358,10 @@ export function NewBot({
   const [pictureBusy, setPictureBusy] = useState(false);
   const [signedIn, setSignedIn] = useState<string | null>(
     () => (first ? firstDraftFor(connection)?.account : null) ?? null,
+  );
+  // First setup's suggested subscription, as last shown.
+  const [startShown, setStartShown] = useState<string | null>(
+    () => (first ? firstDraftFor(connection)?.start : null) ?? null,
   );
   const [firstRequestFailed, setFirstRequestFailed] = useState(false);
   // The Create from its first press until its answer is known (#3734), New bot's or first
@@ -478,6 +505,7 @@ export function NewBot({
   );
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
   const [now] = useState(() => Date.now());
+  const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
     typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
       Pick<Draft, "picked">,
@@ -495,6 +523,7 @@ export function NewBot({
       ...(jobs ? { jobs } : {}),
       ...(picture ? { picture } : {}),
       account,
+      ...(startShown === null ? {} : { start: startShown }),
       ...(picked ? { picked } : {}),
       ...(starters.length > 0 ? { starters } : {}),
       ...(request ? { request } : {}),
@@ -780,10 +809,16 @@ export function NewBot({
   // several usable accounts and none of them a signed-in plan, the person chooses: Create never
   // sends through an account picked for them unseen. One goes straight on.
   // Derived on each read, so a plan that stops answering is no longer chosen.
-  const starting =
+  // With something typed, the one shown stays while it can answer.
+  const suggestion =
     connection.engine && first && ready && signedIn === null
-      ? startingPlan(accounts, computer)
+      ? startingPlan(accounts, computer, clock)
       : null;
+  const keepsShown =
+    !isBlank(draft) &&
+    accounts.accounts.some((each) => each.id === startShown && canAnswer(each, computer));
+  const starting = suggestion !== null && keepsShown ? startShown : suggestion;
+  if (starting !== null && starting !== startShown) setStartShown(starting);
   const firstPick = signedIn ?? (candidates.some((each) => each.id === starting) ? starting : null);
   const firstChoice =
     first && ready && (firstPick !== null || candidates.length <= 1)
@@ -922,7 +957,7 @@ export function NewBot({
   const notYet = canAskFirst ? notYetOn({ accounts }, provider, null) : null;
   const permitted = draft.permissions ?? NEW_BOT_ASKS;
 
-  function choose(value: string) {
+  function choose(value: string, preset?: true) {
     const nextProvider = providerOf(value);
     const next = withModelsOf(accounts, value);
     // One chosen from a list stays only where the next subscription lists it too.
@@ -950,6 +985,7 @@ export function NewBot({
       return {
         ...was,
         account: value,
+        preset,
         chosenOn: homeId ? accounts.readOn : null,
         model,
         effort: nextProvider ? firstEffort(next, nextProvider, model, effort) : null,
@@ -985,11 +1021,11 @@ export function NewBot({
     admin &&
     homeId === original &&
     showAccounts &&
-    draft.account === null &&
+    (draft.account === null || onlySuggested(draft)) &&
     accounts.status === "ready"
-      ? startingPlan(accounts, computer)
+      ? startingPlan(accounts, computer, clock)
       : null;
-  if (preset !== null) choose(preset);
+  if (preset !== null && preset !== draft.account) choose(preset, true);
 
   // A choice counts only while the list as it stands shows it and its account can answer: one
   // the last read lost cannot be created on.
@@ -1008,6 +1044,10 @@ export function NewBot({
           first && ticked.length > 0 ? "these bots" : draft.name.trim() || undefined,
         )
       : null;
+  const firstNoted =
+    firstOpenCode && provider
+      ? modelMenu(offered, provider, heldChoices?.model ?? firstModelId, true).row
+      : undefined;
   /** First setup's model, on OpenCode: who answers and what it costs, before Create. */
   const firstModelField = firstOpenCode && provider && (
     <>
@@ -1021,6 +1061,7 @@ export function NewBot({
         list={list}
         effort={firstEffort(offered, provider, firstModelId, firstShown?.effort)}
         disabled={preparing || held}
+        noteId={NOTE_ID}
         onModel={(model, row) => chooseFirst(model, effortFor(row, firstShown?.effort))}
         onEffort={(effort) => firstModelId && chooseFirst(firstModelId, effort)}
       />
@@ -1038,13 +1079,39 @@ export function NewBot({
       <AskFirstChoice
         value={permitted}
         notYet={notYet !== null}
-        free={permitted === "full" ? worksFreeLine(runsOn) : null}
         why={why}
         disabled={disabled}
         onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
       />
     );
   };
+  /**
+   * Right over Create, where nothing scrolls: what is known of the model chosen, by its row as the
+   * model's select shows it, and what working without asking means while that is chosen.
+   */
+  const overCreate = (row: CatalogModel | undefined, testId = "model-note") => (
+    <>
+      {row?.note !== undefined && (
+        <p
+          className="b-hint"
+          id={NOTE_ID}
+          style={{ textAlign: "center", margin: 0 }}
+          data-testid={testId}
+        >
+          {row.note}
+        </p>
+      )}
+      {provider && canAskFirst && permitted === "full" && (
+        <p
+          className="b-hint"
+          style={{ textAlign: "center", margin: 0 }}
+          data-testid="permission-line"
+        >
+          {worksFreeLine(runsOn)}
+        </p>
+      )}
+    </>
+  );
   /** The first bot as Create sends it: the account and model first setup chose. */
   const firstSent = (): Draft => ({
     ...draft,
@@ -1731,6 +1798,7 @@ export function NewBot({
             Try again
           </button>
         )}
+        {offered && overCreate(firstNoted)}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
             <p>{unconfirmedLine}</p>
@@ -2004,6 +2072,7 @@ export function NewBot({
                   };
                 })
               }
+              noteId={NOTE_ID}
               onEffort={(effort) =>
                 setDraft((was) => {
                   const { model, picked } = was;
@@ -2021,11 +2090,6 @@ export function NewBot({
         {modelGone && (
           <p className="b-field-error" role="status">
             OpenCode no longer lists this model. Choose another model.
-          </p>
-        )}
-        {typedRow && (
-          <p className="b-hint" data-testid="typed-model-note">
-            {typedRow.note}
           </p>
         )}
         {permission}
@@ -2131,6 +2195,13 @@ export function NewBot({
       engineWait(cantMake)
     ) : (
       <>
+        {typedRow
+          ? overCreate(typedRow, "typed-model-note")
+          : overCreate(
+              provider && listed
+                ? modelMenu(offered, provider, draft.model, !!startId).row
+                : undefined,
+            )}
         {notCreated}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">

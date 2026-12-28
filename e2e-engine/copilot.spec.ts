@@ -119,7 +119,11 @@ test("signed out, GitHub Copilot's row opens its sign-in page, and turns Ready b
     await engine.open(page);
     const row = page.getByTestId("first-run").locator('[data-agent="copilot"]');
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(row.getByText("Not signed in", { exact: true })).toBeVisible();
+    await expect(
+      row.getByText("Needs a GitHub account with Copilot, free or paid. Not signed in.", {
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "first-run-signed-out");
     await row.getByRole("button", { name: "Sign in" }).click();

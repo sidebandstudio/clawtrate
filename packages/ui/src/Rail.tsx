@@ -3682,10 +3682,10 @@ export const Rail = memo(function Rail({
             <NeedsYou
               bots={bots}
               tasksByBot={tasksByBot}
-              place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
               asked={needsAsked}
               onOpen={openTask}
+              onLeft={() => focusBot(selection.bot?.id ?? "")}
             />
           )}
           {!pinnedFirst && botsHead}

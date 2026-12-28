@@ -1782,8 +1782,9 @@ export function taskFileReaders(options: {
       const facts: PathFacts[] = isReady(record, page.botId)
         ? botPathFacts(botsRoot, page.botId, inside)
         : inside.map(() => ({ size: null, linked: false }));
-      // Keep the original cursor even on a page with no checked files. A missing file loses its
-      // pin, so never turn a failed check into a missing file or give its name to the caller.
+      // Keep the original cursor even on a page with no checked files. The app says a
+      // missing file isn't there, so never turn a failed check into a missing file or give its name
+      // to the caller.
       let unchecked = 0;
       const factsOf = new Map(inside.map((path, index) => [path, facts[index]]));
       const files: TaskChangedFile[] = [];

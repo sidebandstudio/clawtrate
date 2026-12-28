@@ -61,7 +61,7 @@ import {
   TrashIcon,
 } from "../icons.tsx";
 import { BotFiles } from "../BotFiles.tsx";
-import { editorEntry } from "../others-chat-words.ts";
+import { editorEntry, nameOf } from "../others-chat-words.ts";
 import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -74,7 +74,7 @@ import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
-import { runTask, useRunRefresh } from "./runHistory.ts";
+import { runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
@@ -97,6 +97,7 @@ import {
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
+  ofBot,
   ROUTINE_SAID,
   ROUTINES_EMPTY,
   scheduleLine,
@@ -297,6 +298,45 @@ function OneTask({
   );
 }
 
+/** Only a run that started a turn has a chat. Never substitute an older task for a missing one. */
+function NewTasks({
+  routine,
+  botName,
+  runs,
+  tasks,
+  onOpenTask,
+}: {
+  routine: Routine;
+  botName: string | undefined;
+  runs: RoutineRun[];
+  tasks: Task[];
+  onOpenTask: (botId: string, key: string) => void;
+}) {
+  const key = runs.find((run) => run.turnId !== undefined)?.sessionKey;
+  const where = routine.whose
+    ? ` for ${nameOf(routine.whose)}`
+    : !routine.cantReword && botName
+      ? ` under ${botName}`
+      : "";
+  return (
+    <>
+      <p className="r-hint r-next-answer" data-testid="routine-next-answer">
+        {`The next answer will be in a new task${where}.`}
+      </p>
+      {key && tasks.some((task) => task.key === key) && (
+        <button
+          type="button"
+          className="button r-latest-chat"
+          data-size="sm"
+          onClick={() => onOpenTask(routine.botId, key)}
+        >
+          Open latest chat
+        </button>
+      )}
+    </>
+  );
+}
+
 function Page({
   routine,
   runs,
@@ -306,7 +346,7 @@ function Page({
   onRun,
   onOpenTask,
   on,
-  oneTask,
+  answers,
   folderWait,
   held,
   unread,
@@ -322,8 +362,8 @@ function Page({
   onOpenTask: (botId: string, key: string) => void;
   /** The machine the routine runs on. */
   on: string;
-  /** Where a routine that runs in one task runs (`OneTask`). */
-  oneTask: ReactNode;
+  /** Where the routine's answers appear (`OneTask`, `NewTasks`). */
+  answers: ReactNode;
   /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
   folderWait: ReactNode;
   /** While the engine holds it for its bot team's chat: why, with the way to that chat. */
@@ -440,7 +480,7 @@ function Page({
             </div>
           )}
         </dl>
-        {oneTask}
+        {answers}
       </section>
       <section className="r-section" aria-labelledby="r-runs">
         <h3 id="r-runs" ref={runsRef} tabIndex={-1}>
@@ -475,7 +515,7 @@ function Page({
               const outcome = run.waiting
                 ? { text: "Waiting for you", mark: "waiting" }
                 : runOutcome(run, true, awayWait(workMachines, run));
-              const at = when(run.runAt, now, viewer);
+              const { text: at } = runTime(run, (ms) => when(ms, now, viewer));
               return (
                 <li
                   key={runKey(run.jobId, run.runId, run.runAt)}
@@ -859,6 +899,7 @@ export function RoutinesView({
     if (match && !selected) onNav({ ...nav, run: match });
   }, [match, nav, onNav, selected]);
   const run = selected && (match ?? selected);
+  const runLabel = nav.run && runTime(run ?? nav.run, (ms) => when(ms, now, viewerZone())).text;
   // Said only from the routines' own engine, connected to it: its removal of the routine, or a
   // complete read of its list. A reconnect or another machine's list never says it.
   const fromOwner =
@@ -940,6 +981,8 @@ export function RoutinesView({
   // What is on screen now, for a reply that lands after the person moved on or reconnected.
   const latest = useRef({ nav, listedOn: store.listedOn, connection: state.connection });
   latest.current = { nav, listedOn: store.listedOn, connection: state.connection };
+  const botOf = (routine: Routine) => ownerOf(bots, routine.botId).name;
+  const titled = (routine: Routine) => ofBot(routine.name, botOf(routine));
   /** Leaves a deleted routine's page, only if the view still shows it. */
   const leaveDeleted = (id: string) => {
     const now = latest.current.nav;
@@ -963,7 +1006,7 @@ export function RoutinesView({
       });
     } catch (failure) {
       const why = failure instanceof Error ? failure.message : String(failure);
-      return notices.tell({ tone: "danger", text: `Couldn't delete “${routine.name}”: ${why}` });
+      return notices.tell({ tone: "danger", text: `Couldn't delete ${titled(routine)}: ${why}` });
     }
     if (!mounted.current) return;
     if (result.status === "conflict")
@@ -973,15 +1016,15 @@ export function RoutinesView({
         tone: "danger",
         text:
           result.status === "unknown"
-            ? `Not confirmed. ${result.error}`
+            ? `Delete ${titled(routine)} not confirmed. ${result.error}`
             : result.status === "not-sent"
-              ? notSentDelete(result.reason)
-              : `Couldn't delete “${routine.name}”: ${result.error}`,
+              ? `${titled(routine)}: ${notSentDelete(result.reason)}`
+              : `Couldn't delete ${titled(routine)}: ${result.error}`,
       });
     haptic("confirm");
     notices.tell({
       tone: "info",
-      text: ROUTINE_SAID.deleted(routine.name),
+      text: ROUTINE_SAID.deleted(routine.name, botOf(routine)),
       action: {
         label: UNDO,
         undo: true,
@@ -1003,7 +1046,8 @@ export function RoutinesView({
       (shown.gatewayId !== null && now.connection.gatewayId !== shown.gatewayId);
     let result: RoutineRestore | null = null;
     let note: string | null;
-    if (elsewhere) note = restoreNote(routine.name, { status: "not-sent", reason: "gateway" });
+    if (elsewhere)
+      note = restoreNote(routine.name, botOf(routine), { status: "not-sent", reason: "gateway" });
     else
       try {
         result = await bridge.invoke({
@@ -1013,9 +1057,9 @@ export function RoutinesView({
           listedOn: now.listedOn,
           stamp: await screenStamp(bridge, shown),
         });
-        note = restoreNote(routine.name, result);
+        note = restoreNote(routine.name, botOf(routine), result);
       } catch (failure) {
-        note = `Couldn't put back “${routine.name}”: ${failure instanceof Error ? failure.message : String(failure)}`;
+        note = `Couldn't put back ${titled(routine)}: ${failure instanceof Error ? failure.message : String(failure)}`;
       }
     const again =
       result?.status === "not-sent" && result.reason !== "admin"
@@ -1030,7 +1074,7 @@ export function RoutinesView({
     if (note !== null) return notices.tell({ tone: "danger", text: note, ...again });
     // Put back: the trackpad says so only once the engine has.
     haptic("return");
-    announce(ROUTINE_SAID.putBack(routine.name));
+    announce(ROUTINE_SAID.putBack(routine.name, botOf(routine)));
   };
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const mounted = useRef(true);
@@ -1235,8 +1279,8 @@ export function RoutinesView({
             </h1>
             <p>
               <Avatar bot={shown.bot} />
-              {nav.run
-                ? `${shown.bot.name} · ${capital(when(nav.run.runAt, now, viewerZone()))}`
+              {runLabel
+                ? `${shown.bot.name} · ${capital(runLabel)}`
                 : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>
@@ -1373,7 +1417,7 @@ export function RoutinesView({
                       routine={live}
                       unread={unread}
                       actions={actions}
-                      named={false}
+                      bot={null}
                       onEdit={() => edit({ mode: "edit", routine: live })}
                       onLeft={() => headingRef.current?.focus()}
                     />
@@ -1419,16 +1463,26 @@ export function RoutinesView({
                     </div>
                   ) : null
                 }
-                oneTask={
-                  // One that is held runs nowhere: the line above has its chat.
-                  shown.routine.target === "other" &&
-                  !hold &&
-                  !shown.routine.unconfirmedTeam && (
+                answers={
+                  // One that is held, or whose team isn't confirmed, runs nowhere: the line above says why.
+                  hold || shown.routine.unconfirmedTeam ? null : shown.routine.target ===
+                    "other" ? (
                     <OneTask
                       routine={shown.routine}
                       tasks={state.tasksByBot[shown.routine.botId] ?? []}
                       onOpenTask={onOpenTask}
                     />
+                  ) : (
+                    live?.target === "isolated" &&
+                    state.connection.engine && (
+                      <NewTasks
+                        routine={live}
+                        botName={bots.find((bot) => bot.id === live.botId)?.name}
+                        runs={runs.status === "ready" ? runs.value.runs : []}
+                        tasks={state.tasksByBot[live.botId] ?? []}
+                        onOpenTask={onOpenTask}
+                      />
+                    )
                   )
                 }
               />
@@ -1553,7 +1607,7 @@ export function RoutinesView({
                         routine={routine}
                         unread={unread}
                         actions={actions}
-                        named
+                        bot={botOf(routine)}
                         onEdit={() => {
                           pressed.current = routine.id;
                           edit({ mode: "edit", routine });
@@ -1613,7 +1667,7 @@ export function RoutinesView({
       {announcer}
       {menu && (
         <Menu
-          label={menu.routine.name}
+          label={`${menu.routine.name}, ${botOf(menu.routine)}`}
           className="rail-menu r-menu"
           // Kept inside the window: a menu at the last row opens upwards.
           style={{
@@ -1673,14 +1727,14 @@ export function RoutinesView({
             if (restorable)
               notices.tell({
                 tone: "info",
-                text: ROUTINE_SAID.deleted(gone.name),
+                text: ROUTINE_SAID.deleted(gone.name, botOf(gone)),
                 action: {
                   label: UNDO,
                   undo: true,
                   onSelect: () => void restore(gone, shown, change),
                 },
               });
-            else announce(`Deleted ${gone.name}`);
+            else announce(`Deleted ${gone.name} for ${botOf(gone)}`);
             setDeleting(null);
             leaveDeleted(gone.id);
           }}

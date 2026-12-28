@@ -71,6 +71,9 @@ export const NOT_OURS = "That bot isn't one this engine can move.";
 /** Until a subscription on a machine is recorded, a machine runs only its agent's own sign-in. */
 export const OTHER_SIGN_IN =
   "That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in here.";
+/** Its apps' records are in this engine's record alone, and a move would leave them behind. */
+export const HAS_APPS =
+  "Apps can't move with this bot. To move it, delete all its apps for good, including those in chats and those you recently removed.";
 /** Its folder is neither here nor where `work` runs it. */
 export const FOLDER_GONE = "That bot's folder isn't on this computer.";
 /** Its folder couldn't go where `work` runs the home's bots, such as to another disk. */
@@ -353,6 +356,7 @@ export interface Leaving {
 
 /** This engine's bots, as a move to the engine its computer joined takes them. */
 export interface OwnBots {
+  readonly movingBots: Set<string>;
   /**
    * Puts back a bot's folder that an earlier try moved into `parent`, where `work` runs the home's
    * bots, without dropping the bot: a bot is only ever dropped by the try that sent all of it.
@@ -661,6 +665,7 @@ export function ownBots(options: {
       return NOT_OURS;
     }
     if (row.subscription !== row.agent) return OTHER_SIGN_IN;
+    if (!dropped && record.view((state) => state.hasApps(botId))) return HAS_APPS;
     if (record.view((state) => state.botTurnRunning(botId))) return WORKING;
     const here = !dropped;
     const shared = record.libraryRows();
@@ -820,6 +825,8 @@ export function ownBots(options: {
   };
 
   return {
+    movingBots: record.movingBots,
+
     async bringBack(botId, parent, signal) {
       const row = record.view((state) => state.bot(botId));
       if (row === undefined || row.status === "removed") return;
@@ -988,8 +995,7 @@ export async function moveOut(
     homeVersion !== undefined &&
     VERSION_PATTERN.test(homeVersion) &&
     compareVersions(homeVersion, "0.2.190") < 0;
-  const moved: Moved[] = [];
-  for (const from of botIds) {
+  const move = async (from: string): Promise<Moved> => {
     const leaving = await leavingFor(
       own,
       parent,
@@ -1069,7 +1075,16 @@ export async function moveOut(
     const there = await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
     own.finished(from);
     const closed = leaving.closedToSome && isObject(there) && there.closedTo === "all";
-    moved.push({ from, botId, ...(closed && { closedToAll: true as const }) });
+    return { from, botId, ...(closed && { closedToAll: true as const }) };
+  };
+  const moved: Moved[] = [];
+  for (const from of botIds) {
+    own.movingBots.add(from);
+    try {
+      moved.push(await move(from));
+    } finally {
+      own.movingBots.delete(from);
+    }
   }
   return moved;
 }
@@ -1581,6 +1596,7 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     if (row?.status === "removed") return { events: [], effects: [] };
     if (row?.status !== "ready" && row?.status !== "failed") return { refused: NOT_OURS };
     if (state.botTurnRunning(botId) || state.botWorkWaiting(botId)) return { refused: WORKING };
+    if (state.hasApps(botId)) return { refused: HAS_APPS };
     const removed = { kind: "bot.settled", payload: { botId, status: "removed", entry: null } };
     const joinKey = command.payload.joinKey ?? null;
     const left = { kind: "bot.left", payload: { botId, joinKey } };

@@ -94,10 +94,12 @@ it("#6730: Cancel changes nothing", async () => {
   expect(sent).toEqual([]);
 });
 
-it("#6730: with nothing said in the chat, or no chat beside it, one press changes and nothing is said to go along", async () => {
+it("#6730: with nothing said in the chat, or no chat beside it, one press changes; nothing is said to go along in that chat", async () => {
   for (const chat of [FRESH, undefined]) {
     const { drawn, sent } = await pressed(chat);
-    expect(drawn()).not.toContain("goes along");
+    expect(drawn()).not.toContain("in this chat");
+    // Beside no chat it is said of each of them (#6769).
+    expect(drawn().includes("goes along")).toBe(chat === undefined);
     expect(sent).toMatchObject([{ type: "changeBotAccount", account: "codex:spare" }]);
   }
 });

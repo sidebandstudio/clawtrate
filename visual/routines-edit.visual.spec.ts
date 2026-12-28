@@ -195,7 +195,7 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await routinePage(page, phone);
       await view(page).getByRole("button", { name: "Run now" }).click();
-      await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest");
+      await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest for Marlow");
     },
   },
   {
@@ -216,7 +216,9 @@ const SCENES: Scene[] = [
         "Morning digest",
       );
       // Said in the view's notice, with Undo.
-      await expect(view(page).getByTestId("rail-notice")).toContainText("Paused “Morning digest”");
+      await expect(view(page).getByTestId("rail-notice")).toContainText(
+        "Paused “Morning digest” for Marlow",
+      );
     },
   },
 ];

@@ -863,6 +863,7 @@ export function BotSettings({
     ].join("\n");
     const runsOnRow = (
       <SubscriptionRow
+        botId={bot.id}
         account={account}
         bindings={accounts.bindings}
         siblings={accounts.accounts}

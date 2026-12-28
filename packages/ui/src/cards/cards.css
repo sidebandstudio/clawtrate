@@ -660,12 +660,12 @@
 }
 
 /* Give the name its space before the excerpt. Only an overlong name is cut. */
-.peer-send > [data-state="sent"] > summary:has(.peer-line-first) {
+.peer-send > :is([data-state="sent"], [data-state="replied"]) > summary:has(.peer-line-first) {
   display: grid;
   grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto auto;
 }
 
-.peer-send > [data-state="sent"] .peer-line-who {
+.peer-send > :is([data-state="sent"], [data-state="replied"]) .peer-line-who {
   flex-shrink: 1;
   overflow: hidden;
   text-overflow: ellipsis;

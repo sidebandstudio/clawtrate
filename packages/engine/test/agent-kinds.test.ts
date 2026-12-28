@@ -596,6 +596,7 @@ describe("migration 35", () => {
       unproven: null,
       work: null,
       change_json: null,
+      app_id: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,

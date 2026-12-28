@@ -287,6 +287,38 @@ describe("a bot's tools for its own routines", () => {
     expect(e.undo(said!.id)).toBe(ALREADY_UNDONE);
   });
 
+  it("#6783: the lead's pause_routine survives Undo of a helper deletion until the pause itself is undone", async () => {
+    const e = await engine();
+    const members = ["ada", "bo"].map((botId) => ({ botId, role: "" }));
+    const team = { name: "Harbour", leadBotId: "ada", members };
+    const teamId = e.commit("botTeam.create", team).receipt.made[0]!;
+    const taskId = e.commit("botTeam.chat", { teamId }).receipt.made[0]!;
+    const { receipt } = e.commit("checkin.schedule", {
+      botId: "ada",
+      taskId,
+      text: "Check the tide.",
+      schedule: DAILY_8,
+      target: "one-task",
+    });
+    expect(receipt.error).toBeNull();
+    const id = receipt.made[0]!;
+    const due = e.checkIn(id)!.nextRunAt;
+    const removal = { botId: "bo", work: "remove", ok: true, entry: "bo-1" };
+    e.commit("bot.settle", removal);
+    const off = { enabled: false, pausedReason: "team", nextRunAt: null };
+    expect(e.checkIn(id)).toMatchObject(off);
+    expect((await e.call("pause_routine", { routine_id: id })).error).toBe(false);
+    expect(await e.call("pause_routine", { routine_id: id })).toEqual({
+      text: ALREADY_PAUSED,
+      error: true,
+    });
+    expect(e.lines()).toHaveLength(1);
+    e.commit("bot.settle", { botId: "bo", work: "restore", ok: true });
+    expect(e.checkIn(id)).toMatchObject(off);
+    expect(e.undo(e.lines()[0]!.id)).toBe("undone");
+    expect(e.checkIn(id)).toMatchObject({ enabled: true, nextRunAt: due });
+  });
+
   it("#4118: pause_routine returns what it read back: paused", async () => {
     const e = await engine();
     const id = e.routine();

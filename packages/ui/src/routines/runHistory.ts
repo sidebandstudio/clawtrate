@@ -2,6 +2,17 @@ import type { ClawtrateState, RoutineRun, RoutineRuns } from "@clawtrate/core";
 import { useState } from "react";
 import { runKey } from "./schedule.ts";
 
+/** A miss has no start time. Its slot belongs to that run, even after a schedule edit. */
+export function runTime(
+  { skip, dueAt, runAt }: Pick<RoutineRun, "skip" | "dueAt" | "runAt">,
+  format: (at: number) => string,
+) {
+  if (skip !== "missed") return { at: runAt, text: format(runAt) };
+  return dueAt === undefined
+    ? { at: runAt, text: `noticed ${format(runAt)}` }
+    : { at: dueAt, text: `due ${format(dueAt)}` };
+}
+
 export function runTask(state: ClawtrateState, run: RoutineRun) {
   if (!run.sessionKey || state.discovery.status !== "ready") return undefined;
   for (const bot of state.bots) {

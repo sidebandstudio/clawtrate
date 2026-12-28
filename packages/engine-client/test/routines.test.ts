@@ -1366,3 +1366,85 @@ describe("#6427: a routine another app changed", () => {
       expect(frame.payload).not.toHaveProperty("ifChange");
   });
 });
+
+it("#6783: deleting a helper lists and pauses only its reports and its lead's affected reports, and Undo skips missed runs", async () => {
+  const { address, clock } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+  const me = await peer(address);
+  const lead = await bot(me, "Pip");
+  const helper = await bot(me, "Moss");
+  const other = await bot(me, "Lark");
+  const chat = async (name: string, who: string) => {
+    const members = [lead, who].map((botId) => ({ botId, role: "" }));
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      team: { name, goal: "", example: "", leadBotId: lead, route: "open", members },
+      stamp: stamp(me.client),
+    });
+    return async () => (await me.client.command("botTeam.chat", { teamId })).made[0]!;
+  };
+  const first = await chat("Review", helper);
+  const second = await chat("Orders", other);
+  const hour = 3_600_000;
+  const due = clock.now() + hour;
+  const report = async (botId: string, name: string, taskId?: string) => {
+    const { made } = await me.client.command("checkin.create", {
+      botId,
+      name,
+      text: "Check totals.",
+      schedule: { kind: "every", ms: hour, anchor: due },
+      ...(taskId === undefined
+        ? { target: "new-task" }
+        : {
+            target: "one-task",
+            taskId,
+            purpose: "brief",
+            reads: [{ kind: "tasks" }],
+            deliver: { chat: true, phone: false },
+          }),
+    });
+    return made[0]!;
+  };
+  const own = await report(helper, "Stock");
+  const team = await report(lead, "Totals", await first());
+  const off = await report(lead, "Evening", await first());
+  await me.client.command("checkin.disable", { checkInId: off });
+  const solo = await report(lead, "Solo");
+  const separate = await report(lead, "Totals", await second());
+  const facts = await me.apply({ type: "readBotDelete", botId: helper });
+  expect.soft(facts.routines?.on).toMatchObject([
+    { id: own, name: "Stock", nextRunAt: due },
+    { id: team, name: "Totals", lead: "Pip", nextRunAt: due },
+  ]);
+  await me.apply({
+    type: "deleteBot",
+    botId: helper,
+    stamp: facts.stamp,
+    deleteFiles: false,
+    typed: "Moss",
+    reviewed: reviewOf(facts),
+  });
+  const get = (checkInId: string) => me.client.read("checkin.get", { checkInId });
+  expect
+    .soft(await get(team))
+    .toMatchObject({ enabled: false, pausedReason: "team", nextRunAt: null });
+  expect(await get(own)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
+  const shown = () => listed(me).find((each) => each.id === team);
+  await until(me.client, () => shown()?.pausedReason === "team");
+  for (const id of [solo, separate])
+    expect(await get(id)).toMatchObject({ enabled: true, nextRunAt: due });
+  clock.advance(hour + 1);
+  expect(await me.apply({ type: "restoreBot", botId: helper, stamp: facts.stamp })).toEqual({
+    kind: "restored",
+  });
+  for (const id of [own, team]) {
+    expect
+      .soft(await get(id))
+      .toMatchObject({ enabled: true, pausedReason: null, nextRunAt: due + hour });
+    expect.soft((await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs).toEqual([]);
+  }
+  expect(await get(off)).toMatchObject({ enabled: false, pausedReason: "person" });
+  await until(me.client, () => shown()?.enabled && shown()?.nextRunAt === due + hour);
+  for (const id of [solo, separate]) {
+    expect((await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs).toHaveLength(1);
+  }
+});
