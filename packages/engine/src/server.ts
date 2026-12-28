@@ -708,6 +708,8 @@ interface Connection {
    * mark (`older-view.ts`). Only reads carry it, so it may change at any time.
    */
   dailyNotRun: boolean;
+  /** The app asked for each turn's own noBrief mark before reading any task. */
+  briefOutcomes: boolean;
   /**
    * It said it shows the engine's cards for T3 Code whole (`connection.understands` with `t3Code`),
    * before anything of a task was sent to it; otherwise it is offered no yes to one
@@ -1199,7 +1201,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
-            ...(task.id === usedIn && { usesMac: true as const }),
+            ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
           }));
     const told = changesMac(connection) ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
@@ -1847,10 +1849,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : all.messages.filter(({ line }) => !isOwnersLine(line));
     const sees = seesMachines(to);
     const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
-    const labels = record.view((state) => whoseMessages(state, said, viewer));
+    const finished = to.briefOutcomes
+      ? all.turns.filter((turn) => turn.status === "finished").map((turn) => turn.id)
+      : [];
+    const { labels, missing } = record.view((state) => ({
+      labels: whoseMessages(state, said, viewer),
+      missing: finished.length ? state.noBriefTurns(finished) : undefined,
+    }));
     const held = {
       ...all,
-      ...(all.turns && { turns: all.turns.map((turn) => failureFor(turn, sees)) }),
+      turns: all.turns.map((turn) => {
+        const shown = failureFor(turn, sees);
+        return missing?.has(turn.id) ? { ...shown, noBrief: true as const } : shown;
+      }),
       messages: lines.map((message) => ({
         ...movedLineFor(message, sees),
         ...labels.get(message.id),
@@ -1997,6 +2008,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ...(change !== undefined && { change: changeFor(change as SettingChange, to) }),
             },
           };
+    if (to.briefOutcomes && event.kind === "turn.ended" && event.payload.status === "finished") {
+      const id = String(event.payload.turnId);
+      if (record.view((state) => state.noBriefTurns([id]).has(id))) {
+        return { ...event, payload: { ...event.payload, noBrief: true } };
+      }
+    }
     if (event.kind === "call.started") {
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
@@ -3093,6 +3110,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ) {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.briefOutcomes !== undefined && typeof payload.briefOutcomes !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -3130,6 +3150,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (!connection.delivered && payload.mailFiles !== undefined) {
       connection.mailFiles = payload.mailFiles;
+    }
+    if (!connection.delivered && payload.briefOutcomes !== undefined) {
+      connection.briefOutcomes = payload.briefOutcomes;
     }
     if (payload.dailyNotRun !== undefined) connection.dailyNotRun = payload.dailyNotRun;
     if (!connection.delivered && payload.t3Code !== undefined) {
@@ -3172,6 +3195,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(payload.progress === undefined ? {} : { progress: connection.progress }),
         ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
+        ...(payload.briefOutcomes === undefined ? {} : { briefOutcomes: connection.briefOutcomes }),
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
@@ -4182,6 +4206,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       progress: false,
       mailFiles: false,
       dailyNotRun: false,
+      briefOutcomes: false,
       t3Code: false,
       drafts: false,
       delivered: false,
@@ -4583,7 +4608,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const { scopes = [], deviceId } = connection;
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
       const closed = saysAccounts(event) && accountsClosed(connection);
-      const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
+      const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${connection.briefOutcomes}:${JSON.stringify(viewer)}`;
       // A call's start, and a change of an app's own setting, say whether it is each person's own. A
       // moved bot's line, a page of a moved chat, and why a run didn't start go by who reads them,
       // which the key hasn't got.

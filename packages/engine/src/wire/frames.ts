@@ -1861,6 +1861,8 @@ export interface Turn {
   /** The message that started it. */
   messageId: string;
   status: TurnStatus;
+  /** On finished turns and their turn.ended events, only when requested with briefOutcomes. */
+  noBrief?: true;
   canSteer: boolean;
   stopRequested: boolean;
   createdAt: number;
@@ -1898,6 +1900,9 @@ export interface Turn {
    * `turn.began` too. Not there when it asked for none (the program's own default), or never began.
    */
   model?: string;
+  /** What the program reported for this run, independently of the requested model. */
+  ranModel?: string;
+  ranEffort?: string;
   /**
    * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
    * end when it ended stopped. Null for a person's stop and every other end.
@@ -3443,6 +3448,23 @@ export const MODELS_MAX = 50;
 export const MODEL_EFFORTS_MAX = 10;
 /** The longest text of a model; a longer name is cut, a longer id or effort left out. */
 export const MODEL_TEXT_MAX_CHARS = 100;
+
+/** Only plain model ids and effort levels belong in a run's details. No addresses or paths. */
+export function runReport(model: unknown, effort: unknown): Pick<Turn, "ranModel" | "ranEffort"> {
+  return {
+    ...(typeof model === "string" &&
+    model.length <= MODEL_TEXT_MAX_CHARS &&
+    /^[a-z0-9_-]+(?:\.\d[a-z0-9_-]*)*$/i.test(model) &&
+    !/^\d+\.\d+\.\d+\.\d+$/.test(model)
+      ? { ranModel: model }
+      : {}),
+    ...(typeof effort === "string" &&
+    /^(none|minimal|low|medium|high|xhigh|max|ultra)$/i.test(effort)
+      ? { ranEffort: effort }
+      : {}),
+  };
+}
+
 /** The longest description of a model; a longer one is cut. */
 export const MODEL_DESCRIPTION_MAX_CHARS = 200;
 
@@ -3707,6 +3729,13 @@ export interface ShellTask extends Task {
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
   usesMac?: true;
+  /**
+   * Beside `usesMac`, once its bot was given a picture of that Mac in this run. Absent until then,
+   * and from an engine before it, so an app never takes `usesMac` alone for a bot that sees the Mac.
+   */
+  sawMac?: true;
+  /** Beside `usesMac`, while the run waits for macOS to give Clawtrate this permission. */
+  macNeeds?: "accessibility" | "recording";
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
    * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.

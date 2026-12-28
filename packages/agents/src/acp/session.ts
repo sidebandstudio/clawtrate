@@ -705,12 +705,24 @@ export class AcpSession implements AgentSession {
       const finished = "outcome" in ending && ending.outcome === "finished";
       turn.answered = finished ? "finished" : "over";
     };
+    // Opening settings can differ from the prompt's. Read the confirmed values before
+    // any later update, and report them only for this prompt.
+    const model = this.#settings.model?.current;
+    const effort = this.#settings.effort?.current;
     // A question asked once has no run to show: a step behind its answer fails it as any other.
     const asked = this.#rpc.request<unknown>(
       "session/prompt",
       params,
       question ? undefined : answered,
     );
+    if (model !== undefined) {
+      this.#emit({
+        type: "turn_settings",
+        turnId: turn.id,
+        model,
+        ...(effort !== undefined && { effort }),
+      });
+    }
     asked.then(
       async (answer) => {
         turn.costKept = true;

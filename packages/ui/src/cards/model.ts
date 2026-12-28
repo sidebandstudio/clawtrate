@@ -24,11 +24,13 @@ import type {
 } from "@clawtrate/core";
 import {
   approvalHeadline,
+  callFromStep,
   cleanLine,
   commandStart,
   commandTitle,
   cutText,
   firstUnseen,
+  lineOf,
   MAX_PLUGIN_DETAIL_CHARS,
   MAX_TITLE_CHARS,
   ownersLines,
@@ -1458,6 +1460,15 @@ export function receivedNote(
     default:
       return "How this run ended is not known.";
   }
+}
+
+/** What the open card says of a brief routine's run that posted none, with why the last try was refused. */
+export function noBriefNote(run: Run): string {
+  const refused = run.steps.findLast(
+    (step) => step.engineTool === "publish_brief" && step.status === "failed",
+  );
+  const why = refused && lineOf(callFromStep(refused, run)).detail;
+  return `This run finished without posting a brief.${why ? ` ${why}` : ""}`;
 }
 
 /**

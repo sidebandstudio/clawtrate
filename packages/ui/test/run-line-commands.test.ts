@@ -102,7 +102,7 @@ const env = (quiet: boolean): ActionEnv => ({
   },
   lost: false,
   readOnly: false,
-  effort: null,
+  effort: "medium",
   arriving: () => "first",
   drew: () => {},
   on: "this Mac",
@@ -126,6 +126,21 @@ const draw = (quiet: boolean, notes: readonly SkillNoteItem[] = [], drawn: Run =
       ),
     }),
   );
+
+it("#6491: shows the run's own report only inside its disclosure and keeps Copy run id without one", () => {
+  const saved = { ...run, model: "gpt-5.4-2026-03-05", reportedEffort: "high" };
+  const line = draw(false, [], saved);
+  expect(line.split("</summary>")[0]).not.toContain(saved.model);
+  expect(line).toContain(saved.model + " · high effort");
+  expect(line).not.toContain("medium");
+  expect(draw(true, [], saved)).not.toContain(saved.model);
+  const effort = draw(false, [], { ...saved, model: null });
+  expect(effort).toContain("high effort");
+  expect(effort).not.toContain(saved.model);
+  const missing = draw(false, [], { ...saved, reportedEffort: null });
+  expect(missing).not.toContain("effort");
+  expect(missing).toContain("Copy run id");
+});
 
 /** A `remember` the engine recorded; `existed` when it found the item already there. */
 const remembered = (id: string, title: string, existed?: true): Step => ({
