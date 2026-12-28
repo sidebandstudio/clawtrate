@@ -866,6 +866,72 @@ describe("#4657: Try it and what that chat already allows", () => {
   });
 });
 
+describe("#6671: the setup card's last step says where a bot already goes ahead", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const FINCH = bot("finch", "Finch", { canUseMac: false });
+  const LARK = bot("lark", "Lark", { canUseMac: false });
+  const task = (key: string, botId: string, more: Partial<Task> = { mayUseMac: true }) =>
+    ({ key, botId, title: key, ...more }) as Task;
+  /** What the step says above its bots. */
+  async function step(
+    tasks: Task[],
+    { bots = [FINCH, LARK], ...more }: { bots?: Bot[]; macTaskAccess?: boolean } = {},
+  ) {
+    const state = (next: Task[], now = bots): ClawtrateState => ({
+      ...stateOf(now, OWNER, more),
+      tasksByBot: Object.fromEntries(
+        now.map(({ id }) => [id, next.filter((each) => each.botId === id)]),
+      ),
+    });
+    const page = await mount(state(tasks), macOf([{ recording: false, accessibility: true }]));
+    await page.press("computer-use-set-up");
+    return {
+      says: () => page.text(page.find("computer-use-setup-bots")[0]!),
+      now: (next: Task[], bots?: Bot[]) => page.set(state(next, bots)),
+    };
+  }
+  const EVERY = "Bots ask before they use this Mac, unless you turn one on here.";
+
+  it("#6671: names how many tasks go ahead, over every bot, and where to review or remove them", async () => {
+    const plain = task("Plan", "lark", {});
+    const card = await step([task("Invoice", "finch"), plain]);
+    expect(card.says()).toContain(
+      "Bots with their switch off ask in each run, except in 1 task you allowed. Turn a bot on for all its tasks, or close this to review or remove the exceptions under “Tasks allowed without asking”.",
+    );
+    expect(card.says()).toContain("FinchAsks, except in 1 task");
+    expect(card.says()).toContain(`Lark${W.asks}`);
+    expect(card.says()).not.toContain(EVERY);
+    await card.now([task("Invoice", "finch"), task("Plan", "lark")]);
+    expect(card.says()).toContain("except in 2 tasks you allowed.");
+    // On everywhere, a bot has no exception. The last one gone, every bot asks.
+    await card.now([task("Invoice", "finch"), plain], [{ ...FINCH, canUseMac: true }, LARK]);
+    expect(card.says()).toContain(EVERY);
+    await card.now([plain]);
+    expect(card.says()).toContain(EVERY);
+  });
+
+  it("#6671: with one bot's task allowed and another bot on, the step speaks only of bots with their switch off", async () => {
+    const on = { ...LARK, canUseMac: true };
+    const card = await step([task("Invoice", "finch")], { bots: [FINCH, on] });
+    const says = "Bots with their switch off ask in each run, except in 1 task you allowed.";
+    expect(card.says()).toContain(says);
+    expect(card.says()).toContain("FinchAsks, except in 1 task");
+    expect(card.says()).toContain(`Lark${W.allowed}`);
+    // A task of the bot that is on is no exception: it goes ahead everywhere.
+    await card.now([task("Invoice", "finch"), task("Plan", "lark")]);
+    expect(card.says()).toContain(says);
+  });
+
+  it("#6671: an engine that can't end one task's access isn't said to, and one that says nothing of tasks isn't said to ask everywhere", async () => {
+    const card = await step([task("Invoice", "finch")], { macTaskAccess: false });
+    expect(card.says()).toContain("or close this to review the exceptions under");
+    await card.now([]);
+    expect(card.says()).toContain(
+      "Bots ask before they use this Mac, unless you allowed the task or turn one on here.",
+    );
+  });
+});
+
 describe("#6463: Settings › Computer use says where a task still has access", () => {
   const task = (id: string, more: Partial<Task> = {}) =>
     ({ key: id, botId: "june", title: id, ...more }) as Task;
