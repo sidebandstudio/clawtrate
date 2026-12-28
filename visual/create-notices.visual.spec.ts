@@ -4,7 +4,7 @@
 // engine's in one write; OpenCode's models are made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { CatalogModel, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, pictureOnly, settle } from "./fixture.ts";
 
 const MAKER = "Free. Its maker may use your chats.";
 const WORKS =
@@ -154,5 +154,56 @@ for (const size of [
         await expect(maker).toHaveCount(0);
         await dialog.getByRole("radio", { name: "Let it work without asking" }).click();
         await inSight(works, buttons);
+      });
+
+    for (const first of [true, false])
+      test(`#6764: ${first ? "first setup" : "Runs on"} shows model, access and first request together before creating`, async ({
+        page,
+      }) => {
+        const dialog = await form(page, first);
+        const model = dialog.getByTestId("model-select");
+        const ask = dialog.getByRole("radio", { name: "Ask me first" });
+        const full = dialog.getByRole("radio", { name: "Let it work without asking" });
+        const request = dialog.getByTestId("first-request");
+        const create = dialog.getByTestId("create");
+        const only = dialog.getByTestId("create-only");
+        const job = dialog.getByRole("textbox", { name: "What is it for?" });
+        const body = dialog.locator(".b-body");
+        const check = async () => {
+          await settle(page);
+          expect(await body.evaluate((node) => node.scrollTop)).toBe(0);
+          for (const field of [model, ask, full, request, create]) {
+            await expect(field).toBeInViewport({ ratio: 1 });
+          }
+          if (first) await expect(job).toBeInViewport({ ratio: 1 });
+        };
+        await expect(full).toBeChecked();
+        await expect(only).toHaveCount(0);
+        await check();
+        if (first) {
+          await job.fill("Keeps my notes in order.");
+          await expect(job).toHaveAccessibleDescription(
+            "It can change or delete files and run commands without asking.",
+          );
+        }
+        await model.click();
+        await page.getByRole("menuitemradio", { name: FREE!, exact: true }).click();
+        await request.fill("Which notes should I read first?");
+        await expect(create).toHaveText("Create and ask");
+        await expect(create).toHaveAttribute("data-variant", "primary");
+        await expect(only).toHaveText("Create only");
+        await expect(only).toHaveAttribute("data-variant", "quiet");
+        await expect(only).toBeInViewport({ ratio: 1 });
+        await check();
+        const works = dialog.getByTestId("permission-line");
+        await inSight(dialog.getByText(MAKER, { exact: true }), works);
+        await inSight(works, create);
+        const kind = first ? "first" : "second";
+        await pictureOnly(page).toHaveScreenshot(`bot-${kind}-create-question-${size.name}.png`);
+        await ask.click();
+        await expect(works).toHaveCount(0);
+        if (first) await expect(job).toHaveAccessibleDescription(/asks you before it changes/);
+        await check();
+        await pictureOnly(page).toHaveScreenshot(`bot-${kind}-ask-first-${size.name}.png`);
       });
   });

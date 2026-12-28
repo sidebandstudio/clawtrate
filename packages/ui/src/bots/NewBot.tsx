@@ -45,7 +45,7 @@ import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
-import { decidesItself } from "./decides-itself.ts";
+import { DECIDES_WORDS, decidesItself } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
@@ -88,6 +88,7 @@ import {
   CREATE,
   askLabel,
   CREATE_AND_ASK,
+  CREATE_ONLY,
   createRefusedWords,
   requestGiven,
   unconfirmedWords,
@@ -128,6 +129,7 @@ import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
+import { agentWord } from "./works-on-words.ts";
 import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import {
   canAnswer,
@@ -136,6 +138,7 @@ import {
   engineCreateLine,
   engineState,
   engineWaitLine,
+  askFirstLine,
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
@@ -1027,6 +1030,19 @@ export function NewBot({
       : null;
   if (preset !== null && preset !== draft.account) choose(preset, true);
 
+  // Only the list scrolls to a restored plan. Keep the rest of the form where it was.
+  const options = useRef<HTMLDivElement>(null);
+  const chosenPlan = first ? firstPick : draft.account;
+  useLayoutEffect(() => {
+    const list = options.current?.querySelector<HTMLElement>('[data-testid="account-choices"]');
+    const row = list?.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (!list || !row || list.scrollHeight <= list.clientHeight) return;
+    const box = list.getBoundingClientRect();
+    const selected = row.getBoundingClientRect();
+    if (selected.top < box.top) list.scrollTop += selected.top - box.top;
+    else if (selected.bottom > box.bottom) list.scrollTop += selected.bottom - box.bottom;
+  }, [chosenPlan, step, ready]);
+
   // A choice counts only while the list as it stands shows it and its account can answer: one
   // the last read lost cannot be created on.
   const listedChoice =
@@ -1072,6 +1088,15 @@ export function NewBot({
       )}
     </>
   );
+  // Keep the full warning over Create. Beside the job, explain the current choice.
+  const firstAccess =
+    first && connection.engine && provider && !cantAsk
+      ? !canAskFirst
+        ? DECIDES_WORDS.text(agentWord(provider))
+        : permitted === "full"
+          ? "It can change or delete files and run commands without asking."
+          : askFirstLine(name)
+      : null;
   /** Whether the bot asks before changes, and why it can't where that is so. */
   const askFirstChoice = (disabled: boolean) => {
     const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
@@ -1569,7 +1594,13 @@ export function NewBot({
       value={draft.job}
       disabled={preparing || held}
       aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
-      aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
+      aria-describedby={
+        firstAccess
+          ? "b-first-access"
+          : jobMissing && !jobGiven(draft.job)
+            ? "b-job-error"
+            : undefined
+      }
       onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1671,8 +1702,7 @@ export function NewBot({
       </button>
     );
   } else if (first) {
-    // Create and ask while there is a request to send; beside it, the Create that sends none,
-    // named for the bots it makes.
+    // With no request, the single button names the bots it makes.
     const plainCreate = createLabel(startersShown ? ticked.length : 0);
     const making = startersShown ? ticked.length + 1 : 1;
     const asking = requestGiven(draft.request ?? "");
@@ -1700,57 +1730,74 @@ export function NewBot({
         ) : (
           // Every account, one that can't answer saying why: the person chooses among the others.
           <>
-            <label className="b-field">
-              Name
-              <input
-                className="input"
-                data-keeps-words=""
-                autoComplete="off"
-                maxLength={40}
-                placeholder={FIRST_BOT_NAME}
-                value={draft.name}
-                disabled={preparing || held}
-                onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+            <div className="b-create-options" ref={options}>
+              <label className="b-field">
+                Name
+                <input
+                  className="input"
+                  data-keeps-words=""
+                  autoComplete="off"
+                  maxLength={40}
+                  placeholder={FIRST_BOT_NAME}
+                  value={draft.name}
+                  disabled={preparing || held}
+                  onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+                />
+              </label>
+              <div className="b-field">
+                {jobLabel}
+                {jobField(true)}
+                {firstAccess && (
+                  <p className="b-hint" id="b-first-access">
+                    {firstAccess}
+                  </p>
+                )}
+              </div>
+              <AccountChoices
+                label="Subscription"
+                list={accounts.accounts}
+                accounts={accounts}
+                bots={bots}
+                chosen={
+                  pickAgain ? null : (heldChoices?.account ?? firstChoice?.account.id ?? firstPick)
+                }
+                onChoose={chooseFirstAccount}
+                disabled={preparing || (held && !stuck)}
+                gatewayLine=""
+                now={now}
+                engine={{ computer, onSetUp }}
               />
-            </label>
-            <div className="b-field">
-              {jobLabel}
-              {jobField(true)}
             </div>
-            <AccountChoices
-              label="Subscription"
-              list={accounts.accounts}
-              accounts={accounts}
-              bots={bots}
-              chosen={
-                pickAgain ? null : (heldChoices?.account ?? firstChoice?.account.id ?? firstPick)
-              }
-              onChoose={chooseFirstAccount}
-              disabled={preparing || (held && !stuck)}
-              gatewayLine=""
-              now={now}
-              engine={{ computer, onSetUp }}
-            />
-            {firstModelField}
-            {permission}
-            {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
-            {provider && canAskFirst && (
-              <>
-                {askFirstChoice(preparing || held)}
-                {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
-              </>
-            )}
-            {accounts.accounts.length > 0 && (
-              <FirstRequestField
-                bot={name}
-                request={draft.request ?? ""}
-                plain={plainCreate}
-                count={making}
-                grow
-                disabled={preparing}
-                onChange={(request) => setDraft((was) => ({ ...was, request }))}
-              />
-            )}
+            <div className="b-create-review">
+              {firstModelField}
+              {connection.engine && !firstOpenCode && firstRow && (
+                <>
+                  <h4 className="b-group">Model</h4>
+                  <p className="b-model-plain" data-testid="model-plain">
+                    {firstRow.name}
+                  </p>
+                </>
+              )}
+              {permission}
+              {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
+              {provider && canAskFirst && (
+                <>
+                  {askFirstChoice(preparing || held)}
+                  {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
+                </>
+              )}
+              {accounts.accounts.length > 0 && (
+                <FirstRequestField
+                  bot={name}
+                  request={draft.request ?? ""}
+                  plain={plainCreate}
+                  count={making}
+                  grow
+                  disabled={preparing}
+                  onChange={(request) => setDraft((was) => ({ ...was, request }))}
+                />
+              )}
+            </div>
             {startersShown && (
               <StarterGroup
                 ticked={ticked}
@@ -1810,12 +1857,13 @@ export function NewBot({
               <button
                 type="button"
                 className="button"
+                data-variant="quiet"
                 data-size="lg"
                 disabled={createOff}
                 onClick={() => void create(false)}
                 data-testid="create-only"
               >
-                {plainCreate}
+                {CREATE_ONLY}
               </button>
             )}
             <button
@@ -1993,10 +2041,8 @@ export function NewBot({
         )}
       </>
     );
-    body = !showAccounts ? (
-      intro
-    ) : (
-      <>
+    const subscriptions = (
+      <div className="b-create-options" ref={options}>
         {intro}
         {loading && (
           <div aria-busy="true" aria-label="Loading subscriptions" data-testid="accounts-loading">
@@ -2040,6 +2086,10 @@ export function NewBot({
           now={now}
           engine={{ computer, onSetUp }}
         />
+      </div>
+    );
+    const review = (
+      <div className="b-create-review">
         {provider && !listed && (
           // The one model an account has, in words: nothing to open.
           <>
@@ -2108,6 +2158,14 @@ export function NewBot({
             onChange={(request) => setDraft((was) => ({ ...was, request }))}
           />
         )}
+      </div>
+    );
+    body = !showAccounts ? (
+      intro
+    ) : (
+      <>
+        {subscriptions}
+        {review}
       </>
     );
     const waitingForHome = () => {
@@ -2175,7 +2233,6 @@ export function NewBot({
         </>
       );
     };
-    // Create and ask while there is a request to send; Create beside it sends none.
     const asking = requestGiven(draft.request ?? "");
     const createOff =
       preparing ||
@@ -2208,18 +2265,19 @@ export function NewBot({
             <p>{unconfirmedLine}</p>
           </Note>
         )}
-        {/* One row, so a typed request moves nothing above it: Create beside Create and ask. */}
+        {/* Keep both actions on one row when the person types a request. */}
         <div className="b-create-pair">
           {asking && !preparing && (
             <button
               type="button"
               className="button"
+              data-variant="quiet"
               data-size="lg"
               disabled={createOff}
               onClick={() => void create(false)}
               data-testid="create-only"
             >
-              {CREATE}
+              {CREATE_ONLY}
             </button>
           )}
           <button

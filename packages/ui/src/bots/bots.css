@@ -346,7 +346,8 @@ button.b-job-text {
   gap: var(--space-2);
 }
 
-.b-body > .b-job-label {
+.b-body > .b-job-label,
+.b-create-review > .b-job-label {
   margin: 14px 0 6px;
 }
 
@@ -1456,6 +1457,86 @@ button.b-choice[data-state="unready"]:hover {
 
   .b-sheet[data-first] .b-copy-checks > li + li {
     margin-top: var(--space-2);
+  }
+}
+
+/* Keep the model, access and first request together even with a long list of subscriptions. */
+.b-create-options,
+.b-create-review {
+  min-width: 0;
+}
+
+.b-create-options .b-field > .b-hint {
+  margin-top: 0;
+}
+
+.b-create-review .b-model-plain {
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 860px) {
+  .b-dialog:has(.b-create-review #b-request) {
+    width: min(880px, calc(100vw - 48px));
+  }
+
+  .b-body:has(> .b-create-review #b-request) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-6);
+    align-content: start;
+    align-items: start;
+  }
+
+  .b-create-review:has(#b-request) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    position: sticky;
+    top: 0;
+  }
+
+  .b-body:has(> .b-create-review #b-request) > .b-starters {
+    grid-column: 1;
+  }
+
+  .b-sheet:has(.b-create-review #b-request) .b-create-pair {
+    width: min(100%, 440px);
+    justify-self: center;
+  }
+}
+
+/* On one column only the plan list needs its own scroll. Keep the selected row in view. */
+@media (max-width: 859px) {
+  .b-create-options > [role="radiogroup"] {
+    max-height: 128px;
+    overflow-y: auto;
+  }
+
+  .b-sheet[data-first] .b-create-options > [role="radiogroup"] {
+    max-height: 80px;
+    margin-top: 8px;
+  }
+
+  .b-create-options > .b-field,
+  .b-create-review > .b-group,
+  .b-create-review > .b-job-label {
+    margin-block: 6px 4px;
+  }
+
+  .b-sheet[data-first] .b-create-options .b-job:not(:placeholder-shown) {
+    min-height: 56px;
+  }
+
+  .b-create-options > .b-field:first-child {
+    margin-top: 0;
+  }
+
+  .b-create-review > .b-hint {
+    margin-top: 4px;
+  }
+
+  .b-sheet:has(.b-create-review #b-request) .b-foot {
+    gap: 6px;
+    padding-block: 8px 12px;
   }
 }
 
