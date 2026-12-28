@@ -3,6 +3,7 @@
 // chat each time (`readRoutineTeam`) and decides every press again. Nothing here resumes by itself,
 // and an engine that can't check leaves the page as it was before.
 import {
+  type Bot,
   type ClawtrateState,
   type Routine,
   type RoutineTeamCheck,
@@ -21,10 +22,17 @@ import { TEAM_HOLD, teamHold } from "./words.ts";
 
 type Checked = Extract<RoutineTeamCheck, { status: "read" }>;
 
+/** What the engine goes by for whether a bot can work, and whether its lead may reach it. */
+const reachOf = (bot: Bot) => [
+  ...[bot.id, bot.closedTo, bot.worksOn, bot.missingFolder, bot.arriving],
+  ...[bot.needsModel, bot.needsSubscription],
+];
+
 /**
- * The engine's check of a held routine, read again as its team, its chat or what this person may do
- * changes, once the time Resume would run it has passed, and after `again`. Meanwhile the last
- * answer stays. `owns`: the section says it and has its buttons, or waits for that answer.
+ * The engine's check of a held routine, read again as its team, its bots, its chat or what this
+ * person may do changes, once the time Resume would run it has passed, and after `again`. Meanwhile
+ * the last answer stays. `owns`: the section says it and has its buttons, or waits for that answer.
+ * `failed`: why the last read got none.
  */
 export function useTeamCheck(state: ClawtrateState, routine: Routine | null, now: number) {
   const bridge = useBridge();
@@ -38,6 +46,9 @@ export function useTeamCheck(state: ClawtrateState, routine: Routine | null, now
       [
         ...[place, connectedAt, routine!.change, !!chat, canOperate, canManage(state.connection)],
         ...(state.botTeams ?? []).map(({ id, revision }) => `${id}:${revision}`),
+        JSON.stringify(state.bots.map(reachOf)),
+        // The agent, subscription and model its own bot runs on.
+        state.accounts.bindings.find(({ botId }) => botId === routine!.botId)?.primary,
       ].join("\n"),
     () => bridge.invoke({ type: "readRoutineTeam", id: routine!.id }),
   );
@@ -62,6 +73,7 @@ export function useTeamCheck(state: ClawtrateState, routine: Routine | null, now
   return {
     ...{ check, again, chat: chat || undefined },
     checking: read.status === "loading",
+    failed: read.status === "error" ? read.error : null,
     owns: held && (check !== null || (read.status === "loading" && answer === null)),
   };
 }
@@ -128,7 +140,8 @@ export function TeamRecovery({
   const reopens = settled && !removed && original.mayReopen && connection.canOperate;
   // The answer's own chat, while it is one this person has here.
   const opens = original !== null && chat?.key === original.key ? original : null;
-  const once = routine.schedule.kind === "at";
+  const { kind, at } = routine.schedule;
+  const over = kind === "at" && at !== null && Date.parse(at) <= now;
   const resumes = back && admin && "at" in check.resume ? check.resume.at : null;
   const runs = back && admin && check.mayRun && routine.cantReword !== true;
   const resuming = routine.id in actions.pending;
@@ -163,7 +176,7 @@ export function TeamRecovery({
               ? [RECOVERY.next(datedWhen(resumes, now, routine))]
               : !admin
                 ? [RECOVERY.someone]
-                : once
+                : over
                   ? [RECOVERY.passed]
                   : "refused" in check.resume
                     ? [check.resume.refused]
