@@ -498,7 +498,7 @@ export async function createBecame(
       .catch(() => ({ kind: "unread" }) as const);
   let became = await read();
   for (let tries = 0; became.kind === "making" && tries < MAKING_LOOKS; tries += 1) {
-    await new Promise((resolve) => setTimeout(resolve, MAKING_LOOK_MS));
+    await new Promise<void>((resolve) => setTimeout(resolve, MAKING_LOOK_MS));
     became = await read();
   }
   if (became.kind === "made") {
