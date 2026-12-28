@@ -2,9 +2,14 @@ import { APP_ICONS, APP_TINTS } from "../wire/frames.ts";
 
 // How a bot writes an app. It is given only to one that is about to make or revise one, by
 // `list_apps` or with a refusal, so no other run pays for it.
+const SHAPE =
+  'A collection is {key:"sets",fields:[{key:"weight",type:"number",label:"Weight, lb",required:true}]}. Use short camelCase keys. Types: text, number, yesno (boolean), date (YYYY-MM-DD), time (epoch ms), choice (give options, an array of strings). Labels, one (singular noun on a collection), required and default are optional.';
+const SOURCE =
+  "Give jsx, html with app.records(key), a path to either in your folder, or edits: [{find,replace}] with each find unique in the last source. After a failed check send only what changes.";
+
 export const MAKING = `How to write an app
 
-One React component in \`jsx\`, default export, 80 to 150 lines. It is software a person opens every day, not a page to look at. Everything outside the app's own content is there already: its name and icon stand above it, entries are stored and shared by the engine, and an entry that can't be saved, or is made while not connected, is kept and shown with Try again. So write no title with the app's name, no storage, no sync, no fetch, no error banner and no state library.
+One React component in \`jsx\`, default export, as short as the task allows. It is software a person opens every day, not a page to look at. Everything outside the app's own content is there already: its name and icon stand above it, entries are stored and shared by the engine, and an entry that can't be saved, or is made while not connected, is kept and shown with Try again. So write no title with the app's name, no storage, no sync, no fetch, no error banner and no state library.
 
 import { useState } from "react";
 import { useRecords, useDraft } from "clawtrate/app";
@@ -38,13 +43,14 @@ Make it look made for this
 No links, dialogs, alert, or anything loaded from outside: nothing of it works.
 
 Then make_app
+- Give name, icon, tint, collections and source. ${SOURCE}
 - icon: ${APP_ICONS.join(", ")}. tint: ${APP_TINTS.join(", ")}.
-- collections: a field for each thing worth sorting or adding up. required only where an entry means nothing without it.
-- sample: 5 to 10 believable entries over some days for each collection. Only the check sees them.
+- collections: ${SHAPE} required only where an entry means nothing without it.
+- sample: an object keyed by collection, each value an array of believable entries, including one long name. Only the check sees them.
 - check: use the app once, by the words on it. It has await fill("Weight", 190), await press("Log set"), await see("190") and await gone("190").
 It opens the app at 360 and 728 px, light and dark, with the sample and empty. If something is wrong it says all of it at once: call it again with only edits.`;
 
 export const REVISING =
-  "Change it with revise_app and edits, each a piece of this source found once and what replaces it. " +
-  "Keep what works. A new field goes in adds, and entries from before lack it, so allow for null. " +
+  `Call revise_app with app, note (what changes) and edits. ${SOURCE} ` +
+  `In adds give only new collections or fields under their collection key. ${SHAPE} New required fields need a default. Allow for null on older entries. ` +
   "A field never changes its type or goes away: add another and stop showing the old one.";
