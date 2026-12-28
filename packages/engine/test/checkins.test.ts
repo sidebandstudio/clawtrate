@@ -802,6 +802,34 @@ describe("check-ins", () => {
     expect(waitsOn()).toBeUndefined();
   });
 
+  it("#6700: a routine's runs say how many starts and ends are still to come, one less at each", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    const other = create(e, { kind: "every", ms: HOUR, anchor: T0 + 9 * HOUR });
+    const toCome = () =>
+      page<{ toCome?: number }>(e.record, "checkin.runs", {
+        checkInId: id,
+        sentOnly: true,
+        limit: 1,
+      }).toCome;
+    expect(toCome()).toBeUndefined();
+    e.command("checkin.run", { checkInId: id });
+    e.command("checkin.run", { checkInId: other });
+    expect(toCome()).toBe(2);
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    const [planned, byHand] = runs(e.record, id);
+    expect(toCome()).toBe(4);
+    const left: (number | undefined)[] = [];
+    for (const { turnId } of [byHand!, planned!]) {
+      e.command("turn.begin", { turnId, canSteer: false });
+      left.push(toCome());
+      e.command("turn.end", { turnId, status: "finished" });
+      left.push(toCome());
+    }
+    expect(left).toEqual([3, 2, 1, undefined]);
+  });
+
   it("#6700: a message held until the person says where it goes isn't earlier work, and one that isn't held is", () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });

@@ -203,7 +203,7 @@ function useRuns(
   const readKey =
     id === null
       ? null
-      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitsOn ?? ""}:${routine?.waitingSessionKey ?? ""}`;
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitsOn ?? ""}:${routine?.runsToCome ?? ""}:${routine?.waitingSessionKey ?? ""}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
@@ -1263,7 +1263,7 @@ export function RoutinesView({
   const ranRevision = store.routines
     .map(
       (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runningAt}:${each.waitingSessionKey}`,
+        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`,
     )
     .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;

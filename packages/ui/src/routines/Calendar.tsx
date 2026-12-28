@@ -187,7 +187,7 @@ export function Calendar({
   const revision = routines
     .map(
       (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.waitingSessionKey}`,
+        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.waitingSessionKey}`,
     )
     .join(",");
   const bridge = useBridge();

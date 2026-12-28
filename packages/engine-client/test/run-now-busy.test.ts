@@ -145,7 +145,12 @@ it.each(["stopped", "finished"])(
 
 it("#6700: a run started by hand behind other work says no time it was due, also beside the 8:15 one", async () => {
   const shelves = Promise.withResolvers<void>();
-  onTestFinished(() => shelves.resolve());
+  const writing = Promise.withResolvers<void>();
+  const holds = [shelves.promise, writing.promise];
+  onTestFinished(() => {
+    shelves.resolve();
+    writing.resolve();
+  });
   const { address, clock } = await engine(
     [
       [{ type: "say", pieces: ["First report."] }],
@@ -153,10 +158,13 @@ it("#6700: a run started by hand behind other work says no time it was due, also
         { type: "pause", ms: 1 },
         { type: "say", pieces: ["Counted."] },
       ],
-      [{ type: "say", pieces: ["Morning report."] }],
+      [
+        { type: "pause", ms: 1 },
+        { type: "say", pieces: ["Morning report."] },
+      ],
       [{ type: "say", pieces: ["Morning report."] }],
     ],
-    { agent: { clock: { sleep: () => shelves.promise } } },
+    { agent: { clock: { sleep: async () => holds.shift() } } },
   );
   const due = Date.UTC(2026, 11, 14, 8, 15);
   clock.step(due - clock.now() - 10_000);
@@ -199,6 +207,61 @@ it("#6700: a run started by hand behind other work says no time it was due, also
   expect(planned).toMatchObject({ manual: false, waitsOn: "work", waitsDue: due });
   expect(before).toMatchObject({ runId: byHand.runId, manual: true, waitsOn: "work" });
   expect(before).not.toHaveProperty("waitsDue");
+
+  // The older one begins. All the list says of its last run stays, but for what is still to come.
+  const { lastRunAt, runsToCome } = listed(me)[0]!;
+  expect(runsToCome).toBe(4);
+  shelves.resolve();
+  await until(me.client, () => listed(me)[0]?.runsToCome === 3);
+  const still = { lastRunAt, lastTurn: "running", waitsOn: "work", waitsDue: due };
+  expect(listed(me)[0]).toMatchObject(still);
+  const [after, begun] = await runs();
+  expect(after).toMatchObject({ runId: planned!.runId, waitsOn: "work", waitsDue: due });
+  expect(begun).toMatchObject({ runId: byHand.runId, turn: "running" });
+  expect(begun).not.toHaveProperty("waitsOn");
+  writing.resolve();
+  await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+  expect(listed(me)[0]).not.toHaveProperty("runsToCome");
+});
+
+it("#6700: a report still waiting when the next day's time is missed keeps its wait and its due time", async () => {
+  const { address, clock } = await engine([
+    [{ type: "say", pieces: ["First report."] }],
+    // Unanswered overnight.
+    [{ type: "ask", id: "shelf", kind: "question", prompt: "The top shelf too?" }],
+    [{ type: "say", pieces: ["Morning report."] }],
+  ]);
+  const due = Date.UTC(2026, 11, 14, 8, 15);
+  const day = 86_400_000;
+  clock.step(due - clock.now() - 10_000);
+  const me = await peer(address);
+  const { id, runNow } = await routineOf(me, me, {
+    target: "other",
+    schedule: { ...HOURLY, kind: "cron", expr: "15 8 * * *", tz: "UTC", everyMs: null },
+  });
+  await runNow();
+  await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+  const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
+  const key = runs[0]!.sessionKey!;
+  await me.apply({ type: "openSession", key });
+  await me.apply({
+    type: "sendMessage",
+    key,
+    text: "Count the shelves.",
+    mode: "auto",
+    attachmentIds: [],
+  });
+  clock.advance(10_000);
+  await until(me.client, () => listed(me)[0]?.waitsOn === "answer");
+  const { waitsTurn } = listed(me)[0]!;
+  // The computer sleeps past the next day's time.
+  clock.step(day + 3_600_000);
+  clock.advance(10_000);
+  await until(me.client, () => listed(me)[0]?.lastSkip === "missed");
+  expect(listed(me)[0]).toMatchObject({
+    ...{ lastDueAt: due + day, lastTurn: "running" },
+    ...{ waitsOn: "answer", waitsDue: due, waitsTurn },
+  });
 });
 
 it("#6426: Run now while a routine's run holds says it is already running, and a repeat of that press says the same", async () => {

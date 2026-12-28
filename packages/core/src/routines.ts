@@ -167,6 +167,11 @@ export type Routine = {
   /** With them, when it was due, for one the schedule started; and that turn's id. */
   waitsDue?: number;
   waitsTurn?: string;
+  /**
+   * On the engine, how many starts and ends the turns of its runs still have ahead; none when no run
+   * is under way. Another number means one of them began or ended, not only its last.
+   */
+  runsToCome?: number;
   /** The task of the turn waiting for an answer, even across later skipped runs. */
   waitingSessionKey?: string;
   /** On the engine: its own bot made it, with its tool. */

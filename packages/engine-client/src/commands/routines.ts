@@ -130,6 +130,8 @@ interface CheckInRun {
 type HistoryRun = CheckInRun & { botId: string; name: string };
 export type Cursor = { at: number; id: string };
 export type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
+/** One check-in's runs, with what its turns still have ahead, from an engine that says it. */
+type RunsPage = Page<"runs", CheckInRun> & { toCome?: number };
 
 /** A routine's schedule as the engine keeps it; a cron with no zone runs in this computer's. */
 function engineSchedule(schedule: RoutineSchedule, now: number): Schedule {
@@ -442,20 +444,17 @@ async function wholeOne(client: EngineClient, id: string): Promise<Routine | nul
   const checkIn = await readOne(client, id);
   if (checkIn === null) return null;
   // A run missed or not started names when it was due, from the run itself.
-  if (checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed") {
-    const { runs } = (await client.read("checkin.runs", { checkInId: id, limit: 1 })) as Page<
-      "runs",
-      CheckInRun
-    >;
-    return withDue(routineOf(checkIn), checkIn.lastStatus, runs[0]);
-  }
-  if (!["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
+  const unsent = checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed";
+  if (!unsent && !["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
     return routineOf(checkIn);
-  const { runs } = (await client.read("checkin.runs", {
+  const newest = unsent
+    ? ((await client.read("checkin.runs", { checkInId: id, limit: 1 })) as RunsPage).runs[0]
+    : undefined;
+  const { runs, toCome } = (await client.read("checkin.runs", {
     checkInId: id,
     sentOnly: true,
     limit: 1,
-  })) as Page<"runs", CheckInRun>;
+  })) as RunsPage;
   const last = runs[0];
   const routine: Routine = waitIn(
     client,
@@ -466,8 +465,9 @@ async function wholeOne(client: EngineClient, id: string): Promise<Routine | nul
     last,
   );
   if (routine.waitsOn !== undefined && last?.turnId != null) routine.waitsTurn = last.turnId;
+  if (toCome !== undefined) routine.runsToCome = toCome;
   if (last?.turn?.waiting && last.taskId !== null) routine.waitingSessionKey = last.taskId;
-  return routine;
+  return unsent ? withDue(routine, checkIn.lastStatus!, newest) : routine;
 }
 
 const listedOn = (client: EngineClient) => client.state.connection.hello;
@@ -475,7 +475,7 @@ const listedOn = (client: EngineClient) => client.state.connection.hello;
 /**
  * Reads the list into `state.routines`; a read asked for while one runs goes again after it. Each
  * check-in is read whole again only when the list changed since the last read on this connection;
- * one whose last run's turn was running is read again until it ends, which changes no list. A
+ * one with a run under way is read again until all have ended, which changes no list. A
  * rebuild (`fresh`) reads every one whole again, in a read that starts after it is asked for: a
  * read from before a change can match the last list while the screen's list has moved on.
  */
@@ -520,9 +520,11 @@ function lister(client: EngineClient) {
       }));
     }
   };
-  /** The listed routines whose last run's turn was running, read again. */
+  /** The listed routines with a run under way, read again. */
   const settle = async (on: number): Promise<void> => {
-    const running = client.state.routines.routines.filter((each) => each.lastTurn === "running");
+    const running = client.state.routines.routines.filter(
+      (each) => each.lastTurn === "running" || each.runsToCome !== undefined,
+    );
     if (running.length === 0) return;
     const fresh = await Promise.all(running.map((each) => wholeOne(client, each.id)));
     if (listedOn(client) !== on) return;

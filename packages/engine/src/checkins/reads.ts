@@ -132,6 +132,21 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   );
 }
 
+/**
+ * How many starts and ends the turns of a check-in's runs still have ahead: two for a queued one, one
+ * for one that runs. It changes each time any of them begins or ends, however many there are.
+ */
+function turnsToCome(db: DatabaseSync, checkInId: string): number {
+  const row = db
+    .prepare(
+      `SELECT SUM(CASE WHEN status = 'queued' THEN 2 ELSE 1 END) AS ahead FROM turns
+       WHERE ended_at IS NULL AND EXISTS (SELECT 1 FROM check_in_runs
+         WHERE check_in_id = ? AND turn_id = turns.id)`,
+    )
+    .get(checkInId);
+  return Number(row?.ahead ?? 0);
+}
+
 /** A run's row, read with `BY_HAND AS by_hand`. */
 const runIn = (row: Record<string, unknown>): Omit<ListedRun, "turn"> => ({
   ...toRun(row),
@@ -246,6 +261,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * A page of one check-in's runs, newest first; `next` is the cursor of the page after, or null.
    * A cursor that is not one of this check-in's runs is refused. Each run has its turn as the
    * turn's row says now, all read at once, or null when it started none or the turn is gone.
+   * `toCome`, while any of its runs is under way, is what `turnsToCome` says of all of them.
    */
   "checkin.runs"(db, payload) {
     const checkInId = text(payload, "checkInId");
@@ -279,7 +295,14 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
-    return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
+    const toCome = turnsToCome(db, checkInId);
+    return {
+      value: {
+        runs,
+        next: more ? { at: last.firedAt, id: last.id } : null,
+        ...(toCome > 0 && { toCome }),
+      },
+    };
   },
 
   /**
