@@ -3,7 +3,11 @@
 const compact = (text) => String(text).replace(/\s+/g, "").toLowerCase();
 const calledOf = (el) => {
   const label = el.closest("label") ?? (el.id && document.querySelector(`label[for="${el.id}"]`));
-  const own = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? "" : el.textContent;
+  const own = el.matches("input[type=button]")
+    ? el.value
+    : /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)
+      ? ""
+      : el.textContent;
   return el.getAttribute("aria-label") ?? (own || label?.textContent || "");
 };
 const after = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -34,15 +38,18 @@ const called = async (name, selector) => {
 const press = async (name) => {
   const el = await called(
     name,
-    "button,summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]",
+    "button,input[type=button],summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]",
   );
   // The worker's click doesn't toggle an input as the browser does before sending the event.
   const toggle = el.matches("input[type=checkbox],input[type=radio]");
-  if (toggle)
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "checked").set.call(
-      el,
-      el.type === "radio" || !el.checked,
-    );
+  if (toggle) {
+    const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "checked").set;
+    if (el.type === "radio" && el.name)
+      for (const other of document.querySelectorAll("input[type=radio]"))
+        if (other !== el && other.name === el.name && other.closest("form") === el.closest("form"))
+          set.call(other, false);
+    set.call(el, el.type === "radio" || !el.checked);
+  }
   el.click();
   if (toggle)
     for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));

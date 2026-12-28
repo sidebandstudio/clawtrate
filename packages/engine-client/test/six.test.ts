@@ -241,8 +241,12 @@ describe("a step's raw output, on the engine", () => {
       );
       expect(step.argsText).toBeNull();
       // Raw names what Readable reads the command from.
-      if (kind === "command" && read?.status === "available")
-        expect(callArgs(read.raw) ?? {}).toEqual(step.args);
+      if (kind === "command" && read?.status === "available") {
+        // What the engine says the command does stands beside it, and never in Raw.
+        const { does, ...given } = step.args as Record<string, unknown>;
+        expect(callArgs(read.raw) ?? {}).toEqual(given);
+        expect(does).toEqual(title === "cat AGENTS.md" ? { reads: title } : undefined);
+      }
     },
   );
 

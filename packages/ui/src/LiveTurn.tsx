@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { AppTag } from "./apps/AppChat.tsx";
 import { runsComputer } from "./access.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
@@ -247,6 +248,7 @@ export function OutgoingBubble({
       data-status={message.status}
       data-mode={message.mode}
     >
+      {message.app && <AppTag id={message.app} />}
       {/* Passages quoted with "Ask about this" stand above the words. */}
       {message.quotes && <SentReplyQuotes messageKey={message.id} quotes={message.quotes} />}
       {!hasText && (

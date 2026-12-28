@@ -114,6 +114,8 @@
     - status
   - text: Otto asked you a question
   - button "Review"
+  - status: This goes as a message, not as the answer.
+  - button "Send as the answer"
   - button "Attach files"
   - textbox "Message Otto": Send the plan
   - 'button "How to send: Message"': Message

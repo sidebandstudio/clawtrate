@@ -42,9 +42,11 @@ import {
   zoneOf,
   DAY_NAMES,
   type Draft,
+  type PreviewEdit,
   type Problems,
   type WhenKind,
 } from "./draft.ts";
+import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
 import { inTeamChat } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
@@ -90,8 +92,20 @@ type Asked = { key: string } | { id: string; original: RoutineFields; expected: 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The schedule's line: its next run, or what it does when it has none (section 9). */
-function Preview({ draft, now, on }: { draft: Draft; now: number; on: string }) {
-  const { text, hasNext } = nextRunLine(draft, now, on);
+function Preview({
+  draft,
+  now,
+  on,
+  engine,
+  edit,
+}: {
+  draft: Draft;
+  now: number;
+  on: string;
+  engine: boolean;
+  edit: PreviewEdit | undefined;
+}) {
+  const { text, hasNext } = nextRunLine(draft, now, on, engine, edit);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
@@ -135,6 +149,8 @@ export function Editor({
   onSaved,
   onDetails,
   onUnsaved,
+  onOpenTask,
+  onKeepTeam,
 }: {
   state: ClawtrateState;
   target: EditorTarget;
@@ -149,6 +165,9 @@ export function Editor({
   onDetails?: () => void;
   /** Told whether the editor holds changes that aren't saved, and that it doesn't as it closes. */
   onUnsaved?: (unsaved: boolean) => void;
+  onOpenTask?: (botId: string, key: string) => void;
+  /** Keeps the team of a routine the engine wants confirmed, once this form is left. */
+  onKeepTeam?: (routine: Routine, proof: string) => void;
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
@@ -158,6 +177,7 @@ export function Editor({
   // The machine the routine runs on.
   const on = machineName(connection);
   const who = atStart(on);
+  const engine = connection.engine === true;
   const [now] = useState(() => Date.now());
   const [mode, setMode] = useState(target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
@@ -282,7 +302,7 @@ export function Editor({
   const [adding, setAdding] = useState(false);
   const problemsAt = (at: number, asNew: boolean): Problems => {
     const file = filesProblem(files, asNew);
-    return { ...problems(draft, at), ...(file === undefined ? {} : { files: file }) };
+    return { ...problems(draft, at, engine), ...(file === undefined ? {} : { files: file }) };
   };
   const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, mode.mode === "new");
   // Why its bot can't run with a file is said with the files as it is chosen, and only there.
@@ -715,6 +735,11 @@ export function Editor({
     </label>
   );
 
+  const current = changed ?? live ?? accepted;
+  const edit = !deleted && original && current ? { original, current } : undefined;
+  const preview = (
+    <Preview draft={draft} now={checkedAt ?? now} on={on} engine={engine} edit={edit} />
+  );
   let when: ReactNode;
   if (draft.locked) {
     const words = scheduleWords(draft.locked);
@@ -751,7 +776,7 @@ export function Editor({
             </button>
           </div>
         </div>
-        {!errors.cron && <Preview draft={draft} now={checkedAt ?? now} on={on} />}
+        {!errors.cron && preview}
       </>
     );
   } else {
@@ -856,7 +881,7 @@ export function Editor({
             {errors.when}
           </p>
         ) : (
-          <Preview draft={draft} now={checkedAt ?? now} on={on} />
+          preview
         )}
       </>
     );
@@ -1090,6 +1115,20 @@ export function Editor({
           )}
         </div>
         <footer className="b-foot r-editor-foot">
+          {connection.engine && bot && !theirs && !deleted && (
+            <RoutineSummary
+              state={state}
+              bot={bot}
+              newTask={draft.target === "isolated"}
+              taskKey={kept?.sharedSessionKey}
+              routine={kept}
+              disabled={busy}
+              leave={leave}
+              openTask={onOpenTask}
+              onKeep={onKeepTeam}
+              close={onClose}
+            />
+          )}
           {mode.mode === "new" ? (
             <span className="r-foot-hint">Creating it doesn&apos;t run it.</span>
           ) : (

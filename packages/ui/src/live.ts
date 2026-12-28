@@ -33,6 +33,7 @@ import {
   START_TASK_TOOL,
   type ActionCall,
   type Bot,
+  type ConnectionState,
   type ReadingContext,
   activeRun,
   canGoQuiet,
@@ -51,11 +52,12 @@ import {
   type OutgoingMessage,
   type QuestionCard,
   type Run,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { machineName, sentence } from "./format.ts";
+import { availableScreen, machineName, sentence } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -610,6 +612,17 @@ function liveNote(run: Run, transcript: Transcript): string | null {
 }
 
 /**
+ * The computer a bot waits for while someone has control of it, as the computer view names it.
+ * Undefined while it goes on with work that doesn't need that computer.
+ */
+export const pausedOn = (
+  task: Pick<Task, "macWaits">,
+  bot: Bot,
+  connection: ConnectionState,
+): string | undefined =>
+  task.macWaits ? (availableScreen(connection, bot) ?? machineName(connection)) : undefined;
+
+/**
  * The status line of a run that is running, waiting or stopping: one phrase
  * and the avatar's state, by the table in section 5. While the connection is
  * lost it stops and says what was last seen; back on the connection, until the
@@ -639,6 +652,8 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The computer the bot waits for while someone has control of it (`pausedOn`). */
+    pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
@@ -699,11 +714,11 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
-  } else if (options.personAtMac) {
+  } else if (options.pausedOn || options.personAtMac) {
     view = {
       state: "thinking",
       badge: null,
-      phrase: "Waiting while you use the Mac",
+      phrase: options.pausedOn ? `Paused on ${options.pausedOn}` : "Waiting while you use the Mac",
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -773,7 +788,7 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.personAtMac && canGoQuiet(run, transcript))
+  if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }
@@ -1106,6 +1121,23 @@ export function composerFor(
     answers,
     queueQuestion,
   };
+}
+
+/**
+ * The question that words typed into an empty message box answer now, by id; null for none. Also
+ * offline, as the words are there again once connected. One that asks for a secret has rules of its
+ * own (`secretAsked`), and one that takes no words is never answered from the box.
+ */
+export function boxQuestion(
+  transcript: Transcript | undefined,
+  options: Parameters<typeof composerFor>[1],
+): string | null {
+  const { mode, answers } = composerFor(transcript, {
+    ...options,
+    canAnswer: options.canAnswer === true || !options.connected,
+    ...{ connected: true, holding: false, wordsOnly: true, command: false, queueFor: null },
+  });
+  return mode === "hold" && answers !== null && !answers.questions[0]?.secret ? answers.id : null;
 }
 
 /** The Send button's name: what it will do. */

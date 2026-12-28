@@ -248,6 +248,8 @@ export interface BotView {
   folderChecks: FolderChecks;
   bot(id: string): BotRow | undefined;
   bots(): BotRow[];
+  /** The bot's own folder on this computer; undefined where the record isn't told where they are. */
+  botFolder(id: string): string | undefined;
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
@@ -535,6 +537,7 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return row === undefined ? undefined : toBot(row, botsRoot);
     },
     bots: () => listBotRows(db, botsRoot),
+    botFolder: (id) => (botsRoot === undefined ? undefined : join(botsRoot, id)),
     arrivingFrom(id) {
       const row = db.prepare(`SELECT source, ${ARRIVING} FROM bots WHERE id = ?`).get(id);
       if (row?.arriving !== 1) return undefined;

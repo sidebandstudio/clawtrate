@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
+import type { AppExportFile } from "./app-export.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -148,6 +149,7 @@ import {
   type AppDetail,
   type AppIcon,
   type AppOp,
+  type AppExport,
   type AppRecordsPage,
   type AppSource,
   type AppTint,
@@ -1051,8 +1053,11 @@ export type BridgeCommand =
    * engine refuses.
    */
   | { type: "readOldRuns"; id: string }
-  /** On the engine: a routine held for its bot team's chat, as that team and chat are now. */
-  | { type: "readRoutineTeam"; id: string }
+  /**
+   * On the engine: a routine held for its bot team's chat, as that team and chat are now. With
+   * `next`, also one that is on whose next run would be held; `not-held` then says it won't be.
+   */
+  | { type: "readRoutineTeam"; id: string; next?: true }
   /**
    * On the engine: the routines whose last runs their person left unread, at least 5 over at least
    * 14 days, which only told them something. An older engine refuses.
@@ -2162,9 +2167,9 @@ export type BridgeCommand =
   | {
       type: "renameApp";
       appId: string;
-      name: string;
-      icon: AppIcon;
-      tint: AppTint;
+      name?: string;
+      icon?: AppIcon;
+      tint?: AppTint;
       stamp: GatewayStamp;
     }
   | { type: "pinApp"; appId: string; pinned: boolean; stamp: GatewayStamp }
@@ -2173,7 +2178,7 @@ export type BridgeCommand =
   /** Removes one with its records, kept 30 days for `restoreApp`; `purgeApp` deletes it for good. */
   | { type: "removeApp"; appId: string; stamp: GatewayStamp }
   | { type: "restoreApp"; appId: string; stamp: GatewayStamp }
-  | { type: "purgeApp"; appId: string; stamp: GatewayStamp }
+  | { type: "purgeApp"; appId: string; removedAt: number; stamp: GatewayStamp }
   | { type: "listRemovedApps"; stamp: GatewayStamp }
   /**
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
@@ -2191,7 +2196,7 @@ export type BridgeCommand =
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
-  | { type: "useAppVersion"; appId: string; n: number; stamp: GatewayStamp }
+  | { type: "useAppVersion"; appId: string; n: number; proposalOnly?: true; stamp: GatewayStamp }
   /** Turns down the version proposed. */
   | { type: "setAsideAppVersion"; appId: string; n: number; stamp: GatewayStamp }
   | {
@@ -2205,6 +2210,7 @@ export type BridgeCommand =
   /** The version it runs, or version `n`. */
   | { type: "readAppSource"; appId: string; n?: number; stamp: GatewayStamp }
   /** A part of its records, after the last part's `next`. */
+  | { type: "exportApp"; appId: string; after?: string; stamp: GatewayStamp }
   | { type: "readAppRecords"; appId: string; after?: string; stamp: GatewayStamp }
   /** What changed in them after the change `after`. */
   | { type: "readAppChanges"; appId: string; after: number; stamp: GatewayStamp }
@@ -2441,6 +2447,7 @@ export type BridgeResultByType = {
    */
   takeBackMessage: {
     text: string;
+    app?: string;
     attachments: AttachmentInfo[];
     links?: string[];
     quotes?: ReplyQuote[];
@@ -2765,6 +2772,7 @@ export type BridgeResultByType = {
   setAppAccess: void;
   readApp: AppDetail;
   readAppSource: AppSource;
+  exportApp: AppExport;
   readAppRecords: AppRecordsPage;
   readAppChanges: AppChangesRead;
   readAppActivity: AppActivity;
@@ -2862,6 +2870,7 @@ export type ClawtrateBridge = {
    * save dialog). Absent where the host has none: a browser downloads instead.
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
    * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
@@ -3791,9 +3800,9 @@ function givenValues(value: unknown): PageValues {
 }
 
 const appLook = ({ name, icon, tint }: Record<string, unknown>) => ({
-  name: shortText(name, APP_NAME_MAX_CHARS * 2, "app name"),
-  icon: oneOf(icon, APP_ICONS, "app icon"),
-  tint: oneOf(tint, APP_TINTS, "app colour"),
+  ...(name !== undefined && { name: shortText(name, APP_NAME_MAX_CHARS * 2, "app name") }),
+  ...(icon !== undefined && { icon: oneOf(icon, APP_ICONS, "app icon") }),
+  ...(tint !== undefined && { tint: oneOf(tint, APP_TINTS, "app colour") }),
 });
 
 /** The card a bot team was reviewed on, for a command that names one. */
@@ -4586,7 +4595,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readOldRuns":
       return { type: "readOldRuns", id: id(command.id, "routine id") };
     case "readRoutineTeam":
-      return { type: "readRoutineTeam", id: id(command.id, "routine id") };
+      return {
+        type: "readRoutineTeam",
+        id: id(command.id, "routine id"),
+        ...(command.next === true && { next: true }),
+      };
     case "readUnreadRoutines":
       return { type: "readUnreadRoutines" };
     case "readRoutineHistory":
@@ -6856,11 +6869,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "openedApp":
     case "removeApp":
     case "restoreApp":
-    case "purgeApp":
     case "readApp":
       return {
         type: command.type,
         appId: id(command.appId, "app"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "purgeApp":
+      return {
+        type: command.type,
+        appId: id(command.appId, "app"),
+        removedAt: count(command.removedAt, Number.MAX_SAFE_INTEGER, "removal time"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "listRemovedApps":
@@ -6917,6 +6936,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setAsideAppVersion":
       return {
         type: command.type,
+        ...(command.type === "useAppVersion" &&
+          command.proposalOnly === true && { proposalOnly: true as const }),
         appId: id(command.appId, "app"),
         n: count(command.n, Number.MAX_SAFE_INTEGER, "version"),
         stamp: gatewayStampOf(command.stamp),
@@ -6938,6 +6959,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { n: count(command.n, Number.MAX_SAFE_INTEGER, "version") }),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "exportApp":
     case "readAppRecords":
       return {
         type: command.type,

@@ -129,7 +129,7 @@ function repeated(context: ToolContext, tool: string, same: unknown) {
     const turns = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
     // Try again resends the message with a new turn. Typing the same words is a new request.
     // shortcut: follow consecutive resends only, until messages link directly to their originals.
-    if (turn && tool === "change_app_records") {
+    if (turn) {
       let sent = turn;
       for (;;) {
         const previous = state.turnBefore(turns[0]!);
@@ -463,12 +463,10 @@ export const changeAppRecords = defineTool({
         );
       return { op: op.op, collection, values: { ...entry?.values, ...(op.values ?? op.set) } };
     });
-    // Before the write: once it is in, someone else's bot can read it.
-    record.passGoogleRead([taskId], app.id);
     const { receipt } = context.commit(
       "app.write.bot",
       {
-        ...{ botId, appId, asked: person },
+        ...{ botId, taskId, appId, asked: person },
         ops: same.ops.map((op, at) =>
           op.op === "add" ? { ...op, id: `${stem}-${String(at).padStart(2, "0")}` } : op,
         ),

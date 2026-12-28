@@ -1,0 +1,11 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - status: This design is now in use. You’re still previewing a copy.
+  - button "Back to yours"
+  - iframe
+  - status
+- status

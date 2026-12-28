@@ -134,7 +134,10 @@ export interface KeptAppVersion extends Pick<AppVersion, "n" | "note" | "madeAt"
 
 export type AppLevel = AppAccess["level"] | "none";
 
-type PageApp = Pick<KeptApp, "id" | "botId" | "taskId" | "fileId"> & { linked: boolean };
+type PageApp = Pick<KeptApp, "id" | "botId" | "taskId" | "fileId"> & {
+  linked: boolean;
+  removedAt: number;
+};
 
 export interface AppView {
   /** An app in use: neither it nor its bot is removed. */
@@ -173,9 +176,9 @@ const SUMMARY = `apps.id, apps.bot_id, apps.name, apps.icon, apps.tint, apps.sav
 const VISIBLE = `FROM apps JOIN bots ON bots.id = apps.bot_id WHERE bots.status <> 'removed'`;
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
 const DETAIL = `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id ${IN_USE}`;
-export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE} AND apps.removed_at IS NOT NULL`;
+export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at, apps.record_count, apps.file_id ${VISIBLE} AND apps.removed_at IS NOT NULL`;
 
-const PAGE_APP = `SELECT apps.id, apps.bot_id, apps.task_id, apps.file_id,
+const PAGE_APP = `SELECT apps.id, apps.bot_id, apps.task_id, apps.file_id, apps.removed_at,
   (SELECT json_extract(messages.file_json, '$.app') FROM files
    JOIN messages ON messages.id = files.message_id WHERE files.id = apps.file_id) AS linked`;
 const pageApp = (row: Row): PageApp => ({
@@ -184,6 +187,7 @@ const pageApp = (row: Row): PageApp => ({
   taskId: orNull(row.task_id, String),
   fileId: orNull(row.file_id, String),
   linked: row.linked === row.id,
+  removedAt: Number(row.removed_at),
 });
 
 export const toSummary = (row: Row): AppSummary => ({
@@ -389,14 +393,17 @@ export const collectionOf = (
 ): AppCollection => collections.find(({ key }) => key === collection)!;
 
 /** The record in a few words: its first text, or what one entry of its collection is called. */
+export const titleField = (collection: AppCollection, values: AppValues) =>
+  collection.fields.find(
+    ({ key, type }) => (type === "text" || type === "choice") && String(values[key] ?? "").trim(),
+  );
+
 function titleOf(collections: AppCollection[], record: KeptRecord): string {
   const collection = collectionOf(collections, record);
   const values = filled(collection, record.values);
-  const said = collection.fields
-    .filter(({ type }) => type === "text" || type === "choice")
-    .map(({ key }) => String(values[key] ?? "").trim())
-    .find((text) => text !== "");
-  return cutAtWord((said ?? collection.one).replace(/\s+/g, " "), TITLE_CHARS);
+  const field = titleField(collection, values);
+  const said = field ? String(values[field.key]).trim() : collection.one;
+  return cutAtWord(said.replace(/\s+/g, " "), TITLE_CHARS);
 }
 
 /** One change of a write, before it has its number. */
@@ -407,13 +414,14 @@ const written = (
   by: KeptActor,
   writes: Written[],
   count: number,
+  from?: unknown,
 ): Decision =>
   writes.length === 0
     ? NOTHING
     : only({
         kind: "app.written",
         payload: { appId: app.id, changes: writes.length },
-        beside: { by, writes, count, collections: app.collections },
+        beside: { by, writes, count, from, collections: app.collections },
       });
 
 const RECORD_ID = /^[\w.:-]{1,64}$/;
@@ -425,6 +433,7 @@ export function writeRecords(
   ops: unknown,
   by: KeptActor,
   at: number,
+  from?: unknown,
 ): Decision {
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_APP_OPS)
     return { refused: APP_WRITE_BAD };
@@ -502,7 +511,7 @@ export function writeRecords(
       put("remove", null);
     } else return { refused: APP_WRITE_BAD };
   }
-  return written(app, by, writes, count);
+  return written(app, by, writes, count, from);
 }
 
 /** The app's new version by `payload`, on `before`'s shape, or why it is refused. */
@@ -700,6 +709,11 @@ export const APP_DECIDERS: Record<string, Decider> = {
   "app.purge"(state, { payload }) {
     const app = state.removedApp(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
+    if (payload.removedAt !== app.removedAt)
+      return {
+        refused:
+          "This app was restored and deleted again. Check its entries before deleting it for good.",
+      };
     return only({ kind: "app.purged", payload: { appId: app.id } }, ...pageChange(app, false));
   },
 
@@ -717,7 +731,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     return writeRecords(state, app, command.payload.ops, personOf(state, command), command.at);
   },
 
-  /** `{ botId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
+  /** `{ botId, taskId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
   "app.write.bot"(state, { payload, at }) {
     const app = state.app(payload.appId);
     const by = botOf(state, payload.botId);
@@ -725,7 +739,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
     const asked = state.team() ? (payload.asked as string | null) : null;
-    return writeRecords(state, app, payload.ops, { ...by, asked }, at);
+    return writeRecords(state, app, payload.ops, { ...by, asked }, at, payload.taskId);
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */
@@ -770,6 +784,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined) return { refused: APP_GONE };
     const version = state.appVersion(app.id, payload.n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
+    if (payload.proposalOnly === true && version.n !== app.proposed)
+      return { refused: APP_VERSION_NOT_PROPOSED };
     if (version.n === app.version) return NOTHING;
     if (version.state !== "used" && version.n !== app.proposed)
       return { refused: APP_VERSION_NOT_PROPOSED };
@@ -922,6 +938,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
   },
   "app.written"(db, { payload, occurredAt: now }, beside) {
     const appId = appIdOf(payload);
+    passGoogleRead(db, beside.from, appId);
     const { by, writes, count } = beside as { by: KeptActor; writes: Written[]; count: number };
     const collections = beside.collections as AppCollection[];
     let changed = Number(stmt(db, "SELECT changed FROM apps WHERE id = ?").get(appId)?.changed);
@@ -976,7 +993,12 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       appIdOf(payload),
     );
   },
-  "app.access.changed"(db, { payload }) {
+  "app.access.changed"(db, { payload, occurredAt }) {
+    // Followers read access again when the summary changes, even for two choices in one millisecond.
+    db.prepare("UPDATE apps SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(
+      occurredAt,
+      appIdOf(payload),
+    );
     const { botId, level } = payload;
     db.prepare("DELETE FROM app_access WHERE app_id = ? AND bot_id = ?").run(
       appIdOf(payload),

@@ -1428,6 +1428,34 @@ describe("reads", () => {
     expect(bad).not.toHaveProperty("oldest");
   });
 
+  it("#6643: a page read without its runs' steps has nothing of a command in them", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    say(record, taskId, "Go");
+    const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+    does("turn.begin", { turnId });
+    const title = "cat orders/week.txt";
+    does("turn.item", {
+      ...{ turnId, itemId: "step", kind: "command", title, status: "completed", detail: "Six" },
+      input: { command: title, description: "Read the week's orders" },
+    });
+    does("turn.end", { turnId, status: "finished" });
+    say(record, taskId, "And now?");
+    const before = record.snapshot(taskId).messages.at(-1)!.id;
+    const peer = await owner((await serve(record)).port);
+    const read = async (more: object) =>
+      (await ask(peer, "task.history", { taskId, before, ...more })).value as Record<
+        string,
+        unknown
+      >;
+    expect((await read({})).items).toMatchObject([{ title, does: { reads: title } }]);
+    const bare = await read({ steps: false });
+    expect(bare).toMatchObject({ items: [], turns: [{ stepsLeftOut: true }] });
+    expect(JSON.stringify(bare)).not.toMatch(/orders|"does"|"kind":"command"/);
+  });
+
   it("refuses a rename to a caller that may only read", async () => {
     const record = testRecord();
     const taskId = newTask(record);

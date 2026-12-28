@@ -84,7 +84,10 @@ const detailArg = (item: WorkItem): string | null =>
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
-      return { toolName: "exec", args: commandArgs(item) ?? {} };
+      return {
+        toolName: "exec",
+        args: { ...commandArgs(item), ...(item.does && { does: item.does }) },
+      };
     case "file_change":
       return { toolName: "edit", args: { path: item.title } };
     case "search":

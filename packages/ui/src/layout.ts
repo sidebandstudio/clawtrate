@@ -37,7 +37,7 @@ function useWidthValue<T>(
 
 const pixels = (width: number) => width;
 const mainLayout = (width: number) =>
-  width < 520 ? "narrow" : width < DOCK_FROM ? "drawer" : "docked";
+  width < 520 ? "narrow" : width < 740 ? "drawer" : width < DOCK_FROM ? "split" : "docked";
 
 export function useElementWidth(ref: RefObject<HTMLElement | null>): number | null {
   return useWidthValue(ref, pixels);
