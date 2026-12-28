@@ -69,6 +69,7 @@ import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { Apps } from "./screens/Apps.tsx";
 import { AppAccess } from "./screens/AppAccess.tsx";
+import { AppPages } from "./components/AppPages.tsx";
 import { AppPage } from "./screens/AppPage.tsx";
 import { useAppActions } from "./app-actions.ts";
 import { APPS_WORDS, keptApps } from "./presentation/apps.ts";
@@ -2052,7 +2053,9 @@ function Screens({
   return (
     <TaskVisit.Provider value={engine ? visit : null}>
       <OpenAppContext.Provider value={openChatApp}>
-        <BarSections.Provider value={sectionActions}>{screens}</BarSections.Provider>
+        <BarSections.Provider value={sectionActions}>
+          <AppPages apps={state.apps}>{screens}</AppPages>
+        </BarSections.Provider>
       </OpenAppContext.Provider>
     </TaskVisit.Provider>
   );

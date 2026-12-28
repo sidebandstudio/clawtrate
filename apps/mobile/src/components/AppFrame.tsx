@@ -10,7 +10,15 @@ import {
   type AppFrame as Frame,
   type AppSource,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { AccessibilityInfo, ActivityIndicator, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import type WebView from "react-native-webview";
@@ -19,13 +27,16 @@ import type { OpenApp } from "../open-apps.ts";
 import { APPS_WORDS as W } from "../presentation/apps.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
-import { pageColours, PageWebView } from "./PageWebView.tsx";
+import { pageColours, PageSlot, PageWebView } from "./PageWebView.tsx";
 import { useScreenInsets } from "./ScreenFrame.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 const SLOW_MS = 10_000;
 
 type Props = {
+  /** Full-screen pages draw their controls in the current slot. Null while offscreen. */
+  show?: ((page: ReactNode) => void) | null | undefined;
+  onLost?: () => void;
   appId: string;
   title: string;
   version: number;
@@ -34,6 +45,11 @@ type Props = {
   /** In a chat, as tall as its page; else it fills its place and scrolls in it. */
   inline?: boolean;
 };
+
+function Display({ show, children }: Pick<Props, "show"> & { children: ReactNode }) {
+  useLayoutEffect(() => show?.(children), [show, children]);
+  return show === undefined ? children : null;
+}
 
 export default function AppFrame({ appId, version, trial = false, ...props }: Props) {
   const { openApps, send, client } = useRuntime();
@@ -76,23 +92,23 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
     };
   }, [appId, waits, trialOf, reopens, openApps]);
   const running = source && opened;
-  return (
-    <>
-      {failed && (
-        <Line text={running ? W.versionFailed : W.notLoaded}>
-          <Button
-            small
-            label={W.tryAgain}
-            testID="app-frame-retry"
-            onPress={() => {
-              if (!opened) setReopens(reopens + 1);
-              setAsks(asks + 1);
-            }}
-          />
-        </Line>
-      )}
-      {source && opened ? <Page {...props} app={opened} source={source} /> : !failed && <Loading />}
-    </>
+  const warning = failed && (
+    <Line text={running ? W.versionFailed : W.notLoaded}>
+      <Button
+        small
+        label={W.tryAgain}
+        testID="app-frame-retry"
+        onPress={() => {
+          if (!opened) setReopens(reopens + 1);
+          setAsks(asks + 1);
+        }}
+      />
+    </Line>
+  );
+  return source && opened ? (
+    <Page {...props} app={opened} source={source} warning={warning} />
+  ) : (
+    <Display show={props.show}>{warning || <Loading />}</Display>
   );
 }
 
@@ -142,7 +158,14 @@ function Page({
   source,
   title,
   inline = false,
-}: Pick<Props, "title" | "inline"> & { app: OpenApp; source: AppSource }) {
+  show,
+  onLost,
+  warning,
+}: Pick<Props, "title" | "inline" | "show" | "onLost"> & {
+  warning: ReactNode;
+  app: OpenApp;
+  source: AppSource;
+}) {
   const { session } = app;
   const { redact } = useRuntime();
   const theme = useTheme();
@@ -157,6 +180,9 @@ function Page({
   const [height, setHeight] = useState(240);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [starts, setStarts] = useState(0);
+  const webId = useId();
+  // A parked page keeps the last slot's size. A resize here would clamp its scroll.
+  const [size, setSize] = useState<{ width: number; height: number }>();
   const web = useRef<WebView>(null);
   const frame = useRef<Frame | null>(null);
   const tryEmpty = useRef(false);
@@ -202,8 +228,8 @@ function Page({
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
   const said = trouble ?? notSaved;
   useEffect(() => {
-    if (said !== null) AccessibilityInfo.announceForAccessibility(said);
-  }, [said]);
+    if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
+  }, [said, show]);
 
   const keep = (pairs: unknown) => {
     const kept = changes.current?.(app.values(), pairs);
@@ -250,6 +276,7 @@ function Page({
   // iOS ends a page's process to have its memory back, most often with Clawtrate in the background:
   // the page starts again by itself, unless that is what ends it.
   const lost = () => {
+    if (show === null) return onLost?.();
     const again = Date.now() - lostAt.current > SLOW_MS;
     lostAt.current = Date.now();
     setReady(false);
@@ -312,33 +339,57 @@ function Page({
         {W.notConnected}
       </Txt>
     );
+  const view = (
+    <PageWebView
+      ref={web}
+      testID={webId}
+      onMessage={message}
+      onError={() => setTrouble(W.stopped)}
+      onContentProcessDidTerminate={lost}
+      scrollEnabled={false}
+    />
+  );
   return (
-    <View style={inline ? undefined : { flex: 1 }}>
-      {trouble !== null && (
-        <Line text={trouble}>
-          <Button small label={W.tryAgain} testID="app-page-retry" onPress={tryAgain} />
-        </Line>
-      )}
-      {!visible && trouble === null && <Loading />}
-      <View
-        testID="app-page"
-        style={[
-          inline ? { height: trouble === W.stopped ? 0 : height, overflow: "hidden" } : { flex: 1 },
-          { opacity: visible ? 1 : 0 },
-        ]}
-      >
-        <PageWebView
-          ref={web}
-          testID="app-web"
-          onMessage={message}
-          onError={() => setTrouble(W.stopped)}
-          onContentProcessDidTerminate={lost}
-          scrollEnabled={false}
-        />
-      </View>
-      {foot && (
-        <View style={{ paddingBottom: below, backgroundColor: theme.c["bg-inset"] }}>{foot}</View>
-      )}
-    </View>
+    <>
+      {show !== undefined && <View style={size ?? { flex: 1 }}>{view}</View>}
+      <Display show={show}>
+        {warning}
+        <View style={inline ? undefined : { flex: 1 }}>
+          {trouble !== null && (
+            <Line text={trouble}>
+              <Button small label={W.tryAgain} testID="app-page-retry" onPress={tryAgain} />
+            </Line>
+          )}
+          {!visible && trouble === null && <Loading />}
+          <View
+            testID="app-page"
+            style={[
+              inline
+                ? { height: trouble === W.stopped ? 0 : height, overflow: "hidden" }
+                : { flex: 1 },
+              { opacity: visible ? 1 : 0 },
+            ]}
+          >
+            {show === undefined
+              ? view
+              : ready && (
+                  <PageSlot
+                    page={webId}
+                    style={{ flex: 1 }}
+                    onLayout={({ nativeEvent }) => {
+                      const { width, height } = nativeEvent.layout;
+                      setSize({ width, height });
+                    }}
+                  />
+                )}
+          </View>
+          {foot && (
+            <View style={{ paddingBottom: below, backgroundColor: theme.c["bg-inset"] }}>
+              {foot}
+            </View>
+          )}
+        </View>
+      </Display>
+    </>
   );
 }

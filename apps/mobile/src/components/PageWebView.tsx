@@ -3,9 +3,14 @@
 // (`scripts/page-host.mts`). It goes nowhere and keeps nothing.
 
 import pageHost from "clawtrate-page-host";
+import { requireNativeView } from "expo";
+import type { ViewProps } from "react-native";
 import type { Ref } from "react";
 import WebView, { type WebViewNavigation, type WebViewProps } from "react-native-webview";
 import type { useTheme } from "../theme/index.ts";
+
+/** Borrows a mounted WebView by its testID (ClawtratePageSlot.swift). */
+export const PageSlot = requireNativeView<ViewProps & { page: string }>("ClawtratePageSlot");
 
 const source = { html: pageHost };
 // Every address reaches the handler below, which refuses all but the two documents the page

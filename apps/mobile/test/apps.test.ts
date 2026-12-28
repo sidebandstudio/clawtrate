@@ -22,6 +22,7 @@ import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
+import { AppPages } from "../src/components/AppPages.tsx";
 import { AppPage } from "../src/screens/AppPage.tsx";
 import { Apps } from "../src/screens/Apps.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -228,15 +229,18 @@ describe("the list of apps", () => {
 
 describe("an app's page", () => {
   const screen = (state: ClawtrateState) =>
-    createElement(AppPage, {
-      state,
-      app: state.apps![0]!,
-      actions,
-      covered: false,
-      onBack: () => {},
-      backLabel: W.back,
-      onEdit: () => {},
-      onAccess: () => {},
+    createElement(AppPages, {
+      apps: state.apps,
+      children: createElement(AppPage, {
+        state,
+        app: state.apps![0]!,
+        actions,
+        covered: false,
+        onBack: () => {},
+        backLabel: W.back,
+        onEdit: () => {},
+        onAccess: () => {},
+      }),
     });
   const page = (state: ClawtrateState) => draw(state, screen(state));
   const menu = () =>

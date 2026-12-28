@@ -16,7 +16,8 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { AppPages, AppSlot } from "../src/components/AppPages.tsx";
 import AppFrame from "../src/components/AppFrame.tsx";
 import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
@@ -134,7 +135,18 @@ vi.mock("../src/components/ScreenFrame.tsx", () => ({
   ClockRow: "ClockRow",
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Txt: "Txt", SHEET_TURNS: [] }));
+const memory = vi.hoisted(() => ({ warn: null as (() => void) | null }));
 vi.mock("react-native", () => ({
+  AppState: {
+    addEventListener: (_: string, warn: () => void) => {
+      memory.warn = warn;
+      return {
+        remove: () => {
+          memory.warn = null;
+        },
+      };
+    },
+  },
   AccessibilityInfo: { announceForAccessibility: () => {} },
   ActivityIndicator: "ActivityIndicator",
   useWindowDimensions: () => ({ fontScale: 1 }),
@@ -635,6 +647,72 @@ it("#6634: Save as app stays out of a chat the person can only read", async () =
   } finally {
     store.set(state);
   }
+});
+
+async function recentApps() {
+  const state = store.get();
+  const apps = ["counter", "saved", "other"].map(
+    (id) => ({ id, name: id, changed: 0, version: 2 }) as AppSummary,
+  );
+  store.set({ ...state, apps });
+  onTestFinished(() => {
+    store.set(state);
+  });
+  const screen = (id: string | null) =>
+    createElement(AppPages, {
+      apps,
+      children:
+        id &&
+        createElement(AppSlot, { key: id, app: apps.find((a) => a.id === id)!, covered: false }),
+    });
+  await act(async () => {
+    renders.push(create(screen("counter")));
+  });
+  const root = renders[0]!;
+  const open = async (id: string | null) => act(async () => root.update(screen(id)));
+  const views = () => root.root.findAll((node) => String(node.type) === "WebView");
+  return { apps, open, views, ...controls(root) };
+}
+
+it("#6634: only the two most recently opened pages stay alive, until memory runs low", async () => {
+  const { open, views } = await recentApps();
+  const first = views()[0]!;
+  await open("saved");
+  await open("counter");
+  expect(web.mounts).toBe(2);
+  await open("other");
+  expect(views()).toHaveLength(2);
+  expect(views()[0]).toBe(first);
+  await act(async () => memory.warn?.());
+  expect(views()).toHaveLength(1);
+  expect(views()[0]).not.toBe(first);
+});
+
+it("#6634: a parked page goes when the engine replaces its version or stops listing it", async () => {
+  const { apps, open, views } = await recentApps();
+  await open("saved");
+  await open(null);
+  apps[0]!.version++;
+  await open(null);
+  expect(views()).toHaveLength(1);
+  apps.splice(1, 1);
+  await open(null);
+  expect(views()).toHaveLength(0);
+});
+
+it("#6634: a page ended by iOS while away reopens with its last draft", async () => {
+  const { open, say, views, drawn } = await recentApps();
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  await open(null);
+  expect(drawn.root.findAll((node) => String(node.type) === "Slot")).toHaveLength(0);
+  await say({ kept: [["name", "Pear"]] });
+  await act(async () => views()[0]!.props.onContentProcessDidTerminate());
+  expect(views()).toHaveLength(0);
+  await open("counter");
+  await say({ ready: true });
+  expect(opens().at(-1)).toContain('"kept":[["name","Pear"]]');
 });
 
 async function mountApp(appId = "counter") {

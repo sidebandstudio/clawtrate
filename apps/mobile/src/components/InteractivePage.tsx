@@ -10,9 +10,8 @@
 // and the last that worked when a later one doesn't start.
 
 import { pageValuesOf, toBase64, type ChatFile, type TranscriptItem } from "@clawtrate/core";
-import { requireNativeView } from "expo";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Modal, View, type ViewProps } from "react-native";
+import { AccessibilityInfo, Modal, View } from "react-native";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
 import { readBotFile } from "../bot-files.ts";
@@ -38,7 +37,7 @@ import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { AppCard } from "./AppCard.tsx";
-import { pageColours, PageWebView } from "./PageWebView.tsx";
+import { pageColours, PageSlot, PageWebView } from "./PageWebView.tsx";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
@@ -51,9 +50,6 @@ export const PAGE_WORDS = {
   stopped: "This page stopped working.",
   tryAgain: "Try again",
 } as const;
-
-/** Where an expanded page shows: the app's native slot (`ClawtratePageSlot.swift`). */
-const Slot = requireNativeView<ViewProps & { page: string }>("ClawtratePageSlot");
 
 type Read =
   | { status: "shown"; source: string }
@@ -521,7 +517,7 @@ function PageSheet({
             <ClockRow style={{ paddingHorizontal: S["space-4"], paddingVertical: S["space-2"] }}>
               {tools(true)}
             </ClockRow>
-            <Slot page={webId} style={{ flex: 1 }} />
+            <PageSlot page={webId} style={{ flex: 1 }} />
           </ScreenFrame>
         </Modal>
       )}

@@ -17,6 +17,7 @@ import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components
 import { appRights, APPS_WORDS as W } from "../presentation/apps.ts";
 import type { ChatMenu, ChatMenuChoice } from "../presentation/chat-menu.ts";
 import { barAction, barBack, type BarAction } from "../presentation/vertical-bar.ts";
+import { AppSlot } from "../components/AppPages.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -269,7 +270,7 @@ export function AppPage({
               accessibilityElementsHidden={trying}
               pointerEvents={trying ? "none" : "auto"}
             >
-              <AppFrame appId={app.id} title={name} version={app.version} />
+              <AppSlot key={app.id} app={app} covered={covered} />
             </View>
             {trying && (
               <View
