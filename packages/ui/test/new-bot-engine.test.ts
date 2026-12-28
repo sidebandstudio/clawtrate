@@ -619,6 +619,28 @@ describe("New bot on the engine", () => {
     });
   });
 
+  it("#6764: the first job explains the chosen access and the full warning stays above Create", () => {
+    const setup = { engine: true, first: true, chosen: "codex:codex" };
+    const beside = (html: string) =>
+      /id="b-job".*?<\/textarea>(.*?)role="radiogroup"/s.exec(html)?.[1];
+    const full = draw(setup);
+    expect(beside(full)).toContain(
+      "It can change or delete files and run commands without asking.",
+    );
+    expect(full).toContain('data-testid="model-plain">Codex picks');
+    expect(full.split("<footer")[1]).toContain("run commands on this Mac without checking");
+    const asks = draw({ ...setup, permissions: "ask" });
+    expect(beside(asks)).toContain(
+      "Juniper asks you before it changes anything or runs a command that changes something.",
+    );
+    expect(asks).not.toContain("without checking");
+    const own = draw(setup, [CODEX], {
+      engineAgents: [{ agent: "codex", canAskFirst: false } as EngineAgent],
+    });
+    expect(beside(own)).toContain("Codex decides by itself when it asks.");
+    expect(own).not.toContain("without checking");
+  });
+
   describe("with an OpenCode too old", () => {
     const old = (programNeeds: "runs" | "asks") =>
       account("opencode:opencode", {

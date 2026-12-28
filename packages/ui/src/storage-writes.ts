@@ -1,3 +1,4 @@
+import { isCopiedDraft } from "@clawtrate/core";
 import { isPressedForm } from "./bots/bot-forms.ts";
 import { isFileOrder, isHeldFileList } from "./kept-files.ts";
 import { isKeptSend } from "./kept-sends.ts";
@@ -8,18 +9,30 @@ import { isKeptSend } from "./kept-sends.ts";
  * (`typedOnDisk` in apps/desktop/src/main/typed-on-disk.ts). A message leaving its box, a Create
  * about to go with one, and changes to the list of files kept on this device, or to their order,
  * can't wait for a pause in typing: the next start finds a copy only by its name there.
+ * `copied` is told each part of an unsent message that was written, what it was before and is now.
  */
-export function followStorageWrites(tell: (atOnce: boolean) => void): void {
+export function followStorageWrites(
+  tell: (atOnce: boolean) => void,
+  copied?: (name: string, was: string | null, value: string | null, atOnce: boolean) => void,
+): void {
   // On the prototype: a function set on the storage itself would be kept there as an item.
   const kept = Storage.prototype;
   const { setItem, removeItem } = kept;
   const isFiles = (key: string) => isHeldFileList(key) || isFileOrder(key);
   kept.setItem = function (this: Storage, key: string, value: string) {
+    const copies = copied && this === localStorage && isCopiedDraft(key);
+    const was = copies ? this.getItem(key) : null;
     setItem.call(this, key, value);
-    if (this === localStorage) tell(isKeptSend(key) || isPressedForm(key, value) || isFiles(key));
+    if (this !== localStorage) return;
+    const atOnce = isKeptSend(key) || isPressedForm(key, value) || isFiles(key);
+    tell(atOnce);
+    if (copies) copied(key, was, value, atOnce);
   };
   kept.removeItem = function (this: Storage, key: string) {
+    const copies = copied && this === localStorage && isCopiedDraft(key);
+    const was = copies ? this.getItem(key) : null;
     removeItem.call(this, key);
     if (this === localStorage) tell(isFiles(key));
+    if (copies) copied(key, was, null, true);
   };
 }

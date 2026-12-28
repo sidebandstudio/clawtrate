@@ -192,13 +192,16 @@ const NO_MARKS = new Map<string, FileMark>();
 /** The filter appears past this many files (section 3). */
 const FILTER_FROM = 12;
 
-/** Which form the task's list takes. */
+/** Which form the task's list takes. Only a list the engine answered with can be empty. */
 export function taskListForm(
   files: Pick<ListState, "list" | "loading" | "error">,
-): "list" | "loading" | "failed" {
+  online: boolean,
+): "list" | "loading" | "failed" | "away" {
   if (files.list) return "list";
   if (files.loading) return "loading";
-  return files.error ? "failed" : "list";
+  if (files.error) return "failed";
+  // Never asked: connected, it is about to be.
+  return online ? "loading" : "away";
 }
 
 export function FilesTab({
@@ -1178,7 +1181,7 @@ function TaskLevel({
     </div>
   );
 
-  const form = taskListForm(files);
+  const form = taskListForm(files, online);
   // Until the task list arrives, only sent files and their pins are on screen.
   const searchable = form === "list" ? total : entries.length;
   const matches = form === "list" ? shown : sentRows.length + pinned.length;
@@ -1205,7 +1208,7 @@ function TaskLevel({
       </>
     );
   }
-  if (form === "failed") {
+  if (form === "failed" || form === "away") {
     return (
       <>
         {search}
@@ -1214,18 +1217,36 @@ function TaskLevel({
             {sentGroup}
           </div>
         )}
-        <div className="work-empty" data-tone="danger" data-testid="files-failed">
-          <span className="empty-mark" data-tone="danger">
-            <WarnIcon />
-          </span>
-          <h3>Couldn't load this task's files</h3>
-          <p>{error}</p>
-          {online && (
-            <button type="button" className="button" data-variant="default" onClick={files.refresh}>
-              Try again
-            </button>
-          )}
-        </div>
+        {form === "away" ? (
+          <div className="work-empty" data-testid="files-away">
+            <span className="empty-mark">
+              <FileIcon />
+            </span>
+            <h3>Files aren't available right now</h3>
+            <p>
+              Clawtrate isn't connected, so it can't tell which files this task has. They show here
+              once it connects.
+            </p>
+          </div>
+        ) : (
+          <div className="work-empty" data-tone="danger" data-testid="files-failed">
+            <span className="empty-mark" data-tone="danger">
+              <WarnIcon />
+            </span>
+            <h3>Couldn't load this task's files</h3>
+            <p>{error}</p>
+            {online && (
+              <button
+                type="button"
+                className="button"
+                data-variant="default"
+                onClick={files.refresh}
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        )}
         {workspaceRow}
       </>
     );

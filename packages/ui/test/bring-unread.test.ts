@@ -249,3 +249,42 @@ it("#6691: the list says it at the bot, new or here, and clears it once the note
   expect(readable.ticked()).toEqual(["Scout"]);
   expect(readable.rows("bring-bot")[1]).not.toContain("can't be read");
 });
+
+it("#6481: after a stop, Try again stays with the bot that misses a note, and what is left stays listed", async () => {
+  const fern = bot("Fern");
+  const run = ended({ filesUnreadable: 1 });
+  const [pebble, scout] = run.result!.bots;
+  const stopped: BringRun = {
+    ...run,
+    bots: [...run.bots, { ...fern, agent: "claude" }],
+    result: {
+      ...run.result!,
+      status: "stopped",
+      bots: [
+        pebble!,
+        { ...scout!, unfinished: true },
+        { source: fern.source, botId: null, came: {}, left: {}, unfinished: true },
+      ],
+    },
+  };
+  const at = await open(stopped, [PEBBLE, SCOUT, fern]);
+  // Each bot once: two here, one of them cut short, and one that isn't.
+  expect(at.rows("bring-here")).toHaveLength(2);
+  expect(at.rows("bring-missing")).toEqual(["FernNot brought over yet"]);
+  expect(at.rows("bring-here")[1]).toContain(
+    `2 chats · may be incomplete1 file couldn't be read. ${HOW}`,
+  );
+  expect(at.again().map((node) => node.props["aria-label"])).toEqual(["Try again, Scout"]);
+  await at.press(/^Try again$/);
+  await at.look("ready", [
+    here("Pebble"),
+    { ...here("Scout", { unread: 1 }), unfinished: true },
+    fern,
+  ]);
+  expect(at.ticked()).toEqual(["Scout"]);
+  expect(at.rows("bring-bot").map((row) => row.replace("Claude Code", ""))).toEqual([
+    "PebbleAlready here · nothing new",
+    "ScoutAlready here · may be incomplete · 1 file can't be read",
+    "FernNew · 2 chats",
+  ]);
+});

@@ -33,5 +33,5 @@
       - paragraph: Needs a GitHub account with Copilot, free or paid. Not on this Mac.
       - button "Set up"
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

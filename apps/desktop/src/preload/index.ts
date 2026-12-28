@@ -17,6 +17,8 @@ import type {
   MacPermission,
   ClawtrateState,
   DesktopNotifications,
+  DraftCopyHost,
+  DraftCopyState,
   HostInfo,
   NoticeTarget,
   NotificationsSnapshot,
@@ -57,6 +59,11 @@ export type DesktopHostApi = {
   setUnsent?(unsent: boolean | number): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
   storageWritten(atOnce: boolean): void;
+  /** The second copy of its unsent messages (`draft-copy.ts` in packages/ui). */
+  draftCopy: DraftCopyHost["draftCopy"];
+  draftsAre: DraftCopyHost["draftsAre"];
+  draftsChanged: DraftCopyHost["draftsChanged"];
+  onDraftCopyState: DraftCopyHost["onDraftCopyState"];
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -326,6 +333,14 @@ const api: DesktopHostApi = {
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   storageWritten: (atOnce) => ipcRenderer.send("clawtrate:storage-written", atOnce),
+  draftCopy: () => ipcRenderer.invoke("clawtrate:draft-copy"),
+  draftsAre: (all) => ipcRenderer.send("clawtrate:drafts-are", all),
+  draftsChanged: (changes, atOnce) => ipcRenderer.send("clawtrate:drafts-changed", changes, atOnce),
+  onDraftCopyState(listener) {
+    const handler = (_event: IpcRendererEvent, state: DraftCopyState) => listener(state);
+    ipcRenderer.on("clawtrate:draft-copy-state", handler);
+    return () => ipcRenderer.removeListener("clawtrate:draft-copy-state", handler);
+  },
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),

@@ -106,8 +106,9 @@ function openTask(state: StateView, checkIn: CheckIn, taskId: string | null): Ta
 }
 
 /**
- * The routine, speaker and original chat a person reviews before keeping the team, with the exact
- * bytes of its files and whether each is still there, which no change of the routine tells.
+ * What the person reviewed for Run now or team confirmation, with the exact bytes of its files and
+ * whether each is still there, which no change of the routine tells. A claim changes the speaker
+ * without changing the edit id. An unusable chat must never be replaced by a new one here.
  */
 function runGuard(state: StateView, checkIn: CheckIn): string | undefined {
   const { id, botId, name, text, schedule, target } = checkIn;
@@ -122,6 +123,15 @@ function runGuard(state: StateView, checkIn: CheckIn): string | undefined {
       ...[person, of, unproven, kept, files],
     ]),
   );
+}
+
+/**
+ * `runGuard` as a person reviews it for Run now. A run since, from another window or by its schedule,
+ * needs another review: it may be the very work this one was for. A run that was skipped is none.
+ */
+export function reviewGuard(state: StateView, checkIn: CheckIn): string | undefined {
+  const guard = runGuard(state, checkIn);
+  return guard && hashText(JSON.stringify([guard, state.lastSentRun(checkIn.id)?.id ?? null]));
 }
 
 /**
@@ -800,6 +810,35 @@ export function teamConfirmation(
   return { proof, chat: task.title, lead: lead.name, next };
 }
 
+/** Run now; with `reviewed`, only while the routine is as its `reviewGuard` was made from. */
+function runNow(
+  state: StateView,
+  command: Command,
+  newId: () => string,
+  reviewed: boolean,
+): Decision {
+  const checkIn = checkInOf(state, command);
+  if (checkIn === undefined) return GONE;
+  if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
+  const held = teamTargetRefusal(state, checkIn, command.at);
+  if (held !== undefined) return { refused: held };
+  const lost = checkIn.files?.filter((file) => file.lost) ?? [];
+  if (reviewed) {
+    const guard = reviewGuard(state, checkIn);
+    if (guard === undefined) return { refused: "The chat this routine runs in can't be used now." };
+    // A file found gone at this very press is a change too, and the one to name.
+    if (command.payload.runGuard !== guard)
+      return lost.length > 0 ? { refused: lostLine(lost) } : CHANGED;
+  }
+  const unrunnable = whyNotRun(state, checkIn);
+  if (unrunnable !== undefined) return { refused: unrunnable };
+  if (lost.length > 0) return { refused: lostLine(lost) };
+  // A person's Run now is new work: refused at the bot's weekly limit, as their message is.
+  const pastWeek = personPastWeek(state, state.bot(checkIn.botId)!, command);
+  if (pastWeek !== undefined) return pastWeek;
+  return run(state, checkIn, command.at, command.at, newId);
+}
+
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.create"(state, command, newId) {
@@ -1075,19 +1114,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
 
   /** Runs it now, once, and leaves its schedule where it was. */
   "checkin.run"(state, command, newId) {
-    const checkIn = checkInOf(state, command);
-    if (checkIn === undefined) return GONE;
-    if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
-    const held = teamTargetRefusal(state, checkIn, command.at);
-    if (held !== undefined) return { refused: held };
-    const unrunnable = whyNotRun(state, checkIn);
-    if (unrunnable !== undefined) return { refused: unrunnable };
-    const lost = checkIn.files?.filter((file) => file.lost) ?? [];
-    if (lost.length > 0) return { refused: lostLine(lost) };
-    // A person's Run now is new work: refused at the bot's weekly limit, as their message is.
-    const pastWeek = personPastWeek(state, state.bot(checkIn.botId)!, command);
-    if (pastWeek !== undefined) return pastWeek;
-    return run(state, checkIn, command.at, command.at, newId);
+    return runNow(state, command, newId, false);
+  },
+
+  /** Run now of what the person was shown (`checkin.get` with `review`), checked in this write. */
+  "checkin.run.reviewed"(state, command, newId) {
+    return runNow(state, command, newId, true);
   },
 
   /**

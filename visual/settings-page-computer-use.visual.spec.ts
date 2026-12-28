@@ -672,6 +672,44 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         ).toBeVisible();
         await picture(page, name("setup-allowed"));
       });
+
+      test("#6671: Continue setup says how many tasks go ahead and where to remove them, and that every bot asks once none does", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=accessibility", null, () =>
+          allowTasks(page),
+        );
+        const open = section.getByRole("button", { name: "Continue setup" });
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        const step = card.getByTestId("computer-use-setup-bots");
+        const every = "Bots ask before they use this Mac, unless you turn one on here.";
+        const tasks = section.getByRole("group", { name: "Tasks allowed without asking" });
+        const remove = tasks.getByRole("button", { name: /^Remove access from /u });
+        await open.click();
+        await expect(step).toContainText(
+          "Bots with their switch off ask in each run, except in 2 tasks you allowed. Turn a bot on for all its tasks, or close this to review or remove the exceptions under “Tasks allowed without asking”.",
+        );
+        await expect(step).not.toContainText(every);
+        await expect(step.getByText("Asks, except in 2 tasks", { exact: true })).toBeVisible();
+        // Another bot on for all its tasks changes nothing for those with their switch off.
+        await step.getByRole("switch", { name: "Pip" }).click();
+        await expect(step).toContainText("except in 2 tasks you allowed.");
+        await step.getByRole("heading").scrollIntoViewIfNeeded();
+        await picture(page, name("setup-exceptions"));
+        // The section it names is on the page under the card, and each Remove there counts here.
+        await page.keyboard.press("Escape");
+        await expect(card).toHaveCount(0);
+        await remove.first().click();
+        await expect(remove).toHaveCount(1);
+        await open.click();
+        await expect(step).toContainText("except in 1 task you allowed.");
+        await page.keyboard.press("Escape");
+        await remove.click();
+        await expect(tasks).toHaveCount(0);
+        await open.click();
+        await expect(step).toContainText(every);
+        await expect(step).not.toContainText("except in");
+      });
     });
   }
 }

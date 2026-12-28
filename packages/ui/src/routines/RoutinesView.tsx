@@ -68,7 +68,7 @@ import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
-import { History } from "./History.tsx";
+import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
@@ -558,7 +558,7 @@ function Page({
                     className={run.waiting ? "r-row-main" : "r-run"}
                     data-testid="run-row"
                     data-run-at={run.runAt}
-                    aria-label={`${at}${run.manual ? ", started by hand" : ""}, ${outcome.text}`}
+                    aria-label={`${at}${run.manual ? `, ${STARTED_BY_HAND}` : ""}, ${outcome.text}`}
                     onClick={() => onRun(run)}
                   >
                     <span className="r-row-mark">
@@ -569,7 +569,7 @@ function Page({
                     <span className="r-run-text">
                       <span className="r-run-when">
                         {capital(at)}
-                        {run.manual && <span className="r-faint"> · started by hand</span>}
+                        {run.manual && <span className="r-faint"> · {STARTED_BY_HAND}</span>}
                       </span>
                       <span
                         className="r-run-how"
@@ -1322,7 +1322,7 @@ export function RoutinesView({
             <p>
               <Avatar bot={shown.bot} />
               {runLabel
-                ? `${shown.bot.name} · ${capital(runLabel)}`
+                ? `${shown.bot.name} · ${capital(runLabel)}${run?.manual ? ` · ${STARTED_BY_HAND}` : ""}`
                 : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>

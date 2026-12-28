@@ -70,7 +70,7 @@ async function line(page: Page, holds: Held) {
 async function filled(page: Page) {
   const firstRun = page.getByTestId("first-run");
   await expect(firstRun.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
-  await firstRun.getByRole("button", { name: "Start" }).click();
+  await firstRun.getByRole("button", { name: "Set up your first bot" }).click();
   const dialog = page.getByTestId("new-bot");
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the trays in order.");

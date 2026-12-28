@@ -181,7 +181,12 @@ export function useRoutineActions(
 
   /** The run it started, or null when none did. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false): Promise<RunStarted | null> => {
+    async (
+      routine: Routine,
+      pastWeek = false,
+      /** The engine's guard for the routine as its review showed it: it runs only as that. */
+      runGuard?: string,
+    ): Promise<RunStarted | null> => {
       const press = (presses.current.get(routine.id) ?? 0) + 1;
       presses.current.set(routine.id, press);
       clearTimeout(timers.current.get(routine.id));
@@ -194,6 +199,7 @@ export function useRoutineActions(
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
           ...(pastWeek && { pastWeekLimit: true as const }),
+          ...(runGuard !== undefined && { runGuard }),
         });
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
