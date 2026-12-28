@@ -3140,7 +3140,8 @@ export function Shell({
           )}
           {agentsPageOpen && !whereFirst && (
             <FirstRun
-              key={agentsPage ? `open:${agentsPage.open}` : "first"}
+              // What the page pressed for one computer says nothing of the next.
+              key={`${state.connection.target}:${agentsPage ? `open:${agentsPage.open}` : "first"}`}
               agents={engineAgents}
               accounts={state.accounts.accounts}
               computer={state.connection.computer ?? "this computer"}

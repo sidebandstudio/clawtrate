@@ -372,13 +372,55 @@ test.describe("The engine's first run at 1440", () => {
       await expect(inside).toBeVisible();
     });
 
-  test("taking longer than usual: Check again only", async ({ page }) => {
+  test("a long install names its step and size, and says it can take a few minutes", async ({
+    page,
+  }) => {
+    await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await answers(page, { installAgent: "hold" });
+    const codex = agentRow(page, "codex");
+    await codex.getByRole("button", { name: "Set up" }).click();
+    const long: Partial<EngineAgent> = {
+      installing: true,
+      installStep: "download",
+      installSize: "187 MB",
+      installSlow: true,
+    };
+    await agents(page, [row("claude", "not-found"), row("codex", "not-found", long)]);
+    await expect(codex).toContainText("Downloading Codex (187 MB)…");
+    await expect(codex).toContainText("This can take a few minutes.");
+    await picture(page, "install-long", "1440");
+  });
+
+  test("an install's end on one computer says nothing on the next", async ({ page }) => {
+    const rows = [row("claude", "not-found"), row("codex", "not-found")];
+    await firstRun(page, rows);
+    await answers(page, { installAgent: "hold" });
+    const codex = agentRow(page, "codex");
+    await codex.getByRole("button", { name: "Set up" }).click();
+    await expect(codex).toContainText("Checking Codex…");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, target: state.connection.target + 1 },
+      }));
+    });
+    await expect(codex.getByRole("button", { name: "Set up" })).toBeVisible();
+    await release(page, "installAgent", { result: "failed", reason: "download-failed" });
+    await expect(codex).not.toContainText("didn't finish installing");
+    await expect(codex.getByRole("button", { name: "Set up" })).toBeVisible();
+  });
+
+  test("taking longer than usual: Try again only", async ({ page }) => {
     await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
     await answers(page, { installAgent: { result: "failed", reason: "timed-out" } });
     await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
     const codex = agentRow(page, "codex");
     await expect(codex).toContainText("Installing is taking longer than usual.");
-    await expect(codex.getByRole("button")).toHaveText(["Check again"]);
+    await expect(codex).toContainText("Its installer is still running. It may finish by itself.");
+    await expect(codex.getByRole("button")).toHaveText(["Try again"]);
     await picture(page, "install-slow", "1440");
   });
 });

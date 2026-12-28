@@ -36,7 +36,8 @@ async function line(routine: Routine) {
         now,
         admin: false,
         actions: { runs: {}, notes: {}, pending: {} } as unknown as RoutineActions,
-        ...{ onOpen: nothing, onOpenTask: nothing, onOpenBot: nothing, onMenu: nothing },
+        ...{ onOpen: nothing, onDetails: nothing, onOpenTask: nothing },
+        ...{ onOpenBot: nothing, onMenu: nothing },
         announce: nothing,
       }),
     );

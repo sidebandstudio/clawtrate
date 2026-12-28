@@ -970,6 +970,19 @@ export function createAppearanceStore(host: AppearanceHost) {
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
+    // A copy made before seeds were kept can take its details from its colours. An edit moves none.
+    const edited = at.saved[editing];
+    if (
+      edited?.scene &&
+      edited.scene === kept.scene &&
+      kept.seed === undefined &&
+      !kept.wallpaper &&
+      !kept.art &&
+      source !== "restore"
+    ) {
+      const { seed } = landscape(edited, "dark");
+      if (seed !== landscape(kept, "dark").seed) kept.seed = seed;
+    }
     // A drawing can arrive for the gallery after the person switches to Colors only.
     const studioDrawing = source === "studio" && kept.art !== undefined;
     const extendedDesign =

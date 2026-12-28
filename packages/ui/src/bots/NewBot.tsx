@@ -127,7 +127,9 @@ import {
   firstBotModel,
   firstModel,
   modelsOf,
+  NEW_BOT_ASKS,
   startingPlan,
+  worksFreeLine,
 } from "./words.ts";
 
 type Draft = {
@@ -145,7 +147,7 @@ type Draft = {
   effort: string | null;
   /** The model and effort the person last chose, for a subscription chosen again that lists it. */
   picked?: { provider: string; model: string; effort: string | null } | undefined;
-  /** Unset: it asks before changes. */
+  /** The person's own choice. Unset: it works without asking (`NEW_BOT_ASKS`). */
   permissions?: "full" | "ask";
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
   request?: string;
@@ -186,12 +188,18 @@ type FirstDraft = {
   name: string;
   job?: string;
   jobs?: JobDrafts | undefined;
+  /** Whether they ask before changes, once the person chose. */
+  permissions?: "full" | "ask";
   account: string | null;
   /** The starter bots ticked: made once the first bot is whole. */
   starters?: readonly StarterBotId[];
   /** Its first request, as typed (#3734). */
   request?: string;
 };
+
+/** A kept choice to ask first or not, for a draft that has one. */
+const choiceOf = (kept: Pick<Draft, "permissions"> | null) =>
+  kept?.permissions === undefined ? {} : { permissions: kept.permissions };
 
 function firstDraftFor(connection: ConnectionState): FirstDraft | null {
   const { gatewayId, target, gatewayUrl: url } = connection;
@@ -254,6 +262,7 @@ export function NewBot({
           job: firstDraftFor(connection)?.job ?? "",
           jobs: firstDraftFor(connection)?.jobs,
           request: firstDraftFor(connection)?.request ?? "",
+          ...choiceOf(firstDraftFor(connection)),
         }
       : {
           ...freshDraft(botHomeId),
@@ -360,7 +369,7 @@ export function NewBot({
   const [startersBusy, setStartersBusy] = useState(false);
   const startersRef = useRef<HTMLDivElement>(null);
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
-  const starterUse = useRef<StarterUse | null>(null);
+  const starterUse = useRef<Required<StarterUse> | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
   useLayoutEffect(() => {
@@ -397,6 +406,8 @@ export function NewBot({
   const admin = connection.canManage && (!homeId || connection.canOperate);
   // The computer the bots run on.
   const computer = connection.computer ?? "this computer";
+  // The one chosen for this bot, which the window may not be on yet; undefined while unknown.
+  const runsOn = home ? homeInside(home) : homeId === botHomeId ? connection.computer : undefined;
   // Why a bot can't be made here yet, on the waiting line: never an empty body.
   const engineWait = (why: Parameters<typeof engineWaitLine>[0]) => (
     <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
@@ -404,10 +415,11 @@ export function NewBot({
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
   const [now] = useState(() => Date.now());
   const keepFirstDraft = (
-    { name, job, jobs, request }: Pick<Draft, "name" | "job" | "jobs" | "request">,
+    typed: Pick<Draft, "name" | "job" | "jobs" | "request" | "permissions">,
     account: string | null,
     starters = ticked,
   ) => {
+    const { name, job, jobs, request } = typed;
     remember(firstDraft(openedOn), {
       target,
       url: gateway,
@@ -418,8 +430,9 @@ export function NewBot({
       account,
       ...(starters.length > 0 ? { starters } : {}),
       ...(request ? { request } : {}),
+      ...choiceOf(typed),
     });
-    keepTyped({ name, job, request }, openedOn);
+    keepTyped(typed, openedOn);
   };
   const chooseFirstAccount = (account: string) => {
     if (stuck) attemptDone(stuck, first);
@@ -564,7 +577,11 @@ export function NewBot({
     const { name: keptName, account, model, effort, job, permissions, starters } = own.choices;
     const typed = own.typed as (FirstDraft & Kept) | undefined;
     const left = first
-      ? { job: typed?.job ?? draft.job, request: typed?.request ?? draft.request ?? "" }
+      ? {
+          job: typed?.job ?? draft.job,
+          request: typed?.request ?? draft.request ?? "",
+          ...choiceOf(typed ?? null),
+        }
       : typed?.draft;
     setDraftState((was) => ({
       ...was,
@@ -574,7 +591,8 @@ export function NewBot({
       model,
       effort,
       job: job ?? left?.job ?? was.job,
-      permissions,
+      // The person's own choice, also where its agent decides that and the Create said "full".
+      permissions: left?.permissions ?? permissions,
       suggested: typed?.draft?.suggested,
       chosenOn: homeId ? accounts.readOn : null,
     }));
@@ -673,10 +691,9 @@ export function NewBot({
   const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
   // On an agent that decides by itself when it asks, a line says so in the choice's place.
   const canAskFirst = !decidesItself(state.engineAgents, provider);
-  // The agent, where its bots can't ask before changes yet: then it is the person's to choose, and
-  // nothing is chosen for them. The first bot has the choice only there.
+  // The agent, where its bots can't ask before changes yet: "Ask me first" is off there.
   const notYet = canAskFirst ? notYetOn({ accounts }, provider, null) : null;
-  const permitted = first && notYet === null ? undefined : draft.permissions;
+  const permitted = draft.permissions ?? NEW_BOT_ASKS;
 
   function choose(value: string) {
     const nextProvider = providerOf(value);
@@ -747,7 +764,7 @@ export function NewBot({
     accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
   /** Why this bot can't ask before changes, while it is to: Create waits for it. */
   const cantAsk =
-    canAskFirst && (permitted ?? "ask") === "ask"
+    canAskFirst && permitted === "ask"
       ? cantAskLine(
           first
             ? (firstChoice?.account ?? null)
@@ -763,6 +780,7 @@ export function NewBot({
       <AskFirstChoice
         value={permitted}
         notYet={notYet !== null}
+        free={permitted === "full" ? worksFreeLine(runsOn) : null}
         why={why}
         disabled={disabled}
         onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
@@ -770,17 +788,13 @@ export function NewBot({
     );
   };
   /** The first bot as Create sends it: the account and model first setup chose. */
-  const firstSent = (): Draft => {
-    const { permissions: _chosen, ...rest } = draft;
-    return {
-      ...rest,
-      ...(permitted !== undefined && { permissions: permitted }),
-      name,
-      account: firstChoice?.account.id ?? null,
-      model: firstChoice?.model ?? null,
-      effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
-    };
-  };
+  const firstSent = (): Draft => ({
+    ...draft,
+    name,
+    account: firstChoice?.account.id ?? null,
+    model: firstChoice?.model ?? null,
+    effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
+  });
   /**
    * `ask`: Create and ask, which sends the first request as the field shows it; Create sends none.
    * `request`: what a Create that goes by itself sends: what its press sent, and nothing since.
@@ -800,7 +814,7 @@ export function NewBot({
             model: sent.model,
             effort: sent.effort,
             ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
-            permissions: canAskFirst ? (sent.permissions ?? "ask") : "full",
+            permissions: canAskFirst ? permitted : "full",
             ...(first && startersShown && ticked.length > 0 ? { starters: ticked } : {}),
             // On another computer it is a bot like any other: the card isn't there.
             ...(sent.suggested && sent.suggested.on === openedOn
@@ -1004,7 +1018,7 @@ export function NewBot({
       provider: sent.provider,
       model: sent.model,
       effort: sent.effort,
-      ...(sent.permissions === "full" && { permissions: "full" as const }),
+      permissions: sent.permissions,
       stamp: { gatewayId: openedOn, target },
     };
     flushSync(() => setMadeFirst({ botId: made.botId, name: botName }));
@@ -1322,7 +1336,13 @@ export function NewBot({
               now={now}
               engine={{ computer, onSetUp }}
             />
-            {notYet !== null && askFirstChoice(preparing || held)}
+            {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
+            {provider && canAskFirst && (
+              <>
+                {askFirstChoice(preparing || held)}
+                {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
+              </>
+            )}
             {accounts.accounts.length > 0 && (
               <FirstRequestField
                 bot={name}
@@ -1365,10 +1385,7 @@ export function NewBot({
     const offered = ready && canSubmitHere && admin;
     const firstAccount =
       firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
-    const line = offered
-      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ??
-        (notYet === null ? cantAsk : null))
-      : null;
+    const line = offered ? engineCreateLine(firstAccount, candidates.length > 0, computer) : null;
     foot = (
       <>
         {waitingForEngine && waitExpired && (
@@ -1412,9 +1429,6 @@ export function NewBot({
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {line}
           </p>
-        )}
-        {line && !preparing && notYet === null && firstAccount?.programNeeds === "asks" && (
-          <AgentUpdate agent={firstAccount.provider} />
         )}
         {offered && candidates.length === 0 && !preparing && setUpAgents}
       </>

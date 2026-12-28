@@ -417,7 +417,8 @@ const WRITES_NOT = [
   // A call on from its start.
   ...["call.settle", "call.end", "call.heard", "call.feedback"],
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
-  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.keep", "checkin.claim"],
+  ...["checkin.update", "checkin.line.undo", "checkin.run"],
+  ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
   ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
   ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],

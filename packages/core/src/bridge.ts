@@ -246,6 +246,7 @@ import {
   type RoutineSaveCheck,
   type RoutineWrite,
   type RunConversation,
+  type RoutineTeamCheck,
   type UnreadRoutine,
 } from "./routines.ts";
 import {
@@ -1006,6 +1007,8 @@ export type BridgeCommand =
    * engine refuses.
    */
   | { type: "readOldRuns"; id: string }
+  /** On the engine: a routine held for its bot team's chat, as that team and chat are now. */
+  | { type: "readRoutineTeam"; id: string }
   /**
    * On the engine: the routines whose last runs their person left unread, at least 5 over at least
    * 14 days, which only told them something. An older engine refuses.
@@ -1105,6 +1108,7 @@ export type BridgeCommand =
     }
   /** On the engine: keep a routine on as it is, so its unread runs are counted anew. */
   | { type: "keepRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  | { type: "confirmRoutineTeam"; id: string; proof: string; listedOn: number; stamp: GatewayStamp }
   | {
       type: "runRoutineNow";
       id: string;
@@ -2362,6 +2366,7 @@ export type BridgeResultByType = {
   readBotRoutines: BotRoutines;
   readRoutineRuns: RoutineRuns;
   readOldRuns: string[];
+  readRoutineTeam: RoutineTeamCheck;
   readUnreadRoutines: UnreadRoutine[];
   readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
@@ -2376,6 +2381,7 @@ export type BridgeResultByType = {
   updateRoutine: RoutineWrite;
   setRoutineEnabled: RoutineWrite;
   keepRoutine: RoutineKeep;
+  confirmRoutineTeam: RoutineWrite;
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
   restoreRoutine: RoutineRestore;
@@ -4340,6 +4346,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "readOldRuns":
       return { type: "readOldRuns", id: id(command.id, "routine id") };
+    case "readRoutineTeam":
+      return { type: "readRoutineTeam", id: id(command.id, "routine id") };
     case "readUnreadRoutines":
       return { type: "readUnreadRoutines" };
     case "readRoutineHistory":
@@ -4465,6 +4473,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : command.ifChange === undefined
             ? {}
             : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "confirmRoutineTeam":
+      return {
+        type: "confirmRoutineTeam",
+        id: id(command.id, "routine id"),
+        proof: id(command.proof, "team review"),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };

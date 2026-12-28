@@ -26,11 +26,13 @@ import {
   approvalHeadline,
   cleanLine,
   commandStart,
+  commandTitle,
   cutText,
   firstUnseen,
   MAX_PLUGIN_DETAIL_CHARS,
   MAX_TITLE_CHARS,
   ownersLines,
+  pastFolder,
   shownExactly,
   startedTaskOf,
   waitsForAnother,
@@ -126,8 +128,10 @@ export function approvalWarnings(card: ApprovalCard): string[] {
 }
 
 export type ApprovalView = {
-  /** "Otto wants to run a command". */
+  /** "Otto wants to run a command", or what the command deletes, moves or writes over. */
   title: string;
+  /** What a settled request asked for, in one line, where that isn't its call (`approvalLine`). */
+  line: string | null;
   /** One sentence: what will happen, the machine in bold. */
   summary: {
     lead: string;
@@ -150,6 +154,8 @@ export type ApprovalView = {
    * cards does, a line for each thing it says.
    */
   reason: string | null;
+  /** Whose account of the call the reason is, where it is the bot's: "Otto's explanation". */
+  reasonLabel: string | null;
   /** That the person put this tool on the bot's Ask first list, when that is why it asks. */
   ruleLine: string | null;
   /** What allowing it ends, or that it ended meanwhile, where the engine says so. */
@@ -216,15 +222,24 @@ export function approvalView(
     headline && card.status === "pending" && card.action?.kind === "command" && card.action.command
       ? shownExactly(card.action.command)
       : null;
+  // What it does to files is read from the command: the bot's words may leave some of it out. They
+  // are its title only where it reads the bot's own files and does nothing else.
+  const does =
+    headline && card.action?.kind === "command"
+      ? commandTitle(card.action.command ?? "", card.action)
+      : null;
+  const reasonLabel = card.action?.botReason ? `${possessive(asker)} explanation` : null;
   const title = asks
     ? asks.title
     : question
       ? question
-      : headline
-        ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
-        : card.kind === "plugin"
-          ? `${asking} asks for approval`
-          : `${asking} wants to ${what(card)}`;
+      : does
+        ? does.asks
+        : headline
+          ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
+          : card.kind === "plugin"
+            ? `${asking} asks for approval`
+            : `${asking} wants to ${what(card)}`;
   const askerLine =
     card.relation === "helper"
       ? `Asked by a helper ${own} started for this task.`
@@ -257,7 +272,8 @@ export function approvalView(
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
     if (card.exec.warningText) rows.push({ label: "Warning", value: card.exec.warningText });
   } else if (headline) {
-    const code = web ? web.short(SUMMARY_COMMAND_CHARS) : compact(headline.call);
+    const starts = card.action!.kind === "command" ? pastFolder(headline.call) : headline.call;
+    const code = web ? web.short(SUMMARY_COMMAND_CHARS) : compact(starts);
     summary = {
       lead: "",
       code,
@@ -268,7 +284,8 @@ export function approvalView(
     const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
     exact = { label: label[card.action!.kind], text: command ?? headline.call };
     // The card shows its first lines over the command.
-    if (command && card.action?.reason) rows.push({ label: "Reason", value: card.action.reason });
+    if (command && card.action?.reason)
+      rows.push({ label: reasonLabel ?? "Reason", value: card.action.reason });
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
   } else if (asks || question) {
     summary = {
@@ -344,6 +361,7 @@ export function approvalView(
 
   return {
     title,
+    line: does && (does.unclear ? `${does.says}: ${summary.code}` : does.says),
     summary,
     asked: command
       ? { text: commandStart(command), address: false, command: true }
@@ -353,7 +371,8 @@ export function approvalView(
       ? asks.line
       : question
         ? allows.join("\n") || null
-        : (headline && card.action?.reason) || null,
+        : (headline && !does?.botSays && card.action?.reason) || null,
+    reasonLabel,
     ruleLine: card.ruleAsked ? askedByRule(asker) : null,
     ends: accountsLine(card, own),
     warnings: approvalWarnings(card),
@@ -650,6 +669,7 @@ function isEnded(state: RunState): boolean {
 
 /** The one-line summary on a folded resolved card. */
 export function approvalLine(card: ApprovalCard, view: ApprovalView): string {
+  if (view.line) return view.line;
   if (view.summary.code) {
     return `${view.summary.lead}${view.summary.code}${view.summary.machine ? ` on ${view.summary.machine}` : ""}`;
   }

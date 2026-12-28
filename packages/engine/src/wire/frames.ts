@@ -2240,8 +2240,16 @@ export interface RequestAction {
   command?: string;
   paths?: string[];
   tool?: string;
-  /** Why the agent says it asks, in its own words, when it gave a reason. */
+  /** Why it asks, when it gave a reason: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
+  /** `reason` is the agent's own words. An engine from before it doesn't say whose they are. */
+  botReason?: true;
+  /**
+   * A command that starts in the bot's folder: that folder where the command names it, else ".".
+   * Left out where it starts elsewhere, where neither its title nor its paths need it, or by an
+   * engine from before it.
+   */
+  folder?: string;
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
@@ -3545,6 +3553,15 @@ export interface ShellAgent {
    */
   installing: boolean;
   /**
+   * What an install by this engine does now, from its fetch to the look after it: never a guess, so
+   * not there while its installer hasn't named a step. Absent from an engine from before it.
+   */
+  installStep?: InstallStep;
+  /** The size of the download, in the installer's own words, when it gives one. */
+  installSize?: string;
+  /** That install has gone on for `INSTALL_SLOW_MS`. */
+  installSlow?: true;
+  /**
    * A start of an install is on record, no installer runs any more (on macOS: it is older than the
    * engine's hold), and no program is found. The person can run `installCommand` by hand.
    */
@@ -3566,6 +3583,12 @@ export interface ShellAgent {
    */
   checkFailed?: CheckFailure;
 }
+
+/**
+ * A step of an install: the engine fetches its maker's installer, that downloads the program and
+ * puts it in place, and the engine looks whether it is there.
+ */
+export type InstallStep = "fetch" | "download" | "place" | "check";
 
 /** Why a look at an agent's program did not finish: see `ShellAgent.checkFailed`. */
 export type CheckFailure = "timed-out" | "failed" | "could-not-look";
@@ -3790,6 +3813,11 @@ export interface ShellAsking {
    * the Markdown, and an app from before it shows the words.
    */
   inWords?: true;
+  /**
+   * On a command that deletes, moves or writes over files, or only reads them: what it does, read
+   * from all of it, as `action.command` is cut and on one line. An app from before it ignores it.
+   */
+  title?: string;
 }
 
 /**

@@ -494,6 +494,13 @@ export interface StateView
   pendingHandoffsTo(botId: string): Handoff[];
   /** The task's own binding, if a tool started it. */
   handoffOf(taskId: string): Handoff | undefined;
+  /** The team routine behind a message_task message after its sender was deleted. */
+  detachedWrite(messageId: string): { id: string | null; taskId: string } | undefined;
+  /** The team routine behind a helper's first message after its handoff was deleted. */
+  detachedTeam(
+    taskId: string,
+    messageId: string,
+  ): { id: string | null; taskId: string } | undefined;
   /** How the run a `message_bot` call started in `taskId` ended, as the call's item says it. */
   targetEnd(taskId: string): TargetEnd | undefined;
   /** The step `itemId` of the turn, as kept. */

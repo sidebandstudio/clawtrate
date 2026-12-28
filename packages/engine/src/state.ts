@@ -26,6 +26,7 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { scheduledTeamOf } from "./checkins/team-target.ts";
 import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
@@ -47,6 +48,7 @@ import {
 import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
   heldTo,
@@ -886,6 +888,21 @@ export function stateView(
         .all(taskId)
         .map((row) => String(row.id)),
     ...turns,
+    detachedWrite(messageId) {
+      const kept = readMeta(db, DETACHED_WRITE + messageId);
+      if (kept === undefined) return undefined;
+      return JSON.parse(kept) as { id: string | null; taskId: string };
+    },
+    detachedTeam(taskId, messageId) {
+      const kept = readMeta(db, DETACHED_TEAM + taskId);
+      if (kept === undefined) return undefined;
+      const { message, id, chat } = JSON.parse(kept) as {
+        message: string;
+        id: string | null;
+        chat: string;
+      };
+      return message === messageId ? { id, taskId: chat } : undefined;
+    },
     waitingMail: (connectionId) =>
       [...pendingMail].flatMap(([id, mail]) => {
         if (mail.connectionId !== connectionId) return [];
@@ -985,6 +1002,51 @@ function handOff(db: DatabaseSync, event: StoredEvent, to: KeptHandedTo): void {
        bot_id, turn_id, reply_back)
      VALUES (?, ?, NULL, ?, 'person', ?, ?, 2)`,
   ).run(to.taskId, event.taskId, text(event, "messageId"), to.botId, String(first.id));
+}
+
+const DETACHED_WRITE = "detached-write:";
+const DETACHED_TEAM = "detached-team:";
+
+/**
+ * A helper keeps its first message and any retry of it when the task that asked goes
+ * away. Before losing the handoff and its source turn, keep just the ids that bind
+ * that message to a team routine. Later messages in the same task are independent.
+ */
+function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
+  const helpers = db.prepare(
+    `SELECT h.task_id, h.turn_id, t.message_id FROM handoffs h
+     JOIN turns t ON t.id = h.turn_id AND t.task_id = h.task_id
+     WHERE h.source_task_id IN (${tasks}) AND h.source_turn_id IS NOT NULL`,
+  );
+  let state: StateView | undefined;
+  for (const row of helpers.all(id)) {
+    state ??= stateView(db);
+    const source = scheduledTeamOf(state, String(row.turn_id));
+    if (!source) continue;
+    const kept = { message: row.message_id, id: source.id, chat: source.taskId };
+    writeMeta(db, DETACHED_TEAM + row.task_id, JSON.stringify(kept));
+  }
+  // A task can receive several follow-ups, even from different turns of the same
+  // sender. Only a message_task receipt identifies which turn sent each one.
+  const writes = db.prepare(
+    `SELECT id FROM messages WHERE from_task IN (${tasks}) AND task_id NOT IN (${tasks})
+       AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL`,
+  );
+  for (const row of writes.all(id, id)) {
+    state ??= stateView(db);
+    const message = state.message(String(row.id));
+    const sender = message && writtenFrom(state, message);
+    if (!sender) continue;
+    const source = scheduledTeamOf(state, sender.id);
+    if (source) writeMeta(db, DETACHED_WRITE + row.id, JSON.stringify(source));
+  }
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (
+       SELECT ? || id FROM messages WHERE task_id IN (${tasks}) AND from_task IS NOT NULL)`,
+  ).run(DETACHED_WRITE, id);
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (SELECT ? || id FROM tasks WHERE id IN (${tasks}))`,
+  ).run(DETACHED_TEAM, id);
 }
 
 /** Built-in projectors, one an event kind. */
@@ -1173,6 +1235,10 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
+        if (kind === "turn.cancelled" && event.payload.answerKept !== true) {
+          const key = DETACHED_WRITE + text(event, "messageId");
+          db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        }
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (
@@ -1194,6 +1260,14 @@ export const PROJECTORS: Record<string, Projector> = {
   ...CHANGE_PROJECTORS,
   ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
+  "task.deleted"(db, event) {
+    keepTeamOrigins(db, "?", String(event.taskId));
+    TASK_PROJECTORS["task.deleted"]!(db, event);
+  },
+  "bot.purged"(db, event) {
+    keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
+    BOT_PROJECTORS["bot.purged"]!(db, event);
+  },
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,
