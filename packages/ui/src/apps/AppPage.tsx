@@ -6,6 +6,8 @@ import { AppSurface } from "./AppSurface.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APP_WORDS } from "./words.ts";
 
+export type AppPreview = { n: number; proposed: boolean };
+
 /** One app, open: its bar, what waits for the person, and the app to the pane's edges. */
 export function AppPage({
   app,
@@ -15,7 +17,7 @@ export function AppPage({
   chat,
   preview,
   connected,
-  onEndPreview,
+  onPreview,
   interactive,
   manages,
   narrow,
@@ -33,9 +35,9 @@ export function AppPage({
   heading: RefObject<HTMLHeadingElement | null>;
   /** Whether its bot's chat is shown with it. */
   chat: boolean;
-  preview: number | null;
+  preview: AppPreview | null;
   connected: boolean;
-  onEndPreview: () => void;
+  onPreview: (preview: AppPreview | null) => void;
   interactive: boolean;
   manages: boolean;
   narrow: boolean;
@@ -58,23 +60,17 @@ export function AppPage({
         .catch(() => {});
   }, [bridge, id, interactive, gatewayId, target]);
 
-  // The design tried is the one still waiting: settled anywhere, the trial ends with it.
-  const [trying, setTrying] = useState<number | null>(null);
   const [refused, setRefused] = useState<number | null>(null);
   const proposed = app.proposed === refused ? null : app.proposed;
-  const historical = preview !== null && preview !== app.version;
+  const trial = preview?.n;
+  const historical = preview && !preview.proposed;
+  const current = trial === app.version;
+  const withdrawn = preview?.proposed && trial !== proposed && !current;
   const more = useRef<HTMLButtonElement>(null);
   const backFromTrial = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (historical) {
-      setTrying(null);
-      backFromTrial.current?.focus();
-    } else if (preview !== null) {
-      onEndPreview();
-      more.current?.focus();
-    }
-  }, [preview, historical]);
-  const trial = preview ?? (trying !== null && trying === proposed ? trying : undefined);
+    if (preview) backFromTrial.current?.focus();
+  }, [preview]);
   const design = historical ? "this design" : "the new design";
   const settle = (use: boolean) =>
     void run(use ? `use ${design}` : "discard the new design", async () => {
@@ -82,7 +78,7 @@ export function AppPage({
         await bridge.invoke({
           type: use ? "useAppVersion" : "setAsideAppVersion",
           appId: id,
-          n: preview ?? proposed!,
+          n: trial ?? proposed!,
           stamp,
         });
       } catch (failure) {
@@ -92,14 +88,14 @@ export function AppPage({
           failure.message.endsWith("That version isn't waiting for an answer.")
         ) {
           setRefused(proposed);
+          onPreview(null);
           heading.current?.focus();
         }
         throw failure;
       }
-      if (historical) {
-        onEndPreview();
-        more.current?.focus();
-      } else heading.current?.focus();
+      onPreview(null);
+      if (historical) more.current?.focus();
+      else heading.current?.focus();
       announce(use ? `Using ${design}` : "Discarded the new design");
     });
 
@@ -153,14 +149,18 @@ export function AppPage({
         </button>
       </header>
       {notice}
-      {(historical || proposed !== null) && (
+      {(preview || proposed !== null) && (
         <div className="a-offer" data-trial={trial !== undefined || undefined}>
           <p role="status">
-            {historical
-              ? "Previewing a copy. Using this design keeps all your entries."
-              : trial === undefined
-                ? APP_WORDS.proposed
-                : APP_WORDS.previewing}
+            {current
+              ? "This design is now in use. You’re still previewing a copy."
+              : withdrawn
+                ? "This design is no longer available. You’re still previewing a copy."
+                : historical
+                  ? "Previewing a copy. Using this design keeps all your entries."
+                  : trial === undefined
+                    ? APP_WORDS.proposed
+                    : APP_WORDS.previewing}
           </p>
           <div>
             <button
@@ -169,16 +169,13 @@ export function AppPage({
               data-size="sm"
               ref={backFromTrial}
               onClick={() => {
-                if (historical) {
-                  onEndPreview();
-                  more.current?.focus();
-                }
-                setTrying(trial === undefined ? proposed : null);
+                onPreview(preview ? null : { n: proposed!, proposed: true });
+                if (preview && proposed === null) more.current?.focus();
               }}
             >
               {trial === undefined ? APP_WORDS.preview : APP_WORDS.stopPreview}
             </button>
-            {manages && (
+            {manages && !current && !withdrawn && (
               <>
                 <button
                   type="button"

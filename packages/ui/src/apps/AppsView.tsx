@@ -33,7 +33,7 @@ import { startsChats } from "../whose.ts";
 import { AppAccessSheet } from "./AppAccessSheet.tsx";
 import { AppHistory, type HistoryPage } from "./AppHistory.tsx";
 import { AppLookSheet } from "./AppLookSheet.tsx";
-import { AppPage } from "./AppPage.tsx";
+import { AppPage, type AppPreview } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
 import { NewApp } from "./NewApp.tsx";
@@ -78,7 +78,7 @@ export function AppsView({
   const bridge = useBridge();
   const [announcer, announce] = useAnnouncer();
   const runner = useActionRunner(announce);
-  const [preview, setPreview] = useState<number | null>(null);
+  const [preview, setPreview] = useState<AppPreview | null>(null);
   const [action, setAction] = useState<
     | { kind: "history"; page: HistoryPage; app: string | null }
     | { kind: "menu"; app: string; trigger: HTMLElement; left: number; top: number }
@@ -209,7 +209,7 @@ export function AppsView({
         ? [
             item("Designs…", <PaletteIcon />, past("Designs")),
             item("What changed…", <HistoryIcon />, past("What changed")),
-            item("Export…", <DownloadIcon />, past("Export")),
+            ...(preview ? [] : [item("Export…", <DownloadIcon />, past("Export"))]),
           ]
         : []),
       ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, show("look"))] : []),
@@ -316,7 +316,7 @@ export function AppsView({
         chat={nav.chat}
         preview={preview}
         connected={state.connection.status === "connected"}
-        onEndPreview={() => setPreview(null)}
+        onPreview={setPreview}
         interactive={interactive}
         manages={manages}
         narrow={narrow}
@@ -441,12 +441,12 @@ export function AppsView({
           appId={nav.app}
           version={app?.version}
           stamp={stamp}
-          interactive={interactive}
+          interactive={interactive && !preview}
           manages={manages}
           phone={phone}
           onPreview={(n) => {
             setAction(null);
-            setPreview(n);
+            setPreview({ n, proposed: false });
           }}
           onClose={() => setAction(null)}
         />

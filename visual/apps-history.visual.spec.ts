@@ -53,6 +53,13 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         ).toBeVisible();
         await expect(view(page).getByRole("button", { name: "Back to yours" })).toBeFocused();
         await shot(page, "preview");
+        await setState(page, (s) => ({
+          ...s,
+          apps: s.apps!.map((app) => (app.id === "app-workouts" ? { ...app, version: 1 } : app)),
+        }));
+        await expect(view(page)).toContainText("This design is now in use");
+        await expect(view(page).getByText("Use this design")).toHaveCount(0);
+        await shot(page, "adopted");
         await view(page).getByRole("button", { name: "Back to yours" }).click();
         expect(await sent(page, "useAppVersion")).toHaveLength(0);
         await expect(view(page).getByRole("button", { name: "More for Workouts" })).toBeFocused();

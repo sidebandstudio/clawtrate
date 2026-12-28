@@ -1,6 +1,7 @@
 import {
   appExportParts,
   cleanFileName,
+  fitFileName,
   type AppActivity,
   type AppActor,
   type AppDetail,
@@ -114,9 +115,8 @@ export function AppHistory({
     });
   const save = (app: AppDetail, collection: string | null) =>
     void run(async () => {
-      const name = cleanFileName(
-        collection ? `${app.name} - ${collection}.csv` : `${app.name}.json`,
-      );
+      const stem = cleanFileName(app.name);
+      const name = fitFileName(collection ? `${stem} - ${collection}.csv` : `${stem}.json`);
       setNotice("Exporting…");
       const appId = app.id;
       if (!bridge.saveAppExport) {
