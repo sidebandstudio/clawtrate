@@ -51,7 +51,7 @@ const PAGE_ONLY = [
   "storageWritten",
   "draftCopy",
   "draftsAre",
-  "draftChanged",
+  "draftsChanged",
   "onDraftsFull",
   "setBackground",
   "computerKeys",

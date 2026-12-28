@@ -60,7 +60,7 @@ export type DesktopHostApi = {
   /** The second copy of its unsent messages (`draft-copy.ts` in packages/ui). */
   draftCopy: DraftCopyHost["draftCopy"];
   draftsAre: DraftCopyHost["draftsAre"];
-  draftChanged: DraftCopyHost["draftChanged"];
+  draftsChanged: DraftCopyHost["draftsChanged"];
   onDraftsFull: DraftCopyHost["onDraftsFull"];
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
@@ -331,7 +331,7 @@ const api: DesktopHostApi = {
   storageWritten: (atOnce) => ipcRenderer.send("clawtrate:storage-written", atOnce),
   draftCopy: () => ipcRenderer.invoke("clawtrate:draft-copy"),
   draftsAre: (all) => ipcRenderer.send("clawtrate:drafts-are", all),
-  draftChanged: (change, atOnce) => ipcRenderer.send("clawtrate:draft-changed", change, atOnce),
+  draftsChanged: (changes, atOnce) => ipcRenderer.send("clawtrate:drafts-changed", changes, atOnce),
   onDraftsFull(listener) {
     const handler = (_event: IpcRendererEvent, full: unknown) => listener(full === true);
     ipcRenderer.on("clawtrate:drafts-full", handler);

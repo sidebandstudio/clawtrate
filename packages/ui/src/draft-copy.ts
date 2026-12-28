@@ -3,7 +3,12 @@
 // the copy. At a start the higher count is the later: a storage that Chromium emptied, or an old one
 // that came back after a session without it, takes the messages from the copy, before anything is
 // drawn. A message sent since is in neither.
-import { isCopiedDraft, type DraftCopy, type DraftCopyHost } from "@clawtrate/core";
+import {
+  isCopiedDraft,
+  type DraftChange,
+  type DraftCopy,
+  type DraftCopyHost,
+} from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
 const COUNT = "clawtrate.draft-count";
@@ -33,6 +38,12 @@ function takeFrom(copy: DraftCopy): boolean {
 
 export function draftCopy(host: DraftCopyHost) {
   let follows = false;
+  let step: { changes: DraftChange[]; atOnce: boolean } | null = null;
+  const tell = () => {
+    const { changes, atOnce } = step!;
+    step = null;
+    host.draftsChanged(changes, atOnce);
+  };
   return {
     /** Before the page reads a draft. Whatever goes wrong here, the app starts as it would without. */
     async start(): Promise<void> {
@@ -62,7 +73,13 @@ export function draftCopy(host: DraftCopyHost) {
       } catch {
         // Full: the copy alone counts on, and is the later one.
       }
-      host.draftChanged({ name, value, count }, atOnce);
+      if (step === null) {
+        step = { changes: [], atOnce: false };
+        // Once what the page does now is through: a draft that moves is taken away first.
+        void Promise.resolve().then(tell);
+      }
+      step.changes.push({ name, value, count });
+      step.atOnce ||= atOnce;
     },
   };
 }

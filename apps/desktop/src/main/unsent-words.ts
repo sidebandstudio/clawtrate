@@ -36,11 +36,16 @@ const digestOf = (text: string) => createHash("sha256").update(text).digest("hex
 const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
 
-/** A change as the page says it; null for anything else. */
-export function draftChangeOf(raw: unknown): DraftChange | null {
+function draftChangeOf(raw: unknown): DraftChange | null {
   const { name, value, count } = (raw ?? {}) as Partial<Record<keyof DraftChange, unknown>>;
   if (typeof name !== "string" || !isCopiedDraft(name) || !isCount(count)) return null;
   return value === null || typeof value === "string" ? { name, value, count } : null;
+}
+/** What one step of the page changed, as it says it; null for anything else. */
+export function draftChangesOf(raw: unknown): DraftChange[] | null {
+  if (!Array.isArray(raw)) return null;
+  const changes = raw.map(draftChangeOf);
+  return changes.every((each) => each !== null) ? changes : null;
 }
 /** All of them at once, as a page says them as it starts; null for anything else. */
 export function draftCopyOf(raw: unknown): DraftCopy | null {
@@ -189,15 +194,15 @@ export function unsentWords(dir: string, full: (is: boolean) => void) {
       dirty = true;
       later.now();
     },
-    /** The page changed one. What it sent, emptied or deleted, or is sending, is written at once. */
-    change({ name, value, count: at }: DraftChange, atOnce: boolean): void {
+    /** The page changed these. What it sent, emptied or deleted, or is sending, is written at once. */
+    change(changes: readonly DraftChange[], atOnce: boolean): void {
       if (over) return;
-      set(name, value);
+      for (const { name, value } of changes) set(name, value);
       over = chars > MAX_CHARS;
       if (over) return;
-      count = Math.max(count, at);
+      count = Math.max(count, ...changes.map((each) => each.count));
       dirty = true;
-      if (atOnce || value === null) later.now();
+      if (atOnce || changes.some(({ value }) => value === null)) later.now();
       else later.written();
     },
     /** The app is about to end. */

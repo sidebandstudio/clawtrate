@@ -13,12 +13,13 @@ export type DraftCopyHost = {
   draftCopy(): Promise<{ copy: DraftCopy | null; full: boolean }>;
   /** The page has these and no others. */
   draftsAre(all: DraftCopy): void;
-  draftChanged(change: DraftChange, atOnce: boolean): void;
+  /** All that one step of the page changed: a draft that moved is never told as gone alone. */
+  draftsChanged(changes: DraftChange[], atOnce: boolean): void;
   onDraftsFull(listener: (full: boolean) => void): () => void;
 };
 
 const COPIED =
-  /^clawtrate\.draft(?:-(?:hand-to|chips|tasks|files|file-order|engine-files|held-files|private-files|arrived|sending|why|quotes))?\./;
+  /^clawtrate\.draft(?:-(?:hand-to|chips|tasks|files|file-order|engine-files|held-files|private-files|arrived|sending|writing|answers|why|quotes))?\./;
 /** Words of a form or an answer are kept under this name, apart from messages. */
 const FORMS = "clawtrate.draft.kept/";
 

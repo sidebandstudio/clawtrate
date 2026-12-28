@@ -3,13 +3,13 @@
 import { writeDraft, forgetWords } from "../../../packages/ui/src/kept-drafts.ts";
 import { draftCopy } from "../../../packages/ui/src/draft-copy.ts";
 import { followStorageWrites } from "../../../packages/ui/src/storage-writes.ts";
-import type { DraftCopyHost } from "@clawtrate/core";
+import { isCopiedDraft, type DraftCopyHost } from "@clawtrate/core";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { draftChangeOf, draftCopyOf, unsentWords } from "../src/main/unsent-words.ts";
+import { draftChangesOf, draftCopyOf, unsentWords } from "../src/main/unsent-words.ts";
 
 /** `full`: the disk takes no more bytes. `held`: how another program keeps the copy from being used. */
 const disk = vi.hoisted(() => ({ full: false, held: [] as string[] }));
@@ -80,7 +80,7 @@ async function start(dir: string, store: Store = storageOf()) {
   const host: DraftCopyHost = {
     draftCopy: async () => structuredClone({ copy: await words.copy(), full: words.full() }),
     draftsAre: (all) => words.replace(draftCopyOf(structuredClone(all))!),
-    draftChanged: (change, atOnce) => words.change(draftChangeOf(change)!, atOnce),
+    draftsChanged: (all, atOnce) => words.change(draftChangesOf(structuredClone(all))!, atOnce),
     onDraftsFull(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -105,19 +105,22 @@ const fileOf = (dir: string) => {
   const [, body] = readFileSync(join(dir, "words"), "utf8").split("\n");
   return Object.fromEntries((JSON.parse(body!) as { drafts: [string, string][] }).drafts);
 };
-const quiet = () => vi.advanceTimersByTime(1_000);
+/** What the page does now is through, and told. */
+const step = () => vi.advanceTimersByTimeAsync(0);
+const quiet = () => vi.advanceTimersByTimeAsync(1_000);
 
 it("#6853: words and their files are there again after the browser's storage was thrown away", async () => {
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   store.setItem(FILES, '[{"id":"a"}]');
   store.setItem(WORDS, "Water the beds");
-  quiet();
+  await quiet();
   const next = await start(dir);
   expect(next.store.getItem(WORDS)).toBe("Water the beds");
   expect(next.store.getItem(FILES)).toBe('[{"id":"a"}]');
   // And once more, from the storage made anew.
   next.store.setItem(WORDS, "Water the beds today");
+  await step();
   next.words.now();
   expect((await start(dir)).store.getItem(WORDS)).toBe("Water the beds today");
 });
@@ -126,6 +129,7 @@ it("#6853: what was typed in the last second is kept as the app quits", async ()
   const dir = tempDir("unsent-words-");
   const { store, words } = await start(dir);
   store.setItem(WORDS, "Water the beds");
+  await step();
   words.now();
   expect((await start(dir)).store.getItem(WORDS)).toBe("Water the beds");
 });
@@ -134,13 +138,15 @@ it("#6853: a sent message doesn't come back, from an empty storage or an old one
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   store.setItem(WORDS, "Water the beds");
-  quiet();
+  await quiet();
   const old = [...store.items];
   store.setItem(SENDING, '{"text":"Water the beds"}');
+  await step();
   // On its way, it is on the disk before the box is emptied, with no time passing.
   expect(fileOf(dir)).toHaveProperty([SENDING]);
   store.removeItem(WORDS);
   store.removeItem(SENDING);
+  await step();
   expect(fileOf(dir)).toEqual({});
   for (const storage of [storageOf(), storageOf(old)]) {
     const next = await start(dir, storage);
@@ -152,6 +158,7 @@ it("#6853: a sent message doesn't come back, from an empty storage or an old one
 it("#6853: a message still on its way comes back from the copy, to be asked about by its id", async () => {
   const dir = tempDir("unsent-words-");
   (await start(dir)).store.setItem(SENDING, '{"id":"s1"}');
+  await step();
   expect((await start(dir)).store.getItem(SENDING)).toBe('{"id":"s1"}');
 });
 
@@ -159,14 +166,15 @@ it("#6853: an older storage takes the later words, and a newer one keeps its own
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   store.setItem(WORDS, "First");
-  quiet();
+  await quiet();
   const old = [...store.items];
   store.setItem(WORDS, "Second");
-  quiet();
+  await quiet();
   expect((await start(dir, storageOf(old))).store.getItem(WORDS)).toBe("Second");
 
   // Typed in the last second before a crash, and only the storage was written by then.
   store.setItem(WORDS, "Third");
+  await step();
   const newer = [...store.items];
   expect(fileOf(dir)).toEqual({ [WORDS]: "Second" });
   expect((await start(dir, storageOf(newer))).store.getItem(WORDS)).toBe("Third");
@@ -186,11 +194,47 @@ it("#6853: words typed in a version without the copy are never replaced by it", 
   const { store } = await start(dir);
   store.setItem(WORDS, "In the copy");
   store.setItem(`${WORDS}b`, "Another chat's");
-  quiet();
+  await quiet();
   const next = await start(dir, storageOf([[WORDS, "Typed since"]]));
   expect(next.store.getItem(WORDS)).toBe("Typed since");
   expect(next.store.getItem(`${WORDS}b`)).toBe("Another chat's");
   expect(fileOf(dir)).toMatchObject({ [WORDS]: "Typed since" });
+});
+
+it("#6853: a draft that moves to another chat is never gone from the copy in between", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store, words } = await start(dir);
+  store.setItem(WORDS, "Water the beds");
+  await quiet();
+  const seen: object[] = [];
+  const change = words.change;
+  words.change = (...given) => {
+    change(...given);
+    seen.push(fileOf(dir));
+  };
+  // As `moveKept` does it: taken away first.
+  store.removeItem(WORDS);
+  store.setItem(`${WORDS}b`, "Water the beds");
+  await step();
+  expect(seen).toEqual([{ [`${WORDS}b`]: "Water the beds" }]);
+});
+
+it("#6853: every kind of entry a draft is kept under is in the copy, or named here as left out", () => {
+  const LEFT_OUT = [
+    // Which drafts of an old version were looked at, and no words.
+    "clawtrate.draft-decided.",
+  ];
+  const src = new URL("../../../packages/ui/src/", import.meta.url);
+  const kinds = new Set(
+    readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((name) => /\.tsx?$/.test(name))
+      .flatMap(
+        (name) =>
+          readFileSync(new URL(name, src), "utf8").match(/clawtrate\.draft-[a-z-]+\./g) ?? [],
+      ),
+  );
+  expect(kinds.size).toBeGreaterThan(8);
+  expect([...kinds].filter((kind) => !isCopiedDraft(`${kind}engine:e1|t1`))).toEqual(LEFT_OUT);
 });
 
 it("#6853: two windows share one copy, and neither takes the other's words away", async () => {
@@ -201,7 +245,7 @@ it("#6853: two windows share one copy, and neither takes the other's words away"
   expect(store.getItem(WORDS)).toBe("In the first");
   store.setItem(`${WORDS}b`, "In the second");
   store.setItem(WORDS, "In the first, more");
-  quiet();
+  await quiet();
   const both = { [WORDS]: "In the first, more", [`${WORDS}b`]: "In the second" };
   expect(fileOf(dir)).toEqual(both);
   expect(Object.fromEntries((await start(dir)).store.items)).toMatchObject(both);
@@ -211,7 +255,7 @@ it("#6853: a damaged or half written copy is put by, never written over, and the
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   store.setItem(WORDS, "Water the beds");
-  quiet();
+  await quiet();
   const half = readFileSync(join(dir, "words"), "utf8").slice(0, -9);
   writeFileSync(join(dir, "words"), half);
   const next = await start(dir, storageOf([[WORDS, "Still here"]]));
@@ -230,7 +274,7 @@ it("#6853: a copy another program holds for a moment is waited for, as the brows
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   store.setItem(WORDS, "Water the beds");
-  quiet();
+  await quiet();
   disk.held = ["read"];
   setTimeout(() => (disk.held = []), 500);
   const next = await start(dir);
@@ -242,11 +286,11 @@ it("#6853: a copy another program holds is left as it is until it can be put by"
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   store.setItem(WORDS, "Water the beds");
-  quiet();
+  await quiet();
   disk.held = ["read", "rename"];
   const next = await start(dir, storageOf([[WORDS, "Still here"]]));
   next.store.setItem(WORDS, "Still here, more");
-  quiet();
+  await quiet();
   disk.held = [];
   expect(fileOf(dir)).toEqual({ [WORDS]: "Water the beds" });
   vi.advanceTimersByTime(5_000);
@@ -258,10 +302,10 @@ it("#6853: a full disk leaves the copy from before whole, is told, and is tried 
   const dir = tempDir("unsent-words-");
   const { store, told } = await start(dir);
   store.setItem(WORDS, "First");
-  quiet();
+  await quiet();
   disk.full = true;
   store.setItem(WORDS, "Second");
-  quiet();
+  await quiet();
   expect(told).toEqual([true]);
   expect(fileOf(dir)).toEqual({ [WORDS]: "First" });
   expect(readdirSync(dir)).toEqual(["words"]);
@@ -278,18 +322,20 @@ it("#6853: a secret answer, a form and a setting are never in it, and a deleted 
   writeDraft("engine:e1|t2", "Water the beds");
   store.setItem("clawtrate.draft.kept/form", "A form");
   store.setItem("clawtrate.theme", "dark");
-  quiet();
+  await quiet();
   expect(fileOf(dir)).toEqual({ "clawtrate.draft.engine:e1|t2": "Water the beds" });
   expect(readFileSync(join(dir, "words"), "utf8")).not.toContain("hunter2");
   forgetWords("e1", "t2");
+  await step();
   expect(fileOf(dir)).toEqual({});
 });
 
 it("#6853: a page can put nothing else in it", () => {
   const change = { name: WORDS, value: "a", count: 1 };
-  expect(draftChangeOf(change)).toEqual(change);
+  expect(draftChangesOf([change])).toEqual([change]);
   for (const wrong of [{ name: "clawtrate.theme" }, { value: 1 }, { count: -1 }, { count: "1" }])
-    expect(draftChangeOf({ ...change, ...wrong })).toBeNull();
+    expect(draftChangesOf([change, { ...change, ...wrong }])).toBeNull();
+  expect(draftChangesOf(change)).toBeNull();
   expect(draftCopyOf({ drafts: [[WORDS, "a"]], count: 1 })).not.toBeNull();
   for (const drafts of [[["clawtrate.theme", "a"]], [[WORDS]], [WORDS], "a"])
     expect(draftCopyOf({ drafts, count: 1 })).toBeNull();
@@ -300,7 +346,7 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const dir = join(tempDir("unsent-words-"), "own");
     (await start(dir)).store.setItem(WORDS, "Water the beds");
-    quiet();
+    await quiet();
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(statSync(join(dir, "words")).mode & 0o777).toBe(0o600);
   },

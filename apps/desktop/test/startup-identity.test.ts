@@ -350,7 +350,7 @@ vi.mock("electron", () => {
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
             "clawtrate:storage-written",
-            "clawtrate:draft-changed",
+            "clawtrate:drafts-changed",
             "clawtrate:drafts-are",
           ].includes(channel)
         )
@@ -1019,9 +1019,9 @@ it.each([
     const { webContents } = await startWith(os, []);
     const own = { sender: webContents, senderFrame: webContents.mainFrame };
     const change = (value: string, by: object = own) =>
-      recorded.handlers.get("clawtrate:draft-changed")!(
+      recorded.handlers.get("clawtrate:drafts-changed")!(
         by,
-        { name: "clawtrate.draft.engine:e1|t1", value, count: 1 },
+        [{ name: "clawtrate.draft.engine:e1|t1", value, count: 1 }],
         false,
       );
     change("Water the beds");
