@@ -78,6 +78,17 @@ it("#5883: Stop and settle counts only what goes back in this chat's message box
   );
 });
 
+it("#6649: Stop and settle says where waiting messages go beside a draft for another bot", () => {
+  const said = (waiting: number) => stopAndSettleQuestion("Beds", "Otto", waiting, true).body[1];
+  expect(said(0)).toBeUndefined();
+  expect(said(1)).toBe(
+    "Your draft stays in the message box. Your waiting message appears above it.",
+  );
+  expect(said(2)).toBe(
+    "Your draft stays in the message box. Your 2 waiting messages appear above it.",
+  );
+});
+
 it("#5883: on an older engine the rail checks again when Stop and settle is confirmed", async () => {
   const stamp = { gatewayId: "garden", target: 1 };
   const asked = { count: 0, last: null, older: true } as const;

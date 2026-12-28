@@ -17,9 +17,9 @@ import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
 import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keptFilesOf } from "../src/kept-files.ts";
-import { keepsSend, keepSend, useNoRoom, type KeptSend } from "../src/kept-sends.ts";
+import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
-import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
+import { NO_ROOM_APART, takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
@@ -1434,4 +1434,124 @@ it("#5883: a device with room for the words only once has them in the draft afte
   // A chat on the engine is its own session.
   const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1", sessionId: "t1" });
   expect(quote?.reply?.comment).toBe("This one");
+});
+
+/** Two messages that wait in the chat `t1` of `engine`, each with a file of the same name. */
+const queueOf = (engine: string, take = (back: () => unknown) => back()) => {
+  const count = (id: string) => ({ ...PLAN, id, fileName: "count.txt" });
+  const messages = [
+    { id: "m2", text: "Count north", attachments: [count("north")] },
+    { id: "m3", text: "Count south", attachments: [count("south")] },
+  ];
+  const queue = [...messages];
+  const read = () => ({ count: queue.length, last: queue.at(-1)?.id ?? null });
+  const invoke = async (command: BridgeCommand) => {
+    if (command.type === "waitingToSettle") return read();
+    if (command.type !== "takeBackMessage") throw new Error(command.type);
+    expect(command.messageId).toBe(queue.at(-1)?.id);
+    return command.look ? queue.at(-1) : take(() => queue.pop());
+  };
+  const bridge = { invoke, getState: () => initialState } as unknown as ClawtrateBridge;
+  const stamp = { gatewayId: engine, target: 1 };
+  const since = Date.now();
+  return { queue, settle: () => takeBackBeforeSettling(bridge, "t1", stamp, read(), since) };
+};
+const rowsOf = (engine: string) =>
+  waitingSends([`engine:${engine}|t1`]).map(({ send: { text, handTo, files } }) => [
+    text,
+    handTo,
+    ...files.map(({ name, info }) => `${name} ${info?.id}`),
+  ]);
+const COUNTS = [
+  ["Count north", null, "count.txt north"],
+  ["Count south", null, "count.txt south"],
+];
+const forJuniper = (engine: string) => {
+  writeDraft(`engine:${engine}|t1`, "Reserve the keys.");
+  writeDraftHandTo(`engine:${engine}|t1`, JUNIPER);
+};
+
+it("#6649: Stop and settle keeps two waiting messages in order, each with its own file, beside a draft for another bot", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  const { queue, settle } = queueOf(engine);
+  await settle();
+  expect(queue).toEqual([]);
+  // Opened, and once more as after a restart.
+  for (let open = 0; open < 2; open++) {
+    const at = await box(engine, () => ({ found: "unsure" }));
+    expect([at.words(), at.goesTo(), at.sent]).toEqual(["Reserve the keys.", "Juniper", []]);
+    expect(keptFilesOf(`engine:${engine}`, "t1")).toEqual([]);
+    expect(rowsOf(engine)).toEqual(COUNTS);
+    await at.close();
+  }
+  // Once the draft went to its bot, both are in the box for this one. Neither is sent by itself.
+  const at = await box(engine, () => ({ messageId: "m9" }));
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([
+    { text: "Reserve the keys.", handTo: "juniper", attachmentIds: [] },
+  ]);
+  expect([at.words(), at.goesTo()]).toEqual(["Count north\nCount south", null]);
+  expect(keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id)).toEqual([
+    "north",
+    "south",
+  ]);
+  expect(rowsOf(engine)).toEqual([]);
+  await at.close();
+});
+
+it("#6649: with each answer to Stop and settle lost, the messages still wait in the order they were written", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  const { queue, settle } = queueOf(engine, (back) => {
+    back();
+    throw new HostReplyLost();
+  });
+  // The question is asked again after each.
+  for (const left of [1, 0]) {
+    await expect(settle()).rejects.toThrow(new HostReplyLost().message);
+    expect(queue).toHaveLength(left);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const at = await box(engine, () => ({ found: "taken-back", reason: "" }));
+  expect([at.words(), at.goesTo(), sends(at.sent)]).toEqual(["Reserve the keys.", "Juniper", []]);
+  expect(rowsOf(engine)).toEqual(COUNTS);
+  await at.close();
+});
+
+it.each(["before", "after"])(
+  "#6649: a bot chosen %s the message leaves its chat keeps its draft apart",
+  async (when) => {
+    const engine = engineId();
+    writeDraft(`engine:${engine}|t1`, "Reserve the keys.");
+    if (when === "before") forJuniper(engine);
+    await queueOf(engine, (back) => {
+      forJuniper(engine);
+      return back();
+    }).settle();
+    expect(readDraft(`engine:${engine}|t1`)).toBe("Reserve the keys.");
+    expect(readDraftHandTo(`engine:${engine}|t1`)).toEqual(JUNIPER);
+    expect(rowsOf(engine)).toEqual(COUNTS);
+  },
+);
+
+it("#6649: with no room to keep a message apart, Stop and settle leaves it in its chat and says so", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  room = (name) => !name.startsWith(SENDING);
+  const { queue, settle } = queueOf(engine);
+  await expect(settle()).rejects.toThrow(NO_ROOM_APART);
+  expect(queue).toHaveLength(2);
+  expect(readDraft(`engine:${engine}|t1`)).toBe("Reserve the keys.");
+  expect(readDraftHandTo(`engine:${engine}|t1`)).toEqual(JUNIPER);
+});
+
+it("#6649: a bot named in the words of a draft for this one still gets the waiting messages in front", async () => {
+  const engine = engineId();
+  writeDraft(`engine:${engine}|t1`, "@Juniper asked about the keys.");
+  await queueOf(engine).settle();
+  expect(readDraft(`engine:${engine}|t1`)).toBe(
+    "Count north\n\nCount south\n\n@Juniper asked about the keys.",
+  );
+  expect(rowsOf(engine)).toEqual([]);
 });

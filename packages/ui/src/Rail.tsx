@@ -129,7 +129,7 @@ import {
   useAllBots,
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
-import { takeBackBeforeSettling } from "./settle-waiting.ts";
+import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
 import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
@@ -1782,12 +1782,13 @@ export const Rail = memo(function Rail({
       });
       await afterRemoval(bot, task, remaining, next);
     };
-    const askStop = async () => {
+    const askStop = async (since = Date.now()) => {
       const stamp = await screenStamp(bridge, shown);
       const waiting = connection.engine
         ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
         : { count: 0, last: null };
-      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count);
+      const apart = draftGoesElsewhere(stamp, task.key);
+      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count, apart);
       setDialog({
         botId: bot.id,
         title: question.title,
@@ -1795,12 +1796,12 @@ export const Rail = memo(function Rail({
         confirm: { label: question.confirm },
         onConfirm: async () => {
           try {
-            await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
+            await takeBackBeforeSettling(bridge, task.key, stamp, waiting, since);
             await act(true);
           } catch (failure) {
             // A row started or went elsewhere, or a new one arrived before the archive.
             // Ask again about what still waits. A retry never takes a draft back twice.
-            await askStop();
+            await askStop(since);
             throw failure;
           }
         },
@@ -1811,7 +1812,7 @@ export const Rail = memo(function Rail({
     const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
-      else void runner.run(TASK_FAILED.archive(task.title), askStop);
+      else void runner.run(TASK_FAILED.archive(task.title), () => askStop());
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,

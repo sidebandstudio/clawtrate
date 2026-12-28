@@ -455,12 +455,16 @@ export function followDraft(
 /** What Edit gives back of a waiting message. */
 type TakenBack = { text: string; attachments: AttachmentInfo[]; links?: string[] };
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
-export type KeptEdit = Pick<ReturnType<typeof keepSend>, "leaves" | "settled"> & { id: string };
+export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "leaves" | "settled"> & {
+  id: string;
+  /** Has it wait beside the box, taken back, until the box is free for it. False with none kept. */
+  beside: () => boolean;
+};
 
 /**
  * Keeps what Edit takes out of the chat `taskKey` until its draft has it (#5884), as a message on
  * its way is kept: with its answer lost, it is asked for and comes back as one does. Null away from
- * the engine. `queueFor`: the question it goes on waiting behind.
+ * the engine. `queueFor`: the question it goes on waiting behind. `at`: its place among others.
  */
 export function keepEdit(
   scope: string | null | undefined,
@@ -468,24 +472,28 @@ export function keepEdit(
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
   queueFor: string | null = null,
+  at = Date.now(),
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
   const { words, quotes } = recalled(back.text);
   const id = randomId();
+  const files = back.attachments.map((info) => ({
+    name: info.fileName,
+    mimeType: info.mimeType,
+    bytes: info.sizeBytes,
+    info,
+  }));
   const kept = keepSend(draftHome(`${scope}|${taskKey}`), {
-    ...{ id, at: Date.now(), edit: message.id, emptied: true, text: words, handTo: null },
+    ...{ id, at, edit: message.id, emptied: true, text: words, handTo: null },
     ...(queueFor !== null && { queueFor }),
     chips: [],
     tasks: back.links ?? [],
-    files: back.attachments.map((info) => ({
-      name: info.fileName,
-      mimeType: info.mimeType,
-      bytes: info.sizeBytes,
-      info,
-    })),
+    files,
     quotes: heldAgain(quotes, message.quotes),
   });
-  return { id, leaves: kept.leaves, settled: kept.settled };
+  // With no room to say why it is back, it stays kept, and its chat asks for it.
+  const beside = () => kept.waits({ title: TAKEN_BACK, reason: null }, files) || kept.leaves();
+  return { id, kept: kept.kept, beside, leaves: kept.leaves, settled: kept.settled };
 }
 
 /**

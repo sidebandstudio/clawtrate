@@ -12,13 +12,14 @@ type Back = BridgeResultByType["takeBackMessage"];
 /**
  * Keep the draft before moving on to another waiting message or closing the chat. As with Edit
  * (#5884), `keep` has a copy on this device before the message leaves its chat, and until `restore`
- * has put it in the draft. With the answer lost the copy stays, and the chat asks for it once open.
+ * has put it in the draft, or has left the copy to wait beside it. With the answer lost the copy
+ * stays, and the chat asks for it once open.
  */
 export async function editWaiting(
   bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
   command: Extract<BridgeCommand, { type: "takeBackMessage" }>,
   keep: (back: Back) => KeptEdit | null,
-  restore: (back: Back) => void,
+  restore: (back: Back, kept: KeptEdit | null) => void,
 ): Promise<void> {
   const kept = keep(await bridge.invoke({ ...command, look: true }));
   let back: Back;
@@ -30,7 +31,7 @@ export async function editWaiting(
     if (!(lost && kept?.leaves())) kept?.settled();
     throw error;
   }
-  restore(back);
+  restore(back, kept);
   // On the disk in the draft before it goes from beside it.
   kept?.settled();
 }
