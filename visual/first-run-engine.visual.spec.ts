@@ -378,10 +378,12 @@ test.describe("The engine's first run at 1440", () => {
     await answers(page, { installAgent: "hold" });
     const codex = agentRow(page, "codex");
     await codex.getByRole("button", { name: "Set up" }).click();
-    const long = {
-      ...{ installing: true, installStep: "download", installSize: "187 MB" },
+    const long: Partial<EngineAgent> = {
+      installing: true,
+      installStep: "download",
+      installSize: "187 MB",
       installSlow: true,
-    } as const;
+    };
     await agents(page, [row("claude", "not-found"), row("codex", "not-found", long)]);
     await expect(codex).toContainText("Downloading Codex (187 MB)…");
     await expect(codex).toContainText("This can take a few minutes.");
