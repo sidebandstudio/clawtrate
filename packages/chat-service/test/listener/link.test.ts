@@ -593,6 +593,39 @@ describe("The listener and the service", () => {
       },
     );
 
+    it("#6435: someone who asked too often while it was away reads that once, and not for a message they deleted", async () => {
+      const engine = await server.engine();
+      await server.link(engine, "direct");
+      const first = server.listen();
+      await server.ready(first);
+      const session = first.session();
+      first.stop();
+      await first.done;
+      server.world.still();
+      const eve = { author: { id: EVE }, channel_id: "610000000000000002" };
+      // One minute's worth of each, and one more.
+      for (let one = 0; one < 40; one += 1) {
+        server.gateway.happen("MESSAGE_CREATE", server.direct("again"));
+        server.gateway.happen("MESSAGE_CREATE", server.direct("again", eve));
+      }
+      const [gone, stays] = [server.direct("one more"), server.direct("one more", eve)];
+      server.gateway.happen("MESSAGE_CREATE", gone);
+      server.gateway.happen("MESSAGE_CREATE", stays);
+      server.gateway.happen("MESSAGE_DELETE", { id: gone.id, channel_id: DIRECT });
+      server.gateway.control.replays = false;
+      const next = server.listen({ session });
+      await soon(() => expect(server.gateway.said.at(-1)?.op).toBe(6));
+      server.gateway.replay(82);
+      await soon(() => expect(next.health()).toContain("heard=80"));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(server.gateway.asked).toEqual([]);
+      server.gateway.replay();
+      await soon(() =>
+        expect(server.gateway.texts(eve.channel_id)).toContain(LINES.serverCouldnt()),
+      );
+      expect(server.gateway.texts(DIRECT)).not.toContain(LINES.serverCouldnt());
+    });
+
     it("#6435: ids are neither saved nor used once their three minutes are over", async () => {
       const { deletes, listener } = await waits();
       server.world.still();

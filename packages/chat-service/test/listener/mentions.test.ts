@@ -1141,6 +1141,27 @@ describe("The role Discord made for the app", () => {
     await soon(() => expect(server.gateway.texts(OTHER_CHANNEL)).toHaveLength(1));
     expect(texts()).toHaveLength(1);
   });
+
+  it("#6435: of two that came while the listener was away, one deleted since gets no line, and the other gets its own", async () => {
+    const first = await listens();
+    const session = first.session();
+    first.stop();
+    await first.done;
+    // Discord takes its time over what was missed, and tells of the deletion last.
+    server.gateway.control.replays = false;
+    const { d } = names(OWN, { author: { id: EVE } });
+    names(OWN, { channel_id: OTHER_CHANNEL });
+    server.gateway.happen("MESSAGE_DELETE", { id: (d as { id: string }).id, channel_id: CHANNEL });
+    const next = server.listen({ session });
+    await soon(() => expect(server.gateway.said.at(-1)?.op).toBe(6));
+    server.gateway.replay(2);
+    await soon(() => expect(next.session()!.seen).toBeGreaterThan(session!.seen + 1));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(server.gateway.asked.filter(({ body }) => body?.content !== undefined)).toEqual([]);
+    server.gateway.replay();
+    await soon(() => expect(server.gateway.texts(OTHER_CHANNEL)).toEqual([LINES.pickApp()]));
+    expect(texts()).toEqual([]);
+  });
 });
 
 describe("A direct message", () => {

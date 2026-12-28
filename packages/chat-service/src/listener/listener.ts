@@ -70,8 +70,9 @@ export function startListener(parts: ListenerParts): Listener {
   const recent = new Map<string, Recent>();
   // Either way: a clock can be set back too.
   const isRecent = ({ at }: Recent, time = now()) => Math.abs(time - at) < DELETED_MS;
-  /** Those whose time was up before all that was missed had come from Discord. */
-  const tooLate = new Map<string, Deleted>();
+  /** What is said of a message once all that was missed has come: it may be deleted already. */
+  const unsaid = new Map<string, () => void>();
+  const say = (id: string, line: () => void) => void (gateway.up ? line() : unsaid.set(id, line));
   let heard = 0;
   const thisMinute = minuteLimit(HEARD_A_MINUTE, now);
   const today = minuteLimit(HEARD_A_DAY, now, DAY);
@@ -80,10 +81,11 @@ export function startListener(parts: ListenerParts): Listener {
    * Whoever picks that one asks nobody. An hour of its own: what they read next still goes out. With
    * the message's id Discord posts it once, also when that comes again after a restart.
    */
-  const pickedRole = async (raw: Record<string, unknown>, me: string): Promise<void> => {
-    const named = rolesIn(raw);
-    if (!named || !named.roles.includes((await posts.ownRole(named.server, me)) ?? "")) return;
-    const { channel, id: nonce, user } = named;
+  const pickedRole = async (
+    { channel, id: nonce, roles, server, user }: NonNullable<ReturnType<typeof rolesIn>>,
+    me: string,
+  ): Promise<void> => {
+    if (!roles.includes((await posts.ownRole(server, me)) ?? "")) return;
     const content = LINES.pickApp();
     await posts.call({ call: "post", channel, content, hourly: `role ${user}`, nonce });
   };
@@ -104,10 +106,7 @@ export function startListener(parts: ListenerParts): Listener {
     done: (id) => void untaken.delete(id),
     late(id) {
       const message = recent.get(id);
-      if (!message) return;
-      // It may be deleted already, and then nobody reads a word of it.
-      if (gateway.up) couldnt(message);
-      else tooLate.set(id, message);
+      if (message) say(id, () => couldnt(message));
     },
   });
   // Read once: nothing here keeps the list itself.
@@ -125,12 +124,16 @@ export function startListener(parts: ListenerParts): Listener {
     session: session && { id: session.id, url: session.url, seq: session.seq, me: session.me },
     message(raw, session) {
       const message = heardIn(raw, session.me);
-      if (!message) return void pickedRole(raw, session.me).catch(() => {});
+      if (!message) {
+        const named = rolesIn(raw);
+        if (named) say(named.id, () => void pickedRole(named, session.me).catch(() => {}));
+        return;
+      }
       const { channel, id, server, user } = message;
       const soon = thisMinute(user);
       if (!soon || !today(user)) {
         const content = soon && server === null ? LINES.today() : LINES.serverCouldnt();
-        return void posts.call({ call: "post", channel, content, hourly: user });
+        return say(id, () => void posts.call({ call: "post", channel, content, hourly: user }));
       }
       const at = Math.min(now(), madeAt(id));
       // The program before this one had it already, so the service may have it.
@@ -141,12 +144,12 @@ export function startListener(parts: ListenerParts): Listener {
       link.hear(message, at, { left, held: !gateway.up });
     },
     caughtUp() {
-      for (const message of tooLate.values()) couldnt(message);
-      tooLate.clear();
+      for (const line of unsaid.values()) line();
+      unsaid.clear();
       link.release();
     },
     deleted(id, { id: session, seq }) {
-      tooLate.delete(id);
+      unsaid.delete(id);
       const message = recent.get(id);
       if (!message || !isRecent(message)) return;
       const { at, ...ids } = message;
