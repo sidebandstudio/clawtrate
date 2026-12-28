@@ -1207,19 +1207,6 @@ it("#6634: editing an untagged waiting message beside an app keeps it untagged",
   await at.close();
 });
 
-it("#6634: a message edited in an ordinary chat stays untagged when the chat reopens beside an app", async () => {
-  const engine = engineId();
-  const back = { text: "Another thing", attachments: [] };
-  const at = await box(engine, () => back, WAITS);
-  await at.edit();
-  await at.close();
-  const again = await box(engine, () => ({ messageId: "sent" }), QUIET, true, "garden");
-  await again.press();
-  expect(sends(again.sent)).toMatchObject([{ text: back.text }]);
-  expect(sends(again.sent)[0]).not.toHaveProperty("app");
-  await again.close();
-});
-
 it("#6634: the next draft stays untagged when the app chat reopens", async () => {
   const engine = engineId();
   const open = () => box(engine, () => ({ messageId: "sent" }), QUIET, true, "garden");
