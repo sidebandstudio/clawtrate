@@ -76,11 +76,11 @@ for (const size of [WIDE, PHONE])
       const reason = failed.getByRole("note");
       await expect(reason).toBeHidden();
       // At the end of the chat, growing the row on hover moves it away from the pointer.
-      const height = await failed.evaluate((box) => box.offsetHeight);
+      const height = await failed.evaluate((box) => box.clientHeight);
       await press(about);
       await expect(about).toHaveAttribute("aria-expanded", "true");
       await expect(reason).toBeInViewport();
-      expect(await failed.evaluate((box) => box.offsetHeight)).toBe(height);
+      expect(await failed.evaluate((box) => box.clientHeight)).toBe(height);
       await picture(failed, `looked-at-reason-dark-${size.name}.png`);
       await press(about);
       await expect(reason).toBeHidden();
