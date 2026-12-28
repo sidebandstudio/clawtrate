@@ -5,6 +5,7 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
 import { MAX_MESSAGE_COMMAND_ID_CHARS, routineRunReason } from "../wire/frames.ts";
+import { MAX_LANES } from "../worker.ts";
 import {
   BY_HAND,
   REMOVED_KEEP_MS,
@@ -51,7 +52,7 @@ const inList = (row: Record<string, unknown>): ListedCheckIn => {
   return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
 };
 
-/** A turn's status as a run tells it: a queued turn is still under way. */
+/** A turn's status as a run tells it: a queued turn is still under way, and says `waitsOn`. */
 const STATES: Record<string, RunTurn["state"]> = {
   queued: "running",
   running: "running",
@@ -63,6 +64,28 @@ const STATES: Record<string, RunTurn["state"]> = {
 /** How much of a reply a run keeps for its preview, read before it is cut at a word. */
 const REPLY_READ_CHARS = 4 * PREVIEW_MAX_CHARS;
 
+/** Whether the turn `each` asks `kind` of a person, or anything with none, and isn't being stopped. */
+const asks = (each: string, kind?: string): string =>
+  `(${each}.stop_requested = 0 AND EXISTS (SELECT 1 FROM requests
+     WHERE turn_id = ${each}.id AND status = 'open'${kind ? ` AND kind = '${kind}'` : ""}))`;
+
+/**
+ * What a queued turn waits for (`RunTurn.waitsOn`). A turn that waits for a person takes no place, and
+ * what was sent after a message that asks the person where it goes (`meantFor`) goes ahead of it.
+ */
+const WAITS_ON = `CASE WHEN status <> 'queued' THEN NULL
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND ahead.status = 'running' AND ${asks("ahead", "approval")}) THEN 'approval'
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND ahead.status = 'running' AND ${asks("ahead")}) THEN 'answer'
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND (ahead.status = 'running' OR (ahead.status = 'queued' AND ahead.rowid < turns.rowid
+      AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'asks-turn:' || ahead.id))))
+    THEN 'work'
+  WHEN (SELECT COUNT(*) FROM turns AS other WHERE other.status = 'running'
+    AND NOT ${asks("other")}) >= ${MAX_LANES} THEN 'place'
+  ELSE 'start' END`;
+
 /**
  * The turns of `ids` that are still kept, read in one statement, by id. Each has the opening of
  * its bot's last reply, cut as a task's preview is, when it has one with words.
@@ -71,7 +94,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
       `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
-         CASE WHEN status = 'queued' THEN works_on END AS waits_for,
+         CASE WHEN status = 'queued' THEN works_on END AS waits_for, ${WAITS_ON} AS waits_on,
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
@@ -93,6 +116,9 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
         state: STATES[String(row.status)] as RunTurn["state"],
         ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
+        ...(row.waits_on === null
+          ? {}
+          : { waitsOn: String(row.waits_on) as NonNullable<RunTurn["waitsOn"]> }),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
         ...(row.failure_message === null
           ? {}

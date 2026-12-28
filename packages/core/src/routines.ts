@@ -63,6 +63,13 @@ export const ROUTINE_SKIPS = [
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 /**
+ * What a run on the engine that hasn't begun waits for: `work`, its chat's earlier work to end;
+ * `answer` and `approval`, what that work asks the person for; `place`, one of the chats that work
+ * at once; `start`, only to be started.
+ */
+export const RUN_WAITS = ["work", "answer", "approval", "place", "start"] as const;
+export type RunWait = (typeof RUN_WAITS)[number];
+/**
  * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine
  * could not start it (its bot wasn't ready, its agent can't run here), its reason the engine's own
  * sentence; any other, how the turn it started failed, as the engine names the turn's failure.
@@ -154,6 +161,12 @@ export type Routine = {
   lastTurn?: "running" | "done" | "no-brief" | "stopped";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
+  /** On the engine, while that turn hasn't begun: what it waits for, and its chat's title. */
+  waitsOn?: RunWait;
+  waitsIn?: string;
+  /** With them, when it was due, for one the schedule started; and that turn's id. */
+  waitsDue?: number;
+  waitsTurn?: string;
   /** The task of the turn waiting for an answer, even across later skipped runs. */
   waitingSessionKey?: string;
   /** On the engine: its own bot made it, with its tool. */
@@ -260,6 +273,11 @@ export type RoutineRun = {
   waiting?: true;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
+  /** On the engine, while that turn hasn't begun: what it waits for, and its chat's title. */
+  waitsOn?: RunWait;
+  waitsIn?: string;
+  /** With them, when it was due, for one the schedule started. */
+  waitsDue?: number;
   /** On the engine, that turn's id, which its run in the task goes by. */
   turnId?: string;
 };

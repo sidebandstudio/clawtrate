@@ -219,11 +219,13 @@ function Mark({ routine, wait }: { routine: Routine; wait: string | undefined })
 function RowRun({
   routine,
   bot,
+  wait,
   admin,
   actions,
 }: {
   routine: Routine;
   bot: string;
+  wait: string | undefined;
   admin: boolean;
   actions: RoutineActions;
 }) {
@@ -237,14 +239,14 @@ function RowRun({
   if (!routine.notRun)
     return note && note.status !== "starting" ? (
       <p className="r-row-note" role="status" data-testid="routine-run-note">
-        {runNoteWords(note, false)}
+        {runNoteWords(note, false, wait)}
       </p>
     ) : null;
   return (
     <div className="r-row-note r-run-status" role="status" data-testid="routine-not-run">
       <span>
         {note
-          ? runNoteWords(note, false)
+          ? runNoteWords(note, false, wait)
           : routine.notRun === "run-limit"
             ? RUN_LIMIT_DIDNT_RUN
             : WEEK_LIMIT_WORDS.didntRun}
@@ -446,7 +448,13 @@ export function ScheduleList({
                       </button>
                     </div>
                   )}
-                  <RowRun routine={routine} bot={owner.name} admin={admin} actions={actions} />
+                  <RowRun
+                    routine={routine}
+                    bot={owner.name}
+                    wait={wait}
+                    admin={admin}
+                    actions={actions}
+                  />
                   {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
                     <p className="r-row-note" role="alert" data-testid="row-note">

@@ -116,6 +116,13 @@ export interface RunTurn {
   waiting?: true;
   /** Not begun yet, and sent for this machine: it starts there alone. Told to whoever manages it. */
   waitsFor?: string;
+  /**
+   * Not begun yet: what it waits for. Its chat's earlier turn to end (`work`), or the person's
+   * answer or approval that one asks for; else one of the `MAX_LANES` chats that work at once
+   * (`place`), or only to be started (`start`). Its `state` is `running` all the same, as an app
+   * from before this reads that alone.
+   */
+  waitsOn?: "work" | "answer" | "approval" | "place" | "start";
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;

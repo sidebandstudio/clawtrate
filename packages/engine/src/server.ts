@@ -2100,7 +2100,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`),
-   * and names the machine it starts on only to whoever is shown the machines.
+   * and one queued behind such a run waits for its work to anyone else. It names the machine it
+   * starts on only to whoever is shown the machines.
    */
   const runsFor = (kind: string, answer: ServerFrame, to: Connection): ServerFrame => {
     if (kind !== "checkin.runs" && kind !== "checkins.runs") return answer;
@@ -2109,15 +2110,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const waiting = page.runs.filter(({ turn }) => turn?.waiting).map(({ turnId }) => turnId);
     const theirs = waitingRuns(waiting, to);
     const machines = seesMachines(to);
+    /** Whether the answer the run's chat waits for ahead of it is this person's to give. */
+    const answers = ({ taskId }: ListedRun): boolean => {
+      const ahead = taskId === null ? undefined : record.view((state) => state.runningTurn(taskId));
+      return waitingRuns([ahead?.id], to).has(ahead?.id);
+    };
     const runs = page.runs.map((run) => {
       if (run.turn === null) return run;
-      const { waiting: waits, waitsFor, ...turn } = run.turn;
+      const { waiting: waits, waitsFor, waitsOn, ...turn } = run.turn;
+      const asked = waitsOn === "answer" || waitsOn === "approval";
       return {
         ...run,
         turn: {
           ...failureFor(turn, machines),
           ...(waits && theirs.has(run.turnId) && { waiting: waits }),
           ...(waitsFor !== undefined && machines && { waitsFor }),
+          ...(waitsOn && { waitsOn: asked && !answers(run) ? ("work" as const) : waitsOn }),
         },
       };
     });

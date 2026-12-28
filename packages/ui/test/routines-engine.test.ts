@@ -22,6 +22,9 @@ import { Editor } from "../src/routines/Editor.tsx";
 import { ENGINE_TARGETS } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
+import { awayWait } from "../src/bots/works-on-words.ts";
+import { clockTime } from "../src/format.ts";
+import { outcomeOf } from "../src/routines/History.tsx";
 
 // A read answers at once with what a test gives for its key; any other stays loading, as it does
 // on the server renderer, which runs no effects.
@@ -267,6 +270,55 @@ describe("the Routines page on the engine", () => {
     expect(list).toContain("Last run disconnected");
     expect(list).toMatch(/aria-label="Morning check[^"]*disconnected"/);
     expect(list).not.toMatch(/failed/);
+  });
+
+  it("#6700: a run that hasn't begun says what it waits for in the list, its runs and History, never Running", () => {
+    const waits = { waitsOn: "work" as const, waitsIn: "Shelf counts" };
+    const waiting = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "ok" as const,
+      lastTurn: "running" as const,
+      ...waits,
+    };
+    const list = view(stateOf([waiting]));
+    expect(list).toContain("Waiting for earlier work in “Shelf counts”");
+    expect(list).toMatch(
+      /aria-label="Morning check[^"]*waiting for earlier work in “shelf counts”/i,
+    );
+    expect(list).not.toMatch(/Running/);
+    const words = (more: Partial<RoutineRun>) =>
+      awayWait([], run({ turn: "running", sessionKey: "t1", ...more }));
+    expect(words(waits)).toBe("Waiting for earlier work in “Shelf counts”");
+    expect(words({ waitsOn: "work" })).toBe("Waiting for earlier work in its chat");
+    expect(words({ ...waits, waitsOn: "answer" })).toBe(
+      "Waiting for your answer in “Shelf counts”",
+    );
+    expect(words({ waitsOn: "approval" })).toBe("Waiting for your approval in its chat");
+    expect(words({ waitsOn: "place" })).toBe("Waiting for its turn behind other chats");
+    expect(words({ waitsOn: "start" })).toBe("Waiting for its turn");
+    expect(words({})).toBeUndefined();
+    // After when it was due, for one the schedule started, in each place it is told.
+    const due = Date.now();
+    const report = { ...waits, waitsDue: due };
+    const said = `Due at ${clockTime(due)}. Waiting for earlier work in “Shelf counts”`;
+    expect(words(report)).toBe(said);
+    expect(view(stateOf([{ ...waiting, waitsDue: due }]))).toContain(said);
+    const row = run({ turn: "running", sessionKey: "t1", ...report });
+    answer([{ ...row, name: "Morning check", botId: "otto" }]);
+    for (const nav of [{ mode: "history" as const }, { routine: "r1" }]) {
+      const html = view(stateOf([waiting]), nav);
+      expect(html).toContain(said);
+      expect(html).not.toContain(">Running<");
+      // Whole on a phone too, where History cuts a run's other words to one line.
+      if ("mode" in nav) expect(html).toContain('class="r-row-line" data-waits="true"');
+    }
+    // The computer it was sent for comes first: nothing else would start it.
+    const machine = { id: "laptop", name: "Spare laptop", connected: false, lastSeenAt: 1 };
+    expect(awayWait([machine], { ...waits, waitsFor: "laptop" })).toBe("Waiting for Spare laptop");
+    expect(outcomeOf(run({ turn: "running", ...waits }), words(waits))).toEqual({
+      text: "Waiting for earlier work in “Shelf counts”",
+    });
   });
 
   it("#2532: a routine whose run waits for a computer that isn't connected says so, and Running now once it is", () => {

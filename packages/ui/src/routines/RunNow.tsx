@@ -74,12 +74,13 @@ function StartedRun({
   onPage: boolean;
   onOpen: ((botId: string, key: string) => void) | undefined;
 }) {
+  const wait = awayWait(useClawtrateState().workMachines, routine);
   const now = running(routine)
-    ? "Running"
+    ? (wait ?? `Running ${routine.name}`)
     : routine.lastRunAt === started.last.lastRunAt && routine.lastStatus === started.last.lastStatus
-      ? "Queued"
+      ? `Queued ${routine.name}`
       : null;
-  const said = recorded ?? (now && `${now} ${routine.name}`);
+  const said = recorded ?? now;
   const elsewhere = onOpen && chat !== undefined;
   if (!said && !elsewhere) return null;
   return (
@@ -211,7 +212,7 @@ export function RunNow({
         tabIndex={-1}
         data-testid="missed-run-note"
       >
-        <RunNoteLine note={note} paused={!held.enabled} />
+        <RunNoteLine note={note} routine={held} />
         <RunAtLimit routine={held} actions={actions} />
         {started && !note && (
           <StartedRun
