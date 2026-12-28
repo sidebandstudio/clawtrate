@@ -153,6 +153,7 @@ function Page({
   );
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
+  const [drawn, setDrawn] = useState(false);
   const [height, setHeight] = useState(240);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [starts, setStarts] = useState(0);
@@ -169,6 +170,7 @@ function Page({
   useEffect(() => {
     if (!ready) return;
     setStarted(false);
+    setDrawn(false);
     setTrouble(null);
     const kept = tryEmpty.current ? [] : app.values();
     changes.current = pageValueChanges(kept);
@@ -239,8 +241,11 @@ function Page({
       // The draft may be why it never drew. Leave it intact for the next opening.
       if (pending.current) tryEmpty.current = true;
       setTrouble(W.stopped);
-    } else if (typeof data.height === "number" && Number.isFinite(data.height))
+    } else if (typeof data.height === "number" && Number.isFinite(data.height)) {
+      // The display measures a tree it has drawn. Only draft recovery waits for startup to finish.
+      setDrawn(true);
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
+    }
   };
   // iOS ends a page's process to have its memory back, most often with Clawtrate in the background:
   // the page starts again by itself, unless that is what ends it.
@@ -249,9 +254,11 @@ function Page({
     lostAt.current = Date.now();
     setReady(false);
     setStarted(false);
+    setDrawn(false);
     if (again) web.current?.reload();
     else setTrouble(W.stopped);
   };
+  const visible = (drawn || started) && trouble === null;
   const tryAgain = () => {
     setTrouble(null);
     if (ready) setStarts(starts + 1);
@@ -312,12 +319,12 @@ function Page({
           <Button small label={W.tryAgain} testID="app-page-retry" onPress={tryAgain} />
         </Line>
       )}
-      {!started && trouble === null && <Loading />}
+      {!visible && trouble === null && <Loading />}
       <View
         testID="app-page"
         style={[
           inline ? { height: trouble === W.stopped ? 0 : height, overflow: "hidden" } : { flex: 1 },
-          { opacity: started ? 1 : 0 },
+          { opacity: visible ? 1 : 0 },
         ]}
       >
         <PageWebView

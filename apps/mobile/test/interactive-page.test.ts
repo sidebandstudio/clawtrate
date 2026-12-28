@@ -720,8 +720,13 @@ it("#6634: a failed start retries empty without erasing the stored draft", async
     const { say, button, view } = controls(renders[0]!);
     await say({ ready: true });
     await say({ opened: true });
+    const visible = () => button("app-page").props.style.at(-1).opacity;
+    expect(visible()).toBe(0);
+    await say({ height: 240, controls: true });
+    expect(visible()).toBe(1);
     await say({ kept: [["name", "Broken"]] });
     await say({ error: true });
+    expect(visible()).toBe(0);
     await act(async () => button("app-page-retry").props.onPress({ nativeEvent: {} }));
     expect.soft(opens().at(-1)).toContain('"kept":[]');
     await say({ opened: true });
