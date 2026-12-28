@@ -154,8 +154,10 @@ export const computerUseWords = {
   allowed: ALLOWED_LABEL,
   // The tasks whose own yes stands (“Allow for this task”), each with the way to end it.
   tasks: "Tasks allowed without asking",
-  taskLine: (bot: string, mac: string, looks: boolean, apart = "") =>
-    sentence(`${bot} may ${looks ? "see" : "use"} ${mac} in this task${apart && `, ${apart}`}`),
+  taskLine: (bot: string, mac: string, looks: boolean, apart = "", settled = false) =>
+    sentence(
+      `${bot} may ${looks ? "see" : "use"} ${mac} in this ${settled ? "settled " : ""}task${apart && `, ${apart}`}`,
+    ),
   // What tells it from another of its bot with the same title.
   started: (when: string) => `started ${when}`,
   nth: (n: number, of: number) => `${n} of ${of}`,
@@ -724,27 +726,37 @@ export function macSession(
   return null;
 }
 
-/** Each task with a yes of its own to this Mac, whose bot asks everywhere else. */
+type AllowedTask = {
+  bot: Bot;
+  task: Pick<Task, "key" | "title" | "isMain" | "createdAt">;
+  settled?: boolean | undefined;
+};
+
+/**
+ * Each task with a yes of its own to this Mac, whose bot asks everywhere else. A settled one keeps
+ * its yes for when it is reopened, so it is here too, after the bot's open ones.
+ */
 export const macTasks = (
   bots: readonly Bot[],
   tasksByBot: ClawtrateState["tasksByBot"],
-): { bot: Bot; task: Task }[] =>
+): AllowedTask[] =>
   macBots(bots)
     .filter((bot) => bot.canUseMac !== true)
-    .flatMap((bot) =>
-      (tasksByBot[bot.id] ?? [])
+    .flatMap((bot) => [
+      ...(tasksByBot[bot.id] ?? [])
         .filter((task) => task.mayUseMac === true)
         .map((task) => ({ bot, task })),
-    );
+      ...(bot.settledMac ?? []).map((task) => ({ bot, task, settled: true })),
+    ]);
 
 /**
  * What tells each of those tasks from another with its title and its bot's name, by key: when it was
  * started, to the second where the minute is the same, and where even that is, its number, the oldest
  * first. The order of the rows changes none of it. A task that only one row could mean has none.
  */
-function macTasksApart(tasks: ReturnType<typeof macTasks>): Map<string, string> {
+function macTasksApart(tasks: AllowedTask[]): Map<string, string> {
   const apart = new Map<string, string>();
-  const madeAt = (row: { task: Task }) => row.task.createdAt ?? null;
+  const madeAt = (row: AllowedTask) => row.task.createdAt ?? null;
   const named = Map.groupBy(tasks, ({ bot, task }) =>
     JSON.stringify([bot.name, railTaskTitle(task)]),
   );
@@ -772,14 +784,13 @@ function macTasksApart(tasks: ReturnType<typeof macTasks>): Map<string, string> 
 function TaskAccessRow({
   bot,
   task,
+  settled = false,
   apart = "",
   mac,
   announce,
   onOpen,
   heading,
-}: {
-  bot: Bot;
-  task: Task;
+}: AllowedTask & {
   /** What tells it from another of its title (`macTasksApart`): it then has a way to its chat too. */
   apart?: string | undefined;
   mac: string;
@@ -825,7 +836,7 @@ function TaskAccessRow({
     <SettingsRow
       icon={<Avatar bot={bot} />}
       title={title}
-      line={failed ? failure : W.taskLine(bot.name, mac, bot.macLevel === "view", apart)}
+      line={failed ? failure : W.taskLine(bot.name, mac, bot.macLevel === "view", apart, settled)}
       testId={`computer-use-task-${task.key}`}
     >
       {connection.macTaskAccess === true && (
@@ -1082,15 +1093,17 @@ export function ComputerUsePage({
             foot={connection.macTaskAccess === true ? undefined : W.tasksOlder(shown)}
           >
             <SettingsCard testId="computer-use-tasks">
-              {allowedTasks.map(({ bot, task }) => (
+              {allowedTasks.map(({ bot, task, settled }) => (
                 <TaskAccessRow
                   key={task.key}
                   bot={bot}
                   task={task}
+                  settled={settled}
                   apart={apart.get(task.key)}
                   mac={shown}
                   announce={announce}
-                  onOpen={openTask}
+                  // A settled task opens only by reopening it, which a look at its access never does.
+                  onOpen={settled ? null : openTask}
                   heading={botsHead}
                 />
               ))}

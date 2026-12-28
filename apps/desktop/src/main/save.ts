@@ -125,7 +125,7 @@ async function look(
       if (!written) return "unreadable";
       const hash = createHash("sha256");
       for await (const part of createReadStream(path, { end: info.size - 1 })) hash.update(part);
-      return hash.digest("hex");
+      return fileVersion(info) === (await versionOf(fs, path)) ? hash.digest("hex") : "unreadable";
     }
     return digest(await fs.readFile(path));
   } catch (error) {
@@ -162,10 +162,12 @@ async function folderOf(fs: SaveFs, target: string) {
 }
 
 /** The identity and last edit are available even for a file too large to read back. */
+const fileVersion = (file: Stats) =>
+  `${identity(file)}:${file.birthtimeMs}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+
 async function versionOf(fs: SaveFs, target: string) {
   try {
-    const file = await fs.stat(target);
-    return `${identity(file)}:${file.birthtimeMs}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+    return fileVersion(await fs.stat(target));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
     if (held(error)) throw error;

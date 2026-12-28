@@ -6,26 +6,30 @@ import {
   openServiceWaits,
   serviceWaitId,
   type Bot,
+  type BotTeam,
   type Task,
   type TaskAsking,
 } from "@clawtrate/core";
 import { waitTitle } from "../cards/service-card-words.ts";
-import { railTaskTitle } from "../rail-task-title.ts";
+import { railTaskTitles } from "../rail-task-title.ts";
 import type { NeedsYouRow } from "./words.ts";
 
 /** Every open request of the tasks of `bots`, the longest waiting first. */
 export function needsYouRows(
   bots: readonly Bot[],
   tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>,
+  teams?: readonly BotTeam[],
 ): NeedsYouRow[] {
   const rows: NeedsYouRow[] = [];
-  for (const bot of bots)
-    for (const task of tasksByBot[bot.id] ?? []) {
+  for (const bot of bots) {
+    const tasks = tasksByBot[bot.id] ?? [];
+    const titleOf = railTaskTitles(tasks, bots, teams);
+    for (const task of tasks) {
       const from = {
         botId: bot.id,
         botName: bot.name,
         taskKey: task.key,
-        taskTitle: railTaskTitle(task),
+        taskTitle: titleOf(task),
       };
       if (task.status === "waiting" && task.asking) rows.push({ asking: task.asking, ...from });
       // What waits from Slack and Discord, whatever the task's own status is (#4187).
@@ -41,6 +45,7 @@ export function needsYouRows(
           ...from,
         });
     }
+  }
   return rows.sort((a, b) => a.asking.createdAt - b.asking.createdAt);
 }
 

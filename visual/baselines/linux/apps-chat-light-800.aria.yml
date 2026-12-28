@@ -69,9 +69,10 @@
   - iframe
   - status
 - button "Close chat"
-- region "Conversation":
-  - button "Pip, Workout log. Show details.": Pip ·Workout log
-  - button "Close chat"
+- dialog "Conversation":
+  - banner:
+    - button "Pip, Workout log. Show details.": Pip ·Workout log
+    - button "Close chat"
   - region "Transcript":
     - heading "Workout log" [level=1]
     - paragraph: "Context: 5,619 of 128,000 tokens"
@@ -81,12 +82,13 @@
     - group "Pip":
       - paragraph: It's ready. Tell me what to change, or start logging.
     - status
-  - list "App":
-    - listitem:
-      - text: Workouts
-      - button "Remove Workouts"
-  - button "Attach files"
-  - textbox "Message Pip"
-  - button "Send" [disabled]
+  - contentinfo:
+    - list "App":
+      - listitem:
+        - text: Workouts
+        - button "Remove Workouts"
+    - button "Attach files"
+    - textbox "Message Pip"
+    - button "Send" [disabled]
   - status
 - status

@@ -11,6 +11,7 @@ import type {
   CreatedBot,
   CatalogModel,
   EngineAgentKind,
+  GatewayAccount,
   HostInfo,
   ReadStamp,
 } from "@clawtrate/core";
@@ -56,8 +57,11 @@ import { systemName } from "../help-prompt.ts";
 import { ModelPair, modelMenu, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
+import { requestProvidersPage } from "./providers-page.ts";
+import { isAgentsOwn, providerName } from "./runs-on-words.ts";
 import { makesBots } from "../whose.ts";
 import { requestAgentsPage } from "../setup/agents-page.ts";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import {
   createFirstAndStarters,
@@ -131,11 +135,10 @@ import { LookAgain } from "./LookAgain.tsx";
 import { agentWord } from "./works-on-words.ts";
 import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import {
-  canAnswer,
+  awaitsLook,
   cantAskLine,
   effortFor,
   engineCreateLine,
-  engineState,
   engineWaitLine,
   askFirstLine,
   FIRST_BOT_NAME,
@@ -144,8 +147,11 @@ import {
   firstBotModel,
   openCodeGoesTo,
   firstModel,
+  goneLine,
+  mayAnswer,
   modelsOf,
   NEW_BOT_ASKS,
+  newBotState,
   startingPlan,
   worksFreeLine,
 } from "./words.ts";
@@ -178,6 +184,11 @@ type Draft = {
   account: string | null;
   /** New bot suggested that account: the person chose neither it nor a model on it. */
   preset?: true | undefined;
+  /**
+   * What the subscription shown is called on its row. With no account, the one that went: nothing
+   * takes its place until the person chooses.
+   */
+  named?: string | undefined;
   model: string | null;
   effort: string | null;
   /** The model and effort the person last chose, for a subscription chosen again that lists it. */
@@ -195,7 +206,7 @@ const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload:
 const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 
 const unchosen = {
-  ...{ chosenOn: null, account: null, preset: undefined },
+  ...{ chosenOn: null, account: null, preset: undefined, named: undefined },
   ...{ model: null, effort: null, picked: undefined },
 };
 const freshDraft = (homeId: string | undefined): Draft => ({
@@ -247,6 +258,8 @@ type FirstDraft = {
   account: string | null;
   /** The subscription it showed while none was chosen: with something typed, it shows it again. */
   start?: string;
+  /** What the one shown is called. */
+  named?: string | undefined;
   /** What the person chose on OpenCode, on `account`: the bot starts on it whatever changes since. */
   picked?: Draft["picked"];
   /** The starter bots ticked: made once the first bot is whole. */
@@ -338,6 +351,7 @@ export function NewBot({
           jobs: firstDraftFor(connection)?.jobs,
           request: firstDraftFor(connection)?.request ?? "",
           picked: firstDraftFor(connection)?.picked,
+          named: firstDraftFor(connection)?.named,
           ...choiceOf(firstDraftFor(connection)),
         }
       : openedForm(connection.gatewayId, botHomeId),
@@ -510,11 +524,11 @@ export function NewBot({
   const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
     typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
-      Pick<Draft, "picked">,
+      Pick<Draft, "picked" | "named">,
     account: string | null,
     starters = ticked,
   ) => {
-    const { id, name, job, jobs, picture, request, picked } = typed;
+    const { id, name, job, jobs, picture, request, picked, named } = typed;
     const kept = {
       id,
       target,
@@ -527,6 +541,7 @@ export function NewBot({
       account,
       ...(startShown === null ? {} : { start: startShown }),
       ...(picked ? { picked } : {}),
+      ...(named ? { named } : {}),
       ...(starters.length > 0 ? { starters } : {}),
       ...(request ? { request } : {}),
       ...choiceOf(typed),
@@ -540,10 +555,14 @@ export function NewBot({
     remember(firstDraft(openedOn), kept);
     saveForm(openedOn, kept);
   };
+  /** What an account's row calls it. */
+  const nameOf = (chosen: GatewayAccount | null | undefined) =>
+    chosen ? providerName(chosen, accounts.accounts) : undefined;
+  const nameAt = (id: string | null) => nameOf(accounts.accounts.find((each) => each.id === id));
   const chooseFirstAccount = (account: string) => {
     if (stuck) attemptDone(stuck, first);
     setSignedIn(account);
-    keepFirstDraft(draft, account);
+    keepFirstDraft({ ...draft, named: nameAt(account) }, account);
   };
   /** The engine of the computer a draft is for. */
   const engineAt = (id: string | undefined) =>
@@ -573,8 +592,8 @@ export function NewBot({
     });
   const chooseHome = async (id: string) => {
     if (pending.current || (id === homeId && canSubmitHere)) return;
-    // Back on the machine a held Create was sent to, what it was sent with stays as shown.
-    setDraft((was) => ({ ...was, homeId: id, ...(held && id === homeId ? {} : unchosen) }));
+    // Back on the same machine, what was chosen or sent there stays as shown.
+    setDraft((was) => ({ ...was, homeId: id, ...(id === homeId ? {} : unchosen) }));
     setCreateRefused(null);
     if (botHomes?.some((each) => each.id === id && !each.connected)) {
       setFocus(null);
@@ -605,7 +624,7 @@ export function NewBot({
     // A Create held goes again by itself, or, where it can't, ends as its note said (#3931): New
     // bot opens again with what was typed. One whose model's cost changed is still asked about.
     if (own?.unconfirmed && !createGoing(own)) {
-      if (ready && !heldUsable && !costs) {
+      if (heldLost && !costs) {
         attemptDone(own, first);
         // Its note said to look for the bot: what was typed is New bot's again, also after a restart.
         keepFor(draft, openedOn);
@@ -651,16 +670,18 @@ export function NewBot({
     setStep("account");
   };
 
-  // The accounts are read when the dialog opens.
-  const refresh = () => void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+  // The accounts are read when the dialog opens, each added subscription in its own folder too:
+  // what its agent's own sign-in is says nothing of it.
+  const refresh = () => void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   const choosingMachine = !!botHomes || homeId !== botHomeId || focus !== null;
   const noHomes = !homeId && !choosingMachine;
   const readAccounts = noHomes || (canSubmitHere && admin && !connection.saved);
-  const readConnection = first || homeId ? connection.connectedAt : null;
-  const readGateway = first || homeId ? connection.gatewayId : null;
+  const readAgain = first || homeId || connection.engine;
+  const readConnection = readAgain ? connection.connectedAt : null;
+  const readGateway = readAgain ? connection.gatewayId : null;
   useEffect(() => {
     if (readAccounts && bridge.getState().botHomeId === homeId)
-      void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+      void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [bridge, readAccounts, readConnection, readGateway, homeId]);
   // First setup opens on its account step: the agents are looked for as it opens.
   useFindAccounts(connection, first);
@@ -676,15 +697,23 @@ export function NewBot({
   const heldChoices = held ? own.choices : null;
   // Whether it can be finished as it was sent: when it can't, none goes.
   const heldUsable = !held || canFinish(own, accounts, computer);
+  // Not known to be lost while its subscription's own look is still to come.
+  const heldLost =
+    held &&
+    ready &&
+    !heldUsable &&
+    !awaitsLook(
+      accounts.accounts.find((each) => each.id === own.choices.account),
+      computer,
+    );
   // One that can't go at all: a subscription picked in its place ends it, and the next press is a
   // new Create (#3931). Never while it is on its way: its answer may still be the bot it made.
-  const stuck =
-    held && own.unconfirmed && !createGoing(own) && !preparing && ready && !heldUsable ? own : null;
+  const stuck = held && own.unconfirmed && !createGoing(own) && !preparing && heldLost ? own : null;
   // Its own subscription still answers when only its model is gone: shown to be picked again.
   const pickAgain =
     stuck !== null &&
     accounts.accounts.some(
-      (each) => each.id === stuck.choices.account && engineState(each, computer) === null,
+      (each) => each.id === stuck.choices.account && newBotState(each, computer) === null,
     );
   // One this dialog didn't send, as it opens or once it stands on that engine: shown as it was
   // left, with what its press chose, before a switch can clear the plan.
@@ -761,8 +790,9 @@ export function NewBot({
     remember(firstDraft(openedOn), back);
     const { id, name, job = "", jobs, request = "", picked, picture = null, account } = back;
     const own = { id, name, job, jobs, request, picked, picture, ...choiceOf(back) };
-    setDraftState({ ...freshDraft(homeId), ...own });
+    setDraftState({ ...freshDraft(homeId), ...own, named: back.named });
     setSignedIn(account);
+    setStartShown(back.start ?? null);
     setTicked(back.starters ?? []);
     if (picked?.provider !== "opencode" || account === null) return;
     const { model, effort, shown } = picked;
@@ -780,29 +810,27 @@ export function NewBot({
   // is made with stay as sent. A change meanwhile would leave the Create's answer with nothing to
   // finish: the bot made, and its request never sent.
   const holding = held || (preparing && connection.engine === true);
-  // Keep the named OpenCode model on the same computer through a reconnect. The new
-  // subscription list must confirm it again before either Create button can be used.
-  const keepOpenCode =
-    draft.account === "opencode:opencode" &&
-    draft.model !== null &&
-    draft.model !== DEFAULT_MODEL &&
-    homeId === opening.homeId &&
-    draft.chosenOn?.gatewayId === openedOn &&
-    openedOn !== null &&
-    (!showAccounts ||
-      (connection.gatewayId === openedOn &&
-        accounts.accounts.some((row) => row.id === draft.account)));
+  // The subscription the person chose, or one shown beside their words, stays on the same computer's
+  // engine whatever becomes of it since, through a reconnect too: none takes its place, and Create
+  // waits until the list confirms it and its model again.
+  const staysHere = !onlySuggested(draft) && homeId === opening.homeId;
+  const keepChosen =
+    draft.account !== null &&
+    staysHere &&
+    (openedOn === null || draft.chosenOn?.gatewayId === openedOn) &&
+    // Not once this person may make no bots there: that choice is theirs to make again.
+    !(connection.status === "connected" && !admin);
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
-    !keepOpenCode &&
+    !keepChosen &&
     !held &&
     !preparing &&
     (!showAccounts ||
       !sameShown(draft.chosenOn, connection) ||
       !accounts.accounts.some((each) => each.id === draft.account))
   )
-    setDraft((was) => ({ ...was, ...unchosen }));
+    setDraft((was) => ({ ...was, ...unchosen, ...(staysHere && { named: was.named }) }));
   const candidates =
     first && ready
       ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
@@ -811,21 +839,55 @@ export function NewBot({
   // several usable accounts and none of them a signed-in plan, the person chooses: Create never
   // sends through an account picked for them unseen. One goes straight on.
   // Derived on each read, so a plan that stops answering is no longer chosen.
-  // With something typed, the one shown stays while it can answer.
+  // With something typed, the one shown stays while it is there: signed out, it holds Create.
+  // Once the one chosen or shown isn't listed any more, nothing is until the person chooses.
+  const firstGone =
+    connection.engine === true &&
+    first &&
+    ready &&
+    (signedIn ?? startShown) !== null &&
+    nameAt(signedIn ?? startShown) === undefined;
   const suggestion =
-    connection.engine && first && ready && signedIn === null
+    connection.engine && first && ready && signedIn === null && !firstGone
       ? startingPlan(accounts, computer, clock)
       : null;
   const keepsShown =
+    connection.engine === true &&
+    first &&
+    ready &&
+    signedIn === null &&
     !isBlank(draft) &&
-    accounts.accounts.some((each) => each.id === startShown && canAnswer(each, computer));
-  const starting = suggestion !== null && keepsShown ? startShown : suggestion;
-  if (starting !== null && starting !== startShown) setStartShown(starting);
-  const firstPick = signedIn ?? (candidates.some((each) => each.id === starting) ? starting : null);
+    accounts.accounts.some((each) => each.id === startShown);
+  const starting = keepsShown ? startShown : suggestion;
+  const startsOn =
+    keepsShown ||
+    candidates.some((each) => each.id === starting) ||
+    awaitsLook(
+      accounts.accounts.find((each) => each.id === starting),
+      computer,
+    );
+  const firstPick = signedIn ?? (startsOn ? starting : null);
   const firstChoice =
-    first && ready && (firstPick !== null || candidates.length <= 1)
+    first && ready && !firstGone && (firstPick !== null || candidates.length <= 1)
       ? firstBotModel(accounts, firstPick)
       : null;
+  const nowShown = firstChoice?.account.id ?? starting;
+  if (connection.engine && signedIn === null && nowShown !== null && nowShown !== startShown)
+    setStartShown(nowShown);
+  // Its name as its row has it now, for once it isn't listed. Never under a Create on its way.
+  const called = nameAt(first ? (signedIn ?? startShown) : draft.account);
+  if (ready && !held && !preparing && called !== undefined && called !== draft.named)
+    setDraftState((was) => ({ ...was, named: called }));
+  // Kept beside the person's words also when it was first shown, or renamed, after they were typed.
+  const keepsStart = first && !held && !preparing && madeFirst === null && !isBlank(draft);
+  useEffect(() => {
+    const kept = recall<FirstDraft>(firstDraft(openedOn));
+    if (!keepsStart || ((kept?.start ?? null) === startShown && kept?.named === draft.named))
+      return;
+    keepFirstDraft(draft, signedIn);
+    // As the one shown, or its name, changes: what is typed is kept as it is typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keepsStart, startShown, draft.named, openedOn]);
   // A first setup that lost the connection: after a while, Try again.
   const waitingForEngine =
     first &&
@@ -988,6 +1050,7 @@ export function NewBot({
         ...was,
         account: value,
         preset,
+        named: nameAt(value),
         chosenOn: homeId ? accounts.readOn : null,
         model,
         effort: nextProvider ? firstEffort(next, nextProvider, model, effort) : null,
@@ -1023,7 +1086,7 @@ export function NewBot({
     admin &&
     homeId === original &&
     showAccounts &&
-    (draft.account === null || onlySuggested(draft)) &&
+    ((draft.account === null && draft.named === undefined) || onlySuggested(draft)) &&
     accounts.status === "ready"
       ? startingPlan(accounts, computer, clock)
       : null;
@@ -1034,7 +1097,7 @@ export function NewBot({
   const listedChoice =
     showAccounts &&
     accounts.status === "ready" &&
-    accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
+    accounts.accounts.some((a) => a.id === draft.account && newBotState(a, computer) === null);
   /** Why this bot can't ask before changes, while it is to: Create waits for it. */
   const cantAsk =
     canAskFirst && permitted === "ask"
@@ -1234,7 +1297,7 @@ export function NewBot({
           (each) =>
             each.id === choices.account &&
             each.provider === choices.provider &&
-            engineState(each, computer) === null,
+            newBotState(each, computer) === null,
         )
       )
         return null;
@@ -1517,7 +1580,7 @@ export function NewBot({
   const elsewhere = connection.gatewayId !== null && connection.gatewayId !== openedOn;
   const unconfirmed = held && !preparing && !finishing && !elsewhere;
   const cannotGo = costs ? costChangedWords(name) : choiceGoneWords(name);
-  const unconfirmedLine = heldUsable || !ready ? unconfirmedWords(name) : cannotGo;
+  const unconfirmedLine = heldLost ? cannotGo : unconfirmedWords(name);
 
   const notCreated = createRefused && !preparing && (
     <Note tone="danger" testId="create-not-sent">
@@ -1607,6 +1670,29 @@ export function NewBot({
         if (requestAgentsPage(agent, "new-bot")) onClose();
       }
     : undefined;
+  // The one chosen is signed out: its own page signs it in, and what was typed is kept meanwhile.
+  const signInTo = (chosen: GatewayAccount | null, anyReady: boolean) =>
+    canSetUp &&
+    !held &&
+    chosen !== null &&
+    newBotState(chosen, computer) === "Not signed in" &&
+    !awaitsLook(chosen, computer) &&
+    // With none ready, an agent's own is signed in from the list of agents.
+    (anyReady || !isAgentsOwn(chosen)) && (
+      <button
+        type="button"
+        className="button"
+        data-size="lg"
+        onClick={() => {
+          const opened = isAgentsOwn(chosen)
+            ? requestAgentsPage(chosen.provider as EngineAgentKind, "new-bot")
+            : requestProvidersPage(chosen.id);
+          if (opened) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.signIn}
+      </button>
+    );
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -1798,12 +1884,14 @@ export function NewBot({
     const firstAccount =
       firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
     const line = offered
-      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ??
-        (firstOpenCode && firstModelId === null && !held
-          ? firstShown
-            ? "OpenCode no longer lists that model at that cost. Choose a model again."
-            : "Choose a model for this bot."
-          : null))
+      ? firstGone && !held && draft.named !== undefined && candidates.length > 0
+        ? goneLine(draft.named)
+        : (engineCreateLine(firstAccount, candidates.length > 0, computer, nameOf(firstAccount)) ??
+          (firstOpenCode && firstModelId === null && !held
+            ? firstShown
+              ? "OpenCode no longer lists that model at that cost. Choose a model again."
+              : "Choose a model for this bot."
+            : null))
       : null;
     foot = (
       <>
@@ -1850,7 +1938,12 @@ export function NewBot({
             {line}
           </p>
         )}
-        {offered && candidates.length === 0 && !preparing && setUpAgents}
+        {offered &&
+          !preparing &&
+          (signInTo(firstAccount, candidates.length > 0) ||
+            (candidates.length === 0 &&
+              !accounts.accounts.some((each) => awaitsLook(each, computer)) &&
+              setUpAgents))}
       </>
     );
   } else if (step === "look") {
@@ -1943,12 +2036,16 @@ export function NewBot({
     const loading = accounts.status === "loading" || accounts.status === "idle";
     // Why Create is off for want of an account that can answer.
     const chosenAccount = accounts.accounts.find((each) => each.id === draft.account) ?? null;
-    const anyReady = accounts.accounts.some((each) => engineState(each, computer) === null);
+    const anyReady = accounts.accounts.some((each) => mayAnswer(each, computer));
+    const wentAway =
+      chosenAccount === null && anyReady && !held && draft.named !== undefined
+        ? goneLine(draft.named)
+        : null;
     const line =
       !loading &&
       accounts.accounts.length > 0 &&
-      (chosenAccount !== null || (draft.account === null && !anyReady))
-        ? engineCreateLine(chosenAccount, anyReady, computer)
+      (chosenAccount !== null || draft.account !== null || wentAway !== null || !anyReady)
+        ? (wentAway ?? engineCreateLine(chosenAccount, anyReady, computer, nameOf(chosenAccount)))
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
     const listed = provider !== null && modelsOf(offered, provider).length > 1;
@@ -2258,7 +2355,9 @@ export function NewBot({
             {line}
           </p>
         )}
-        {!loading && accounts.accounts.length > 0 && !anyReady && setUpAgents}
+        {!loading &&
+          accounts.accounts.length > 0 &&
+          (signInTo(chosenAccount, anyReady) || (!anyReady && setUpAgents))}
         {!canSubmitHere && engineWait("reconnecting")}
       </>
     );

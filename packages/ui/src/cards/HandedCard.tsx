@@ -4,7 +4,7 @@
 // has no row of its own there (`withoutCardAnswers`). While that bot works, its task's
 // row in the list says whether it waits on the person: its questions and approvals are answered
 // here (BotRequests.tsx).
-import type { ClawtrateState, HandedTo, Task, TranscriptItem } from "@clawtrate/core";
+import type { HandedTo, Task, TranscriptItem } from "@clawtrate/core";
 import { Fragment, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
@@ -15,7 +15,14 @@ import { writtenBy } from "../whose.ts";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { useCardEnv, type CardEnv } from "./context.tsx";
 import { BotWords, LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
-import { botFor, clockOf as clock, conversationLine, firstLineOf, spokenLine } from "./model.ts";
+import {
+  botFor,
+  clockOf as clock,
+  conversationLine,
+  firstLineOf,
+  listedTask,
+  spokenLine,
+} from "./model.ts";
 import { Glyph } from "./parts.tsx";
 
 /** What the card says has become of the message. */
@@ -51,10 +58,6 @@ export const HANDED_WORDS = {
   noReply: (bot: string) => `${bot}'s run finished without a reply.`,
   open: (bot: string) => `Open in ${bot}`,
 } as const;
-
-/** The task the message opened, as the list here holds it: absent where it isn't listed. */
-const listedTask = (state: ClawtrateState, botId: string, key: string): Task | undefined =>
-  state.tasksByBot[botId]?.find((task) => task.key === key);
 
 /** What a task's status is while something works in it, or is about to. */
 const WORKS: ReadonlySet<Task["status"]> = new Set(["queued", "running", "waiting"]);
