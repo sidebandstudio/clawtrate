@@ -246,6 +246,19 @@ for (const [size, theme] of [
       await sheet.getByRole("button", { name: "Cancel" }).click();
       await expect(sheet).toHaveCount(0);
       await expect(settings.getByTestId("describe-team")).toBeFocused();
+      // With words of the person's own it asks first, starting on the answer that keeps them.
+      await settings.getByTestId("describe-team").click();
+      await sheet.getByRole("textbox").fill("Find a flat");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+      await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await shot(page, "describe-discard");
+      await page.keyboard.press("Escape");
+      await expect(sheet.getByRole("textbox")).toHaveValue("Find a flat");
+      await page.keyboard.press("Escape");
+      await question.getByRole("button", { name: "Discard" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(settings.getByTestId("describe-team")).toBeFocused();
     });
 
     test("#4322: Edit team changes the lead, and Remove team can be undone", async ({ page }) => {
@@ -796,7 +809,7 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Compare flats and bring me three");
   });
 
-  test("#5506: a description takes the place of the last one left as it was, nothing else does, and it goes after a draft", async ({
+  test("#5912: a second description goes after the first one, nothing takes either away, and the same one goes in once", async ({
     page,
   }) => {
     const settings = await open(page, "dark", "one");
@@ -812,14 +825,18 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Find a flat");
     await again();
     await describe(settings, "Find a house");
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
-    // Only a description does: neither an empty one nor a change to a team takes it away.
+    const both = /^Set up a bot team: Find a flat\s+Set up a bot team: Find a house$/;
+    await expect(box).toHaveValue(both);
+    await again();
+    await describe(settings, "Find a house");
+    await expect(box).toHaveValue(both);
+    // Neither an empty one nor a change to a team takes them away.
     await again();
     await describe(settings);
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await again();
     await settings.getByTestId("ask-team-change").click();
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await box.fill("Half a thought");
     await again();
     await describe(settings, "Find a boat");
@@ -1083,6 +1100,13 @@ test.describe("bot teams, one size", () => {
       await page.evaluate(() => (window as unknown as ChatFixture).clawtrateFixture.releaseRail());
       await settle(page);
       await expect(page.getByTestId("bot-teams")).toBeVisible();
+      if (!target) {
+        // The description is in no chat: its sheet asks before it goes.
+        await page.keyboard.press("Escape");
+        const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+        await question.getByRole("button", { name: "Discard" }).click();
+        await expect(question).toHaveCount(0);
+      }
       await escapeSettings(page);
       await expect(box).toHaveValue("Still working on this");
       if (target) {

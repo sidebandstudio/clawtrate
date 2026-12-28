@@ -5,6 +5,7 @@ import {
   initialAccountsState,
   initialRoutinesState,
   initialState,
+  botMainConversationKey,
   type Bot,
   type BotTeam,
   type BridgeCommand,
@@ -15,7 +16,7 @@ import {
   type Routine,
   type Task,
 } from "@clawtrate/core";
-import { createElement, useState } from "react";
+import { createElement, useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openedDraft, openSuggested } from "../src/bots/first-request-window.ts";
 import { recall, remember } from "../src/bots/memory.ts";
@@ -25,6 +26,7 @@ import { TeamProposal } from "../src/bots/TeamProposal.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext } from "../src/cards/context.tsx";
 import { forgetRemovedSheets, forgetSheets } from "../src/kept-sheets.ts";
+import { takeLinkWords } from "../src/link-words.ts";
 import { newDraft } from "../src/routines/draft.ts";
 import { Editor, type EditorTarget } from "../src/routines/Editor.tsx";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
@@ -534,6 +536,147 @@ describe("a bot team's sheet", () => {
     ]);
     expect(back.text()).toContain("It changed.");
     expect(back.text()).toContain("Shared goal: Sell two homes");
+  });
+});
+
+const GOAL = "Find prospects, check the fit and draft introductions. Don't send anything.";
+/** Bot teams with its Describe a team, and the chats it opened: Settings closes with the first. */
+const teamsPage = async (
+  state = stateOf(),
+  answer?: (command: BridgeCommand) => Promise<unknown>,
+  stays = false,
+) => {
+  const opened: string[] = [];
+  const Settings = () => {
+    const [shown, setShown] = useState(true);
+    const go = useCallback((to: string) => {
+      opened.push(to);
+      setShown(stays);
+    }, []);
+    const goTask = useCallback((_id: string, key: string) => go(key), [go]);
+    return shown
+      ? createElement(BotTeamsSection, { announce: () => {}, onOpenBot: go, onOpenTask: goTask })
+      : null;
+  };
+  const page = await show(() => createElement(Settings), state, answer);
+  const sheet = () => page.byId("describe-team-sheet");
+  return { ...page, opened, sheet, open: () => page.press("Describe a team") };
+};
+
+describe("Describe a team", () => {
+  for (const [way, take] of [ESCAPE, CLOSE, CANCEL]) {
+    it(`#5912: ${way} on Describe a team asks before a description goes`, async () => {
+      const page = await teamsPage();
+      await page.open();
+      await page.type(GOAL, "Find a flat");
+      await take(page);
+      expect(page.asks()).toBe(true);
+      expect(page.text()).toContain("Your description isn't in a chat yet.");
+      await page.press("Keep editing");
+      expect(page.asks()).toBe(false);
+      expect(page.value(GOAL)).toBe("Find a flat");
+      await take(page);
+      await page.press("Discard");
+      expect(page.sheet()).toHaveLength(0);
+      await page.open();
+      expect(page.value(GOAL)).toBe("");
+    });
+
+    it(`#5912: ${way} closes Describe a team at once with nothing written, or an example left as it is`, async () => {
+      const page = await teamsPage();
+      for (const example of [null, "Real estate"]) {
+        await page.open();
+        if (example) await page.press(example);
+        await take(page);
+        expect(page.asks()).toBe(false);
+        expect(page.sheet()).toHaveLength(0);
+      }
+    });
+  }
+
+  it("#5912: a description is there again after its computer went away, on that engine only", async () => {
+    const page = await teamsPage();
+    await page.open();
+    await page.type(GOAL, "Find a flat");
+    await page.now(stateOf(AWAY));
+    expect(page.sheet()).toHaveLength(0);
+    await leaveAll();
+    const other = await teamsPage(stateOf({ gatewayId: "e2" }));
+    await other.open();
+    expect(other.value(GOAL)).toBe("");
+    await leaveAll();
+    const back = await teamsPage();
+    await back.open();
+    expect(back.value(GOAL)).toBe("Find a flat");
+  });
+
+  it("#5912: a description that went to a new chat isn't kept, and one that didn't is", async () => {
+    for (const made of [false, true]) {
+      const task = { key: "t9", botId: "pip", title: "New task", status: "idle", noMessages: true };
+      const page = await teamsPage(stateOf(), ({ type }) =>
+        type !== "newTask"
+          ? new Promise(() => {})
+          : made
+            ? Promise.resolve({ key: "t9" })
+            : Promise.reject(new Error("Busy.")),
+      );
+      await page.open();
+      await page.type(GOAL, "Find a flat");
+      await page.press("Open a new chat");
+      if (made) await page.now(stateOf({}, { tasksByBot: { pip: [task as Task] } }));
+      expect(page.opened).toEqual(made ? ["t9"] : []);
+      await leaveAll();
+      const back = await teamsPage();
+      await back.open();
+      expect(back.value(GOAL)).toBe(made ? "" : "Find a flat");
+      await leaveAll();
+    }
+  });
+
+  it("#5912: a description in a chat isn't kept again, however often its sheet is drawn before it goes", async () => {
+    for (const fresh of [false, true]) {
+      const page = await teamsPage(
+        stateOf(),
+        ({ type }) => (type === "newTask" ? Promise.resolve({ key: "t9" }) : new Promise(() => {})),
+        true,
+      );
+      await page.open();
+      await page.type(GOAL, "Find a flat");
+      const task = { key: "t9", botId: "pip", title: "New task", status: "idle", noMessages: true };
+      const listed = stateOf({}, { tasksByBot: { pip: [task as Task] } });
+      if (fresh) await page.press("Open a new chat");
+      else await page.submit();
+      await page.now(listed);
+      expect(page.opened).toEqual([fresh ? "t9" : "pip"]);
+      expect(page.sheet()).toHaveLength(1);
+      await page.now({ ...listed });
+      await leaveAll();
+      takeLinkWords("e1", botMainConversationKey("pip", undefined));
+      const back = await teamsPage();
+      await back.open();
+      expect(back.value(GOAL)).toBe("");
+      await leaveAll();
+    }
+  });
+
+  it("#5912: a second description never takes the place of the first in the message box, and nothing is kept of one that is in a chat", async () => {
+    const describeOne = async (goal: string) => {
+      const page = await teamsPage();
+      await page.open();
+      expect(page.value(GOAL)).toBe("");
+      await page.type(GOAL, goal);
+      await page.submit();
+      expect(page.opened).toEqual(["pip"]);
+      await leaveAll();
+      return takeLinkWords("e1", botMainConversationKey("pip", undefined));
+    };
+    const first = await describeOne("Find a flat");
+    const second = await describeOne("Find a house");
+    expect(second?.text).toBe("Set up a bot team: Find a house");
+    // The same one again is left alone; another goes after what is there.
+    expect(second?.once).toBe(true);
+    expect(second?.onlyEmpty).toBeUndefined();
+    expect(second?.over).not.toContain(first!.text);
   });
 });
 
