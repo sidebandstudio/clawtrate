@@ -8,10 +8,13 @@ import { APPS_OFF_TEXT, appsAskedOff } from "../../../packages/engine/src/apps/o
  */
 export function appScripts(archive: string): string[] {
   uncache(archive);
-  return listPackage(archive, { isPack: false })
-    .map((path) => path.replaceAll("\\", "/").replace(/^\//, ""))
-    .filter((path) => /^out\/main\/.+\.js$/.test(path))
-    .map((path) => extractFile(archive, path).toString("utf8"));
+  return (
+    listPackage(archive, { isPack: false })
+      // Each is read by the name it is listed under, which on Windows has backslashes.
+      .map((path) => path.replace(/^[\\/]/, ""))
+      .filter((path) => /^out[\\/]main[\\/].+\.js$/.test(path))
+      .map((path) => extractFile(archive, path).toString("utf8"))
+  );
 }
 
 /**
