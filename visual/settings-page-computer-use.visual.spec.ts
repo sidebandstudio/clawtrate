@@ -158,8 +158,10 @@ const session = (page: Page, running = true) =>
             ...state,
             tasksByBot: {
               ...state.tasksByBot,
-              otto: state.tasksByBot.otto!.map(({ usesMac: _, ...each }) =>
-                on && each.key === other ? { ...each, usesMac: true as const } : each,
+              otto: state.tasksByBot.otto!.map(({ usesMac: _, sawMac: _saw, ...each }) =>
+                on && each.key === other
+                  ? { ...each, usesMac: true as const, sawMac: true as const }
+                  : each,
               ),
             },
           };

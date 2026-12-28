@@ -1193,7 +1193,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
-            ...(task.id === usedIn && { usesMac: true as const }),
+            ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
           }));
     const told = changesMac(connection) ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
