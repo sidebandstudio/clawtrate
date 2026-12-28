@@ -317,6 +317,32 @@ test.describe("apps, desktop", () => {
     ]);
   });
 
+  test("#6634: switching access back to Off while the grant is being read revokes it", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await more(page, "Workouts", "Who can use it…");
+    const otto = page.getByTestId("app-access").getByRole("button", { name: /^Otto/ });
+    await expect(otto).toContainText("Off");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = (command) => {
+        if (command.type !== "readApp") return invoke(command);
+        fixture.invoke = invoke;
+        return new Promise(() => {});
+      };
+    });
+    await pickFrom(otto, "Can change");
+    await pickFrom(otto, "Off");
+    expect(await sent(page, "setAppAccess")).toMatchObject([
+      { level: "change" },
+      { level: "none" },
+    ]);
+    await expect(otto).toContainText("Off");
+  });
+
   test("#6634: the access sheet reads the levels again after a reconnect", async ({ page }) => {
     await openFixture(page, "scene=main&apps=some");
     await row(page, "Workouts").click();
