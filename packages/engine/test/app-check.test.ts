@@ -11,7 +11,7 @@ import {
 } from "../../../tools/sample-apps.ts";
 import { checkApp } from "../src/tools/app-check.ts";
 import { browserPath, previewsRunning } from "../src/tools/page-preview.ts";
-import { compileSource } from "../src/tools/page.ts";
+import { compileSource, runtime } from "../src/tools/page.ts";
 import type { AppCollection, AppValues } from "../src/wire/frames.ts";
 
 const SETS: AppCollection[] = [
@@ -422,7 +422,7 @@ it.skipIf(!browserPath())(
     const jobs = Array.from({ length: 3 }, () =>
       checkApp({ page, collections: [], sample: {} }, new AbortController().signal),
     );
-    await new Promise((resolve) => setImmediate(resolve));
+    await runtime();
     const active = previewsRunning();
     const results = await Promise.all(jobs);
     expect(active).toBe(2);
@@ -440,11 +440,12 @@ it.skipIf(!browserPath())(
       import {Stepper} from "clawtrate/app";
       export default function App() {
         const [n,set] = useState(1234567890123);
-        return <main><Stepper label="Count" value={n} onChange={set} step={n < 1 ? 0.1 : 1}/><p>{n} units</p></main>
+        return <main><Stepper label="Count" value={n} onChange={set} step={n === 0 ? 1e-13 : n < 1 ? 0.1 : 1}/><p>{n} units</p></main>
       }`,
       {
         check: `await press("Increase Count"); await see("1234567890124 units");
-        await fill("Count",0.2); await press("Increase Count"); await see("0.3 units");`,
+        await fill("Count",0.2); await press("Increase Count"); await see("0.3 units");
+        await fill("Count",0); await press("Increase Count"); await see("1e-13 units");`,
       },
     );
     expect(result.problems).toEqual([]);

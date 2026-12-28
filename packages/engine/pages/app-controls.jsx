@@ -18,7 +18,10 @@ export function dayText(day) {
 export function Stepper({ label, value, onChange, step = 1, min = 0 }) {
   const move = (delta) => {
     const next = Number(value) + delta;
-    onChange(Math.max(min, Number.isInteger(delta) ? next : Number(next.toFixed(12))));
+    const rounded = Number(next.toFixed(12));
+    const noise =
+      !Number.isInteger(delta) && Math.abs(next - rounded) <= Math.abs(next) * Number.EPSILON;
+    onChange(Math.max(min, noise ? rounded : next));
   };
   return (
     <div className="step">
