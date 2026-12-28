@@ -2383,6 +2383,12 @@ Run now never moves the schedule or costs a planned run (#6701). Only planned ru
 
 A scheduled brief also skips as `skipped-busy` when its chat has a retry waiting for a usage reset or queued to run. Its record says “A retry is waiting in this chat.” The retry stays in place. Running the brief by hand still sends a new message, which cancels the pending retry as usual. Other routines keep that same rule for both manual and scheduled runs.
 
+**Run now from a missed notice.** The Mac asks for the complete routine with `checkin.get` and `review: true`. Only this read can return a `runGuard`, a string of 64 lowercase hexadecimal characters. A routine marked `cantReword` or one whose saved chat is unavailable has no guard. Without it the notice cannot start work.
+
+The app sends `checkin.run.reviewed` with `{ checkInId, runGuard, pastWeekLimit? }`. It requires the same permissions as `checkin.run` and reports the same outcome. In the same write that starts the run, the engine checks the routine id, bot, name, full instruction, schedule, brief settings, speaker and destination against what the person saw. An edit or a different chat requires another review. A missing routine or an unavailable chat starts nothing. A pause or an advance of the clock alone leaves the review valid. A manual run leaves the schedule and pause state intact.
+
+A repeat with the same command id must carry the same review and fields. Never fall back to an ordinary run when the engine cannot check the review.
+
 Run now (`checkin.run`) is taken whether it sends the routine's message or is skipped as `skipped-busy`, and its `result` says which with `runOutcome`: `sent` or `skipped-busy`, read from the command's own `checkin.ran`. A repeat under the same id answers from the first one's events. Once the record no longer keeps them, the field is left out, as it is from an engine before it. The app then says the run isn't confirmed, and never sends another command to find out.
 
 On the first of consecutive missed runs, the routine posts one system message in its chat. Both `message.sent` and the saved message keep `checkInId` and `text` and add `missedRun` with `kind: "routine-missed"`, the routine's `name` at the time, the scheduled instant `dueAt` in Unix milliseconds and the schedule's `timeZone`. The engine also records the local year, month, day, hour and minute encoded with `Date.UTC` as `wallAt`. A reader without the zone can show the scheduled date and clock time from these fields. It cannot tell whether that date is today in the routine's zone.
