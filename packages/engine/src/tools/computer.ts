@@ -747,7 +747,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             }
             if (prepare) {
               if (result.status === "ready") continue;
-              break;
+              if (result.status !== "locked" && result.status !== "display") break;
+              // The setup frame never came, so it is still due once the Mac is there again.
+              missing = "recording";
             }
             if (result.status === "person") {
               const typed = typedSoFar(action, result);
@@ -773,11 +775,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           // Asking again after a grant would type the first part twice.
           if (result.typed) break;
           // Before its first picture nothing was done on the Mac, so the call can wait for it.
-          if (
-            waits &&
-            run.needsPicture === "setup" &&
-            (result.status === "locked" || result.status === "display")
-          ) {
+          if (waits && !run.saw && (result.status === "locked" || result.status === "display")) {
             await blocked(result.status, words[result.status]);
             result = await host.perform({ action: "check" }, signal);
             continue;

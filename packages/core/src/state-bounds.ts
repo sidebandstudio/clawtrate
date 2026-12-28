@@ -238,6 +238,7 @@ import type {
   ReplyReference,
   AnsweredQuestion,
   SendLimits,
+  JobsOn,
   Task,
   TaskAsking,
   TaskAskingAction,
@@ -552,6 +553,8 @@ export const MAX_GOOGLE_ACCOUNTS = 32;
 /** Slack and Discord links Settings lists, everyone's together. */
 export const MAX_SERVICE_LINKS = 64;
 export const MAX_LISTED_TASKS = 500;
+/** Jobs running at once across bots: the engine's `MAX_SESSIONS`. */
+export const MAX_RUNNING_JOBS = 16;
 /** Approvals no followed task shows (also `MAX_UNROUTED_APPROVALS`). */
 export const MAX_UNROUTED = 16;
 /** Task creations kept until settled. */
@@ -1910,6 +1913,17 @@ const bot = flagged<Bot>()({
   runsADay: NUMBER,
   weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
   usedAt: NUMBER,
+  // What the engine gives: a subscription's id is a UUID or its agent's kind, and its name has at
+  // most 60 characters (`SUBSCRIPTION_NAME_MAX_CHARS`), escaped.
+  jobsOn: list(
+    MAX_RUNNING_JOBS,
+    object<JobsOn>()({
+      id: id(64),
+      removed: object<NonNullable<JobsOn["removed"]>>()({ agent: ENUM, name: text(60 * 2 + 2) }),
+      tasks: list(MAX_RUNNING_JOBS, ID, { pool: "jobs" }),
+    }),
+    { pool: "jobsOn" },
+  ),
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
@@ -2628,7 +2642,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     by: object<NonNullable<ClawtrateState["deviceJoined"]>["by"]>()({ name: NAME, you: FLAG }),
   }),
   discovery,
-  bots: list(MAX_BOTS, bot),
+  bots: list(MAX_BOTS, bot, { pools: { jobsOn: MAX_RUNNING_JOBS, jobs: MAX_RUNNING_JOBS } }),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),
   taskNews: list(MAX_LISTED_TASKS, ID),
   transcripts: map(MAX_TRACKED_TASKS, MAX_ID_CHARS, TRANSCRIPT),

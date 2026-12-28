@@ -322,6 +322,31 @@ it("#6634: a removed app goes for good after 30 days, and so does an older chang
   expect(s.records(kept).records).toHaveLength(1);
 });
 
+it("#6634: a cleanup that fails is tried again a minute later", async () => {
+  const s = await appSetUp();
+  const clock = manualClock();
+  const removed = s.make();
+  s.ok("app.remove", { appId: removed });
+  const record = s.record();
+  const uploads = createUploads({
+    ...{ record, files: createFileStore(tempDir("app-files-")), sweep: () => {} },
+    ...{ home: tempDir("app-home-"), clock },
+  });
+  onTestFinished(() => uploads.close());
+  const { commit } = record;
+  const tried: string[] = [];
+  vi.spyOn(record, "commit").mockImplementation((given) => {
+    tried.push(given.kind);
+    if (tried.length === 1) throw new Error("database or disk is full");
+    return commit.call(record, given);
+  });
+  clock.advance(30 * 24 * 60 * 60 * 1000 + 60_000);
+  expect(s.read("apps.removed", {})).toMatchObject({ apps: [{ id: removed }] });
+  clock.advance(60_000);
+  expect(tried).toEqual(["apps.expire", "apps.expire"]);
+  expect(s.read("apps.removed", {})).toEqual({ apps: [] });
+});
+
 it("#6634: a bot moves only after its apps, including pages from chats, are deleted for good", async () => {
   const from = await otherComputer();
   const taskId = from.chat("Lifts");

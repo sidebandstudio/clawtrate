@@ -1,0 +1,240 @@
+// A chat reopened where it was being read asks for the messages before what it shows, and goes back
+// to that line once they are read. A notification chosen meanwhile shows its reply, and keeps it in
+// view when they come (#6600). Through the real window; the chat's scroller is a stand-in whose
+// messages are all one height. The same in a browser is in visual/reading-kept.visual.spec.ts.
+import {
+  emptyActivity,
+  initialState,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type NoticeTarget,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { draftScopeOf } from "../src/legacy-drafts.ts";
+import { chatOn, keepLastRead } from "../src/return-place.ts";
+import { Shell } from "../src/Shell.tsx";
+import { act, create, setUpRailWorld, storage, waitUntil } from "./rail-harness.ts";
+
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+setUpRailWorld();
+
+const ROW = 100;
+const VIEW = 400;
+/** What the page has of an element here: where it is, and nothing in or around it. */
+class Part extends EventTarget {
+  parentElement = null;
+  firstElementChild = null;
+  lastElementChild = null;
+  isConnected = true;
+  closest(_: string): unknown {
+    return null;
+  }
+  querySelector(_: string): unknown {
+    return null;
+  }
+  querySelectorAll() {
+    return [];
+  }
+  getBoundingClientRect() {
+    return { top: 0, bottom: VIEW, height: VIEW, width: 600 };
+  }
+}
+class Chat extends Part {
+  ids: string[] = [];
+  clientHeight = VIEW;
+  #top = 0;
+  get scrollHeight() {
+    return Math.max(VIEW, this.ids.length * ROW);
+  }
+  get scrollTop() {
+    return this.#top;
+  }
+  set scrollTop(top: number) {
+    this.#top = Math.min(Math.max(top, 0), this.scrollHeight - VIEW);
+  }
+  override querySelector(selector: string) {
+    const at = this.ids.findIndex((id) => selector === `[data-item="${id}"]`);
+    if (at < 0) return null;
+    const top = at * ROW - this.scrollTop;
+    return Object.assign(new Part(), {
+      getBoundingClientRect: () => ({ top, bottom: top + ROW, height: ROW, width: 600 }),
+    });
+  }
+  /** The messages wholly in view, from the top. */
+  shown() {
+    return this.ids.filter(
+      (_, at) => at * ROW >= this.scrollTop && (at + 1) * ROW <= this.scrollTop + VIEW,
+    );
+  }
+}
+
+beforeAll(() => {
+  const element = () => ({ style: {}, dataset: {}, append: () => {}, remove: () => {} });
+  Object.assign(globalThis.document, { createElement: element, querySelectorAll: () => [] });
+  Object.assign(globalThis.window, { dispatchEvent: () => true });
+  vi.stubGlobal("Element", Part);
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+
+const ON = "engine-1";
+const KEY = "otto-main";
+const READ = { gatewayId: ON, target: 1, connectedAt: 9 };
+const said = (id: string): TranscriptItem => ({
+  ...{ id, messageId: id, role: "assistant", timestamp: 1, model: null },
+  blocks: [{ kind: "text", text: `${id} is filed.`, messageId: id }],
+});
+const named = (name: string) => Array.from({ length: 10 }, (_, n) => said(`${name}-${n}`));
+
+let end = async () => {};
+afterEach(() => end());
+
+/** Otto's chat reopened on its newest messages, left before at one that is still to be read. */
+async function reopened() {
+  storage.set("clawtrate.selection", JSON.stringify({ bot: "otto", task: KEY }));
+  let items = named("later");
+  let hasMore = true;
+  const chat = new Chat();
+  const state = (): ClawtrateState => {
+    chat.ids = items.map(({ id }) => id);
+    return {
+      ...initialState,
+      connection: {
+        ...initialState.connection,
+        ...READ,
+        ...{ status: "connected", gatewayUrl: "ws://engine.example/ws", serverVersion: "1.5.0" },
+        ...{ canOperate: true, engine: true, computer: "this Mac" },
+      },
+      discovery: {
+        ...initialState.discovery,
+        ...{ status: "ready", partial: false, tasksRead: READ, botsRead: READ },
+      },
+      bots: [
+        {
+          ...{ id: "otto", name: "Otto", emoji: null, avatarUrl: null, theme: null, model: null },
+          ...{ isDefault: false, createdAt: 5 },
+        },
+      ],
+      tasksByBot: {
+        otto: [
+          {
+            ...{ key: KEY, botId: "otto", sessionId: KEY, title: "Main", preview: null },
+            ...{ updatedAt: 1, status: "idle", unread: false, isMain: true },
+          },
+        ],
+      },
+      transcripts: {
+        [KEY]: {
+          ...emptyActivity,
+          ...{ linkedRuns: {}, interSession: [], mcpTools: {}, sessionKey: KEY, status: "ready" },
+          ...{ items, error: null, hasMore, live: null, loadedAt: 100 },
+        },
+      },
+    };
+  };
+  let now = state();
+  keepLastRead(chatOn(draftScopeOf(now.connection), KEY), { item: "earlier-3", offset: 0 }, "");
+  const listeners = new Set<(state: ClawtrateState) => void>();
+  let choose!: (target: NoticeTarget) => void;
+  let arrived!: () => void;
+  const page = new Promise<void>((done) => (arrived = done));
+  let asked = 0;
+  const bridge = {
+    send: async (command: BridgeCommand) => {
+      if (command.type !== "loadEarlier") return;
+      asked += 1;
+      await page;
+    },
+    invoke: () => new Promise(() => {}),
+    getState: () => now,
+    subscribe: (listener: (state: ClawtrateState) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    info: { kind: "desktop", readOnly: false },
+    notifications: {
+      get: () => new Promise(() => {}),
+      subscribe: () => () => {},
+      showing: () => {},
+      onOpen: (listener: typeof choose) => {
+        choose = listener;
+        return () => {};
+      },
+    },
+  } as unknown as ClawtrateBridge;
+  const draw = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(Shell, {
+        ...{ state: now, info: { readOnly: false }, theme: "dark", bubbles: "on" },
+        ...{ onTheme: () => {}, onBubbles: () => {}, onOpenSettings: () => {} },
+      } as never),
+    });
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(draw(), {
+      createNodeMock: ({ type, props }: { type: unknown; props: Record<string, unknown> }) =>
+        type === "span" && props.hidden === true ? { closest: () => chat } : null,
+    });
+  });
+  end = () => act(async () => tree.unmount());
+  const changed = () => {
+    now = state();
+    for (const listener of listeners) listener(now);
+    tree.update(draw());
+  };
+  await waitUntil(() => asked === 1, "the earlier page to be asked for");
+  return {
+    chat,
+    replies: (id: string) =>
+      act(async () => {
+        items = [...items, said(id)];
+        changed();
+      }),
+    chooses: () =>
+      act(async () =>
+        choose({ gatewayId: ON, botId: "otto", taskKey: KEY, sessionId: KEY, card: null }),
+      ),
+    earlierPage: () =>
+      act(async () => {
+        items = [...named("earlier"), ...items];
+        hasMore = false;
+        changed();
+        arrived();
+      }),
+  };
+}
+
+it("#6600: a reply's notification chosen in its open chat keeps the reply in view when the earlier messages come", async () => {
+  const { chat, replies, chooses, earlierPage } = await reopened();
+  await replies("reply");
+  await chooses();
+  expect(chat.shown()).toContain("reply");
+  await earlierPage();
+  expect(chat.shown()).toContain("reply");
+  // The chat still follows what its bot says next.
+  await replies("another");
+  expect(chat.shown()).toContain("another");
+});
+
+it("#6600: with no notification chosen, the earlier messages bring back the line the chat was left at", async () => {
+  const { chat, replies, earlierPage } = await reopened();
+  await replies("reply");
+  expect(chat.shown()).toContain("reply");
+  await earlierPage();
+  expect(chat.shown()[0]).toBe("earlier-3");
+});

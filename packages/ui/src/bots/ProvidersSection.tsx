@@ -45,6 +45,7 @@ import {
   botNames,
   botsOn,
   isAgentsOwn,
+  jobsThere,
   movesTo,
   nameProblem,
   planWord,
@@ -104,7 +105,7 @@ export function useProvidersSection({
     void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
-  const { engineAgents, usage, botHomes } = useClawtrateState();
+  const { engineAgents, usage, botHomes, tasksByBot } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
   // The ask this page was last opened for, once; its way back holds until the page is left.
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -592,6 +593,17 @@ export function useProvidersSection({
     };
     // Its bots move where new bots start, named before the press, in the same write as the removal.
     const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
+    // The jobs that began on it finish there, also of a bot that has moved off it since.
+    const running = bots.flatMap((bot) => {
+      const there = bot.jobsOn?.find((each) => each.id === account.subscription);
+      const tasks = jobsThere(tasksByBot[bot.id] ?? [], there);
+      return tasks.length === 0
+        ? []
+        : W.keepsRunning(bot.name, tasks, providerName(account, accounts.accounts));
+    });
+    const moves =
+      to && (running.length > 0 ? W.newWorkTo : W.movesTo)(on, providerName(to, accounts.accounts));
+    const becomes = [...running, ...(moves ? [moves] : [])];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);
@@ -820,7 +832,7 @@ export function useProvidersSection({
             <div className="settings-card-row">
               <span className="settings-card-text">
                 <small id="b-subscription-moves" className="b-subscription-moves">
-                  {W.movesTo(on, providerName(to, accounts.accounts))}
+                  {becomes.join(" ")}
                 </small>
               </span>
               {removeButton("b-subscription-moves")}
@@ -830,11 +842,11 @@ export function useProvidersSection({
         {asking && (
           <Confirm
             title={W.removeTitle(providerName(account, accounts.accounts))}
-            text={
-              to === undefined
-                ? W.keepsFolders(where)
-                : `${W.movesTo(on, providerName(to, accounts.accounts))} ${W.keepsFolders(where)}`
-            }
+            text={[
+              ...becomes,
+              ...(connection.waitsAsSent === true ? [W.waitingAsks] : []),
+              W.keepsFolders(where),
+            ].join(" ")}
             action={W.remove}
             busy={busy}
             fallbackFocus={PAGE_TITLE}
