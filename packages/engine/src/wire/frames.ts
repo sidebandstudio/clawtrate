@@ -2810,7 +2810,18 @@ export interface MemoryEntry {
   source: MemorySource;
   /** When it was last saved, or, from "earlier", when its file last changed. */
   updatedAt: number;
+  /** On an item a bot's `remember` saved: the same for as long as it lives, whatever it reads. */
+  entryId?: string;
 }
+
+/**
+ * What `bot.memory.remembered` answers (#6687): the item one call of `remember` saved, as it is now,
+ * `changed` when it reads otherwise than when it was saved; `gone` once it was removed; `unknown`
+ * where the engine can't tell which it is, as for a call from before it kept that.
+ */
+export type RememberedEntry =
+  | { state: "here"; entry: MemoryEntry; changed?: true }
+  | { state: "gone" | "unknown" };
 
 /**
  * One labelled piece of the text a bot's session opens with: the pieces, in order, are that text.

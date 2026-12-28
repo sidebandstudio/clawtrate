@@ -115,6 +115,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "profile.memory.source": "manage",
   // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
   "bot.memory.change": "read",
+  // The item one call of `remember` saved, as it is now (#6687).
+  "bot.memory.remembered": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
   "bot.references": "read",
   // Who last changed each part of what a bot goes by, and who else may, to the owner alone.

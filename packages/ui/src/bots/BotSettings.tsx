@@ -357,6 +357,7 @@ export function BotSettings({
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
   // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
   const [memoryAsked, setMemoryAsked] = useState(0);
+  const [memoryItem, setMemoryItem] = useState<string | null>(null);
   const running = (state.tasksByBot[bot.id] ?? [])
     .filter((task) => task.status === "running")
     .map((task) => task.key)
@@ -396,6 +397,7 @@ export function BotSettings({
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
     if (request.part === "memory") setMemoryAsked(request.seq);
+    setMemoryItem(request.part === "memory" ? file : null);
     setKnowledgeFile(request.part === "knowledge" && file !== null ? { name: file } : null);
     setError(null);
     setPick(null);
@@ -446,6 +448,7 @@ export function BotSettings({
           connection={connection}
           announce={announce}
           onBack={() => go("main", "[data-bs='memory']")}
+          {...(connection.engine && { asked: memoryItem, onAsked: () => setMemoryItem(null) })}
         />
       </div>
     );

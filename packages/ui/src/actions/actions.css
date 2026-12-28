@@ -382,6 +382,13 @@
   margin: 0 0 10px;
 }
 
+.memory-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .action-note {
   margin: 0 0 10px;
   font-size: var(--text-sm);

@@ -22,6 +22,7 @@ import {
   UploadIcon,
 } from "../icons.tsx";
 import { noteFilesChanged } from "../files-read.ts";
+import { noteMemoryChanged } from "../memory/memory-changes.ts";
 import { stillMotion } from "../rail-motion.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { holdWords } from "../unsent-here.ts";
@@ -457,6 +458,7 @@ export function KnowledgePage({
       // Refused or not, the list is what the engine has now: the page open then reads it again.
       answered();
       noteFilesChanged();
+      noteMemoryChanged();
     }
   };
 
@@ -577,6 +579,7 @@ export function KnowledgePage({
       // Refused or not, the list is what the engine has now.
       setReads((n) => n + 1);
       noteFilesChanged();
+      noteMemoryChanged();
       setRemoving(false);
     }
   };

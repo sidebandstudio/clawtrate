@@ -19,7 +19,7 @@ import {
   type MemoryItem,
   notOneItem,
 } from "./items.ts";
-import type { KeptItem, NotesRemoval } from "./rows.ts";
+import type { KeptItem, NotesRemoval, RememberCall } from "./rows.ts";
 import { BOT_FOLDER } from "../bots/bot.ts";
 import {
   folderIdentity,
@@ -58,6 +58,7 @@ import {
   type MemorySource,
   type MemoryUnread,
   type ReferenceOrigin,
+  type RememberedEntry,
   type Task,
 } from "../wire/frames.ts";
 
@@ -370,7 +371,8 @@ function heldNotes(place: MemoryPlace, { taskId }: MemoryFile): void {
 /**
  * Changes one file as `source`, from its text as looked at now: `edit` gives the new text, or
  * undefined to leave it. Refused, with nothing written, when the file changed meanwhile: with
- * `exact`, when any byte of it did.
+ * `exact`, when any byte of it did. `entryId`, asked once `edit` ran, is the lasting id of the item
+ * it writes (`KeptItem.entryId`).
  */
 function change(
   place: MemoryPlace,
@@ -380,6 +382,7 @@ function change(
   source: MemorySource,
   at: number,
   exact: boolean | (() => boolean) = false,
+  entryId?: () => string | undefined,
 ): void {
   const before = look(place, botId, file);
   const next = edit(before.text, before.hash);
@@ -395,7 +398,8 @@ function change(
   if (place.saving === undefined) save();
   else place.saving(file.path, file.scope, save);
   const identity = savedNotes(place, botId, file);
-  place.record.memoryRows().seen(keyOf(botId, file), next, at, { source, at }, identity);
+  const by = { source, at, entryId: entryId?.() };
+  place.record.memoryRows().seen(keyOf(botId, file), next, at, by, identity);
 }
 
 /** A text as one line: how an item is saved, and how a text is matched to an item. */
@@ -425,7 +429,8 @@ function fileFor(scope: MemoryScope, taskId: string): MemoryFile {
 /**
  * Adds `text` to the scope's file as `source`: the item's text as saved, and `existed` when the
  * same item was already there, which then stays as it was. The person saving it again from a
- * reference (`from`) makes it theirs, from that reference: its words stay as they were.
+ * reference (`from`) makes it theirs, from that reference: its words stay as they were. `entryId`: a
+ * new item's lasting id.
  */
 export function remember(
   place: MemoryPlace,
@@ -435,6 +440,7 @@ export function remember(
   text: string,
   source: MemorySource,
   at: number,
+  entryId?: string,
 ): { text: string; existed: boolean } {
   const line = itemText(text);
   const file = fileFor(scope, taskId);
@@ -470,6 +476,8 @@ export function remember(
     },
     source,
     at,
+    false,
+    () => entryId,
   );
   if (saved.existed && source.by === "person" && source.from !== undefined) {
     place.record.memoryRows().label(keyOf(botId, file), saved.text, source, at);
@@ -1056,6 +1064,7 @@ export function restore(
     saved.source,
     saved.updatedAt,
     cut !== undefined,
+    () => saved.entryId,
   );
   dropEntry(place, botId, file, line);
   return entry.text;
@@ -1089,6 +1098,7 @@ export function replace(
     const key = keyOf(botId, file);
     let done: { was: string; text: string; id?: string; reads?: string } | undefined;
     let entry: string | undefined;
+    let entryId: string | undefined;
     try {
       change(
         place,
@@ -1136,6 +1146,8 @@ export function replace(
               source: { by: "earlier" as const },
               updatedAt: at,
             };
+          // Corrected in place, it is still that item. One that gave way to another is gone.
+          if (same === undefined) entryId = kept(found.text).entryId;
           const sameWords = same === undefined && oneLine(now.text) === oneLine(found.text);
           // Into an item already there: that item keeps who saved it, and the old one can go back
           // beside it, where it was.
@@ -1164,6 +1176,8 @@ export function replace(
         },
         source,
         at,
+        false,
+        () => entryId,
       );
     } catch (error) {
       // The item stayed as it was: its entry goes again, so the archive holds only what changed.
@@ -1389,6 +1403,7 @@ export function revert(
   let refused: BotError | undefined;
   let marked: { lineage: string | undefined } | undefined;
   let back: string | undefined;
+  let entryId: string | undefined;
   try {
     change(
       place,
@@ -1412,6 +1427,7 @@ export function revert(
         const was = oneLine(entry.text);
         // `now` is of another reading of the file: another item is one at another place.
         const there = items.find((each) => each.start !== now.start && oneLine(each.text) === was);
+        if (there === undefined) entryId = entry.saved.entryId;
         let next = content;
         let lineage: string | undefined;
         if (entry.merged !== undefined) {
@@ -1459,6 +1475,8 @@ export function revert(
       },
       entry.saved.source,
       entry.saved.updatedAt,
+      false,
+      () => entryId,
     );
   } catch (error) {
     // The item stayed as it was: so does its entry.
@@ -1675,10 +1693,67 @@ export function listMemory(
         text: item.text,
         source: known?.source ?? { by: "earlier" },
         updatedAt: Math.floor(known?.updatedAt ?? time),
+        ...(known?.entryId !== undefined && { entryId: known.entryId }),
       };
     });
   });
   return { items, unread };
+}
+
+/** Keeps that the call of `remember` at `call` saved the item `entryId`, reading `text`, in `scope`. */
+export function keepRemembered(
+  place: MemoryPlace,
+  call: RememberCall,
+  scope: MemoryScope,
+  entryId: string,
+  text: string,
+): void {
+  const file = keyOf(call.botId, fileFor(scope, call.taskId));
+  place.record.memoryRows().keepRemembered(call, { entryId, file, words: hashText(text) });
+}
+
+/**
+ * Where the item stands that the bot's call of `remember` in its turn `turnId`, the work item
+ * `itemId`, saved (#6687). It is followed by its lasting id alone, never by its words: `unknown`
+ * where that can't be told, as for a call from before ids, and for one in a profile whoever asks may
+ * not see.
+ */
+export function rememberedEntry(
+  place: MemoryPlace,
+  botId: string,
+  turnId: string,
+  itemId: string,
+): RememberedEntry {
+  const unknown = { state: "unknown" } as const;
+  const { record } = place;
+  const call = record.view((state) => state.item(turnId, itemId));
+  if (
+    call?.engineTool !== "remember" ||
+    record.view((state) => state.task(call.taskId)?.botId) !== botId
+  )
+    return unknown;
+  const rows = record.memoryRows();
+  const saved = rows.remembered({ botId, taskId: call.taskId, turnId, itemId });
+  const file = filesOf(place, botId).find((each) => keyOf(botId, each) === saved?.file);
+  if (saved === undefined || file === undefined) return unknown;
+  const { items, unread } = listMemory(place, botId, [file]);
+  // What the look just took in can have lost it.
+  if (
+    unread.length > 0 ||
+    rows.remembered({ botId, taskId: call.taskId, turnId, itemId }) === undefined
+  )
+    return unknown;
+  const [text] =
+    [...rows.kept(saved.file)].find(([, kept]) => kept.entryId === saved.entryId) ?? [];
+  if (text === undefined) return { state: "gone" };
+  // While a turn of the bot runs, its file can read otherwise than when last looked at.
+  const [entry, other] = items.filter((item) => item.text === text);
+  if (entry === undefined || other !== undefined) return unknown;
+  return {
+    state: "here",
+    entry,
+    ...(hashText(text) !== saved.words && { changed: true as const }),
+  };
 }
 
 /**
@@ -1964,6 +2039,7 @@ export function editItem(
     }
     if (now.body === undefined) return false;
     let entry: string | undefined;
+    let entryId: string | undefined;
     try {
       change(
         place,
@@ -1980,6 +2056,7 @@ export function editItem(
             throw new BotError("invalid", asMessage(NOT_ONE[notOneItem(content, item, body)]));
           }
           save?.reserve(key, keyOf(botId, archiveOf(file)));
+          entryId = place.record.memoryRows().kept(key).get(item.text)?.entryId;
           // A person can change a link and then put it back. Each edit supersedes the bot's
           // correction even if its words stay the same.
           entry = recordReplaced(place, botId, file, item.text, wrote.text, PERSON, at, {
@@ -1993,6 +2070,7 @@ export function editItem(
         PERSON,
         at,
         true,
+        () => entryId,
       );
     } catch (error) {
       // Replaying a held save after a failed rollback would add the same archive entry twice.
@@ -2210,6 +2288,7 @@ export function putItemBack(
     saved.source,
     saved.updatedAt,
     true,
+    () => saved.entryId,
   );
   return true;
 }
@@ -2408,12 +2487,14 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
   return record.subscribe((event) => {
     if (event.kind === "bot.purged") {
       rows.forget(`bot/${String(event.payload.botId)}/`);
+      rows.forgetRemembered(String(event.payload.botId));
       return;
     }
     const taskId = event.taskId;
     if (event.kind === "task.deleted" && taskId != null) {
       const { botId } = event.payload;
       const notes = notesOf(taskId);
+      if (typeof botId === "string") rows.forgetRemembered(botId, taskId);
       if (typeof botId === "string" && notes !== undefined) dropNotes(botId, taskId, notes);
       return;
     }

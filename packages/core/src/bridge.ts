@@ -27,6 +27,7 @@ import {
   type MemoryList,
   type TurnContext,
   type MemoryScope,
+  type RememberedEntry,
   type BotReferences,
   type ReferenceNow,
   type ReferenceOrigin,
@@ -1740,6 +1741,11 @@ export type BridgeCommand =
    */
   | { type: "readMemoryChange"; botId: string; turnId: string; itemId: string; text: string }
   /**
+   * On the engine: the item a bot saved in its turn `turnId` (`remember`) in the call of work item
+   * `itemId`, as it is now (#6687). Refused by an engine from before.
+   */
+  | { type: "readRememberedEntry"; botId: string; turnId: string; itemId: string }
+  /**
    * On the engine: Undo of that replacement, which puts back what the item was only while the very
    * item the bot wrote is there. Refused, saying what it reads now, once it changed since.
    */
@@ -2490,6 +2496,7 @@ export type BridgeResultByType = {
   undoBotName: void;
   undoForgottenMemory: void;
   readMemoryChange: MemoryChange;
+  readRememberedEntry: RememberedEntry;
   undoMemoryChange: void;
   undoLearnedSkill: void;
   undoRunsOn: void;
@@ -4901,6 +4908,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         turnId: id(command.turnId, "turn"),
         itemId: id(command.itemId, "item id"),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+      };
+    case "readRememberedEntry":
+      return {
+        type: "readRememberedEntry",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
       };
     case "undoMemoryChange":
       return {

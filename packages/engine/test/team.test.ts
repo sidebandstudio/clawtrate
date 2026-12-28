@@ -2419,6 +2419,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.file",
       "bot.memory",
       "bot.memory.change",
+      "bot.memory.remembered",
       // These answer everyone but the owner with nothing, and do nothing (`bot-changes.test.ts`).
       "bot.changes",
       "bots.changers",

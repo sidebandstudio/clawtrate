@@ -109,6 +109,7 @@ import {
   listMemory,
   listProfile,
   memoryChange,
+  rememberedEntry,
   type MemoryPlace,
   profileHidden,
   profileItemSource,
@@ -1112,6 +1113,15 @@ export function botReaders(options: {
     // replaced it with while that tells it apart.
     "bot.memory.change": aboutReadyBot(record, (botId, payload, caller) =>
       memoryChange(placeFor(options, caller), botId, changeRef(payload)),
+    ),
+    // The item one of the bot's calls of `remember` saved, by the call's work item (#6687).
+    "bot.memory.remembered": aboutReadyBot(record, (botId, payload, caller) =>
+      rememberedEntry(
+        placeFor(options, caller),
+        botId,
+        payloadText(payload, "turnId"),
+        payloadText(payload, "itemId"),
+      ),
     ),
     // What the bot gets when its next turn starts in the task, its main one when none is named.
     async "task.context"(payload: Payload, _signal: AbortSignal, caller?: Caller) {

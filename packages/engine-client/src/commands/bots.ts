@@ -21,6 +21,7 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryChange,
+  type RememberedEntry,
   type BotChange,
   type BotChanger,
   type DeletedBots,
@@ -574,6 +575,10 @@ export const BOT_COMMANDS = {
       itemId,
       text,
     })) as MemoryChange;
+  },
+  async readRememberedEntry({ botId, turnId, itemId }, { client }) {
+    const call = { botId, turnId, itemId };
+    return (await client.read("bot.memory.remembered", call)) as RememberedEntry;
   },
   async undoMemoryChange(command, { client }) {
     heldTo(client, command.stamp);
