@@ -3676,6 +3676,7 @@ export const Rail = memo(function Rail({
               on={allowedOn(connection)}
               asked={needsAsked}
               onOpen={openTask}
+              onLeft={() => focusBot(selection.bot?.id ?? "")}
             />
           )}
           {!pinnedFirst && botsHead}

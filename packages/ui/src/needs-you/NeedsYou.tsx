@@ -1,10 +1,11 @@
 // The rail's "Needs you": every question and approval a task waits on, across the bots listed, each
 // a row that leads with the decision and says what answering it changes. A row opens its task,
 // where the request is answered; nothing is answered from here. A request answered or closed on
-// any device leaves the list at once: its task's chat keeps the record of it.
+// any device leaves the list at once: its task's chat keeps the record of it. The keyboard on it then
+// goes to the row in its place, or to a bot where none is left.
 
 import type { Bot, Task } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
@@ -18,6 +19,7 @@ export function NeedsYou({
   on,
   asked,
   onOpen,
+  onLeft,
 }: {
   bots: readonly Bot[];
   tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
@@ -26,6 +28,8 @@ export function NeedsYou({
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
   asked: boolean;
   onOpen: (botId: string, key: string) => void;
+  /** The last row went with the keyboard on it. */
+  onLeft: () => void;
 }) {
   const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
   const [unfolded, setUnfolded] = useState(false);
@@ -44,6 +48,18 @@ export function NeedsYou({
   const { requests, ask } = useJoinQuestion();
   const computer = useComputerQuestion();
   const above = requests.length + (computer.ask === null ? 0 : 1);
+  /** The place of a row that has just gone with the keyboard on it. */
+  const gone = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = gone.current;
+    gone.current = null;
+    if (at === null) return;
+    const now = document.activeElement;
+    if (now !== null && now !== document.body && now.isConnected) return;
+    const rows = listRef.current?.querySelectorAll<HTMLElement>(".rail-need") ?? [];
+    if (rows.length > 0) rows[Math.min(at, rows.length - 1)]!.focus();
+    else onLeft();
+  });
   if (open.length === 0 && above === 0) return null;
   const waiting = above + open.length;
   const { shown, hidden, folds } = foldNeedsYou(open, unfolded);
@@ -62,37 +78,15 @@ export function NeedsYou({
           <JoinRow key={request.id} request={request} onAsk={ask} />
         ))}
         {computer.ask !== null && <ComputerRow ask={computer.ask} onOpen={computer.open} />}
-        {shown.map((row) => {
-          const words = needsYouWords(row, false, on, true);
-          return (
-            <li key={row.asking.requestId}>
-              <button
-                type="button"
-                className="rail-need"
-                data-testid="rail-need"
-                data-kind={row.asking.kind}
-                data-whole={words.whole}
-                aria-label={words.label}
-                onClick={() => onOpen(row.botId, row.taskKey)}
-              >
-                <span className="rail-need-kind" aria-hidden="true">
-                  {words.kind}
-                </span>
-                <span className="rail-need-decision" aria-hidden="true">
-                  {words.decision}
-                </span>
-                {words.change && (
-                  <span className="rail-need-change" aria-hidden="true">
-                    {words.change}
-                  </span>
-                )}
-                <span className="rail-need-from" aria-hidden="true">
-                  <bdi>{words.from}</bdi>
-                </span>
-              </button>
-            </li>
-          );
-        })}
+        {shown.map((row, at) => (
+          <NeedRow
+            key={row.asking.requestId}
+            words={needsYouWords(row, false, on, true)}
+            kind={row.asking.kind}
+            onOpen={() => onOpen(row.botId, row.taskKey)}
+            onGone={() => (gone.current = above + at)}
+          />
+        ))}
       </ul>
       {folds && (
         <button
@@ -104,6 +98,61 @@ export function NeedsYou({
           {moreLine(hidden, unfolded)}
         </button>
       )}
+    </li>
+  );
+}
+
+/** A request that waits. `onGone`: it leaves the list with the keyboard on it. */
+function NeedRow({
+  words,
+  kind,
+  onOpen,
+  onGone,
+}: {
+  words: ReturnType<typeof needsYouWords>;
+  kind: string;
+  onOpen: () => void;
+  onGone: () => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const latest = useRef(onGone);
+  useLayoutEffect(() => {
+    latest.current = onGone;
+  });
+  useLayoutEffect(() => {
+    const row = button.current;
+    // Still on the page here: layout cleanups run before it goes.
+    return () => {
+      if (row !== null && document.activeElement === row) latest.current();
+    };
+  }, []);
+  return (
+    <li>
+      <button
+        ref={button}
+        type="button"
+        className="rail-need"
+        data-testid="rail-need"
+        data-kind={kind}
+        data-whole={words.whole}
+        aria-label={words.label}
+        onClick={onOpen}
+      >
+        <span className="rail-need-kind" aria-hidden="true">
+          {words.kind}
+        </span>
+        <span className="rail-need-decision" aria-hidden="true">
+          {words.decision}
+        </span>
+        {words.change && (
+          <span className="rail-need-change" aria-hidden="true">
+            {words.change}
+          </span>
+        )}
+        <span className="rail-need-from" aria-hidden="true">
+          <bdi>{words.from}</bdi>
+        </span>
+      </button>
     </li>
   );
 }
