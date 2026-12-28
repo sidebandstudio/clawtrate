@@ -107,6 +107,25 @@ const teamNow = (page: Page, botIds: string[], chatKey: string | null = null) =>
     },
     { botIds, chatKey },
   );
+/** The bot is deleted: it leaves the app with its tasks, and its team keeps the name it had. */
+const deleted = (page: Page, botId: string, name: string) =>
+  page.evaluate(
+    ({ botId, name }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.filter((bot) => bot.id !== botId),
+        tasksByBot: { ...state.tasksByBot, [botId]: [] },
+        botTeams: state.botTeams!.map((team) => ({
+          ...team,
+          members: team.members.map((each) =>
+            each.botId === botId ? { ...each, removed: name } : each,
+          ),
+        })),
+      }));
+    },
+    { botId, name },
+  );
 /** The engine's connection or team, changed as the client would set it. */
 const change = (page: Page, what: "other-route" | "older") =>
   page.evaluate((what) => {
@@ -430,6 +449,28 @@ for (const [size, theme] of [
       await expect(band(page)).toHaveCount(0);
       await shot(page, "stopped-there");
     });
+
+    if (theme === "dark")
+      test("#6682: a deleted helper keeps its name, marked removed, on the request it was stopped in, and Undo brings the plain name back", async ({
+        page,
+      }) => {
+        await open(page, "stoppedThere", { theme });
+        await deleted(page, "otto", "Otto");
+        await expect(chat(page)).toContainText("Pip asked Otto (removed) and Marlow");
+        const ended = said(page, "Otto (removed)").last();
+        const stopped = "run for this message was stopped before it replied.";
+        await expect(ended).toContainText(`Otto (removed)'s ${stopped}`);
+        await expect(chat(page)).not.toContainText("A removed bot");
+        await expect(ended).toBeInViewport();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`bot-team-removed-dark-${size.name}.png`);
+        // As Undo puts it back: named as before, and still stopped.
+        await then(page, "stoppedThere");
+        await expect(chat(page)).toContainText("Pip asked Otto and Marlow");
+        await expect(said(page, "Otto").last()).toContainText(`Otto's ${stopped}`);
+        await expect(chat(page)).not.toContainText("(removed)");
+      });
 
     test("#4322: a reader above has the way to the end while bots work, clear of the line that says who does", async ({
       page,
