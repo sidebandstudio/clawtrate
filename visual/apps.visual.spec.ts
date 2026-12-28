@@ -179,6 +179,59 @@ test.describe("Apps, what isn't in", () => {
     await expect(inside(page).getByRole("button", { name: "Log set" })).toBeEnabled();
   });
 
+  test("#6634: a failed version leaves the old page running and retries on request or reconnect", async ({
+    page,
+  }) => {
+    await openFixture(page, `${CHAT}&apps=chat`);
+    const log = inside(page).getByRole("button", { name: "Log set" });
+    await expect(log).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture: bridge } = window as unknown as {
+        clawtrateFixture: ClawtrateBridge & {
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      };
+      const invoke = bridge.invoke.bind(bridge);
+      let misses = 2;
+      bridge.invoke = (async (command: BridgeCommand) => {
+        if (command.type === "readAppSource" && command.n === 2) {
+          if (misses-- > 0) throw new Error("Unavailable");
+          return { n: 2, source: "<p>New workout</p>", collections: [] };
+        }
+        return invoke(command as never);
+      }) as ClawtrateBridge["invoke"];
+      bridge.setState((state) => ({
+        ...state,
+        apps: state.apps!.map((app) => ({ ...app, version: 2 })),
+      }));
+    });
+    const retry = surface(page).getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await log.click();
+    await expect(
+      inside(page).getByRole("button", { name: "Remove Squat 60 kg × 5" }),
+    ).toBeVisible();
+    await retry.click();
+    await expect(retry).toBeVisible();
+    await connected(page, false);
+    await expect(surface(page).getByText("Not connected")).toBeVisible();
+    await connected(page, true);
+    await expect(inside(page).getByText("New workout")).toBeVisible();
+    await expect(retry).toHaveCount(0);
+  });
+
+  test("#6634: discarding a saved page change puts the switch back too", async ({ page }) => {
+    await openFixture(page, ALONE("offline", "app-budget"));
+    const toggle = inside(page).getByRole("switch", { name: BUDGET.toggle });
+    await expect(toggle).toBeChecked();
+    await toggle.uncheck();
+    await surface(page).getByRole("button", { name: "Discard" }).click();
+    await expect(toggle).toBeChecked();
+    await expect(inside(page).locator("#left")).toHaveText(BUDGET.left.on);
+    await connected(page, true);
+    expect(await sent(page)).toEqual([]);
+  });
+
   test("#6634: a version being tried takes entries on its own copy", async ({ page }) => {
     await openFixture(page, ALONE("empty") + "&trial");
     await inside(page).getByRole("button", { name: "Log set" }).click();
