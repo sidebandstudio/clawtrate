@@ -25,8 +25,11 @@ export type MenuBarLine =
   | { kind: "separator" }
   | { kind: "action"; label: string; action: MenuBarAction };
 
-/** The menu bar item: the count beside its image ("" for none) and its menu. */
-export type MenuBar = { count: string; lines: MenuBarLine[] };
+/**
+ * The menu bar item: the count beside its image ("" for none) and its menu. `control` is there while
+ * a bot of the app's own engine has this Mac, with whether someone took control of it.
+ */
+export type MenuBar = { count: string; lines: MenuBarLine[]; control?: { paused: boolean } };
 
 /** The state the decisions read: the engine's, or null when the app runs on no engine. */
 type Engine = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null;
@@ -217,6 +220,20 @@ const quitLine = (own: Engine, background: Background): string =>
       : "Quit Clawtrate";
 
 /**
+ * Whether the menu offers Take control, and what it says: read from the engine's row of the task, as
+ * the chat's line is, and only for who may press it in the computer view.
+ */
+function controlOf(own: Engine): MenuBar["control"] {
+  const task = Object.values(own?.tasksByBot ?? {})
+    .flat()
+    .find((each) => each.usesMac);
+  if (!own || !task || own.connection.status !== "connected") return undefined;
+  const { scopes, macAccessOnly, virtualScreen } = own.connection;
+  if (!scopes.includes("owner") || macAccessOnly || virtualScreen) return undefined;
+  return { paused: task.macPaused === true };
+}
+
+/**
  * The menu bar item while bots live on this Mac, the app's own engine's and the background ones;
  * null otherwise.
  */
@@ -269,7 +286,8 @@ export function menuBarOf(
     { kind: "action", label: "Open Clawtrate", action: "open" },
     { kind: "action", label: quitLine(own, background), action: "quit" },
   );
-  return { count: working > 0 ? String(working) : "", lines };
+  const control = controlOf(own);
+  return { count: working > 0 ? String(working) : "", lines, ...(control && { control }) };
 }
 
 export function menuBarTemplate(
@@ -287,21 +305,36 @@ export function menuBarTemplate(
   });
 }
 
-/** A windowless session adds a local Stop above any menu the person already has. */
+/**
+ * A windowless session adds a local Stop above any menu the person already has. While it is a bot's,
+ * `control` puts the computer view's own two buttons before it, whichever of them does something.
+ */
 export function computerMenuTemplate(
   current: ComputerActivity | null,
   usual: ReturnType<typeof menuBarTemplate>,
+  control?: { paused: boolean; press(take: boolean): void },
 ) {
   if (!current) return usual;
   const name = noticeName(current.name ?? "");
+  const offered = current.kind === "bot" ? control : undefined;
   const label =
-    current.kind === "bot" && current.waiting
-      ? "Waiting while you use the Mac"
-      : current.kind === "bot"
-        ? `${name ?? "A bot"} is using this Mac`
-        : `${name ?? "A paired device"} is ${current.kind} this Mac`;
+    current.kind !== "bot"
+      ? `${name ?? "A paired device"} is ${current.kind} this Mac`
+      : offered?.paused
+        ? `${name ?? "A bot"} is paused on this Mac`
+        : current.waiting
+          ? "Waiting while you use the Mac"
+          : `${name ?? "A bot"} is using this Mac`;
   return [
     { label, enabled: false },
+    ...(offered
+      ? [
+          {
+            label: offered.paused ? "Watching" : "Take control",
+            click: () => offered.press(!offered.paused),
+          },
+        ]
+      : []),
     { label: "Stop computer use", click: current.stop },
     ...(usual.length ? [{ type: "separator" as const }, ...usual] : []),
   ];
