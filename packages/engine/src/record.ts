@@ -350,7 +350,7 @@ export class EngineRecord {
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false): Shell {
+  shell(at = Date.now(), computer = false, apps = false): Shell {
     return transaction(
       this.#db,
       () => ({
@@ -377,7 +377,7 @@ export class EngineRecord {
           ),
         ),
         botTeams: shellBotTeams(this.#db),
-        apps: shellApps(this.#db),
+        ...(apps && { apps: shellApps(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
