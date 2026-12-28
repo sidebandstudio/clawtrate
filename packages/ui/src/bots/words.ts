@@ -237,11 +237,18 @@ function ownProblem({
 }
 
 /**
- * Why New bot can't make a bot on it now: `engineState`, then an added subscription's own sign-in.
- * One not looked at yet waits for its look: it may be signed out.
+ * An account as its agent's program alone has it. Where the engine keeps an added subscription's own
+ * sign-in, its agent's says nothing of it: `ownProblem` has what is known.
+ */
+const programOnly = (account: GatewayAccount): GatewayAccount =>
+  account.ownSignIn === undefined ? account : { ...account, ownSignIn: "ready" };
+
+/**
+ * Why New bot can't make a bot on it now: its agent's program, then its sign-in, an added
+ * subscription's its own. One not looked at yet waits for its look: it may be signed out.
  */
 export function newBotState(account: GatewayAccount, computer: string): string | null {
-  const why = engineState(account, computer);
+  const why = engineState(programOnly(account), computer);
   if (why !== null) return why;
   const own = ownProblem(account);
   if (own === "not-found") return `Not on ${computer}`;
@@ -254,7 +261,7 @@ export function newBotState(account: GatewayAccount, computer: string): string |
 export const awaitsLook = (account: GatewayAccount | undefined, computer: string): boolean =>
   account !== undefined &&
   ownProblem(account) === "unchecked" &&
-  engineState({ ...account, ownSignIn: "ready" }, computer) === null;
+  engineState(programOnly(account), computer) === null;
 
 /** Whether New bot can make a bot on it, or may once its own look has ended. */
 export const mayAnswer = (account: GatewayAccount, computer: string): boolean =>
@@ -290,7 +297,7 @@ export function engineCreateLine(
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
     return `${agent} ${chosen.programUntried} can't run this bot yet.`;
   const signedOut = `${named ?? agent} isn't signed in on ${computer}, so it can't run this bot.`;
-  if (needsSignIn(chosen)) return signedOut;
+  if (needsSignIn(programOnly(chosen))) return signedOut;
   const own = ownProblem(chosen);
   if (chosen.status === "not-found" || own === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
@@ -303,6 +310,10 @@ export function engineCreateLine(
     return `${named ?? agent} hasn't been checked yet, so it can't run this bot.`;
   return null;
 }
+
+/** Under Create, once the subscription it showed went: no other takes its place unseen. */
+export const goneLine = (name: string): string =>
+  `${name} isn't available right now. Choose a subscription.`;
 
 /**
  * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
@@ -616,7 +627,7 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       account.programUntried === undefined &&
       ownProblem(account) === null &&
       (account.status === "ok" ||
-        (account.status === "missing" && !needsSignIn(account)) ||
+        (account.status === "missing" && !needsSignIn(programOnly(account))) ||
         // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.
         account.status === "unknown" ||
         account.status === "static" ||

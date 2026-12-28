@@ -429,6 +429,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(newBot(page)).toHaveCount(0);
     });
 
+    test("#6485: a chosen subscription that was removed leaves nothing chosen, with a line that says why", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      const listed = (work: boolean) =>
+        page.evaluate((work) => {
+          (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            }
+          ).clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.flatMap((each) =>
+                each.id !== "codex:work"
+                  ? [each]
+                  : work
+                    ? [{ ...each, status: "ok" as const }]
+                    : [],
+              ),
+            },
+          }));
+        }, work);
+      await listed(true);
+      await choices.locator('[data-value="codex:work"]').click();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
+      await listed(false);
+      await expect(choices.getByRole("radio")).toHaveCount(2);
+      await expect(choices.getByRole("radio", { checked: true })).toHaveCount(0);
+      await expect(newBot(page).getByTestId("create")).toBeDisabled();
+      await expect(newBot(page)).toContainText(
+        /Codex\s·\sWork isn't available right now\. Choose a subscription\./,
+      );
+      await picture(page, `new-bot-engine-chosen-gone-dark-${size.name}.png`);
+      await choices.getByRole("radio", { name: CODEX }).click();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
+    });
+
     test("New bot's Runs on step on an agent that lists its models: model and effort", async ({
       page,
     }) => {

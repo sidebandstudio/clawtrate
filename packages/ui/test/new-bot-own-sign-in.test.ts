@@ -65,6 +65,11 @@ const both = (own: "ok" | "missing", work: Own, more: Partial<GatewayAccount> = 
     ...more,
   }),
 ];
+/** What stands under Create once the one shown went: its name on its row, and what to do. */
+const gone = (name: string) => `${name} isn't available right now. Choose a subscription.`;
+const OPENCODE = "opencode:opencode";
+const openCode = (more: Partial<GatewayAccount> = {}) =>
+  row(OPENCODE, { title: "OpenCode", freeModels: "chosen", ...more });
 const model = (provider: string) => ({
   ...{ provider, id: "default", name: `${provider} picks`, available: true, levels: [] },
   defaultLevel: null,
@@ -96,7 +101,7 @@ const stateOf = (
     }),
     accounts: {
       ...{ ...initialAccountsState, status: "ready", modelsStatus: "ready", readOn: read },
-      ...{ labels: true, accounts, models: [model("codex"), model("claude")] },
+      ...{ labels: true, accounts, models: ["codex", "claude", "opencode"].map(model) },
       bindings: (more.bindings ?? []).map((account, n) => ({
         ...{ botId: `b${n}`, provider: "codex", model: "default", account, mode: "account" },
       })) as never,
@@ -104,10 +109,17 @@ const stateOf = (
   };
 };
 
+/** New bot opened again on what it kept. */
+const reopen = (state: ClawtrateState) => open(state, { kept: true });
+
 /** The dialog on its Runs on step, or first setup, over a state a check can change. */
 async function open(
   start: ClawtrateState,
-  { first = false, draft = {} }: { first?: boolean; draft?: object } = {},
+  {
+    first = false,
+    draft = {},
+    kept = false,
+  }: { first?: boolean; draft?: object; kept?: boolean } = {},
 ) {
   let state = start;
   const sent: BridgeCommand[] = [];
@@ -124,7 +136,7 @@ async function open(
       return new Promise(() => {});
     },
   } as unknown as ClawtrateBridge;
-  if (!first)
+  if (!first && !kept)
     remember("new-bot", {
       draft: { name: "Ada", job: "Plans trips.", picture: null, account: null, ...draft },
       step: "account",
@@ -171,6 +183,11 @@ async function open(
         .map((node) => textOf(node))
         .join("\n")
         .replaceAll("\u00a0", " "),
+    /** What is in a field now. */
+    value: (at: string) =>
+      tree.root.findAll(
+        ({ type, props }) => (type === "input" || type === "textarea") && props.id === at,
+      )[0]!.props.value,
     type: (at: string, value: string) =>
       act(async () =>
         (
@@ -285,6 +302,67 @@ describe("New bot goes by each subscription's own sign-in", () => {
     }
   });
 
+  it("#6485: with Codex's own signed out, what is said of Work is what its own look found, never Codex's", async () => {
+    const line = "so it can't run this bot.";
+    const said: [Own, Partial<GatewayAccount>, string, string | null][] = [
+      ["unchecked", {}, ", Not checked yet", `Codex · Work hasn't been checked yet, ${line}`],
+      [
+        ...(["unchecked", { neverSignedIn: true }, ", Not signed in"] as const),
+        `Codex · Work isn't signed in on this Mac, ${line}`,
+      ],
+      ["not-signed-in", {}, ", Not signed in", `Codex · Work isn't signed in on this Mac, ${line}`],
+      [
+        ...(["not-signed-in", { ownSignedOutBecause: "unreachable" }] as const),
+        ...([
+          ", Clawtrate can’t reach this sign-in",
+          "Clawtrate can’t reach this sign-in",
+        ] as const),
+      ],
+      ["not-found", {}, ", Not on this Mac", `Codex isn't on this Mac, ${line}`],
+      ["unknown", {}, "", null],
+      ["ready", {}, "", null],
+      // An engine that says nothing of it has only Codex's own.
+      [undefined, {}, ", Not signed in", `Codex · Work isn't signed in on this Mac, ${line}`],
+    ];
+    for (const [work, more, heard, under] of said)
+      for (const first of [false, true]) {
+        const dialog = await open(stateOf(both("missing", work, more)), {
+          first,
+          draft: { account: WORK, provider: "codex", model: "default" },
+        });
+        const why = JSON.stringify([work, more, first]);
+        expect(dialog.heard(WORK).replace(/\.$/, ""), why).toBe(`Codex · Work${heard}`);
+        expect(dialog.can(WORK), why).toBe(under === null);
+        if (!first && under !== null) expect(dialog.text(), why).toContain(under);
+        await dialog.close();
+        remember("new-bot", null);
+        remember(firstDraft("gw"), null);
+      }
+  });
+
+  it("#6485: after a restart with Codex's own signed out, Work waits for its look, and one that never ends leaves Check again", async () => {
+    for (const first of [false, true]) {
+      const dialog = await open(stateOf(both("missing", "unchecked"), { bindings: [WORK] }), {
+        first,
+      });
+      expect(dialog.chosen()).toEqual([WORK]);
+      expect(dialog.create().props.disabled).toBe(true);
+      expect(dialog.text()).toContain("Codex · Work hasn't been checked yet");
+      expect(dialog.button("Sign in")).toBeUndefined();
+      await dialog.press(dialog.button("Check again")!);
+      expect(dialog.looksAsked().at(-1)).toMatchObject({ fresh: true, named: true });
+      // That look failed: nothing new is known.
+      await dialog.now(stateOf(both("missing", "unchecked"), { bindings: [WORK] }));
+      expect(dialog.heard(WORK)).toMatch(/^Codex · Work, Not checked yet\.?$/);
+      await dialog.now(stateOf(both("missing", "ready"), { bindings: [WORK] }));
+      await dialog.press(dialog.create());
+      expect(dialog.creates()).toMatchObject([{ account: WORK }]);
+      await dialog.close();
+      remember("new-bot", null);
+      attemptDone(keptAttempt("gw", first)!, first);
+    }
+  });
+
   it("#6485: subscriptions that read alike are told apart by which one was chosen, never by name", async () => {
     const twin = (id: string, own: NonNullable<Own>) =>
       row(id, { label: "Fieldwork", title: "Fieldwork", ownSignIn: own });
@@ -361,6 +439,7 @@ describe("a choice is never changed for the person", () => {
     await dialog.now(stateOf([row(DEFAULT)], { homes: true }));
     expect(dialog.chosen()).toEqual([]);
     expect(dialog.create().props.disabled).toBe(true);
+    expect(dialog.text()).toContain(gone("Codex · Work"));
   });
 
   it("#6485: Work stays chosen across a reconnect with other machines listed, signed in or out", async () => {
@@ -377,14 +456,32 @@ describe("a choice is never changed for the person", () => {
     expect(dialog.creates()).toMatchObject([{ account: WORK }]);
   });
 
-  it("#6485: a person who loses the right to make bots has their choice cleared, not kept for later", async () => {
+  it("#6485: losing and getting back the right to make bots leaves the choice empty, says why, and starts on no other plan", async () => {
     const homes = { homes: true };
-    const dialog = await open(stateOf(both("ok", "ready"), homes), { draft: { homeId: "mac" } });
+    const start = () => stateOf(both("ok", "ready"), homes);
+    const dialog = await open(start(), { draft: { homeId: "mac" } });
     await dialog.choose(WORK);
-    const now = stateOf(both("ok", "ready"), homes);
+    await dialog.type("b-request", "Plan my week.");
+    const now = start();
     await dialog.now({ ...now, connection: { ...now.connection, canManage: false } });
     await dialog.now(now);
-    expect(dialog.chosen()).not.toContain(WORK);
+    const waits = async (at: typeof dialog) => {
+      expect(at.chosen()).toEqual([]);
+      expect(at.create().props.disabled).toBe(true);
+      expect(at.text()).toContain(gone("Codex · Work"));
+      expect(at.value("b-request")).toBe("Plan my week.");
+      await at.press(at.create());
+      expect(at.creates()).toEqual([]);
+    };
+    await waits(dialog);
+    // Also once New bot is opened again.
+    await dialog.close();
+    const again = await reopen(start());
+    await waits(again);
+    await again.choose(DEFAULT);
+    expect(again.text()).not.toContain("isn't available right now");
+    await again.press(again.button("Create and ask")!);
+    expect(again.creates()).toMatchObject([{ account: DEFAULT, name: "Ada", job: "Plans trips." }]);
   });
 
   it("#6485: with Work removed, nothing takes its place until the person chooses", async () => {
@@ -396,9 +493,88 @@ describe("a choice is never changed for the person", () => {
       await dialog.now(stateOf([row(DEFAULT)], { homes }));
       expect(dialog.chosen()).toEqual([]);
       expect(dialog.create().props.disabled).toBe(true);
-      expect(dialog.text()).toContain("Choose what this bot runs on.");
+      expect(dialog.text()).toContain(gone("Codex · Work"));
       await dialog.close();
     }
+  });
+
+  it("#6485: the line that says Work went uses the name its row had last", async () => {
+    const dialog = await open(stateOf(both("ok", "ready")));
+    await dialog.choose(WORK);
+    await dialog.now(
+      stateOf([row(DEFAULT), row(WORK, { label: "Studio", title: "Studio", ownSignIn: "ready" })]),
+    );
+    await dialog.now(stateOf([row(DEFAULT)]));
+    expect(dialog.text()).toContain(gone("Codex · Studio"));
+  });
+
+  for (const how of ["shown", "shown beside typed words", "chosen"] as const)
+    it(`#6485: first setup starts on no other plan once the one ${how} was removed`, async () => {
+      const dialog = await open(stateOf(both("missing", "ready")), { first: true });
+      expect(dialog.chosen()).toEqual([WORK]);
+      if (how === "chosen") await dialog.choose(WORK);
+      if (how !== "shown") await dialog.type("b-job", "Plans trips.");
+      await dialog.now(stateOf([row(DEFAULT), row("claude:claude")]));
+      expect(dialog.chosen()).toEqual([]);
+      expect(dialog.create().props.disabled).toBe(true);
+      expect(dialog.text()).toContain(gone("Codex · Work"));
+      expect(dialog.value("b-job")).toBe(how === "shown" ? "" : "Plans trips.");
+      await dialog.press(dialog.create());
+      expect(dialog.creates()).toEqual([]);
+      await dialog.choose("claude:claude");
+      expect(dialog.text()).not.toContain("isn't available right now");
+      await dialog.press(dialog.create());
+      expect(dialog.creates()).toMatchObject([{ account: "claude:claude" }]);
+    });
+
+  it("#6485: first setup with something typed stays on the only one it showed when a plan signs in, and starts on no other once that went", async () => {
+    const kiro = row("kiro:kiro", { title: "Kiro" });
+    const at = (list: GatewayAccount[]) => {
+      const state = stateOf(list);
+      return { ...state, accounts: { ...state.accounts, models: ["kiro", "codex"].map(model) } };
+    };
+    const dialog = await open(at([kiro]), { first: true });
+    expect(dialog.chosen()).toEqual(["kiro:kiro"]);
+    await dialog.type("b-job", "Plans trips.");
+    await dialog.now(at([row(DEFAULT), kiro]));
+    expect(dialog.chosen()).toEqual(["kiro:kiro"]);
+    await dialog.now(at([row(DEFAULT)]));
+    expect(dialog.chosen()).toEqual([]);
+    expect(dialog.create().props.disabled).toBe(true);
+    expect(dialog.text()).toContain(gone("Kiro"));
+  });
+
+  it("#6485: OpenCode on its own default stays chosen across a reconnect, and nothing takes its place once it went", async () => {
+    const homes = { homes: true };
+    const list = [row(DEFAULT), openCode()];
+    const dialog = await open(stateOf(list, homes), { draft: { homeId: "mac" } });
+    expect(dialog.chosen()).toEqual([DEFAULT]);
+    await dialog.choose(OPENCODE);
+    const again = stateOf(list, { ...homes, at: 2 });
+    await dialog.now({ ...again, connection: { ...again.connection, status: "reconnecting" } });
+    await dialog.now(again);
+    expect(dialog.chosen()).toEqual([OPENCODE]);
+    await dialog.now(stateOf([row(DEFAULT)], { ...homes, at: 3 }));
+    expect(dialog.chosen()).toEqual([]);
+    expect(dialog.create().props.disabled).toBe(true);
+    expect(dialog.text()).toContain(gone("OpenCode"));
+    await dialog.now(stateOf(list, { ...homes, at: 4 }));
+    expect(dialog.chosen()).toEqual([OPENCODE]);
+    await dialog.press(dialog.create());
+    expect(dialog.creates()).toMatchObject([{ account: OPENCODE, provider: "opencode" }]);
+  });
+
+  it("#6485: a machine confirmed again on Try again keeps the subscription chosen on it", async () => {
+    const homes = { homes: true };
+    const start = stateOf(both("ok", "ready"), homes);
+    const dialog = await open(start, { draft: { homeId: "mac" } });
+    await dialog.choose(WORK);
+    const elsewhere = { ...start, connection: { ...start.connection, gatewayId: "other" } };
+    await dialog.now(elsewhere);
+    await dialog.press(dialog.button("Try again")!);
+    await dialog.now(start);
+    expect(dialog.chosen()).not.toEqual([DEFAULT]);
+    expect(recall<{ draft: { account: string } }>("new-bot")?.draft.account).toBe(WORK);
   });
 });
 
