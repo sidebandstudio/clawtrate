@@ -20,9 +20,10 @@ export function AppLookSheet({
   onClose,
 }: {
   app: AppSummary;
-  onSave: (look: Pick<AppSummary, "name" | "icon" | "tint">) => Promise<unknown>;
+  onSave: (look: Partial<Pick<AppSummary, "name" | "icon" | "tint">>) => Promise<unknown>;
   onClose: () => void;
 }) {
+  const [original] = useState(app);
   const [name, setName] = useState(app.name);
   const [icon, setIcon] = useState(app.icon);
   const [tint, setTint] = useState(app.tint);
@@ -33,7 +34,12 @@ export function AppLookSheet({
     setSaving(true);
     setRefused(null);
     try {
-      await onSave({ name: name.trim(), icon, tint });
+      const changes = {
+        ...(name.trim() !== original.name && { name: name.trim() }),
+        ...(icon !== original.icon && { icon }),
+        ...(tint !== original.tint && { tint }),
+      };
+      if (Object.keys(changes).length) await onSave(changes);
       onClose();
     } catch (failure) {
       setSaving(false);

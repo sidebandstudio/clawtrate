@@ -289,7 +289,11 @@ function answer(
     case "saveApp":
       return change({ saved: true });
     case "renameApp":
-      return change({ name: command.name, icon: command.icon, tint: command.tint });
+      return change({
+        name: command.name ?? listed!.name,
+        icon: command.icon ?? listed!.icon,
+        tint: command.tint ?? listed!.tint,
+      });
     case "pinApp":
       return change({ pinnedAt: command.pinned ? Date.now() : null });
     case "openedApp":
@@ -312,7 +316,7 @@ function answer(
       const { botId, level } = command;
       const others = app.access.filter((each) => each.botId !== botId);
       app.access = level === "none" ? others : [...others, { botId, level }];
-      return Promise.resolve();
+      return change({ updatedAt: listed!.updatedAt + 1 });
     }
     case "purgeApp":
       removed.delete(appId);
