@@ -150,6 +150,7 @@ import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
 import { chatNoteText, taskHistory } from "./chat-note.ts";
 import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
+import { requestFilesText } from "./request-files.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
@@ -3897,6 +3898,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         machine: held.machine,
         withChat: chatText !== undefined,
       });
+      // A new request, not an answer that came back nor news of a T3 Code thread.
+      const asksAnew =
+        brief !== undefined && message.fromTask === undefined && message.t3Code === undefined;
       const cameBack = late.filter((each) => each !== chatNote);
       const lateHandoff =
         cameBack.length === 0
@@ -3938,6 +3942,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         assignment,
         chatText,
         brief?.handoff,
+        asksAnew ? requestFilesText(message) : undefined,
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,

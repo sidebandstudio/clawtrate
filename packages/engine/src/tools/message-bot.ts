@@ -189,7 +189,8 @@ export const messageBot = defineTool({
       .optional()
       .describe(
         "Files to send with it: each a path inside your folder, such as out/report.pdf, or the " +
-          "path you were told of a file the person gave you in this chat.",
+          "path you were told of a file the person gave you in this chat. Naming a file in message " +
+          "doesn't send it.",
       ),
   },
   async outgoing({ files = [] }, context) {
