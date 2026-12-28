@@ -18,20 +18,22 @@ import {
 } from "node:fs";
 import type * as Sync from "node:fs";
 import type * as Files from "node:fs/promises";
-import { join } from "node:path";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { bot, engine, peer, until } from "../../../packages/engine-client/test/engine.ts";
 import { answerWaitingFiles, KEPT_FILE_MS, WindowFiles } from "../src/host/waiting-files.ts";
 
 /**
- * `read`: the bytes of the files read whole. `writing`: what a file's bytes wait for to be written.
+ * `read`: the bytes of the files read whole. `making`: what the folder waits for to be made.
+ * `writing`: what a file's bytes wait for to be written.
  * With no room left on the disk (`full`), a file is begun there and its bytes aren't taken. `held`:
  * what another program holds, by the end of its path: it can't be opened (`open`), read whole
  * (`read`), listed (`list`), renamed (`rename`) or asked about (`stat`), with this error.
  */
 const disk = vi.hoisted(() => ({
   read: 0,
+  making: null as Promise<void> | null,
   writing: null as Promise<void> | null,
   full: false,
   held: null as { path: string; from: readonly string[]; code: string } | null,
@@ -72,10 +74,15 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     };
     return file;
   };
-  return { ...real, open };
+  const mkdir = async (...asked: Parameters<typeof real.mkdir>) => {
+    if (disk.making) await disk.making;
+    return real.mkdir(...asked);
+  };
+  return { ...real, mkdir, open };
 });
 afterEach(() => {
   disk.read = 0;
+  disk.making = null;
   disk.writing = null;
   disk.full = false;
   disk.held = null;
@@ -91,10 +98,15 @@ const PNG = Buffer.from(
 const NOTES = Buffer.from([10, 0, 123, 10, 255, 13, 10, 0, 34, 125, 10]);
 
 const folder = () => join(tempDir("kept-files-"), "waiting-files");
-/** The app as it starts: it knows only what is in the folder. */
+const { store } = WindowFiles.prototype;
+/**
+ * The app as it starts: it knows only what is in the folder. What it still writes as the test ends
+ * is waited for before the folder is removed: a later write would make the folder again (#6937).
+ */
 function start(dir: string): WindowFiles {
   const files = new WindowFiles();
   files.keepIn(dir);
+  onTestFinished(async () => void (await store.call(files, [])));
   return files;
 }
 const add = (files: WindowFiles, name: string, bytes: Buffer = NOTES, type = "text/plain") =>
@@ -819,4 +831,25 @@ it("#6134: the window's page is answered which of its files are on the disk", as
   for (const id of [first, second]) age(dir, id, 14 * 24 * 60 * 60_000);
   answerWaitingFiles({ type: "sweepAttachments", attachmentIds: [second] }, after, () => false);
   expect(inFolder(dir)).toEqual([first, second].toSorted());
+});
+
+describe("#6937: a test that ends while a file is still to be written", () => {
+  let dir: string | undefined;
+  let stored: Promise<unknown> | undefined;
+
+  it("#6937: ends with the write held back until after its last step", async () => {
+    dir = folder();
+    const files = start(dir);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    disk.making = promise;
+    stored = files.store([add(files, "plan.txt")]);
+    await new Promise(setImmediate);
+    expect(inFolder(dir)).toEqual([]);
+    onTestFinished(() => void setTimeout(resolve, 100));
+  });
+
+  it("#6937: has left no folder behind once that write is over", async () => {
+    expect(await stored).toMatchObject({ full: [] });
+    expect(existsSync(dirname(dir!))).toBe(false);
+  });
 });
