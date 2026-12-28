@@ -160,6 +160,7 @@
     - region "Model":
       - heading "Model" [level=3]
       - 'button "Model: Codex picks" [disabled]': Codex picks
+      - paragraph: MacBook Air's models aren't known here yet. These are studio's.
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]
@@ -169,9 +170,6 @@
     - paragraph: No skills yet.
     - button "Add skill" [disabled]
     - heading "Manage" [level=3]
-    - button "Duplicate…" [disabled]
-    - button "About Duplicate"
-    - button "Export…"
     - button "Delete bot…"
   - status
 - status

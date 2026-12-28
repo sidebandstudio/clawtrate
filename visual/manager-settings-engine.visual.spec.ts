@@ -296,6 +296,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Ask the owner to connect an account, such as Gmail, and choose what Otto can do with it.",
       );
       await expect(row.getByRole("button")).toHaveCount(0);
+      await expect(page.getByTestId("bot-settings").getByTestId("models-unknown")).toHaveText(
+        "MacBook Air's models aren't known here yet. These are studio's.",
+      );
       await row.scrollIntoViewIfNeeded();
       await picture(page, `member-settings-bot-dark-${size.name}.png`);
     });
