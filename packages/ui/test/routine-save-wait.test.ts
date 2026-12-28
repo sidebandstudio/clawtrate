@@ -76,13 +76,16 @@ function stateOf(over: Partial<ClawtrateState["connection"]> = {}): ClawtrateSta
 }
 
 /** The editor with a draft the person edited, whose files are looked at until `answer`. */
-async function opened(saved?: object) {
+async function opened(saved?: object, chats: { open?: Task; main?: Task } = {}) {
   const looks: ((found: RoutineFilesNamed) => void)[] = [];
+  const looked: string[] = [];
   const created = vi.fn();
   const closed = vi.fn();
-  const invoke = (command: { type: string; input?: unknown }) => {
-    if (command.type === "readRoutineFiles")
+  const invoke = (command: { type: string; input?: unknown; key?: string }) => {
+    if (command.type === "readRoutineFiles") {
+      looked.push(command.key!);
       return new Promise((resolve) => looks.push(resolve as never));
+    }
     if (command.type === "createRoutine") {
       created(command.input);
       if (saved !== undefined) return Promise.resolve(saved);
@@ -90,6 +93,7 @@ async function opened(saved?: object) {
     return new Promise(() => {});
   };
   let state = stateOf();
+  if (chats.main) state = { ...state, tasksByBot: { otto: [chats.main] } };
   const bridge = {
     info: { platform: "darwin" },
     getState: () => state,
@@ -103,6 +107,7 @@ async function opened(saved?: object) {
       bridge,
       children: createElement(Editor, {
         ...{ state, target: { mode: "new", botId: "otto", from }, onClose: closed },
+        openChat: chats.open ?? null,
         onSaved: () => {},
       }),
     });
@@ -134,9 +139,10 @@ async function opened(saved?: object) {
     });
   await type("e-name", "Daily stock");
   await pause();
-  expect(looks).toHaveLength(1);
+  if (chats.main === undefined) expect(looks).toHaveLength(1);
+  const files = () => made.root.findAll((each) => each.props["data-testid"] === "files").length;
   return {
-    ...{ press, type, pause, answer, created, closed, looks },
+    ...{ press, type, pause, answer, created, closed, looks, looked, files },
     reconnect: (over: Partial<ClawtrateState["connection"]>) =>
       act(() => {
         state = stateOf(over);
@@ -217,4 +223,19 @@ it("#6571: a save refused for a file that left the chat looks again, and only a 
   await e.press("Create routine");
   expect(e.created).toHaveBeenCalledTimes(2);
   expect(e.created.mock.calls[1]![0]).not.toHaveProperty("files");
+});
+
+it("#6571: files come from a chat the person may write in, never one that is someone else's", async () => {
+  const mine = { key: "mine", botId: "otto", title: "Stock" } as unknown as Task;
+  const theirs = { ...mine, key: "theirs", cantWrite: true } as Task;
+  const theirMain = { ...main, cantWrite: true } as Task;
+  // Their open chat gives way to the bot's main one, when that is the person's own.
+  expect((await opened(undefined, { open: theirs, main })).looked).toEqual(["chat-1"]);
+  expect((await opened(undefined, { open: mine, main: theirMain })).looked).toEqual(["mine"]);
+  // With neither, none is offered, and the routine is saved as before.
+  const e = await opened(undefined, { open: theirs, main: theirMain });
+  expect([e.looked, e.files()]).toEqual([[], 0]);
+  await e.press("Create routine");
+  expect(e.created).toHaveBeenCalledTimes(1);
+  expect(e.created.mock.calls[0]![0]).not.toHaveProperty("files");
 });

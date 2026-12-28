@@ -2789,6 +2789,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
     if (frame.t === "read" && kind === "task.waiting" && caller.cantWrite?.(String(payload.taskId)))
       return { t: "answer", id, ok: true, value: { count: 0, last: null } };
+    // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered elsewhere.
+    if (
+      frame.t === "read" &&
+      kind === "checkin.files" &&
+      caller.cantWrite?.(String(payload.taskId))
+    )
+      return { t: "answer", id, ok: true, value: { uses: [], choose: [] } };
     // A copy kept for an email's card opens only for its person, in an app that is sent the email
     // whole.
     if (

@@ -2367,6 +2367,8 @@ describe("#3617: what each role may ask for", () => {
       "checkin.restore",
       "checkin.line.undo",
       "checkin.created",
+      // It offers nothing of a chat that isn't theirs (`who-writes.test.ts`).
+      "checkin.files",
       "devices.list",
       "machines.list",
       "machine.models",

@@ -243,10 +243,11 @@ export function Editor({
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
   // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
+  // Never one of someone else's, whose files the engine gives no routine but theirs.
   const chat =
-    openChat?.botId === draft.botId && !openChat.channel
+    openChat?.botId === draft.botId && !openChat.channel && !openChat.cantWrite
       ? openChat
-      : state.tasksByBot[draft.botId]?.find((each) => each.isMain === true);
+      : state.tasksByBot[draft.botId]?.find((each) => each.isMain === true && !each.cantWrite);
   const canFile = admin && connection.routineFiles === true && !theirs;
   const fileChat = canFile ? (chat?.key ?? null) : null;
   const named = useNamedFiles(
