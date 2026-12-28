@@ -72,6 +72,7 @@ async function firstSetup(...listed: Listed) {
   let state = {
     ...{ ...initialState, connection, accounts: accountsOf(gatewayId, ...listed) },
     engineAgents: [{ agent: "opencode", state: "ready", canAskFirst: true }],
+    freeModelChoice: "chosen",
   } as unknown as ClawtrateState;
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
