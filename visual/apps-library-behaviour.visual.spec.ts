@@ -183,6 +183,11 @@ test.describe("apps, desktop", () => {
     const app = (await surface(page).boundingBox())!;
     const chat = (await page.locator(".conversation").boundingBox())!;
     expect(Math.round(app.x + app.width)).toBeLessThanOrEqual(Math.round(chat.x));
+    // Its edge gives it another width.
+    await page.getByRole("separator", { name: "Chat width" }).press("ArrowLeft");
+    await expect
+      .poll(async () => (await page.locator(".conversation").boundingBox())!.width)
+      .toBeGreaterThan(chat.width);
     await page.locator(".icon-button[aria-label='Close chat']").click();
     await expect(edit(page)).toBeFocused();
     await expect(composer(page)).toHaveCount(0);
