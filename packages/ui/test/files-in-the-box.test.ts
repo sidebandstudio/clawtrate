@@ -9,7 +9,7 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ENGINE_ATTACHMENTS } from "../../engine-client/src/index.ts";
 import { forgetBot, forgetComputer } from "../src/bots/forget-typed.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -67,7 +67,7 @@ let engines = 0;
 const engineId = () => `files-${++engines}`;
 
 /** The host: what it holds, with the time limit a browser's page has, and what it was asked. */
-function hostOf() {
+function hostOf(write?: Promise<void>) {
   const store = new AttachmentStore({ newId: () => `file-${++ids}`, ...ENGINE_ATTACHMENTS });
   const held: string[] = [];
   const sent: BridgeCommand[] = [];
@@ -95,6 +95,12 @@ function hostOf() {
     }
     sent.push(command);
     if (command.type === "keepAttachments") return store.renew(command.attachmentIds);
+    if (command.type === "storeAttachments") {
+      if (!write) return null;
+      await write;
+      const there = command.attachmentIds.filter((id) => host.holds().includes(id));
+      return { there, full: [] };
+    }
     if (command.type === "releaseAttachments") return store.release(command.attachmentIds);
     return command.type === "sendMessage" ? host.answer() : {};
   };
@@ -261,12 +267,22 @@ it.each([
   "#6484: of two files with one name and size, the %s is taken off, and Send carries the other after a look at another chat",
   async (_, at, name, left) => {
     vi.setSystemTime(new Date(2026, 11, 20, 9, 14));
-    const [engine, host] = [engineId(), hostOf()];
+    const write = Promise.withResolvers<void>();
+    const [engine, host] = [engineId(), hostOf(write.promise)];
     const before = await box(engine, host);
+    // The shell normally follows the draft across both chats.
+    onTestFinished(followHeldFiles(before.bridge));
     await before.add("map.txt", "East gate open.");
     await before.add("map.txt", "West gate shut.");
     await before.add("empty.txt", "");
     const [east, west, empty] = host.holds();
+    // The host has all three files, but hasn't confirmed their copies on disk yet.
+    expect(before.chips()).toEqual([
+      "map.txt1 of 2Saving…",
+      "map.txt2 of 2Saving…",
+      "empty.txtSaving…",
+    ]);
+    await act(async () => write.resolve());
     expect(before.chips()).toEqual(["map.txt1 of 215 B", "map.txt2 of 215 B", "empty.txt0 B"]);
     // Another chat, and back.
     await before.close();

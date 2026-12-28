@@ -79,6 +79,7 @@ import {
 } from "./hand-to.ts";
 import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
+import { Glyph } from "./cards/parts.tsx";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import {
@@ -2242,6 +2243,10 @@ export function Composer({
     quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
+  // From when it is added until a restart would find it here. One that a limit refuses isn't saved,
+  // and neither is one beside a secret.
+  const saving = (file: Attached) =>
+    keepsFilesAway(gateway) && savingFile(file, bridge) && refusalOf(file) === null;
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
   // why, so it stays a chip, as does one that can't be drawn.
   const asTile = (file: Attached) =>
@@ -4393,6 +4398,7 @@ export function Composer({
                   const twin = twins[at];
                   const named = twin ? `${file.name}, ${twin.place}` : file.name;
                   const apart = twin && [twin.place, twin.changed].filter(Boolean).join(" · ");
+                  const size = saving(file) ? "Saving…" : attachedSize(file.bytes);
                   return (
                     <li
                       key={file.key}
@@ -4401,11 +4407,7 @@ export function Composer({
                       data-note={!refusalOf(file) && file.unkept ? "" : undefined}
                       data-preview={asTile(file) ? "" : undefined}
                       data-twin={twin ? "" : undefined}
-                      aria-busy={
-                        pending(file) ||
-                        (keepsFilesAway(gateway) && savingFile(file, bridge)) ||
-                        undefined
-                      }
+                      aria-busy={pending(file) || saving(file) || undefined}
                     >
                       {asTile(file) ? (
                         <>
@@ -4428,14 +4430,17 @@ export function Composer({
                                 alt=""
                                 // Its title is for the pointer; a screen reader reads the tile's words.
                                 aria-hidden="true"
-                                title={[file.name, apart, attachedSize(file.bytes)]
-                                  .filter(Boolean)
-                                  .join(", ")}
+                                title={[file.name, apart, size].filter(Boolean).join(", ")}
                                 data-testid="chip-preview"
                               />
                             </OpenableAttachment>
                           ) : (
                             <span className="chip-preview" data-testid="chip-drawing" />
+                          )}
+                          {saving(file) && (
+                            <span className="chip-saving" aria-hidden="true">
+                              <Glyph state="working" />
+                            </span>
                           )}
                           {twin && (
                             <span className="chip-place" aria-hidden="true">
@@ -4443,7 +4448,7 @@ export function Composer({
                             </span>
                           )}
                           <span className="visually-hidden">
-                            {[file.name, apart, attachedSize(file.bytes)].filter(Boolean).join(" ")}
+                            {[file.name, apart, size].filter(Boolean).join(" ")}
                           </span>
                         </>
                       ) : (
@@ -4451,9 +4456,7 @@ export function Composer({
                           <FileIcon />
                           <b>{file.name}</b>
                           {apart && <span className="chip-apart">{apart}</span>}
-                          <span>
-                            {refusalOf(file) ?? unkeptNote(file.unkept) ?? attachedSize(file.bytes)}
-                          </span>
+                          <span>{refusalOf(file) ?? unkeptNote(file.unkept) ?? size}</span>
                         </>
                       )}
                       <button

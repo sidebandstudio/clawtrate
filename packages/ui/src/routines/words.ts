@@ -29,6 +29,15 @@ export const ROUTINE_SAID = {
 /** The notice's way back. */
 export const UNDO = "Undo";
 
+/** On a failed run's page, the ways to its chat and to the chat of the run Run now started there. */
+export const RUN_CHATS = {
+  failed: "Open failed run's chat",
+  started: "Open new run's chat",
+} as const;
+
+/** Beside those, how the new run went, as its record says it. */
+export const newRunWords = (outcome: string) => `New run: ${outcome}`;
+
 export const ROUTINES_EMPTY = {
   title: "No routines yet",
   body: "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",

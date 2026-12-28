@@ -60,13 +60,13 @@ describe("a permission request", () => {
     await flush();
     off = true;
     await expect(
-      session.respond({ requestId: "acp:7", answer: { optionId: "once" } }),
+      session.respond({ requestId: "acp:7", answer: { optionId: "allow_once" } }),
     ).rejects.toThrow("Off");
     expect(acp.answered(7)).toBe(false);
     await session.close();
   });
 
-  it("shows the call with the agent's own options and sends the person's choice", async () => {
+  it("shows the call with the options every program's has, and sends the agent's own for the choice", async () => {
     const { acp, session, heard } = await turn();
     const answered = acp.ask("session/request_permission", PERMISSION, 7);
     await flush();
@@ -78,15 +78,15 @@ describe("a permission request", () => {
         kind: "approval",
         prompt: "Run rm -rf build",
         options: [
-          { id: "once", label: "Allow once" },
-          { id: "reject", label: "Reject" },
+          { id: "allow_once", label: "Allow once" },
+          { id: "decline", label: "Don't allow" },
         ],
         status: "open",
         itemId: "t1:tool:c1",
       },
     ]);
     expect(acp.answered(7)).toBe(false);
-    await session.respond({ requestId: "acp:7", answer: { optionId: "once" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "allow_once" } });
     expect(await answered).toEqual({
       jsonrpc: "2.0",
       id: 7,
@@ -135,7 +135,7 @@ describe("a permission request", () => {
     acp.update({ sessionUpdate: "tool_call_update", toolCallId, ...said });
     await flush();
     expect(heard.of("turn_ended")).toEqual([]);
-    await session.respond({ requestId: "acp:7", answer: { optionId: "once" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "allow_once" } });
     await answered;
     acp.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" });
     prompt.answer({ stopReason: "end_turn" });
@@ -170,7 +170,7 @@ describe("a permission request", () => {
     void acp.ask("session/request_permission", { ...PERMISSION, options }, 7);
     await flush();
     expect(heard.of("request")).toMatchObject([
-      { options: [{ id: "once" }, { id: "reject" }], status: "open" },
+      { options: [{ id: "allow_once" }, { id: "decline" }], status: "open" },
     ]);
     await expect(
       session.respond({ requestId: "acp:7", answer: { optionId: "always" } }),
@@ -256,7 +256,7 @@ describe("a permission request", () => {
     });
     const answered = acp.ask("session/request_permission", PERMISSION, 8);
     await flush();
-    await session.respond({ requestId: "acp:8", answer: { optionId: "reject" } });
+    await session.respond({ requestId: "acp:8", answer: { optionId: "decline" } });
     expect((await answered).result).toEqual({
       outcome: { outcome: "selected", optionId: "reject" },
     });

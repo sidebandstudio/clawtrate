@@ -18,6 +18,7 @@ import { computerWords } from "../src/tools/computer-words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { addDevice, addPerson, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { heldBackMac } from "./held-back-mac.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 // A second credential that may read and operate but not manage.
@@ -1866,6 +1867,193 @@ describe("#6666: what the session that uses the Mac has seen, and what it waits 
     await arrives(before);
     expect(await next).toMatchObject({ error: false });
     expect(await said()).toEqual({ ...HAS, sawMac: true });
+  });
+});
+
+describe("#6835: the bot's chat says that someone has control of the Mac", () => {
+  const preview = async () => ({ status: "frame", jpeg: "screen" }) as const;
+  async function using(host: ComputerHost = mac({ preview })) {
+    const e = await engineOn(host);
+    await e.set(true);
+    const work = await e.working();
+    const { taskId } = work;
+    await work.use(LOOK);
+    const row = (frame: Frame) => (frame.tasks as Frame[]).find(({ id }) => id === taskId)!;
+    /** What a device that connects now is told in the chat, and what the computer view tells it. */
+    const both = async () => {
+      const peer = await owner(e.engine.port);
+      const { value } = await send(peer, "call", "computer.view", { taskId, full: false });
+      return [row(await e.shell(peer)).macPaused, (value as Frame).control];
+    };
+    const control = (take: boolean) => send(e.me, "call", "computer.control", { take });
+    return { e, host, row, both, control, ...work };
+  }
+  const PAUSED = [true, true];
+  const GOES_ON = [undefined, false];
+
+  it("#6835: the chat and the computer view say the same in both directions, also to a device that connects later", async () => {
+    const { e, row, both, control, use } = await using();
+    const open = await owner(e.engine.port);
+    open.send({ t: "follow", stream: "shell" });
+    const told = (paused: true | undefined) =>
+      until(open, (frame) => frame.t === "shell" && row(frame).macPaused === paused);
+    await told(undefined);
+    expect(await both()).toEqual(GOES_ON);
+    await control(true);
+    await told(true);
+    expect(await both()).toEqual(PAUSED);
+    // Pressed again it stays as it is.
+    expect(await control(true)).toMatchObject({ value: true });
+    expect(await both()).toEqual(PAUSED);
+    const waiting = use(CLICK);
+    await control(false);
+    await told(undefined);
+    expect(await both()).toEqual(GOES_ON);
+    expect(await waiting).toMatchObject({ error: true });
+  });
+
+  it("#6835: the bot is said to wait only while its use of the Mac does, not while it is at other work", async () => {
+    const { e, row, control, use, taskId } = await using();
+    const waits = async () => {
+      const { macPaused, macWaits } = row(await e.shell(await owner(e.engine.port)));
+      return [macPaused, macWaits];
+    };
+    expect(await waits()).toEqual([undefined, undefined]);
+    await control(true);
+    // It may still think, write or use another tool.
+    expect(await waits()).toEqual([true, undefined]);
+    const waiting = use(CLICK);
+    await waitFor(async () => expect(await waits()).toEqual([true, true]));
+    await control(false);
+    expect(await waiting).toMatchObject({ error: true });
+    expect(await waits()).toEqual([undefined, undefined]);
+    // Stopped while it waits, it waits no more.
+    await control(true);
+    const stopped = use(LOOK);
+    await waitFor(async () => expect(await waits()).toEqual([true, true]));
+    await e.stop(taskId);
+    expect(await stopped).toMatchObject({ error: true });
+    expect(await waits()).toEqual([undefined, undefined]);
+  });
+
+  it("#6835: a chat whose bot doesn't have the Mac never says it, nor does a device that can't watch hear of it", async () => {
+    const { e, row, control, taskId } = await using();
+    await control(true);
+    const other = await e.operator();
+    expect(JSON.stringify(await e.shell(other))).not.toContain("macPaused");
+    expect(JSON.stringify(await e.shown(taskId))).not.toContain("macPaused");
+    const said = ((await e.shell()).tasks as Frame[]).filter((task) => "macPaused" in task);
+    expect(said.map(({ id }) => id)).toEqual([taskId]);
+    await e.stop(taskId);
+    expect(row(await e.shell())).not.toHaveProperty("macPaused");
+  });
+
+  describe.each(["linked", "this Mac"] as const)("over a slow way to the Mac (%s)", (way) => {
+    /** Its bot has looked, with the keyboard in TextEdit. `press` takes control. */
+    async function slow() {
+      const stand = standInMac("iVBORw0KGgoB");
+      stand.mac.focus = "TextEdit";
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const { mac: host, hold, release } = heldBackMac(way, { ...stand.host, activity });
+      const e = await using(host);
+      // On its own connection: the press waits for its answer on the other.
+      const reader = await owner(e.e.engine.port);
+      const paused = async () => e.row(await e.e.shell(reader)).macPaused;
+      let answer: Frame | undefined;
+      /** Resolves once the stop has left the engine. It hasn't arrived at the Mac then. */
+      const press = () => {
+        const left = hold();
+        void e.control(true).then((frame) => (answer = frame));
+        return left;
+      };
+      const { landed } = stand;
+      return {
+        ...e,
+        mac: stand.mac,
+        landed,
+        activity,
+        press,
+        release,
+        paused,
+        answered: () => answer,
+      };
+    }
+
+    it.each([
+      ["text", { action: "type", text: LONG }],
+      ["click", CLICK],
+      ["scroll", { action: "scroll", x: 120, y: 40, direction: "down", amount: 3 }],
+      ["drag", { action: "drag", x: 120, y: 40, to_x: 130, to_y: 50 }],
+    ])(
+      "#6835: %s that goes on because the stop is late: control is taken only once the Mac has stopped",
+      async (kind, action) => {
+        const { mac, landed, use, press, release, paused, answered, control } = await slow();
+        // In the middle of the text, or between the Mac's last checks and the input itself.
+        let checks = 0;
+        if (kind === "text")
+          mac.typing = (count) => {
+            if (count === 2) return press();
+            return new Promise((resolve) => setTimeout(resolve, 30));
+          };
+        else mac.checking = () => (++checks === 2 ? press() : undefined);
+        const calling = use(action);
+        const more = kind === "text" ? 3 : 1;
+        await waitFor(() => expect(landed.length).toBeGreaterThanOrEqual(more));
+        // The Mac went on after the press, so nobody is told yet that they have control.
+        expect(answered()).toBeUndefined();
+        expect(await paused()).toBeUndefined();
+        release();
+        await waitFor(() => expect(answered()).toMatchObject({ ...OK, value: true }));
+        const before = landed.length;
+        expect(before).toBeLessThan(10);
+        expect(await paused()).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(landed).toHaveLength(before);
+        await control(false);
+        const { said, error } = await calling;
+        expect(error).toBe(true);
+        expect(said).toMatch(
+          kind === "text"
+            ? /^Part of the text may have been typed already\..*Control returned\./
+            : /^Your last input may not have arrived\. Control returned\./,
+        );
+        expect(landed).toHaveLength(before);
+      },
+    );
+
+    it("#6835: a Mac that never says it stopped loses the bot's session after a few seconds, and nobody is told they have control", async () => {
+      const { mac, landed, use, press, release, paused, answered, activity } = await slow();
+      mac.typing = (count) => {
+        if (count === 2) press();
+        return new Promise((resolve) => setTimeout(resolve, 30));
+      };
+      const from = performance.now();
+      const calling = use({ action: "type", text: LONG.repeat(16) });
+      await waitFor(() => expect(answered()).toBeDefined());
+      expect(performance.now() - from).toBeLessThan(6000);
+      expect(answered()).toMatchObject({ ok: false });
+      expect(await calling).toEqual({ said: STOPPED, error: true });
+      expect(await paused()).toBeUndefined();
+      expect(await use(LOOK)).toEqual({ said: STOPPED, error: true });
+      // Its stream is closed. The app's own port still has the end of the session on its way.
+      if (way === "this Mac") release();
+      await waitFor(() => expect(activity).toHaveBeenLastCalledWith(null));
+      const before = landed.length;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(landed).toHaveLength(before);
+    });
+  });
+
+  it("#6835: after a restart neither says it", async () => {
+    const first = await using();
+    await first.control(true);
+    expect(await first.both()).toEqual(PAUSED);
+    await first.e.close();
+    const again = await engineOn(mac({ preview }), first.e.home);
+    expect(JSON.stringify(await again.shell())).not.toContain("macPaused");
+    expect(
+      await send(again.me, "call", "computer.view", { taskId: first.taskId, full: false }),
+    ).toMatchObject({ value: { control: false } });
   });
 });
 

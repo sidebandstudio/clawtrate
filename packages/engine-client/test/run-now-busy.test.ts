@@ -66,7 +66,12 @@ it("#6426: Run now while a routine's run holds says it is already running, and a
   const me = await peer(address);
   const { id, runNow } = await routineOf(me);
   const next = listed(me)[0]!.nextRunAt;
-  expect(await runNow()).toEqual({ status: "started", runId: null });
+  const started = await runNow();
+  expect(started).toEqual({
+    status: "started",
+    runId: expect.any(String),
+    sessionKey: expect.any(String),
+  });
   await until(me.client, () => listed(me)[0]?.lastTurn === "running");
   expect(await runNow()).toEqual({ status: "already-running" });
   release();
@@ -75,11 +80,14 @@ it("#6426: Run now while a routine's run holds says it is already running, and a
   const second = String(starts(me)[1]!.id);
   const again = await me.client.commandOnce("checkin.run", { checkInId: id }, second);
   expect(again.runOutcome).toBe("skipped-busy");
+  expect(second).not.toBe(starts(me)[0]!.id);
   expect(starts(me).map((frame) => frame.id)).toEqual([starts(me)[0]!.id, second, second]);
   expect(agent.prompts).toHaveLength(1);
   const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
   // Both at the engine's one test time, so in no order of their own.
   expect(runs.map((run) => run.skip ?? run.status).sort()).toEqual(["busy", "ok"]);
+  const { runId, sessionKey } = runs.find((run) => run.status === "ok")!;
+  expect(started).toEqual({ status: "started", runId, sessionKey });
   expect(listed(me)[0]!.nextRunAt).toBe(next);
 });
 

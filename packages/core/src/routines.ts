@@ -739,8 +739,12 @@ export type RoutineKeep =
   | { status: "unknown"; error: string };
 
 export type RoutineRunNow =
-  /** A retry can confirm a run that already finished before this press. */
-  | { status: "started"; runId: string | null; retried?: true }
+  /**
+   * A retry can confirm a run that already finished before this press. `runId`: the run this press
+   * made, or null where the engine's answer doesn't say. `sessionKey`: the chat that run was sent
+   * to; absent when that isn't known.
+   */
+  | { status: "started"; runId: string | null; sessionKey?: string; retried?: true }
   | { status: "already-running" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /** `weekLimit`: refused because its bot has used its tokens for the week. */

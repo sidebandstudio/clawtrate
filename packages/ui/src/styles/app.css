@@ -1309,6 +1309,11 @@ textarea {
   height: 13px;
 }
 
+/* One that says what to do next: read as a message is, not passed over. */
+.event-line[data-tone="text"] {
+  color: var(--text);
+}
+
 /* A system message: the same quiet line, centred. */
 .event-line[data-side="center"] {
   margin-right: auto;

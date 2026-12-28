@@ -36,7 +36,11 @@
       words(each.getAttribute("aria-label") ?? each.alt ?? each.textContent),
     );
     const labels = Array.from(el.labels ?? [], (label) => words(label.textContent));
-    const own = /^(input|select|textarea)$/.test(el.localName) ? [] : [words(el.textContent)];
+    const own = el.matches("input[type=button]")
+      ? [words(el.value)]
+      : /^(input|select|textarea)$/.test(el.localName)
+        ? []
+        : [words(el.textContent)];
     return [words(el.getAttribute("aria-label")), ...by, ...labels, ...own, ...inside, el.title]
       .filter(Boolean)
       .join(" ");

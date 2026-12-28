@@ -180,7 +180,7 @@ export const answeredByStanding = (request: AgentRequest): boolean =>
   (request.answer as { standing?: unknown } | null)?.standing === true;
 
 /** The decision the option chosen made, a "Decline and stop" being a Deny. */
-function chosen(request: AgentRequest): ApprovalDecision | null {
+export function chosen(request: AgentRequest): ApprovalDecision | null {
   const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;

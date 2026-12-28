@@ -129,7 +129,7 @@ export function withApp(state: StateView, message: Message, text: string): strin
  * and the bot gives the id as `render_page`'s `revises`.
  */
 export function withRepliedPage(state: StateView, message: Message, text: string): string {
-  if (message.app !== undefined) return withApp(state, message, text);
+  if (message.app !== undefined) text = withApp(state, message, text);
   const id = message.replyTo?.messageId;
   const replied = id === undefined ? undefined : state.message(id);
   const page = replied?.role === "bot" ? replied.file : null;
