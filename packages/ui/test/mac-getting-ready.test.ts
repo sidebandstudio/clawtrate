@@ -338,7 +338,9 @@ describe("a bot allowed to use this Mac, while the engine checks it", () => {
 
       await show(view(end));
       expect(shown()).toEqual([
-        end === "granted" ? "Mac access allowed for this task" : "Mac access closed",
+        end === "granted"
+          ? "Otto was allowed in Clawtrate to use this Mac for this task."
+          : "Otto's request to use this Mac is closed.",
       ]);
       // The same element changed its words: one live region, each line announced once.
       expect(same(lines()[0]!, line!)).toBe(true);
@@ -370,7 +372,7 @@ describe("a bot allowed to use this Mac, while the engine checks it", () => {
     // Nothing takes focus from it, and the element that holds it stays as its words change.
     await show(view("granted"));
     expect(page.activeElement).toBe(focused);
-    expect(shown()).toEqual(["Mac access allowed for this task"]);
+    expect(shown()).toEqual(["Otto was allowed in Clawtrate to use this Mac for this task."]);
     expect(same(lines()[0]!, line!)).toBe(true);
   });
 

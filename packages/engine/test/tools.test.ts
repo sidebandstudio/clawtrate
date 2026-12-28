@@ -117,6 +117,18 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
     });
   });
 
+/** Says Not now to the card a call waits with while its Mac can't be used, and gives that card. */
+async function notNow(e: { record: EngineRecord; commit(kind: string, payload: Frame): unknown }) {
+  const { payload } = await until(
+    e.record,
+    ({ kind, payload }) =>
+      kind === "request.changed" && !!(payload.action as { macBlocked?: string })?.macBlocked,
+  );
+  const { turnId, requestId } = payload;
+  e.commit("request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+  return payload;
+}
+
 /** Lists, for the bots' subscription in the record at `path`, a model that offers three efforts. */
 function listLevels(path: string) {
   const levels = { efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: false };
@@ -453,13 +465,15 @@ describe("tools for agents", () => {
   });
 
   it.each(["locked", "display"] as const)(
-    "F-141 stops on %s without a card or a retry",
+    "F-141 stops on %s at Not now, with no look of its own",
     async (status) => {
       const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status }));
       const e = await engine({ computerHost: { perform, close: vi.fn() } });
       const { token } = await e.working();
       const { call } = await e.client(token);
+      const card = notNow(e);
       const result = await call("computer", { action: "screenshot" });
+      expect((await card).action).toEqual({ kind: "access", macBlocked: status });
       expect(result).toEqual({
         error: true,
         text:
@@ -630,6 +644,7 @@ describe("tools for agents", () => {
         ...(before === "missing" && { installClawtrate: true }),
         answer: { optionId: "always_allow" },
       });
+      if (status !== "ready" && status !== "missing") await notNow(e);
       const result = await pending;
       expect(result.error).toBe(status !== "ready");
       expect(inspect).toHaveBeenCalledTimes(2);
@@ -780,7 +795,7 @@ describe("tools for agents", () => {
   );
 
   it.each(["failed", "locked", "display"] as const)(
-    "#3348: a %s inspection cannot prompt, install or start a desktop",
+    "#6456: a %s inspection cannot ask for access, install or start a desktop",
     async (status) => {
       const inspect = vi.fn(async () => status);
       const install = vi.fn();
@@ -790,6 +805,7 @@ describe("tools for agents", () => {
       });
       e.commit("computer.permission", { botId: "ada", on: true });
       const { call } = await e.client((await e.working()).token);
+      const card = notNow(e);
       expect(await call("computer", { action: "screenshot" })).toEqual({
         error: true,
         text:
@@ -799,7 +815,13 @@ describe("tools for agents", () => {
               ? "The bot's computer is locked."
               : "The bot's computer has no available display.",
       });
-      expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
+      expect((await card).action).toEqual({
+        kind: "access",
+        macBlocked: status === "failed" ? "unknown" : status,
+      });
+      expect(
+        e.record.eventsAfter(0).filter((each) => each.kind === "request.changed"),
+      ).toHaveLength(1);
       expect(perform).not.toHaveBeenCalled();
       expect(install).not.toHaveBeenCalled();
     },
@@ -830,6 +852,7 @@ describe("tools for agents", () => {
       if (at === "screenshot") e.commit("computer.permission", { botId: "ada", on: true });
       const { token } = await e.working();
       const { call } = await e.client(token);
+      if (at === "check") void notNow(e);
       expect(await call("computer", { action: "screenshot" })).toEqual({ error, text });
     },
   );
@@ -909,6 +932,7 @@ describe("tools for agents", () => {
       const { token, taskId } = await e.working();
       const { call } = await e.client(token);
       const asked = until(e.record, (event) => event.kind === "request.changed");
+      const card = notNow(e);
       const pending = call("computer", { action: "screenshot" });
       if (when === "while the card is open") {
         const { turnId, requestId } = (await asked).payload;
@@ -918,11 +942,9 @@ describe("tools for agents", () => {
         expect(settled?.status).toBe("closed");
       } else {
         expect(await pending).toEqual({ error: true, text });
-        expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
-        expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(
-          false,
-        );
       }
+      expect((await card).action).toEqual({ kind: "access", macBlocked: status });
+      expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
       expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
       expect(perform.mock.calls.every(([action]) => action.action === "check")).toBe(true);
     },
@@ -1603,6 +1625,7 @@ if (process.argv[2] === "serve") {
     const { payload } = await asks;
     expect(payload.action).toEqual({ kind: "access", computer: "consent" });
     expect(payload.options).toEqual([
+      { id: "allow_run", label: "Allow for this run" },
       { id: "allow_once", label: "Allow for this task" },
       { id: "always_allow", label: "Always allow" },
     ]);
@@ -2059,6 +2082,7 @@ if (process.argv[2] === "serve") {
     await vi.waitFor(() => expect(sockets).toHaveLength(1));
     if (ending.startsWith("says")) {
       sockets[0]!.destroy();
+      expect((await notNow(e)).action).toEqual({ kind: "access", macBlocked: "unopened" });
       const text =
         "Clawtrate didn't open on the bot's computer. Open it there once, then ask again.";
       expect(await pending).toEqual({ error: false, text });

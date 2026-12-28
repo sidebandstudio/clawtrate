@@ -17,6 +17,7 @@ import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
+import { APP_PROJECTORS, appView } from "./apps/apps.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
@@ -916,6 +917,7 @@ export function stateView(
     ...makeView(db),
     ...botTeamView(db),
     ...botTeamChatView(db),
+    ...appView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -1149,8 +1151,8 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   ...TURN_PROJECTORS,
   /** The turn's input given to the agent's program, and the unlinks its note told. */
-  "turn.handed"(db, event) {
-    TURN_PROJECTORS["turn.handed"]?.(db, event);
+  "turn.handed"(db, event, beside) {
+    TURN_PROJECTORS["turn.handed"]?.(db, event, beside);
     for (const { messageId, taskId } of event.payload.told as {
       messageId: string;
       taskId: string;
@@ -1169,8 +1171,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     PERSON_TURN_EVENTS.map((kind) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        TURN_PROJECTORS[kind]?.(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        TURN_PROJECTORS[kind]?.(db, event, beside);
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (
@@ -1203,6 +1205,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,
+  ...APP_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,
@@ -1210,8 +1213,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     Object.entries(RETRY_PROJECTORS).map(([kind, project]) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        project(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        project(db, event, beside);
         refreshTask(db, event);
       },
     ]),

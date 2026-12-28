@@ -71,6 +71,9 @@ export const NOT_OURS = "That bot isn't one this engine can move.";
 /** Until a subscription on a machine is recorded, a machine runs only its agent's own sign-in. */
 export const OTHER_SIGN_IN =
   "That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in here.";
+/** Its apps' records are in this engine's record alone, and a move would leave them behind. */
+export const HAS_APPS =
+  "That bot has apps, which can't move yet. Delete its apps first, the ones in its chats too, then move the bot again.";
 /** Its folder is neither here nor where `work` runs it. */
 export const FOLDER_GONE = "That bot's folder isn't on this computer.";
 /** Its folder couldn't go where `work` runs the home's bots, such as to another disk. */
@@ -661,6 +664,7 @@ export function ownBots(options: {
       return NOT_OURS;
     }
     if (row.subscription !== row.agent) return OTHER_SIGN_IN;
+    if (!dropped && record.view((state) => state.hasApps(botId))) return HAS_APPS;
     if (record.view((state) => state.botTurnRunning(botId))) return WORKING;
     const here = !dropped;
     const shared = record.libraryRows();
@@ -1581,6 +1585,7 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     if (row?.status === "removed") return { events: [], effects: [] };
     if (row?.status !== "ready" && row?.status !== "failed") return { refused: NOT_OURS };
     if (state.botTurnRunning(botId) || state.botWorkWaiting(botId)) return { refused: WORKING };
+    if (state.hasApps(botId)) return { refused: HAS_APPS };
     const removed = { kind: "bot.settled", payload: { botId, status: "removed", entry: null } };
     const joinKey = command.payload.joinKey ?? null;
     const left = { kind: "bot.left", payload: { botId, joinKey } };

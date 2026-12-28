@@ -19,8 +19,9 @@ export const MAX_APP_VERSIONS = 50;
 export const MAX_APP_SOURCE_BYTES = 128 * 1024;
 /** The most records one answer has; one of large records has fewer. */
 export const APP_RECORDS_PAGE = 200;
-/** Changes are kept this long, and at most this many an app. */
-export const APP_CHANGES_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+/** A removed app is kept this many days, and so is a change of a record, for Undo. */
+export const APP_KEEP_DAYS = 30;
+/** The most changes of records kept, the newest of each app. */
 export const MAX_APP_CHANGES = 2_000;
 
 export const APP_ICONS = [

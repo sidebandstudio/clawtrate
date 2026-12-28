@@ -326,6 +326,13 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.call("computer.set", { botId: command.botId, on: command.on });
   },
+  async endTaskMac(command, { client }) {
+    heldTo(client, command.stamp);
+    // An engine from before it can end only all of a bot's at once.
+    if (client.state.connection.macTaskAccess !== true) throw new NotAvailable();
+    // The task need not be open here.
+    await client.call("computer.task.end", { taskId: command.key });
+  },
   async setBotMacLevel(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, level } = command;

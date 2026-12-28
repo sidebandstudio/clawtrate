@@ -13,6 +13,7 @@ import {
   type QuestionStatus,
 } from "@clawtrate/core";
 import {
+  ALLOW_RUN,
   type AgentRequest,
   type AskedFile,
   type RequestAction,
@@ -105,7 +106,7 @@ const DECISIONS: Readonly<Record<string, ApprovalDecision>> = {
 };
 /** "Decline and stop" (Codex's `cancel` and `abort`): it denies, and is never sent for a Deny. */
 const STOPS = new Set(["cancel", "abort"]);
-const ORDER: readonly ApprovalDecision[] = ["allow-once", "allow-always", "deny"];
+const ORDER: readonly ApprovalDecision[] = ["allow-run", "allow-once", "allow-always", "deny"];
 
 const decisionOf = (optionId: string): ApprovalDecision | undefined =>
   Object.hasOwn(DECISIONS, optionId) ? DECISIONS[optionId] : undefined;
@@ -160,6 +161,11 @@ export function optionFor(request: AgentRequest, decision: ApprovalDecision): st
     const id = decision === "allow-once" ? setting : decision === "deny" ? "decline" : undefined;
     return request.options.find((option) => option.id === id)?.id;
   }
+  // Only the card for this Mac has a yes that lasts for one run.
+  if (decision === "allow-run")
+    return request.action?.computer === "consent"
+      ? request.options.find((option) => option.id === ALLOW_RUN)?.id
+      : undefined;
   const engines = decision === "allow-always" && !request.action?.computer;
   if (engines && !allowedActionOf(request.action && shownAction(request, request.action)))
     return undefined;
@@ -178,6 +184,7 @@ function chosen(request: AgentRequest): ApprovalDecision | null {
   if (typeof optionId !== "string") return null;
   if (request.action?.mail !== undefined && optionId === "send") return "allow-once";
   if (optionId === settingOption(request)) return "allow-once";
+  if (request.action?.computer === "consent" && optionId === ALLOW_RUN) return "allow-run";
   if (answer?.always === true) return "allow-always";
   return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }
