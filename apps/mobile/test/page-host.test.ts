@@ -32,10 +32,10 @@ it("#3227: the page's document runs only the runtime's scripts, in a sandboxed f
   const own = host.replace(JSON.stringify(frame), "").replace(JSON.stringify(worker), "");
   expect(own.match(/tell\(\{[^}]*\}\)/g)).toEqual([
     "tell({ opened: true, version: page.version })",
-    "tell({ appWrite: data.appWrite, version: page.version })",
+    "tell({ appWrite: data.appWrite, sent: Date.now(), version: page.version })",
     "tell({ error: true, version: page.version })",
     "tell({ escape: true })",
-    "tell({ kept, version: page.version })",
+    "tell({ kept, sent: Date.now(), version: page.version })",
     "tell({ started: true, version: page.version })",
     "tell({ height, controls: data.controls === true, version: page.version })",
     "tell({ kept, version: page.version })",
@@ -164,16 +164,17 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
   say({ height: 300 });
   // It has the whole of its place, whatever it says of its height.
   expect(frames.at(-1)!.style.height).toBe("800px");
-  say({ appWrite: { n: 1, ops: [] } });
-  say({ kept: [] });
+  say({ appWrite: { n: 1, ops: [] }, sent: -1 });
+  say({ kept: [], sent: -1 });
   page.tell({ appConnected: false }, "app-1");
   page.tell({ appConnected: true }, "chat-1");
   expect(frames.at(-1)!.heard.slice(1)).toEqual([{ openPage: true, appConnected: false }]);
+  expect(JSON.stringify(told)).not.toContain('"sent":-1');
   expect(told.slice(1)).toEqual([
     { opened: true, version: "app-1" },
     { height: 300, controls: false, version: "app-1" },
-    { appWrite: { n: 1, ops: [] }, version: "app-1" },
-    { kept: [], version: "app-1" },
+    { appWrite: { n: 1, ops: [] }, sent: expect.any(Number), version: "app-1" },
+    { kept: [], sent: expect.any(Number), version: "app-1" },
   ]);
 });
 

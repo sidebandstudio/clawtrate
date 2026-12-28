@@ -414,6 +414,7 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
   expect(view.root.findAll(ofType("AppFrame"))[0]!.props).toMatchObject({
     appId: "sets",
     inline: true,
+    onScreen: true,
   });
   await act(async () => byId("app-card-save")[0]!.props.onPress({ nativeEvent: {} }));
   expect(send).toHaveBeenCalledWith({

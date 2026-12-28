@@ -113,7 +113,13 @@ export function AppCard({
       {app ? (
         live && (
           <View style={{ marginHorizontal: -12 }}>
-            <AppFrame inline appId={app.id} title={name} version={app.version} />
+            <AppFrame
+              inline
+              onScreen={onScreen}
+              appId={app.id}
+              title={name}
+              version={app.version}
+            />
           </View>
         )
       ) : (

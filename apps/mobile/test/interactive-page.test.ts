@@ -651,7 +651,7 @@ it("#6634: Save as app stays out of a chat the person can only read", async () =
   }
 });
 
-async function recentApps() {
+async function recentApps(id = "counter") {
   const state = store.get();
   const apps = ["counter", "saved", "other"].map(
     (id) => ({ id, name: id, changed: 0, version: 2 }) as AppSummary,
@@ -668,7 +668,7 @@ async function recentApps() {
         createElement(AppSlot, { key: id, app: apps.find((a) => a.id === id)!, covered: false }),
     });
   await act(async () => {
-    renders.push(create(screen("counter")));
+    renders.push(create(screen(id)));
   });
   const root = renders[0]!;
   const open = async (id: string | null) => act(async () => root.update(screen(id)));
@@ -707,47 +707,88 @@ it.each(["records", "started"])(
   },
 );
 
-it("#6634: a parked page can finish an entry but cannot start another", async () => {
-  const { open, say } = await recentApps();
+it("#6634: an entry sent before Back can finish but another sent afterwards drops the page", async () => {
+  const { open, say, views } = await recentApps();
   await say({ ready: true });
   await say({ opened: true });
-  await say({ started: true });
   const entry = (n: number) => ({
     appWrite: { n, ops: [{ op: "add", collection: "sets", values: { reps: n } }] },
   });
   const done = deferred<void>();
-  send.mockImplementationOnce(async () => {
-    await done.promise;
-    return { outcome: "taken" };
-  });
-  await say(entry(1));
-  await open(null);
-  await say(entry(2));
-  await act(async () => done.resolve());
-  expect.soft(send.mock.calls.filter(([cmd]) => cmd.type === "writeApp")).toHaveLength(1);
-  const replies = web.injected.filter((code) => code.includes('"appReply"'));
-  expect(replies).toHaveLength(2);
-  expect(replies[0]).toContain('"n":2,"error":"Open the app to change entries."');
-  expect(replies[1]).toContain('"n":1,"ids"');
+  const usual = send.getMockImplementation()!;
+  await send.withImplementation(
+    async (cmd) => {
+      if (cmd.type === "writeApp") await done.promise;
+      return usual(cmd);
+    },
+    async () => {
+      await open(null);
+      await say({ ...entry(1), sent: Date.now() - 100 });
+      expect(views()).toHaveLength(1);
+      await say(entry(2));
+      await act(async () => done.resolve());
+    },
+  );
+  expect(views()).toHaveLength(0);
+  expect(send.mock.calls.filter(([cmd]) => cmd.type === "writeApp")).toHaveLength(1);
+  expect(web.injected.some((code) => code.includes('"appReply"'))).toBe(false);
 });
 
-it("#6634: reopening an app picks up a draft edited in its chat while away", async () => {
+it.each([null, { error: true }, { kept: [["name", "Changed"]] }])(
+  "#6634: a parked page that stops or changes a saved value is dropped (%j)",
+  async (message) => {
+    const { open, say, views } = await recentApps("saved");
+    await say({ ready: true });
+    await say({ opened: true });
+    await say({ started: true });
+    await open(null);
+    if (message) await say({ ...message, sent: Date.now() });
+    else await act(async () => views()[0]!.props.onError());
+    expect.soft(send.mock.calls.some(([cmd]) => cmd.type === "setAppValues")).toBe(false);
+    expect(views()).toHaveLength(0);
+  },
+);
+
+it("#6634: storing the same draft in another order keeps the parked page", async () => {
+  const { open, say, views } = await recentApps();
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  const pairs = [
+    ["b", "2"],
+    ["a", "1"],
+  ];
+  await say({ kept: pairs });
+  await say({ kept: [...pairs].reverse() });
+  await open(null);
+  await say({ kept: pairs });
+  expect(views()).toHaveLength(1);
+  await open("counter");
+  expect(opens()).toHaveLength(1);
+});
+
+it("#6634: returning to the app or its chat picks up the other page's edits", async () => {
   const { open, say } = await recentApps();
   await say({ ready: true });
   await say({ opened: true });
   await say({ started: true });
   await say({ kept: [["name", "P"]] });
+  const sent = Date.now() - 1;
   await open(null);
-  await say({ kept: [["name", "Pe"]] });
+  await say({ kept: [["name", "Pe"]], sent });
   await open("counter");
   expect(opens()).toHaveLength(1);
   await open(null);
+  const inline = (onScreen: boolean) =>
+    createElement(AppFrame, {
+      inline: true,
+      onScreen,
+      appId: "counter",
+      version: 2,
+      title: "Counter",
+    });
   await act(async () => {
-    renders.push(
-      create(
-        createElement(AppFrame, { inline: true, appId: "counter", version: 2, title: "Counter" }),
-      ),
-    );
+    renders.push(create(inline(true)));
   });
   const chat = controls(renders[1]!);
   await chat.say({ ready: true });
@@ -755,10 +796,16 @@ it("#6634: reopening an app picks up a draft edited in its chat while away", asy
   await chat.say({ opened: true });
   await chat.say({ started: true });
   await chat.say({ kept: [["name", "Pear"]] });
-  await say({ kept: [["name", "Pea"]] });
+  await act(async () => chat.drawn.update(inline(false)));
   await open("counter");
   expect(opens()).toHaveLength(3);
   expect(opens().at(-1)).toContain('"kept":[["name","Pear"]]');
+  await say({ opened: true });
+  await say({ started: true });
+  await say({ kept: [["name", "Pears"]] });
+  await open(null);
+  await act(async () => chat.drawn.update(inline(true)));
+  expect(opens().at(-1)).toContain('"kept":[["name","Pears"]]');
 });
 
 it("#6634: a failed app update is read again after Back", async () => {
@@ -808,9 +855,9 @@ it("#6634: a page ended by iOS while away reopens with its last draft", async ()
   await say({ ready: true });
   await say({ opened: true });
   await say({ started: true });
+  await say({ kept: [["name", "Pear"]] });
   await open(null);
   expect(drawn.root.findAll((node) => String(node.type) === "Slot")).toHaveLength(0);
-  await say({ kept: [["name", "Pear"]] });
   await act(async () => views()[0]!.props.onContentProcessDidTerminate());
   expect(views()).toHaveLength(0);
   await open("counter");

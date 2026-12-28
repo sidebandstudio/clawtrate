@@ -4,13 +4,13 @@
 // that starts again, or in another place, has its records and what was half typed in it.
 
 import {
-  asRecord,
   pageValueChanges,
+  pageValuesOf,
   toBase64,
   utf8Bytes,
   type AppFrame as Frame,
   type AppSource,
-  type AppToPage,
+  type PageValues,
 } from "@clawtrate/core";
 import {
   useId,
@@ -46,6 +46,7 @@ type Props = {
   trial?: boolean;
   /** In a chat, as tall as its page; else it fills its place and scrolls in it. */
   inline?: boolean;
+  onScreen?: boolean;
 };
 
 function Display({ show, children }: Pick<Props, "show"> & { children: ReactNode }) {
@@ -159,15 +160,20 @@ function Line({
   );
 }
 
+function sameDraft(draft: Map<string, string>, values: PageValues) {
+  return draft.size === values.length && values.every(([key, value]) => draft.get(key) === value);
+}
+
 function Page({
   app,
   source,
   title,
   inline = false,
+  onScreen = true,
   show,
   onLost,
   warning,
-}: Pick<Props, "title" | "inline" | "show" | "onLost"> & {
+}: Pick<Props, "title" | "inline" | "onScreen" | "show" | "onLost"> & {
   warning: ReactNode;
   app: OpenApp;
   source: AppSource;
@@ -192,22 +198,21 @@ function Page({
   const web = useRef<WebView>(null);
   const frame = useRef<Frame | null>(null);
   const tryEmpty = useRef(false);
-  const pending = useRef<{ kept?: unknown } | null>(null);
+  const pending = useRef<{ kept?: PageValues } | null>(null);
   const changes = useRef<ReturnType<typeof pageValueChanges> | null>(null);
-  const draft = useRef<string | null>(null);
+  const draft = useRef<Map<string, string> | null>(null);
+  const parkedAt = useRef(0);
   const lostAt = useRef(0);
   const run = (code: string) => web.current?.injectJavaScript(`window.page?.${code}; true;`);
   // Each start of the page is a version of its own to the host: what one before it says is dropped.
   const version = `${source.n}.${starts + valuesVersion}`;
 
-  const tell = (told: AppToPage) =>
-    run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`);
-
-  // The inline page may have edited the same draft while this one was away.
+  // The other copy may have edited the draft while this one was away.
   useLayoutEffect(() => {
-    if (show && draft.current !== null && draft.current !== JSON.stringify(app.values()))
+    if (show === null) parkedAt.current = Date.now();
+    else if (onScreen && draft.current && !sameDraft(draft.current, app.values()))
       setStarts((n) => n + 1);
-  }, [app, show]);
+  }, [app, show, onScreen]);
 
   useEffect(() => {
     if (!ready) return;
@@ -215,7 +220,7 @@ function Page({
     setDrawn(false);
     setTrouble(null);
     const kept = tryEmpty.current ? [] : app.values();
-    draft.current = JSON.stringify(kept);
+    draft.current = new Map(kept);
     changes.current = pageValueChanges(kept);
     pending.current = {};
     const input = {
@@ -248,12 +253,10 @@ function Page({
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
 
-  const keep = (pairs: unknown) => {
-    const current = app.values();
-    if (show === null && draft.current !== JSON.stringify(current)) return;
-    const kept = changes.current?.(current, pairs);
+  const keep = (pairs: PageValues) => {
+    const kept = changes.current?.(app.values(), pairs);
     if (!kept) return;
-    draft.current = JSON.stringify(pairs);
+    draft.current = new Map(pairs);
     app.keep(kept);
     frame.current?.receive({ kept });
   };
@@ -268,19 +271,22 @@ function Page({
     }
     if (data.ready === true) return setReady(true);
     if (data.version !== version) return;
+    const kept = pageValuesOf(data.kept);
+    // A message sent before Back can cross it on the way from WebKit.
+    const beforeBack = typeof data.sent === "number" && data.sent < parkedAt.current;
+    if (show === null && !beforeBack) {
+      if (kept && draft.current && sameDraft(draft.current, kept)) return;
+      if (kept || data.error === true || data.appWrite !== undefined) return onLost?.();
+    }
     if (data.opened === true) {
       frame.current?.close();
-      frame.current = session.open(tell);
-    } else if (data.appWrite !== undefined) {
-      if (show !== null) frame.current?.receive({ appWrite: data.appWrite });
-      else {
-        const n = asRecord(data.appWrite)?.n;
-        if (typeof n === "number" && Number.isSafeInteger(n))
-          tell({ appReply: { n, error: "Open the app to change entries." } });
-      }
-    } else if (data.kept !== undefined) {
-      if (pending.current) pending.current.kept = data.kept;
-      else keep(data.kept);
+      frame.current = session.open((told) =>
+        run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
+      );
+    } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
+    else if (kept) {
+      if (pending.current) pending.current.kept = kept;
+      else keep(kept);
     } else if (data.started === true) {
       if (pending.current?.kept !== undefined) keep(pending.current.kept);
       pending.current = null;
@@ -368,7 +374,7 @@ function Page({
       ref={web}
       testID={webId}
       onMessage={message}
-      onError={() => setTrouble(W.stopped)}
+      onError={() => (show === null ? onLost?.() : setTrouble(W.stopped))}
       onContentProcessDidTerminate={lost}
       scrollEnabled={false}
     />

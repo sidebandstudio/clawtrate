@@ -74,12 +74,12 @@ const host = (frame: string, worker: string) => `(() => {
       );
       if (page.app) tell({ opened: true, version: page.version });
     } else if (page.app && data.appWrite) {
-      tell({ appWrite: data.appWrite, version: page.version });
+      tell({ appWrite: data.appWrite, sent: Date.now(), version: page.version });
     } else if (data.error) tell({ error: true, version: page.version });
     else if (data.escape) tell({ escape: true });
     else if (Array.isArray(data.kept)) {
       kept = data.kept;
-      if (page.app) tell({ kept, version: page.version });
+      if (page.app) tell({ kept, sent: Date.now(), version: page.version });
     }
     else if (data.started) {
       up = true;
