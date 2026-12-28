@@ -1527,6 +1527,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
         ...key,
       );
     }
+    // The bot's access ended under the card of a draft: the engine's own word, beside what it kept.
+    if (event.payload.status === "dismissed" && action?.accessEnded === true) {
+      db.prepare(
+        `UPDATE requests SET action_json = json_set(action_json, '$.accessEnded', json('true'))
+         WHERE turn_id = ? AND id = ? AND status = 'open'`,
+      ).run(...key);
+    }
     // A change to the setting closed the card that asks to turn it off.
     if (event.payload.stopAsking === "changed") {
       db.prepare("UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ?").run(

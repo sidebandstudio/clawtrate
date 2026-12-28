@@ -1166,6 +1166,11 @@ export const PROJECT: Record<string, Projector> = {
     } else if (action?.mail !== undefined) {
       // What became of an email a bot asked to send, as the engine recorded it.
       next = editRequest(record, payload, (request) => ({ ...request, action }));
+    } else if (action?.accessEnded === true) {
+      // The bot's access ended under the card of a draft, which closed it.
+      next = editRequest(record, payload, (request) =>
+        request.status === "open" ? { ...request, action } : request,
+      );
     } else if (payload.stopAsking === "changed") {
       // The setting it asks about was changed elsewhere, which closed it.
       next = editRequest(record, payload, (request) => ({ ...request, stopAsking: "changed" }));

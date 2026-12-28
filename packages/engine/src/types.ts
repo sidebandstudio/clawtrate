@@ -567,6 +567,11 @@ export interface StateView
   /** Every email card a live call has open on the account, still waiting for the person. */
   waitingMail(connectionId: string): AgentRequest[];
   /**
+   * Every open card of a draft whose bot can't save one on its account any more: the access was
+   * turned off, removed or set before the bot changed, or went with the account.
+   */
+  draftsWithoutAccess(): AgentRequest[];
+  /**
    * Every email card still open for the person, oldest first. At start, before any call can open
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
    */

@@ -602,13 +602,18 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
- * what the programs on other computers list, as those said last.
+ * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
+ * of a draft's card.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
   modelsThere: ModelsThere = () => undefined,
+  pendingDrafts: ReadonlyMap<
+    string,
+    { turnId: string; botId: string; connectionId: string }
+  > = new Map(),
 ): StateView {
   const turns = turnView(db);
   return {
@@ -893,6 +898,13 @@ export function stateView(
         return request?.status === "open" && request.action?.mail?.state === "waiting"
           ? [request]
           : [];
+      }),
+    draftsWithoutAccess: () =>
+      [...pendingDrafts].flatMap(([id, { turnId, botId, connectionId }]) => {
+        const request = turns.request(turnId, id);
+        if (request?.status !== "open") return [];
+        const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
+        return use === "allow" ? [] : [request];
       }),
     unansweredMail: () =>
       db

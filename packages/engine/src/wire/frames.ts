@@ -2227,6 +2227,11 @@ export interface RequestAction {
   mail?: MailSend;
   /** A draft a bot asks to save in Gmail (`save_gmail_draft`). Its kind is `access`. */
   draft?: DraftSave;
+  /**
+   * With `draft`: the bot's access to save drafts on that account ended while this waited, which
+   * closed it unanswered. This request saved nothing. An older engine never says so.
+   */
+  accessEnded?: true;
   /** Only this consent card also asks to install the app on the engine's Mac. */
   installClawtrate?: true;
   /** An answer alone does not establish that access was granted. */
