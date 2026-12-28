@@ -207,6 +207,15 @@ const accountsReady = ({ accounts, connection }: ClawtrateState) =>
  */
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 
+/**
+ * New bot's form as it opens: the one kept, else a new one. With nothing of the person's in it, the
+ * subscription in it was only suggested, and is suggested again as new bots start now (#6729).
+ */
+function openedForm(on: string | null, homeId: string | undefined): Draft {
+  const kept = openedDraft<Kept>(on, homeId)?.draft;
+  return { ...freshDraft(homeId), ...kept, ...(kept && isBlank(kept) && unchosen) };
+}
+
 type FirstDraft = {
   id: string;
   target: number;
@@ -312,10 +321,7 @@ export function NewBot({
           picked: firstDraftFor(connection)?.picked,
           ...choiceOf(firstDraftFor(connection)),
         }
-      : {
-          ...freshDraft(botHomeId),
-          ...openedDraft<Kept>(connection.gatewayId, botHomeId)?.draft,
-        },
+      : openedForm(connection.gatewayId, botHomeId),
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
   const [stepState, setStepState] = useState<"look" | "account" | "connect">(() =>
@@ -782,7 +788,7 @@ export function NewBot({
   // Derived on each read, so a plan that stops answering is no longer chosen.
   const starting =
     connection.engine && first && ready && signedIn === null
-      ? startingPlan(accounts, computer)
+      ? startingPlan(accounts, computer, now)
       : null;
   const firstPick = signedIn ?? (candidates.some((each) => each.id === starting) ? starting : null);
   const firstChoice =
@@ -987,7 +993,7 @@ export function NewBot({
     showAccounts &&
     draft.account === null &&
     accounts.status === "ready"
-      ? startingPlan(accounts, computer)
+      ? startingPlan(accounts, computer, now)
       : null;
   if (preset !== null) choose(preset);
 

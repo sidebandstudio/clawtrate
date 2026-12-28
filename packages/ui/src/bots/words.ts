@@ -380,16 +380,42 @@ export function planGroups(list: readonly GatewayAccount[], computer: string): G
 }
 
 /**
- * The plan New bot starts on: the last bot's, while it can answer, else the first Claude or
- * ChatGPT plan that can; null when none can, and the person chooses.
+ * Whether an added subscription's own last look found it signed out, or its program gone. Its
+ * `status` is its agent's, and says nothing of that.
  */
-export function startingPlan(accounts: AccountsState, computer: string): string | null {
-  const last = accounts.bindings.at(-1)?.account;
-  const lastReady = accounts.accounts.some(
-    (each) => each.id === last && engineState(each, computer) === null,
-  );
-  if (last && lastReady) return last;
-  return accounts.accounts.find((each) => readyPlan(each, computer))?.id ?? null;
+export const ownSignedOut = (account: GatewayAccount): boolean =>
+  account.ownSignIn === "not-found" ||
+  (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
+
+/**
+ * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
+ * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
+ * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
+ * answer, and the person chooses.
+ */
+export function startingPlan(
+  accounts: AccountsState,
+  computer: string,
+  now: number,
+): string | null {
+  const answers = (each: GatewayAccount) =>
+    engineState(each, computer) === null &&
+    !ownSignedOut(each) &&
+    !each.neverSignedIn &&
+    !each.homeChanged;
+  const usedUp = ({ out }: GatewayAccount) =>
+    out !== undefined && (out.until === null || out.until > now);
+  const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
+  const plan = accounts.accounts.find((each) => readyPlan(each, computer) && answers(each));
+  for (const from of [last, plan]) {
+    if (from === undefined) continue;
+    const marked = accounts.accounts.find(
+      (each) => each.provider === from.provider && each.startsHere,
+    );
+    if (marked && answers(marked) && !usedUp(marked)) return marked.id;
+    if (answers(from)) return from.id;
+  }
+  return null;
 }
 
 /** What the person does in a sign-in, from the method's kind (section 5). */
