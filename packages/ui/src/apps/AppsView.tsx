@@ -32,14 +32,12 @@ import { AppLookSheet } from "./AppLookSheet.tsx";
 import { AppPage } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
-import { NewApp } from "./NewApp.tsx";
+import { NewApp, type AppRequest, type SetAppRequest } from "./NewApp.tsx";
 import { APP_WORDS, APPS_EMPTY, deleteBody, deleteTitle, NEW_APP } from "./words.ts";
 import "./apps.css";
 
 /** With this many apps the library has a search. */
 const FIND_FROM = 9;
-
-export type AppRequest = { chosen: string; asked: string };
 
 export function AppsView({
   request,
@@ -58,7 +56,7 @@ export function AppsView({
   strip,
 }: {
   request: AppRequest | null;
-  onRequest: (request: AppRequest | null) => void;
+  onRequest: SetAppRequest;
   state: ClawtrateState;
   nav: AppsNav;
   onNav: (nav: AppsNav) => void;
@@ -408,10 +406,8 @@ export function AppsView({
       {making && request && (
         <NewApp
           bots={makers}
-          chosen={request.chosen}
-          onChoose={(chosen) => onRequest({ ...request, chosen })}
-          asked={request.asked}
-          onAsked={(asked) => onRequest({ ...request, asked })}
+          request={request}
+          onRequest={onRequest}
           onClose={() => setMaking(false)}
           onMade={(botId, key) => {
             if (!viewRef.current) return;

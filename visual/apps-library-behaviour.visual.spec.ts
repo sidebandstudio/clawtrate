@@ -18,7 +18,7 @@ import {
 
 type FixtureWindow = {
   clawtrateNotifications: { choose(target: unknown): void };
-  finish: () => void;
+  finish: (refuse?: boolean) => void;
   clawtrateFixture: {
     getState(): ClawtrateState;
     invoke(command: BridgeCommand): Promise<unknown>;
@@ -70,8 +70,9 @@ const hold = (page: Page, type: BridgeCommand["type"]) =>
     const invoke = fixture.invoke.bind(fixture);
     fixture.invoke = (command) =>
       command.type === type
-        ? new Promise((resolve) => {
-            w.finish = () => resolve(invoke(command));
+        ? new Promise((resolve, reject) => {
+            w.finish = (refuse) =>
+              refuse ? reject(new Error("Refused")) : resolve(invoke(command));
           })
         : invoke(command);
   }, type);
@@ -777,6 +778,27 @@ test.describe("apps, desktop", () => {
     await expect(sheet.getByRole("textbox")).toHaveValue("My lifts");
     await expect(sheet.getByRole("button", { name: /^Bot:/ })).toContainText("Pip");
   });
+
+  for (const newer of ["", "Track the garden"])
+    test(`#6634: a late refusal after a notification ${newer ? "keeps newer words" : "returns the app description"}`, async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=main&apps=none&notify=on");
+      await row(page, "Apps").click();
+      await page.getByTestId("new-app").click();
+      const sheet = page.getByTestId("new-app-sheet");
+      await sheet.getByRole("textbox").fill("My lifts");
+      await hold(page, "createTask");
+      await sheet.getByRole("button", { name: "Start" }).click();
+      await notification(page);
+      await expect(view(page)).toHaveCount(0);
+      await row(page, "Apps").click();
+      await page.getByTestId("new-app").click();
+      await expect(sheet.getByRole("textbox")).toHaveValue("");
+      if (newer) await sheet.getByRole("textbox").fill(newer);
+      await page.evaluate(() => (window as unknown as FixtureWindow).finish(true));
+      await expect(sheet.getByRole("textbox")).toHaveValue(newer || "My lifts");
+    });
 
   for (const type of ["createTask", "removeApp"] as const)
     test(`#6634: a late ${type} answer leaves the notification's chat open`, async ({ page }) => {
