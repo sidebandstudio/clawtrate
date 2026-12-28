@@ -143,7 +143,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await expect(surface(page).getByRole("group", { name: "1 entry not saved" })).toBeVisible();
         await open(page, "Export…");
         await expect(history(page)).toContainText(
-          "1 change on this device isn’t saved yet, so it won’t be in the file.",
+          "1 change on this device isn’t saved yet, so it may be missing from the file.",
         );
         await shot(page, "export-unsaved");
         await history(page).getByText("Save CSV").click();
@@ -156,7 +156,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
         await open(page, "Export…");
         await expect(history(page)).toContainText(
-          "2 changes on this device aren’t saved yet, so they won’t be in the file.",
+          "2 changes on this device aren’t saved yet, so they may be missing from the file.",
         );
         await setState(page, (s) => ({
           ...s,

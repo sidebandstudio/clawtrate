@@ -129,7 +129,7 @@ export function AppHistory({
         for await (const page of pages) parts.push(new Blob([page]));
         const type = collection === null ? "application/json" : "text/csv;charset=utf-8";
         browserDownload(name, new Blob(parts, { type }));
-        setNotice(`Downloaded ${name}`);
+        setNotice(`Requested download of ${name}`);
         return;
       }
       const result = await hostSave(name, () =>
@@ -408,8 +408,8 @@ export function AppHistory({
             {page === "Export" && unsaved > 0 && (
               <p className="a-access-line" role="status">
                 {unsaved === 1
-                  ? "1 change on this device isn’t saved yet, so it won’t be in the file."
-                  : `${unsaved} changes on this device aren’t saved yet, so they won’t be in the file.`}
+                  ? "1 change on this device isn’t saved yet, so it may be missing from the file."
+                  : `${unsaved} changes on this device aren’t saved yet, so they may be missing from the file.`}
               </p>
             )}
             {content()}
