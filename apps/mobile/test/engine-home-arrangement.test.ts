@@ -9,7 +9,7 @@
 
 import { rowGesture, swipeRow } from "./row-gestures.ts";
 import { impactAsync, selectionAsync } from "expo-haptics";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
@@ -150,7 +150,11 @@ async function engineWithBots() {
 type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arrangements };
 
 /** Home over `chat`'s engine, with this iPhone's arrangements read from `store`. */
-async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn> {
+async function home(
+  chat: EngineChat,
+  store: Store = settings(),
+  options?: Partial<ComponentProps<typeof Home>>,
+): Promise<Drawn> {
   const arrangements = createArrangements(store);
   const renderer = await drawOver(
     chat,
@@ -168,6 +172,7 @@ async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn>
         onNewTask: () => {},
         onSettings: () => {},
         onSearch: () => {},
+        ...options,
       }),
     { runtime: chat.runtime({ arrangements } as never) },
   );
@@ -546,4 +551,52 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
     askedNothing(there);
   });
+});
+
+it("#6634: Home opens Apps, Routines and the pinned apps alone", async () => {
+  const chat = await engineWithBots();
+  const onAll = vi.fn();
+  const onOpen = vi.fn();
+  const onRoutines = vi.fn();
+  const saved = {
+    name: "Workouts",
+    botId: "otto",
+    icon: "dumbbell",
+    tint: "blue",
+    saved: true,
+    taskId: null,
+    openedAt: null,
+    version: 1,
+    proposed: null,
+    changed: 0,
+    updatedAt: 1,
+  } as const;
+  const state = {
+    ...chat.me.client.state,
+    apps: [
+      { ...saved, id: "sets", pinnedAt: 1 },
+      { ...saved, id: "book", pinnedAt: null },
+    ],
+  };
+  const drawn = await home(chat, settings(), {
+    state,
+    apps: { onAll, onOpen },
+    onRoutines,
+    work: {
+      needs: [],
+      recent: [],
+      all: [],
+      allTasks: false,
+      open: vi.fn(),
+      start: vi.fn(),
+      toggle: vi.fn(),
+    },
+  });
+  await press(one(drawn, "home-apps"));
+  await press(one(drawn, "home-routines"));
+  await press(one(drawn, "home-app-sets"));
+  expect(onAll).toHaveBeenCalledOnce();
+  expect(onRoutines).toHaveBeenCalledOnce();
+  expect(onOpen).toHaveBeenCalledWith("sets");
+  expect(has(drawn, "home-app-book")).toBe(false);
 });

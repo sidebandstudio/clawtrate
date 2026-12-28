@@ -18,7 +18,7 @@ export function compiledSources() {
   ): Promise<{ value: AppSource } | { refused: string }> => {
     const key = `${appId} ${n}`;
     try {
-      const document = documents.get(key) ?? (await compileSource(kind, source));
+      const document = documents.get(key) ?? (await compileSource(kind, source, true));
       documents.delete(key);
       documents.set(key, document);
       if (documents.size > KEPT) documents.delete(documents.keys().next().value!);

@@ -262,8 +262,10 @@ describe("routines on the engine", () => {
     await expect(me.apply({ type: "sendAgain", key, messageId: message.id })).rejects.toThrow(
       "That message is no longer available to retry.",
     );
-    expect(await runNow()).toEqual({ status: "started", runId: null });
+    const again = await runNow();
     const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
+    const { runId, sessionKey } = runs.find((each) => each.sessionKey !== key)!;
+    expect(again).toEqual({ status: "started", runId, sessionKey });
     expect(new Set(runs.map((each) => each.sessionKey)).size).toBe(2);
   });
 
@@ -384,9 +386,13 @@ describe("routines on the engine", () => {
       listedOn: listedOn(me),
       stamp: stamp(me.client),
     });
-    expect(ran).toEqual({ status: "started", runId: null });
     const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
     expect(runs).toHaveLength(1);
+    expect(ran).toEqual({
+      status: "started",
+      runId: runs[0]!.runId,
+      sessionKey: runs[0]!.sessionKey,
+    });
     expect(runs[0]).toMatchObject({ jobId: id, status: "ok" });
     expect(listed(me)[0]).toMatchObject({ lastStatus: "ok", lastRunAt: runs[0]!.runAt });
     const calendar = await me.apply({ type: "readCalendarRuns", from: 0, to: Date.now() + 1 });
@@ -1011,6 +1017,105 @@ describe("routines on the engine", () => {
     await expect(me.apply({ type: "archiveTasks", keys: counted, ...other })).rejects.toThrow();
   });
 
+  it("#6705: History, Calendar and one routine keep a manual skip apart from a scheduled run at the same instant, also after restart", async () => {
+    const finish = Promise.withResolvers<void>();
+    const first = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Scheduled report."] },
+        ],
+        [{ type: "end", outcome: "failed", failure: { kind: "other", message: "No water." } }],
+        [{ type: "say", pieces: ["Recovered."] }],
+      ],
+      { agent: { clock: { sleep: () => finish.promise } } },
+    );
+    const me = await peer(first.address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), target: "other" },
+      key: "beds",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id, nextRunAt } = made.routine;
+    const target = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const now = () => me.apply({ type: "runRoutineNow", ...target() });
+    const runs = async (who: Peer) =>
+      (await who.apply({ type: "readRoutineRuns", id, offset: 0 })).runs;
+    const { clock } = first;
+    clock.advance(nextRunAt! - clock.now());
+    await until(me.client, () => listed(me)[0]?.lastTurn === "running");
+    const [scheduled] = await runs(me);
+    const key = scheduled!.sessionKey!;
+    await me.apply({ type: "openSession", key });
+    try {
+      expect((await now()).status).toBe("already-running");
+    } finally {
+      finish.resolve();
+    }
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    const both = await runs(me);
+    expect(both).toHaveLength(2);
+    expect(both.map((run) => run.runAt)).toEqual([nextRunAt, nextRunAt]);
+    expect(both.find((run) => run.runId === scheduled!.runId)).toMatchObject({
+      manual: false,
+      turn: "done",
+    });
+    expect(both.find((run) => run.skip === "busy")).toMatchObject({ manual: true });
+
+    expect(
+      (await me.apply({ type: "setRoutineEnabled", enabled: false, ...target() })).status,
+    ).toBe("saved");
+    clock.advance(1000);
+    expect((await now()).status).toBe("started");
+    await until(me.client, () => listed(me)[0]?.lastStatus === "error");
+    clock.advance(1000);
+    expect((await now()).status).toBe("started");
+    await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+    const check = async (who: Peer) => {
+      expect(listed(who)[0]).toMatchObject({ enabled: false, nextRunAt: null });
+      const each = await runs(who);
+      expect(each).toHaveLength(4);
+      expect(each[0]).toMatchObject({ manual: true, turn: "done", summary: "Recovered." });
+      expect(each[1]).toMatchObject({ manual: true, status: "error" });
+      const history = await who.apply({ type: "readRoutineHistory", botId, offset: 0 });
+      const calendar = await who.apply({ type: "readCalendarRuns", from: 0, to: clock.now() + 1 });
+      const sources = (rows: typeof each) =>
+        rows.map(({ runId, manual, runAt, status, skip, turn, summary }) => ({
+          runId,
+          manual,
+          runAt,
+          status,
+          skip,
+          turn,
+          summary,
+        }));
+      expect(sources(history.runs)).toEqual(sources(each));
+      expect(sources(calendar.runs)).toEqual(sources(each));
+      return sources(each);
+    };
+    const before = await check(me);
+    me.client.disconnect();
+    await first.close();
+    const again = await engine([], { home: first.home });
+    const reopened = await peer(again.address);
+    await until(reopened.client, () => listed(reopened)[0]?.id === id);
+    expect(await check(reopened)).toEqual(before);
+    const resumed = await reopened.apply({
+      type: "setRoutineEnabled",
+      id,
+      listedOn: listedOn(reopened),
+      stamp: stamp(reopened.client),
+      enabled: true,
+    });
+    expect(resumed.status).toBe("saved");
+    expect(listed(reopened)[0]?.nextRunAt).toBeGreaterThan(again.clock.now());
+    expect(await runs(reopened)).toHaveLength(4);
+  });
+
   it("F-760: reads every routine's runs for History, newest first, a page at a time, with each reply's opening", async () => {
     const say = [{ type: "say", pieces: ["Beds watered; the tomatoes need stakes."] }] as const;
     const { address, clock } = await engine(Array(30).fill(say));
@@ -1365,4 +1470,86 @@ describe("#6427: a routine another app changed", () => {
     for (const frame of [...writes(me), ...writes(other)])
       expect(frame.payload).not.toHaveProperty("ifChange");
   });
+});
+
+it("#6783: deleting a helper lists and pauses only its reports and its lead's affected reports, and Undo skips missed runs", async () => {
+  const { address, clock } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+  const me = await peer(address);
+  const lead = await bot(me, "Pip");
+  const helper = await bot(me, "Moss");
+  const other = await bot(me, "Lark");
+  const chat = async (name: string, who: string) => {
+    const members = [lead, who].map((botId) => ({ botId, role: "" }));
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      team: { name, goal: "", example: "", leadBotId: lead, route: "open", members },
+      stamp: stamp(me.client),
+    });
+    return async () => (await me.client.command("botTeam.chat", { teamId })).made[0]!;
+  };
+  const first = await chat("Review", helper);
+  const second = await chat("Orders", other);
+  const hour = 3_600_000;
+  const due = clock.now() + hour;
+  const report = async (botId: string, name: string, taskId?: string) => {
+    const { made } = await me.client.command("checkin.create", {
+      botId,
+      name,
+      text: "Check totals.",
+      schedule: { kind: "every", ms: hour, anchor: due },
+      ...(taskId === undefined
+        ? { target: "new-task" }
+        : {
+            target: "one-task",
+            taskId,
+            purpose: "brief",
+            reads: [{ kind: "tasks" }],
+            deliver: { chat: true, phone: false },
+          }),
+    });
+    return made[0]!;
+  };
+  const own = await report(helper, "Stock");
+  const team = await report(lead, "Totals", await first());
+  const off = await report(lead, "Evening", await first());
+  await me.client.command("checkin.disable", { checkInId: off });
+  const solo = await report(lead, "Solo");
+  const separate = await report(lead, "Totals", await second());
+  const facts = await me.apply({ type: "readBotDelete", botId: helper });
+  expect.soft(facts.routines?.on).toMatchObject([
+    { id: own, name: "Stock", nextRunAt: due },
+    { id: team, name: "Totals", lead: "Pip", nextRunAt: due },
+  ]);
+  await me.apply({
+    type: "deleteBot",
+    botId: helper,
+    stamp: facts.stamp,
+    deleteFiles: false,
+    typed: "Moss",
+    reviewed: reviewOf(facts),
+  });
+  const get = (checkInId: string) => me.client.read("checkin.get", { checkInId });
+  expect
+    .soft(await get(team))
+    .toMatchObject({ enabled: false, pausedReason: "team", nextRunAt: null });
+  expect(await get(own)).toMatchObject({ enabled: false, pausedReason: "bot-removed" });
+  const shown = () => listed(me).find((each) => each.id === team);
+  await until(me.client, () => shown()?.pausedReason === "team");
+  for (const id of [solo, separate])
+    expect(await get(id)).toMatchObject({ enabled: true, nextRunAt: due });
+  clock.advance(hour + 1);
+  expect(await me.apply({ type: "restoreBot", botId: helper, stamp: facts.stamp })).toEqual({
+    kind: "restored",
+  });
+  for (const id of [own, team]) {
+    expect
+      .soft(await get(id))
+      .toMatchObject({ enabled: true, pausedReason: null, nextRunAt: due + hour });
+    expect.soft((await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs).toEqual([]);
+  }
+  expect(await get(off)).toMatchObject({ enabled: false, pausedReason: "person" });
+  await until(me.client, () => shown()?.enabled && shown()?.nextRunAt === due + hour);
+  for (const id of [solo, separate]) {
+    expect((await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs).toHaveLength(1);
+  }
 });

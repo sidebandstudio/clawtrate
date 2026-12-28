@@ -460,6 +460,21 @@ describe("what a page writes", () => {
     expect(here.reps()).toEqual([8]);
   });
 
+  it("#6634: export counts a write awaiting its answer and the one queued behind it", async () => {
+    const { engine, session, page } = await opened({});
+    let answer = () => {};
+    engine.next.write = () => new Promise<void>((resolve) => (answer = resolve));
+    page.write(add(1));
+    page.write(add(2));
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(session.state).toMatchObject({ pending: 2, unsaved: 0 });
+    engine.next.changes = () => NEVER;
+    answer();
+    await settled();
+    expect(session.state.pending).toBe(1);
+  });
+
   it("#6634: a refusal holds later edits of the same entry alone until retry", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } });
     follow(false);
@@ -1036,7 +1051,7 @@ describe("a version being tried", () => {
   it("#6634: it runs on a copy with its new fields, and nothing it writes leaves", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } }, { trial });
     expect(here.seen.items.get("a")!.values).toEqual({ rest: 90, reps: 1 });
-    const n = here.write(add(8));
+    const n = here.write({ ...add(8), values: { reps: 8, rest: "" } });
     const [id] = here.seen.replies.get(n) as string[];
     here.write({ op: "update", id, set: { reps: 9 } });
     here.write({ op: "remove", id: "a" });

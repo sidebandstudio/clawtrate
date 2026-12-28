@@ -16,7 +16,7 @@
     - group:
       - text: Allowed Let Otto work without asking first
       - time
-      - paragraph: Otto works without asking you, from its next run.
+      - paragraph: Otto was allowed to work without asking you, from its next run.
     - region "Otto's settings":
       - status: You turned off Ask before changes for Otto. It starts with Otto's next run.
     - status

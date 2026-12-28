@@ -156,6 +156,7 @@ import {
   viewEvent,
   viewHeld,
 } from "./older-view.ts";
+import { withCommands } from "./turns/command-does.ts";
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENT_NAMES,
@@ -1184,7 +1185,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
     const askStatus = options.askStatus?.();
-    const listed = all.map((bot) => {
+    const mac = changesMac(connection);
+    const listed = (mac ? all : all.map(({ settledMac: _, ...bot }) => bot)).map((bot) => {
       const held = bot.status === "removed" ? undefined : askStatus?.(bot);
       return held === undefined ? bot : { ...bot, askStatus: held };
     });
@@ -1204,7 +1206,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
           }));
-    const told = changesMac(connection) ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
+    const told = mac ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
     return shellForKinds(
       {
         t: "shell" as const,
@@ -1829,11 +1831,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return record.view((state) => accountsClosedTo(state, viewer));
   };
   /** A snapshot or a page of history as the connection is sent it. */
-  const heldFor = <T extends Parameters<typeof callsFor>[0]>(given: T, to: Connection): T => {
+  const heldFor = <T extends Parameters<typeof callsFor>[0] & { items?: WorkItem[] }>(
+    given: T,
+    to: Connection,
+  ): T => {
     const viewer = viewerOf(to);
-    const open = record.view((state) =>
-      accountsClosedTo(state, viewer) ? closedHeld(given, state) : given,
-    );
+    const open = record.view((state) => {
+      const taskId = given.items?.[0]?.taskId;
+      const items = given.items && taskId && withCommands(state, taskId, given.items);
+      const held: T = items ? { ...given, items } : given;
+      return accountsClosedTo(state, viewer) ? closedHeld(held, state) : held;
+    });
     const called = callsFor(open, to);
     const all = called.messages.some(({ change }) => change !== undefined)
       ? {
@@ -1983,6 +1991,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : cardFile(event)
         ? !accountsClosed(to)
         : !isOwnersLine(event.payload.line) || viewerOf(to).owner;
+  /** A step's event with what its command does, where it is one (`WorkItem.does`). */
+  const stepFor = ({ taskId }: StoredEvent, payload: Payload): Payload => {
+    const { itemId, turnId, kind, title } = payload;
+    if (kind !== "command" || taskId === null) return payload;
+    const step = { id: String(itemId), turnId: String(turnId), kind, title: String(title) };
+    const [{ does } = {}] = record.view((state): Partial<WorkItem>[] =>
+      withCommands(state, taskId, [step]),
+    );
+    return does === undefined ? payload : { ...payload, does };
+  };
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (
     given: StoredEvent,
@@ -1993,7 +2011,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ) => {
     // What a program says of a command is the engine's alone (`checkins/unread.ts`).
     const { onlyReads: _, ...payload } = given.payload;
-    const said = given.kind === "item.changed" ? { ...given, payload } : given;
+    const said =
+      given.kind === "item.changed" ? { ...given, payload: stepFor(given, payload) } : given;
     const open = closed ? record.view((state) => closedEvent(said, state)) : said;
     const seen = viewEvent(open, to, isOwners(to.scopes ?? [], to.deviceId));
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
@@ -2704,13 +2723,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  /** `checkin.teamRecovery`: what each press comes to goes by the rules `command` holds this viewer to. */
+  /**
+   * `checkin.teamRecovery`, and `checkin.nextTeam` with `next`: what each press comes to goes by the
+   * rules `command` holds this viewer to.
+   */
   const heldTeam = (
     { checkInId }: Payload,
     scopes: readonly Scope[],
     role: Standing | undefined,
     viewer: Viewer,
     from: From | undefined,
+    next: boolean,
   ): Answered => {
     if (typeof checkInId !== "string") return { refused: "Bad read." };
     const own = names.own();
@@ -2726,6 +2749,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               (role === "member" ? notTheirs(state, viewer.person, kind, payload) : undefined))
             : "not allowed",
         from,
+        next,
       ),
     );
     return value === undefined ? { refused: "That routine does not exist." } : { value };
@@ -2826,7 +2850,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   ...(machines && { lookThere: (id: string) => machines.look(id) }),
                 }),
               })
-          : frame.t === "read" && kind === "checkin.teamRecovery"
+          : frame.t === "read" && (kind === "checkin.teamRecovery" || kind === "checkin.nextTeam")
             ? (given: Payload) =>
                 heldTeam(
                   given,
@@ -2834,6 +2858,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   role,
                   viewerOf(connection),
                   fromOf(scopes, connection.deviceId),
+                  kind === "checkin.nextTeam",
                 )
             : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
               ? (given: Payload) => deviceCallTable[kind]!(given, caller)

@@ -274,6 +274,14 @@
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
+    // On iPhone the keyboard can cover the field before the frame resizes.
+    const field = document.activeElement;
+    if (
+      fills &&
+      field?.matches("input,textarea") &&
+      field.getBoundingClientRect().bottom > innerHeight
+    )
+      field.scrollIntoView({ block: "center" });
     worker?.postMessage({ width: innerWidth, height: innerHeight });
     measure();
   });
@@ -540,7 +548,6 @@
     "change",
     "keydown",
     "keyup",
-    "submit",
     "mousedown",
     "mouseup",
     "mousemove",
@@ -763,11 +770,12 @@
     asApp = typeof data.app === "object" && data.app !== null;
     fills = data.fills === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
-    // they have to show. A rule of the page's own wins.
+    // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
+    // over the foot of the place (`--inset-bottom`, from the host).
     if (fills) {
       const fill = document.createElement("style");
       fill.textContent =
-        ":where(body,#root>:only-child,#root>style:first-child+:last-child){min-height:100vh}";
+        "html{padding-bottom:var(--inset-bottom,0)}:where(body,#root>:only-child,#root>style:first-child+:last-child){min-height:calc(100vh - var(--inset-bottom,0px))}";
       document.head.prepend(fill);
     }
     // A previously sent HTML file can be a fragment with no document shell.
@@ -829,6 +837,43 @@
         return;
       }
       if (msg.failure) return stop(msg.failure);
+      if (asApp && data.check && msg.checkText) {
+        const texts = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let checkText = "";
+        for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+          const el = text.parentElement;
+          if (
+            el.closest(
+              "input,textarea,select,script,style,[hidden],details:not([open]) > :not(summary:first-of-type)",
+            ) ||
+            el.matches("details:not([open])")
+          )
+            continue;
+          if (getComputedStyle(el).visibility !== "visible") continue;
+          range.selectNodeContents(text);
+          let lines = Array.from(range.getClientRects());
+          // Scrolling can reveal a line. Only a hard clip hides it from the check.
+          for (let at = el; lines.length && at; at = at.parentElement) {
+            const style = getComputedStyle(at);
+            if (style.opacity === "0") {
+              lines = [];
+              break;
+            }
+            const x = /^(hidden|clip)$/.test(style.overflowX);
+            const y = /^(hidden|clip)$/.test(style.overflowY);
+            if (!x && !y) continue;
+            const box = at.getBoundingClientRect();
+            lines = lines.filter(
+              (line) =>
+                (!x || (line.right > box.left && line.left < box.right)) &&
+                (!y || (line.bottom > box.top && line.top < box.bottom)),
+            );
+          }
+          if (lines.length) checkText += text.data;
+        }
+        worker.postMessage({ checkText });
+      }
       // Errors have their own allowance, so a talkative page cannot crowd one out.
       if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
@@ -853,6 +898,10 @@
       }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
+      if (asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
+        nodes.get(msg.scrollIntoView)?.scrollIntoView();
+        measure();
+      }
       if (Array.isArray(msg.scrollTo)) {
         const [id, top, left] = msg.scrollTo;
         const el = nodes.get(id);
@@ -889,6 +938,9 @@
       else worker?.postMessage({ ping: true });
     }, 1000);
   }
+  document.addEventListener("visibilitychange", () => {
+    if (asApp && !document.hidden) worker?.postMessage({ ping: true });
+  });
   let started = false;
   window.addEventListener("message", (event) => {
     if (event.source !== parent || !event.data?.openPage) return;

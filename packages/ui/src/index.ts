@@ -13,6 +13,7 @@ export { App } from "./App.tsx";
 export { appearanceStore } from "./appearance/store.ts";
 export { leaveUndoKeyToMenu, runUndoOnOffer } from "./undo-shortcut.ts";
 export { followStorageWrites } from "./storage-writes.ts";
+export { draftCopy } from "./draft-copy.ts";
 export { followUnsent } from "./unsent-here.ts";
 export { Presence } from "./Avatar.tsx";
 export { AppSurface } from "./apps/AppSurface.tsx";

@@ -1466,6 +1466,20 @@ button.status-line[data-tool]:hover > .status-meter {
   pointer-events: none;
 }
 
+/* A picture still being saved, across from Remove. A press on it opens the picture. */
+.chip .chip-saving {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  pointer-events: none;
+}
+
 /* The thumbnail opens the picture larger, as a picture in the conversation does (#1369). */
 .chip[data-preview] .picture-open {
   border-radius: inherit;

@@ -548,6 +548,8 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /** Those of the commands of these turns, each by its turn's id, a NUL and its own. */
+  commandInputs(turnIds: readonly string[]): ReadonlyMap<string, unknown>;
   /**
    * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
    * proved them, that name none and were never done: in the order made, one that failed last.
@@ -768,6 +770,7 @@ export type KeptChatNote = ChatNote &
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {
   id: string;
+  app?: string;
   name: string;
   type: string;
   updates?: string;

@@ -174,6 +174,21 @@ function serviceCallOf({ service }: Payload): Pick<WorkItem, "service"> {
   };
 }
 
+/** What the engine says a command does: only what this app reads, as text. */
+function doesIn({ does }: Payload): Pick<WorkItem, "does"> {
+  if (typeof does !== "object" || does === null) return {};
+  const { changes, unclear, reads, said } = does as Record<string, unknown>;
+  const words = (value: unknown): value is string => typeof value === "string" && value !== "";
+  return {
+    does: {
+      ...(words(changes) && { changes }),
+      ...(unclear === true && { unclear }),
+      ...(words(reads) && { reads }),
+      ...(words(said) && { said }),
+    },
+  };
+}
+
 const MAIL_STATES = ["sending", "sent", "not-sent", "unconfirmed"] as const;
 
 const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
@@ -460,6 +475,7 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      ...(typeof payload.app === "string" && { app: payload.app }),
       ...(Array.isArray(payload.quotes) && {
         quotes: payload.quotes as NonNullable<Message["quotes"]>,
       }),
@@ -1100,6 +1116,7 @@ export const PROJECT: Record<string, Projector> = {
         ? { filesRead: payload.filesRead as ReferenceRead[] }
         : {}),
       ...serviceCallOf(payload),
+      ...doesIn(payload),
     };
     // The first the engine said holds, as its projector keeps it; an event without one leaves it.
     const engine = engineCallOf(payload);
@@ -1215,6 +1232,9 @@ export const PROJECT: Record<string, Projector> = {
           ? { t3Code: payload.t3Code }
           : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.routineTarget === "one-task" || payload.routineTarget === "new-task"
+          ? { routineTarget: payload.routineTarget }
+          : {}),
         ...(payload.toBot == null
           ? {}
           : { toBot: payload.toBot as NonNullable<AgentRequest["toBot"]> }),

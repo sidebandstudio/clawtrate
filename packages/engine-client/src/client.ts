@@ -115,6 +115,7 @@ export type Shown = {
   /** The message it replies to, so its thread shows it while it goes. */
   replyToId?: string;
   quotes?: OutgoingMessage["quotes"];
+  app?: string;
   /** The call it is said in, so its row shows in that call while it goes. */
   callId?: string;
   /**
@@ -2052,6 +2053,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         createdAt: clock.now(),
         error: null,
         attachments: shown.attachments,
+        ...(shown.app && { app: shown.app }),
         ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
         ...(shown.callId && { callId: shown.callId }),

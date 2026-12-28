@@ -1,0 +1,9 @@
+- status
+- main "Apps":
+  - button "Back to bots"
+  - heading "Apps" [level=1]
+  - heading "No apps yet" [level=2]
+  - paragraph: An app you make with a bot is kept here, with everything you both put in it.
+  - button "New app"
+  - status
+- status

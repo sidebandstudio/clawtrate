@@ -14,6 +14,7 @@ import {
   ruledOut,
   sameAllowed,
 } from "@clawtrate/agents";
+import { APP_GONE } from "../apps/apps.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { doesByItself } from "../bots/ask-words.ts";
 import { ownerTold } from "../bots/changes.ts";
@@ -1636,6 +1637,10 @@ const PERSON: Record<string, Decider> = {
       };
     const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
+    const { app } = command.payload;
+    const about = app === undefined ? undefined : state.app(app);
+    if (app !== undefined && (!about || state.appLevel(about, task.botId) === "none"))
+      return { refused: APP_GONE };
     const call = saidIn(state, task, command.payload.call);
     if (typeof call === "string") return { refused: call };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
@@ -1643,6 +1648,7 @@ const PERSON: Record<string, Decider> = {
       byClient: true as const,
       ...checked.carries,
       ...(replyTo && { replyTo }),
+      ...(about && { app: about.id }),
       ...(call && { call }),
     };
     const running = state.runningTurn(taskId);
@@ -2231,14 +2237,20 @@ function endWaiting(
 export const endWaitingRuns = (
   state: StateView,
   command: Command,
-  checkInId: string,
+  checkInId: string | ReadonlySet<string>,
   why: string,
   newId: () => string,
 ): Decided =>
   endWaiting(
     state,
     command,
-    ({ id }) => (scheduledTeamOf(state, id)?.id === checkInId ? why : undefined),
+    ({ id }) => {
+      const source = scheduledTeamOf(state, id)?.id;
+      if (source == null) return undefined;
+      return (typeof checkInId === "string" ? source === checkInId : checkInId.has(source))
+        ? why
+        : undefined;
+    },
     newId,
   );
 
@@ -2650,7 +2662,7 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
-    const { address, toBot } = command.payload;
+    const { address, toBot, routineTarget } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2722,6 +2734,7 @@ const RUNNER: Record<string, Decider> = {
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),
       ...(Array.isArray(files) && { files }),
+      ...((routineTarget === "one-task" || routineTarget === "new-task") && { routineTarget }),
       ...(typeof toBot === "object" && toBot !== null && { toBot }),
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };

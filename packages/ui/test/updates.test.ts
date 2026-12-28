@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { filledUpdate, shownUpdateAction, Updates, showUpdateFooter } from "../src/Updates.tsx";
+import { UpdateButton } from "../src/TitleBar.tsx";
 import { updateEntry } from "../src/update-entry.ts";
 import { versionLabel } from "../src/version-label.ts";
 import {
@@ -46,6 +47,21 @@ const withBridge = (children: ReturnType<typeof createElement>) =>
     } as unknown as ClawtrateBridge,
     children,
   });
+const idleReading = {
+  localChoice: null,
+  computer: { name: "this Mac", own: true },
+  working: false,
+  message: null,
+  retryRead: async () => {},
+  chooseTrack: async () => {},
+  check: async () => {},
+  restart: async () => {},
+  download: async () => {},
+  setBackgroundDownload: async () => {},
+  setIdleInstall: async () => {},
+  moveToApplications: async () => {},
+};
+
 function render(
   state: DesktopUpdateState,
   extra: Partial<DesktopUpdateSnapshot> = {},
@@ -58,18 +74,7 @@ function render(
       createElement(Updates, {
         pending: pending ?? s.pendingTrack,
         snapshot: s,
-        localChoice: null,
-        computer: { name: "this Mac", own: true },
-        working: false,
-        message: null,
-        retryRead: async () => {},
-        chooseTrack: async () => {},
-        check: async () => {},
-        restart: async () => {},
-        download: async () => {},
-        setBackgroundDownload: async () => {},
-        setIdleInstall: async () => {},
-        moveToApplications: async () => {},
+        ...idleReading,
         onOpenSending,
       }),
     ),
@@ -1096,4 +1101,46 @@ it("one filled button on the page: Restart to Update, else Download, else Update
     filled(render({ kind: "verified", offerId: "o", version: "1.1.0", size: 100 }, available).html),
   ).toEqual(["Restart to Update"]);
   expect(filled(render({ kind: "not-checked" }).html)).toEqual([]);
+});
+
+it("#6836: the panel shows three changes and counts only the remaining changes across upcoming builds", () => {
+  const tip =
+    "If it says “Couldn't install”: quit Clawtrate, drag it to Applications and open it again";
+  for (const count of [3, 4, 27]) {
+    for (const prefix of [[], [tip]]) {
+      const items = Array.from({ length: count }, (_, i) => `Change ${i + 1}`);
+      const html = renderToStaticMarkup(
+        withBridge(
+          createElement(UpdateButton, {
+            reading: {
+              ...idleReading,
+              pending: null,
+              snapshot: {
+                ...snapshot,
+                state: { kind: "verified", version: "1.2.0", size: 100, offerId: "A" },
+                install: { kind: "restart-available", offerId: "A" },
+                whatsNew: {
+                  coming: [
+                    { version: "1.2.0", items: [...prefix, ...items.slice(0, 2)] },
+                    { version: "1.1.0", items: [...prefix, ...items.slice(2)] },
+                  ],
+                  running: ["Old change"],
+                },
+              },
+            },
+            waitingMessages: "",
+            onOpenUpdates: () => {},
+          }),
+        ),
+      ).replaceAll("&#x27;", "'");
+      expect([...html.matchAll(/<li>(.*?)<\/li>/g)].map((match) => match[1])).toEqual([
+        ...prefix,
+        ...items.slice(0, 3),
+      ]);
+      expect(html).toContain('data-variant="primary"');
+      expect(html).toContain(">Restart</button>");
+      if (count === 3) expect(html).not.toContain("more change");
+      else expect(html).toContain(`>${count - 3} more change${count === 4 ? "" : "s"}</button>`);
+    }
+  }
 });

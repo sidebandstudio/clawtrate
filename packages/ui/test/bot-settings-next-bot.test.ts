@@ -16,6 +16,7 @@ import { createElement } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { BotAskFirst } from "../src/bots/AskFirstSwitch.tsx";
 import { BotSettings } from "../src/bots/BotSettings.tsx";
 
 type Instance = {
@@ -189,4 +190,56 @@ it("#4319: today's runs are read again when a task of the bot changes and on eac
   expect(reads()).toBe(2);
   await draw([task("otto", "running")], { ...connection, connectedAt: 10 });
   expect(reads()).toBe(3);
+});
+
+it("#6492: with a rule to ask, what Ask before changes says follows the switch both ways, after a refused save and when opened again", async () => {
+  let write = Promise.withResolvers<void>();
+  const save = vi.fn(() => write.promise);
+  const show = (permissions: "ask" | "full", ruled = true) =>
+    createElement(BotAskFirst, {
+      ...{ name: "Ada", permissions, admin: true, changed: null, ruled, save },
+    });
+  const press = async () => {
+    write = Promise.withResolvers<void>();
+    await act(() => (one("bot-ask-first-switch").props.onClick as () => void)());
+  };
+  const shown = () => {
+    const { "aria-checked": on } = one("bot-ask-first-switch").props;
+    return [on, text(one("bot-ask-first-line"))];
+  };
+  const asks = "Ada asks you before it changes anything or runs a command that changes something.";
+  const free =
+    "Ada can change or delete files and run commands without checking with you. A rule can still make it ask.";
+  await act(() => {
+    tree = create(show("ask"));
+  });
+  expect(shown()).toEqual([true, asks]);
+  await press();
+  expect(shown()).toEqual([false, free]);
+  // Refused: the switch is back where the record has it, with why.
+  await act(() => write.reject(new Error(REFUSED)));
+  expect(shown()).toEqual([true, REFUSED]);
+  await press();
+  await act(() => {
+    tree!.update(show("full"));
+    write.resolve();
+  });
+  expect(shown()).toEqual([false, free]);
+  await act(() => tree!.unmount());
+  await act(() => {
+    tree = create(show("full"));
+  });
+  expect(shown()).toEqual([false, free]);
+  await press();
+  expect(shown()).toEqual([true, asks]);
+  await act(() => write.reject(new Error(REFUSED)));
+  expect(shown()).toEqual([false, REFUSED]);
+  // Only the setting pressed is sent: never the rule.
+  expect(save.mock.calls).toEqual([["full"], ["full"], ["ask"]]);
+  // The rule removed: its sentence goes.
+  await act(() => tree!.unmount());
+  await act(() => {
+    tree = create(show("full", false));
+  });
+  expect(shown()[1]).not.toContain("A rule can still");
 });

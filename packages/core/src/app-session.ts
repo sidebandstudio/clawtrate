@@ -56,6 +56,8 @@ export interface AppSessionState {
   connected: boolean;
   /** Restart a saved page with values() when a discard changes this number. */
   valuesVersion: number;
+  /** All unconfirmed writes, including those still on their way. */
+  pending: number;
   unsaved: number;
   why: string | null;
 }
@@ -153,15 +155,16 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     return held(write) || (write.stands === "queued" && (!connected || failed || reading || asked));
   }
   function stateNow(): AppSessionState {
-    const pending = writes.filter(waiting);
+    const stalled = writes.filter(waiting);
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
       valuesVersion,
-      unsaved: pending.length,
+      pending: writes.length - (active?.taken ? 1 : 0),
+      unsaved: stalled.length,
       why: failed
         ? "The records didn’t load"
-        : (pending.find(({ refused }) => refused !== null)?.refused ?? null),
+        : (stalled.find(({ refused }) => refused !== null)?.refused ?? null),
     };
   }
   const keep = (record: AppRecord): PageRecord => {
@@ -437,6 +440,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         op.op === "add"
           ? { ...op, revision: 1, createdAt: now, createdBy: you, ...by }
           : { ...was!, values: { ...was!.values, ...op.set }, revision: was!.revision + 1, ...by };
+      if (op.op === "add") {
+        const fields = trial?.find(({ key }) => key === op.collection)?.fields;
+        for (const { key, type, required } of fields ?? [])
+          if (record.values[key] === "" && !required && (type === "number" || type === "date"))
+            delete record.values[key];
+      }
       news.push(keep(record));
     }
     send({ appRecords: { changed: news, removed } });
@@ -636,6 +645,10 @@ function pageOpsOf(value: unknown): PageOp[] | null {
     return op === "remove" ? { op, id } : null;
   });
   return ops.includes(null) ? null : (ops as PageOp[]);
+}
+
+export function countStoredAppWrites(kept: string | null): number {
+  return restored(kept).length;
 }
 
 function restored(kept: string | null): Write[] {

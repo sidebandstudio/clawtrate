@@ -194,6 +194,7 @@ export async function sendWithFiles(
   engineFiles?: readonly AttachmentInfo[],
   past?: true,
   sendId?: string,
+  app?: string,
 ): Promise<string> {
   const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
@@ -236,6 +237,7 @@ export async function sendWithFiles(
     text,
     attachments,
     files: sources,
+    ...(app && { app }),
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
     ...(queue && { queue: true as const }),
@@ -265,6 +267,7 @@ export async function sendWithFiles(
         files: sent,
         ...links,
         ...reply,
+        ...(app && { app }),
         ...(quotes?.length && { quotes }),
         ...(queue && !outgoing.now && { queue: true as const }),
         ...(past && { pastWeekLimit: true as const }),

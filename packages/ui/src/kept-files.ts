@@ -101,11 +101,10 @@ export const isOnlyHere = (file: Attached) =>
   !file.onEngine && !staysUnread(file) && (!file.onDisk || file.unkept !== undefined);
 /** One that waits on this device, and is still there. */
 export const isHere = (file: Attached) => !file.onEngine && !file.missing;
-/** The host can send this file, but hasn't confirmed a local copy for the next start. */
+/** Still being read or written: the host hasn't confirmed a local copy for the next start. */
 export const savingFile = (file: Attached, from: Pick<ClawtrateBridge, "info"> | null) =>
   from?.info.kind === "desktop" &&
   isHere(file) &&
-  file.info !== null &&
   !file.onDisk &&
   !file.besideSecret &&
   !file.unkept;
@@ -186,15 +185,21 @@ const LASTING: readonly {
   { start: UNREAD, lasts: staysUnread, as: { info: null, unreadable: true } },
 ];
 
+/** What is kept of a file, with the time that tells it from another of its name (#6575). */
+type StoredFile = SavedFile & Pick<Attached, "changed">;
+function storedFileOf(value: unknown): StoredFile {
+  const info = attachmentInfoOf(value);
+  const { besideSecret, changed } = value as { besideSecret?: unknown; changed?: unknown };
+  if (besideSecret === true) return { ...info, besideSecret };
+  return typeof changed === "number" && Number.isFinite(new Date(changed).getTime())
+    ? { ...info, changed }
+    : info;
+}
 /** The files kept in the browser under `name`; none it can't read as such. */
-function storedAt(name: string): SavedFile[] {
+function storedAt(name: string): StoredFile[] {
   try {
     const list: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
-    if (!Array.isArray(list)) return [];
-    return list.map((each: SavedFile) => ({
-      ...attachmentInfoOf(each),
-      ...(each.besideSecret === true && { besideSecret: true as const }),
-    }));
+    return Array.isArray(list) ? list.map(storedFileOf) : [];
   } catch {
     return [];
   }
@@ -211,13 +216,14 @@ function storedOrder(key: string): string[] {
 
 const infosOf = (files: readonly Attached[]) => files.flatMap((file) => entryOf(file) ?? []);
 /** The same as they are kept: one added beside a secret, which the engine has, without its name. */
-const savedOf = (files: readonly Attached[]): SavedFile[] =>
+const savedOf = (files: readonly Attached[]): StoredFile[] =>
   files.flatMap((file) =>
-    infosOf([file]).map((info) =>
-      file.besideSecret ? { ...unnamed(info), besideSecret: true as const } : info,
-    ),
+    infosOf([file]).map((info) => {
+      if (file.besideSecret) return { ...unnamed(info), besideSecret: true as const };
+      return file.changed === undefined ? info : { ...info, changed: file.changed };
+    }),
   );
-const without = (files: readonly SavedFile[], gone: readonly AttachmentInfo[]) =>
+const without = <T extends AttachmentInfo>(files: readonly T[], gone: readonly AttachmentInfo[]) =>
   files.filter(({ id }) => !gone.some((each) => each.id === id));
 
 /** The files kept for the draft of `taskKey` in `scope`; none outside an engine's scope. */
@@ -226,7 +232,11 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   const key = `${scope}|${taskKey}`;
   const here = kept.get(key) ?? [];
   const stored = LASTING.flatMap(({ start, as }) =>
-    without(storedAt(start + key), infosOf(here)).map((info) => ({ ...attachedAs(info), ...as })),
+    without(storedAt(start + key), infosOf(here)).map(({ changed, ...info }) => ({
+      ...attachedAs(info),
+      ...(changed !== undefined && { changed }),
+      ...as,
+    })),
   );
   if (stored.length === 0) return [...here];
   // Known here from now on, so a change this window makes (taken off, sent, moved) counts for them.

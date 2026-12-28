@@ -2,8 +2,8 @@
 export const MAX_HIGHLIGHT_CHARS = 262_144;
 const CODE_CUT_LINES = 15;
 
-/** The whole text of each block drawn with its end behind Show all, by its `pre`. */
-export const cutBlocks = new WeakMap<Element, string>();
+/** Each block drawn with its end behind Show all, by its `pre`: its whole text, and what shows it. */
+export const cutBlocks = new WeakMap<Element, { text: string; showAll: () => void }>();
 
 /** A last newline ends the last line. */
 export function linesOf(text: string): string[] {

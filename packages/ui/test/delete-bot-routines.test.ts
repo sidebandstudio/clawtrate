@@ -277,3 +277,24 @@ it("#6708: Undo of a bot with no routine to run, or whose routines can't be read
   for (const after of [none, lost])
     expect(await undone(after)).toEqual({ notices: [], chat: "Moss is back" });
 });
+
+it("#6783: the delete dialog names the lead, explains the team check and describes Undo only when offered", async () => {
+  const team = { ...report("Totals", morning(1)), lead: "Pip" };
+  const routines = { on: [team, report("Stock", morning(2))], paused: 1 };
+  const dialog = await opened(facts({ routines }));
+  const lines = dialog.lines("delete-routines");
+  expect(lines[0]).toBe("Pip’s team routine Totals, due tomorrow at 8:15 AM");
+  expect(lines[1]).toMatch(/^Stock, due /);
+  expect(lines.join(" ")).toContain("Team routines pause until you check the team.");
+  expect(lines.join(" ")).toContain("Undo");
+  expect(lines.join(" ")).toContain("original team and chat");
+  expect(dialog.describedBy().split(" ")).toContain("b-delete-routines");
+  await dialog.tick();
+  expect(dialog.lines("delete-routines").join(" ")).toContain(
+    "Team routines pause until you check the team.",
+  );
+  expect(dialog.lines("delete-routines").join(" ")).not.toContain("Undo");
+  expect(backWords("Moss", routines, Date.now())).toBe(
+    "Moss is back. Pip’s team routine Totals is due tomorrow at 8:15 AM.",
+  );
+});

@@ -1,6 +1,17 @@
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
-import { expect, holdFromStart, openFixture, OTTO_DISK, release, settle } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  holdFromStart,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  release,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const field = (page: Page) => page.getByRole("textbox", { name: "Find in conversation" });
 const count = (page: Page) => page.getByTestId("find-bar").locator(".find-count");
@@ -136,3 +147,154 @@ test("#6505: Find after a reload does not wait on an earlier read the host disca
   await expect(draft).toHaveValue("Keep this draft");
   expect(await reads()).toBe(2);
 });
+
+/** Twenty lines of code, `words` on the lines named. */
+const code = (language: string, words: Record<number, string>) =>
+  [
+    `\`\`\`${language}`,
+    ...Array.from({ length: 20 }, (_, n) => words[n + 1] ?? `step ${n + 1}`),
+    "```",
+  ].join("\n");
+
+/**
+ * The open chat with these replies alone, oldest first. `earlier` is the page before them: it comes
+ * once it is asked for and `letEarlier` lets it.
+ */
+async function openReplies(page: Page, replies: string[], earlier?: string) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+  await page.evaluate(
+    ({ replies, earlier, at }) => {
+      const { clawtrateFixture: fixture } = window as unknown as {
+        clawtrateFixture: {
+          send(command: BridgeCommand): Promise<void>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      };
+      const key = "agent:otto:disk-space";
+      const item = (id: string, text: string, n: number) => ({
+        id,
+        role: "assistant" as const,
+        messageId: id,
+        timestamp: at + n * 1000,
+        model: null,
+        blocks: [{ kind: "text" as const, text, messageId: id }],
+      });
+      const show = (texts: [string, string][], hasMore: boolean) =>
+        fixture.setState((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: {
+              ...state.transcripts[key]!,
+              items: texts.map(([id, text], n) => item(id, text, n)),
+              runs: [],
+              calls: [],
+              live: null,
+              hasMore,
+            },
+          },
+        }));
+      const now = replies.map((text, n): [string, string] => [`reply-${n}`, text]);
+      const original = fixture.send;
+      fixture.send = async (command) => {
+        if (command.type !== "loadEarlier" || earlier === undefined) return original(command);
+        await new Promise<void>((done) => ((window as unknown as Waiting).letEarlier = done));
+        show([["earlier", earlier], ...now], false);
+      };
+      show(now, earlier !== undefined);
+    },
+    { replies, earlier, at: NOW.getTime() - 600_000 },
+  );
+  await expect(
+    page.locator('[data-item^="reply-"], [data-message^="reply-"]').first(),
+  ).toBeVisible();
+  await settle(page);
+}
+
+type Waiting = { letEarlier?: () => void };
+
+/** The current match: its words as drawn, and whether they are in the chat's view. */
+const currentMatch = (page: Page) =>
+  page.evaluate(() => {
+    const marks = (CSS as unknown as { highlights: Map<string, Iterable<Range>> }).highlights;
+    const [range] = marks.get("clawtrate-find-current") ?? [];
+    if (!range) return null;
+    const at = range.getBoundingClientRect();
+    const view = document.querySelector(".transcript")!.getBoundingClientRect();
+    return { words: range.toString(), seen: at.top >= view.top && at.bottom <= view.bottom };
+  });
+
+for (const size of SIZES.filter(({ name, phone }) => phone || name === "1440")) {
+  test.describe(`Find in folded code at ${size.name}`, () => {
+    test.use(contextFor(size));
+    const showAll = (page: Page) => page.getByRole("button", { name: "Show all 20 lines" });
+
+    test(`#6601: Find opens the code that hides the word and shows it (${size.name})`, async ({
+      page,
+    }) => {
+      await openReplies(page, [code("", { 16: "open the quarry gate" }), "Walk on from there."]);
+      await expect(showAll(page)).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+f");
+      // What the button says is no part of the chat.
+      await field(page).fill("Show all 20");
+      await expect(count(page)).toHaveText("No matches");
+      await expect(showAll(page)).toBeVisible();
+      await field(page).fill("quarry");
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`find-in-folded-code-dark-${size.name}.png`);
+      await expect(count(page)).toHaveText("1 of 1");
+      await expect(showAll(page)).toHaveCount(0);
+      // With the lines round it.
+      await expect(page.getByTestId("reply-code")).toContainText(
+        /step 15\s+open the quarry gate\s+step 17/,
+      );
+      await expect.poll(() => currentMatch(page)).toEqual({ words: "quarry", seen: true });
+      await expect(field(page)).toBeFocused();
+      await settle(page);
+      await expect(count(page)).toHaveText("1 of 1");
+    });
+
+    test(`#6601: folded code stays folded until its match, and each match counts once (${size.name})`, async ({
+      page,
+    }) => {
+      await openReplies(page, [
+        code("ts", { 2: "latch(1);", 17: "latch(2);" }),
+        "Close the latch behind you.",
+      ]);
+      await page.keyboard.press("ControlOrMeta+f");
+      await field(page).fill("latch");
+      await expect(count(page)).toHaveText("1 of 3");
+      await expect(showAll(page)).toBeVisible();
+      await field(page).press("Shift+Enter");
+      await expect(count(page)).toHaveText("3 of 3");
+      await expect(showAll(page)).toBeVisible();
+      await field(page).press("Shift+Enter");
+      await expect(count(page)).toHaveText("2 of 3");
+      await expect(showAll(page)).toHaveCount(0);
+      await expect.poll(() => currentMatch(page)).toEqual({ words: "latch", seen: true });
+      await field(page).press("Enter");
+      await expect(count(page)).toHaveText("3 of 3");
+      await field(page).press("Enter");
+      await expect(count(page)).toHaveText("1 of 3");
+      await expect(field(page)).toBeFocused();
+      // Searched afresh with the code whole.
+      await field(page).press("Escape");
+      await page.keyboard.press("ControlOrMeta+f");
+      await field(page).fill("latch");
+      await expect(count(page)).toHaveText("1 of 3");
+    });
+
+    test(`#6601: Find reaches folded code in an earlier page (${size.name})`, async ({ page }) => {
+      await openReplies(page, ["Walk on from there."], code("", { 16: "open the quarry gate" }));
+      await page.keyboard.press("ControlOrMeta+f");
+      await field(page).fill("quarry");
+      await expect(page.getByText("Searching earlier messages…")).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as Waiting).letEarlier !== undefined))
+        .toBe(true);
+      await page.evaluate(() => (window as unknown as Waiting).letEarlier!());
+      await expect(count(page)).toHaveText("1 of 1");
+      await expect.poll(() => currentMatch(page)).toEqual({ words: "quarry", seen: true });
+    });
+  });
+}
