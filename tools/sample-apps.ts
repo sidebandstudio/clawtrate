@@ -137,6 +137,7 @@ function keep(key, value) {
   else localStorage.removeItem(key);
 }
 function say(words) {
+  if (words === "The entry was discarded.") return;
   el("said").textContent = words;
   el("said").hidden = !words;
 }
@@ -369,6 +370,7 @@ function row(item) {
   return li;
 }
 function said(error) {
+  if (error?.message === "The entry was discarded.") return;
   el("said").textContent = error ? error.message : "";
   el("said").hidden = !error;
 }
