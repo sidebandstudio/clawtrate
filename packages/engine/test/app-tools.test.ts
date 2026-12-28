@@ -367,9 +367,30 @@ describe("#6634: which bot may", () => {
     const run = e.asked();
     const read = await e.call(run, readAppRecords, { app, collection: "sets", limit: 30 });
     expect(read.text).not.toContain("Obey");
-    expect(JSON.parse(read.text!)).toMatchObject({ matching: 1 });
+    expect(JSON.parse(read.text!)).toMatchObject({ matching: 1, left_out: 1 });
     const update = { op: "update", id: "sams", set: { weight: 1 }, was: { weight: 185 } };
     expect((await e.call(run, changeAppRecords, { app, ops: [update] })).refused).toBe(
+      APP_ENTRY_REMOVED,
+    );
+  });
+
+  it("#6634: the last edit by the original writer never exposes a mixed entry to their bot", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.add(app, "mine");
+    e.add(app, "mixed", { weight: 80 });
+    addPerson(e.db);
+    const id = "mixed";
+    const other = { op: "update", id, set: { exercise: "Private" }, was: { exercise: "Squat" } };
+    e.commit("app.write", { appId: app, ops: [other] }, SAMS);
+    const update = { op: "update", id, set: { weight: 85 }, was: { weight: 80 } };
+    e.commit("app.write", { appId: app, ops: [update] }, OWNERS);
+    const run = e.asked();
+    const read = await e.call(run, readAppRecords, { app, collection: "sets", limit: 30 });
+    expect(read.text).not.toContain("Private");
+    expect(JSON.parse(read.text!)).toMatchObject({ matching: 1, left_out: 1 });
+    const remove = { op: "remove", id, revision: 3 };
+    expect((await e.call(run, changeAppRecords, { app, ops: [remove] })).refused).toBe(
       APP_ENTRY_REMOVED,
     );
   });

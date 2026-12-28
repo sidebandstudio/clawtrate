@@ -90,7 +90,7 @@ export type KeptActor =
   /** `made`: when it was, as a later bot can have its id. `asked`: who it wrote an entry for. */
   | { bot: string; name: string; made: number; asked?: string | null };
 
-const writer = (by: KeptActor) => ("bot" in by ? by.asked : by.person);
+export const writer = (by: KeptActor) => ("bot" in by ? by.asked : by.person);
 
 export interface KeptRecord {
   id: string;

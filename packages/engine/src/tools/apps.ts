@@ -9,7 +9,7 @@ import {
   APP_NOT_ITS_BOT,
   APP_READ_ONLY,
   APP_SOURCE_BAD,
-  type KeptActor,
+  writer,
   type KeptApp,
   type KeptRecord,
 } from "../apps/apps.ts";
@@ -107,13 +107,12 @@ function reach(
 /**
  * Whether the entry is of the asker's own words, by hand or through a bot. Where it counts who said
  * what, what someone else wrote in an app is kept from the run, as it could steer it.
- * shortcut: whoever changed it between its first writer and its last isn't looked at; look at its
- * changes too once several people write in one entry.
  */
 function isSeen(state: StateView, person: string | null, record: KeptRecord): boolean {
   if (!wordsCount(state)) return true;
-  const by = (actor: KeptActor) => ("bot" in actor ? actor.asked : actor.person);
-  return by(record.createdBy) === person && by(record.updatedBy) === person;
+  return (
+    !record.mixed && writer(record.createdBy) === person && writer(record.updatedBy) === person
+  );
 }
 
 const read = <T>({ record }: ToolContext, kind: string, payload: Record<string, unknown>): T => {
@@ -262,7 +261,7 @@ function entriesOf(
   context: ToolContext,
   { app, person }: { app: KeptApp; person: string | null },
   collection: AppCollection,
-): AppRecord[] {
+) {
   const found: AppRecord[] = [];
   let after: string | null = "";
   while (after !== null) {
@@ -275,7 +274,8 @@ function entriesOf(
       ? found.filter(({ id }) => isSeen(state, person, state.appRecord(app.id, id)!))
       : found,
   );
-  return seen.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+  seen.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+  return { seen, leftOut: found.length - seen.length };
 }
 
 const compare = (a: AppValue, b: AppValue): number =>
@@ -308,7 +308,8 @@ export const readAppRecords = defineTool({
         return refuse(`${collection.label} has no field ${each}. It has: ${fields.join(", ")}.`);
     const valueOf = (entry: AppRecord, field: string): AppValue =>
       field === "createdAt" || field === "updatedAt" ? entry[field] : (entry.values[field] ?? null);
-    const all = entriesOf(context, found, collection).filter((entry) =>
+    const { seen, leftOut } = entriesOf(context, found, collection);
+    const all = seen.filter((entry) =>
       Object.entries(where).every(([field, asked]) => {
         const value = valueOf(entry, field);
         if (asked === null || typeof asked !== "object") return value === asked;
@@ -328,6 +329,7 @@ export const readAppRecords = defineTool({
     const rows = sorted.slice(start, start + limit);
     return JSON.stringify({
       matching: sorted.length,
+      ...(leftOut && { left_out: leftOut }),
       columns: ["id", "revision", ...fields],
       rows: rows.map((entry) => [
         ...[entry.id, entry.revision],
