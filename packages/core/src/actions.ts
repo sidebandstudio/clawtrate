@@ -1930,6 +1930,29 @@ function serviceFailure(reason: string, tool: string | undefined): string {
   return /^(?:$|[\s:;,!?()]|\.(?:\s|$))/u.test(rest) ? serviceTool(tool) + rest : reason;
 }
 
+/**
+ * Why the engine refused a brief, without the id of the source it names (`briefs/commands.ts`),
+ * which only the opened call shows. Any other reason stays as it came.
+ */
+function briefRefusal(reason: string): string {
+  const [, kind, why] =
+    /^(?:The|No) (message|task|question|file|routine) .+ (was not handed to this run|came from a list this brief no longer reads|is one this brief may read|no longer waits on the person|is paused|is no longer due today)\.$/u.exec(
+      reason,
+    ) ?? [];
+  switch (why) {
+    case undefined:
+      return reason;
+    case "was not handed to this run":
+      return `The bot used a ${kind} it wasn't given for this brief.`;
+    case "is one this brief may read":
+      return `The bot used a ${kind} this brief can't read.`;
+    case "no longer waits on the person":
+      return "The bot used a question that no longer waits for an answer.";
+    default:
+      return `The bot used a ${kind} that ${why}.`;
+  }
+}
+
 /** What a line on a phone holds: a longer address is cut in the middle, so its end stays readable. */
 const LINE_ADDRESS_CHARS = 36;
 
@@ -2223,7 +2246,10 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     // A failure's detail is what went wrong, never a count from a result it did not give.
     // A line holds 120 characters of it; a longer reason ends with an ellipsis, and is kept whole.
     const whole = reasonOf(call) || textReason(call.text);
-    const summary = serviceFailure(whole, call.service?.tool);
+    const summary =
+      call.engineTool === "publish_brief"
+        ? briefRefusal(whole)
+        : serviceFailure(whole, call.service?.tool);
     const reason = summary.length > 120 ? `${summary.slice(0, 119).trimEnd()}…` : summary;
     if (reason !== summary) uncut = whole;
     detail = reason || (info.kind === "command" ? detail : "");

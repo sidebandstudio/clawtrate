@@ -151,7 +151,7 @@ describe("models on the engine", () => {
     expect(me.client.state.tasksByBot[botId]?.find((each) => each.key === main.key)).toBe(main);
   });
 
-  it("F-044: changes a task's model from its next turn, whose run records it, and the bot's own puts back null", async () => {
+  it("F-044: changes the next turn's request without inventing a report and returns to the bot's model", async () => {
     const { address, agent } = await engine(
       [[{ type: "say", pieces: ["One"] }], [{ type: "say", pieces: ["Two"] }]],
       listing(LISTED),
@@ -183,8 +183,8 @@ describe("models on the engine", () => {
     await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });
     await until(me.client, (state) => replied(state.transcripts[key], "Two"));
     expect(agent.started.map((turn) => turn.choice?.model)).toEqual([undefined, "gpt-b"]);
-    // The run on the agent's default names none; the next one, the model it was given.
-    expect(me.client.state.transcripts[key]?.runs.map((run) => run.model)).toEqual([null, "gpt-b"]);
+    // The program received the second request but reported no model for either turn.
+    expect(me.client.state.transcripts[key]?.runs.map((run) => run.model)).toEqual([null, null]);
 
     // The bot runs on its agent's default: choosing that is the bot's own again.
     await me.apply({
