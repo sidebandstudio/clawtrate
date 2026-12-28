@@ -620,6 +620,13 @@ describe("parseBridgeCommand for routines", () => {
       expect(() => parseBridgeCommand({ ...read, id })).toThrow();
   });
 
+  it("#6762: the check of a routine's next run says so, and nothing else does", () => {
+    const read = { type: "readRoutineTeam", id: "daily" };
+    expect(parseBridgeCommand({ ...read, next: true })).toEqual({ ...read, next: true });
+    for (const next of [false, "yes", 1])
+      expect(parseBridgeCommand({ ...read, next })).toEqual(read);
+  });
+
   it("#6496: a team confirmation needs the reviewed proof and cannot name a replacement", () => {
     const stamp = { gatewayId: "gw-1", target: 1 };
     const confirmation = {

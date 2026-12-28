@@ -1049,8 +1049,11 @@ export type BridgeCommand =
    * engine refuses.
    */
   | { type: "readOldRuns"; id: string }
-  /** On the engine: a routine held for its bot team's chat, as that team and chat are now. */
-  | { type: "readRoutineTeam"; id: string }
+  /**
+   * On the engine: a routine held for its bot team's chat, as that team and chat are now. With
+   * `next`, also one that is on whose next run would be held; `not-held` then says it won't be.
+   */
+  | { type: "readRoutineTeam"; id: string; next?: true }
   /**
    * On the engine: the routines whose last runs their person left unread, at least 5 over at least
    * 14 days, which only told them something. An older engine refuses.
@@ -4546,7 +4549,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readOldRuns":
       return { type: "readOldRuns", id: id(command.id, "routine id") };
     case "readRoutineTeam":
-      return { type: "readRoutineTeam", id: id(command.id, "routine id") };
+      return {
+        type: "readRoutineTeam",
+        id: id(command.id, "routine id"),
+        ...(command.next === true && { next: true }),
+      };
     case "readUnreadRoutines":
       return { type: "readUnreadRoutines" };
     case "readRoutineHistory":
