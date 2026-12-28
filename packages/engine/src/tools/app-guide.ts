@@ -88,8 +88,8 @@ Layout and controls
 - Also from "clawtrate/app", <Pills label="Cycle" options={["Monthly","Yearly"]} value={cycle} onChange={setCycle}/> picks one string. <Trend points={rows.map(r => [dayText(r.day),r.ml])} unit="ml"/> shows the latest figure and adds a line at two points. Oldest first, unit optional.
 
 Data
-- items are live, oldest first, with id, fields, createdAt, updatedAt and by. drinks.update(id,{ml:300}) changes only named fields. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. The host offers Undo after drinks.remove(id). add, update and remove return promises that resolve when saved and reject on Discard. Offline entries are kept and sent automatically on reconnect. Reset the form immediately when needed. Never disable a button waiting for a write.
-- For a draft that survives restart, import useDraft from "clawtrate/app". const [draft,setDraft] = useDraft("new",{}). Keep the editing id there too. setDraft({}) clears it.
+- items are live, oldest first, with id, fields, createdAt, updatedAt and by. Always pass the original entry to drinks.update(entry,{ml:300}) so newer edits are protected. Only named fields change. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. The host offers Undo after drinks.remove(id). add, update and remove return promises that resolve when saved and reject on Discard. Offline entries are kept and sent automatically on reconnect. Reset the form immediately when needed. Never disable a button waiting for a write.
+- For a draft that survives restart, import useDraft from "clawtrate/app". const [draft,setDraft] = useDraft("new",{}). Keep the original entry there too, not just its id. setDraft({}) clears it.
 - Short camelCase keys. Types are text, number, yesno (boolean), date, time (epoch ms), choice (give options as an array of strings). label, one (singular collection noun), required and default are optional.
 - icon choices are ${APP_ICONS.join(", ")}. Tints are ${APP_TINTS.join(", ")}.
 

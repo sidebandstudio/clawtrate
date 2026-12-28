@@ -32,6 +32,7 @@ import * as access from "./connections/log.ts";
 import {
   bindConnectionSubject,
   connectionHash,
+  draftAccessEnded,
   localPerson,
   LOCAL_PERSON,
   shellConnections,
@@ -183,6 +184,11 @@ export class EngineRecord {
       /** Ends the call's wait once the record closed its card: see `googleAccounts`. */
       stop?: () => void;
     }
+  >();
+  /** The bot and account of each draft whose card a live call waits on, by its request's id. */
+  readonly pendingDrafts = new Map<
+    string,
+    { turnId: string; botId: string; connectionId: string }
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
@@ -1037,7 +1043,14 @@ export class EngineRecord {
 
   /** The rows of `db` to read, with what only a running engine knows. */
   #state(db: DatabaseSync): StateView {
-    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere, this.movingBots);
+    return stateView(
+      db,
+      this.#botsRoot,
+      this.pendingMail,
+      this.modelsThere,
+      this.pendingDrafts,
+      this.movingBots,
+    );
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
@@ -1150,6 +1163,11 @@ export class EngineRecord {
       events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
     }
     events.push(...accountsClosedOn(state, cards).map((event) => this.#append(command, event)));
+    // Whatever ended a bot's access to save drafts closes the cards that wait on it, in the same
+    // commit: no yes is taken from here, whatever is granted later. One answered already is not open.
+    events.push(
+      ...state.draftsWithoutAccess().map((card) => this.#append(command, draftAccessEnded(card))),
+    );
     // An email's card that ended without its email going keeps no files, in the same commit.
     events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);

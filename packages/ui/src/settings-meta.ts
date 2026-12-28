@@ -23,6 +23,11 @@ export const USAGE_NAME = "Usage";
 export const COMPUTER_USE_TITLE = "Computer use";
 export const TEAMS_NAME = "Bot teams";
 export const SKILLS_TITLE = "Skills";
+export const CLAWTRATE_HELP = {
+  title: "Clawtrate Help",
+  link: "Read the guide",
+  row: "clawtrate-help",
+} as const;
 
 export type SettingsSection =
   | "accounts"

@@ -9,8 +9,9 @@ import {
   workoutRecords,
   workoutsHtml,
 } from "../../../tools/sample-apps.ts";
+import { MAKING } from "../src/tools/app-guide.ts";
 import { checkApp } from "../src/tools/app-check.ts";
-import { browserPath, previewsRunning } from "../src/tools/page-preview.ts";
+import { browserPath, inTab, previewsRunning } from "../src/tools/page-preview.ts";
 import { compileSource, runtime } from "../src/tools/page.ts";
 import type { AppCollection, AppValues } from "../src/wire/frames.ts";
 
@@ -466,5 +467,102 @@ it.skipIf(!browserPath())(
       },
     );
     expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: press waits for a button to become enabled and names one that stays disabled",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "html",
+      `<style>button{height:44px}</style><button disabled>Save</button><button disabled>Remove</button>
+      <script>const save = document.querySelector("button");
+      save.onclick = () => save.textContent = "Saved";
+      setTimeout(() => save.disabled = false, 250);</script>`,
+      { check: 'await press("Save"); await see("Saved"); await press("Remove");' },
+    );
+    expect(result.problems.join()).toContain('"Remove" stayed disabled');
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: a check ignores transparent and clipped text but counts text within scrolling reach",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "html",
+      `<div style="opacity:0"><span>Transparent</span></div>
+      <div style="overflow:hidden;height:20px"><div style="padding-top:50px">Below</div></div>
+      <div style="overflow:clip;width:20px"><span style="display:block;width:80px;margin-left:60px">Beside</span></div>
+      <div style="overflow:auto;height:20px"><div style="padding-top:50px">Scrollable</div></div>
+      <div style="margin-top:1000px">Further down</div>`,
+      {
+        check:
+          'await see("Scrollable"); await see("Further down"); await gone("Transparent"); await gone("Below"); await gone("Beside");',
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: Stepper never rounds a real step back to the starting value",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useState} from "react";
+      import {Stepper} from "clawtrate/app";
+      export default function App() {
+        const [n,set] = useState(1);
+        return <main><Stepper label="Count" value={n} onChange={set} step={2e-16}/><p>{n} units</p></main>
+      }`,
+      { check: 'await press("Increase Count"); await see("1.0000000000000002 units");' },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it("#6634: the guide keeps the entry as seen in an edit draft", () => {
+  expect(MAKING).toContain("drinks.update(entry,");
+  expect(MAKING).toContain("Keep the original entry");
+});
+
+it.skipIf(!browserPath())(
+  "#6634: the check host rejects a draft that would overwrite a newer field",
+  { timeout: 60_000 },
+  async () => {
+    const { check } = await runtime();
+    const look = { width: 360, height: 780, dark: false };
+    const frame = `<script>
+      const tell = data => parent.postMessage({clawtratePage:true,...data},"*");
+      const change = (n, weight) => tell({height:80,appWrite:{n,ops:[
+        {op:"update",id:"row",set:{weight},seen:{weight:null}}
+      ]}});
+      onmessage = ({data:{appReply,inspectPage}}) => {
+        if (inspectPage) tell({inspected:[]});
+        if (!appReply) return;
+        if (appReply.n === 1 && !appReply.error) change(2,200);
+        else if (appReply.n === 2 && appReply.error) tell({log:"app-check-completed"});
+        else tell({error:"The host rejected the first write or accepted the stale edit."});
+      };
+      change(1,185);
+    </script>`;
+    const result = await inTab(browserPath()!, look, new AbortController().signal, ({ run }) =>
+      run<{ errors: string[]; writes: unknown[] }>(
+        check.host,
+        {
+          frame,
+          views: [{ ...look, x: 0, y: 0, probed: true }],
+          collections: SETS,
+          canvas: { light: "#ffffff" },
+          records: [{ id: "row", collection: "sets", values: { exercise: "Row" } }],
+        },
+        "errors",
+      ),
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.writes).toHaveLength(1);
   },
 );

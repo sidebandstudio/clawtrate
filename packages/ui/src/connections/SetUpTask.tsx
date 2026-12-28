@@ -80,9 +80,10 @@ type Step =
       accountId: string;
       /**
        * What the list was drawn from and the engine's state then: a press goes with that state, so
-       * the engine refuses one on anything changed since. Null takes the list as it is now.
+       * the engine refuses one on anything changed since. Null takes the list as it is now. `name` is
+       * the bot's as shown, which can change as another bot comes or goes.
        */
-      drawn: { list: string; reviewed: number } | null;
+      drawn: { list: string; name: string; reviewed: number } | null;
       note: { text: string; tone: "ok" | "warn" } | null;
       /** What a press asked for and why it didn't all go through. */
       failed: TaskFailed | null;
@@ -173,14 +174,19 @@ export function SetUpTaskDialog({
     ready && step.step === "review" ? missingFor(ready.on, ready.who, step.job, offer) : [];
   const list = shortOf(now);
   if (step.step === "review" && !sent && !adding) {
-    if (!ready) setStep({ step: "pick", job: step.job, changed: true, failed: step.failed });
-    else if (step.drawn?.list !== list) {
+    if (!ready)
+      setStep({
+        ...{ step: "pick", job: step.job, failed: step.failed },
+        // A bot that is gone is said by the step itself, until another is chosen.
+        ...(who && { changed: true }),
+      });
+    else if (step.drawn?.list !== list || step.drawn.name !== ready.who.name) {
       // After a press that failed, a row may go as its change shows late. A row that comes is a
       // change the owner hasn't seen, whatever was said before. With none left, nothing failed.
       const more = step.drawn !== null && rowAdded(step.drawn.list, list);
       setStep({
         ...step,
-        drawn: { list, reviewed },
+        drawn: { list, name: ready.who.name, reviewed },
         note:
           more || (step.drawn && !step.failed)
             ? { text: TASK_WORDS.changed, tone: "warn" }
@@ -234,9 +240,11 @@ export function SetUpTaskDialog({
     const choices = choicesFor(accounts, job, offer);
     const usable = choices.filter(({ needs }) => needs === null);
     const account = (usable.find((each) => each.account.id === accountId) ?? usable[0])?.account;
-    const bot = bots.find(({ id }) => id === botId) ?? firstTaskBot(bots, first);
+    // Once the one chosen is gone none is, however many are left: the owner says who gets access.
+    const bot = bots.find(({ id }) => id === botId);
     const blocked = bot?.google?.access !== undefined;
-    const cannotReview = blocked && account && missingFor(account, bot, job, offer).length > 0;
+    const cannotReview =
+      !bot || (blocked && account && missingFor(account, bot, job, offer).length > 0);
     // That the access changed is what the note says, unless some of it is on.
     const said = step.failed ? wordsOf(step.failed) : null;
     const failed = said === TASK_WORDS.changed ? null : said;
@@ -244,6 +252,7 @@ export function SetUpTaskDialog({
       <>
         {failed && <Failed text={failed} />}
         {step.changed && <Note text={TASK_WORDS.chooseAgain} tone="warn" />}
+        {!bot && <Note text={ACCESS_WORDS.botGone} tone="warn" />}
         {blocked && <Note text={ACCESS_WORDS.taskBlocked(bot.name, job)} tone="warn" />}
         <SettingsCard>
           <SettingsRow icon={<BotIcon />} title={ACCESS_WORDS.bot}>
@@ -253,6 +262,7 @@ export function SetUpTaskDialog({
               field={{ className: "cx-pick cx-bot-pick" }}
               whole
               value={bot?.id ?? ""}
+              none={ACCESS_WORDS.chooseBot}
               choices={bots.map(({ id, name }) => ({ value: id, label: name }))}
               onChoose={setBotId}
             />
@@ -391,7 +401,7 @@ export function SetUpTaskDialog({
             !adds && (
               <button
                 // Another list is another button: a press begun on the last one turns nothing on.
-                key={shortOf(missing)}
+                key={`${bot.name}\n${shortOf(missing)}`}
                 type="button"
                 className="button"
                 data-variant="primary"

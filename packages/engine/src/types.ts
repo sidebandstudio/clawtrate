@@ -461,11 +461,13 @@ export interface StateView
     of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
   ): Retry[];
   /**
-   * The subscription a turn that has not ended may run on, never another: that of the failed turn
-   * its message was sent again as (`message.send`'s `asRun`). It starts only while its bot still
-   * works on that turn's computer too. Undefined for any other turn.
+   * The subscription a turn may run on, never another: that of the failed turn its message was sent
+   * again as (`message.send`'s `asRun`). It starts only while its bot still works on that turn's
+   * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
+  /** Such an ended turn of the task, when the command `commandId` sends its message again. */
+  heldRun(taskId: string, commandId: string): string | undefined;
   /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
   turnHome(turnId: string): string | null;
   /**
@@ -578,6 +580,11 @@ export interface StateView
   sendingMail(): AgentRequest[];
   /** Every email card a live call has open on the account, still waiting for the person. */
   waitingMail(connectionId: string): AgentRequest[];
+  /**
+   * Every open card of a draft whose bot can't save one on its account any more: the access was
+   * turned off, removed or set before the bot changed, or went with the account.
+   */
+  draftsWithoutAccess(): AgentRequest[];
   /**
    * Every email card still open for the person, oldest first. At start, before any call can open
    * one, these are the cards a process that ended left waiting, which nothing can send any more.

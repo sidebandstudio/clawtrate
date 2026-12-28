@@ -302,7 +302,10 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     },
     // A draft is what its card shows; the request is any engine tool's otherwise, with no action.
     ...(request.action?.draft !== undefined
-      ? { draft: request.action.draft }
+      ? {
+          draft: request.action.draft,
+          ...(request.action.accessEnded === true && { accessEnded: true as const }),
+        }
       : request.action && {
           action: { ...shownAction(request, request.action), ...givenOn(request) },
         }),
