@@ -13,6 +13,7 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, followDraft, storeAgain } from "../src/Composer.tsx";
+import { entryOf, entryValue } from "../src/kept-drafts.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
@@ -499,7 +500,7 @@ it("#6328: what a new bot's chat holds is for the same once that chat is listed"
     await first.show(asked);
     await first.end();
     followDraft(gateway, "e1", "agent:ada:main", "t1");
-    expect(storage.has(`clawtrate.draft-answers.${gateway}|agent:ada:main`)).toBe(false);
+    expect(storage.has(`clawtrate.draft-entry.${gateway}|agent:ada:main`)).toBe(false);
     const on = await box(asked, { gateway });
     if (isAnswer) await answers(on, "The north one");
     else await goesAsMessage(on, "The north one");
@@ -680,7 +681,12 @@ it.each([
     for (const text of texts)
       expect(
         [...storage].filter(([name, value]) => name.includes(gateway) && value.includes(text)),
-      ).toEqual([[`clawtrate.draft.${gateway}|t1`, together]]);
+      ).toEqual([
+        [
+          `clawtrate.draft-entry.${gateway}|t1`,
+          entryValue(together, mine && theirs ? "u1:q1" : null),
+        ],
+      ]);
     await b.end();
   },
 );
@@ -702,4 +708,81 @@ it("#6328: an answer that can't move for want of room is no answer with the mess
   expect(showsNow(later)).toEqual(shown(BEGUN, false));
   await later.end();
   await b.end();
+});
+
+/** What the storage holds after each change `change` makes to it: there if the app ends right then. */
+async function endsIn(gateway: string, change: () => Promise<void>) {
+  const { setItem, removeItem } = globalThis.localStorage;
+  const ends: Map<string, string>[] = [];
+  const save = () => void ends.push(new Map(storage));
+  globalThis.localStorage.setItem = (key, value) => (setItem(key, value), save());
+  globalThis.localStorage.removeItem = (key) => (removeItem(key), save());
+  try {
+    await change();
+  } finally {
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+  }
+  const name = `clawtrate.draft-entry.${gateway}|t1`;
+  return ends.map((end) => ({ end, words: entryOf(end.get(name) ?? "").words }));
+}
+/** The app starts again with `end` alone: what the box shows over `record`, and what Enter sends. */
+async function startsWith(gateway: string, end: Map<string, string>, record: Record_) {
+  storage.clear();
+  for (const [name, value] of end) storage.set(name, value);
+  const on = await box(record, { gateway, on: await openWindow() });
+  const shows = showsNow(on);
+  await on.enter();
+  const [sent] = on.sent();
+  await on.end();
+  return { shows, answered: sent?.type === "answerQuestion" ? sent.questionId : null };
+}
+
+it.each([
+  ["a message over an answer", asked, NORTH, working, BEGUN, null],
+  ["the answer to an earlier question over an answer", askedAgain, SOUTH, asked, NORTH, null],
+  ["an answer over a message", working, BEGUN, asked, NORTH, "u1:q1"],
+] as const)(
+  "#6864: wherever the app ends as one window writes %s, no words answer a question they weren't for",
+  async (_, first, was, second, now, answered) => {
+    const gateway = `engine:meant-${++boxes}`;
+    const a = await box(first, { gateway, on: await openWindow() });
+    const b = await box(second, { gateway, on: await openWindow() });
+    await a.type(was);
+    const ends = await endsIn(gateway, () => b.type(now));
+    await a.end();
+    await b.end();
+    expect(ends.some(({ words }) => words === now)).toBe(true);
+    const asks = first === askedAgain ? askedAgain : asked;
+    for (const { end, words } of ends)
+      if (words === now)
+        expect(await startsWith(gateway, end, asks)).toEqual({
+          ...{ shows: shown(now, answered !== null), answered },
+        });
+  },
+);
+
+it("#6864: wherever the app ends as a refused answer is back beside the answer to another question, together they are a message", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const on = await box(asked, { gateway, on: await openWindow() });
+  await on.type(NORTH);
+  await on.enter();
+  expect(on.sent()).toMatchObject(ANSWER());
+  await on.show(askedAgain);
+  await on.type(SOUTH);
+  const ends = await endsIn(gateway, () => on.refuse());
+  await on.end();
+  const all = `${NORTH}\n${SOUTH}`;
+  const joined = ends.filter(({ words }) => words === all);
+  expect(joined.length).toBeGreaterThan(0);
+  for (const { end } of joined)
+    expect(await startsWith(gateway, end, askedAgain)).toEqual({
+      ...{ shows: shown(all, false), answered: null },
+    });
+});
+
+it("#6864: words with a question kept apart, as a build in between had them, are a message", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  storage.set(`clawtrate.draft.${gateway}|t1`, NORTH);
+  storage.set(`clawtrate.draft-answers.${gateway}|t1`, "u1:q1");
+  expect(await opened(gateway)).toEqual(shown(NORTH, false));
 });
