@@ -50,13 +50,15 @@ export const newAppRequest = (what: string) => `Make me an app: ${what.trim()}`;
 
 export const deleteTitle = (name: string) => `Delete “${name}”?`;
 /** `records`: null when their number couldn't be read. */
-export const deleteBody = (records: number | null) =>
+export const deleteBody = (records: number | "page" | null) =>
   `${
-    records === null
-      ? "What you keep in it goes"
-      : records === 0
-        ? "It holds no records. It goes"
-        : records === 1
-          ? "Its 1 record goes"
-          : `Its ${records.toLocaleString("en-US")} records go`
+    records === "page"
+      ? "What you set on this page goes"
+      : records === null
+        ? "What you keep in it goes"
+        : records === 0
+          ? "It holds no records. It goes"
+          : records === 1
+            ? "Its 1 record goes"
+            : `Its ${records.toLocaleString("en-US")} records go`
   } for good after 30 days.`;

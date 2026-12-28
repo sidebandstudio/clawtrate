@@ -74,6 +74,7 @@ export function NewApp({
             data-variant="quiet"
             aria-label="Close"
             title="Close (Esc)"
+            disabled={sending}
             onClick={onClose}
           >
             <CloseIcon />

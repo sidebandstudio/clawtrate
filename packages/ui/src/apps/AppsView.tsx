@@ -119,7 +119,7 @@ export function AppsView({
     });
   const remove = async (each: AppSummary, returnTo: HTMLElement) => {
     const records = await bridge.invoke({ type: "readApp", appId: each.id, stamp }).then(
-      (detail) => detail.recordCount,
+      (detail) => (detail.values === undefined ? detail.recordCount : ("page" as const)),
       () => null,
     );
     setDialog({
@@ -155,6 +155,7 @@ export function AppsView({
       icon,
       ...(tone && { tone }),
       onSelect: () => {
+        trigger.focus();
         setMenu(null);
         act();
       },
@@ -242,7 +243,6 @@ export function AppsView({
         onPin={() => pin(app)}
         onMenu={(trigger) => openMenu(app, trigger)}
         menuOpen={menu !== null}
-        hasMenu={entries(app, document.body).length > 0}
       />
     ) : nav.app !== null ? (
       <>
@@ -294,7 +294,7 @@ export function AppsView({
         ) : (
           <div className="r-body">
             {notice}
-            {kept.length >= FIND_FROM && (
+            {(kept.length >= FIND_FROM || query !== "") && (
               <input
                 className="input a-find"
                 type="search"

@@ -2,6 +2,7 @@
 // that nothing a person did not press changes an app. The fixture's apps are made up
 // (apps/desktop/src/fixture/app-lists.ts).
 import { expect, test, type Page } from "@playwright/test";
+import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { composer, edit, rail, sent, setState, surface, view } from "./apps-helpers.ts";
 import {
@@ -13,6 +14,10 @@ import {
   showList,
   SIZES,
 } from "./fixture.ts";
+
+type FixtureWindow = Window & {
+  clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+};
 
 const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
 const FORWARD = process.platform === "darwin" ? "Meta+]" : "Alt+ArrowRight";
@@ -312,6 +317,27 @@ test.describe("apps, desktop", () => {
     ]);
   });
 
+  test("#6634: the access sheet reads the levels again after a reconnect", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await more(page, "Workouts", "Who can use it…");
+    const sheet = page.getByTestId("app-access");
+    const otto = sheet.getByRole("button", { name: /^Otto/ });
+    await expect(otto).toContainText("Off");
+    const reads = (await sent(page, "readApp")).length;
+    await setState(page, (state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting" },
+    }));
+    await expect(sheet).toContainText("Not connected");
+    await setState(page, (state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected" },
+    }));
+    await expect(otto).toContainText("Off");
+    expect(await sent(page, "readApp")).toHaveLength(reads + 1);
+  });
+
   test("#6634: a new app is asked of the bot chosen, and its chat opens", async ({ page }) => {
     await openFixture(page, "scene=main&apps=none");
     await row(page, "Apps").click();
@@ -343,6 +369,21 @@ test.describe("apps, desktop", () => {
     await expect(sheet.getByRole("button", { name: /^Bot/ })).toHaveCount(0);
   });
 
+  test("#6634: a member gets More only when Pin needs the menu", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await setState(page, (state) => ({
+      ...state,
+      connection: { ...state.connection, canManage: false },
+    }));
+    await row(page, "Workouts").click();
+    const button = view(page).getByRole("button", { name: "More for Workouts" });
+    await expect(view(page).getByRole("button", { name: "Pin", exact: true })).toBeVisible();
+    await expect(button).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button.click();
+    await expect(page.getByRole("menuitem")).toHaveText(["Unpin"]);
+  });
+
   test("#6634: a device that only reads opens an app and changes nothing", async ({ page }) => {
     await openFixture(page, "scene=main&apps=proposed&access=read");
     await row(page, "Workouts").click();
@@ -363,6 +404,133 @@ test.describe("apps, desktop", () => {
     await expect(heading(page, "This app isn't here")).toBeVisible();
     await view(page).getByRole("button", { name: "Back to apps" }).last().click();
     await expect(heading(page, "Apps")).toBeVisible();
+  });
+
+  test("#6634: Back can return to an empty Apps library", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=none");
+    await row(page, "Apps").click();
+    await view(page).getByRole("button", { name: "Back to conversation" }).click();
+    await page.keyboard.press(BACK);
+    await expect(page.getByTestId("apps-empty")).toBeVisible();
+  });
+
+  test("#6634: deleting the ninth app leaves a search that can be cleared", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=many");
+    await setState(page, (state) => ({ ...state, apps: state.apps!.slice(0, 9) }));
+    await row(page, "Apps").click();
+    const search = view(page).getByRole("searchbox");
+    await search.fill("Grocer");
+    await more(page, "Groceries", "Delete…");
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await expect(view(page).getByText("No apps match")).toBeVisible();
+    await expect(search).toHaveValue("Grocer");
+    await search.press("Escape");
+    await expect(view(page).locator("[data-app]")).toHaveCount(8);
+  });
+
+  test("#6634: saving a colour keeps a name changed on another device", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Groceries").click();
+    await more(page, "Groceries", "Rename…");
+    const sheet = page.getByTestId("app-look");
+    await sheet
+      .getByRole("radiogroup", { name: "Colour" })
+      .getByRole("radio", { checked: true })
+      .press("Home");
+    await setState(page, (state) => ({
+      ...state,
+      apps: state.apps!.map((app) =>
+        app.id === "app-shopping" ? { ...app, name: "Shopping" } : app,
+      ),
+    }));
+    await sheet.getByRole("button", { name: "Save" }).click();
+    const [command] = await sent(page, "renameApp");
+    expect(command).toMatchObject({ tint: "green" });
+    expect(command).not.toHaveProperty("name");
+    expect(command).not.toHaveProperty("icon");
+    await expect(heading(page, "Shopping")).toBeVisible();
+  });
+
+  test("#6634: Escape returns from both sheets to the app's More button", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    for (const label of ["Rename…", "Who can use it…"]) {
+      await more(page, "Workouts", label);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(view(page).getByRole("button", { name: "More for Workouts" })).toBeFocused();
+    }
+  });
+
+  test("#6634: New app cannot close while Start is waiting for its chat", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=none");
+    await row(page, "Apps").click();
+    await page.getByTestId("new-app").click();
+    const sheet = page.getByTestId("new-app-sheet");
+    await sheet.getByRole("textbox").fill("My lifts");
+    await page.evaluate(() => {
+      const fixture = (window as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = (command) =>
+        command.type === "createTask" ? new Promise(() => {}) : invoke(command);
+    });
+    await sheet.getByRole("button", { name: "Start" }).click();
+    await expect(sheet.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    await expect(sheet.getByRole("button", { name: "Close" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeVisible();
+  });
+
+  test("#6634: deleting a saved page explains that its settings go with it", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=filled");
+    await row(page, "Apps").click();
+    await more(page, "Garden club budget", "Delete…");
+    await expect(page.getByRole("dialog")).toContainText(
+      "What you set on this page goes for good after 30 days.",
+    );
+  });
+
+  test("#6634: a design discarded elsewhere stops being offered on refusal", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=proposed");
+    await row(page, "Workouts").click();
+    await page.evaluate(() => {
+      const fixture = (window as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = (command) =>
+        command.type === "useAppVersion"
+          ? Promise.reject(new Error("That version isn't waiting for an answer."))
+          : invoke(command);
+    });
+    await view(page).getByRole("button", { name: "Preview" }).click();
+    await view(page).getByRole("button", { name: "Use it" }).click();
+    await expect(view(page)).toContainText("That version isn't waiting for an answer.");
+    await expect(view(page).getByRole("button", { name: "Use it" })).toHaveCount(0);
+    await expect(surface(page)).toHaveCount(1);
+    await setState(page, (state) => ({
+      ...state,
+      apps: state.apps!.map((app) => ({ ...app, proposed: 4 })),
+    }));
+    await expect(view(page)).toContainText("New design ready");
+  });
+
+  test("#6634: the open app takes one row in its chat and the live card keeps an unfinished set", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&apps=chat`);
+    const card = page.getByTestId("app-card");
+    const weight = card.frameLocator("iframe").getByLabel("Weight, kg", { exact: true });
+    await weight.fill("87,5");
+    await card.getByRole("button", { name: "Save to Apps" }).click();
+    await card.getByRole("button", { name: "Open in Apps" }).click();
+    await edit(page).click();
+    await expect(card).toBeVisible();
+    await expect(card).toHaveText("Workouts");
+    await expect(card.locator("iframe")).not.toBeVisible();
+    await expect(view(page).locator("iframe")).toBeVisible();
+    await page.locator(".icon-button[aria-label='Close chat']").click();
+    await view(page).getByRole("button", { name: "Back to apps" }).click();
+    await view(page).getByRole("button", { name: "Back to conversation" }).click();
+    await expect(weight).toHaveValue("87,5");
   });
 
   test("#6634: at twice the text size nothing leaves the pane", async ({ page }) => {

@@ -23,7 +23,6 @@ export function AppPage({
   onPin,
   onMenu,
   menuOpen,
-  hasMenu,
 }: {
   app: AppSummary;
   stamp: GatewayStamp;
@@ -41,7 +40,6 @@ export function AppPage({
   onPin: () => void;
   onMenu: (trigger: HTMLElement) => void;
   menuOpen: boolean;
-  hasMenu: boolean;
 }) {
   const bridge = useBridge();
   // Told once an opening, and again to an engine that was away for it.
@@ -56,15 +54,28 @@ export function AppPage({
 
   // The design tried is the one still waiting: settled anywhere, the trial ends with it.
   const [trying, setTrying] = useState<number | null>(null);
-  const trial = trying !== null && trying === app.proposed ? trying : undefined;
+  const [refused, setRefused] = useState<number | null>(null);
+  const proposed = app.proposed === refused ? null : app.proposed;
+  const trial = trying !== null && trying === proposed ? trying : undefined;
   const settle = (use: boolean) =>
     void run(use ? "use the new design" : "discard the new design", async () => {
-      await bridge.invoke({
-        type: use ? "useAppVersion" : "setAsideAppVersion",
-        appId: id,
-        n: app.proposed!,
-        stamp,
-      });
+      try {
+        await bridge.invoke({
+          type: use ? "useAppVersion" : "setAsideAppVersion",
+          appId: id,
+          n: proposed!,
+          stamp,
+        });
+      } catch (failure) {
+        if (
+          failure instanceof Error &&
+          failure.message.endsWith("That version isn't waiting for an answer.")
+        ) {
+          setRefused(proposed);
+          heading.current?.focus();
+        }
+        throw failure;
+      }
       heading.current?.focus();
       announce(use ? "Using the new design" : "Discarded the new design");
     });
@@ -104,7 +115,7 @@ export function AppPage({
             <PinIcon />
           </button>
         )}
-        {hasMenu && (
+        {(manages || (interactive && narrow)) && (
           <button
             type="button"
             className="icon-button"
@@ -119,7 +130,7 @@ export function AppPage({
         )}
       </header>
       {notice}
-      {app.proposed !== null && (
+      {proposed !== null && (
         <div className="a-offer" data-trial={trial !== undefined || undefined}>
           <p role="status">{trial === undefined ? APP_WORDS.proposed : APP_WORDS.previewing}</p>
           <div>
@@ -127,7 +138,7 @@ export function AppPage({
               type="button"
               className="button"
               data-size="sm"
-              onClick={() => setTrying(trial === undefined ? app.proposed : null)}
+              onClick={() => setTrying(trial === undefined ? proposed : null)}
             >
               {trial === undefined ? APP_WORDS.preview : APP_WORDS.stopPreview}
             </button>
