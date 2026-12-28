@@ -8,6 +8,7 @@
 // own promise waits with it, so a form keeps what was typed until its entry is in or let go.
 import {
   APP_TEXT_MAX_CHARS,
+  MAX_APP_OPS,
   appOpsOf,
   isAppKey,
   pageValuesOf,
@@ -216,15 +217,15 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     try {
       while (asked && connected && !closed && !(trial && loaded)) {
         asked = false;
-        let fresh = !loaded;
-        if (fresh) await load();
+        let reset = false;
+        if (!loaded) await load();
         for (let before = -1; !closed && (before < 0 || (changed < newest && changed > before));) {
           before = changed;
           const news = await link.changes(changed);
           if (closed) return;
           if (news.reset) {
-            if (fresh) throw new Error("The records can't be followed.");
-            fresh = true;
+            if (reset) throw new Error("The records can't be followed.");
+            reset = true;
             loaded = false;
             await load();
             before = -1;
@@ -516,7 +517,7 @@ type PageOp =
 
 /** What a page asks for, by its shape; the values are checked with the whole write (`appOpsOf`). */
 function pageOpsOf(value: unknown): PageOp[] | null {
-  if (!Array.isArray(value) || value.length === 0) return null;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_APP_OPS) return null;
   const ops = value.map((each): PageOp | null => {
     const { op, id, collection, values, set } = asRecord(each) ?? {};
     if (op === "add" && isAppKey(collection) && asRecord(values))
