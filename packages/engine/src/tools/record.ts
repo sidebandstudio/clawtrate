@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
@@ -44,6 +45,7 @@ import {
   MAX_MESSAGE_FILES,
   MAX_TASK_FILE_BYTES,
   reachesComputer,
+  type RoutineMade,
 } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
@@ -193,13 +195,18 @@ function shortestGap(schedule: Schedule): number | undefined {
   return gap === Infinity ? undefined : gap * 60_000;
 }
 
-/** How a line says when a check-in runs. */
+/**
+ * How a line says when a check-in runs, in the words of its card and of Routines. A cron expression
+ * they have no words for is said as written.
+ */
 function howOften(schedule: Schedule): string {
   if (schedule.kind === "once") return "once";
-  if (schedule.kind === "cron") return `on the cron schedule ${schedule.expression}`;
-  const minutes = schedule.ms / 60_000;
-  if (minutes % 60 !== 0) return `every ${minutes} minutes`;
-  return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
+  if (schedule.kind === "every") return everyWords(schedule.ms);
+  const said = cronWords(schedule.expression);
+  const zone = zoneCity(schedule.timeZone);
+  return said === null
+    ? `on the cron schedule ${schedule.expression} (${zone})`
+    : `${said} ${zone}`;
 }
 
 /** A check-in's name as its bot gives it, else one made from its text. */
@@ -935,11 +942,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
       `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.`;
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
-    events.push({
-      kind: "message.sent",
-      taskId: task.id,
-      payload: { messageId: newId(), role: "system", text: line, status: "whole", ordinal },
-    });
+    const routineMade = {
+      checkInId: checkIn.id,
+      ...(turn && { turnId: turn.id }),
+      ...{ name: checkIn.name, schedule, text: body },
+      ...(checkIn.target === "new-task" && { newTask: true as const }),
+      firstRunAt: Number(checkIn.nextRunAt),
+    } satisfies RoutineMade;
+    const said = { messageId: newId(), role: "system", text: line, status: "whole", ordinal };
+    events.push({ kind: "message.sent", taskId: task.id, payload: { ...said, routineMade } });
     return { events, effects: [] };
   },
 

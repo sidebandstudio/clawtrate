@@ -412,6 +412,19 @@ it("#3612: retaining a missed run keeps an 80-character name with multi-code-poi
   expect(kept.items[0]?.missedRun.name).toBe(name);
 });
 
+it("#6711: a routine its bot scheduled stays with its line whole, its id and long instructions too", () => {
+  const routineMade = {
+    ...{ routineId: "report", runId: "turn-1", name: "Report", newTask: true, firstRunAt: 5 },
+    schedule: {
+      ...{ kind: "cron", expr: "15 8 * * *", tz: "America/New_York" },
+      ...{ everyMs: null, at: null, name: null },
+    },
+    text: "Count the boxes. ".repeat(1_176),
+  };
+  const kept = enforce(TRANSCRIPT, { items: [{ routineMade }] });
+  expect(kept.items[0]?.routineMade).toEqual(routineMade);
+});
+
 it("#4319: the runs a chat's line says are used stay with it", () => {
   const kept = enforce(TRANSCRIPT, { items: [{ runsUsed: 20 }] });
   expect(kept.items[0]?.runsUsed).toBe(20);

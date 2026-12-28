@@ -190,6 +190,12 @@ export interface Message {
     plan?: { id: string; name: string; until: number };
   };
   /**
+   * On the line that says its bot scheduled a routine for itself: that routine by its id, and what
+   * was saved then, whatever has become of it since. `turnId`: the run that did. Separate from
+   * `line`, as `missedRun` is.
+   */
+  routineMade?: RoutineMade;
+  /**
    * On the line that says its bot has used its runs for the day: how many those were. Separate from
    * `line`, as `missedRun` is.
    */
@@ -819,6 +825,23 @@ export const EXCHANGE_PAGE = 50;
  * longer than this alone is cut to it (`cut`).
  */
 export const EXCHANGE_PAGE_BYTES = 200_000;
+
+/** A routine as its bot saved it with `schedule_check_in` (`Message.routineMade`). */
+export interface RoutineMade {
+  checkInId: string;
+  turnId?: string;
+  name: string;
+  /** As the check-in keeps it. */
+  schedule:
+    | { kind: "once"; at: number }
+    | { kind: "every"; ms: number; anchor: number }
+    | { kind: "cron"; expression: string; timeZone: string };
+  /** What it is sent at each run, whole. */
+  text: string;
+  /** Each run goes to a new task, not to the one it was scheduled in. */
+  newTask?: true;
+  firstRunAt: number;
+}
 
 /** How much of a bot team's open chat a bot is given with a request made there. */
 export interface ChatGiven {

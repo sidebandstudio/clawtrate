@@ -307,6 +307,18 @@ function keptLine(
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
+/** What a routine left on its line, as `missed_run_json` keeps it: told apart by `kind`. */
+type RoutineFacts =
+  | NonNullable<Message["missedRun"]>
+  | (NonNullable<Message["routineMade"]> & { kind: typeof ROUTINE_MADE });
+const ROUTINE_MADE = "routine-made";
+
+function routineFacts(kept: RoutineFacts): Pick<Message, "missedRun" | "routineMade"> {
+  if (kept.kind !== ROUTINE_MADE) return { missedRun: kept };
+  const { kind: _, ...routineMade } = kept;
+  return { routineMade };
+}
+
 const toMessage = (
   row: Row,
   states: ReadonlyMap<string, LinkState>,
@@ -336,7 +348,7 @@ const toMessage = (
   ...keptLine(row),
   ...(row.missed_run_json == null
     ? {}
-    : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
+    : routineFacts(JSON.parse(String(row.missed_run_json)) as RoutineFacts)),
   ...(row.runs_used == null ? {} : { runsUsed: Number(row.runs_used) }),
   ...(row.change_json == null
     ? {}
@@ -1074,7 +1086,9 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
-    const { missedRun, runsUsed, change } = event.payload;
+    const { missedRun, routineMade, runsUsed, change } = event.payload;
+    const routine =
+      routineMade == null ? missedRun : { kind: ROUTINE_MADE, ...(routineMade as Payload) };
     const weekLine = event.payload.weekLine as Message["weekLine"];
     const { chatGiven, chatNote } = event.payload;
     const line =
@@ -1123,7 +1137,7 @@ export const PROJECTORS: Record<string, Projector> = {
       answersOf(event.payload.answers),
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
       callOf(event.payload.call),
-      missedRun == null ? null : JSON.stringify(missedRun),
+      routine == null ? null : JSON.stringify(routine),
       ...speakerColumns(db, event.payload.speaker),
       typeof runsUsed === "number" ? runsUsed : null,
       typeof event.payload.firstMessageId === "string" ? event.payload.firstMessageId : null,

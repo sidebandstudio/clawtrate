@@ -413,6 +413,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.missedRun != null && {
         missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
       }),
+      ...(payload.routineMade != null && {
+        routineMade: payload.routineMade as NonNullable<Message["routineMade"]>,
+      }),
       ...(typeof payload.runsUsed === "number" && { runsUsed: payload.runsUsed }),
       ...(payload.limitLowered != null && {
         limitLowered: payload.limitLowered as NonNullable<Message["limitLowered"]>,

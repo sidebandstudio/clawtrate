@@ -228,6 +228,7 @@ import type {
   LimitLowered,
   HandedTo,
   MissedRun,
+  RoutineMade,
   MessageReaction,
   PairingRequest,
   PersonShown,
@@ -1404,6 +1405,25 @@ export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
   return items.map((item, i) => (kept[i] === fields[i] ? item : { ...item, ...kept[i] }));
 }
 
+const routineSchedule = object<RoutineSchedule>()({
+  kind: ENUM,
+  expr: NAME,
+  tz: NAME,
+  everyMs: NUMBER,
+  anchorMs: NUMBER,
+  staggerMs: NUMBER,
+  at: NAME,
+  name: NAME,
+});
+const routineMade = object<RoutineMade>()({
+  routineId: ID,
+  runId: ID,
+  name: text(MAX_TASK_LINE_CHARS),
+  schedule: routineSchedule,
+  text: text(MAX_ENGINE_ROUTINE_TEXT_BYTES),
+  newTask: FLAG,
+  firstRunAt: NUMBER,
+});
 const missedRun = object<MissedRun>()({
   kind: ENUM,
   routineId: ID,
@@ -1466,6 +1486,7 @@ const item = flagged<TranscriptItem>()({
   directInstruction: FLAG,
   engineLine,
   missedRun,
+  routineMade,
   runsUsed: NUMBER,
   limitLowered,
   teamStopped,
@@ -2388,16 +2409,6 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
 });
 
 // Routines (routines.ts): the list only; runs and their conversations are never kept.
-const routineSchedule = object<RoutineSchedule>()({
-  kind: ENUM,
-  expr: NAME,
-  tz: NAME,
-  everyMs: NUMBER,
-  anchorMs: NUMBER,
-  staggerMs: NUMBER,
-  at: NAME,
-  name: NAME,
-});
 const routine = object<Routine>()({
   change: ID,
   id: ID,

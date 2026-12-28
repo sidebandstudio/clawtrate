@@ -53,7 +53,7 @@ import {
   useRawDisclosure,
 } from "../cards/parts.tsx";
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
-import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { CardEnvContext, OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
@@ -595,13 +595,19 @@ function changedAlone(step: Step): boolean {
  * does to what the bot said it did and its Forget or Undo where it has one. With commands shown, the
  * run's line holds their rows instead, so each shows once. A remember or a schedule has its line
  * unless the engine recorded that it found the item already there (`existed: true`, kept since
- * schema 62), as Forget reads it.
+ * schema 62), as Forget reads it. A routine the engine's own line tells of (`RoutineMadeLine`) has
+ * that line alone.
  */
 export function ChangeLines({ run }: { run: Run }) {
   const env = useActionEnv();
+  const told = useContext(CardEnvContext)?.transcript.items.some(
+    (item) => item.routineMade !== undefined && item.routineMade.runId === run.id,
+  );
+  const alone = (step: Step) =>
+    changedAlone(step) && !(told && step.engineTool === "schedule_check_in");
   return (
     <>
-      {run.steps.filter(changedAlone).map((step) => {
+      {run.steps.filter(alone).map((step) => {
         const call = seen(callFromStep(step, run), env);
         const memory = step.engineTool === "remember" || step.engineTool === "forget";
         return (
@@ -611,6 +617,7 @@ export function ChangeLines({ run }: { run: Run }) {
             testId={memory ? "memory-line" : "change-line"}
             // How many others a draft is to comes last: never cut off.
             wraps={step.engineTool === "save_gmail_draft"}
+            holds={step.engineTool !== "schedule_check_in" || !!call.text}
           >
             {(open) =>
               open && (
