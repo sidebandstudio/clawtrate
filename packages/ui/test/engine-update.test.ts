@@ -133,7 +133,7 @@ describe("#6922: the update panel opened again after choosing to wait", () => {
               pending: null,
               localChoice: null,
               engine: behind,
-              computer: { name: "Devbox" },
+              computer: { name: "Devbox", own: false },
               working: false,
               message: null,
               retryRead: nothing,
