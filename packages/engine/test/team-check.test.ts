@@ -7,6 +7,7 @@ import { createCheckInScheduler } from "../src/checkins/scheduler.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { openRecord } from "../src/record.ts";
 import { RETRY_WEEK_MIGRATION } from "../src/schema.ts";
+import { askId } from "../src/tools/tool.ts";
 import type { Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, BEFORE_RETRY_WEEK, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -53,10 +54,10 @@ function team(
     addDevice(record, db, null, ["work"]);
     db.exec("UPDATE bots SET works_on = (SELECT id FROM devices), subscription = 'codex'");
   }
-  const send = (kind: string, payload: Frame) =>
-    record.commit({ kind, payload, at: ++at, id: randomUUID() }).receipt;
-  const ok = (kind: string, payload: Frame) => {
-    const { error, made } = send(kind, payload);
+  const send = (kind: string, payload: Frame, id: string = randomUUID()) =>
+    record.commit({ kind, payload, at: ++at, id }).receipt;
+  const ok = (kind: string, payload: Frame, id?: string) => {
+    const { error, made } = send(kind, payload, id);
     expect(error, kind).toBeNull();
     return made[0]!;
   };
@@ -453,6 +454,77 @@ it.each([
     expect(waits()).toEqual([{ id: run.id }]);
     p.ok("turn.begin", { turnId: run.id, ...on });
     expect(p.turns().at(-1)).toMatchObject({ id: run.id, status: "running" });
+  },
+);
+
+it.each(["a person steered the helper", "no first message was kept"])(
+  "#6496: a deleted helper's written follow-up that can't be placed never starts after its team is kept (%s)",
+  async (why) => {
+    const p = team(undefined, undefined, true);
+    const on = { subscriptionId: "codex", folder: "folder", canSteer: true };
+    const last = (taskId: string) =>
+      p.db
+        .prepare("SELECT id, status, started_at FROM turns WHERE task_id = ? ORDER BY rowid DESC")
+        .get(taskId)! as { id: string; status: string; started_at: number | null };
+    const begin = (taskId: string) => {
+      p.ok("turn.begin", { turnId: last(taskId).id, ...on });
+      return last(taskId);
+    };
+    const give = (taskId: string) => p.ok("turn.hand", { turnId: begin(taskId).id });
+    const end = (taskId: string) =>
+      p.ok("turn.end", { turnId: last(taskId).id, status: "finished" });
+    const starts = (from: string, by: string, tool: string) =>
+      p.ok("task.start", {
+        ...{ botId: checker.botId, text: "Sort it.", title: "Sorting" },
+        startedBy: { taskId: from, botId: by, turnId: last(from).id, tool },
+      });
+    p.due(1);
+    const { worksOn: machineId } = p.turns()[0]!;
+    give(p.taskId);
+    const helper = starts(p.taskId, lead.botId, "message_bot");
+    give(helper);
+    const own = starts(helper, checker.botId, "start_task");
+    give(own);
+    end(own);
+    if (why.startsWith("a person")) {
+      const messageId = p.ok("message.send", { taskId: helper, text: "By date, please." });
+      p.ok("message.hand", { messageId });
+    }
+    const from = { taskId: helper, turnId: last(helper).id };
+    const written = p.ok(
+      "task.write",
+      { botId: checker.botId, taskId: own, text: "Now sort the rest.", from },
+      askId("message_task", from.turnId, { taskId: own }, 1),
+    );
+    if (why.startsWith("no first"))
+      p.db.prepare("UPDATE messages SET first_message_id = NULL WHERE id = ?").run(written);
+    end(helper);
+    end(p.taskId);
+    p.db.exec("UPDATE effects SET status = 'succeeded' WHERE kind = 'turn.start'");
+    p.ok("task.delete", { taskId: helper });
+    // Older engines kept nothing of it when the helper's task was deleted.
+    p.db.exec("DELETE FROM meta WHERE key LIKE 'detached-write:%'");
+
+    p.update({ members: [lead, { ...checker, role: "Draft" }] });
+    p.restart(true);
+    p.ok("turns.recover", {});
+    p.due();
+    const proof = await review(p);
+    expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
+    const next = p.routine().nextRunAt!;
+    p.restart();
+    p.ok("turns.recover", {});
+    p.ok("machine.back", { machineId });
+    const old = last(own);
+    expect(old.status).toBe("queued");
+    expect(begin(own)).toMatchObject({ id: old.id, status: "failed", started_at: null });
+    // Its words stay there to read, and the person can send them, or anything, again.
+    expect(
+      p.db.prepare("SELECT text, handed_at FROM messages WHERE id = ?").get(written),
+    ).toMatchObject({ text: "Now sort the rest.", handed_at: null });
+    p.ok("message.send", { taskId: own, text: "Now sort the rest." });
+    expect(begin(own).status).toBe("running");
+    expect(p.due(1)).toBe(next);
   },
 );
 

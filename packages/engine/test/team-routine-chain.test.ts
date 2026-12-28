@@ -11,11 +11,12 @@ import type { Payload } from "../src/types.ts";
 const HOUR = 3_600_000;
 
 // The old deletion projectors dropped the handoff without saving its routine.
-// `writes`: the first helper also writes to a task of its own, whose run then waits.
+// `writes`: the first helper also writes to a task of its own, whose run then waits; "steered", once
+// a person's words were given to its run.
 function chain(
   source: "routine" | "person" | "steered" | "personal steer",
   retry: boolean,
-  writes = false,
+  writes: boolean | "steered" = false,
 ) {
   const db = openDatabase(":memory:");
   let record = new EngineRecord(db, {
@@ -85,6 +86,10 @@ function chain(
     });
     begin(own);
     end(own);
+    if (writes === "steered") {
+      const messageId = ok("message.send", { taskId: middle, text: "Also by size." });
+      ok("message.hand", { messageId });
+    }
     written = write(own);
   }
   const first = turn(leaf).id;
@@ -140,6 +145,9 @@ function chain(
     own,
     written,
     write,
+    /** As a message an engine from before first messages wrote. */
+    forgetFirst: () =>
+      db.prepare("UPDATE messages SET first_message_id = NULL WHERE task_id = ?").run(own),
     originOf: (turnId: string) => record.view((state) => scheduledTeamOf(state, turnId)),
   };
 }
@@ -274,12 +282,17 @@ it.each([
   "steered",
   "its chat deleted before upgrade",
   "steered, its chat deleted after upgrade",
+  "the helper steered",
+  "the helper steered, its chat deleted before upgrade",
+  "no first message",
 ])(
   "#6496: a removed team's routine cannot go on in a helper's own task after the helper's chat was deleted before upgrade (%s)",
   (kind) => {
-    const e = chain(kind.startsWith("steered") ? "steered" : "routine", false, true);
+    const helper = kind.startsWith("the helper") ? "steered" : true;
+    const e = chain(kind.startsWith("steered") ? "steered" : "routine", false, helper);
+    if (kind === "no first message") e.forgetFirst();
     e.ok("task.delete", { taskId: e.middle });
-    if (kind === "its chat deleted before upgrade") e.purgeRoutine(true);
+    if (kind.endsWith("its chat deleted before upgrade")) e.purgeRoutine(true);
     e.upgrade();
     e.removeTeam();
     if (kind.endsWith("after upgrade")) e.ok("task.delete", { taskId: e.chat });
@@ -293,25 +306,45 @@ it.each([
   },
 );
 
-it.each(["unchanged team", "person's request", "person's follow-up to the helper", "no receipt"])(
+it.each([
+  "unchanged team",
+  "person's request",
+  "person's request, its chat deleted before upgrade",
+  "person's request, steered",
+  "person's request, steered, its chat deleted after upgrade",
+  "person's request, the helper steered, deleted after upgrade",
+  "person's follow-up to the helper",
+  "person's follow-up to the helper, no first message",
+  "no receipt",
+])(
   "#6496: a helper's own task goes on after its chat was deleted before upgrade when no changed team's routine is proven (%s)",
   (kind) => {
-    const e = chain(kind === "person's request" ? "person" : "routine", false, true);
+    const asked = kind.includes("request, steered") ? "personal steer" : "person";
+    const later = kind.endsWith("the helper steered, deleted after upgrade");
+    const e = chain(
+      kind.startsWith("person's request") ? asked : "routine",
+      false,
+      later ? "steered" : true,
+    );
     let { written } = e;
-    if (kind.endsWith("to the helper")) {
+    if (kind.includes("to the helper")) {
       e.begin(e.own);
       e.ok("turn.end", { turnId: written, status: "finished" });
       e.ok("message.send", { taskId: e.middle, text: "Sort mine too." });
       e.begin(e.middle);
       written = e.write(e.own);
     }
+    if (kind.endsWith("no first message")) e.forgetFirst();
+    if (later) e.upgrade();
     e.ok("task.delete", { taskId: e.middle });
+    if (kind.endsWith("deleted before upgrade")) e.purgeRoutine(true);
     // Another command's receipt can't tell which turn wrote it.
     if (kind === "no receipt")
       e.db.exec(`PRAGMA foreign_keys = OFF;
         UPDATE receipts SET command_id = 'other' WHERE kind = 'task.write'; PRAGMA foreign_keys = ON;`);
     e.upgrade();
     if (kind !== "unchanged team") e.removeTeam();
+    if (kind.endsWith("chat deleted after upgrade")) e.ok("task.delete", { taskId: e.chat });
     expect(e.originOf(written)?.id).toBe(kind === "unchanged team" ? e.checkInId : undefined);
     e.begin(e.own);
     expect(e.turn(e.own)).toMatchObject({ id: written, status: "running" });

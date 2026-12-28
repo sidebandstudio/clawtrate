@@ -891,7 +891,7 @@ export function stateView(
     detachedWrite(messageId) {
       const kept = readMeta(db, DETACHED_WRITE + messageId);
       if (kept === undefined) return oldWrittenOrigin(db, messageId);
-      return JSON.parse(kept) as { id: string | null; taskId: string };
+      return (JSON.parse(kept) as { id: string | null; taskId: string } | null) ?? undefined;
     },
     detachedTeam(taskId, messageId) {
       const kept = readMeta(db, DETACHED_TEAM + taskId);
@@ -1032,36 +1032,61 @@ function writtenInChat(db: DatabaseSync, messageId: string) {
   return undefined;
 }
 
+/** The team chat that a task written to from another one was started under, however deep. */
+const TEAM_CHAIN = `SELECT m.from_task AS helper, m.task_id AS child, m.first_message_id AS first,
+    json_extract(r.made_json, '$[0]') AS chat,
+    EXISTS (SELECT 1 FROM json_each(t.chain_json)
+      WHERE json_extract(value, '$.taskId') = m.from_task) AS linked
+  FROM messages m JOIN tasks t ON t.id = m.task_id
+  JOIN receipts r ON json_extract(r.made_json, '$[0]') IN (
+    SELECT json_extract(value, '$.taskId') FROM json_each(t.chain_json)
+  )
+  WHERE m.id = ? AND r.kind = 'botTeam.chat' AND r.status = 'accepted'
+    AND m.from_task <> json_extract(r.made_json, '$[0]')`;
+
+/** What starts a turn of a person's own words in a task. */
+const PERSON_STARTS = ["message.send", "message.requeue"];
+
 /** The same for a sender that was a helper's task, of which no hand-off is left. The receipt of a
  * turn started there proves that turn wrote the message, which keeps the first message its work
- * came from: a routine's in the team chat, or a person's own. The task written to keeps the chain
- * that leads back to that chat. */
+ * came from: a routine's in the team chat, or a person's own. Words a person sent into the helper's
+ * run take that place and go with its task, and older messages kept none: such a message of a
+ * helper under the team chat is held to no routine by name (`id` null), so it never starts. */
 function writtenByHelper(db: DatabaseSync, messageId: string) {
   const source = db
-    .prepare(
-      `SELECT m.from_task AS helper, m.task_id AS child, m.first_message_id AS first,
-         json_extract(r.made_json, '$[0]') AS chat
-       FROM messages m JOIN tasks t ON t.id = m.task_id
-       JOIN receipts r ON json_extract(r.made_json, '$[0]') IN (
-         SELECT json_extract(value, '$.taskId') FROM json_each(t.chain_json)
-       )
-       WHERE m.id = ? AND m.first_message_id IS NOT NULL
-         AND r.kind = 'botTeam.chat' AND r.status = 'accepted'
-         AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = m.from_task)`,
-    )
+    .prepare(`${TEAM_CHAIN} AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = m.from_task)`)
     .get(messageId);
   if (!source) return undefined;
   const turns = db.prepare(
-    `SELECT made.value AS id FROM effects e JOIN receipts r ON r.command_id = e.command_id
+    `SELECT made.value AS id, r.kind FROM effects e JOIN receipts r ON r.command_id = e.command_id
      JOIN json_each(r.made_json) made
      WHERE e.task_id = ? AND e.kind = 'turn.start' AND r.status = 'accepted'`,
   );
   const state = stateView(db);
   const same = writeAsk(String(source.child));
-  for (const row of turns.iterate(String(source.helper)))
-    if (askedIn(state, WRITE_TOOL, String(row.id), same).made.some((ids) => ids[0] === messageId))
-      return firstRoutine(db, String(source.chat), String(source.first));
-  return undefined;
+  const wrote = (turnId: string) =>
+    askedIn(state, WRITE_TOOL, turnId, same).made.some((ids) => ids[0] === messageId);
+  const sender = turns.all(String(source.helper)).find((row) => wrote(String(row.id)));
+  if (!sender || PERSON_STARTS.includes(String(sender.kind))) return undefined;
+  const chat = String(source.chat);
+  const first = source.first == null ? undefined : String(source.first);
+  const routine = first === undefined ? undefined : firstRoutine(db, chat, first);
+  if (routine) return routine;
+  if (source.linked !== 1 || (first !== undefined && askedByPerson(db, chat, first)))
+    return undefined;
+  return { id: null, taskId: chat };
+}
+
+/** Whether `first` is known as a person's own request in `chat`: it started a turn of its own there,
+ * or was given to one that such a request started. */
+function askedByPerson(db: DatabaseSync, chat: string, first: string): boolean {
+  const own = `SELECT 1 FROM effects e JOIN receipts r ON r.command_id = e.command_id
+     WHERE e.task_id = :chat AND e.kind = 'turn.start' AND r.status = 'accepted'
+       AND r.kind = 'message.send' AND :first IN (SELECT value FROM json_each(r.made_json))`;
+  const given = `SELECT 1 FROM messages s JOIN turns t ON t.id = s.turn_id AND t.task_id = s.task_id
+     JOIN messages original ON original.id = t.message_id AND original.task_id = t.task_id
+     WHERE s.id = :first AND s.task_id = :chat AND s.by_client = 1 AND original.by_client = 1`;
+  return db.prepare(`${own} UNION ALL ${given} LIMIT 1`).get({ chat, first }) !== undefined;
 }
 
 const oldWrittenOrigin = (db: DatabaseSync, messageId: string) =>
@@ -1185,17 +1210,23 @@ function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
       if (!source) continue;
       writeMeta(db, key, JSON.stringify({ message: row.id, id: source.id, chat: source.taskId }));
     }
-    // So can what such a helper had written to a task of its own.
-    const written = db.prepare(
-      `SELECT id FROM messages WHERE first_message_id IN (${steers}) AND from_task IS NOT NULL
-         AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL
-         AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = messages.from_task)`,
-    );
-    for (const row of written.all(id)) {
-      const key = DETACHED_WRITE + row.id;
-      const source = readMeta(db, key) === undefined && writtenByHelper(db, String(row.id));
-      if (source) writeMeta(db, key, JSON.stringify(source));
-    }
+  }
+  // The same of what such a helper had written to a task of its own, a person's request too: whose
+  // it was is kept while its first message can still say so.
+  const keepWritten = (messageId: string, source: ReturnType<typeof writtenByHelper>) => {
+    if (source || db.prepare(TEAM_CHAIN).get(messageId))
+      writeMeta(db, DETACHED_WRITE + messageId, JSON.stringify(source ?? null));
+  };
+  const written = db.prepare(
+    `SELECT id FROM messages WHERE from_task IS NOT NULL
+       AND first_message_id IN (SELECT id FROM messages WHERE task_id IN (${tasks}))
+       AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = messages.from_task)`,
+  );
+  for (const row of written.all(id)) {
+    const messageId = String(row.id);
+    if (readMeta(db, DETACHED_WRITE + messageId) === undefined)
+      keepWritten(messageId, writtenByHelper(db, messageId));
   }
   // A task can receive several follow-ups, even from different turns of the same
   // sender. Only a message_task receipt identifies which turn sent each one.
@@ -1208,8 +1239,7 @@ function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
     const message = state.message(String(row.id));
     const sender = message && writtenFrom(state, message);
     if (!sender) continue;
-    const source = scheduledTeamOf(state, sender.id);
-    if (source) writeMeta(db, DETACHED_WRITE + row.id, JSON.stringify(source));
+    keepWritten(message.id, scheduledTeamOf(state, sender.id));
   }
   db.prepare(
     `DELETE FROM meta WHERE key IN (
