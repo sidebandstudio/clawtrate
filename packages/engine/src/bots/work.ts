@@ -1220,7 +1220,7 @@ export function botReaders(options: {
       }
     },
     /**
-     * The files in the bot's folder whose names hold the query, case aside, walked as
+     * The files in the bot's folder whose names or paths hold the query, case aside, walked as
      * `bot.workspace` reads and bounded (`searchBotFolder`); one read a connection, as it.
      */
     async "bot.workspace.search"(payload: Payload, signal: AbortSignal) {

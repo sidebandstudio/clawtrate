@@ -159,7 +159,7 @@ export const EXTRA_COMMANDS = {
     await client.command("message.react", { messageId, emoji, ...(remove ? { remove } : {}) });
   },
   /**
-   * File paths in the bot's folder whose names hold the query. The engine reads one folder at a
+   * Files in the bot's folder whose names or paths hold the query. The engine reads one folder at a
    * time a connection, so the search waits its turn behind the Files tab's reads and other searches,
    * and goes only to the connection it was asked on, when its socket takes it, and once. One this
    * viewer no longer wants before it went (its palette asked for another query, ended its searches,
