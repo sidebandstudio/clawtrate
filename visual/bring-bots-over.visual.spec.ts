@@ -113,6 +113,42 @@ const DONE: ImportResult = {
   ],
 };
 
+/** Stopped with one bot whole, the second begun and the rest never reached. */
+const PARTWAY: ImportResult = {
+  id: "i1",
+  status: "stopped",
+  bots: [
+    DONE.bots[0]!,
+    {
+      source: FOUR[1]!.source,
+      botId: "juniper",
+      came: { chats: 31, schedules: 1 },
+      left: {},
+      paused: 1,
+      unfinished: true,
+    },
+    ...[FOUR[2]!, FOUR[3]!].map(({ source }) => ({
+      source,
+      botId: null,
+      came: {},
+      left: {},
+      paused: 0,
+      unfinished: true as const,
+    })),
+  ],
+};
+/** The same source read again after PARTWAY. */
+const LEFT_TO_BRING = [
+  bot("Otto", { before: true, new: { files: 0, skills: 0, chats: 0, schedules: 0 } }),
+  bot("Juniper", {
+    before: true,
+    unfinished: true,
+    new: { files: 0, skills: 2, chats: 17, schedules: 0 },
+  }),
+  FOUR[2]!,
+  FOUR[3]!,
+];
+
 /** DONE as an engine gives it that lists each thing that stayed behind. */
 const LISTED: ImportResult = {
   ...DONE,
@@ -737,6 +773,26 @@ for (const theme of ["dark", "light"] as const) {
           "We couldn't confirm whether the import stopped.",
         );
         await picture(page, name("stop-unsure"));
+      });
+
+      test("#6481: stopped partway, the bot that may be incomplete and those not brought over; Check again ticks what's left", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: PARTWAY });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "Stopped partway" })).toBeVisible();
+        await expect(opened).not.toContainText("are here");
+        await picture(page, name("stopped-partway"));
+        await answers(page, {
+          importPreview: { [OC]: { product: "openclaw", bots: LEFT_TO_BRING } },
+        });
+        await opened.getByRole("button", { name: "Check again" }).click();
+        await expect(opened.getByTestId("bring-bot")).toHaveCount(4);
+        await expect(opened.getByRole("checkbox").nth(0)).not.toBeChecked();
+        for (const at of [1, 2, 3])
+          await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
+        await picture(page, name("stopped-partway-checked"));
       });
 
       test("an import whose end couldn't be read, with Check again", async ({ page }) => {
