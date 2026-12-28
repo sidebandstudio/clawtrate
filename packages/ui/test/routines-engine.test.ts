@@ -199,6 +199,36 @@ describe("the Routines page on the engine", () => {
     expect(label).toMatch(/started$/);
   });
 
+  it("#6705: History and run details identify a manual attempt beside the scheduled report at the same time", () => {
+    const scheduled = run({ turn: "done", summary: "Watered." });
+    const skipped = run({
+      runId: "extra",
+      runAt: scheduled.runAt,
+      manual: true,
+      status: "skipped",
+      error: "Its last run has not finished.",
+    });
+    const failed = run({ runId: "retry", manual: true, status: "error", error: "No water." });
+    const recovered = run({ runId: "again", manual: true, turn: "done", summary: "Recovered." });
+    const rows = [scheduled, skipped, failed, recovered];
+    answer(rows.map((each) => ({ ...each, name: "Morning check", botId: "otto" })));
+    const state = stateOf(LISTED);
+    const routinePage = view(state, { routine: "r1" });
+    expect(routinePage.match(/ · Started by hand<\/span>/g)).toHaveLength(3);
+    const history = view(state, { mode: "history" });
+    expect(history.match(/>Otto · Started by hand · <span/g)).toHaveLength(3);
+    const labels = history.match(/aria-label="Morning check, Otto,[^"]+"/g);
+    expect(labels).toHaveLength(4);
+    expect(labels![0]).not.toContain("Started by hand");
+    expect(labels![1]).toContain("Started by hand, Skipped: Its last run has not finished.");
+    expect(labels![2]).toContain("Started by hand, Failed: No water.");
+    expect(labels![3]).toContain("Started by hand, Recovered.");
+    for (const each of rows) {
+      const detail = view(state, { routine: "r1", run: each });
+      expect(detail.includes(" · Started by hand</p>")).toBe(each.manual);
+    }
+  });
+
   it("#6494: a brief routine's run that posted no brief says so in the list, its runs and History", () => {
     const ran = {
       ...LISTED[0]!,

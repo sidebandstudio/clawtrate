@@ -131,7 +131,11 @@ export interface RunTurn {
 }
 
 /** A run as `checkin.runs` gives it: with its turn, or null when it started none still kept. */
-export type ListedRun = CheckInRun & { turn: RunTurn | null };
+export type ListedRun = CheckInRun & {
+  turn: RunTurn | null;
+  /** A person's Run now started it, or tried to; absent for a run the schedule started. */
+  manual?: true;
+};
 
 /** A run as `checkins.runs` gives it: with its check-in's bot and name. */
 export type HistoryRun = ListedRun & { botId: string; name: string };
@@ -377,12 +381,18 @@ function replacedTeamChat(db: DatabaseSync, id: string, taskId: string): boolean
   );
 }
 
+const FIRED = `'${REPORT_ID_PREFIX}checkin:' || check_in_runs.check_in_id || ':'`;
 /**
- * Whether a person's Run now started the run: it was due as it was sent, and the scheduler decided
- * no such slot, by the id it commits one under (`fireCommandId`). Receipts are never pruned.
+ * Whether a person's Run now started the run: it was due as it was sent, and the scheduler's last
+ * decision up to then (`fireCommandId`) made another run or none, by the ids on its receipt. The two
+ * can come at one instant. Receipts are never pruned.
  */
-const BY_HAND = `(slot = fired_at AND NOT EXISTS (SELECT 1 FROM receipts WHERE command_id =
-  '${REPORT_ID_PREFIX}checkin:' || check_in_runs.check_in_id || ':' || check_in_runs.slot))`;
+export const BY_HAND = `(check_in_runs.slot = check_in_runs.fired_at AND coalesce((
+  SELECT NOT EXISTS (SELECT 1 FROM json_each(receipts.made_json) WHERE value = check_in_runs.id)
+  FROM receipts
+  WHERE command_id > ${FIRED} AND command_id <= ${FIRED} || check_in_runs.slot
+    AND kind = 'checkin.fire'
+  ORDER BY command_id DESC LIMIT 1), 1))`;
 
 export function checkInView(db: DatabaseSync): CheckInView {
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
