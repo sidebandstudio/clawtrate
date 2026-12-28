@@ -4,7 +4,7 @@
 // packages/engine-client/test/routines.test.ts. The fixture's files are made up
 // (apps/desktop/src/fixture/routines.ts).
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, picture, SIZES } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
 
 const KEEPS = "scene=main&routines=on&access=admin&routinefiles=on";
@@ -129,3 +129,23 @@ test.describe("1440", () => {
     expect(await sent(page, "createRoutine")).toEqual([]);
   });
 });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Routine files at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6571: the choice between two files shows who provided each copy", async ({ page }) => {
+      await openFixture(page, KEEPS);
+      await onEngine(page);
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      await view(page).getByTestId("new-routine").click();
+      await editor(page).getByLabel("Name").fill("Daily stock");
+      await editor(page).getByLabel("Instruction").fill("Follow Plan.pdf.");
+      const which = files(page).getByRole("group", { name: "Which Plan.pdf should it use?" });
+      await expect(which.getByRole("button")).toHaveCount(3);
+      await which.scrollIntoViewIfNeeded();
+      await picture(page, `routine-file-choice-dark-${size.name}.png`);
+    });
+  });
+}
