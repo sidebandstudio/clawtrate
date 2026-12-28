@@ -127,10 +127,15 @@ const mine = (page: Page, otto: Partial<Bot>) =>
     }));
   }, otto);
 
-async function chat(page: Page, held: TaskRecord, theme: Theme) {
+async function chat(
+  page: Page,
+  held: TaskRecord,
+  theme: Theme,
+  macLevel: Bot["macLevel"] = "view",
+) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
-  await mine(page, { canUseMac: false, macLevel: "view" });
+  await mine(page, { canUseMac: false, ...(macLevel && { macLevel }) });
   await page.evaluate(
     ({ task, folded }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -191,7 +196,61 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "Always allow",
           "Don't allow",
         ]);
+        await expect(card.locator(".request-summary")).toHaveText("See this Mac’s screen");
+        await expect(card.getByRole("button", { name: "View only" })).toHaveCount(0);
         await picture(card, name("card"));
+      });
+
+      for (const [scene, installs] of [
+        ["", {}],
+        ["-install", { installClawtrate: true, macAccess: "checking" }],
+      ] as const) {
+        const line = scene === "" ? [] : ["Allow installs Clawtrate on this Mac."];
+
+        test(`#6665: on View and control its card${scene} says, before any press, what it could do and what View only changes`, async ({
+          page,
+        }) => {
+          const uses: AgentRequest = {
+            ...looks,
+            prompt: "Otto wants to use this Mac",
+            action: { kind: "access", computer: "consent", ...installs },
+          };
+          const held = record("What is on the screen?", uses);
+          const shown = await chat(page, held, theme, "control");
+          const card = shown.getByTestId("approval-card");
+          await expect(card.getByRole("note")).toHaveCount(0);
+          await expect(card.locator(".request-summary")).toHaveText([
+            "See this Mac’s screen, click and type",
+            ...line,
+            "View only holds for Otto in every task until you change it. " +
+              "It allows nothing by itself: Otto asks again to see the screen.",
+          ]);
+          await expect(card.locator(".request-actions button")).toHaveText([
+            "Allow for this run",
+            "Allow for this task",
+            "Always allow",
+            "Don't allow",
+            "View only",
+          ]);
+          await picture(card, name(`use-card${scene}`));
+          await card.getByRole("button", { name: "About this access" }).click();
+          await expect(card.getByRole("note")).toContainText("ends when Otto is done.");
+          await picture(card, name(`use-card${scene}-info`));
+        });
+      }
+
+      test("#6665: the card that takes its place on View only still says that a yes installs Clawtrate", async ({
+        page,
+      }) => {
+        const installs = { installClawtrate: true, macAccess: "checking" } as const;
+        const asked = { ...looks, action: { ...looks.action!, ...installs } };
+        const shown = await chat(page, record("What is on the screen?", asked), theme);
+        const card = shown.getByTestId("approval-card");
+        await expect(card.locator(".request-summary")).toHaveText([
+          "See this Mac’s screen",
+          "Allow installs Clawtrate on this Mac.",
+        ]);
+        await picture(card, name("card-install"));
       });
 
       test("#4657: asked for more, it puts up a card with Allow and Don't allow", async ({

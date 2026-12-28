@@ -62,7 +62,7 @@
         - paragraph: Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.
       - listitem:
         - heading "Try it" [level=3]
-        - paragraph: Opens a chat with Otto. Otto asks before it uses this Mac. Nothing is sent until you press Send.
+        - paragraph: Opens Otto’s main chat with an example. Otto asks before it uses this Mac. Nothing is sent until you press Send.
         - button "Try it" [disabled]
       - listitem:
         - text: Optional

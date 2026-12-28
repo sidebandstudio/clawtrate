@@ -52,6 +52,7 @@ import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
+  heldRun,
   heldTo,
   isChatNote,
   latestAttempt,
@@ -605,13 +606,18 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
- * what the programs on other computers list, as those said last.
+ * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
+ * of a draft's card.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
   modelsThere: ModelsThere = () => undefined,
+  pendingDrafts: ReadonlyMap<
+    string,
+    { turnId: string; botId: string; connectionId: string }
+  > = new Map(),
   movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
@@ -914,6 +920,13 @@ export function stateView(
           ? [request]
           : [];
       }),
+    draftsWithoutAccess: () =>
+      [...pendingDrafts].flatMap(([id, { turnId, botId, connectionId }]) => {
+        const request = turns.request(turnId, id);
+        if (request?.status !== "open") return [];
+        const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
+        return use === "allow" ? [] : [request];
+      }),
     unansweredMail: () =>
       db
         .prepare(
@@ -932,6 +945,7 @@ export function stateView(
         .map((row) => String(row.task_id)),
     ...retryView(db),
     heldTo: (turnId) => heldTo(db, turnId),
+    heldRun: (taskId, commandId) => heldRun(db, taskId, commandId),
     ...runLimitView(db),
     ...weekLimitView(db),
     ...botView(db, botsRoot),

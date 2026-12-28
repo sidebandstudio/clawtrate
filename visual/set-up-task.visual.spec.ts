@@ -145,6 +145,33 @@ const secondFails = (page: Page, how: "dropped" | "away") =>
   }, how);
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`Mail access for bots with the same name at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#6647: the label chosen for one of two bots named Reed stays on its mail review", async ({
+      page,
+    }) => {
+      await connections(page, "on");
+      await page.evaluate(() => {
+        (window as unknown as Host).clawtrateFixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => {
+            if (bot.id === "otto") return { ...bot, name: "Reed", theme: "Office" };
+            if (bot.id === "pip") return { ...bot, name: "Reed", theme: "Travel" };
+            return bot;
+          }),
+        }));
+      });
+      await start(page).click();
+      await press(page, "Prepare email drafts");
+      await expect(select(page, "Bot")).toHaveAccessibleName("Bot: Reed · Office");
+      await pickFrom(select(page, "Bot"), "Reed · Travel");
+      await press(page, "Review access");
+      await expect(card(page)).toContainText("Reed · Travel · desk@example.com");
+      await picture(card(page), `set-up-task-same-name-dark-${size.name}.png`);
+    });
+  });
+
   for (const theme of ["dark", "light"] as const) {
     test.describe(`Set up a task ${theme} ${size.name}`, () => {
       test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
@@ -589,4 +616,7 @@ test("#5506: Looking for another app? opens a bot's chat with the question begun
   await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
   await other.click();
   await expect(box).toHaveValue("Half a thought");
+  await expect(page.getByTestId("left-out")).toContainText(
+    "Your draft is still here. The example wasn't added to it.",
+  );
 });

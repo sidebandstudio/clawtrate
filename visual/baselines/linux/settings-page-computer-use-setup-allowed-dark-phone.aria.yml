@@ -57,7 +57,7 @@
         - text: Screen Recording See the main display while it’s awake and the Mac is unlocked. On Accessibility Move the pointer, click and type. On
       - listitem:
         - heading "Try it" [level=3]
-        - paragraph: Opens a chat with Pip. Nothing is sent until you press Send.
+        - paragraph: Opens Pip’s main chat with an example. Nothing is sent until you press Send.
         - button "Try it"
       - listitem:
         - text: Optional
