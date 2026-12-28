@@ -14,6 +14,7 @@ import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import {
   isOffered,
   MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
   NOT_OFFERED_LINE,
   PLAN_SKIPPED,
   type ChatService,
@@ -24,6 +25,7 @@ import { chosenFiles, lostLine, sameFiles } from "./files.ts";
 import { reworded } from "./words.ts";
 import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
 import { nameRefusal } from "../tools/put.ts";
+import { servedType } from "../tools/send-file.ts";
 import type {
   Command,
   Decider,
@@ -605,8 +607,14 @@ const lostFilesOf = (given: unknown, newId: () => string): RoutineFile[] =>
           {
             id: newId(),
             name: file.name as string,
-            type: typeof file.type === "string" ? file.type : "application/octet-stream",
-            size: Number.isSafeInteger(file.size) ? (file.size as number) : 0,
+            type: servedType(typeof file.type === "string" ? file.type : ""),
+            size:
+              typeof file.size === "number" &&
+              Number.isSafeInteger(file.size) &&
+              file.size >= 0 &&
+              file.size <= MAX_SENT_FILE_BYTES
+                ? file.size
+                : 0,
           },
         ]
       : [],

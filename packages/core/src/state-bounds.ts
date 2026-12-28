@@ -2420,12 +2420,14 @@ const routine = object<Routine>()({
   files: list(
     MAX_ROUTINE_FILES,
     object<RoutineFile>()({
-      id: BRIEF_ID,
-      name: text(MAX_FILE_NAME_CHARS),
-      type: NAME,
-      size: NUMBER,
-      lost: FLAG,
-      from: BRIEF_ID,
+      // Both file ids are engine UUIDs. The source id lets a lost save reply be matched.
+      id: id(38),
+      from: id(38),
+      // At most 255 UTF-8 bytes, all double quotes in the longest JSON encoding.
+      name: text(255 * 2 + 2),
+      type: text("application/octet-stream".length + 2),
+      size: scalar(8), // At most 32 MiB per file.
+      lost: scalar(4), // Only true, or absent.
     }),
   ),
   cantReword: FLAG,

@@ -6,6 +6,7 @@ import { statSync } from "node:fs";
 import { shownName } from "../bots/index.ts";
 import { isTheirs, routinePerson, writesIn } from "../devices/writes.ts";
 import { FILE_NOT_HERE, waitsFor } from "../tools/put.ts";
+import { servedType } from "../tools/send-file.ts";
 import type { From } from "../turns/speaker.ts";
 import type { NewEvent, Payload, StateView } from "../types.ts";
 import {
@@ -47,7 +48,7 @@ const toKept = (row: Row): KeptFile => ({
   id: String(row.id),
   checkInId: String(row.check_in_id),
   name: String(row.name),
-  type: String(row.type),
+  type: servedType(String(row.type)),
   size: Number(row.size),
   hash: String(row.hash),
   ...(row.lost_at !== null && { lost: true as const }),
@@ -82,7 +83,7 @@ export function chatFiles(db: DatabaseSync, taskId: string): KnownFile[] {
       const file: KnownFile = {
         id: String(row.id),
         name: String(row.name),
-        type: String(row.type),
+        type: servedType(String(row.type)),
         size: Number(row.size),
         at: Number(row.created_at),
         by: row.by_bot === 1 ? "bot" : "person",

@@ -603,3 +603,31 @@ it("#6571: a file is named by its whole name alone, the longer of two first", ()
   expect(uses('Use "SUM.XLSX", then plan.pdf')).toEqual(["sum.xlsx", "plan.pdf"]);
   expect(uses("my-plan.pdf, plan.pdf.bak, docs/plan.pdf and the plan")).toEqual([]);
 });
+
+it("#6571: a moved routine keeps the file name and only a type this engine serves", () => {
+  const record = open(recordPath());
+  const files = [
+    { name: "a".repeat(255), type: "unknown/" + "x".repeat(600), size: Number.MAX_SAFE_INTEGER },
+    { name: "book.pdf", type: "application/pdf", size: 125 },
+  ];
+  const source = "moved:routine:stock";
+  const { receipt } = record.commit({
+    id: "effect:import:1:schedule:a",
+    kind: "checkin.create",
+    payload: {
+      botId: "bot-1",
+      name: "Stock",
+      text: TEXT,
+      schedule: HOURLY,
+      target: "new-task",
+      source,
+      lostFiles: files,
+    },
+    at: 1,
+  });
+  expect(receipt.error).toBeNull();
+  expect(record.view((state) => state.checkInOfSource(source))?.files).toMatchObject([
+    { ...files[0], type: "application/octet-stream", size: 0, lost: true },
+    { ...files[1], lost: true },
+  ]);
+});
