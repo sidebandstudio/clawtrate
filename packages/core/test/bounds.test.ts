@@ -417,7 +417,7 @@ it("#6661: when a chat with that yes was made is kept", () => {
 });
 
 it("#6469: which computer a chat's run is on is kept whole, the engine's own as null", () => {
-  const chats = [{ runningOn: crypto.randomUUID() }, { runningOn: null }, {}];
+  const chats = [{ runningOn: "0b7c1d52-6f3e-4a8e-9a41-2f6d3c9e7b10" }, { runningOn: null }, {}];
   const state = { tasksByBot: { ada: chats } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada).toEqual(chats);
 });
