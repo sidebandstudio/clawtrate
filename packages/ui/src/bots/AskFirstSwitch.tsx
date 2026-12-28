@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { FastSwitch } from "./FastModeSwitch.tsx";
-import { ASK_FIRST_LABEL, askFirstLine } from "./words.ts";
+import { ASK_FIRST_LABEL, askFirstLine, askOffLine } from "./words.ts";
 
 export function BotAskFirst({
   name,
@@ -33,16 +33,17 @@ export function BotAskFirst({
   const [going, setGoing] = useState<boolean | null>(null);
   // The engine's sentence when it refused, in the grey line's place until the next press.
   const [error, setError] = useState<string | null>(null);
+  const on = going ?? permissions === "ask";
   return (
     <FastSwitch
       id="bot-ask-first"
       testId="bot-ask-first"
       label={ASK_FIRST_LABEL}
-      on={going ?? permissions === "ask"}
+      on={on}
       line={
         error ??
         [
-          notYet ?? cant ?? askFirstLine(name),
+          notYet ?? cant ?? (on ? askFirstLine(name) : askOffLine(name)),
           ...(without === null || (notYet ?? cant) !== null || going === false ? [] : [without]),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")

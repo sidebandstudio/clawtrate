@@ -41,9 +41,13 @@ test("Ask before changes: on for a bot made with no choice sent, off from the re
   await row.click();
   await expect(row).not.toBeChecked();
   await expect(row).toBeEnabled();
+  const off = "Heron can change or delete files and run commands without checking with you.";
+  await expect(page.getByTestId("bot-ask-first-line")).toHaveText(off);
 
-  const second = await askFirst(await context.newPage(), "Heron");
+  const other = await context.newPage();
+  const second = await askFirst(other, "Heron");
   await expect(second).not.toBeChecked();
+  await expect(other.getByTestId("bot-ask-first-line")).toHaveText(off);
 
   await row.click();
   await expect(row).toBeChecked();
