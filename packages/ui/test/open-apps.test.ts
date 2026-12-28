@@ -2,7 +2,7 @@
 // one is made anew, and what lasts when the last place goes.
 import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { drawApp, openAlready, openApp } from "../src/apps/open-apps.ts";
+import { drawApp, openAlready, openApp, pendingAppWrites } from "../src/apps/open-apps.ts";
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -125,6 +125,17 @@ describe("the apps open in a window", () => {
     expect(key).toMatch(`clawtrate.app-writes.eng.${mine}:`);
     app.session.discard();
     expect(kept.size).toBe(0);
+  });
+
+  it("#6634: before the page opens, Export counts only restorable writes for this app and engine", () => {
+    const prefix = `clawtrate.app-writes.eng.${id}:`;
+    const entry = JSON.stringify({ id: "one", change: { values: [["name", "A"]] } });
+    kept.set(prefix + "one", entry);
+    kept.set(prefix + "broken", JSON.stringify({ id: "broken", change: {} }));
+    expect(pendingAppWrites("eng", id)).toBe(1);
+    expect(pendingAppWrites("other", id)).toBe(0);
+    expect(pendingAppWrites("eng", "other")).toBe(0);
+    expect(kept.size).toBe(2);
   });
 
   it("#6634: a reopened app sends its offline entries in order even if storage returns them backwards", async () => {

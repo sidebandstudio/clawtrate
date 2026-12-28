@@ -41,12 +41,14 @@ export const TEAM_CHAT_WORDS = {
 
 export function TeamHeading({
   team,
+  name = team.name,
   chat,
   lead,
   machine,
   savedAt,
 }: {
   team: BotTeam;
+  name?: string;
   chat: TeamChat;
   /** The chat's own bot. */
   lead: Bot;
@@ -58,7 +60,7 @@ export function TeamHeading({
   const bots = useClawtrateSelector((state) => state.bots);
   const rows = teamChatRows(team, chat, bots);
   const leads = TEAM_CHAT_WORDS.leads(lead.name);
-  const words = [team.name, leads, machine].filter((each) => each !== undefined);
+  const words = [name, leads, machine].filter((each) => each !== undefined);
   return (
     <>
       <button
@@ -83,9 +85,9 @@ export function TeamHeading({
             ))}
         </span>
         {machine === undefined ? (
-          <bdi className="title-pill-name">{team.name}</bdi>
+          <bdi className="title-pill-name">{name}</bdi>
         ) : (
-          <TitleHome name={team.name} home={machine} />
+          <TitleHome name={name} home={machine} />
         )}
         {/* In an open chat every answer has its bot's name over it. */}
         {chat.route === "lead" && <span className="title-pill-task">{leads}</span>}
@@ -151,6 +153,9 @@ function WhoCanSee({
               chat.route,
               whoMaySee(chat.botIds, members),
             )}
+          </p>
+          <p className="b-group" aria-hidden="true" style={{ overflowWrap: "anywhere" }}>
+            Bots in <bdi>{team.name}</bdi>
           </p>
           <ul className="team-who-bots" aria-label={`Bots in ${team.name}`}>
             {rows.map((row) => (

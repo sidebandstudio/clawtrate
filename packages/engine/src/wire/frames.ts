@@ -2503,6 +2503,8 @@ export interface AgentRequest {
    * `prompt` says it too, for an app from before this. None on any other card.
    */
   toBot?: { chat?: ChatGoing };
+  /** A routine awaiting approval. One task is this request's own chat. */
+  routineTarget?: "one-task" | "new-task";
   /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
   answeredBy?: PersonShown;
   /**
@@ -3249,6 +3251,12 @@ export interface ShellBot {
   instructionsRev?: number;
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
+  /**
+   * Its archived tasks whose own yes to the engine's Mac still stands (`ShellTask.mayUseMac`), to a
+   * connection that may change Mac access (`computer.set`) alone; present only when at least one.
+   * `computer.task.end` ends each, archived as it is. An app from before it ignores it.
+   */
+  settledMac?: { id: string; title: string; createdAt: number }[];
   /**
    * The machine bots work on it works on, by its session's id (`Shell.machines`), to a connection
    * with `manage` alone; not there for one that works on the engine's own computer.
