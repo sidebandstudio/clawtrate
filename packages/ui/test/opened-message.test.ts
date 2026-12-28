@@ -283,9 +283,9 @@ describe("a bot's message a reply would leave something out of", () => {
     });
 
   it("#6593: a message indented only further down is still drawn as a reply", async () => {
-    const card = await received("**Fix** these:\n\n- the gate\n  and its lock\n");
-    expect(all(card, "strong")).toHaveLength(1);
-    expect(all(card, "li")).toHaveLength(1);
+    const [box] = boxes(await received("**Fix** these:\n\n- the gate\n  and its lock\n"));
+    expect(markdown(box!)).toHaveLength(1);
+    expect(words(box!)).not.toContain("**");
   });
 
   it("#4887: Raw gives a message to the letter, in the card of one sent, one to T3 Code and one received", async () => {
