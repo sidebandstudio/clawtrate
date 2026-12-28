@@ -1,22 +1,27 @@
 // One app, whole: its page under a slim bar with Back, Edit with its bot and a menu, and above it a
 // design its bot proposes. The page is `AppFrame`'s and stays mounted through a fold.
 
-import type { AppSummary, ClawtrateState } from "@clawtrate/core";
+import { gatewayStamp, type AppSummary, type ClawtrateState } from "@clawtrate/core";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppActions } from "../app-actions.ts";
-import { AppFrame } from "../components/AppFrame.tsx";
 import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { ComposeIcon } from "../components/icons.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { Name, RoundButton } from "../components/ui.tsx";
+import { Button, Name, RoundButton, Txt } from "../components/ui.tsx";
 import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { appRights, APPS_WORDS as W } from "../presentation/apps.ts";
 import type { ChatMenu, ChatMenuChoice } from "../presentation/chat-menu.ts";
 import { barAction, barBack, type BarAction } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+
+// The page host is large, and evaluated only once an app opens.
+const AppFrame = lazy(() => import("../components/AppFrame.tsx"));
 
 export function AppPage({
   state,
@@ -44,7 +49,8 @@ export function AppPage({
   onAccess: () => void;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const { client, send, redact } = useRuntime();
+  const insets = useSafeAreaInsets();
   const navBar = useNavBar();
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the page keeps clear of it.
@@ -55,6 +61,18 @@ export function AppPage({
   const { use, manage } = appRights(state);
   const edit = use && bot && !bot.cantChat ? W.editWith(redact(bot.name)) : null;
   const pinned = app.pinnedAt !== null;
+  // The order of recent apps follows; one that doesn't get there is no loss.
+  useEffect(() => {
+    if (use)
+      void send({
+        type: "openedApp",
+        appId: app.id,
+        stamp: gatewayStamp(client.store.get().connection),
+      }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time it opens
+  }, [app.id]);
+  const [preview, setPreview] = useState<number | null>(null);
+  const trying = preview !== null && preview === app.proposed;
   const rows = [
     ...(use
       ? [
@@ -190,9 +208,73 @@ export function AppPage({
           )}
         </ClockRow>
       )}
-      <View style={{ flex: 1 }}>
-        <AppFrame state={state} app={app} />
-      </View>
+      {manage && app.proposed !== null && (
+        <View
+          testID="app-design"
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: S["space-2"],
+            paddingHorizontal: S["space-4"],
+            paddingVertical: S["space-2"],
+            backgroundColor: c["bg-inset"],
+          }}
+        >
+          <Txt
+            weight="medium"
+            accessibilityLiveRegion="polite"
+            style={{ flexGrow: 1, flexShrink: 1, flexBasis: 120 }}
+          >
+            {trying ? W.tryingDesign : W.newDesign}
+          </Txt>
+          <Button
+            small
+            label={trying ? W.endPreview : W.preview}
+            testID="app-design-preview"
+            onPress={() => setPreview(trying ? null : app.proposed)}
+          />
+          <Button
+            small
+            variant="primary"
+            label={W.use}
+            testID="app-design-use"
+            onPress={() => actions.answerDesign(app, true)}
+          />
+          <Button
+            small
+            variant="quiet"
+            label={W.discard}
+            testID="app-design-discard"
+            onPress={() => actions.answerDesign(app, false)}
+          />
+        </View>
+      )}
+      <KeyboardPadding automaticOffset style={{ flex: 1 }}>
+        <View style={{ flex: 1, marginBottom: insets.bottom }}>
+          <Suspense fallback={null}>
+            {/* Under a design being tried, so what is half typed in it is still there after. */}
+            <View
+              style={{ flex: 1 }}
+              accessibilityElementsHidden={trying}
+              pointerEvents={trying ? "none" : "auto"}
+            >
+              <AppFrame appId={app.id} title={name} version={app.version} />
+            </View>
+            {trying && (
+              <View
+                testID="app-trial"
+                style={{
+                  ...{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+                  backgroundColor: c.bg,
+                }}
+              >
+                <AppFrame trial appId={app.id} title={name} version={preview} />
+              </View>
+            )}
+          </Suspense>
+        </View>
+      </KeyboardPadding>
     </ScreenFrame>
   );
 }

@@ -11,10 +11,8 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { isInteractivePage } from "../src/presentation/bot-files.ts";
 import { ShowPageContext } from "../src/file-links.ts";
-import InteractivePage, {
-  PAGE_WORDS,
-  refuseNavigation,
-} from "../src/components/InteractivePage.tsx";
+import InteractivePage, { PAGE_WORDS } from "../src/components/InteractivePage.tsx";
+import { refuseNavigation } from "../src/components/PageWebView.tsx";
 import { PAGE_EDIT_WORDS } from "../../../packages/ui/src/work/page-edits.ts";
 
 const web = vi.hoisted(() => ({ mounts: 0, unmounts: 0, injected: [] as string[], reloads: 0 }));

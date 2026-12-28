@@ -37,6 +37,9 @@ vi.mock("react-native", async () => ({
   Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
@@ -44,7 +47,9 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
 vi.mock("../src/components/ChatMenuButton.tsx", () => ({ ChatMenuButton: "ChatMenuButton" }));
-vi.mock("../src/components/AppFrame.tsx", () => ({ AppFrame: "AppFrame" }));
+vi.mock("../src/components/AppFrame.tsx", () => ({
+  default: (props: object) => createElement("AppFrame", props),
+}));
 vi.mock("../src/runtime.ts", () => {
   const runtime = {
     send: (command: BridgeCommand) => send(command),
@@ -104,6 +109,7 @@ const actions = {
   pin: vi.fn(),
   rename: vi.fn(),
   remove: vi.fn(),
+  answerDesign: vi.fn(),
   deleted: null,
   undo: vi.fn(),
   forget: vi.fn(),

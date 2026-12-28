@@ -9,14 +9,25 @@
 // desktop's rules (`packages/ui/src/work/page-edits.ts`): the latest version once it can be read,
 // and the last that worked when a later one doesn't start.
 
-import { toBase64, type ChatFile, type TranscriptItem } from "@clawtrate/core";
-import pageHost from "clawtrate-page-host";
+import {
+  APP_NAME_MAX_CHARS,
+  APP_TINTS,
+  gatewayStamp,
+  pageValuesOf,
+  randomId,
+  toBase64,
+  type ChatFile,
+  type TranscriptItem,
+} from "@clawtrate/core";
 import { requireNativeView } from "expo";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Modal, View, type ViewProps } from "react-native";
-import WebView, { type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
+import type WebView from "react-native-webview";
+import type { WebViewMessageEvent } from "react-native-webview";
 import { readBotFile } from "../bot-files.ts";
-import { ShowPageContext } from "../file-links.ts";
+import { OpenAppContext, ShowPageContext } from "../file-links.ts";
+import { appRights, APPS_WORDS } from "../presentation/apps.ts";
+import { refusalWords } from "../presentation/composer.ts";
 import { samePreviewConnection } from "../presentation/document-previews.ts";
 import { useLiveFrame } from "../../../../packages/ui/src/work/live-frame.ts";
 import {
@@ -35,6 +46,8 @@ import {
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
+import { AppCard } from "./AppCard.tsx";
+import { pageColours, PageWebView } from "./PageWebView.tsx";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
@@ -51,14 +64,6 @@ export const PAGE_WORDS = {
 /** Where an expanded page shows: the app's native slot (`ClawtratePageSlot.swift`). */
 const Slot = requireNativeView<ViewProps & { page: string }>("ClawtratePageSlot");
 
-const source = { html: pageHost };
-// Every address reaches the handler below, which refuses all but the two documents the page
-// itself is. An address outside `originWhitelist` would be handed to the system to open instead.
-const origins = ["*"];
-/** The host document, and the frame inside it. Nothing else loads, in either. */
-export const refuseNavigation = ({ url }: WebViewNavigation) =>
-  url === "about:blank" || url === "about:srcdoc";
-
 type Read =
   | { status: "shown"; source: string }
   | { status: "failed"; note: string; retry: boolean };
@@ -74,15 +79,27 @@ type Props = {
   note: string | null;
 };
 
+/** The app each page was saved as since Clawtrate started, by the page's first version. */
+const savedAs = new Map<string, string>();
+
 const NO_ITEMS: readonly TranscriptItem[] = [];
 const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
 
 /**
  * Loaded only when a chat has a page (`BotFiles.tsx`), as the desktop viewer is. A page that
  * revises one earlier in the chat is drawn there, in its place, and here only says so once it
- * has started.
+ * has started. A page that is an app is drawn as that app.
  */
 export default function InteractivePage(props: Props) {
+  const { app } = props.file;
+  return app === undefined ? (
+    <PageInChat {...props} />
+  ) : (
+    <AppCard taskKey={props.taskKey} file={{ ...props.file, app }} onScreen={props.onScreen} />
+  );
+}
+
+function PageInChat(props: Props) {
   const { taskKey, file } = props;
   const { redact } = useRuntime();
   useEditsTick();
@@ -155,8 +172,15 @@ function PageSheet({
   /** The page's latest version, also when it didn't start. */
   latest: string;
 }) {
-  const { send, client } = useRuntime();
-  const { c, scheme } = useTheme();
+  const { send, client, redact } = useRuntime();
+  const state = useClawtrateState();
+  const openApp = useContext(OpenAppContext);
+  const [toApps, setToApps] = useState<{ busy: boolean; failed: string | null }>({
+    busy: false,
+    failed: null,
+  });
+  const theme = useTheme();
+  const { c } = theme;
   // The slot finds the WebView by this, so it is this page's alone.
   const webId = `interactive-page-web-${useId()}`;
   const [expanded, setExpanded] = useState(false);
@@ -229,12 +253,7 @@ function PageSheet({
     );
   }, [ready, shown, title, version]);
   // After the page opens, and again whenever the theme changes, as the desktop does.
-  const colours = `${scheme === "dark"},${JSON.stringify({
-    "--background": c.bg,
-    "--foreground": c.text,
-    "--muted-foreground": c["text-muted"],
-    "--primary": c.accent,
-  })}`;
+  const colours = pageColours(theme);
   useEffect(() => {
     if (ready) web.current?.injectJavaScript(`window.page?.look(${colours}); true;`);
   }, [ready, colours]);
@@ -274,6 +293,7 @@ function PageSheet({
       height?: unknown;
       error?: unknown;
       escape?: unknown;
+      kept?: unknown;
     };
     try {
       data = JSON.parse(nativeEvent.data);
@@ -292,6 +312,15 @@ function PageSheet({
     } else if (data.error === true) {
       if (unproven === null) setFailure(PAGE_WORDS.stopped);
       else failVersion(unproven);
+    } else if (data.kept !== undefined) {
+      const appId = savedAs.get(first);
+      const values = pageValuesOf(data.kept);
+      if (appId && values?.length)
+        void send({ type: "setAppValues", appId, writeId: randomId(), values, stamp: stamp() })
+          .then(({ outcome }) => {
+            if (outcome !== "taken") setToApps({ busy: false, failed: APPS_WORDS.notMoved });
+          })
+          .catch(() => setToApps({ busy: false, failed: APPS_WORDS.notMoved }));
     } else if (typeof data.height === "number" && Number.isFinite(data.height)) {
       setStarted(true);
       setSlow(false);
@@ -305,6 +334,23 @@ function PageSheet({
     setSlow(false);
     web.current?.reload();
   }, [lostOn, version]);
+  const stamp = () => gatewayStamp(client.store.get().connection);
+  const app = state.apps?.find(({ id }) => id === savedAs.get(first));
+  const saveToApps = () => {
+    setToApps({ busy: true, failed: null });
+    send({
+      ...{ type: "savePageAsApp", key: taskKey, artifactId: version!, icon: "box" },
+      ...{ name: title.slice(0, APP_NAME_MAX_CHARS), tint: APP_TINTS[0]!, stamp: stamp() },
+    }).then(
+      ({ appId }) => {
+        savedAs.set(first, appId);
+        setToApps({ busy: false, failed: null });
+        // What the person set on it goes along.
+        web.current?.injectJavaScript("window.page?.keep(); true;");
+      },
+      (error: unknown) => setToApps({ busy: false, failed: refusalWords(error, redact) }),
+    );
+  };
   const restart = () => {
     setFailure(null);
     setStarted(false);
@@ -436,12 +482,9 @@ function PageSheet({
             marginHorizontal: -12,
           }}
         >
-          <WebView
+          <PageWebView
             ref={web}
             testID={webId}
-            source={source}
-            originWhitelist={origins}
-            onShouldStartLoadWithRequest={refuseNavigation}
             onMessage={message}
             onError={() => setFailure(PAGE_WORDS.stopped)}
             onContentProcessDidTerminate={() => {
@@ -449,25 +492,39 @@ function PageSheet({
               setLostOn(version);
               setFailure(PAGE_WORDS.stopped);
             }}
-            javaScriptEnabled
-            javaScriptCanOpenWindowsAutomatically={false}
-            setSupportMultipleWindows={false}
-            allowFileAccess={false}
-            allowFileAccessFromFileURLs={false}
-            allowUniversalAccessFromFileURLs={false}
-            allowsLinkPreview={false}
-            allowsBackForwardNavigationGestures={false}
-            mediaPlaybackRequiresUserAction
-            dataDetectorTypes="none"
-            incognito
-            cacheEnabled={false}
             // Inline the page is as tall as it is, so the chat takes every vertical swipe.
             scrollEnabled={expanded}
-            bounces={false}
-            containerStyle={{ backgroundColor: "transparent" }}
-            style={{ backgroundColor: "transparent" }}
           />
         </View>
+      )}
+      {toApps.failed !== null && (
+        <Txt testID="interactive-page-app-failed" size={S["text-sm"]} color="text-muted">
+          {toApps.failed}
+        </Txt>
+      )}
+      {started && failure === null && app && openApp ? (
+        <Button
+          small
+          label={APPS_WORDS.open}
+          spoken={`Open ${title} in Apps`}
+          testID="interactive-page-open-app"
+          onPress={() => openApp(app.id)}
+        />
+      ) : (
+        started &&
+        failure === null &&
+        !app &&
+        state.apps &&
+        appRights(state).manage && (
+          <Button
+            small
+            label={APPS_WORDS.saveToApps}
+            spoken={`Save ${title} to Apps`}
+            busy={toApps.busy}
+            testID="interactive-page-save-app"
+            onPress={saveToApps}
+          />
+        )
       )}
       {expanded && (
         <Modal

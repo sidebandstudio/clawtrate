@@ -12,12 +12,14 @@ const sha = (script: string) => `'sha256-${createHash("sha256").update(script).d
 // The only script of the top document. It hands the page to the frame and passes back what the
 // frame reports, by shape only, each with the version it was opened as, so the app never credits a
 // version with what the one it replaced said last. Of a chat's page sizes, never text, leave the
-// WebView. A page opened as an app (`app`, #6634) has its records from the app's session
+// WebView, until the person saves it to Apps with what they set on it (`keep`). A page opened as an app (`app`, #6634) has its records from the app's session
 // (packages/core/src/app-session.ts) through `tell`, each start of it anew (`opened`), and what it
 // writes and keeps goes back to that session, which checks it. What the
 // person set on any other page stays here: a version opened in place of another begins with it, and
 // when that one never started, with what it began with (packages/ui/src/work/page-values.ts).
 // Restart lets it go.
+// A page that fills its place follows the system's text size: it is drawn as many times larger as
+// the text is (`scale`), on a page at least 320 points wide. Focus doesn't zoom it.
 const host = (frame: string, worker: string) => `(() => {
   const frameDocument = ${JSON.stringify(frame)};
   const runtime = ${JSON.stringify(worker)};
@@ -28,6 +30,14 @@ const host = (frame: string, worker: string) => `(() => {
   let begun = [];
   let kept = [];
   let up = false;
+  function fit() {
+    if (!view || !page.fills) return;
+    const scale = Math.max(1, Math.min(page.scale ?? 1, innerWidth / 320));
+    view.style.width = 100 / scale + "vw";
+    view.style.height = 100 / scale + "vh";
+    view.style.transform = scale > 1 ? "scale(" + scale + ")" : "";
+  }
+  addEventListener("resize", fit);
   function mount(values) {
     view?.remove();
     listening = false;
@@ -38,7 +48,7 @@ const host = (frame: string, worker: string) => `(() => {
     view.referrerPolicy = "no-referrer";
     view.title = page.title;
     view.srcdoc = frameDocument;
-    if (page.fills) view.style.height = "100vh";
+    fit();
     document.body.append(view);
   }
   addEventListener("message", (event) => {
@@ -77,6 +87,9 @@ const host = (frame: string, worker: string) => `(() => {
       const values = input.kept ?? (page ? (up ? kept : begun) : []);
       // A version in place of another keeps the page's colours.
       page = { ...page, ...input, source: new TextDecoder().decode(bytes) };
+      if (page.fills)
+        document.querySelector("meta[name=viewport]").content =
+          "width=device-width,initial-scale=1,maximum-scale=1";
       mount(values);
     },
     restart() {
@@ -87,9 +100,13 @@ const host = (frame: string, worker: string) => `(() => {
       if (page?.app && listening && version === page.version)
         view.contentWindow.postMessage({ openPage: true, ...message }, "*");
     },
-    look(dark, theme) {
+    keep() {
+      if (page) tell({ kept, version: page.version });
+    },
+    look(dark, theme, scale) {
       if (!page) return;
-      page = { ...page, dark, theme };
+      page = { ...page, dark, theme, scale };
+      fit();
       if (listening) view.contentWindow.postMessage({ openPage: true, dark, theme }, "*");
     },
   };
@@ -104,7 +121,7 @@ export async function pageHost(): Promise<string> {
   const display = /<script>([\s\S]*)<\/script>/.exec(frame)?.[1];
   if (display === undefined) throw new Error("The page frame has no display script.");
   const policy = `default-src 'none'; script-src ${sha(script)} ${sha(display)}; worker-src blob:; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'`;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;background:transparent}iframe{display:block;border:0;width:100%;height:720px}</style></head><body><script>${script}</script></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;background:transparent}iframe{display:block;border:0;width:100%;height:720px;transform-origin:0 0}</style></head><body><script>${script}</script></body></html>`;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

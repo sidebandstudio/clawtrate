@@ -103,6 +103,7 @@ import {
 } from "./components/VerticalBar.tsx";
 import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
+import { OpenAppContext } from "./file-links.ts";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, HoldStackBack, SwipeBack } from "./components/SwipeBack.tsx";
 import { NavBarScreen } from "./components/NavBar.tsx";
@@ -786,6 +787,13 @@ function Screens({
   const here = { target: connection.target, gatewayId: connection.gatewayId };
   const allApps: AppsRoute = { name: "apps", id: null, ...here };
   const openApp = (id: string) => open({ ...allApps, id });
+  /** Over the chat, or back to the app when the chat is over it. */
+  const openChatApp = (id: string) => {
+    const app: AppsRoute = { ...allApps, id };
+    const last = nav.getRootState()?.routes.findLast(({ name }) => name === "apps");
+    if ((last?.params as AppsRoute | undefined)?.id !== id) push(app);
+    else nav.dispatch(StackActions.popTo("apps", app));
+  };
   const pinnedBots = () =>
     (arrangements.get(state.connection.gatewayId) ?? state.sidebar?.prefs)?.pins.flatMap(
       (id) => state.bots.find((each) => each.id === id) ?? [],
@@ -2007,7 +2015,9 @@ function Screens({
   );
   return (
     <TaskVisit.Provider value={engine ? visit : null}>
-      <BarSections.Provider value={sectionActions}>{screens}</BarSections.Provider>
+      <OpenAppContext.Provider value={openChatApp}>
+        <BarSections.Provider value={sectionActions}>{screens}</BarSections.Provider>
+      </OpenAppContext.Provider>
     </TaskVisit.Provider>
   );
 }

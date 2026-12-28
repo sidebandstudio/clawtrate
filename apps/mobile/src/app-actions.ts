@@ -12,6 +12,8 @@ export type AppActions = {
   pin: (app: AppSummary) => void;
   rename: (app: AppSummary) => void;
   remove: (app: AppSummary) => void;
+  /** Uses the design its bot proposes, or sets it aside. */
+  answerDesign: (app: AppSummary, use: boolean) => void;
   /** The app deleted last, until it is back or `forget`. */
   deleted: AppSummary | null;
   undo: () => void;
@@ -91,6 +93,13 @@ export function useAppActions(onDeleted: () => void): AppActions {
           { userInterfaceStyle: scheme },
         );
       })().catch(say("delete", app)),
+    answerDesign: (app, use) =>
+      void send({
+        type: use ? "useAppVersion" : "setAsideAppVersion",
+        appId: app.id,
+        n: app.proposed!,
+        stamp: stamp(),
+      }).catch(say("change", app)),
     deleted,
     undo: () => {
       if (!deleted) return;
