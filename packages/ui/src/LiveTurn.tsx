@@ -49,6 +49,8 @@ import {
   endingOf,
   folderExplains,
   folderWords,
+  goesUnsaid,
+  ON_ITS_WAY_WORDS,
   replyCutOff,
   restartNoteOf,
   steersMayRun,
@@ -59,6 +61,7 @@ import {
   usageLimitReason,
   REASON_UNDER_DETAILS,
   shortReason,
+  STILL_SENDING_MS,
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
@@ -82,9 +85,6 @@ import { isElses, takesChats } from "./whose.ts";
 import { transcriptInSync } from "./live-flags.ts";
 
 const NOT_SENT_AGAIN = "Couldn't send it again.";
-
-/** How long a message goes with nothing said of it. */
-const STILL_SENDING_MS = 5_000;
 
 /** Whether a message on its way to the engine has gone this long without an answer. */
 function useStillSending(goes: boolean): boolean {
@@ -128,7 +128,7 @@ export function OutgoingBubble({
     </button>
   );
   const goes = message.onItsWay === true && message.status === "sending" && !message.unanswered;
-  const still = useStillSending(goes && connected && !message.carried);
+  const still = useStillSending(goesUnsaid(message, connected));
   const noRoom = useNoRoom(message);
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
@@ -156,7 +156,7 @@ export function OutgoingBubble({
     case "sending":
       // One the engine took, whose own message is still to come, waits for nothing.
       if (message.unanswered) break;
-      if (message.takingBack) caption = <span>Taking it back…</span>;
+      if (message.takingBack) caption = <span>{ON_ITS_WAY_WORDS.takingBack}</span>;
       else if (!connected || message.carried === "waiting")
         caption = (
           <>
@@ -164,11 +164,11 @@ export function OutgoingBubble({
             {goes && takeBack}
           </>
         );
-      else if (message.carried === "again") caption = <span>Sending again…</span>;
+      else if (message.carried === "again") caption = <span>{ON_ITS_WAY_WORDS.again}</span>;
       else if (still)
         caption = (
           <>
-            <span>Still sending…</span>
+            <span>{ON_ITS_WAY_WORDS.still}</span>
             {takeBack}
           </>
         );

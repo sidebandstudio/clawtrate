@@ -250,7 +250,8 @@ export function SetUpTaskDialog({
             <Select
               label={ACCESS_WORDS.bot}
               labelShown={false}
-              field={{ className: "cx-pick" }}
+              field={{ className: "cx-pick cx-bot-pick" }}
+              whole
               value={bot?.id ?? ""}
               choices={bots.map(({ id, name }) => ({ value: id, label: name }))}
               onChoose={setBotId}

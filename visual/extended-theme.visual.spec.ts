@@ -1,4 +1,5 @@
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   enableExtended,
@@ -314,6 +315,58 @@ test("#6374: over a person's own picture, the Context line stands on the date's 
   expect(context.ground).toBe(date.ground);
   expect(Math.abs(context.middle - date.middle)).toBeLessThanOrEqual(1);
   expect(context.bottom).toBeLessThan(date.top);
+});
+
+test("#6384: over a person's own picture, thinking, a failed refresh and what is kept stand on the date's ground", async ({
+  page,
+}) => {
+  await openFixture(page, scene + "&designer=on");
+  await appearance(page);
+  await installPicture(page);
+  const ground = (of: string) =>
+    page
+      .locator(of)
+      .first()
+      .evaluate((node) => getComputedStyle(node).backgroundColor);
+  const same = async (of: string) => {
+    await expect(page.locator(".conversation > .conversation-wallpaper")).toBeVisible();
+    await expect(page.locator(of).first()).toBeVisible();
+    const date = await ground(".conversation .stamp");
+    expect(date).not.toBe("rgba(0, 0, 0, 0)");
+    expect(await ground(of), of).toBe(date);
+  };
+  await openFixture(page, "scene=run-reasoning&thinking=show&panel=closed&engine=on");
+  await same(".status-thought");
+  await openFixture(page, "scene=actions-long&thinking=show&panel=closed&engine=on");
+  await page.locator(".thought > summary").first().click();
+  await same(".thought-body");
+
+  await openFixture(page, scene);
+  type State = Pick<ClawtrateState, "transcripts" | "connection">;
+  const change = (what: "refresh" | "away") =>
+    page.evaluate((what) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(update: (state: State) => State): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        ...(what === "refresh" && {
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              { ...transcript!, status: "error" as const, error: "No answer." },
+            ]),
+          ),
+        }),
+        ...(what === "away" && {
+          connection: { ...state.connection, engine: true, status: "reconnecting" as const },
+        }),
+      }));
+    }, what);
+  await change("refresh");
+  await same(".load-note");
+  await change("away");
+  await same(".saved-wait .other-wrap");
 });
 
 test("setting a local picture enables Extended and one Undo restores both the theme and Colors only", async ({

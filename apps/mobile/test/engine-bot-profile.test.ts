@@ -20,7 +20,12 @@ import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
 import { sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
-import type { PermissionMode } from "../../../packages/agents/src/index.ts";
+import {
+  ScriptedAgent,
+  type AgentLook,
+  type Clock,
+  type PermissionMode,
+} from "../../../packages/agents/src/index.ts";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
@@ -88,7 +93,8 @@ const SKILLS = [
  * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
  * turn has run and the agent has said what it offers. With `decides`, its agent decides by itself
  * when it asks. With `asksNotYet`, the bot was there before its agent stopped offering to ask, as one
- * moved to Windows with its settings.
+ * moved to Windows with its settings. With `claude`, it is on Claude Code, and `seed` is a skill of
+ * its folder's `.claude` that it works without while it asks first.
  */
 async function pip(
   options: {
@@ -96,30 +102,43 @@ async function pip(
     turns?: Parameters<typeof engine>[0];
     decides?: true;
     asksNotYet?: true;
+    claude?: true;
+    /** The Claude Code agent's, for a turn that pauses. */
+    clock?: Clock;
   } = {},
 ) {
   let modes: readonly PermissionMode[] = ["ask", "full-access"];
-  const started = await engine(
-    options.turns ?? [
-      [
-        { type: "commands", commands: [...SKILLS] },
-        { type: "say", pieces: ["Done."] },
-      ],
+  const turns = options.turns ?? [
+    [
+      { type: "commands", commands: [...SKILLS] },
+      { type: "say", pieces: ["Done."] },
     ],
-    {
-      look: async () => ({ found: true, signedIn: true, models: MODELS }),
-      ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
-      ...(options.asksNotYet && {
-        agent: {
-          capabilities: {
-            get permissionModes() {
-              return modes;
-            },
+  ];
+  const look = async (): Promise<AgentLook> => ({ found: true, signedIn: true, models: MODELS });
+  const started = await engine(turns, {
+    look,
+    ...(options.claude && {
+      agents: new Map([
+        [
+          "claude",
+          Object.assign(
+            new ScriptedAgent({ turns, ...(options.clock && { clock: options.clock }) }),
+            { look },
+          ),
+        ],
+      ]),
+    }),
+    ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
+    ...(options.asksNotYet && {
+      agent: {
+        capabilities: {
+          get permissionModes() {
+            return modes;
           },
         },
-      }),
-    },
-  );
+      },
+    }),
+  });
   // Every frame the phone's client sends the engine, as `peer` records them.
   const frames: Array<{ t: string; kind: string; payload: unknown }> = [];
   const phone = engineClient(
@@ -153,7 +172,7 @@ async function pip(
     name: "Pip",
     avatar: null,
     account: null,
-    provider: "codex",
+    provider: options.claude ? "claude" : "codex",
     model: "garden-small",
     effort: null,
     job: JOB,
@@ -163,6 +182,16 @@ async function pip(
   const folder = join(started.home, "bots", botId, "skills", "prune");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "SKILL.md"), "Cut back to the second bud.\n");
+  if (options.claude)
+    for (const [path, text] of [
+      [".claude/settings.json", '{"env":{}}'],
+      [".claude/skills/seed/SKILL.md", "Sow the next row."],
+      [".claude/skills/seed/bin/sow", ""],
+    ] as const) {
+      const file = join(started.home, "bots", botId, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    }
   if (options.skills) {
     const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
     await until(engineOf, (state) =>
@@ -836,6 +865,103 @@ describe("a bot's profile on the engine", () => {
       .reads("bot.file")
       .filter((read) => (read as { name: string }).name.startsWith("skills/"));
     expect(skillFiles).toEqual([]);
+  });
+
+  it("#6528: a skill the bot works without while it asks first says so in its row, and no row says it once the bot stops asking", async () => {
+    const chosen = await pip({ skills: true, claude: true });
+    const view = await profile(chosen);
+    const labels = () =>
+      view.root
+        .findAll(
+          (node) =>
+            node.type === ("Button" as ReactTestInstance["type"]) &&
+            /^(prune|seed),/.test(String(modifierOf(node.props, "accessibilityLabel"))),
+        )
+        .map((node) => modifierOf(node.props, "accessibilityLabel"));
+    const unused = "Sows the next row. · Not used while Pip asks first.";
+    await waitFor(() => tree(view).includes(unused));
+    expect(labels()).toEqual(["prune, Cuts back what has overgrown.", `seed, ${unused}`]);
+    const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
+    await act(async () => toggle().props.onIsOnChange(false));
+    await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
+    await waitFor(() => !tree(view).includes("asks first"));
+    expect(labels()).toEqual(["prune, Cuts back what has overgrown.", "seed, Sows the next row."]);
+  });
+
+  it("#6528: a skill the bot leaves unused during a run says so in its row once the run is over", async () => {
+    // Its run waits at its pause until let go.
+    let held = Promise.resolve();
+    let letGo = () => {};
+    const chosen = await pip({
+      skills: true,
+      claude: true,
+      clock: { sleep: () => held },
+      turns: [
+        [
+          { type: "commands", commands: [...SKILLS] },
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Done."] },
+        ],
+      ],
+    });
+    const { botId, session, engine: engineOf, reads } = chosen;
+    const view = await profile(chosen);
+    const line = (skill: string, description: string) =>
+      tree(view).includes(`"${skill}, ${description} · Not used while Pip asks first."`);
+    await waitFor(() => line("seed", "Sows the next row."));
+    expect(line("prune", "Cuts back what has overgrown.")).toBe(false);
+    held = new Promise((done) => (letGo = done));
+    const looks = reads("bot.skills.unused").length;
+    const { key } = await session.apply({ type: "createTask", botId, text: "Again", label: null });
+    // Looked at again as the run starts, with the line kept meanwhile.
+    await waitFor(() => reads("bot.skills.unused").length > looks);
+    expect(line("seed", "Sows the next row.")).toBe(true);
+    for (const [path, text] of [
+      [".claude/skills/prune/SKILL.md", "Cut back."],
+      [".claude/skills/prune/bin/cut", ""],
+    ] as const) {
+      const file = join(chosen.home, "bots", botId, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    }
+    letGo();
+    await until(engineOf, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    await waitFor(() => line("prune", "Cuts back what has overgrown."));
+    expect(line("seed", "Sows the next row.")).toBe(true);
+  });
+
+  it("#6528: a skill's page says at its top that it goes unused while the bot asks first, and only for that skill", async () => {
+    const chosen = await pip({ skills: true, claude: true });
+    const view = await profile(chosen);
+    await waitFor(() => tree(view).includes("Not used while Pip asks first."));
+    const press = (match: (node: ReactTestInstance) => boolean) =>
+      act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));
+    const openSkill = (name: string) =>
+      press(
+        (node) =>
+          node.type === ("Button" as ReactTestInstance["type"]) &&
+          String(modifierOf(node.props, "accessibilityLabel")).startsWith(`${name}, `),
+      );
+    const note = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "profile-skill-unused",
+      );
+    await openSkill("seed");
+    await waitFor(() => tree(view).includes("Use when…"));
+    expect(note().map((node) => node.children)).toEqual([["Not used while Pip asks first."]]);
+    // Above what the skill is for.
+    const body = tree(view);
+    expect(body.indexOf("Not used while Pip asks first.")).toBeLessThan(body.indexOf("Use when…"));
+    await press(
+      (node) =>
+        node.type === ("BackButton" as ReactTestInstance["type"]) &&
+        node.props.label === "Back to profile",
+    );
+    await openSkill("prune");
+    await waitFor(() => tree(view).includes("Cut back to the second bud."));
+    expect(note()).toEqual([]);
   });
 
   it("#5230: the Model row opens the bot's models, and a choice there changes the bot's model with the Mac's command", async () => {

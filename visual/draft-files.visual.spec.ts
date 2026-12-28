@@ -28,6 +28,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test(`#6134: a file that a restart would lose says so on its chip (${why})`, async ({
         page,
       }) => {
+        // The note names the computer by the browser's platform, and the record is Linux's.
+        await page.addInitScript(() =>
+          Object.defineProperty(navigator, "platform", { get: () => "Linux x86_64" }),
+        );
         await openFixture(page, `${OPEN}&engine=on`);
         await onEngine(page);
         await page.evaluate(

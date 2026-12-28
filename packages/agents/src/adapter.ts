@@ -619,6 +619,8 @@ export interface MessageEvent {
   /** The whole text so far. */
   readonly text: string;
   readonly streaming: boolean;
+  /** The turn ended with this stream still open. Its last piece stays in the chat. */
+  readonly unfinished?: true;
   /** When the program distinguishes progress from parts of its answer. */
   readonly phase?: "commentary" | "partial_answer" | "final_answer";
   /** When one response comes as several whole text blocks, their common id. */

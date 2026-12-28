@@ -34,6 +34,8 @@ export const CONNECT_WORDS = {
   addAnother: "Add another account",
   connectGoogle: "Connect Google",
   empty: "No connections yet",
+  /** Where the engine doesn't say whether there are any. */
+  noneShown: "No connections to show",
   emptyLine: "Connect an account to choose what bots can do.",
   choose: "What to connect",
   startsOff: "No bot can use it until you turn its access on.",

@@ -56,11 +56,14 @@ export function ConnectionsList({
   );
 }
 
-/** No account yet, where one can be connected. */
+/** No account yet, or none shown, where one can be connected. */
 export function NoConnections({
+  told,
   notHere,
   onAdd,
 }: {
+  /** The engine said there are none; else that it shows this device none. */
+  told: boolean;
   /** No account can be connected here: the computer its bots run on, for the line that says so. */
   notHere?: string | undefined;
   onAdd: () => void;
@@ -69,7 +72,7 @@ export function NoConnections({
     <SettingsPage>
       <div className="cx-empty" data-testid="connections">
         <NodesIcon />
-        <h4>{CONNECT_WORDS.empty}</h4>
+        <h4>{told ? CONNECT_WORDS.empty : CONNECT_WORDS.noneShown}</h4>
         <p>{CONNECT_WORDS.emptyLine}</p>
         {notHere !== undefined && <p>{ACCESS_WORDS.notHereYet(notHere)}</p>}
         <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>
@@ -109,12 +112,15 @@ export function GoogleRow({
           <span className="visually-hidden">{`${ACCESS_WORDS.google}, ${account.address}`}</span>
         </>
       }
+      // The row's name has said the address: its line adds only what the account needs.
       line={
         <>
-          {account.address}
+          <span aria-hidden="true">
+            {account.address}
+            {needs && " · "}
+          </span>
           {needs && (
             <>
-              {" · "}
               <span className="cx-needs" data-tone={needs.amber ? "warn" : undefined}>
                 {needs.word}
               </span>

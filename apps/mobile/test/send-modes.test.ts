@@ -10,7 +10,12 @@
 // does with a message sent into a running turn is in packages/engine-client and
 // e2e-engine/send-modes.spec.ts.
 
-import { AttachmentStore, toBase64, type BridgeCommand } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  toBase64,
+  type BridgeCommand,
+  type OutgoingMessage,
+} from "@clawtrate/core";
 import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { stubAnimationFrames } from "./fixtures/render.ts";
@@ -1415,6 +1420,68 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     expect(texts(drawn, "outgoing-note")).toEqual([
       waitWords("elsewhere", { engine: true, computer: "Garden Mac" }),
     ]);
+  });
+
+  it("#6527: on a connection dead but open, a message on its way says Still sending… with Take back after 5 seconds; pressed, Taking it back… with no second Take back; after a reconnect, Sending again…", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { client, commands, renderer } = await waitingOnEngine();
+      const drawn = { renderer, commands } as unknown as Drawn;
+      const key = "task-saturday";
+      const going: OutgoingMessage = {
+        ...{ id: "sending:1", text: "Bring the tent", mode: "new", status: "sending" },
+        ...{ runId: null, messageSeq: null, leftAt: null, createdAt: 3, error: null },
+        ...{ attachments: [], onItsWay: true },
+      };
+      /** Its row as the engine client changes it. */
+      const put = (extra: Partial<OutgoingMessage> = {}) =>
+        act(async () =>
+          client.set((now) => {
+            const transcript = now.transcripts[key]!;
+            const outbox = transcript.outbox.filter((each) => each.id !== going.id);
+            return {
+              ...now,
+              transcripts: {
+                ...now.transcripts,
+                [key]: { ...transcript, outbox: [...outbox, { ...going, ...extra }] },
+              },
+            };
+          }),
+        );
+      const inRow = (id: string) =>
+        all(drawn, "outgoing")
+          .find((each) => textOf(each).includes(going.text))!
+          .findAll((each) => typeof each.type === "string" && each.props.testID === id);
+      /** Its line, and whether it offers Take back. */
+      const shown = () => [
+        inRow("outgoing-caption").map(textOf).join(),
+        inRow("outgoing-cancelQueued").length > 0,
+      ];
+      const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+
+      await put();
+      expect(shown()).toEqual(["Sending", false]);
+      await wait(4_999);
+      expect(shown()).toEqual(["Sending", false]);
+      await wait(1);
+      expect(shown()).toEqual(["Still sending…", true]);
+
+      await press(inRow("outgoing-cancelQueued")[0]!);
+      expect(of(drawn, "cancelQueued")).toEqual([
+        { type: "cancelQueued", key, messageId: going.id },
+      ]);
+      await put({ takingBack: true });
+      expect(shown()).toEqual(["Taking it back…", false]);
+
+      await put({ carried: "waiting" });
+      expect(shown()).toEqual(["Sends when reconnected", true]);
+      await put({ carried: "again" });
+      expect(shown()).toEqual(["Sending again…", false]);
+      await wait(5_000);
+      expect(shown()).toEqual(["Sending again…", false]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

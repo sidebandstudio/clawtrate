@@ -592,6 +592,17 @@ export function DisconnectConfirm({
   // Its words stay those it was asked with, while the account changes under it.
   const [words] = useState(() => removalQuestion(account));
   const waits = waitingLine(question);
+  // Where the card is too tall for the window, the question is read before its answers: the
+  // keyboard starts on the title, not on Cancel at the card's far end.
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const words = title.current;
+    const card = words?.parentElement;
+    if (words && card && card.scrollHeight > card.clientHeight) {
+      words.focus();
+      card.scrollTop = 0;
+    }
+  }, []);
   const answer = (id: string, yes: boolean) =>
     bridge.invoke({ type: "googleRemovalAnswer", id, yes });
   const run = async (which: "everywhere" | "here") => {
@@ -631,7 +642,9 @@ export function DisconnectConfirm({
       testId="connections-disconnect"
     >
       <div className="b-confirm cx-disconnect">
-        <h2 id="cx-disconnect-title">{words.title}</h2>
+        <h2 id="cx-disconnect-title" ref={title} tabIndex={-1}>
+          {words.title}
+        </h2>
         <p id="cx-disconnect-text">{words.text}</p>
         {waits && (
           <p id="cx-disconnect-waits" className="cx-waits">

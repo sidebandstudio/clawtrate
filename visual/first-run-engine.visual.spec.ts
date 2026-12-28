@@ -1012,6 +1012,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         },
         stopAgentSignIn: undefined,
       });
+      // An engine that stops one attempt, on this device's own connection, kept across the reconnect.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, clientId: "made-up-laptop", signInAttempts: true },
+        }));
+      });
       await agentRow(page, "codex").getByRole("button", { name: "Sign in" }).click();
       const codex = agentRow(page, "codex");
       await expect(codex.locator("code")).toHaveText("WXRT-4KQ9");
@@ -1032,13 +1042,48 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           connection: { ...state.connection, hello: state.connection.hello + 1 },
         }));
       });
-      await expect
-        .poll(() => calls(page))
-        .toEqual([
-          { type: "signInAgent", agent: "codex", away: true },
-          { type: "stopAgentSignIn", agent: "codex", away: true },
-          { type: "signInAgent", agent: "codex", away: true },
-        ]);
+      await expect.poll(async () => (await calls(page)).length).toBe(3);
+      const [first, stop, next] = (await calls(page)) as { ref?: string }[];
+      const ref = expect.stringMatching(/\S/);
+      expect([first, stop, next]).toEqual([
+        { type: "signInAgent", agent: "codex", away: true, ref },
+        { type: "stopAgentSignIn", agent: "codex", away: true, ref },
+        { type: "signInAgent", agent: "codex", away: true, ref },
+      ]);
+      expect(stop!.ref).toBe(first!.ref);
+      expect(next!.ref).not.toBe(first!.ref);
+    });
+
+    test("on an older engine, a reconnect asks for no other code", async ({ page }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(page, [row("codex", "not-signed-in")], "studio", false);
+      await answers(page, {
+        signInAgent: {
+          result: "started",
+          way: "device",
+          url: DEVICE_PAGE,
+          code: "WXRT-4KQ9",
+          expiresAt: LATER,
+        },
+        stopAgentSignIn: undefined,
+      });
+      await agentRow(page, "codex").getByRole("button", { name: "Sign in" }).click();
+      const codex = agentRow(page, "codex");
+      await expect(codex.locator("code")).toHaveText("WXRT-4KQ9");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, hello: state.connection.hello + 1 },
+        }));
+      });
+      await expect(codex.locator("code")).toHaveCount(0);
+      expect(await calls(page)).toEqual([{ type: "signInAgent", agent: "codex", away: true }]);
     });
 
     test("on this Mac, a sign-in it can't reach goes by code", async ({ page }) => {

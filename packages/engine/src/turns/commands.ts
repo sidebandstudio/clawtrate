@@ -2141,7 +2141,11 @@ const RUNNER: Record<string, Decider> = {
     if (command.payload.delegated && status === "finished") {
       // Its program was ended as the task it started took over, so its last call may be cut.
       const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
-      if (events) return { events, effects: [] };
+      if (events) {
+        const delegated = { events, effects: [] };
+        restoreSteers(state, turn, newId, delegated);
+        return delegated;
+      }
     }
     const detail =
       (failureKind === "model-refused" ||
@@ -2167,7 +2171,22 @@ const RUNNER: Record<string, Decider> = {
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
-    const { answerIds } = command.payload;
+    const { answerIds, answeredRequest, replyId } = command.payload;
+    const questions =
+      status === "finished" && !turn.stopRequested && typeof replyId === "string"
+        ? state.requestsOf(turn.id).filter((request) => request.kind === "question")
+        : [];
+    const question = questions[0];
+    const option = (question?.answer as { optionId?: unknown } | null)?.optionId;
+    const reply =
+      questions.length === 1 &&
+      question?.id === answeredRequest &&
+      question?.status === "answered" &&
+      typeof option === "string" &&
+      option !== DECLINE &&
+      !question.secret
+        ? { answeredRequest, replyId }
+        : {};
     const back = repliedBack(state, turn, status, newId, answerIds, failureKind);
     // A handed message's run that failed on a plan's limit whose retry can still come: told as
     // ended once none can, at the latest when that limit resets (`handedRetryOver`).
@@ -2184,7 +2203,7 @@ const RUNNER: Record<string, Decider> = {
     const over: NewEffect[] = retryable
       ? [{ kind: "turn.retry.over", payload: { turnId: turn.id }, availableAt: ended.resetsAt! }]
       : [];
-    return {
+    const endedTurn = {
       events: [
         ...(status === "failed" ? cutOffRequests(state, turn) : []),
         ...t3LeftCalls(state, turn),
@@ -2198,6 +2217,7 @@ const RUNNER: Record<string, Decider> = {
             ...failure,
             ...why,
             ...ranOn(turn),
+            ...reply,
             handed: turn.handed,
             ...runUsed(state, turn, usage, status === "finished", ranModel),
           },
@@ -2209,6 +2229,10 @@ const RUNNER: Record<string, Decider> = {
       ],
       effects: [...back.effects, ...over],
     };
+    // The record ends the turn only once this is written: its own wait isn't in `state` yet.
+    const wait = status === "failed" ? waitsUntil({ ...ended, endedAt: command.at }) : undefined;
+    restoreSteers(state, turn, newId, endedTurn, wait);
+    return endedTurn;
   },
 
   "turn.message"(state, command) {
@@ -2730,10 +2754,11 @@ const RUNNER: Record<string, Decider> = {
    */
   "turns.recover"(state, command, newId) {
     // A turn waiting for its machine goes again: the runner runs it there once it is linked.
-    const { events, effects } = woken(
+    const recovered = woken(
       state,
       (turn) => turn.status === "queued" && turn.worksOn !== undefined,
     );
+    const { events } = recovered;
     /** How many messages these ends write in each task. */
     const told = new Map<string | undefined, number>();
     /** Two bots' runs can be told of in one task: each line there has a place of its own. */
@@ -2755,6 +2780,7 @@ const RUNNER: Record<string, Decider> = {
           .messages(taskId)
           .findLast((message) => message.turnId === turnId && message.role === "bot");
         if (last?.status === "streaming") events.push(placed(cutReply(state, taskId, newId())));
+        restoreSteers(state, turn, newId, recovered);
         continue;
       }
       if (recoverable(state, turn, command.at)) {
@@ -2764,21 +2790,11 @@ const RUNNER: Record<string, Decider> = {
       }
       const ended = endedByRestart(state, turn, command.at, newId);
       events.push(...ended.events.map(placed));
-      effects.push(...ended.effects);
-      // A steer to a turn on a machine is cancelled by the restart, never tried again (`effects.ts`).
-      // One not yet handed never reached the program: it gets a turn of its own, as a steer whose
-      // turn ended first does.
-      if (turn.worksOn === undefined) continue;
-      for (const message of state.messages(taskId)) {
-        if (message.status !== "steered" || message.turnId !== turnId) continue;
-        if (state.given(message.id)) continue;
-        const own = requeued(state, message, newId, false);
-        events.push(...own.events);
-        effects.push(...own.effects);
-      }
+      recovered.effects.push(...ended.effects);
+      restoreSteers(state, turn, newId, recovered);
     }
     events.push(...maybeGiven(state, newId).map(placed));
-    return { events, effects };
+    return recovered;
   },
 
   /** The runner's: a machine linked and said what its agents can do. What waits for it runs. */
@@ -2794,25 +2810,23 @@ const RUNNER: Record<string, Decider> = {
    * unless its machine isn't linked, so none of those runs first. With `after`, not before then: its
    * program couldn't be started.
    */
-  "turn.requeue"(state, command) {
+  "turn.requeue"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running" || turn.stopRequested) return NOTHING;
     if (state.attempt(turn.id)?.phase !== "claimed") return NOTHING;
-    const { events, effects } = woken(
+    const again = woken(
       state,
       (each) =>
         each.id === turn.id ||
         (each.taskId === turn.taskId && each.status === "queued" && each.worksOn === turn.worksOn),
     );
     const payload = { turnId: turn.id };
+    again.events.unshift({ kind: "turn.requeued", taskId: turn.taskId, payload });
+    restoreSteers(state, turn, newId, again);
     const { after } = command.payload;
-    return {
-      events: [{ kind: "turn.requeued", taskId: turn.taskId, payload }, ...events],
-      effects:
-        typeof after === "number"
-          ? effects.map((effect) => ({ ...effect, availableAt: after }))
-          : effects,
-    };
+    if (typeof after === "number")
+      again.effects = again.effects.map((effect) => ({ ...effect, availableAt: after }));
+    return again;
   },
 };
 
@@ -2837,6 +2851,55 @@ function woken(state: StateView, waits: (turn: Turn) => boolean): Decided {
     }
   }
   return { events, effects };
+}
+
+/**
+ * A machine can come back before a steer worker has a slot. Restore its message in the same write.
+ * `availableAt`: what waits after this end doesn't go before then (`PROGRAM_ENDED_WAIT_MS`).
+ */
+function restoreSteers(
+  state: StateView,
+  turn: Turn,
+  newId: () => string,
+  result: Decided,
+  availableAt?: number,
+): void {
+  if (turn.worksOn === undefined) return;
+  const waiting = state.waitingBehind(turn);
+  const first = waiting.findIndex((each) => each.turnId === null);
+  if (first === -1) return;
+  const { taskId } = turn;
+  const starts: NewEffect[] = [];
+  const replaced = new Set<string>();
+  // One sent with Send now stays marked so (`inPlace`).
+  const mark = (start: NewEffect, now: boolean): NewEffect =>
+    now ? { ...start, payload: { ...start.payload, now } } : start;
+  for (const { turnId, messageId, given, now } of waiting.slice(first)) {
+    if (turnId !== null) {
+      replaced.add(turnId);
+      starts.push(mark(startOf(taskId, turnId, messageId), now));
+      continue;
+    }
+    const own = requeued(state, state.message(messageId)!, newId, given);
+    result.events.push(...own.events);
+    starts.push(...own.effects.map((each) => mark(each, now)));
+  }
+  if (starts.length === replaced.size) return;
+  if (replaced.size > 0) {
+    const [turnId, ...behind] = starts.map((each) => each.payload.turnId);
+    result.events.push({
+      kind: "turn.moved-first",
+      taskId,
+      payload: { turnId, behind, automatic: true },
+    });
+    // A wake in this same decision may already have replaced their starts.
+    result.effects = result.effects.filter(
+      (effect) => effect.kind !== "turn.start" || !replaced.has(String(effect.payload.turnId)),
+    );
+  }
+  result.effects.push(
+    ...starts.map((each) => (availableAt === undefined ? each : { ...each, availableAt })),
+  );
 }
 
 /** The engine's line under a reply whose end the record doesn't have. */

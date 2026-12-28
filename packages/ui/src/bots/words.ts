@@ -36,6 +36,9 @@ export const ASK_FIRST_CHOICES = [
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;
 
+/** Under a skill in a bot's folder that the bot works without while it asks first. */
+export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;
+
 /**
  * An account's name. Labels reach admin connections only; below admin an
  * account is its provider and its id on the gateway, which is what tells two

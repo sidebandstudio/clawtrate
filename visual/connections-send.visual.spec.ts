@@ -47,8 +47,8 @@ async function account(
   await shown.getByRole("tab", { name: bot }).click();
   return {
     shown,
-    send: shown.getByRole("combobox", { name: "Send email", exact: true }),
-    drafts: shown.getByRole("switch", { name: "Save drafts", exact: true }),
+    send: shown.getByRole("combobox", { name: "Send email" }),
+    drafts: shown.getByRole("switch", { name: "Save drafts" }),
   };
 }
 

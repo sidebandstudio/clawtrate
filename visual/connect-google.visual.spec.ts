@@ -605,6 +605,64 @@ test("#4249: Disconnect asks the engine first, and says when it couldn't", async
   await expect(page.getByTestId("connections-disconnect")).toHaveCount(0);
 });
 
+for (const [size, says] of [
+  [{ width: 320, height: 420 }, "small"],
+  [{ width: 450, height: 280 }, "at double size"],
+] as const)
+  test(`#6358: in a window that is ${says}, the question before Disconnect has the whole address and every answer`, async ({
+    page,
+  }) => {
+    const long = `${"allotment-society-newsletter-and-seed-swap-desk".padEnd(63, "x")}2@example.com`;
+    await connections(page, "granted", "dark", "&mail=3");
+    await page.evaluate((address) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connections: {
+          ...state.connections!,
+          accounts: state.connections!.accounts.map((each) =>
+            each.id === "account-desk" ? { ...each, address } : each,
+          ),
+        },
+      }));
+    }, long);
+    await account(page, long);
+    await page.setViewportSize(size);
+    const ask = await disconnect(page);
+    const heading = ask.getByRole("heading");
+    await expect(heading).toHaveText(`Disconnect ${long}?`);
+    // The question is read first, from its top: Cancel is the next stop.
+    await expect(heading).toBeFocused();
+    expect(await ask.locator(".cx-disconnect").evaluate((card) => card.scrollTop)).toBe(0);
+    const inside = (which: ReturnType<typeof ask.getByRole>) =>
+      which.evaluate((at) => {
+        const words = document.createRange();
+        words.selectNodeContents(at);
+        const text = words.getBoundingClientRect();
+        const dialog = at.closest("dialog")!.getBoundingClientRect();
+        return {
+          across: text.left >= dialog.left && text.right <= dialog.right,
+          down: text.top >= dialog.top - 1 && text.bottom <= dialog.bottom + 1,
+        };
+      });
+    expect((await inside(heading)).across).toBe(true);
+    for (const answer of ["Cancel", "Only on this computer", "Disconnect"]) {
+      await page.keyboard.press("Tab");
+      const button = ask.getByRole("button", { name: answer, exact: true });
+      await expect(button).toBeFocused();
+      await expect.poll(() => inside(button)).toEqual({ across: true, down: true });
+    }
+    expect(
+      await ask
+        .locator(".cx-disconnect")
+        .evaluate((question) => question.scrollWidth <= question.clientWidth),
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(ask).toHaveCount(0);
+  });
+
 test("#4249: Cancel keeps the account and its bots' access", async ({ page }) => {
   await connections(page, "granted", "dark", "&mail=3");
   const shown = await account(page);

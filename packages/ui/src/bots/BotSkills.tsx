@@ -18,6 +18,7 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
 import type { ShownChanges } from "./use-changes.ts";
+import { unusedLine } from "./words.ts";
 
 /** A skill Remove archived, and the name Undo puts it back by, of the bot on its engine `on`. */
 export type RemovedSkill = { name: string; archived: string; botId: string; on: string | null };
@@ -27,9 +28,6 @@ const message = (failure: unknown) =>
 
 export const notReported = (agent: string, bot: string) =>
   `${agent} hasn't listed its skills yet. They show here after ${bot}'s next run.`;
-
-/** Under a skill in a bot's folder that the bot works without while it asks first. */
-export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;
 
 /**
  * The names of the skills in the bot's folder that it works without while it asks first, looked for
