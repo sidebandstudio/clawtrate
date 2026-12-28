@@ -79,6 +79,19 @@ export type SignInFor =
 /** For a card left open as the engine stops offering Google: it says so, and can be closed. */
 export const NO_OFFER: GoogleOffer = { groups: [], disconnect: false };
 
+/** What a card has been given and what the person chose of it. */
+type Choices = {
+  /** What was offered as these were last made. */
+  seen: readonly GoogleGroup[];
+  /** Each is a choice; else the only one there is. */
+  choosing: boolean;
+  chosen: readonly GoogleGroup[];
+  /** What the person left out: it stays out until they choose it again. */
+  left: readonly GoogleGroup[];
+};
+/** By what each card was opened for: one taken away as the engine restarts comes back as it was. */
+const choicesOf = new WeakMap<SignInFor, Choices>();
+
 const MARKS: Record<GoogleGroup, ReactNode> = { mail: <GmailMark />, calendar: <CalendarMark /> };
 
 /**
@@ -253,28 +266,47 @@ export function SignInDialog({
   const account =
     of.kind === "connect" ? undefined : accounts.find((each) => each.id === of.accountId);
   const [step, setStep] = useState<Step>({ step: "choose" });
-  /** Nothing is chosen for a new account; signing in again starts from what the account holds. */
-  const starts = (group: GoogleGroup) =>
-    of.kind === "reconnect" &&
-    account !== undefined &&
-    (heldGroups(account).includes(group) || of.asked?.includes(group) === true);
-  const [chosen, setChosen] = useState<readonly GoogleGroup[]>(() =>
-    offer.groups.length === 1 ? offer.groups : offer.groups.filter(starts),
+  // Nothing is chosen for a new account. Signing in again starts from what the account holds and what
+  // was just asked for. The only one there is as the card opens is nothing to choose.
+  const holds = (group: GoogleGroup) =>
+    account !== undefined && heldGroups(account).includes(group);
+  const [choices, setChoices] = useState<Choices>(
+    () =>
+      choicesOf.get(of) ?? {
+        seen: offer.groups,
+        choosing: offer.groups.length > 1,
+        chosen: offer.groups.filter(
+          (group) =>
+            offer.groups.length === 1 ||
+            (of.kind === "reconnect" && (holds(group) || of.asked?.includes(group))),
+        ),
+        left: [],
+      },
   );
-  // The only one there is as the card opens is nothing to choose. Once what is offered changes, each
-  // is a choice: one that goes is never swapped for another, and one that comes isn't chosen here.
-  const [seen, setSeen] = useState<readonly GoogleGroup[]>(offer.groups);
-  const [choosing, setChoosing] = useState(offer.groups.length > 1);
+  useEffect(() => void choicesOf.set(of, choices), [of, choices]);
+  const { seen, choosing, chosen } = choices;
+  const choose = (group: GoogleGroup, on: boolean) =>
+    setChoices((now) => {
+      const but = (groups: readonly GoogleGroup[]) => groups.filter((each) => each !== group);
+      return on
+        ? { ...now, chosen: [...but(now.chosen), group], left: but(now.left) }
+        : { ...now, chosen: but(now.chosen), left: [...but(now.left), group] };
+    });
   /** What changed since the last press, until the next. */
   const [changed, setChanged] = useState<string | null>(null);
   if (seen.join() !== offer.groups.join()) {
-    setSeen(offer.groups);
-    setChoosing(true);
-    setChosen(
-      offer.groups.filter((group) =>
-        choosing && seen.includes(group) ? chosen.includes(group) : starts(group),
+    // From here each is a choice. One that goes is never swapped for another. One that comes is
+    // chosen only where the account holds it, and never once the person has left it out.
+    setChoices({
+      seen: offer.groups,
+      choosing: true,
+      chosen: offer.groups.filter((group) =>
+        choosing && seen.includes(group)
+          ? chosen.includes(group)
+          : of.kind === "reconnect" && holds(group) && !choices.left.includes(group),
       ),
-    );
+      left: choices.left,
+    });
     setChanged(offerChanged(seen, offer.groups));
   }
 
@@ -296,22 +328,24 @@ export function SignInDialog({
     },
     [],
   );
-  /** The connection drawn now, and what it offers. */
+  /** The connection drawn now, what it offers, and how often that has changed. */
   const drawn = useRef(stamp);
   const offered = useRef(offer.groups);
+  const turns = useRef(0);
   useEffect(() => {
     drawn.current = stamp;
+    if (offered.current.join() !== offer.groups.join()) turns.current += 1;
     offered.current = offer.groups;
   });
 
   /**
    * Asks for the sign-in, again on the connection drawn next while the one before was replaced, but
-   * never for what that one doesn't offer.
+   * never once what it was chosen from has changed, nor for a permission that isn't offered.
    */
   const asked = async (
     ask: GoogleSignInAsk,
   ): Promise<Exclude<GoogleSignIn, { kind: "moved" }> | { kind: "changed" }> => {
-    const wanted = ask.kind === "add" ? [ask.group] : ask.groups;
+    const at = turns.current;
     const until = Date.now() + MOVED_MS;
     for (;;) {
       under.current = drawn.current;
@@ -321,7 +355,8 @@ export function SignInDialog({
       if (result.kind !== "moved") return result;
       await new Promise((done) => setTimeout(done, MOVED_AGAIN_MS));
       if (stopped.current) return { kind: "cancelled" };
-      if (!wanted.every((group) => offered.current.includes(group))) return { kind: "changed" };
+      if (ask.kind === "add" ? !offered.current.includes(ask.group) : turns.current !== at)
+        return { kind: "changed" };
       if (Date.now() > until) return { kind: "failed" };
     }
   };
@@ -530,9 +565,7 @@ export function SignInDialog({
                 sends={sends}
                 id={`${id}-${group}`}
                 chosen={chooses ? chosen.includes(group) : null}
-                onChange={(on) =>
-                  setChosen((now) => (on ? [...now, group] : now.filter((each) => each !== group)))
-                }
+                onChange={(on) => choose(group, on)}
               />
             ))}
           </div>

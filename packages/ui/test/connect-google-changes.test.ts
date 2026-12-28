@@ -88,6 +88,14 @@ async function shown(
   return {
     ...{ all, card, button },
     offers: (offer: GoogleOffer | undefined) => act(async () => tree.update(element(offer))),
+    /** The card goes, as while the engine restarts, and is there again with `offer`. */
+    restart: async (offer: GoogleOffer) => {
+      await act(async () =>
+        tree.update(createElement(BridgeProvider, { bridge: host.bridge, children: null })),
+      );
+      expect(all("button")).toEqual([]);
+      await act(async () => tree.update(element(offer)));
+    },
     /** Each choice there is, and whether it is ticked. */
     choices: () =>
       all("input", { type: "checkbox" }).map((node) => [
@@ -269,6 +277,23 @@ describe("Connect Google, as what can be connected changes", () => {
     expect(card.alerts()).toEqual(["Gmail can't be connected here now. Check your choice."]);
   });
 
+  it("#6515: nor is it made again once Gmail went and came back meanwhile: what shows now is asked for", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const card = await signIn({ kind: "connect" }, offering(...BOTH));
+    await card.tick("mail");
+    await card.press("Continue with Google");
+    await card.offers(offering("calendar"));
+    await card.offers(offering(...BOTH));
+    await card.end(0, { kind: "moved" });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    expect(card.asks()).toHaveLength(1);
+    expect(card.choices()).toEqual([
+      ["mail", false],
+      ["calendar", false],
+    ]);
+  });
+
   it("#6515: a sign-in that connected as the offer changed is still taken as connected", async () => {
     const card = await signIn({ kind: "connect" }, offering(...BOTH), [desk()]);
     await card.tick("mail");
@@ -277,6 +302,91 @@ describe("Connect Google, as what can be connected changes", () => {
     await card.end(0, { kind: "connected", connectionId: "desk", reviewed: 1 });
     expect(card.alerts()).toEqual([]);
     expect(card.asks()).toHaveLength(1);
+  });
+});
+
+describe("Signing in again, once the person has left something out", () => {
+  const again: SignInFor = { kind: "reconnect", accountId: "desk" };
+  const calendarOnly = desk({ offered: ["calendar-read"] });
+  const CALENDAR = [{ kind: "reconnect", connectionId: "desk", groups: ["calendar"] }];
+  const left = [
+    ["mail", false],
+    ["calendar", true],
+  ];
+
+  it("#6515: Gmail unticked stays unticked as it goes and comes back, however often, and Continue asks for Calendar alone", async () => {
+    const card = await signIn({ ...again }, offering(...BOTH), [desk()]);
+    await card.tick("mail", false);
+    for (const now of [offering("calendar"), offering(...BOTH), undefined, offering(...BOTH)])
+      await card.offers(now);
+    expect(card.choices()).toEqual(left);
+    expect(card.sent).toEqual([]);
+    await card.press("Continue with Google");
+    expect(card.asks()).toEqual(CALENDAR);
+  });
+
+  it("#6515: Gmail only asked for before, never held, isn't asked for again once unticked", async () => {
+    const card = await signIn({ ...again, asked: ["mail"] }, offering(...BOTH), [calendarOnly]);
+    // As the card opens, what was just asked for is still chosen.
+    expect(card.choices()).toEqual([
+      ["mail", true],
+      ["calendar", true],
+    ]);
+    await card.tick("mail", false);
+    await card.offers(offering("calendar"));
+    await card.offers(offering(...BOTH));
+    expect(card.choices()).toEqual(left);
+    await card.press("Continue with Google");
+    expect(card.asks()).toEqual(CALENDAR);
+  });
+
+  it("#6515: what comes later is ticked only where the account holds it, never for having been asked for", async () => {
+    const holds = await signIn({ ...again }, offering("calendar"), [desk()]);
+    await holds.offers(offering(...BOTH));
+    expect(holds.choices()[0]).toEqual(["mail", true]);
+    const asked = { ...again, asked: ["mail" as const] };
+    const card = await signIn(asked, offering("calendar"), [calendarOnly]);
+    await card.offers(offering(...BOTH));
+    expect(card.choices()).toEqual(left);
+    await card.press("Continue with Google");
+    expect(card.asks()).toEqual(CALENDAR);
+  });
+
+  it("#6515: after a restart the card that comes back still has it unticked, also when Gmail comes back later", async () => {
+    const card = await signIn({ ...again }, offering(...BOTH), [desk()]);
+    await card.tick("mail", false);
+    await card.restart(offering(...BOTH));
+    expect(card.choices()).toEqual(left);
+    await card.restart(offering("calendar"));
+    expect(card.choices()).toEqual([["calendar", true]]);
+    await card.offers(offering(...BOTH));
+    expect(card.choices()).toEqual(left);
+    expect(card.sent).toEqual([]);
+    await card.press("Continue with Google");
+    expect(card.asks()).toEqual(CALENDAR);
+    // A card opened anew starts from what the account holds.
+    const anew = await signIn({ ...again }, offering(...BOTH), [desk()]);
+    expect(anew.choices()[0]).toEqual(["mail", true]);
+  });
+
+  it("#6515: after a restart that took Gmail, a new account's card doesn't choose Calendar in its place", async () => {
+    const card = await signIn({ kind: "connect" }, offering(...BOTH));
+    await card.tick("mail");
+    await card.restart(offering("calendar"));
+    expect(card.choices()).toEqual([["calendar", false]]);
+    expect(card.goes()).toBe(false);
+    expect(card.sent).toEqual([]);
+  });
+
+  it("#6515: ticked again by the person it is asked for, exactly as shown", async () => {
+    const card = await signIn({ ...again }, offering(...BOTH), [desk()]);
+    await card.tick("mail", false);
+    await card.offers(offering("calendar"));
+    await card.offers(offering(...BOTH));
+    await card.tick("mail");
+    await card.tick("calendar", false);
+    await card.press("Continue with Google");
+    expect(card.asks()).toEqual([{ kind: "reconnect", connectionId: "desk", groups: ["mail"] }]);
   });
 });
 
