@@ -1485,6 +1485,9 @@ const missedRun = object<MissedRun>()({
   dueAt: NUMBER,
   timeZone: NAME,
   wallAt: NUMBER,
+  sinceWallAt: NUMBER,
+  days: NUMBER,
+  why: ENUM,
   plan: object<NonNullable<MissedRun["plan"]>>()({ id: BRIEF_ID, name: NAME, until: NUMBER }),
 });
 const limitLowered = object<LimitLowered>()({

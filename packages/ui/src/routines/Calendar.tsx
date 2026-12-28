@@ -10,6 +10,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Note } from "../bots/parts.tsx";
+import { awayLine } from "../background-engine.ts";
 import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
@@ -421,7 +422,14 @@ export function Calendar({
                 {mine.map((chip) => {
                   const bot = ownerOf(bots, chip.routine.botId);
                   const { run } = chip;
-                  const outcome = run && outcomeOf(run, awayWait(workMachines, run));
+                  const outcome =
+                    run &&
+                    outcomeOf(
+                      run,
+                      awayWait(workMachines, run),
+                      null,
+                      awayLine(connection, run.missed),
+                    );
                   const time = timeName(chip.at);
                   const waits = chip.waits ? `, waits for ${bot.name}'s folder` : "";
                   const state = outcome ? `, ${outcome.text}` : chip.running ? ", running" : "";

@@ -17,10 +17,12 @@ import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import {
   isOffered,
+  MISSED_REASONS,
   NOT_OFFERED_LINE,
   PLAN_SKIPPED,
   TEAM_UNCONFIRMED,
   type ChatService,
+  type MissedWhy,
 } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { reworded } from "./words.ts";
@@ -45,6 +47,7 @@ import type {
 import {
   BOT_MIN_EVERY_MS,
   isTooSoonAfter,
+  missedSlots,
   nextRun,
   parseSchedule,
   slotToFire,
@@ -172,10 +175,38 @@ export function clockTime(at: number, timeZone: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (${timeZone})`;
 }
 
-/** The line a run of missed runs leaves in the check-in's task. */
-export function missedLine(checkIn: CheckIn, slot: number): string {
-  const when = clockTime(slot, lineZone(checkIn.schedule));
-  return `The routine "${checkIn.name}" was missed at ${when}.`;
+/** A run nothing ran when it was due, and why, where that is known. */
+type Missed = { slot: number; why?: MissedWhy };
+
+/** The line missed runs leave in the check-in's task: one for all those of a gap. */
+export function missedLine(checkIn: CheckIn, slot: number, since = slot, days = 1): string {
+  const zone = lineZone(checkIn.schedule);
+  const when = clockTime(slot, zone);
+  return since === slot
+    ? `The routine "${checkIn.name}" was missed at ${when}.`
+    : `The routine "${checkIn.name}" was missed on ${days === 1 ? "1 day" : `${days} days`}, from ${clockTime(since, zone)} to ${when}.`;
+}
+
+const missedReason = (missed: Missed | undefined): string =>
+  missed?.why === undefined ? "Its time was missed." : MISSED_REASONS[missed.why];
+
+/** What that line tells of them, oldest first. */
+function missedGap(checkIn: CheckIn, missed: readonly Missed[]) {
+  const [first, last] = [missed[0]!, missed.at(-1)!];
+  const zone = lineZone(checkIn.schedule);
+  const days = new Set(missed.map(({ slot }) => clockTime(slot, zone).slice(0, 10))).size;
+  const why = missed.every((each) => each.why === first.why) ? first.why : undefined;
+  return {
+    text: missedLine(checkIn, last.slot, first.slot, days),
+    fields: {
+      ...missedFields(checkIn, last.slot),
+      ...(missed.length > 1 && {
+        sinceWallAt: missedFields(checkIn, first.slot).wallAt,
+        days,
+      }),
+      ...(why && { why }),
+    },
+  };
 }
 
 function missedFields(checkIn: CheckIn, dueAt: number) {
@@ -222,7 +253,7 @@ const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
  * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
  * limit. `out`: its bot's plan, used up at `at`, when the run came due. `ends`: the turn that only
  * waits for an answer, which gives way to this run where it is the last run's and waits for no approval.
- * `asleep`: the computer slept when a missed run was due.
+ * `missed`: the runs before this one, or with no `slot` up to it, that nothing ran, oldest first.
  */
 function run(
   state: StateView,
@@ -236,15 +267,19 @@ function run(
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
   out?: { plan: PlanOut; at: number },
   ends?: string,
-  asleep = false,
+  missed: readonly Missed[] = [],
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
   const keep = checkIn.target === "one-task";
+  const unrunnable = whyNotRun(state, checkIn);
+  // No subscription is chosen yet, so nothing of it counts as missed.
+  const unchosen = unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!);
+  const gap = unchosen ? [] : missed;
   // A missed run's line goes to the task its runs go to: the kept one, or the latest.
   const reuse = keep
     ? checkIn.taskId
-    : slot === null
+    : slot === null || gap.length > 0
       ? (state.lastRunWithTask(checkIn.id)?.taskId ?? null)
       : null;
   // A task deleted, archived or written in from Slack or Discord since, or one that isn't the
@@ -285,7 +320,17 @@ function run(
     };
     events.push({ kind: "message.sent", taskId: at, payload });
   };
-  const unrunnable = whyNotRun(state, checkIn);
+  // The missed ones have one line, before anything the run itself says or sends.
+  let missedTask: string | null = null;
+  if (gap.length > 0) {
+    const known = taskId !== null;
+    const { text: words, fields: told } = missedGap(checkIn, gap);
+    say(words, told);
+    missedTask = taskId;
+    // A run in a chat of its own leaves the line in the chat it had, or takes one made for it.
+    if (slot !== null && !keep && known) taskId = null;
+  }
+  const lineEvents = events.length;
   let status: RunStatus = "sent";
   let reason: string | null = null;
   let turnId: string | null = null;
@@ -308,17 +353,13 @@ function run(
     unrunnable === undefined &&
     pastLimit === undefined &&
     out === undefined;
-  if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
-    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
-    // It comes first, so nothing of it counts as missed either.
+  if (unchosen) {
+    // Nothing is made for it, as for a failure, but nothing failed.
     status = "skipped-no-subscription";
     reason = unrunnable;
   } else if (slot === null) {
     status = "skipped-missed";
-    reason = asleep ? "The computer was asleep when it was due." : "Its time was missed.";
-    // One line for a run of misses.
-    if (checkIn.lastStatus !== "skipped-missed")
-      say(missedLine(checkIn, due), missedFields(checkIn, due));
+    reason = missedReason(gap.at(-1));
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
@@ -404,10 +445,34 @@ function run(
   if (status === "skipped-run-limit" && pastLimit && checkIn.schedule.kind === "once")
     Object.assign(fields, { weekSkippedSlot: slot, skippedDaily: !pastLimit.week });
   else if (status === "sent" && checkIn.notRun !== undefined) fields.weekSkippedSlot = null;
+  // The missed before it, each a run of its own. Their ids are in the order they were due, as runs
+  // that fired at one time are listed by id: the last is the routine's newest.
+  const earlier = slot === null ? gap.slice(0, -1) : gap;
+  const ids = [...earlier, null].map(newId).sort();
+  // What it says or sends in the chat the line is in comes after the line.
+  const own = events.splice(lineEvents).map((event) => {
+    const { ordinal } = event.payload;
+    return missedTask !== null && event.taskId === missedTask && typeof ordinal === "number"
+      ? { ...event, payload: { ...event.payload, ordinal: ordinal + 1 } }
+      : event;
+  });
+  events.push(...own);
+  for (const [n, each] of earlier.entries()) {
+    const run: Omit<CheckInRun, "firedAt"> = {
+      id: ids[n]!,
+      checkInId: checkIn.id,
+      slot: each.slot,
+      taskId: missedTask,
+      turnId: null,
+      status: "skipped-missed",
+      reason: missedReason(each),
+    };
+    events.push({ kind: "checkin.ran", payload: { checkInId: checkIn.id, run, fields: {} } });
+  }
   const ran: Omit<CheckInRun, "firedAt"> = {
-    id: newId(),
+    id: ids.at(-1)!,
     checkInId: checkIn.id,
-    slot: slot ?? due,
+    slot: slot ?? gap.at(-1)?.slot ?? due,
     taskId,
     turnId,
     status,
@@ -602,6 +667,15 @@ export function restoreBlocked(
   const chat = checkIn.purpose === "brief" && checkIn.target === "one-task" ? checkIn.taskId : null;
   const there = chat === null ? undefined : state.briefOfTask(chat);
   return { full, brief: there?.id === checkIn.id ? undefined : there };
+}
+
+/** Why nothing ran a run due at `slot`, from what `checkin.fire` was told; empty where unknown. */
+function whyMissed({ slept, off }: Payload, slot: number): { why?: MissedWhy } {
+  const sleep = slept as { from: number; to: number } | undefined;
+  if (sleep && slot > sleep.from && slot <= sleep.to) return { why: "asleep" };
+  const began = off as { bootedAt: number; startedAt: number } | undefined;
+  if (!began || slot >= began.startedAt) return {};
+  return { why: slot < began.bootedAt ? "off" : "closed" };
 }
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
@@ -989,7 +1063,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
    * connected, or when `two` computers have connected on its join, and `ends`, the last run's turn
-   * when that only waits for an answer. Its command id is made from the
+   * when that only waits for an answer. `slept` is when the computer last slept, and `off` when it
+   * and the engine started, which tell why a run was missed. Its command id is made from the
    * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
    * nothing.
    */
@@ -1046,8 +1121,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const plan = planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
-    const asleep = command.payload.asleep === true;
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends, asleep);
+    const slots =
+      schedule.kind === "cron" && slot !== due
+        ? missedSlots(schedule, due, slot, command.at, checkIn.lastRunAt)
+        : [];
+    const missed = slots.map((each) => ({ slot: each, ...whyMissed(command.payload, each) }));
+    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends, missed);
   },
 
   /**

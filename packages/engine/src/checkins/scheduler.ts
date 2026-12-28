@@ -52,12 +52,16 @@ export function createCheckInScheduler(options: {
   away?: (botId: string) => { away: string; two?: true } | undefined;
   /** Whether the turn does nothing but wait for an answer, and may end for its routine's next run. */
   mayEnd?: (turnId: string) => boolean;
+  /** When the computer started: a run due before that is missed as it was off (`MISSED_REASONS`). */
+  bootedAt?: number;
 }): CheckInScheduler {
-  const { record, clock, recheckBot, away, mayEnd } = options;
+  const { record, clock, recheckBot, away, mayEnd, bootedAt } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
   /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
   let slept: { from: number; to: number } | undefined;
+  /** When this began to look: nothing of Clawtrate's ran a routine due before it. */
+  let startedAt: number | undefined;
 
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
@@ -82,7 +86,9 @@ export function createCheckInScheduler(options: {
             ...payload,
             ...away?.(botId),
             ...(last !== undefined && mayEnd?.(last) && { ends: last }),
-            ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
+            ...(slept && { slept }),
+            ...(startedAt !== undefined &&
+              bootedAt !== undefined && { off: { bootedAt, startedAt } }),
           },
           at: now,
         });
@@ -93,7 +99,8 @@ export function createCheckInScheduler(options: {
           record.commit({ id: advance, kind: "checkin.advance", payload, at: now });
           continue;
         }
-        const ran = fired.events.find((event) => event.kind === "checkin.ran");
+        // The missed runs it records come before the one it fires.
+        const ran = fired.events.findLast((event) => event.kind === "checkin.ran");
         if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
       } catch (error) {
         lastError = error;
@@ -184,7 +191,9 @@ export function createCheckInScheduler(options: {
   return {
     tick,
     start() {
-      if (cancel === undefined) loop();
+      if (cancel !== undefined) return;
+      startedAt = clock.now();
+      loop();
     },
     stop() {
       cancel?.();

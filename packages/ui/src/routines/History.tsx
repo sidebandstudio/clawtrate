@@ -11,6 +11,7 @@ import {
 } from "@clawtrate/core";
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { awayLine } from "../background-engine.ts";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
@@ -31,10 +32,12 @@ export function outcomeOf(
   run: RoutineRun,
   wait: string | undefined,
   reply: string | null = null,
+  /** Why nothing ran, for a missed one (`awayLine`). */
+  away?: string,
 ): { text: string; tone?: "warn" | "danger" } {
   if (run.waiting) return { text: "Waiting for you", tone: "warn" };
   if (run.status !== "ok") {
-    const { text, mark } = runOutcome(run, true);
+    const { text, mark } = runOutcome(run, true, wait, away);
     return { text, ...(mark === "failed" ? { tone: "danger" as const } : {}) };
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
@@ -65,7 +68,7 @@ export function History({
   onOpen: (run: RoutineHistoryRun) => void;
 }) {
   const bridge = useBridge();
-  const { workMachines } = useClawtrateState();
+  const { workMachines, connection } = useClawtrateState();
   const readKey = `${gateway}:${target}:${bot ?? ""}:${revision}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineHistory", botId: bot, offset: 0 }),
@@ -142,7 +145,7 @@ export function History({
               const owner = ownerOf(run.botId);
               const wait = awayWait(workMachines, run);
               // A run's reply, as its bot began it; else how its turn ended.
-              const outcome = outcomeOf(run, wait, run.summary);
+              const outcome = outcomeOf(run, wait, run.summary, awayLine(connection, run.missed));
               // Pages follow the time recorded. A miss may have been due on an earlier day.
               const earlier =
                 run.skip === "missed" &&

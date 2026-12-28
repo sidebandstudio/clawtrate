@@ -24,6 +24,8 @@ import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 // decides when to read again.
 const reads = vi.hoisted(() => ({
   calendar: undefined as unknown,
+  /** History's page, and a routine's own runs. */
+  runs: undefined as unknown,
   sent: [] as BridgeCommand[],
   keyed: false,
 }));
@@ -35,7 +37,9 @@ vi.mock("../src/routines/read.ts", async (actual) => {
       if (key === null) return [{ status: "loading" }, () => {}];
       const before = reads.sent.length;
       void read();
-      const value = reads.sent[before]?.type === "readCalendarRuns" ? reads.calendar : undefined;
+      const type = reads.sent[before]?.type;
+      const listed = type === "readRoutineHistory" || type === "readRoutineRuns";
+      const value = type === "readCalendarRuns" ? reads.calendar : listed ? reads.runs : undefined;
       if (value instanceof Error) return [{ status: "error", error: value.message }, () => {}];
       return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
     },
@@ -180,11 +184,65 @@ const week = (calendar: unknown, routines = [figs], nav = WEEK, bots?: Bot[]) =>
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   reads.sent = [];
+  reads.runs = undefined;
   reads.keyed = false;
   return () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
   };
+});
+
+describe("#6703: a computer off for three mornings", () => {
+  // All three decided when it was back, Wednesday evening, with another routine's run after them.
+  const missed = [16, 15, 14].map((day) =>
+    run({
+      ...{ runId: `missed-${day}`, runAt: at(16, 18), dueAt: at(day, 8, 15) },
+      ...{ status: "skipped", skip: "missed", missed: "off" },
+      error: "The computer was off when it was due.",
+    }),
+  );
+  const WORDS = "Didn't run: this Mac was off";
+
+  it("#6703: Calendar has each morning on its own day, History has all three, and both say the computer was off", () => {
+    const html = week({ runs: missed, partial: false, ids: ["r1"] });
+    for (const day of ["Mon Dec 14", "Tue Dec 15", "Wed Dec 16"])
+      expect(html).toContain(`aria-label="Water the figs, Otto, ${day} 8:15 AM, ${WORDS}"`);
+    const later = run({ runId: "later", runAt: at(16, 19), dueAt: at(16, 19), turn: "done" });
+    const named = [later, ...missed].map((each) => ({
+      ...{ ...each, name: "Water the figs", botId: "otto" },
+    }));
+    reads.runs = { runs: named, nextOffset: null };
+    const history = week(undefined, [figs], { ...ROUTINES_HOME, mode: "history" });
+    const rows = [...history.matchAll(/data-testid="history-row" aria-label="([^"]*)"/gu)];
+    expect(rows.map(([, label]) => label)).toEqual([
+      "Water the figs, Otto, Yesterday 7:00 PM, Done",
+      `Water the figs, Otto, Yesterday Due 8:15 AM, ${WORDS}`,
+      `Water the figs, Otto, Due Dec 15 8:15 AM, ${WORDS}`,
+      `Water the figs, Otto, Due Dec 14 8:15 AM, ${WORDS}`,
+    ]);
+  });
+
+  it("#6703: the routine's own runs name each morning, and one opened says it didn't run", () => {
+    reads.runs = { runs: missed, nextOffset: null };
+    const list = week(undefined, [figs], { ...ROUTINES_HOME, routine: "r1" });
+    for (const when of ["due yesterday 8:15 AM", "due Dec 15 8:15 AM", "due Dec 14 8:15 AM"])
+      expect(list).toContain(`aria-label="${when}, ${WORDS}"`);
+    const one = week(undefined, [figs], { ...ROUTINES_HOME, routine: "r1", run: missed[1]! });
+    expect(one).toContain("Otto · Due Dec 15 8:15 AM");
+    expect(one).toContain("<strong>Didn't run</strong>");
+    expect(one).toContain('<p data-testid="run-summary">This Mac was off.</p>');
+  });
+
+  it("#6703: a missed run says asleep, or Clawtrate closed, and names the machine the bots live on", () => {
+    const words = (over: Partial<RoutineRun>) => {
+      const { missed: _, ...unknown } = missed[0]!;
+      const html = week({ runs: [run({ ...unknown, ...over })], partial: false, ids: ["r1"] });
+      return /<small>(Didn't run[^<]*)<\/small>/u.exec(html)?.[1];
+    };
+    expect(words({ missed: "asleep" })).toBe("Didn't run: this Mac was asleep");
+    expect(words({ missed: "closed" })).toBe("Didn't run: Clawtrate was closed");
+    expect(words({})).toBe("Didn't run: this Mac was asleep or Clawtrate was closed");
+  });
 });
 
 describe("#6385: Calendar's past runs", () => {

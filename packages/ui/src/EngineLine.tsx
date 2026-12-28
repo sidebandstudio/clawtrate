@@ -9,7 +9,7 @@
 // here from a note that opens its Settings (`BotMovedLine`).
 import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
 import { botMovedLine } from "@clawtrate/engine/ask-words";
-import { awayWords } from "./background-engine.ts";
+import { awayLine } from "./background-engine.ts";
 import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
@@ -126,7 +126,7 @@ export function MissedRunLine({
   const words = missedRunWords(
     line,
     now,
-    `${connection.computer ?? "this computer"} ${awayWords(connection)}`,
+    awayLine(connection, line.why),
     plan && {
       plan: account ? providerName(account, accounts) : plan.name,
       // The clock alone on the day it was due, however much later the line is read.

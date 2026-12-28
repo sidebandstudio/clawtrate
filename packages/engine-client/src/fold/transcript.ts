@@ -23,6 +23,7 @@ import {
   type LimitLowered,
   type MissedRun,
   type RoutineMade,
+  MISSED_WHYS,
   MAX_HISTORY_ITEMS,
   MAX_REACTION_NAMES,
   MAX_REACTIONS_PER_MESSAGE,
@@ -701,7 +702,7 @@ const settingChangeOf = ({
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun === undefined) return null;
-  const { kind, name, dueAt, timeZone, wallAt, plan } = missedRun;
+  const { kind, name, dueAt, timeZone, wallAt, plan, sinceWallAt, days, why } = missedRun;
   const out =
     kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
       ? { id: plan.id, name: plan.name, until: plan.until }
@@ -716,6 +717,10 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     dueAt: dueAt >= 0 ? date(dueAt) : null,
     timeZone: words(timeZone),
     wallAt: date(wallAt),
+    ...(isCount(sinceWallAt) &&
+      date(sinceWallAt) !== null &&
+      isCount(days) && { sinceWallAt, days }),
+    ...(why !== undefined && MISSED_WHYS.includes(why) && { why }),
     ...(out && { plan: out }),
   };
 }

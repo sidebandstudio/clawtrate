@@ -62,6 +62,9 @@ export const ROUTINE_SKIPS = [
   "plan-out",
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
+/** Why nothing ran a routine when it was due, where the engine knows: `closed`, Clawtrate was. */
+export const MISSED_WHYS = ["off", "asleep", "closed"] as const;
+export type MissedWhy = (typeof MISSED_WHYS)[number];
 /**
  * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine
  * could not start it (its bot wasn't ready, its agent can't run here), its reason the engine's own
@@ -237,6 +240,8 @@ export type RoutineRun = {
   status: "ok" | "error" | "skipped" | "other";
   /** On the engine, for a skipped run: why. */
   skip?: RoutineSkip;
+  /** On the engine, for a missed run (`skip`): why, where it knows. */
+  missed?: MissedWhy;
   /** On the engine: its computer disconnected first, so how it went isn't known; `error` says so. */
   cutOff?: true;
   completion: "succeeded" | "failed" | "unknown" | null;

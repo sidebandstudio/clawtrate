@@ -45,6 +45,7 @@ async function missedAndRecovered(page: Page) {
         dueAt: Date.parse(due),
         status: "skipped",
         skip: "missed",
+        missed: "asleep",
         error: "The computer was asleep when it was due.",
         sessionKey: null,
       };
@@ -120,8 +121,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = page.getByTestId("routines-view");
       await view.getByRole("button", { name: "History", exact: true }).click();
       const rows = view.getByTestId("history-row");
-      const reason = "The computer was asleep when it was due.";
-      const skipped = `Skipped: ${reason}`;
+      const skipped = "Didn't run: this Mac was asleep";
       const name = "Morning digest, Marlow, Today";
       await expect(rows).toHaveCount(2);
       await expect(rows.first()).toHaveAccessibleName(`${name} 8:45 AM, Done`);
@@ -135,8 +135,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const title = view.locator(".r-titles");
       await expect(title.getByRole("heading")).toHaveText("Morning digest");
       await expect(title).toContainText("Marlow · Due today 8:15 AM");
-      await expect(view.getByTestId("run-not-kept")).toContainText("Skipped");
-      await expect(view.getByTestId("run-summary")).toHaveText(reason);
+      await expect(view.getByTestId("run-not-kept")).toContainText("Didn't run");
+      await expect(view.getByTestId("run-summary")).toHaveText("This Mac was asleep.");
       await capture("detail");
 
       await view.getByRole("button", { name: "Back to Morning digest, all runs" }).click();

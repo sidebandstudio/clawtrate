@@ -13,6 +13,7 @@ import {
   type BotHome,
   type ClawtrateState,
   type ConnectionState,
+  type MissedWhy,
   letInWay,
   type LetInWay,
 } from "@clawtrate/core";
@@ -549,6 +550,15 @@ export const awayWords = (connection: ConnectionState): string =>
   connection.scopes.includes("owner") && botsInApp(connection)
     ? "was asleep or Clawtrate was closed"
     : "was away";
+/** Why nothing ran at a routine's time, as a sentence says it after a colon: `why` where it is known. */
+export function awayLine(connection: ConnectionState, why?: MissedWhy): string {
+  const computer = connection.computer ?? "this computer";
+  if (why === "closed")
+    return botsInApp(connection)
+      ? "Clawtrate was closed"
+      : `Clawtrate wasn't running on ${computer}`;
+  return `${computer} ${why === undefined ? awayWords(connection) : `was ${why}`}`;
+}
 /** What the foot says while an update of it goes on, the app on it: null else. */
 export const backgroundUpdating = ({
   backgroundEngine: engine,

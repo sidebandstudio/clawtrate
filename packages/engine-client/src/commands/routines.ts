@@ -13,6 +13,7 @@ import {
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
+  MISSED_WHYS,
   onlyOthers,
   randomId,
   ROUTINE_FAILURES,
@@ -33,7 +34,12 @@ import {
   type RoutineTeamCheck,
   type RoutineWrite,
 } from "@clawtrate/core";
-import { PLAN_SKIPPED, routineRunReason, WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import {
+  MISSED_REASONS,
+  PLAN_SKIPPED,
+  routineRunReason,
+  WEEK_SKIPPED,
+} from "@clawtrate/engine/wire";
 import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -319,6 +325,8 @@ export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
+  const missed =
+    skip === "missed" ? MISSED_WHYS.find((why) => MISSED_REASONS[why] === run.reason) : undefined;
   const due = dueOf(run);
   return {
     jobId: run.checkInId,
@@ -328,6 +336,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     ...(skip === undefined ? {} : { skip }),
+    ...(missed === undefined ? {} : { missed }),
     ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
     completion: null,
     error: routineRunReason(failedTurn ? (run.turn?.failureMessage ?? null) : run.reason),
