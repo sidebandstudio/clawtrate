@@ -1266,9 +1266,7 @@ function endedOnNo(
     messages.some((message) => message.turnId === turn.id && message.createdAt >= at) ||
     work.some(
       (item) =>
-        item.kind !== "thinking" &&
-        !closed.has(item.id) &&
-        item.ordinal > (step?.ordinal ?? -1),
+        item.kind !== "thinking" && !closed.has(item.id) && item.ordinal > (step?.ordinal ?? -1),
     ) ||
     requests.some((request) => drawnAs(request) === "question" && request.createdAt >= at);
   if (wentOn) return undefined;

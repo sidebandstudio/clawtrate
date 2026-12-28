@@ -178,10 +178,7 @@ const openQuestions = (cwd: string) => `/permission?directory=${encodeURICompone
 const askedAbout = (list: unknown, id: string, callId: string) =>
   (Array.isArray(list) ? list : []).filter(
     (each): each is Record<string, unknown> =>
-      isRecord(each) &&
-      each.sessionID === id &&
-      isRecord(each.tool) &&
-      each.tool.callID === callId,
+      isRecord(each) && each.sessionID === id && isRecord(each.tool) && each.tool.callID === callId,
   );
 
 /** Where `asked`, one of its open questions, is answered. */

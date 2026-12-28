@@ -106,11 +106,12 @@ it("#6832: options that aren't one yes and one no stay the agent's own, and no o
   const here = { optionId: "decline", name: "Allow here", kind: "allow_once" };
   void acp.ask("session/request_permission", asks("c1", [ONCE, here, REJECT]), 1);
   await flush();
-  expect(heard.of("request").at(-1)!.options.map(({ id }) => id)).toEqual([
-    "once",
-    "decline",
-    "reject",
-  ]);
+  expect(
+    heard
+      .of("request")
+      .at(-1)!
+      .options.map(({ id }) => id),
+  ).toEqual(["once", "decline", "reject"]);
   void acp.ask("session/request_permission", asks("c2"), 2);
   await flush();
   for (const optionId of ["once", "reject", "always", "constructor", "allow_always"])
@@ -128,7 +129,12 @@ it("#6832: a yes and a no under one id can't be told apart, so only a no is offe
   const twice = [ONCE, { ...REJECT, optionId: "once" }];
   const reply = acp.ask("session/request_permission", asks("c1", twice), 1);
   await flush();
-  expect(heard.of("request").at(-1)!.options.map(({ id }) => id)).toEqual(["decline"]);
+  expect(
+    heard
+      .of("request")
+      .at(-1)!
+      .options.map(({ id }) => id),
+  ).toEqual(["decline"]);
   await session.respond(NO);
   expect((await reply).result).toEqual(CANCELLED);
 });
