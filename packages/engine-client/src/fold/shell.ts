@@ -118,6 +118,13 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
+    ...(bot.settledMac !== undefined && {
+      settledMac: bot.settledMac.map(({ id, title, createdAt }) => ({
+        key: id,
+        title: titleOf(title),
+        createdAt,
+      })),
+    }),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
     ...(needsModel(bot) && { needsModel: true as const }),

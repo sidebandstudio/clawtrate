@@ -593,6 +593,70 @@ describe("the main process's own part of a quit", () => {
   });
 });
 
+describe("#6835: Take control in the menu bar", () => {
+  /** Otto's first task has this Mac, on a connection that may take control of it. */
+  function using(task: Partial<Task> = {}, connection: object = {}) {
+    const state = engine({ Otto: ["running"], Pip: ["running"] });
+    Object.assign(state.connection, { scopes: ["read", "operate", "owner"], ...connection });
+    Object.assign(state.tasksByBot.Otto![0]!, { usesMac: true, ...task });
+    return state;
+  }
+
+  it("#6835: it is offered only while a bot has this Mac, and says what the bot's task says", () => {
+    expect(words(using())?.control).toEqual({ paused: false });
+    expect(words(using({ macPaused: true }))?.control).toEqual({ paused: true });
+    const without = using({ macPaused: true });
+    delete without.tasksByBot.Otto![0]!.usesMac;
+    expect(words(without)).not.toHaveProperty("control");
+  });
+
+  it.each([
+    ["without the owner's scope", { scopes: ["read", "operate", "manage"] }],
+    ["where the Mac can't be watched", { macAccessOnly: true }],
+    ["on a screen that is only watched", { virtualScreen: true }],
+    ["once the engine is gone", { status: "disconnected" }],
+  ])(
+    "#6835: who can't press it in the computer view isn't offered it here: %s",
+    (_, connection) => {
+      expect(words(using({}, connection))).not.toHaveProperty("control");
+    },
+  );
+
+  it("#6835: a background bot's use of the Mac offers none, as its computer view doesn't", () => {
+    const bar = menuBarOf("darwin", engine({}), { client: { state: using() }, joined: true });
+    expect(bar).not.toBeNull();
+    expect(bar).not.toHaveProperty("control");
+  });
+
+  it("#6835: one line under the bot's name takes control and, in the same place, gives it back", () => {
+    const press = vi.fn();
+    const stop = vi.fn();
+    const bot = { kind: "bot", name: "Otto", stop } as const;
+    const lines = (paused: boolean, actor: Parameters<typeof computerMenuTemplate>[0] = bot) =>
+      computerMenuTemplate(actor, [], { paused, press }) as { label: string; click?(): void }[];
+    expect(lines(false).map(({ label }) => label)).toEqual([
+      "Otto is using this Mac",
+      "Take control",
+      "Stop computer use",
+    ]);
+    expect(lines(true).map(({ label }) => label)).toEqual([
+      "Otto is paused on this Mac",
+      "Watching",
+      "Stop computer use",
+    ]);
+    lines(false)[1]!.click!();
+    lines(true)[1]!.click!();
+    expect(press.mock.calls).toEqual([[true], [false]]);
+    // A paired device at the Mac isn't a bot to take it from.
+    const desk = { kind: "controlling", name: "Desk", stop } as const;
+    expect(lines(false, desk).map(({ label }) => label)).toEqual([
+      "Desk is controlling this Mac",
+      "Stop computer use",
+    ]);
+    expect(stop).not.toHaveBeenCalled();
+  });
+});
+
 it("#4626: while a bot waits for the person, the Mac's menu says so and keeps Stop", () => {
   const stop = vi.fn();
   const waiting = { kind: "bot", name: "Otto", waiting: true, stop } as const;

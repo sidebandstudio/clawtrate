@@ -950,6 +950,28 @@ describe("#6463: Settings › Computer use says where a task still has access", 
     expect(everywhere.find("computer-use-tasks")).toEqual([]);
   });
 
+  it("#6608: a settled task with access is listed after the open ones and counted, with Remove alone", async () => {
+    const settledMac = [{ key: "Old", title: "Note", createdAt: 1_000 }];
+    const shown = await page(withTasks([NOTE], {}, { settledMac }));
+    expect(line(shown)).toContain("Asks, except in 2 tasks");
+    expect(shown.text(shown.find("computer-use-task-Old")[0]!)).toContain(
+      "June may use this Mac in this settled task, started ",
+    );
+    expect(remove(shown, "Old").map((each) => shown.text(each))).toEqual([W.remove]);
+    await act(async () => {
+      (remove(shown, "Old")[0]!.props.onClick as () => void)();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(shown.calls).toMatchObject([{ type: "endTaskMac", key: "Old" }]);
+    // Alone it is still found, and gone once its bot is allowed everywhere.
+    const only = await page(withTasks([PLAN], {}, { settledMac }));
+    expect(shown.text(only.find("computer-use-tasks")[0]!)).toBe(
+      "NoteJune may use this Mac in this settled task.Remove",
+    );
+    const everywhere = await page(withTasks([], {}, { settledMac, canUseMac: true }));
+    expect(everywhere.find("computer-use-tasks")).toEqual([]);
+  });
+
   it("#6463: an engine that can't end one task's access is shown with what it says and no Remove", async () => {
     const shown = await page(withTasks([NOTE], { macTaskAccess: false }));
     expect(shown.text(shown.find("computer-use-tasks")[0]!)).toBe(

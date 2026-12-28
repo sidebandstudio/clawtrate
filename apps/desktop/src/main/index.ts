@@ -2301,6 +2301,11 @@ async function startInterface(): Promise<void> {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
+        // What the computer view's button sends. The menu then says what the engine answers.
+        control: (take) => {
+          const own = thisMac as (HostClient & Partial<Pick<EngineClient, "call">>) | null;
+          void own?.call?.("computer.control", { take }).catch(() => {});
+        },
       });
     refreshMenuBar = refresh;
     if (thisMac) batchSnapshots(thisMac.store.subscribe, refresh);

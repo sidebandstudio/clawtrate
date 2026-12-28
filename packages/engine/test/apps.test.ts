@@ -715,6 +715,29 @@ describe("undo", () => {
     expect(s.activity(appId).changes.map(({ title }) => title)).toEqual(["Rest", "set", "Squat"]);
   });
 
+  it("#6634: activity uses the defaults in effect at the time of each edit", async () => {
+    const s = await appSetUp();
+    const note = { key: "note", label: "Note", type: "text" };
+    const appId = s.make({ collections: [{ ...SETS, fields: [...SETS.fields, note] }] });
+    s.add(appId, "a", { note: null });
+    s.add(appId, "b", {});
+    expect(s.write(appId, set("a", { note: "Rest" }, { note: null })).error).toBeNull();
+    const fields = [{ key: "note", required: true, default: "Rest" }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    expect(s.write(appId, set("b", { note: "Go" }, { note: "Rest" })).error).toBeNull();
+    s.ok("app.undo", { appId, change: s.activity(appId).changes[0]!.change });
+    expect(
+      s
+        .activity(appId)
+        .changes.slice(0, 3)
+        .map((c) => c.fields),
+    ).toMatchObject([
+      [{ label: "Note", before: "Go", value: "Rest" }],
+      [{ label: "Note", before: "Rest", value: "Go" }],
+      [{ label: "Note", before: null, value: "Rest" }],
+    ]);
+  });
+
   it("#6634: activity names the leading values and shows the reverse change after Undo", async () => {
     const s = await appSetUp();
     const appId = s.make();

@@ -95,6 +95,8 @@ const recorded = vi.hoisted(() => ({
   ask: vi.fn<() => number>(),
   tasks: {} as Record<string, Task[]>,
   store: null as Store<ClawtrateState> | null,
+  /** What the app asks of its own engine by itself. */
+  engineCall: vi.fn<(kind: string, payload: object) => Promise<unknown>>(),
   /** Set by a test: the window's session with the engine. */
   session: null as object | null,
   /** What the app does when macOS posts each of its own notifications. */
@@ -448,6 +450,7 @@ vi.mock("../src/host/runtime.ts", async () => {
             },
             store,
             handlingEvent: () => false,
+            call: recorded.engineCall,
             readNow: () => null,
             stop() {},
             setSetup() {},
@@ -2242,6 +2245,63 @@ describe("a Mac session in the menu bar", () => {
     expect(recorded.trayCreated).toBe(1);
     expect(recorded.quits).toBe(0);
     expect(perform).not.toHaveBeenCalled();
+  });
+
+  /** The engine's row of Otto's task, on the app's own connection to it. */
+  async function ottoHas(mac: Partial<Task>) {
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected", scopes: ["owner"] },
+      tasksByBot: { a: [{ key: "one", botId: "a", status: "running", ...mac } as Task] },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const top = () => labels()!.slice(0, 3);
+  const USING = ["Otto is using this Mac", "Take control", "Stop computer use"];
+  const PAUSED = ["Otto is paused on this Mac", "Watching", "Stop computer use"];
+
+  it("#6835: with another app in front, Take control and Watching are one call each, and the menu says only what the engine answered", async () => {
+    recorded.tasks = { a: [] };
+    recorded.engineCall.mockReset().mockResolvedValue(true);
+    const { window, host } = await session();
+    const stop = vi.fn();
+    await ottoHas({ usesMac: true });
+    // No bot is at this Mac yet, as far as the Mac's own host knows.
+    expect(labels()).not.toContain("Take control");
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    expect(top()).toEqual(USING);
+    window.minimized = true;
+    window.listeners.get("minimize")!();
+    click("Take control")();
+    expect(recorded.engineCall.mock.calls).toEqual([["computer.control", { take: true }]]);
+    expect(top()).toEqual(USING);
+    await ottoHas({ usesMac: true, macPaused: true });
+    expect(top()).toEqual(PAUSED);
+    click("Watching")();
+    expect(recorded.engineCall.mock.calls.slice(1)).toEqual([
+      ["computer.control", { take: false }],
+    ]);
+    await ottoHas({ usesMac: true });
+    expect(top()).toEqual(USING);
+    host.activity!(null);
+    await ottoHas({});
+    expect(labels()).not.toContain("Take control");
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("#6835: Take control in a menu that was open as the bot's use of the Mac ended does nothing", async () => {
+    recorded.tasks = { a: [] };
+    recorded.engineCall.mockReset().mockResolvedValue(true);
+    const { host } = await session();
+    await ottoHas({ usesMac: true });
+    host.activity!({ kind: "bot", name: "Otto", stop: vi.fn() });
+    await menu("menu-will-show");
+    const press = click("Take control");
+    host.activity!(null);
+    press();
+    expect(recorded.engineCall).not.toHaveBeenCalled();
+    await menu("menu-will-close");
+    expect(labels()).not.toContain("Take control");
   });
 
   /** The person opens the item's menu, or it closes, as macOS tells it. */

@@ -1232,6 +1232,9 @@ export const PROJECT: Record<string, Projector> = {
           ? { t3Code: payload.t3Code }
           : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.routineTarget === "one-task" || payload.routineTarget === "new-task"
+          ? { routineTarget: payload.routineTarget }
+          : {}),
         ...(payload.toBot == null
           ? {}
           : { toBot: payload.toBot as NonNullable<AgentRequest["toBot"]> }),
