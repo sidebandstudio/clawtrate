@@ -195,8 +195,13 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
       const download = page.waitForEvent("download");
       await history.getByRole("button", { name: `Save ${format}` }).click();
       const text = await readFile(await (await download).path(), "utf8");
-      if (format === "JSON") expect(JSON.parse(text).records).toHaveLength(7);
-      else expect(text.match(/"Squat"/g)).toHaveLength(7);
+      if (format === "JSON") {
+        const { records } = JSON.parse(text);
+        expect(records).toHaveLength(7);
+        expect(records).toMatchObject(
+          Array.from({ length: 7 }, () => ({ values: { unit: "kg" } })),
+        );
+      } else expect(text.match(/"Squat"/g)).toHaveLength(7);
     }
     await page.keyboard.press("Escape");
     await more("Delete…");

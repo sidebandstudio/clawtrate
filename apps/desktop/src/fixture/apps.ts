@@ -361,11 +361,22 @@ function answer(
         ...{ collections: app.collections, access: app.access, recordCount: app.records.size },
         versions: Array.from({ length: app.versions }, (_, i) => ({
           n: app.versions - i,
-          note: i ? "Log sets by exercise" : "Show a chart for each exercise",
+          note:
+            appId === "app-workouts"
+              ? i
+                ? "Log sets by exercise"
+                : "Show a chart for each exercise"
+              : "",
           madeAt: listed!.updatedAt - i * 7 * 86_400_000,
           state: "used" as const,
           current: app.versions - i === listed!.version,
-          madeBy: { kind: "bot" as const, botId: "pip", name: "Pip" },
+          madeBy: app.values
+            ? you
+            : {
+                kind: "bot" as const,
+                botId: listed!.botId,
+                name: state().bots.find((bot) => bot.id === listed!.botId)!.name,
+              },
         })),
         ...(app.values && { values: app.values }),
       } satisfies AppDetail);

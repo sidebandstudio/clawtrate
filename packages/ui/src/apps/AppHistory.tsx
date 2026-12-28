@@ -307,50 +307,52 @@ export function AppHistory({
     );
   };
   return (
-    <Dialog kind="create" labelledBy="a-history-title" onClose={onClose} testId="app-history">
-      <div className="b-sheet a-history">
-        <header className="b-head">
-          <h2 ref={title} id="a-history-title" tabIndex={-1}>
-            {page}
-          </h2>
-          <button
-            type="button"
-            className={phone ? "icon-button b-back" : "icon-button b-close"}
-            data-variant="quiet"
-            aria-label={phone ? "Back" : "Close"}
-            onClick={onClose}
-          >
-            {phone ? <BackIcon /> : <CloseIcon />}
-          </button>
-        </header>
-        <div className="b-body">
-          {connected && error && (
-            <div className="a-event" role="alert">
-              <p className="form-error">{error}</p>
-              {!data && (
-                <button
-                  type="button"
-                  className="button"
-                  data-size="sm"
-                  onClick={() => {
-                    title.current?.focus();
-                    setError("");
-                    refresh();
-                  }}
-                >
-                  Try again
-                </button>
-              )}
-            </div>
-          )}
-          {connected && !error && notice && (
-            <p className="a-access-line" role="status">
-              {notice}
-            </p>
-          )}
-          {content()}
+    <>
+      <Dialog kind="create" labelledBy="a-history-title" onClose={onClose} testId="app-history">
+        <div className="b-sheet a-history">
+          <header className="b-head">
+            <h2 ref={title} id="a-history-title" tabIndex={-1}>
+              {page}
+            </h2>
+            <button
+              type="button"
+              className={phone ? "icon-button b-back" : "icon-button b-close"}
+              data-variant="quiet"
+              aria-label={phone ? "Back" : "Close"}
+              onClick={onClose}
+            >
+              {phone ? <BackIcon /> : <CloseIcon />}
+            </button>
+          </header>
+          <div className="b-body">
+            {connected && error && (
+              <div className="a-event" role="alert">
+                <p className="form-error">{error}</p>
+                {!data && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    onClick={() => {
+                      title.current?.focus();
+                      setError("");
+                      refresh();
+                    }}
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+            {connected && !error && notice && (
+              <p className="a-access-line" role="status">
+                {notice}
+              </p>
+            )}
+            {content()}
+          </div>
         </div>
-      </div>
+      </Dialog>
       {purge && manages && connected && (
         <Confirm
           title={`Delete “${purge.name}” for good?`}
@@ -360,6 +362,6 @@ export function AppHistory({
           onAction={() => recover(purge, true)}
         />
       )}
-    </Dialog>
+    </>
   );
 }
