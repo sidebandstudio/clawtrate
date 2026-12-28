@@ -43,6 +43,19 @@ let deleted = env.FAKE_DELETED !== undefined;
 let endCommand;
 /** The open question of a turn that wants to read a file. */
 let reading;
+/** The open question of a turn that wants to run a command, and the reason it was refused with. */
+let wanting;
+const COMMAND = { toolCallId: "call-1", title: "bash", kind: "execute" };
+/** Ends the command's turn: with nothing more said after a no that came without a reason. */
+const settle = (ran, words) => {
+  const status = ran ? "completed" : "failed";
+  const update = { sessionUpdate: "tool_call_update", ...COMMAND, status };
+  send({ method: "session/update", params: { sessionId: SESSION, update } });
+  if (words) say(words);
+  wanting = undefined;
+  for (const each of answers.keys()) send({ id: each, result: { stopReason: "end_turn" } });
+  answers.clear();
+};
 const FREE = {
   reason: "free_tier_limit",
   provider: "opencode",
@@ -113,6 +126,14 @@ if (given("port") !== undefined) {
       say(`${reply}: ${message}`);
       says[url.pathname] = true;
     }
+    if (wanting && url.pathname === "/permission") says[url.pathname] = [wanting];
+    if (wanting && url.pathname === "/permission/per_1/reply" && request.method === "POST") {
+      const pieces = [];
+      for await (const piece of request) pieces.push(piece);
+      const { reply, message } = JSON.parse(Buffer.concat(pieces).toString("utf8"));
+      settle(reply !== "reject", message && `Going on without it. Told: ${message}`);
+      says[url.pathname] = true;
+    }
     const said = says[url.pathname];
     if (said === undefined && url.pathname.startsWith("/session/")) {
       const none = { name: "NotFoundError", data: { message: "Session not found" } };
@@ -127,7 +148,13 @@ if (given("port") !== undefined) {
 
 const answers = new Map();
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method, params } = JSON.parse(line);
+  const { id, method, params, result } = JSON.parse(line);
+  if (id === "want") {
+    // As OpenCode does with an answer to a question that is over already: nothing.
+    if (!wanting) return;
+    const ran = result?.outcome?.optionId === "once";
+    return settle(ran, ran && "It ran.");
+  }
   if (id === "read") {
     reading = undefined;
     for (const each of answers.keys()) send({ id: each, result: { stopReason: "end_turn" } });
@@ -213,6 +240,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const options = [{ optionId: "reject", kind: "reject_once", name: "Reject" }];
       const asks = { sessionId: SESSION, toolCall, options };
       send({ id: "read", method: "session/request_permission", params: asks });
+    } else if (words.includes("wants a command")) {
+      wanting = { id: "per_1", sessionID: SESSION, permission: "bash", patterns: ["ls beds"] };
+      wanting.tool = { callID: "call-1" };
+      const toolCall = { ...COMMAND, rawInput: { command: "ls beds" } };
+      const update = { sessionUpdate: "tool_call", ...toolCall, status: "pending" };
+      send({ method: "session/update", params: { sessionId: SESSION, update } });
+      const options = [
+        { optionId: "once", kind: "allow_once", name: "Allow once" },
+        { optionId: "always", kind: "allow_always", name: "Always allow" },
+        { optionId: "reject", kind: "reject_once", name: "Reject" },
+      ];
+      const asks = { sessionId: SESSION, toolCall, options };
+      send({ id: "want", method: "session/request_permission", params: asks });
     } else if (words.includes("is deleted after this")) {
       end();
       deleted = true;

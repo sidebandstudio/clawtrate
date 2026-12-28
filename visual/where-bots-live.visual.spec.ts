@@ -433,7 +433,7 @@ for (const size of SIZES) {
       await expect(agentRow("copilot")).toContainText(
         "Needs a GitHub account with Copilot, free or paid.",
       );
-      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
       expect(await calls(page)).toEqual([]);
       await picture(page, `engine-first-run-setup-choices-dark-${size.name}.png`);
     });
@@ -486,8 +486,8 @@ for (const theme of ["dark", "light"] as const) {
         // Several to choose from: none is picked for the person.
         await expect(mainButtons(page)).toHaveCount(0);
         await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
-        // Each machine's own button goes on, so the page has no Start that could never turn on.
-        await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+        // Each machine's own button goes on, so the page has no main button that could never turn on.
+        await expect(shown.getByRole("button", { name: "Set up your first bot" })).toHaveCount(0);
         // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
         const middle = async (box: Locator) => {
           const { x, width } = (await box.boundingBox())!;

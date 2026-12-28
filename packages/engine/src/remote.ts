@@ -1337,7 +1337,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         ended,
         answered,
       ).then(
-        () => {},
+        (value) => value,
         (error: unknown) => {
           if (unanswered(error)) {
             closeThere();
@@ -1448,7 +1448,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           undefined,
           remote.calls.signal,
         ).then(() => {}),
-      respond: (answer) => ask("respond", answer),
+      respond: async (answer) => {
+        // A machine from before it says which answers its program has says nothing.
+        const { given } = ((await ask("respond", answer)) ?? {}) as { given?: unknown };
+        return Array.isArray(given) ? given.filter(isText) : undefined;
+      },
       async close() {
         if (state.status === "closed") return;
         // Its turn and tool calls end here at once, whatever the machine answers.

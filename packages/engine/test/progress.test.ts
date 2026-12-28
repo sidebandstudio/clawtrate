@@ -341,7 +341,16 @@ describe("progress notes", () => {
     expect(
       await answer([ask, reply, { type: "end", outcome: "failed", failure: { kind: "other" } }]),
     ).toBeUndefined();
-    expect(await answer([{ ...ask, secret: true }, reply])).toBeUndefined();
+    // The answer to a secret one is in no message at all.
+    const secret = await played(
+      [{ ...ask, secret: true }, reply],
+      undefined,
+      (_kind, _send, press) => {
+        press("north");
+      },
+    );
+    expect(secret.words).toEqual([{ text: "Watered the north bed.", progress: undefined }]);
+    expect(secret.messages.filter((message) => message.answers)).toEqual([]);
     // A program may end without closing a stream as the scripted agent normally does.
     const settle = vi.spyOn(OpenWork.prototype, "settle").mockReturnValue([]);
     onTestFinished(() => {

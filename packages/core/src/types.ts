@@ -500,6 +500,9 @@ export type BotClosedTo = "all" | readonly string[];
  */
 export type JobsOn = { id: string; removed?: { agent: string; name: string }; tasks: string[] };
 
+/** A settled task that keeps its own yes to the engine's Mac: what tells it from another. */
+export type SettledMacTask = { key: string; title: string; createdAt: number };
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
@@ -622,6 +625,11 @@ export type Bot = {
   jobsOn?: JobsOn[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /**
+   * On the engine, its archived tasks whose own yes to the Mac still stands, the last archived
+   * first; absent when none, and to a device that may not change that.
+   */
+  settledMac?: SettledMacTask[];
   /**
    * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
    * engine's own computer.
@@ -915,6 +923,10 @@ export type Task = {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac. */
+  macPaused?: true;
+  /** Beside `macPaused`, while the bot waits for that Mac. Without it, it is at other work. */
+  macWaits?: true;
   /**
    * On the engine, its own yes to the engine's Mac stands (“Allow for this task”): its bot goes
    * ahead there without asking. Present only on a connection that may change Mac access.
@@ -1657,6 +1669,11 @@ export type EngineAgent = {
    */
   lastSignInId?: string | null;
   /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  signingInId?: string | null;
+  /**
    * When the engine's last look at it ended, by the engine's clock; null before the first, absent
    * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.
    */
@@ -1788,6 +1805,8 @@ export type ImportBotPreview = {
   /** The bot here that holds it, for one brought over before; absent from an older engine. */
   botId?: string;
   new?: { files: number; skills: number; chats: number; schedules: number };
+  /** Its last import ended before it finished this bot; absent from an older engine. */
+  unfinished?: true;
 };
 
 /** A home's bots, every page of its preview. */
@@ -1797,7 +1816,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
  * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
  * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
- * already here, `added`: how many chats the run made for it, which its Undo removes.
+ * already here, `added`: how many chats the run made for it, which its Undo removes. `unfinished`:
+ * the run ended before it finished the bot, which may be missing something, or, with no `botId`,
+ * before it began it. An older engine may leave out a bot a restart made it lose count of.
  */
 export type ImportResult = {
   id: string;
@@ -1813,6 +1834,7 @@ export type ImportResult = {
     added?: number;
     /** Why no bot was made for it, in the engine's words. */
     refused?: string;
+    unfinished?: true;
   }[];
 };
 

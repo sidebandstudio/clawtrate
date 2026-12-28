@@ -170,6 +170,9 @@ function accountOf(
           ...(subscription.lastSignInId == null
             ? {}
             : { ownLastSignInId: subscription.lastSignInId }),
+          ...(subscription.signingInId === undefined
+            ? {}
+            : { ownSigningInId: subscription.signingInId }),
           ...(subscription.lookedAt === undefined ? {} : { ownLookedAt: subscription.lookedAt }),
         }
       : {}),

@@ -85,17 +85,25 @@ function mount(
 ) {
   let latest = first;
   let hello = 1;
+  /** The computer the page is on. Another remounts it, as the app's own key does. */
+  let place = { gatewayId: "one", target: 1 };
+  let connected = true;
+  /** The named subscription as the app has it now. */
+  let own = named;
+  /** As the connection says it: the engine's id is not known while it is away. */
+  const stamp = () => ({ ...place, gatewayId: connected ? place.gatewayId : null });
   const answers: ((answer: AgentSignInStart) => void)[] = [];
   const refusals: ((refused: Error) => void)[] = [];
   const calls: string[] = [];
   /** Stops held until the test lets each go, while `holding`. */
   let holding = false;
   const stops: (() => void)[] = [];
+  const unsent: (() => void)[] = [];
   bridge = {
     getState: () => ({
       engineAgents: [latest],
-      accounts: { accounts: ACCOUNTS },
-      connection: { clientId: "viewer", signInAttempts },
+      accounts: { accounts: ACCOUNTS.map((each) => (own?.id === each.id ? own : each)) },
+      connection: { clientId: "viewer", signInAttempts, ...stamp() },
     }),
     invoke: (command: { type: string }) => {
       calls.push(command.type);
@@ -105,20 +113,26 @@ function mount(
           refusals.push(reject);
         });
       if (command.type === "stopAgentSignIn" && holding)
-        return new Promise<undefined>((resolve) => stops.push(() => resolve(undefined)));
+        return new Promise<undefined>((resolve, reject) => {
+          stops.push(() => resolve(undefined));
+          unsent.push(() => reject(new Error("Not connected")));
+        });
       return Promise.resolve(undefined);
     },
   } as unknown as ClawtrateBridge;
   const view = () => {
-    if (named !== undefined)
+    if (own !== undefined)
       return createElement(SubscriptionSignIn, {
+        key: place.target,
         row: latest,
-        account: named,
+        account: own,
         computer: "Fixture",
         away,
         hello,
       });
     const page = createElement(FirstRun, {
+      key: place.target,
+      stamp: stamp(),
       agents: [latest],
       accounts: [],
       computer: "Fixture",
@@ -142,6 +156,12 @@ function mount(
       latest = next;
       await act(() => tree!.update(view()));
     },
+    /** The named subscription's own sign-in, as the page is given it now. */
+    async giveOwn(change: Partial<GatewayAccount>, gone: ("ownSigningIn" | "ownLookedAt")[] = []) {
+      own = { ...own!, ...change };
+      for (const field of gone) delete own[field];
+      await act(() => tree!.update(view()));
+    },
     /** A row the host has, before the page is given it (snapshots coalesced). */
     hold(next: EngineAgent) {
       latest = next;
@@ -152,6 +172,29 @@ function mount(
     },
     async releaseStop(index: number) {
       await act(async () => stops[index]!());
+    },
+    /** The stop `index` gets no answer: the connection went, or the engine refused it. */
+    async loseStop(index: number) {
+      await act(async () => unsent[index]!());
+    },
+    /** The connection goes, or is back. */
+    async connection(there: boolean) {
+      connected = there;
+      await act(() => tree!.update(view()));
+    },
+    /** The page is on another computer now, whose row is `next`. Each change is a new target. */
+    async goTo(computer: string, next: EngineAgent) {
+      place = { gatewayId: computer, target: place.target + 1 };
+      latest = next;
+      await act(() => tree!.update(view()));
+    },
+    /** What the open step says of itself, as a screen reader hears it. */
+    status() {
+      const [said] = tree!.root.findAllByProps({ role: "status" });
+      return said?.children.filter((each) => typeof each === "string").join("");
+    },
+    has(words: string) {
+      return tree!.root.findAllByType("button").some((each) => each.children.includes(words));
     },
     /** The code shown, if any. */
     codeShown() {
@@ -179,7 +222,10 @@ function mount(
         .findAllByType("button")
         .find((each) => each.children.includes(words));
       expect(button, words).toBeDefined();
-      await act(() => (button!.props.onClick as () => void)());
+      const click = button!.props.onClick as () => void;
+      // A Cancel here also waits for its stop's answer, where that is there at once.
+      if (!away && words === W.cancel) await act(async () => click());
+      else await act(click);
     },
     /** Whether the button `words` is drawn disabled. */
     disabled(words: string) {
@@ -513,6 +559,312 @@ describe("a sign-in on another computer, around its answer", () => {
     await page.leave();
     await act(async () => {});
     expect(page.calls.filter((call) => call === "stopAgentSignIn")).toHaveLength(1);
+  });
+});
+
+describe("a sign-in here whose Cancel the engine doesn't confirm", () => {
+  /** Codex's sign-in, cancelled with the stop held; started and shown running where `running`. */
+  const cancelled = async (running: boolean) => {
+    const page = mount(false, row({ lookedAt: 1 }));
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    if (running) {
+      await page.answer(0, started(false, "mine"));
+      await page.give(row({ lookedAt: 1, signingIn: true }));
+    }
+    await page.press(W.cancel);
+    expect(page.status()).toBe(W.stoppingSignIn);
+    expect(page.disabled(W.cancel)).toBe(true);
+    expect(page.has(W.signIn)).toBe(false);
+    return page;
+  };
+  const ended = row({ lookedAt: 1, lastSignIn: "not-finished", lastSignInId: "mine" });
+
+  it("#6516: a stop with no answer is said, and no new start is offered until that sign-in's own end", async () => {
+    const page = await cancelled(true);
+    await page.loseStop(0);
+    expect(page.status()).toBe("Sign-in may still be running.");
+    expect(page.has(W.checkAgain)).toBe(true);
+    expect(page.disabled(W.cancel)).toBe(false);
+    expect(page.has(W.signIn)).toBe(false);
+    // An earlier sign-in's end is not this one's.
+    await page.give(row({ lookedAt: 1, lastSignIn: "not-finished", lastSignInId: "earlier" }));
+    expect(page.has(W.signIn)).toBe(false);
+    await page.give(ended);
+    expect(page.status()).toBeUndefined();
+    expect(page.seen()).toMatchObject({ failed: true, retry: true });
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn"]);
+  });
+
+  it("#6516: cancelled before the engine shows it running, Sign in never comes back meanwhile", async () => {
+    const page = await cancelled(false);
+    await page.loseStop(0);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.answer(0, started(false, "mine"));
+    expect(page.has(W.signIn)).toBe(false);
+    await page.give(row({ lookedAt: 1, signingIn: true }));
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.give(ended);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6516: cancelled, a start answered as already running offers no other until that one ends", async () => {
+    const page = await cancelled(false);
+    await page.loseStop(0);
+    await page.answer(0, { result: "already", id: "mine" });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.give(ended);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6516: a stop the engine answers is confirmed, and Sign in starts only on a press", async () => {
+    const page = await cancelled(false);
+    await page.releaseStop(0);
+    expect(page.status()).toBeUndefined();
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+    await page.press(W.signIn);
+    // The cancelled start's late answer is nothing to the new one.
+    await page.answer(0, { result: "failed", reason: "could-not-start" });
+    expect(page.seen()).toMatchObject({ waiting: true, failed: false });
+    expect(count(page.calls, "signInAgent")).toBe(2);
+  });
+
+  it("#6516: Cancel again asks once more, and its answer confirms the stop", async () => {
+    const page = await cancelled(false);
+    await page.loseStop(0);
+    await page.press(W.cancel);
+    expect(page.status()).toBe(W.stoppingSignIn);
+    await page.press(W.cancel);
+    expect(count(page.calls, "stopAgentSignIn")).toBe(2);
+    await page.releaseStop(1);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6516: Check again believes only a look that ended after the press with no sign-in running", async () => {
+    const page = await cancelled(true);
+    await page.loseStop(0);
+    // A look of its own accord proves nothing: it can have begun before the sign-in.
+    await page.give(row({ lookedAt: 2 }));
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.press(W.checkAgain);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.give(row({ lookedAt: 3, signingIn: true }));
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.give(row({ lookedAt: 4 }));
+    expect(page.status()).toBeUndefined();
+    expect(page.has(W.signIn)).toBe(true);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "refreshAccounts"]);
+  });
+
+  it("#6858: in setup too, a look that went isn't one that ended", async () => {
+    const page = await cancelled(true);
+    await page.loseStop(0);
+    await page.press(W.checkAgain);
+    await page.give(row({ state: "unchecked", lookedAt: null }));
+    await page.give(row({ lookedAt: null }));
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.give(row({ lookedAt: 5 }));
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6516: a sign-in that finishes after Cancel is Ready, with nothing said of the stop", async () => {
+    const page = await cancelled(true);
+    await page.loseStop(0);
+    await page.give(row({ state: "ready", lastSignIn: "finished", lastSignInId: "mine" }));
+    expect(page.status()).toBe(W.ready);
+    expect(page.has(W.cancel)).toBe(false);
+    // Signed out again later, the old Cancel is not brought back.
+    await page.give(row({ lastSignIn: "finished", lastSignInId: "mine" }));
+    expect(page.has(W.signIn)).toBe(true);
+  });
+
+  it("#6516: left with Back and opened again, the page still says so and starts nothing", async () => {
+    const page = await cancelled(false);
+    await page.leave();
+    await page.loseStop(0);
+    await page.open();
+    // Its row, closed, opens the step in place of a new start.
+    expect(page.has(W.signIn)).toBe(false);
+    await page.press(W.setUp);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.answer(0, started(false, "mine"));
+    await page.give(ended);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn"]);
+  });
+
+  it("#6516: on another computer nothing of it shows, and back on the first it still does", async () => {
+    const page = await cancelled(false);
+    await page.goTo("two", row());
+    expect(page.has(W.signIn)).toBe(true);
+    await page.press(W.signIn);
+    await page.answer(1, started(false, "theirs"));
+    // The first computer's stop and start, answered now, change nothing here.
+    await page.loseStop(0);
+    await page.answer(0, started(false, "mine"));
+    expect(page.status()).toBe(W.waitingFor("Codex"));
+    await page.goTo("one", row({ lookedAt: 1, signingIn: true }));
+    await page.press(W.setUp);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "signInAgent"]);
+  });
+
+  it("#6516: with the connection gone, Cancel says it couldn't confirm, also once it is back", async () => {
+    const page = mount(false, row({ lookedAt: 1 }));
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(false, "mine"));
+    await page.give(row({ lookedAt: 1, signingIn: true }));
+    await page.connection(false);
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.connection(true);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.press(W.cancel);
+    await page.releaseStop(1);
+    await page.give(row({ lookedAt: 1, lastSignIn: "not-finished", lastSignInId: "mine" }));
+    expect(page.seen()).toMatchObject({ failed: true, retry: true });
+  });
+
+  it("#6516: a late refusal of the stop says nothing over a new sign-in", async () => {
+    const page = await cancelled(true);
+    await page.give(ended);
+    await page.press(W.signIn);
+    await page.loseStop(0);
+    await page.answer(1, started(false, "second"));
+    expect(page.status()).toBe(W.waitingFor("Codex"));
+  });
+});
+
+describe("a named subscription's sign-in here whose Cancel the engine doesn't confirm", () => {
+  const work = ACCOUNTS[1]!;
+  /** Work's sign-in in Settings, cancelled before the engine shows it running; the stop is held. */
+  const cancelled = async () => {
+    const page = mount(false, row({ lookedAt: 1 }), false, { ...work, ownLookedAt: 1 });
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    await page.press(W.cancel);
+    return page;
+  };
+  const ended = { ownLastSignIn: "not-finished", ownLastSignInId: "mine" } as const;
+
+  it("#6858: a named subscription's stop with no answer is said, and no new start is offered until that sign-in's own end", async () => {
+    const page = await cancelled();
+    expect(page.status()).toBe(W.stoppingSignIn);
+    expect(page.disabled(W.cancel)).toBe(true);
+    await page.loseStop(0);
+    expect(page.status()).toBe("Sign-in may still be running.");
+    expect(page.has(W.checkAgain)).toBe(true);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.answer(0, started(false, "mine"));
+    await page.giveOwn({ ownSigningIn: true });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn(ended, ["ownSigningIn"]);
+    expect(page.status()).toBeUndefined();
+    expect(page.has(W.tryAgain)).toBe(true);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn"]);
+  });
+
+  it("#6858: a named subscription's stop the engine answers is confirmed, and Cancel can ask once more", async () => {
+    const page = await cancelled();
+    await page.loseStop(0);
+    await page.press(W.cancel);
+    expect(page.status()).toBe(W.stoppingSignIn);
+    await page.releaseStop(1);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "stopAgentSignIn"]);
+  });
+
+  it("#6858: Check again on a named subscription believes its own look, never one of the agent's own plan", async () => {
+    const page = await cancelled();
+    await page.answer(0, started(false, "mine"));
+    await page.loseStop(0);
+    await page.press(W.checkAgain);
+    // The agent's own plan was looked at again, and is signed in: that says nothing of Work.
+    await page.give(row({ lookedAt: 2, state: "ready" }));
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn({ ownLookedAt: 2, ownSigningIn: true });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn({ ownLookedAt: 3 }, ["ownSigningIn"]);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6858: a look that went, as when the engine starts again, isn't one that ended", async () => {
+    const page = await cancelled();
+    await page.answer(0, started(false, "mine"));
+    await page.loseStop(0);
+    await page.press(W.checkAgain);
+    await page.giveOwn({ ownSignIn: "unchecked" }, ["ownLookedAt"]);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.giveOwn({ ownSignIn: "not-signed-in", ownLookedAt: 15 });
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6858: one seen running whose record went isn't over until the engine says how it ended", async () => {
+    const page = mount(false, row(), false, { ...work, ownLookedAt: 1 });
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(false, "mine"));
+    await page.giveOwn({ ownSigningIn: true });
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    await page.giveOwn({ ownSignIn: "unchecked" }, ["ownSigningIn", "ownLookedAt"]);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.giveOwn({ ...ended, ownSignIn: "not-signed-in" });
+    expect(page.has(W.tryAgain)).toBe(true);
+  });
+
+  it("#6858: from an engine that gives no ids, one seen running is over once a look has none running, not as its record goes", async () => {
+    const page = mount(false, row(), false, { ...work, ownLookedAt: 11 }, false);
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(false));
+    await page.giveOwn({ ownSigningIn: true });
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    await page.giveOwn({ ownSignIn: "unchecked" }, ["ownSigningIn", "ownLookedAt"]);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn({ ownSignIn: "not-signed-in", ownLookedAt: 12 });
+    expect(page.has(W.signIn)).toBe(true);
+  });
+
+  it("#6858: left and opened again it still says so, and another subscription or computer shows nothing of it", async () => {
+    const page = await cancelled();
+    await page.loseStop(0);
+    await page.leave();
+    await page.open();
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    // The same agent's other named subscription.
+    await page.giveOwn({ id: "codex:v", label: "Home", subscription: "v" });
+    expect(page.has(W.signIn)).toBe(true);
+    await page.giveOwn({ id: "codex:w", label: "Work", subscription: "w" });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.goTo("two", row());
+    expect(page.has(W.signIn)).toBe(true);
+    await page.goTo("one", row());
+    expect(page.status()).toBe(W.stopUnconfirmed);
   });
 });
 

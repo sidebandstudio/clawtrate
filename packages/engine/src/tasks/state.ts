@@ -25,6 +25,7 @@ import {
   type RequestAction,
   SETTING_CARD,
   type ShellAsking,
+  type ShellBot,
   type ShellOpenRequest,
   type ShellRoutine,
   type ShellRoutineRun,
@@ -32,6 +33,7 @@ import {
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
+import { STILL_ASKS } from "../turns/still-asks.ts";
 import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
@@ -247,13 +249,15 @@ const AT_WORK = ["waiting", "running", "queued"];
 
 /**
  * Each waiting task's open request, the one it waits on: as `refreshTask` picks it, the first of
- * its running turn, else its first. And each task at work with every request of it still open.
+ * its running turn, else its first. And each task at work with every request of it still open. One
+ * that takes no answer any more is in neither (`STILL_ASKS`), unless its task still waits on it
+ * alone: an engine from before that rule marked it so, until the chat's next change.
  */
 function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
 } {
-  const picked = new Map<string, { row: Row; running: boolean }>();
+  const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
@@ -261,7 +265,7 @@ function openRequests(db: DatabaseSync): {
     .prepare(
       `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
          requests.action_json, requests.created_at, turns.status AS turn_status,
-         tasks.status AS task_status
+         tasks.status AS task_status, ${STILL_ASKS} AS asks
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
@@ -271,13 +275,15 @@ function openRequests(db: DatabaseSync): {
     .all(...AT_WORK);
   for (const row of rows) {
     const taskId = String(row.task_id);
+    const asks = row.asks === 1;
     const list = open.get(taskId) ?? [];
-    list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
+    if (asks) list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
     open.set(taskId, list);
     if (row.task_status !== "waiting") continue;
     const running = row.turn_status === "running";
     const held = picked.get(taskId);
-    if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
+    if (held === undefined || (running && !held.running) || (asks && !held.asks))
+      picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
@@ -356,7 +362,7 @@ export function askingFrom(
     .prepare(
       `SELECT requests.*, turns.status = 'running' AS running
        FROM requests JOIN turns ON turns.id = requests.turn_id
-       WHERE requests.task_id = ? AND requests.status = 'open'
+       WHERE requests.task_id = ? AND requests.status = 'open' AND ${STILL_ASKS}
        ORDER BY running DESC, requests.rowid`,
     )
     .all(taskId);
@@ -562,11 +568,16 @@ function openRequestsOf(
   return { openRequests: list };
 }
 
-/** Each bot with how many archived tasks it has, omitted when none. */
+/**
+ * Each bot with how many archived tasks it has, and those whose own yes to this engine's Mac still
+ * stands where it has one (`computer`), the last archived first and one page of them at most. Each is
+ * omitted when none.
+ */
 export function withArchivedTasks<T extends { id: string }>(
   db: DatabaseSync,
   bots: T[],
-): (T & { archivedTasks?: number })[] {
+  computer = false,
+): (T & Pick<ShellBot, "archivedTasks" | "settledMac">)[] {
   const counts = new Map(
     db
       .prepare(
@@ -575,9 +586,31 @@ export function withArchivedTasks<T extends { id: string }>(
       .all()
       .map((row) => [String(row.bot_id), Number(row.archived)]),
   );
+  const allowed = Map.groupBy(
+    computer
+      ? db
+          .prepare(
+            `SELECT tasks.id, tasks.bot_id, tasks.title, tasks.created_at FROM tasks
+               JOIN bots ON bots.id = tasks.bot_id AND bots.works_on IS NULL
+             WHERE tasks.archived_at IS NOT NULL AND tasks.can_use_mac > 0
+             ORDER BY tasks.archived_at DESC, tasks.rowid DESC`,
+          )
+          .all()
+      : [],
+    (row) => String(row.bot_id),
+  );
   return bots.map((bot) => {
     const archived = counts.get(bot.id) ?? 0;
-    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+    if (archived === 0) return bot;
+    const settledMac = allowed
+      .get(bot.id)
+      ?.slice(0, DEFAULT_PAGE)
+      .map((row) => ({
+        id: String(row.id),
+        title: String(row.title),
+        createdAt: Number(row.created_at),
+      }));
+    return { ...bot, archivedTasks: archived, ...(settledMac && { settledMac }) };
   });
 }
 
@@ -882,9 +915,9 @@ export const TASK_READERS: Record<string, Reader> = {
     const last = waiting[0] ?? null;
     const summary = { count: waiting.length, last };
     if (last === null || last !== messageId) return { value: summary };
-    const { id, text, files, links, quotes, createdAt, commandId } = state.message(last)!;
-    const message = { id, text, files, links, quotes, createdAt, commandId };
-    return { value: { ...summary, message } };
+    const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
+    const said = { id, text, files, links, quotes, createdAt, commandId };
+    return { value: { ...summary, message: { ...said, ...(app && { app }) } } };
   },
 
   "task.history"(db, payload) {

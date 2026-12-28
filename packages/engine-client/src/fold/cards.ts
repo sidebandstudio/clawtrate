@@ -84,6 +84,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ordinary: true,
     sent: null,
     settledBy: [],
+    ...(request.delivery !== undefined && { delivery: request.delivery }),
+    ...(request.answeredAt !== undefined && { answeredAt: request.answeredAt }),
     ...(request.you !== undefined && { you: request.you }),
     ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
   };
@@ -180,7 +182,7 @@ export const answeredByStanding = (request: AgentRequest): boolean =>
   (request.answer as { standing?: unknown } | null)?.standing === true;
 
 /** The decision the option chosen made, a "Decline and stop" being a Deny. */
-function chosen(request: AgentRequest): ApprovalDecision | null {
+export function chosen(request: AgentRequest): ApprovalDecision | null {
   const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
@@ -298,6 +300,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
       ...sentFilesOf(request.files),
+      ...(request.routineTarget && { routineTarget: request.routineTarget }),
       ...(request.toBot !== undefined && { toBot: request.toBot }),
       severity: null,
       pluginId: null,

@@ -87,9 +87,20 @@ function takeIn(key: string): void {
   storage().setItem(ENTRY + key, entryValue(keptEntry(key).words, null));
   storage().removeItem(WORDS_ALONE + key);
 }
-/** With no room for what they answer too, the words are a message. Throws where they are refused. */
-function putEntry(key: string, words: string, answers: string | null): void {
-  takeIn(key);
+/**
+ * With no room for what they answer too, the words are a message. Throws where they are refused.
+ * `secret`: they were set aside for one.
+ */
+function putEntry(key: string, words: string, answers: string | null, secret = false): void {
+  try {
+    takeIn(key);
+  } catch (error) {
+    // No room beside an older build's words: these take their place, as that build would write them,
+    // and are a message. One write, so no end of the app loses either. With an entry there too, the
+    // two would be read as one, so all of it stays.
+    if (secret || storage().getItem(ENTRY + key) !== null) throw error;
+    return storage().setItem(WORDS_ALONE + key, words);
+  }
   try {
     storage().setItem(ENTRY + key, entryValue(words, answers));
   } catch (error) {
@@ -142,8 +153,9 @@ export function writeEntry(
   answers: string | null,
 ): void {
   ours.delete(key);
+  const beside = secret || isSecretDraft(key);
   write(key, text, secret, earlier, (kept) => {
-    if (kept) putEntry(key, kept, answers);
+    if (kept) putEntry(key, kept, answers, beside);
     else removeEntry(key);
     ours.set(key, kept);
   });
@@ -185,6 +197,7 @@ const PARTS = [
   "",
   "-entry",
   "-hand-to",
+  "-app",
   "-chips",
   "-tasks",
   "-files",
@@ -193,6 +206,38 @@ const PARTS = [
   "-held-files",
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+
+// An empty id keeps this draft untagged even beside an app. Only null inherits the app.
+const draftApps = new Map<string, string | null>();
+/** Whether `value` at the entry `name` says that the person took the app out of a draft. */
+export const takesAppOut = (name: string, value: string): boolean =>
+  value === "" && name.startsWith(partAt("-app", ""));
+export function readDraftApp(key: string): string | null {
+  if (draftApps.has(key)) return draftApps.get(key)!;
+  try {
+    return storage().getItem(partAt("-app", key));
+  } catch {
+    return null;
+  }
+}
+export function writeDraftApp(key: string, app: string | null): void {
+  try {
+    if (app !== null) storage().setItem(partAt("-app", key), app);
+    else storage().removeItem(partAt("-app", key));
+    draftApps.delete(key);
+  } catch {
+    draftApps.set(key, app);
+  }
+}
+
+/** One tag covers the whole draft. Words for different apps go back together without one. */
+export function returnDraftApp(key: string, app: string | undefined): void {
+  const current = readDraftApp(key);
+  if (current === null && app === undefined) return;
+  const next = readDraft(key).trim() && current !== app ? "" : (app ?? "");
+  if (current !== next) writeDraftApp(key, next);
+}
+
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
 /** The marks the browser's storage didn't take: they hold in this window. */
 const arrivedHere = new Set<string>();
@@ -240,6 +285,7 @@ export const typedHere = (key: string): boolean => drafts.has(key);
 export function letGoTyped(key: string): void {
   drafts.delete(key);
   ours.delete(key);
+  draftApps.delete(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 
@@ -289,7 +335,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours])
+  for (const held of [drafts, ours, draftApps])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();

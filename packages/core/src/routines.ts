@@ -105,6 +105,12 @@ export type RoutineSchedule = {
   name: string | null;
 };
 
+export const isRoutineRunGuard = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+
+/** Only an explicit review can return a guard. It never belongs to a listed routine. */
+export type RoutineDetail = Routine & { runGuard?: string };
+
 export type Routine = {
   /** Last change recorded by the engine, for Undo. */
   change?: string;
@@ -154,8 +160,10 @@ export type Routine = {
   lastTurn?: "running" | "done" | "no-brief" | "stopped";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
-  /** The task of the turn waiting for an answer, even across later skipped runs. */
+  /** The chat waiting for an answer, including a helper's, even across later skipped runs. */
   waitingSessionKey?: string;
+  /** The chat belongs to a helper. Never open it as the routine's own bot. */
+  waitingOnHelper?: true;
   /** On the engine: its own bot made it, with its tool. */
   madeBy?: "bot";
   /**
@@ -250,7 +258,7 @@ export type RoutineRun = {
   totalTokens: number | null;
   /** The session the gateway used for this run, when it reports one. */
   sessionKey: string | null;
-  /** Started with `cron.run` (Run now and the like), told by the id the gateway gave it: `isManualRunId`. */
+  /** Run now started it, or tried to: the engine says so, or the id a gateway gave it (`isManualRunId`). */
   manual: boolean;
   /**
    * On the engine: how the turn this run started went, while that turn is kept. A failed one is
@@ -258,6 +266,8 @@ export type RoutineRun = {
    */
   turn?: "running" | "done" | "no-brief" | "stopped";
   waiting?: true;
+  /** The helper's chat when it holds the decision. The run's own conversation stays in sessionKey. */
+  waitingSessionKey?: string;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
   /** On the engine, that turn's id, which its run in the task goes by. */
@@ -739,8 +749,12 @@ export type RoutineKeep =
   | { status: "unknown"; error: string };
 
 export type RoutineRunNow =
-  /** A retry can confirm a run that already finished before this press. */
-  | { status: "started"; runId: string | null; retried?: true }
+  /**
+   * A retry can confirm a run that already finished before this press. `runId`: the run this press
+   * made, or null where the engine's answer doesn't say. `sessionKey`: the chat that run was sent
+   * to; absent when that isn't known.
+   */
+  | { status: "started"; runId: string | null; sessionKey?: string; retried?: true }
   | { status: "already-running" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /** `weekLimit`: refused because its bot has used its tokens for the week. */

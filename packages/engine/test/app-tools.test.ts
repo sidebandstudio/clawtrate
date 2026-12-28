@@ -96,6 +96,7 @@ async function tools(e?: AppSetUp) {
   const contextOf = (by: { botId: string; taskId: string; turnId: string }): ToolContext =>
     ({
       ...{ ...by, record, botsRoot: set.botsRoot, signal: new AbortController().signal },
+      startedThisTurn: () => ({ count: 0 }),
       sweepFiles: () => {},
       files: createFileStore(tempDir("app-files-")),
       commit: (kind: string, payload: Given, id = `report:tool:${randomUUID()}`) =>
@@ -369,6 +370,35 @@ describe("#6634: which bot may", () => {
     expect(prompt()).toBe(text);
   });
 
+  it("#6634: a page reply keeps the page id with or without access to the linked app", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.ok("app.save", { appId: app });
+    const access = (level: string) => e.ok("app.access.set", { appId: app, botId: "june", level });
+    access("read");
+    const { taskId } = e.asked("june");
+    e.commit("file.send", {
+      taskId,
+      name: "Plan.html",
+      type: "application/vnd.clawtrate.page",
+      size: 10,
+      hash: "a".repeat(64),
+    });
+    const page = e.record.view((state) => state.messages(taskId).find((m) => m.file)!)!;
+    const id = e.commit(
+      "message.send",
+      { taskId, app, replyTo: page.id, text: "Change this", queue: true },
+      OWNERS,
+    ).receipt.made[0]!;
+    const prompt = () =>
+      e.record.view((state) => withRepliedPage(state, state.message(id)!, "Change this"));
+    const reply = `> Replying to your page "Plan" (id ${page.file!.id})`;
+    expect(prompt()).toContain(app);
+    expect(prompt()).toContain(reply);
+    access("none");
+    expect(prompt()).toBe(reply + "\n\nChange this");
+  });
+
   it("#6634: words that aren't known to be one person's get to no app", async () => {
     const e = await tools();
     const app = e.make();
@@ -435,6 +465,21 @@ describe("#6634: which bot may", () => {
     expect(e.record.view((state) => state.googleReadIn(run.taskId))).toEqual(["mail", "calendar"]);
   });
 
+  it("#6634: a refused write leaves the app free of the chat's Google mark", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.add(app, "one", { exercise: "Row", weight: 100 });
+    const run = e.asked();
+    e.db
+      .prepare("INSERT INTO meta (key, value) VALUES (?, 'mail')")
+      .run(`google-read-in:${run.taskId}`);
+    const op = { op: "update", id: "one", set: { weight: 125 }, was: { weight: 90 } };
+    expect((await e.call(run, changeAppRecords, { app, ops: [op] })).refused).toContain(
+      "Nothing was changed",
+    );
+    expect(e.record.view((state) => state.googleReadIn(app))).toEqual([]);
+  });
+
   it("#6634: what was read of a Google account stays marked through an app, both ways", async () => {
     const e = await tools();
     const app = e.make();
@@ -494,6 +539,60 @@ describe("#6634: a bot makes an app", () => {
     expect((await e.call(run, reviseApp, revise)).text).toContain("Version 2 of Workout tracker");
     expect(files()).toHaveLength(1);
     expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(1);
+  });
+
+  it("#6634: Try again keeps one app and revision while a typed request can repeat both", async () => {
+    const e = await tools();
+    const run = e.asked();
+    await e.call(run, makeApp, WORKOUT);
+    const app = e.record.view((state) => state.appsFor("pip")[0]!.id);
+    const edit = { app, edits: [{ find: "Lifts", replace: "Lifts tracker" }], note: "Title" };
+    await e.call(run, reviseApp, edit);
+    const stop = (turnId: string) => {
+      e.commit("turn.hand", { turnId });
+      e.commit("turn.end", { turnId, status: "stopped" });
+    };
+    stop(run.turnId);
+    const original = e.record.view((state) => state.turn(run.turnId)!.messageId);
+    const again = e.asked("pip", OWNERS, run.taskId, sendAgainId(original, 1));
+    const made = await e.call(again, makeApp, WORKOUT);
+    const changed = await e.call(again, reviseApp, edit);
+    expect([made.existed, changed.existed]).toEqual([true, true]);
+    expect(e.get(app).version).toBe(2);
+    stop(again.turnId);
+    const fresh = e.asked("pip", OWNERS, run.taskId, newSendId());
+    await e.call(fresh, makeApp, WORKOUT);
+    await e.call(fresh, reviseApp, edit);
+    expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(2);
+    expect(e.get(app).version).toBe(3);
+  });
+
+  it("#6634: two apps with identical pages each get a card across a usage retry", async () => {
+    const e = await tools();
+    const run = e.asked();
+    await e.call(run, makeApp, WORKOUT);
+    const { turnId } = run;
+    e.commit("turn.hand", { turnId });
+    const resetsAt = e.clock.now + 3600000;
+    e.commit("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "Limit",
+      resetsAt,
+    });
+    e.commit("turn.retry.schedule", { turnId });
+    e.clock.now = resetsAt;
+    e.commit("turn.retry", { turnId });
+    run.turnId = e.record.view((state) => state.lastTurn(run.taskId)!.id);
+    e.commit("turn.begin", { turnId: run.turnId, subscriptionId: "codex" });
+    await e.call(run, makeApp, { ...WORKOUT, tint: "blue" });
+    const apps = e.record.view((state) => state.appsFor("pip").map((a) => a.id));
+    expect(apps).toHaveLength(2);
+    const shown = e.record.view((state) =>
+      state.messages(run.taskId).flatMap((m) => m.file?.app ?? []),
+    );
+    expect(shown.sort()).toEqual(apps.sort());
   });
 
   it("#6634: concurrent checks make one app and one revision", async () => {

@@ -144,6 +144,7 @@ import {
 import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./chat-document.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import { MAX_START_TASKS_REASON_CHARS, type StartTasks } from "./start-tasks.ts";
+import { MAX_ARCHIVED_LISTED } from "./task-actions.ts";
 import {
   MAX_BUDGET_ID_CHARS,
   MAX_BUDGETS,
@@ -267,6 +268,7 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  SettledMacTask,
   WeekLimit,
 } from "./types.ts";
 import {
@@ -773,6 +775,7 @@ export const RUN: Bound = flagged<Run>()({
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
   gaveBack: FLAG,
+  endedOnNo: ENUM,
   restarted: FLAG,
   recovery: runRecovery,
   anchorKeyed: FLAG,
@@ -917,6 +920,8 @@ export const QUESTION: Bound = flagged<QuestionCard>()({
   canAnswer: json(MAX_RECORD_CHARS),
   sent: sentRequest,
   settledBy: list(MAX_SETTLING_RECORDS, settlingRecord),
+  delivery: ENUM,
+  answeredAt: NUMBER,
 });
 const execDetail = object<ExecApprovalDetail>()({
   command: text(MAX_COMMAND_CHARS),
@@ -939,6 +944,7 @@ const pluginDetail = object<PluginApprovalDetail>()({
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile),
+  routineTarget: ENUM,
   toBot: object<ToBot>()({
     chat: object<NonNullable<ToBot["chat"]>>()({ messages: NUMBER, part: FLAG }),
   }),
@@ -1926,6 +1932,10 @@ const bot = flagged<Bot>()({
     { pool: "jobsOn" },
   ),
   archivedTasks: NUMBER,
+  settledMac: list(
+    MAX_ARCHIVED_LISTED,
+    object<SettledMacTask>()({ key: ID, title: text(MAX_TASK_LINE_CHARS), createdAt: NUMBER }),
+  ),
   worksOn: ID,
   needsSubscription: FLAG,
   needsModel: FLAG,
@@ -2153,6 +2163,8 @@ const task = flagged<Task>()({
   usesMac: FLAG,
   sawMac: FLAG,
   macNeeds: ENUM,
+  macPaused: FLAG,
+  macWaits: FLAG,
   mayUseMac: FLAG,
   createdAt: NUMBER,
   cantChange: FLAG,
@@ -2315,6 +2327,7 @@ const account = object<GatewayAccount>()({
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
+  ownSigningInId: ID,
   ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
@@ -2533,6 +2546,7 @@ const routine = object<Routine>()({
   lastTurn: ENUM,
   waitsFor: ID,
   waitingSessionKey: ID,
+  waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,
@@ -2704,6 +2718,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
+      signingInId: ID,
       checkFailed: ENUM,
       lookedAt: NUMBER,
     }),

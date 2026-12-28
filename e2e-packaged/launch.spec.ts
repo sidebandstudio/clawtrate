@@ -8,6 +8,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -252,7 +253,10 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   expect(page_.process).toBe("undefined");
   // The whole bridge: `attach` hands a
   // file's bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
+  // the Work pane holds to save where the person chooses, `saveWorkFile` names a file in a bot's
+  // folder, by its task or bot and its path, with the engine it was opened on: the main process
+  // checks those again, reads the file from that engine alone and asks the person where to save it,
+  // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
   // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
@@ -271,13 +275,18 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On both, `chatOnScreen` says which chat is on screen, by its id, or none.
   // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
   // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
-  // screen, and opens the page of each in System Settings. Anything else here is a regression.
+  // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
+  // whether it could be written (#6853). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chatOnScreen",
     "chooseFolder",
     "computerKeys",
     "desktopUpdates",
+    "draftCopy",
+    "draftsAre",
+    "draftsChanged",
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
@@ -286,6 +295,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onAppSetting",
     "onChatLink",
     "onDifferentiateColor",
+    "onDraftCopyState",
     "onFullScreen",
     "onLowPower",
     "onMenuShortcut",
@@ -298,8 +308,10 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "pasteSetupLink",
     "platform",
     "save",
+    "saveAppExport",
     "saveHanded",
     "saveHandedFiles",
+    "saveWorkFile",
     "send",
     "setBackground",
     "setBadge",
@@ -1321,7 +1333,7 @@ test("#5901: a long start shows the small window first, then a chat with every r
   );
 });
 
-test("#6134: files added to a message are there after a quit and after a forced end, and go with it", async () => {
+test("#6134: a message's words and files are there after a quit and after a forced end, and go with it", async () => {
   test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
   test.setTimeout(240_000);
   const dir = realpathSync.native(
@@ -1344,16 +1356,37 @@ test("#6134: files added to a message are there after a quit and after a forced 
       .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
       .click({ timeout: 30_000 });
   };
-  /** Opens the bot's chat, whose box holds the words and both files, none said to be lost. */
-  const whole = async (shown: Page) => {
+  const chips = (shown: Page) => shown.locator(".composer .attachments .chip");
+  /**
+   * What the page keeps, for a failure to say (#6853): how many entries there are, the name and
+   * length of each of a draft, and the file chips. Never the words.
+   */
+  const kept = async (shown: Page) => ({
+    ...(await shown.evaluate(() => {
+      const names = Array.from(
+        { length: localStorage.length },
+        (_, at) => localStorage.key(at) ?? "",
+      );
+      const drafts = names.filter((name) => name.startsWith("clawtrate.draft"));
+      const lengths = drafts.map((name) => [name, localStorage.getItem(name)?.length ?? null]);
+      return { entries: names.length, drafts: Object.fromEntries(lengths) as object };
+    })),
+    chips: await chips(shown).allTextContents(),
+  });
+  let before: object | undefined;
+  /** Opens the bot's chat, whose box holds `words` and both files, none said to be lost. */
+  const whole = async (shown: Page, words: string) => {
     await open(shown);
-    await expect(shown.getByTestId("composer-input")).toHaveValue("Both of these");
-    await expect(shown.locator(".composer .attachments .chip")).toHaveText([
-      /image\.png/,
-      /plan\.txt/,
-    ]);
-    await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
-    expect(onDisk()).toBe(2);
+    try {
+      await expect(shown.getByTestId("composer-input")).toHaveValue(words);
+      await expect(chips(shown)).toHaveText([/image\.png/, /plan\.txt/]);
+      await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+      expect(onDisk()).toBe(2);
+    } catch (error) {
+      const now = await kept(shown).catch(String);
+      console.log(`#6853 kept: ${JSON.stringify({ before, now, filesOnDisk: onDisk() })}`);
+      throw error;
+    }
   };
   await withCopy(
     dir,
@@ -1368,7 +1401,8 @@ test("#6134: files added to a message are there after a quit and after a forced 
       await shown.getByTestId("composer-input").fill("Both of these");
       await shown.locator('.composer input[type="file"]').setInputFiles(files);
       await expect.poll(onDisk).toBe(2);
-      await whole(shown);
+      await whole(shown, "Both of these");
+      before = await kept(shown);
     },
   );
   await withCopy(
@@ -1376,7 +1410,9 @@ test("#6134: files added to a message are there after a quit and after a forced 
     [],
     () => {},
     async (shown) => {
-      await whole(shown);
+      await whole(shown, "Both of these");
+      await shown.getByTestId("composer-input").fill("Both of these, today");
+      before = await kept(shown);
       // What the page keeps is on the disk within seconds, with no quit to say so.
       await sleep(5_000);
     },
@@ -1388,15 +1424,85 @@ test("#6134: files added to a message are there after a quit and after a forced 
     [],
     () => {},
     async (shown) => {
-      await whole(shown);
+      await whole(shown, "Both of these, today");
       await shown.getByTestId("composer-input").press("Enter");
       const transcript = shown.getByTestId("transcript");
-      await expect(transcript.getByText("Both of these", { exact: true })).toHaveCount(1);
+      await expect(transcript.getByText("Both of these, today", { exact: true })).toHaveCount(1);
       await expect(transcript.getByText("plan.txt").first()).toBeVisible();
-      await expect(shown.locator(".composer .attachments .chip")).toHaveCount(0);
+      await expect(chips(shown)).toHaveCount(0);
       await expect.poll(onDisk).toBe(0);
     },
   );
+});
+
+test("#6853: a message's words and file outlive the browser's storage, and a sent one doesn't return with it", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  test.setTimeout(240_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "words-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const before = join(dir, "storage-before");
+  const name = `Tansy ${randomBytes(4).toString("hex")}`;
+  const words = "Water the beds";
+  const plan = {
+    name: "plan.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Rows one to four"),
+  };
+  const open = async (shown: Page) => {
+    await shown
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+      .click({ timeout: 30_000 });
+  };
+  const chips = (shown: Page) => shown.locator(".composer .attachments .chip");
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    cpSync(storage, before, { recursive: true });
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await expect
+        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+        .not.toBeNull();
+      await createBot(name, shown);
+      await open(shown);
+      await shown.locator('.composer input[type="file"]').setInputFiles([plan]);
+      await expect(chips(shown)).toHaveText([/plan\.txt/]);
+      await shown.getByTestId("composer-input").fill(words);
+    },
+  );
+  // As Chromium does with a storage it can't open.
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await open(shown);
+    await expect(shown.getByTestId("composer-input")).toHaveValue(words);
+    await expect(chips(shown)).toHaveText([/plan\.txt/]);
+    await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+    // Nothing is left to show that it is the latest.
+    await expect(shown.getByText("This may be an older copy.")).toBeVisible();
+    await shown.getByTestId("composer-input").press("Enter");
+    const transcript = shown.getByTestId("transcript");
+    await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
+    await expect(shown.getByTestId("composer-input")).toHaveValue("");
+    await expect(chips(shown)).toHaveCount(0);
+  });
+  // The old storage is back, with the message still in its box.
+  const broughtBack = () => {
+    rmSync(storage, { recursive: true });
+    cpSync(before, storage, { recursive: true });
+  };
+  await withCopy(dir, [], broughtBack, async (shown) => {
+    await open(shown);
+    const transcript = shown.getByTestId("transcript");
+    await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
+    await expect(shown.getByTestId("composer-input")).toHaveValue("");
+    await expect(chips(shown)).toHaveCount(0);
+  });
 });
 
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {

@@ -52,6 +52,7 @@ import {
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
@@ -2230,6 +2231,10 @@ export async function withOtherComputer(
       current() === localClient
         ? local.handedFile(stamp, taskId, fileId)
         : handedForSave(current(), stamp, taskId, fileId),
+    workFile: (stamp, file) =>
+      current() === localClient
+        ? local.workFile(stamp, file)
+        : workFileForSave(current(), stamp, file),
     reattach: (engine) => local.reattach(engine),
     detach: () => local.detach(),
     async stop() {

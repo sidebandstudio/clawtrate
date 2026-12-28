@@ -352,20 +352,22 @@ export function focusTitleOnRemoval(node: HTMLElement | null) {
 
 /**
  * One build's list of what it adds (F-554), behind a disclosure: plain lines,
- * no links. The offered build's is open; the others wait to be opened.
+ * no links. The panel's count opens all upcoming builds. Normally only the newest opens.
  */
 function WhatsNew({
   title,
   lines,
+  newest = false,
   open = false,
 }: {
   title: string;
   lines: readonly string[];
+  newest?: boolean;
   open?: boolean;
 }) {
   return (
     <details className="b-disclosure whats-new" data-testid="whats-new" open={open}>
-      <summary>
+      <summary data-testid={newest ? "update-changes" : undefined}>
         <ChevronIcon />
         {title}
       </summary>
@@ -704,11 +706,13 @@ export function Updates({
   setIdleInstall,
   moveToApplications,
   moving = false,
+  showAllChanges = false,
   waitingMessages = "",
   onOpenSending = null,
   version,
   device,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
+  showAllChanges?: boolean;
   waitingMessages?: string;
   /** Opens the chat with a message still on its way, which an install by itself waits for. */
   onOpenSending?: (() => void) | null;
@@ -1087,7 +1091,8 @@ export function Updates({
             key={build.version}
             title={`What's new in ${versionLabel(build.version, s.selectedTrack)}`}
             lines={build.items}
-            open={index === 0}
+            newest={index === 0}
+            open={showAllChanges || index === 0}
           />
         ))}
         <BuildDetails

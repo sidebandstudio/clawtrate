@@ -90,6 +90,7 @@
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: Plans my week every Sunday evening and tells me what to move when a day is too full.
+  - paragraph: It can change or delete files and run commands on this Mac without checking with you.
   - group:
     - paragraph: Creature
     - radiogroup "Creature":

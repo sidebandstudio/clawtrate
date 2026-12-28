@@ -1,0 +1,172 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - status
+  - dialog "What changed":
+    - heading "What changed" [level=2]
+    - button "Back"
+    - status: Removed Squat
+    - heading "Nov 16" [level=3]
+    - strong: Removed Squat
+    - text: 102.5 kg × 4 · Date Nov 16 You · 5:40 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 102.5 kg × 4 · Date Nov 16 You · 5:03 PM
+    - strong: Added Squat
+    - text: 102.5 kg × 5 · Date Nov 16 You · 5:03 PM
+    - button "Undo"
+    - heading "Nov 14" [level=3]
+    - strong: Added Press
+    - text: 38.75 kg × 5 · Date Nov 14 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: 38.75 kg × 5 · Date Nov 14 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: 38.75 kg × 6 · Date Nov 14 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: 122.5 kg × 5 · Date Nov 14 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: 122.5 kg × 5 · Date Nov 14 You · 5:03 PM
+    - button "Undo"
+    - heading "Nov 12" [level=3]
+    - strong: Added Row
+    - text: 58.75 kg × 8 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: 58.75 kg × 8 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: 58.75 kg × 8 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 63.75 kg × 5 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 63.75 kg × 6 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 63.75 kg × 6 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 100 kg × 5 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 100 kg × 5 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 100 kg × 5 · Date Nov 12 You · 5:03 PM
+    - button "Undo"
+    - heading "Nov 9" [level=3]
+    - strong: Added Bench
+    - text: 63.75 kg × 5 · Date Nov 9 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 63.75 kg × 5 · Date Nov 9 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 63.75 kg × 5 · Date Nov 9 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 100 kg × 4 · Date Nov 9 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 100 kg × 5 · Date Nov 9 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 100 kg × 5 · Date Nov 9 You · 5:02 PM
+    - button "Undo"
+    - heading "Nov 7" [level=3]
+    - strong: Added Press
+    - text: 38.75 kg × 5 · Date Nov 7 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: 38.75 kg × 5 · Date Nov 7 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: 38.75 kg × 6 · Date Nov 7 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: 120 kg × 5 · Date Nov 7 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: 120 kg × 5 · Date Nov 7 You · 5:02 PM
+    - button "Undo"
+    - heading "Nov 5" [level=3]
+    - strong: Added Row
+    - text: 57.5 kg × 8 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: 57.5 kg × 8 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: 57.5 kg × 8 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 62.5 kg × 5 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 62.5 kg × 6 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 62.5 kg × 6 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 97.5 kg × 6 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 97.5 kg × 5 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 97.5 kg × 5 · Date Nov 5 You · 5:02 PM
+    - button "Undo"
+    - heading "Nov 2" [level=3]
+    - strong: Added Bench
+    - text: 62.5 kg × 5 · Date Nov 2 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 62.5 kg × 5 · Date Nov 2 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: 62.5 kg × 5 · Date Nov 2 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 97.5 kg × 5 · Date Nov 2 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 97.5 kg × 5 · Date Nov 2 You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: 97.5 kg × 5 · Date Nov 2 You · 5:02 PM
+    - button "Undo"
+    - heading "Oct 31" [level=3]
+    - strong: Added Press
+    - text: 37.5 kg × 5 · Date Oct 31 You · 6:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: 37.5 kg × 5 · Date Oct 31 You · 6:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: 37.5 kg × 6 · Date Oct 31 You · 6:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: 117.5 kg × 5 · Date Oct 31 You · 6:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: 117.5 kg × 5 · Date Oct 31 You · 6:02 PM
+    - button "Undo"
+    - heading "Oct 29" [level=3]
+    - strong: Added Row
+    - text: 56.25 kg × 8 · Date Oct 29 You · 6:02 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: 56.25 kg × 8 · Date Oct 29 You · 6:02 PM
+    - button "Undo"
+    - button "Show earlier changes"
+- status

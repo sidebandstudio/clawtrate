@@ -32,6 +32,6 @@
       - paragraph: GitHub Copilot
       - paragraph: Needs a GitHub account with Copilot, free or paid. Not signed in.
       - button "Sign in"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status
