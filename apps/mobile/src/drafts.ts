@@ -176,6 +176,12 @@ export type Drafts = {
   secret(key: string): boolean;
   /** The words set aside while the draft answers (`Answering`), "" for none. */
   aside(key: string): string;
+  /**
+   * Words that come back to the draft now are set aside until its answer is done with (`aside`), not
+   * in the box. A task or file that came back with them turns an emptied box to a message, and so
+   * brings them to it at once.
+   */
+  setAside(key: string): boolean;
   /** Task keys in the order they were added, kept with the draft's words. */
   taskKeys(key: string): readonly string[];
   removeTask(key: string, task: string): void;
@@ -489,6 +495,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const separate = (key: string) => {
     const saved = answers.get(key);
     return typeof saved === "object" ? saved : null;
+  };
+  /** The answer what comes back to a draft is set aside for: a secret's, or one that set words aside. */
+  const asideFor = (key: string) => {
+    const answering = answerOf(answers.get(key));
+    return answering?.secret || answering?.aside ? answering : null;
   };
   const local = new Map<string, string>();
   const returned = new Set<string>();
@@ -846,8 +857,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           back.set(key, [...(back.get(key) ?? []), { words: text, chip, taskKeys }]);
       }
       for (const [key, sends] of back) {
-        const answering = answerOf(answers.get(key));
-        if (answering?.secret || answering?.aside) {
+        const answering = asideFor(key);
+        if (answering) {
           const aside = lines(
             ...sends.map((each) => bodyOf(each.chip, each.words)),
             answering.aside,
@@ -855,7 +866,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           put(key, get(key), { ...answering, aside });
         } else {
           const draft = returnedDraft({ text: get(key), chip: chips.get(key) ?? null }, sends);
-          put(key, draft.text, answering ? null : separate(key));
+          put(key, draft.text, answerOf(answers.get(key)) ? null : separate(key));
           putChip(key, draft.chip);
         }
         putTasks(key, [
@@ -891,8 +902,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     each: Pick<Holding, "text" | "chip" | "taskKeys" | "drafted">,
     key: string,
   ) => {
-    const answering = answerOf(answers.get(key));
-    if (answering?.secret || answering?.aside) {
+    const answering = asideFor(key);
+    if (answering) {
       const aside = lines(bodyOf(each.chip, each.text), answering.aside);
       assign(key, get(key), { ...answering, aside });
     } else {
@@ -935,9 +946,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (!key.startsWith(mine)) continue;
       const named = draftKey(connection, taskOf(key));
       const now = get(named);
-      const answering = answerOf(answers.get(named));
-      if (answering?.secret || answering?.aside)
-        assign(named, now, { ...answering, aside: lines(answering.aside, text) });
+      const answering = asideFor(named);
+      if (answering) assign(named, now, { ...answering, aside: lines(answering.aside, text) });
       else assign(named, lines(now, text), separate(named));
     }
     for (const each of held) {
@@ -1058,6 +1068,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     secret: (key) => answerOf(answers.get(key))?.secret === true,
     aside: (key) => answerOf(answers.get(key))?.aside ?? "",
+    setAside: (key) =>
+      asideFor(key) !== null && (get(key) !== "" || !(tasks.has(key) || files.has(key))),
     // Left out, the question keeps a closed preview, and an answer that is a secret or holds
     // words set aside: neither goes into a message unasked.
     set: (key, text, chip, taskKeys, question = separate(key)) => {

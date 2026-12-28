@@ -66,6 +66,8 @@ export function useShelf(chat: {
   replies: boolean;
   /** Edit put a message back: its reply, if it had one; the focus goes to the field. */
   onEdited: (quote: ReplyTarget | null) => void;
+  /** What Edit put back was set aside for an answer, not in the field (`Drafts.setAside`). */
+  onAside: () => void;
 }): Shelf {
   const { client, send, redact, drafts, attached, engine } = useRuntime();
   const [notes, setNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -166,7 +168,11 @@ export function useShelf(chat: {
     copies.keep(key, back.attachments);
     // The copy goes as its words land, in one write: an app that ends between two would bring them
     // back again.
-    if (editId) return void drafts.editEnded(editId, true);
+    if (editId) {
+      if (drafts.editEnded(editId, true) && drafts.setAside(key) && mounted.current)
+        latest.current.onAside();
+      return;
+    }
     const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
     // A message this composer didn't send keeps the tasks it links, which the engine took off its
     // words.

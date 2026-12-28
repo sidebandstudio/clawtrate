@@ -283,6 +283,10 @@ const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
 // How long each Edit whose answer was lost has been asked for with a connection, by its id.
 const unanswered = new Map<string, number>();
 
+/** Under a message that came back: `plain`, or, set aside, that it isn't in the box yet. */
+const reasonBack = (drafts: Drafts, key: string, plain: string | null, unsure = false) =>
+  !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
+
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
   title: string;
@@ -310,6 +314,7 @@ export function Composer({
   replyToId = null,
   quote = null,
   focusAt = 0,
+  asideAt = 0,
   outside,
   replyPreview,
   fieldLines,
@@ -378,6 +383,8 @@ export function Composer({
   onCreated?: (key: string) => void;
   /** Edit or Own answer asks for the focus, even if the draft did not change. */
   focusAt?: number;
+  /** Counts the messages Edit took back that were set aside for an answer (`Drafts.setAside`). */
+  asideAt?: number;
   /** Start as new task started one with the draft; the reply chosen as it was pressed. */
   onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
@@ -441,6 +448,14 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState(kept);
   useEffect(() => onNotice?.(notice), [onNotice, notice]);
+  // Edit's too: the field takes the focus with nothing in it, so VoiceOver hears why.
+  const asideSaid = useRef(asideAt);
+  useEffect(() => {
+    if (asideAt === asideSaid.current) return;
+    asideSaid.current = asideAt;
+    setNotice({ title: W.takenBack, reason: W.afterAnswer, quiet: true });
+    say(`${W.takenBack} ${W.afterAnswer}`);
+  }, [asideAt]);
   // One send at a time: while one is handed over, another press does nothing. A task's message
   // lets go once its words leave the field, and the next waits behind it (`ahead`).
   const sending = useRef(false);
@@ -1180,12 +1195,12 @@ export function Composer({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
-            // Set aside, not in the box, while the box holds words typed for a secret.
-            reason: drafts.secret(where)
-              ? unsureSend(error)
-                ? `${W.mayHaveArrived} ${W.afterAnswer}`
-                : W.afterAnswer
-              : refusalWords(error, redact) || null,
+            reason: reasonBack(
+              drafts,
+              where,
+              refusalWords(error, redact) || null,
+              unsureSend(error),
+            ),
             ...(quiet && { quiet }),
           });
         }
@@ -1309,7 +1324,7 @@ export function Composer({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({
           title: backTitle(error, M.notStarted),
-          reason: refusalWords(error, redact) || null,
+          reason: reasonBack(drafts, where, refusalWords(error, redact) || null, unsureSend(error)),
           ...(quiet && { quiet }),
         });
       } else {
@@ -1375,7 +1390,11 @@ export function Composer({
           // An answer after the wait ran out finds its words in the box already.
           if (found === "sent") drafts.editEnded(id);
           else if (putEditBack({ drafts, attached }, draftKey, place, id))
-            setNotice({ title: W.takenBack, reason: null, quiet: true });
+            setNotice({
+              title: W.takenBack,
+              reason: reasonBack(drafts, draftKey, null),
+              quiet: true,
+            });
         },
         () => {},
       );
@@ -1385,7 +1404,10 @@ export function Composer({
         unanswered.set(id, waited);
         if (waited < UNSURE_MS) continue;
         putEditBack({ drafts, attached }, draftKey, place, id);
-        setNotice({ title: W.unsure, reason: W.mayHaveArrived });
+        setNotice({
+          title: W.unsure,
+          reason: reasonBack(drafts, draftKey, W.mayHaveArrived, true),
+        });
       }
     }, TICK_MS);
     return () => clearInterval(clock);
