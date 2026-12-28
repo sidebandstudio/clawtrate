@@ -2385,9 +2385,11 @@ export function Composer({
 
   const apps = useClawtrateSelector((state) => state.apps);
   const tagged =
-    restoredApp === null || restoredApp === besideApp
+    restoredApp === null
       ? besideApp
-      : apps?.find((each) => each.id === restoredApp)?.id;
+      : restoredApp === appId
+        ? appId
+        : apps?.find((each) => each.id === restoredApp)?.id;
   const app = handTo ? undefined : tagged;
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
