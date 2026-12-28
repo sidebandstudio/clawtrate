@@ -37,8 +37,15 @@ async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
   return (frame.made as string[])[0]!;
 }
 
-/** Ada on an engine called studio, whose every turn takes one screenshot and says what it was told. */
-async function studio(computerHost: ComputerHost, always = false) {
+/**
+ * Ada on an engine called studio, whose every turn makes the calls of `inputs`, by default one
+ * screenshot, and says what it was told.
+ */
+async function studio(
+  computerHost: ComputerHost,
+  always = false,
+  inputs: readonly Frame[] = [{ action: "screenshot" }],
+) {
   const engine = await startEngine({
     home: join(tempDir("engine-check-"), "home"),
     ownerSecret: SECRET,
@@ -46,15 +53,12 @@ async function studio(computerHost: ComputerHost, always = false) {
       [
         "codex",
         new ScriptedAgent({
-          turns: Array.from({ length: 4 }, (_, n) => [
-            {
-              type: "tool" as const,
-              id: `shot-${n}`,
-              tool: "computer",
-              input: { action: "screenshot" },
-              tell: true,
-            },
-          ]),
+          turns: Array.from({ length: 4 }, (_, n) =>
+            inputs.map((input, at) => ({
+              ...{ type: "tool" as const, id: `call-${n}-${at}`, tool: "computer" },
+              ...{ input, tell: true },
+            })),
+          ),
         }),
       ],
     ]),
@@ -279,6 +283,106 @@ it("#6456: a paired device that drops and comes back finds the same card, and no
   expect(await s.press(peer, first, NOT_NOW)).toMatchObject({ ok: true });
   expect(await s.said()).toBe(computerWords("studio").absent);
   expect(inspect).toHaveBeenCalledOnce();
+});
+
+/**
+ * A Mac that waits for Screen Recording. Once `granted` it is `block` to the setup frame, or to the
+ * first picture after it, until `clear`. `did` is what it was asked, without the looks.
+ */
+function settingUp(at: "setup" | "screenshot", block: "locked" | "display") {
+  const mac = { granted: false, clear: false, did: [] as string[] };
+  const seen = (action: string) => {
+    mac.did.push(action);
+    return !mac.clear && action === at;
+  };
+  const host: ComputerHost = {
+    async perform({ action }) {
+      if (!mac.granted) return { status: "recording" };
+      if (action === "check") return { status: "ready" };
+      if (seen(action)) return { status: block };
+      return action === "screenshot" ? PICTURE : { status: "confirmed" };
+    },
+    prepareCapture: async () => ({ status: seen("setup") ? block : "ready" }),
+    close: vi.fn(),
+  };
+  return { mac, host };
+}
+
+const SETUPS = [
+  ["setup", "locked"],
+  ["setup", "display"],
+  ["screenshot", "locked"],
+  ["screenshot", "display"],
+] as const;
+
+it.each(SETUPS)(
+  "#6609: once Screen Recording is allowed, a Mac whose %s finds it %s keeps the request, and only a press goes on",
+  async (at, block) => {
+    const { mac, host } = settingUp(at, block);
+    const s = await studio(host, true);
+    await s.begin();
+    expect((await s.waiting(1)).action).toMatchObject({ computer: "recording" });
+    mac.granted = true;
+    const blocked = await vi.waitFor(() => s.waiting(2), { timeout: 4000 });
+    expect(blocked.action).toEqual({ kind: "access", macBlocked: block });
+    const before = at === "setup" ? ["setup"] : ["setup", "screenshot"];
+    expect(mac.did).toEqual(before);
+
+    // The Mac is ready, and the device comes back. Neither looks again.
+    mac.clear = true;
+    const { token } = s.welcome.device as { token: string };
+    s.desk.socket.close();
+    await s.join({ credential: token });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(mac.did).toEqual(before);
+    expect(await s.press(s.me, blocked, AGAIN)).toMatchObject({ ok: true });
+    expect(await s.said()).toBe("Screenshot, 160 by 90 pixels.");
+    // A setup frame that never came is still taken before the picture.
+    expect(mac.did).toEqual([...before, ...(at === "setup" ? ["setup"] : []), "screenshot"]);
+    expect(((await s.record()).turns as Frame[]).length).toBe(1);
+    expect(await s.requests()).toHaveLength(2);
+  },
+);
+
+it.each(SETUPS)(
+  "#6609: Stop after the %s found a Mac %s ends the request, and a late press looks at nothing",
+  async (at, block) => {
+    const { mac, host } = settingUp(at, block);
+    const s = await studio(host, true);
+    await s.begin();
+    await s.waiting(1);
+    mac.granted = true;
+    const blocked = await vi.waitFor(() => s.waiting(2), { timeout: 4000 });
+    const before = [...mac.did];
+    mac.clear = true;
+    await send(s.desk, "command", "turn.stop", { turnId: blocked.turnId });
+    await s.said();
+    expect(await s.press(s.me, blocked, AGAIN)).toMatchObject({ ok: false });
+    expect((await s.requests()).map((each) => each.status)).not.toContain("open");
+    expect(mac.did).toEqual(before);
+  },
+);
+
+it("#6609: a Mac that locks during a later setup, after the bot typed, ends the request and repeats nothing", async () => {
+  const { mac, host } = settingUp("setup", "locked");
+  mac.granted = true;
+  const perform = vi.fn<ComputerHost["perform"]>(async (action, signal) => {
+    const result = await host.perform(action, signal);
+    // macOS takes Screen Recording back once the first text is in.
+    if (action.action === "type") mac.granted = false;
+    return result;
+  });
+  const s = await studio({ ...host, perform }, true, [
+    { action: "screenshot" },
+    { action: "type", text: "Buy milk" },
+    { action: "key", keys: "enter" },
+  ]);
+  await s.begin();
+  expect((await s.waiting(1)).action).toMatchObject({ computer: "recording" });
+  mac.granted = true;
+  expect(await vi.waitFor(() => s.said(), { timeout: 4000 })).toBe(computerWords("studio").locked);
+  expect(await s.requests()).toHaveLength(1);
+  expect(mac.did).toEqual(["screenshot", "type", "setup"]);
 });
 
 it("#6456: a routine's run on a locked Mac is told so at once and leaves no card waiting", async () => {
