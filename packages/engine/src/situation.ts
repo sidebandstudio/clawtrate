@@ -23,6 +23,7 @@ import {
   OWN_SETTINGS_RULE,
   ruleKind,
   ruleRefusal,
+  type BotRules,
   type PermissionMode,
 } from "@clawtrate/agents";
 
@@ -99,6 +100,8 @@ export interface SituationFacts extends Told {
   readonly agent?: string;
   /** False when the bot may not write its `skills/`: it is not told to write skills. */
   readonly writesSkills?: boolean;
+  /** False when the bot may run no command: it is not told to work anything out with one. */
+  readonly runsCommands?: boolean;
   /** The tools it asks about before each use. */
   readonly askFirst?: readonly string[];
   /** What the bot is told of what to say while it works (`sayingFor`); nothing in a routine's run. */
@@ -167,6 +170,33 @@ export const MOVED_ON_TEXT =
 export const LAST_MESSAGE_TEXT =
   "Put everything the bot that asked needs in your last message, even what you already said.";
 
+/**
+ * What a bot is told of a file named with no path. The person's files stay outside its folder, at
+ * the paths it was given with them; another bot's are copies in its `received/`. It gives no access.
+ */
+export const NAMED_FILE_TEXT =
+  "When a file is named without its path, look first in your own folder, received/ included, and " +
+  "among files you were given earlier. If it isn't there, or more than one fits, ask which to use. " +
+  "Don't search the person's home folder, shared folders or another bot's folder for it unless " +
+  "the person explicitly asks for a wider search and you may look there.";
+
+/** And of removing things. It gives no access either. */
+export const TRASH_TEXT =
+  "Outside your own folder, move things to the Trash instead of deleting them, and say so. Never " +
+  "delete a folder you didn't make unless the person asks for it.";
+
+/** What every bot is told of codes and names, also one that may run no command. */
+export const COPY_TEXT = "Copy codes and names exactly as they are written.";
+/** What a bot is told of figures, its own and another bot's. Nothing checks an answer against it. */
+export const FIGURES_TEXT =
+  "When an answer needs arithmetic, work it out with a command, never in your head: every line " +
+  `and the total. Show the lines with the answer. ${COPY_TEXT} When another bot gives you numbers ` +
+  "from a file you have, run the calculation yourself before you pass them on, and say so if they " +
+  "differ.";
+/** The same for a bot whose rules refuse it commands: it is never told to run one. */
+const figuresText = (runsCommands: boolean | undefined): string =>
+  runsCommands === false ? COPY_TEXT : FIGURES_TEXT;
+
 /** What a bot is told of saving what it learns as it works. Every turn pays for these words. */
 export const LEARN_TEXT =
   "Save a correction or preference with remember when you get it, in the narrowest scope that fits.";
@@ -175,7 +205,7 @@ export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 5100;
+export const SITUATION_MAX_BYTES = 6000;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -344,7 +374,7 @@ export function buildSituation(facts: SituationFacts): string {
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
-  lines.push(LEARN_TEXT);
+  lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts.runsCommands), LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
@@ -399,7 +429,8 @@ const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> 
  * The note ahead of a turn's message: always the date, time and zone; the name, the task's title
  * the other bots and its bot team only where they differ from what the session was last told
  * (`told`), and all of them when it was told nothing. A session told nothing goes on with a
- * conversation from before, whose program may take no new start text: it is told `saying` too. Pure.
+ * conversation from before, whose program may take no new start text: it is told `NAMED_FILE_TEXT`,
+ * `TRASH_TEXT`, `FIGURES_TEXT` and `saying` too. Pure.
  */
 export function buildTurnNote(input: {
   readonly now: number;
@@ -412,6 +443,8 @@ export function buildTurnNote(input: {
   readonly changed?: ChangedText;
   /** As its start text has it (`SituationFacts.saying`). */
   readonly saying?: string;
+  /** As its start text has it (`SituationFacts.runsCommands`). */
+  readonly runsCommands?: boolean;
 }): string {
   const { current, told } = input;
   const lines = [when(input.now, input.timeZone)];
@@ -438,6 +471,7 @@ export function buildTurnNote(input: {
     const text = input.changed?.[kind as GivenKind];
     if (text !== undefined) lines.push(text === "" ? removed : `${now}\n${guardMark(text)}`);
   }
+  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(input.runsCommands));
   if (told === undefined && input.saying !== undefined) lines.push(input.saying);
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
@@ -564,6 +598,10 @@ export interface Situation {
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
 
+/** Whether a bot with `rules` may run a command, as its program holds one. */
+const mayRunCommands = (rules: BotRules | null | undefined): boolean =>
+  rules == null || ruleRefusal(rules, "", "Bash", { command: "" }) === undefined;
+
 /** The situation from the record, the bots' folders, the clock and, when known, the computer. */
 export function createSituation(options: {
   record: EngineRecord;
@@ -676,6 +714,7 @@ export function createSituation(options: {
           ruleRefusal(bot.botRules, bot.folder, "Write", {
             file_path: join(bot.folder, "skills", "new", "SKILL.md"),
           }) === undefined,
+        runsCommands: mayRunCommands(bot.botRules),
         ...(brought && { imported: { taskId: task.id, goesOn: brought.goesOn } }),
       });
       const own =
@@ -707,6 +746,7 @@ export function createSituation(options: {
         told: last,
         unlinked: unlinked.map((link) => link.name),
         ...(changed !== undefined && { changed }),
+        runsCommands: mayRunCommands(record.view((state) => state.bot(task.botId)?.rules)),
         ...(last === undefined &&
           sayingFor(
             task,
