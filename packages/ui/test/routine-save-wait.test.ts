@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as AvatarParts from "../src/Avatar.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
-import { newDraft, problems, type Draft } from "../src/routines/draft.ts";
+import { newDraft, nextRuns, problems, type Draft } from "../src/routines/draft.ts";
 
 // The dialog's own focus and layer need a page; what the editor puts in it doesn't.
 vi.mock("../src/bots/Dialog.tsx", () => ({
@@ -333,10 +333,12 @@ it("#6571: a routine that keeps one chat goes by that chat's own model, as it ch
 
 it("#6571: a file's warning stands beside the line above Save, and the engine's clock still decides the save", async () => {
   // Half past two on the day the clocks go forward: the engine moves that run, a gateway has none.
-  const draft = { when: "cron", cron: "30 2 * 3 0#2", tz: "America/New_York" } as const;
-  const whole = { ...newDraft("otto", [], 0), name: "Stock", text: "Count it.", ...draft };
-  expect(problems(whole, Date.now(), true)).toEqual({});
-  expect(problems(whole, Date.now())).toHaveProperty("cron");
+  const draft: Partial<Draft> = { cron: "30 2 * 3 0#2", tz: "America/New_York" };
+  const whole: Draft = { ...newDraft("otto", [], 0), name: "Stock", text: "Count it.", ...draft };
+  const day = Date.UTC(2027, 2, 14);
+  expect(nextRuns(whole, day, true)[0]).toBe(day + 7.5 * 3_600_000);
+  expect(problems(whole, day, true)).toEqual({});
+  expect(problems(whole, day)).toEqual({ cron: "This never runs in the next eight years." });
   const e = await opened(undefined, { files: [chosen], draft });
   await e.answer({ ...NOTHING, held: { why: HELD, files: ["f-1"] } });
   const seen = () => [e.times(HELD), e.footer().length, e.created.mock.calls.length];
@@ -350,6 +352,8 @@ it("#6571: a file's warning stands beside the line above Save, and the engine's 
   await e.pause();
   await e.answer();
   expect(seen()).toEqual([0, 1, 1]);
+  const [made] = e.created.mock.calls[0]!;
+  expect(made).toMatchObject({ schedule: { expr: draft.cron, tz: draft.tz } });
 });
 
 it("#6571: with no chat of the person's own, a duplicate's file is still asked about, and none is offered", async () => {
