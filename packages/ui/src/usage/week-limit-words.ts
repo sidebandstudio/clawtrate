@@ -22,6 +22,8 @@ export const WEEK_LIMIT_WORDS = {
   cancel: "Cancel",
   title: (bot: string) => `Limit ${bot}`,
   week: "Current week",
+  /** What the week and the limit count, whichever subscription Usage shows. */
+  across: "across all its subscriptions",
   field: "Tokens a week",
   atLimit: "At the limit",
   pause: "Pause new work",
@@ -43,6 +45,13 @@ export const WEEK_LIMIT_WORDS = {
   pausedAlready: "New work is paused.",
   dailyLimit: "daily run limit",
   changed: "Its limit was changed since.",
+  /** Before a message goes again at its plan's reset, `at`, with the pause still on then. */
+  outlasts: (bot: string, until: number, at: string): string =>
+    `${bot} has reached its weekly limit ${WEEK_LIMIT_WORDS.across} and is paused until ${weekEnds(until)}, so it can't try again at ${at} unless that limit changes.`,
+  /** Why one didn't, for as long as the pause lasts; `hadReached` once it is over. */
+  reached: (bot: string, tokens: number, until: number): string =>
+    `${bot} has used its ${fullCount(tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. New work can start on ${weekEnds(until)}.`,
+  hadReached: (bot: string) => `${bot} had reached its weekly limit`,
 } as const;
 
 export const TOKENS_REFUSED = `Use a whole number from ${fullCount(WEEK_TOKENS_MIN)} to ${fullCount(WEEK_TOKENS_MAX)}.`;
@@ -81,12 +90,26 @@ export const pausedNow = (limit: WeekLimit | null, week: Pick<BotWeek, "used"> |
   limit !== null && limit.held && limit.pause && past(week, limit.tokens);
 
 /**
+ * When the pause the bot is in at its weekly limit ends, where that is after `at`. Null for a bot
+ * that isn't paused, one whose week turns by then, and while its week isn't known.
+ */
+export function pausedPast(
+  bot: Pick<Bot, "weekLimit">,
+  week: BotWeek | null,
+  at: number,
+  now: number,
+): number | null {
+  if (week === null || now >= week.resetsAt || week.resetsAt <= at) return null;
+  return pausedNow(limitNow(bot, week, now), week) ? week.resetsAt : null;
+}
+
+/**
  * Whether a refusal at a weekly limit no longer stands: the week turned, or the limit was raised,
  * removed or set to warn since. `limit` is the bot's as the list has it now, and `first` as it had
  * it (as JSON) when the refusal came, which may be a moment behind the refusal.
  */
 export function refusalOver(
-  refused: WeekLimitRefused,
+  refused: Pick<WeekLimitRefused, "tokens" | "resetsAt">,
   limit: WeekLimit | null | undefined,
   first: string | undefined,
   now: number,
