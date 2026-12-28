@@ -341,12 +341,14 @@ function keptDetails(
   | "t3Code"
   | "stopAsking"
   | "files"
+  | "routineTarget"
   | "toBot"
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...action } = more;
+  const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...kinds } = more;
+  const { routineTarget, ...action } = kinds;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -362,6 +364,7 @@ function keptDetails(
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
     ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
+    ...((routineTarget === "one-task" || routineTarget === "new-task") && { routineTarget }),
     ...(toBot != null ? { toBot: toBot as NonNullable<AgentRequest["toBot"]> } : {}),
   };
 }
@@ -388,6 +391,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
     toBot,
+    routineTarget: payload.routineTarget,
   };
   const json = JSON.stringify(kept);
   return json === "{}" ? null : json;

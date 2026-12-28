@@ -2515,6 +2515,7 @@ describe("#3617: what each role may ask for", () => {
       "checkin.runs",
       "checkin.runs.old",
       "checkin.teamRecovery",
+      "checkin.nextTeam",
       "checkins.unread",
       "checkins.runs",
       "work.counts",

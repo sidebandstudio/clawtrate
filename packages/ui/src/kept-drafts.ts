@@ -81,7 +81,7 @@ const PARTS = [
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
 
-// An empty id means the tag was removed from this edit, even beside another app.
+// An empty id keeps this draft untagged even beside an app. Only null inherits the app.
 const draftApps = new Map<string, string | null>();
 export function readDraftApp(key: string): string | null {
   if (draftApps.has(key)) return draftApps.get(key)!;
@@ -99,6 +99,14 @@ export function writeDraftApp(key: string, app: string | null): void {
   } catch {
     draftApps.set(key, app);
   }
+}
+
+/** One tag covers the whole draft. Words for different apps go back together without one. */
+export function returnDraftApp(key: string, app: string | undefined): void {
+  const current = readDraftApp(key);
+  if (current === null && app === undefined) return;
+  const next = readDraft(key).trim() && current !== app ? "" : (app ?? "");
+  if (current !== next) writeDraftApp(key, next);
 }
 
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;

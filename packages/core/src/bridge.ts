@@ -1049,8 +1049,11 @@ export type BridgeCommand =
    * engine refuses.
    */
   | { type: "readOldRuns"; id: string }
-  /** On the engine: a routine held for its bot team's chat, as that team and chat are now. */
-  | { type: "readRoutineTeam"; id: string }
+  /**
+   * On the engine: a routine held for its bot team's chat, as that team and chat are now. With
+   * `next`, also one that is on whose next run would be held; `not-held` then says it won't be.
+   */
+  | { type: "readRoutineTeam"; id: string; next?: true }
   /**
    * On the engine: the routines whose last runs their person left unread, at least 5 over at least
    * 14 days, which only told them something. An older engine refuses.
@@ -2174,7 +2177,7 @@ export type BridgeCommand =
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
-  | { type: "useAppVersion"; appId: string; n: number; stamp: GatewayStamp }
+  | { type: "useAppVersion"; appId: string; n: number; proposalOnly?: true; stamp: GatewayStamp }
   /** Turns down the version proposed. */
   | { type: "setAsideAppVersion"; appId: string; n: number; stamp: GatewayStamp }
   | {
@@ -4546,7 +4549,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readOldRuns":
       return { type: "readOldRuns", id: id(command.id, "routine id") };
     case "readRoutineTeam":
-      return { type: "readRoutineTeam", id: id(command.id, "routine id") };
+      return {
+        type: "readRoutineTeam",
+        id: id(command.id, "routine id"),
+        ...(command.next === true && { next: true }),
+      };
     case "readUnreadRoutines":
       return { type: "readUnreadRoutines" };
     case "readRoutineHistory":
@@ -6865,6 +6872,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setAsideAppVersion":
       return {
         type: command.type,
+        ...(command.type === "useAppVersion" &&
+          command.proposalOnly === true && { proposalOnly: true as const }),
         appId: id(command.appId, "app"),
         n: count(command.n, Number.MAX_SAFE_INTEGER, "version"),
         stamp: gatewayStampOf(command.stamp),
