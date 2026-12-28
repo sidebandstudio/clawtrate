@@ -246,3 +246,17 @@ it("#6644: the Mac download page and the setup guide say OpenCode's free models 
     "OpenCode. Choose Set up, then Use free models. You don’t need a plan for these.",
   );
 });
+
+it("the Mac guide says a new bot works without asking, and has Bot teams right after the daily work", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const section = (id: string) => page.split(` id="${id}"`)[1]!.split("</section>")[0]!;
+  expect(plain(section("make-a-bot"))).toContain(
+    "a new bot starts on Let it work without asking, so it can change or delete files and run commands on its computer without checking with you. Choose Ask me first if you want it to ask before changes.",
+  );
+  expect(section("make-a-bot")).toContain('<a href="#bot-teams">bot team</a>');
+  const sections = tags("sec").map(idOf);
+  expect(sections[sections.indexOf("daily-work") + 1]).toBe("bot-teams");
+  expect(plain(section("bot-teams"))).toContain(
+    "Each bot keeps its own permissions; joining shares no logins, accounts, memory or other chats.",
+  );
+});
