@@ -57,7 +57,10 @@ async function makeBot(
   account: string,
   chosen: (choice: Locator) => Promise<void> = async () => {},
 ) {
-  await page.getByTestId("first-run").getByRole("button", { name: "Start" }).click();
+  await page
+    .getByTestId("first-run")
+    .getByRole("button", { name: "Set up your first bot" })
+    .click();
   const dialog = page.getByTestId("new-bot");
   await dialog.getByRole("textbox", { name: "Name" }).fill(name);
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the notes in order.");

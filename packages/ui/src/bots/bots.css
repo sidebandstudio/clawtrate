@@ -1504,16 +1504,42 @@ button.b-choice[data-state="unready"]:hover {
   }
 }
 
-/* On one column only the plan list needs its own scroll. Keep the selected row in view. */
+/* On one column only the plan list needs its own scroll. It stops with a whole row at its top, so
+   no slice of the plan before shows. The padding is what the last rows leave of its height. */
 @media (max-width: 859px) {
   .b-create-options > [role="radiogroup"] {
     max-height: 128px;
     overflow-y: auto;
+    scroll-snap-type: y mandatory;
+  }
+
+  .b-create-options .b-choices {
+    overflow: clip;
+  }
+
+  .b-create-options .b-choices > li {
+    scroll-snap-align: start;
+  }
+
+  .b-create-options > [role="radiogroup"]:has(li + li + li) {
+    padding-bottom: 11px;
+  }
+
+  [data-input="touch"] .b-create-options > [role="radiogroup"]:has(li + li + li) {
+    padding-bottom: 0;
   }
 
   .b-sheet[data-first] .b-create-options > [role="radiogroup"] {
     max-height: 80px;
     margin-top: 8px;
+  }
+
+  .b-sheet[data-first] .b-create-options > [role="radiogroup"]:has(li + li) {
+    padding-bottom: 22px;
+  }
+
+  [data-input="touch"] .b-sheet[data-first] .b-create-options > [role="radiogroup"]:has(li + li) {
+    padding-bottom: 16px;
   }
 
   .b-create-options > .b-field,

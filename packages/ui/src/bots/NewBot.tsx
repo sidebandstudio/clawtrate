@@ -1039,8 +1039,8 @@ export function NewBot({
     if (!list || !row || list.scrollHeight <= list.clientHeight) return;
     const box = list.getBoundingClientRect();
     const selected = row.getBoundingClientRect();
-    if (selected.top < box.top) list.scrollTop += selected.top - box.top;
-    else if (selected.bottom > box.bottom) list.scrollTop += selected.bottom - box.bottom;
+    if (selected.top < box.top || selected.bottom > box.bottom)
+      list.scrollTop += selected.top - box.top;
   }, [chosenPlan, step, ready]);
 
   // A choice counts only while the list as it stands shows it and its account can answer: one
@@ -1595,11 +1595,9 @@ export function NewBot({
       disabled={preparing || held}
       aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
       aria-describedby={
-        firstAccess
-          ? "b-first-access"
-          : jobMissing && !jobGiven(draft.job)
-            ? "b-job-error"
-            : undefined
+        [jobMissing && !jobGiven(draft.job) && "b-job-error", firstAccess && "b-first-access"]
+          .filter(Boolean)
+          .join(" ") || undefined
       }
       onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
       onKeyDown={(event) => {

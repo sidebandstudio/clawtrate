@@ -169,8 +169,24 @@ for (const size of [
         const only = dialog.getByTestId("create-only");
         const job = dialog.getByRole("textbox", { name: "What is it for?" });
         const body = dialog.locator(".b-body");
+        const plans = dialog.getByTestId("account-choices");
         const check = async () => {
           await settle(page);
+          // The chosen plan is whole in its list, with no slice of the one before over it.
+          const seen = await plans.evaluate((list) => {
+            const box = list.getBoundingClientRect();
+            const rows = [...list.querySelectorAll('[role="radio"]')].map((row) => {
+              const { top, bottom } = row.getBoundingClientRect();
+              return { top, bottom, chosen: row.getAttribute("aria-checked") === "true" };
+            });
+            return {
+              cut: rows.filter((row) => row.top < box.top - 1 && row.bottom > box.top + 1).length,
+              whole: rows.some(
+                (row) => row.chosen && row.top >= box.top - 1 && row.bottom <= box.bottom + 1,
+              ),
+            };
+          });
+          expect(seen).toEqual({ cut: 0, whole: true });
           expect(await body.evaluate((node) => node.scrollTop)).toBe(0);
           for (const field of [model, ask, full, request, create]) {
             await expect(field).toBeInViewport({ ratio: 1 });
