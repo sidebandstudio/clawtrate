@@ -34,6 +34,7 @@
       - paragraph: In this chat, your messages still go to Pip by default. Start a message with @ to send just that message to another bot. Any bot on the team may see messages in the Team chat. It starts empty.
       - button "Open Team chat"
     - status
+  - text: Messages here go to Pip, who may still ask Otto and Marlow.
   - button "Attach files"
   - textbox "Message Pip"
   - button "Send" [disabled]

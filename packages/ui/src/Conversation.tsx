@@ -117,7 +117,7 @@ import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
-import { TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
+import { teamReceives, TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
 import { askedFrom, waitsElsewhere } from "./team-chat/reads.ts";
 import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
 import { OPEN_CHAT_WORDS } from "./team-chat/words.ts";
@@ -1799,11 +1799,10 @@ const TranscriptView = memo(function TranscriptView({
                     <VoiceKeyLines taskId={task.key} />
                     <HeldLines taskKey={task.key} />
                     {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
-                    {teamView ? (
+                    {teamView && (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />
-                    ) : (
-                      task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />
                     )}
+                    {task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />}
                   </QuoteNavigation>
                 </MessageFilesProvider>
               </FollowingContext.Provider>
@@ -3336,6 +3335,7 @@ export function Conversation({
 
   const hasComposer =
     !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
+  const receives = team && task?.teamChat ? teamReceives(team, task.teamChat, bots) : null;
   const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
@@ -3504,8 +3504,8 @@ export function Conversation({
         )}
       </EmptyState>
     );
-  } else if (itemCount === 0 && !hasLive && openTeam && team) {
-    body = <TeamStart team={team} chat={task.teamChat!} />;
+  } else if (itemCount === 0 && !hasLive && team && (openTeam || receives)) {
+    body = <TeamStart team={team} chat={task.teamChat!} lead={bot} />;
   } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
   } else if (itemCount === 0 && !hasLive && task.isMain === true) {
@@ -3840,6 +3840,7 @@ export function Conversation({
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,
+                      receives,
                     }
                   : null
               }

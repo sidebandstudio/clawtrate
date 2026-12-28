@@ -184,7 +184,13 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
-import { AnswersNext, TEAM_BOX_WORDS, teamAtRows, type OpenChatBox } from "./team-chat/at-team.tsx";
+import {
+  AnswersNext,
+  TEAM_BOX_WORDS,
+  teamAtRows,
+  whoMaySee,
+  type OpenChatBox,
+} from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
@@ -994,6 +1000,8 @@ export function Composer({
     atWork: boolean;
     members: readonly string[];
     open?: OpenChatBox | null;
+    /** Who gets what is written here, where the team has changed since the chat began. */
+    receives?: string | null;
   } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
@@ -3026,7 +3034,9 @@ export function Composer({
     team !== null && botId !== undefined && !team.members.includes(botId);
   /** Where a message to the bot chosen with "@" goes, and that it isn't on the team. */
   const goesToLine = ({ botId, name }: HandTo) => {
-    const line = openChat ? TEAM_BOX_WORDS.goesTo(name) : HAND_TO_WORDS.line(name, bot.name);
+    const line = openChat
+      ? TEAM_BOX_WORDS.goesTo(name, whoMaySee(openChat.botIds, team!.members))
+      : HAND_TO_WORDS.line(name, bot.name);
     return outsideTeam(botId) ? `${TEAM_BOX_WORDS.outsideLine(name)} ${line}` : line;
   };
   const choose = (row: MenuRow) => {
@@ -3688,7 +3698,13 @@ export function Composer({
         )}
       </div>,
     );
-  } else if (openChat?.empty && connected)
+  } else if (team?.receives && connected)
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="team-receives" data-testid="team-receives">
+        <span className="shelf-text">{team.receives}</span>
+      </div>,
+    );
+  else if (openChat?.empty && connected)
     rows.push(
       <div className="shelf-row" data-wrap="" key="team-first" data-testid="team-first">
         <span className="shelf-text">{TEAM_BOX_WORDS.first(bot.name)}</span>

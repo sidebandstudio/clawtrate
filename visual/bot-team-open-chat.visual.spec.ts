@@ -8,7 +8,16 @@ import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.t
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  picture,
+  pictureOnly,
+  settle,
+  showList,
+  SIZES,
+} from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import {
   openTeamChat,
@@ -84,17 +93,20 @@ const slackWaits = (page: Page, botId: string) =>
     });
   }, botId);
 /** The team with these bots from now on, the first of them its lead. */
-const teamNow = (page: Page, botIds: string[]) =>
-  page.evaluate((botIds) => {
-    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState((state) => ({
-      ...state,
-      botTeams: state.botTeams!.map((team) => ({
-        ...{ ...team, leadBotId: botIds[0]! },
-        members: botIds.map((botId) => ({ botId, role: "" })),
-      })),
-    }));
-  }, botIds);
+const teamNow = (page: Page, botIds: string[], chatKey: string | null = null) =>
+  page.evaluate(
+    ({ botIds, chatKey }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        botTeams: state.botTeams!.map((team) => ({
+          ...{ ...team, leadBotId: botIds[0]!, chatKey, revision: team.revision + 1 },
+          members: botIds.map((botId) => ({ botId, role: "" })),
+        })),
+      }));
+    },
+    { botIds, chatKey },
+  );
 /** The engine's connection or team, changed as the client would set it. */
 const change = (page: Page, what: "other-route" | "older") =>
   page.evaluate((what) => {
@@ -152,6 +164,92 @@ function theirTask(botId: string, request: string, answer: string) {
     ...{ messages: [], turns: [], items: [], requests: [], earlier: false },
   });
   return transcriptOf(taskId, applyEvents(empty, events), NOW.getTime(), undefined, PLAY_BOTS, {});
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`an earlier team chat ${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6676: after a swap the shortcut and sidebar keep each chat's history and draft separate", async ({
+      page,
+    }) => {
+      await open(page, "closing", {
+        bots: [...PLAY_BOTS, { id: "reed", name: "Reed" }],
+        team: ["pip", "otto", "marlow"],
+      });
+      const earlier = "Check the price again.";
+      const current = "Ask about a second tour.";
+      await box(page).fill(earlier);
+      await page.evaluate(
+        ({ key, empty }) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => {
+            const old = state.tasksByBot.pip!.find((task) => task.key === key)!;
+            const chatKey = "agent:pip:current";
+            const botIds = ["pip", "reed", "marlow"];
+            const team = state.botTeams![0]!;
+            const now = {
+              ...old,
+              key: chatKey,
+              teamChat: { ...old.teamChat!, botIds },
+            };
+            return {
+              ...state,
+              botTeams: [
+                {
+                  ...team,
+                  chatKey,
+                  revision: team.revision + 1,
+                  members: botIds.map((botId) => ({ botId, role: "" })),
+                },
+              ],
+              tasksByBot: { ...state.tasksByBot, pip: [now, ...state.tasksByBot.pip!] },
+              transcripts: { ...state.transcripts, [chatKey]: { ...empty, sessionKey: chatKey } },
+            };
+          });
+        },
+        { key: TASK, empty: SCENES.empty().scene().transcript },
+      );
+      const notice = page.getByTestId("team-switched");
+      const prompt = page.getByTestId("team-receives");
+      const go = notice.getByRole("button", { name: "Open current chat" });
+      await expect(notice).toContainText(
+        "This chat still has Pip, Otto and Marlow. The team now has Pip, Reed and Marlow.",
+      );
+      await expect(prompt).toContainText("Otto and Marlow may still see them.");
+      await expect(box(page)).toHaveValue(earlier);
+      await go.click();
+      await expect(page.getByTestId("team-first")).toBeVisible();
+      await expect(box(page)).toHaveValue("");
+      await expect(prompt).toHaveCount(0);
+      await expect(chat(page)).not.toContainText("14 Willow Lane");
+      await box(page).fill(current);
+      await showList(page);
+      const row = (name: string) =>
+        page.getByTestId("task").and(page.getByRole("button", { name, exact: true }));
+      for (const name of ["Pip, Otto and Marlow", "Pip, Reed and Marlow"]) {
+        await expect(row(name).locator(".task-title")).toHaveText(name);
+      }
+      await row("Pip, Otto and Marlow").click();
+      await expect(chat(page)).toContainText("Is 14 Willow Lane worth a tour?");
+      await expect(box(page)).toHaveValue(earlier);
+      await expect(prompt).toBeInViewport();
+      await go.scrollIntoViewIfNeeded();
+      await expect(go).toBeInViewport();
+      await pictureOnly(page).toHaveScreenshot(`bot-team-earlier-dark-${size.name}.png`);
+      await go.click();
+      await expect(box(page)).toHaveValue(current);
+      await expect(prompt).toHaveCount(0);
+      // A draft can also be all an earlier chat has.
+      await teamNow(page, ["pip", "otto", "marlow"], TASK);
+      await expect(notice).toContainText("This chat still has Pip, Reed and Marlow.");
+      await expect(box(page)).toHaveValue(current);
+      await go.click();
+      await expect(box(page)).toHaveValue(earlier);
+      await expect(prompt).toHaveCount(0);
+      expect(await sent(page, "sendMessage")).toEqual([]);
+    });
+  });
 }
 
 for (const [size, theme] of [
