@@ -4,8 +4,8 @@
 //
 // 1. `serve`, `status`, `pair`, a device paired with the code, `sharing off`, `serve` stopped.
 // 2. On Linux, the lock tool and what it answers; two engines asked for the same install at once;
-//    an installer that fails, tried again; an installer ended for want of memory; and the
-//    service's engine started again in the middle of each install, which goes on.
+//    an installer that fails, tried again; one that never ends, ended by the system; an installer
+//    ended for want of memory; and the service's engine started again in the middle of each install, which goes on.
 //    Then each agent's program installed by the engine's own install.
 // 3. Each sign-in the engine starts itself started and stopped, where its program is there.
 // 4. `service install`, `status`, `pair`, the engine ended by its pid and started again by the
@@ -46,12 +46,15 @@ import {
   BASH,
   fetchInstaller,
   httpsGet,
+  INSTALL_END_GRACE_S,
+  INSTALL_END_S,
   INSTALL_LOCKS,
   INSTALLER_MAX_BYTES,
   INSTALLERS,
   installLockFile,
   installPath,
   LOCK_BUSY,
+  lockArgs,
   startRecord,
   type InstallerGet,
   type InstallLock,
@@ -363,11 +366,18 @@ interface Started {
   child: ChildProcess;
 }
 
-/** Node's own `spawn`, with each start the engine made kept: the engine's own record of it. */
-const keeping = (started: Started[]): typeof spawn =>
-  ((command: string, args: readonly string[], options: SpawnOptions) => {
-    const child = spawn(command, [...args], options);
-    started.push({ command, args: [...args], stdio: options.stdio, env: options.env, child });
+/**
+ * Node's own `spawn`, with each start the engine made kept: the engine's own record of it.
+ * `endsAfter`: seconds put in place of an install's hour, the one thing changed.
+ */
+const keeping = (started: Started[], endsAfter = INSTALL_END_S): typeof spawn =>
+  ((command: string, built: readonly string[], options: SpawnOptions) => {
+    const hour = new RegExp(`^(${INSTALL_END_S}|--property=RuntimeMaxSec=${INSTALL_END_S})$`);
+    const args = built.map((each) =>
+      hour.test(each) ? each.replace(String(INSTALL_END_S), String(endsAfter)) : each,
+    );
+    const child = spawn(command, args, options);
+    started.push({ command, args, stdio: options.stdio, env: options.env, child });
     return child;
   }) as unknown as typeof spawn;
 
@@ -502,13 +512,14 @@ const looked = (reached: Owner, agents: readonly BotAgent[] = KINDS): Promise<tr
 /**
  * The engine with the real options and the set-up the desktop's launch passes, and its owner.
  * `person`: the home folder of whom it installs for. `fetch`: what gives it each installer, made
- * from the kept fetch.
+ * from the kept fetch. `endsAfter`: as `keeping` takes it.
  */
 async function startAsTheApp(
   home: string,
   started: Started[],
   person = homedir(),
   fetch: (kept: InstallerGet) => InstallerGet = (kept) => kept,
+  endsAfter = INSTALL_END_S,
 ): Promise<Running> {
   const secret = randomBytes(32).toString("base64url");
   const fetched = keptFetch();
@@ -516,7 +527,11 @@ async function startAsTheApp(
     home,
     ownerSecret: secret,
     ...realEngineOptions({ ...process.env, HOME: person }),
-    setUp: { home: person, start: setUpStarter(keeping(started)), fetch: fetch(fetched.get) },
+    setUp: {
+      home: person,
+      start: setUpStarter(keeping(started, endsAfter)),
+      fetch: fetch(fetched.get),
+    },
   });
   const reached = await owner(engine.port, { credential: secret });
   // The first follow looks at each agent; the shell shows `looking` until it ends.
@@ -899,6 +914,77 @@ function scopeOf(home: string): string | undefined {
   return undefined;
 }
 
+/**
+ * A made-up installer that never ends and doesn't heed a request to, nor does the program it starts
+ * in a session of its own. Its hour is `NEVER_ENDS_S` here. The engine that started it is stopped
+ * at once, and another one looks on: until its time is over the lock is held and a press is busy;
+ * then both programs are gone, the row says that the install was cut off, and a press installs.
+ */
+async function neverEnding(lockTool: InstallLock): Promise<void> {
+  if (!scoped) {
+    said("no user service manager answers here, so the end of an install by itself is not proven");
+    return;
+  }
+  const NEVER_ENDS_S = 45;
+  const agent = KINDS[0]!;
+  const person = realpathSync(newFolder("person"));
+  const home = join(newFolder("never"), "home");
+  const stays = 'trap "" TERM HUP INT; while :; do sleep 1; done';
+  const made = () => async () => {
+    const body = (async function* () {
+      yield Buffer.from(`#!/bin/bash\nsetsid /bin/bash -c '${stays}' &\n${stays}\n`);
+    })();
+    return { status: 200, location: null, body, close: () => {} };
+  };
+  const first = await startAsTheApp(home, [], person, made, NEVER_ENDS_S);
+  const since = Date.now();
+  // Its answer never comes: its engine is stopped first.
+  first.owner.call("agent.install", { agent }, INSTALL_WAIT_MS).catch(() => {});
+  const scope = await until("the start of an installer that never ends", 20_000, () =>
+    scopeOf(home),
+  );
+  const programs = () => readFileSync(join(scope, "cgroup.procs"), "utf8").trim().split("\n");
+  // The lock tool, the limit, the script, its other program, and the `sleep` of each.
+  await until("its own program's start", 10_000, () => (programs().length >= 6 ? true : undefined));
+  const running = programs();
+  // The same program, started by this proof and not by an install.
+  const other = spawn(BASH, ["-c", stays], { stdio: "ignore" });
+  try {
+    await stop(first);
+    const second = await startAsTheApp(home, [], person);
+    const lock = installLockFile(lockTool, person, INSTALLERS[agent]!);
+    const held = await run(lockTool.tool, [...lockTool.flags, lock, "/usr/bin/true"]);
+    hold(held.code === LOCK_BUSY, `an installer that never ends left its lock at ${held.code}`);
+    const early = installAnswer(await second.owner.call("agent.install", { agent }, 60_000));
+    hold(early === "busy", `a press beside an installer that never ends answered ${early}`);
+    hold(second.owner.row(agent)?.installing, `the ${agent} row doesn't say installing`);
+    hold(Date.now() - since < NEVER_ENDS_S * 1_000, "the proof was slower than its limit");
+    await until(
+      "the row's saying that the install was cut off",
+      (NEVER_ENDS_S + INSTALL_END_GRACE_S + 20) * 1_000,
+      () => (second.owner.row(agent)?.installUnfinished ? true : undefined),
+    );
+    const took = Date.now() - since;
+    hold(took >= NEVER_ENDS_S * 1_000, `it was ended after ${took} ms, before its time`);
+    const left = running.filter((pid) => existsSync(`/proc/${pid}`));
+    hold(left.length === 0 && !existsSync(scope), `${left.length} of its programs still run`);
+    hold(other.exitCode === null && other.signalCode === null, "a program of no install's ended");
+    const what = "the press after an installer that never ended";
+    const { asked, why } = await trying(what, async () => [await pressed(second, agent)]);
+    const version = await programRuns(person, agent);
+    hold(
+      asked[0]!.answer === "installed" && version !== undefined,
+      `${what} answered ${why}, and the program ${version === undefined ? "does not run" : "runs"}`,
+    );
+    proved(
+      `an installer that never ends, its limit made ${NEVER_ENDS_S} seconds: ended after ${Math.round(took / 1_000)} with the program it started in a session of its own, and nothing else, while another engine ran; the row says it was cut off, and the next press installs ${agent} (${version})`,
+    );
+    await stop(second);
+  } finally {
+    other.kill("SIGKILL");
+  }
+}
+
 /** How many programs the system has ended for want of memory under `group`, a control group. */
 const endedForMemory = (group: string): number =>
   Number(/^oom_kill (\d+)$/m.exec(readFileSync(join(group, "memory.events"), "utf8"))?.[1]);
@@ -1091,17 +1177,18 @@ async function installing(home: string): Promise<void> {
     );
   }
   if (platform === "linux") {
-    const { tool, flags } = lockTool.scope!;
-    const asked = await run(tool, [...flags, BASH, "-c", "exit 0"], 20_000, {
+    const { tool, limit, flags } = lockTool.scope!;
+    const asked = await run(tool, [...limit, ...flags, BASH, "-c", "exit 0"], 20_000, {
       ...{ HOME: person, PATH: installPath(person), XDG_RUNTIME_DIR: RUNTIME },
     });
     scoped = asked.code === 0;
     said(
-      `${[tool, ...flags].join(" ")} answers ${asked.code}: an install here runs ${scoped ? "in" : "without"} a scope of its own`,
+      `${[tool, ...limit, ...flags].join(" ")} answers ${asked.code}: an install here runs ${scoped ? "in" : "without"} a scope of its own`,
     );
     await locking(lockTool);
     await installingTwice();
     await triedAgain();
+    await neverEnding(lockTool);
     await restartedMidway(lockTool);
   }
 
@@ -1119,9 +1206,10 @@ async function installing(home: string): Promise<void> {
     const lock = installLockFile(lockTool, person, spec);
     const taking = [...lockTool.flags, lock];
     /** The whole start before `/bin/bash`, the scope's first where there is one. */
+    const { tool, limit, flags } = lockTool.scope ?? { tool: "", limit: [], flags: [] };
     const wantedStart = [
-      ...(scoped ? [lockTool.scope!.tool, ...lockTool.scope!.flags] : []),
-      ...[lockTool.tool, ...taking],
+      ...(scoped ? [tool, ...limit, ...flags] : []),
+      ...[lockTool.tool, ...lockArgs(lockTool, lock)],
     ];
     const since = Date.now() - 1_000;
     const before = installersOf(started).length;

@@ -77,6 +77,19 @@ describe("Set up under way", () => {
     expect(installEnd(quiet, undefined)).toBeUndefined();
   });
 
+  it("#5588: a press that took longer than usual says so until the row says its install was cut off, and then Set up is there again", () => {
+    const quiet = row("claude", "not-found");
+    const slow: { install?: "timed-out" | undefined; installerRan?: true } = {
+      install: "timed-out",
+      installerRan: true,
+    };
+    expect(followSetUp(quiet, slow)).toBe(slow);
+    const cutOff = { ...quiet, installUnfinished: true };
+    const followed = followSetUp(cutOff, slow);
+    expect(installEnd(cutOff, followed.install)).toBe("unfinished");
+    expect(setUpUnderWay(cutOff, followed)).toBeNull();
+  });
+
   it("never shows a command shown earlier while it checks, where it has no toggle", () => {
     // Show command was pressed during an earlier install; Try again checks first.
     const press = { install: "pending", command: true };

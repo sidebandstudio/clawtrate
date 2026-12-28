@@ -24,6 +24,7 @@ import {
   accessSync,
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -34,6 +35,7 @@ import {
   rmdirSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -124,6 +126,13 @@ export const BASH = "/bin/bash";
 /** A lock tool's answer when another holds the lock: the script was never run. */
 export const LOCK_BUSY = 75;
 
+/**
+ * On Linux, how long an installer may run, in seconds from its start: then the system asks it to
+ * end, and what still runs after the grace is killed.
+ */
+export const INSTALL_END_S = 60 * 60;
+export const INSTALL_END_GRACE_S = 10;
+
 /** The tool that holds an install's lock on one system, and what its ends say. */
 export interface InstallLock {
   readonly tool: string;
@@ -137,9 +146,21 @@ export interface InstallLock {
   readonly neverStarted: readonly number[];
   /** Whether the lock stays held for as long as the installer runs: a free one says that none does. */
   readonly tellsRunning: boolean;
-  /** What, before the lock tool, starts it apart from the engine's own service. */
-  readonly scope?: { readonly tool: string; readonly flags: readonly string[] };
+  /** What runs the script, after the lock file, and ends it at its limit. */
+  readonly limit?: readonly string[];
+  /**
+   * What, before the lock tool, starts it apart from the engine's own service. `limit` goes before
+   * `flags` where the service manager knows it, and ends all that the install started.
+   */
+  readonly scope?: {
+    readonly tool: string;
+    readonly limit: readonly string[];
+    readonly flags: readonly string[];
+  };
 }
+
+/** How a start is made apart from the engine's service: in a scope with the limit, in one without, or not. */
+export type Scoped = "limited" | "unlimited" | false;
 
 /**
  * The systems the engine installs on, each with its own lock tool.
@@ -156,6 +177,9 @@ export interface InstallLock {
  *   under the home: `XDG_STATE_HOME` can differ between two engines, which would then take two
  *   locks. In a scope, `systemd-run` is replaced by `flock`, so each end is still `flock`'s; one
  *   that can't make the scope ends with 1, which is why the same start tries the lock first.
+ *   An install that never ends by itself is ended after `INSTALL_END_S`, with no engine needed:
+ *   `timeout` ends the script and its process group, and the scope all that it started, whatever
+ *   group that is in. A service manager from before systemd 244 has no such limit for a scope.
  */
 export const INSTALL_LOCKS: Readonly<Partial<Record<NodeJS.Platform, InstallLock>>> = {
   darwin: {
@@ -173,8 +197,13 @@ export const INSTALL_LOCKS: Readonly<Partial<Record<NodeJS.Platform, InstallLock
     unsure: [LOCK_BUSY],
     neverStarted: [65, 66, 69, 71, 73],
     tellsRunning: true,
+    limit: ["/usr/bin/timeout", "-k", String(INSTALL_END_GRACE_S), String(INSTALL_END_S)],
     scope: {
       tool: "/usr/bin/systemd-run",
+      limit: [
+        `--property=RuntimeMaxSec=${INSTALL_END_S}`,
+        `--property=TimeoutStopSec=${INSTALL_END_GRACE_S}`,
+      ],
       flags: ["--user", "--scope", "--collect", "--quiet", "--"],
     },
   },
@@ -459,13 +488,16 @@ function readRecordFile(path: string): string | null | "malformed" {
 
 /** A record's own name: unguessable, and never used twice. */
 const RECORD = /^[0-9a-f]{32}\.start$/;
+/** Beside the record of an update, which only runs over a program that was found. */
+const updateMark = (name: string) => name.replace(/start$/, "update");
 
 /**
  * The start record, one for every copy of the app and every engine: in `folder` (beside the
  * shared lock), the folder `starts`, where each attempt's record is a file under its own
  * unguessable name, holding the start time and nothing else. A record is there when that folder
- * holds one. Only "no such folder" reads as absent; anything else that can't be read is
- * `malformed`, which fails closed.
+ * holds one. An update's has an empty file of the same name beside it (`updateMark`), as an app or
+ * engine from before that takes a record that holds more for a broken one. Only "no such folder"
+ * reads as absent; anything else that can't be read is `malformed`, which fails closed.
  *
  * Reserving publishes a record whole or not at all: written fully under a private temporary name,
  * then renamed to its own name, which no other record has. If another record is there then, this
@@ -477,6 +509,10 @@ const RECORD = /^[0-9a-f]{32}\.start$/;
 export const startRecord = (folder: string, starts: string) => {
   const records = join(folder, starts);
   const unlink = (path: string) => rmSync(path, { force: true });
+  const drop = (name: string) => {
+    unlink(join(records, name));
+    unlink(join(records, updateMark(name)));
+  };
   /** The records there, by name; throws when the folder can't be read (absent: none). */
   const names = (): string[] | null => {
     try {
@@ -509,7 +545,7 @@ export const startRecord = (folder: string, starts: string) => {
       return latest === null ? null : { at: latest };
     },
     /** Published whole for this attempt with `at`, or null when another record is there. */
-    reserve(at: number): Reservation | null {
+    reserve(at: number, updates = false): Reservation | null {
       if (names()?.length) return null;
       mkdirSync(records, { recursive: true, mode: 0o700 });
       const id = randomBytes(16).toString("hex");
@@ -522,18 +558,22 @@ export const startRecord = (folder: string, starts: string) => {
         } finally {
           closeSync(fd);
         }
+        // Before the record it is about: that one is never there without it.
+        if (updates)
+          writeFileSync(join(records, updateMark(name)), "", { flag: "wx", mode: 0o600 });
         // Its own name: no record is ever replaced by it.
         renameSync(draft, join(records, name));
       } catch (error) {
         // Never published: nothing of it stays.
         rmSync(draft, { force: true });
+        rmSync(join(records, updateMark(name)), { force: true });
         throw error;
       }
       // Granted only when the records there are exactly this attempt's own. Anything else grants
       // nothing, and this attempt's own name goes, a removal that fails stopping nothing.
       const withdraw = () => {
         try {
-          unlink(join(records, name));
+          drop(name);
         } catch {
           // Left as it is, which fails closed.
         }
@@ -553,7 +593,7 @@ export const startRecord = (folder: string, starts: string) => {
     },
     /** This attempt's own record removed, by its own name. */
     release(mine: Reservation): void {
-      if (RECORD.test(mine.name)) unlink(join(records, mine.name));
+      if (RECORD.test(mine.name)) drop(mine.name);
     },
     /** The records' names there now; none when the folder is absent. Throws when it can't be read. */
     names(): readonly string[] {
@@ -561,7 +601,15 @@ export const startRecord = (folder: string, starts: string) => {
     },
     /** The records of `before` removed, each by its own name; a record published since stays. */
     remove(before: readonly string[]): void {
-      for (const name of before) if (RECORD.test(name)) unlink(join(records, name));
+      for (const name of before) if (RECORD.test(name)) drop(name);
+    },
+    /** Whether a record there is an update's, or that can't be told: a program was found before it. */
+    ofUpdate(): boolean {
+      try {
+        return (names() ?? []).some((name) => existsSync(join(records, updateMark(name))));
+      } catch {
+        return true;
+      }
     },
   };
 };
@@ -601,14 +649,15 @@ export const canRun = (path: string): boolean => {
   }
 };
 
-/** Whether the lock tool and bash are there and may be run. */
+/** Whether the lock tool, bash and what ends an install at its limit are there and may be run. */
 export const lockRunnable = (
   lock: InstallLock,
   runnable: (path: string) => boolean = canRun,
-): boolean => runnable(lock.tool) && runnable(BASH);
+): boolean =>
+  [lock.tool, BASH, ...(lock.limit ?? []).slice(0, 1)].every((program) => runnable(program));
 
 /**
- * Whether an install may start at all: the lock tool and `/bin/bash` there and runnable, and the
+ * Whether an install may start at all: its programs there and runnable (`lockRunnable`), and the
  * shared lock's folder and file this person's own, not links, and writable by no one else.
  * The folder is made 0700 and the file 0600 when they are absent. Anything else: no usable lock,
  * which never starts an install. It never waits, so it can be asked again right before the start.
@@ -641,20 +690,35 @@ const control = (text: string) =>
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
+/** The scope's own command before a start. */
+const scopeStart = ({ tool, limit, flags }: NonNullable<InstallLock["scope"]>, scoped: Scoped) => [
+  tool,
+  ...(scoped === "limited" ? limit : []),
+  ...flags,
+];
+
+/** What comes before the program that runs under `lockFile`: the lock tool's arguments, then the limit. */
+export const lockArgs = (lock: InstallLock, lockFile: string): string[] => [
+  ...lock.flags,
+  lockFile,
+  ...(lock.limit ?? []),
+];
+
 /** `launch` in a scope of its own when `scoped`, with the one variable `systemd-run` needs. */
 export const inScope = (
   { scope }: InstallLock,
-  scoped: boolean,
+  scoped: Scoped,
   { command, args, env, ...rest }: ProgramLaunch,
-): ProgramLaunch =>
-  !scoped || scope === undefined
-    ? { command, args, env, ...rest }
-    : {
-        command: scope.tool,
-        args: [...scope.flags, command, ...args],
-        env: { ...env, XDG_RUNTIME_DIR: runtimeFolder() },
-        ...rest,
-      };
+): ProgramLaunch => {
+  if (!scoped || scope === undefined) return { command, args, env, ...rest };
+  const [tool, ...before] = scopeStart(scope, scoped);
+  return {
+    command: tool!,
+    args: [...before, command, ...args],
+    env: { ...env, XDG_RUNTIME_DIR: runtimeFolder() },
+    ...rest,
+  };
+};
 
 /**
  * The start of an attempt's script under `lockFile`, as it must be: the person's home, the
@@ -668,11 +732,11 @@ export const installLaunch = (
   script: string,
   home: string,
   lang: string,
-  scoped = false,
+  scoped: Scoped = false,
 ): ProgramLaunch =>
   inScope(lock, scoped, {
     command: lock.tool,
-    args: [...lock.flags, lockFile, BASH, script, ...(spec.args ?? [])],
+    args: [...lockArgs(lock, lockFile), BASH, script, ...(spec.args ?? [])],
     env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
     cwd: dirname(script),
   });
@@ -687,30 +751,29 @@ export const lockTry = (
   lockFile: string,
   home: string,
   lang: string,
-  scoped = false,
+  scoped: Scoped = false,
 ): ProgramLaunch =>
   inScope(lock, scoped, {
     command: lock.tool,
-    args: [...lock.flags, lockFile, BASH, "-c", "exit 0"],
+    args: [...lockArgs(lock, lockFile), BASH, "-c", "exit 0"],
     env: { HOME: home, LANG: lang, PATH: SYSTEM_PATH },
     cwd: dirname(lockFile),
   });
 
-/** Linux's lock tried and waited for: it ends with 0 once it is free, `LOCK_BUSY` after `seconds`. */
+/** Linux's lock waited for: it ends with 0 once it is free. */
 export const lockWait = (
   lock: InstallLock,
   lockFile: string,
   home: string,
   lang: string,
-  seconds: number,
 ): ProgramLaunch => ({
   ...lockTry(lock, lockFile, home, lang),
-  args: ["-w", String(seconds), "-E", String(LOCK_BUSY), lockFile, BASH, "-c", "exit 0"],
+  args: [lockFile, BASH, "-c", "exit 0"],
 });
 
 /**
- * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> /bin/bash <script>`
- * and the installer's own arguments, the script an attempt's own in `root`, run in its folder,
+ * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> <its limit>
+ * /bin/bash <script>` and the installer's own arguments, the script an attempt's own in `root`, run in its folder,
  * with only its variables, `HOME` the person's `home` and `PATH` the one `installPath` makes of it.
  * `scoped`, exactly the scope's own command before all that, and `XDG_RUNTIME_DIR` this person's.
  * It throws before anything starts.
@@ -722,13 +785,13 @@ export const installCheck =
     lockFile: string,
     root: string,
     home: string,
-    scoped = false,
+    scoped: Scoped = false,
   ) =>
   (launch: ProgramLaunch): void => {
     const scope = scoped ? lock.scope : undefined;
     const [command, ...fixed] = [
-      ...(scope === undefined ? [] : [scope.tool, ...scope.flags]),
-      ...[lock.tool, ...lock.flags, lockFile, BASH],
+      ...(scope === undefined ? [] : scopeStart(scope, scoped)),
+      ...[lock.tool, ...lockArgs(lock, lockFile), BASH],
     ];
     const script = launch.args[fixed.length];
     const fine =

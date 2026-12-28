@@ -1106,9 +1106,12 @@ type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | 
 /**
  * A press as the engine's row has it since: a pending one, once its installer runs, keeps that it
  * ran. One that found another install running, or was never answered, says no more once the row
- * shows that install: the row then has the last word on how it ends.
+ * shows that install: the row then has the last word on how it ends. So does it for one that took
+ * longer than the engine waits, once the engine found it cut off.
  */
 export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T {
+  if (press.install === "timed-out" && row.installUnfinished)
+    return { ...press, install: undefined };
   if (!row.installing) return press;
   if (press.install === "busy" || press.install === "no-answer")
     return { ...press, install: undefined };

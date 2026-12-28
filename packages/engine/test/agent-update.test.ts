@@ -27,6 +27,7 @@ import {
 import { OPENCODE_LINES, OPENCODE_VERSION } from "../src/agents/installers.ts";
 import {
   createAgentWork,
+  INSTALL_HOLD_MS,
   INSTALL_LIMIT_MS,
   NPM_ASK_MS,
   type SetUpChild,
@@ -247,6 +248,9 @@ function fromNpm(here: Here): string {
   return prefix;
 }
 
+/** OpenCode as its maker's script puts it in the home of `here`. */
+const fromScript = (here: Here): string => program(join(here.home, ".opencode/bin/opencode"));
+
 const failed = (reason: string) => ({ value: { result: "failed", reason } });
 const updated = { value: { result: "installed" } };
 
@@ -325,6 +329,26 @@ describe("the update of an old OpenCode", () => {
     const { args } = here.launches[0]!;
     expect(args.slice(5, 9)).toEqual([`${here.home}/node-22/bin/npm`, "install", "-g", "--prefix"]);
     expect(args[9]).toBe(prefix);
+    here.children[0]!.exit(1);
+    expect(await updating).toEqual(failed("installer-failed"));
+  });
+
+  it("#5588: on Linux an update by npm ends by the system after an hour, as an install does", async () => {
+    const here = computer("linux");
+    const prefix = join(here.home, ".npm-global");
+    byNpm(prefix);
+    node(prefix);
+    here.env.PATH = `${prefix}/bin`;
+    const updating = here.update();
+    await until(() => expect(here.launches).toHaveLength(1));
+    const { command, args } = here.launches[0]!;
+    const all = [command, ...args];
+    const at = all.indexOf(here.lockFile);
+    expect(at).toBeGreaterThan(0);
+    expect(all.slice(at + 1, at + 7)).toEqual([
+      ...["/usr/bin/timeout", "-k", "10", "3600"],
+      ...[`${prefix}/bin/npm`, "install"],
+    ]);
     here.children[0]!.exit(1);
     expect(await updating).toEqual(failed("installer-failed"));
   });
@@ -910,6 +934,52 @@ describe("the update of an old OpenCode", () => {
     for (const gone of ["updateBroke", "programNeeds"]) expect(here.row()).not.toHaveProperty(gone);
     expect(here.row()).toMatchObject({ state: "ready" });
   });
+
+  it.each([
+    ["linux", "npm", fromNpm],
+    ["darwin", "npm", fromNpm],
+    ["linux", "its maker's script", fromScript],
+    ["darwin", "its maker's script", fromScript],
+  ] as const)(
+    "#5459: on %s, one of a copy from %s, cut off with its engine, never has the next engine offer Set up over that copy",
+    async (platform, _by, put) => {
+      const here = computer(platform);
+      put(here);
+      await here.work.lookAll();
+      expect(here.row()).toMatchObject({ state: "ready", canUpdate: true });
+      void here.update();
+      await until(() => expect(here.launches).toHaveLength(1));
+      here.work.close();
+      here.children[0]!.exit(null);
+      expect(here.records()).toHaveLength(1);
+      here.clock.advance(INSTALL_HOLD_MS);
+      here.looks.now = { found: true, couldNotLook: true };
+      const next = here.engine();
+      onTestFinished(() => next.close());
+      const row = () => next.list()[0]!;
+      const unchecked = {
+        ...{ state: "unchecked", canInstall: false },
+        ...{ installUnfinished: false, installing: false },
+      };
+      const { fetched } = here;
+      const before = fetched.length;
+      for (let looks = 0; looks < 2; looks++) {
+        await next.lookAll();
+        expect(row()).toMatchObject(unchecked);
+      }
+      // Asked for all the same, as by an app from before: nothing is fetched or started.
+      await next.callers["agent.install"]!({ agent: "opencode" }, new AbortController().signal);
+      expect(here.launches).toHaveLength(1);
+      expect(fetched).toHaveLength(before);
+      expect(row()).toMatchObject(unchecked);
+      // A look that finds it leaves nothing on record.
+      here.looks.now = usable;
+      await next.lookAll();
+      expect(row()).toMatchObject({ state: "ready" });
+      const starts = join(dirname(here.lockFile), INSTALLERS.opencode!.starts);
+      expect(readdirSync(starts)).toEqual([]);
+    },
+  );
 
   it("#5658: one that leaves no program there says that it isn't there", async () => {
     const here = computer();

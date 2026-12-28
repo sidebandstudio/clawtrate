@@ -4,7 +4,7 @@
 // stops or looks at a service is run through the starter given, and every folder is given. Each
 // command takes `--json`: one JSON object on standard output in place of the sentences.
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -16,14 +16,17 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
   type Stats,
 } from "node:fs";
+import { uptime } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -53,6 +56,8 @@ export { CARRIED_ENV, SERVICE_LABEL };
 export const SYSTEMD_UNIT = "clawtrate-engine.service";
 /** The service's output, in the engine's home. */
 export const SERVICE_LOG = "service.log";
+/** In the engine's home while the unit `service install` wrote is not loaded yet: its hash, a line. */
+export const SERVICE_UNLOADED = "service.unloaded";
 /**
  * Set to `1` by our own unit and by nothing else: how `serve` knows it runs under the service. It
  * is ours, not copied from the person's environment, of which only `HOME`, `PATH` and
@@ -197,6 +202,8 @@ export interface ServiceOptions {
   watchMs?: number;
   /** How long a restart or `uninstall` waits for launchd to stop the service (`STOP_WAIT_MS` when none is given). */
   stopWaitMs?: number;
+  /** When the computer started, in ms (by the system's own uptime when none is given). */
+  bootedAt?: number;
   /** Asks the engine on `home` for its status; rejects when none answers. */
   ask: (home: string) => Promise<ControlAnswer>;
   stdout: Writable;
@@ -985,6 +992,21 @@ async function install(
   const notCarried = left.length === 0 ? {} : { notCarried: left };
   if (left.length > 0 && !json) options.stdout.write(`${notCarriedLine(left)}\n`);
   if (found.kind === "other") throw leftAlone(system, found.what);
+  const unloaded = join(home, SERVICE_UNLOADED);
+  const hash = createHash("sha256").update(text).digest("hex");
+  /**
+   * The units, by hash, that an install since the computer's start was cut off on: about to be
+   * written, or written and not loaded. The computer's start loads the one that is there.
+   */
+  const leftUnloaded = (): string[] => {
+    const at = statSync(unloaded, { throwIfNoEntry: false })?.mtimeMs;
+    const booted = options.bootedAt ?? Date.now() - uptime() * 1_000;
+    return at === undefined || at < booted ? [] : readFileSync(unloaded, "utf8").split("\n");
+  };
+  const load = async (commands: readonly string[][]) => {
+    await runAll(starter, system, commands, options.stopWaitMs);
+    rmSync(unloaded, { force: true });
+  };
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));
   const finish = (first: string, retriedAt?: number): Promise<void> =>
@@ -1014,7 +1036,7 @@ async function install(
     if (older?.held === true) {
       leaveToUpdate();
       const logged = statSync(log, { throwIfNoEntry: false })?.size ?? 0;
-      await runAll(starter, system, system.restart, options.stopWaitMs);
+      await load(system.restart);
       return finish(
         `The engine was staying closed to apps, so its service in ${system.file} is started again.`,
         logged,
@@ -1022,9 +1044,18 @@ async function install(
     }
     if (older?.version !== undefined && older.version !== options.version) {
       leaveToUpdate();
-      await runAll(starter, system, system.restart, options.stopWaitMs);
+      await load(system.restart);
       return finish(
         `The service in ${system.file} ran version ${older.version}; it is started again on ${options.version}.`,
+      );
+    }
+    // An install before this one was cut off between writing the unit and loading it: what runs is
+    // still as the unit before it said.
+    if (state === "running" && leftUnloaded().includes(hash)) {
+      leaveToUpdate();
+      await load(system.restart);
+      return finish(
+        `The system had not loaded the last change to ${system.file}; the service is started again with it.`,
       );
     }
     // Through `current`, an update is never taken for done unasked: the version running has to be
@@ -1036,6 +1067,7 @@ async function install(
       );
     }
     if (state === "running") {
+      rmSync(unloaded, { force: true });
       const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
       options.stdout.write(
         json
@@ -1059,12 +1091,7 @@ async function install(
     }
     if ((await ask()) !== undefined) throw runningAlready(home);
     leaveToUpdate();
-    await runAll(
-      starter,
-      system,
-      state === "stopped" ? system.restart : system.start,
-      options.stopWaitMs,
-    );
+    await load(state === "stopped" ? system.restart : system.start);
     return finish(
       state === "stopped"
         ? `The service in ${system.file} was loaded but not running; it is started again.`
@@ -1085,13 +1112,10 @@ async function install(
   // Run by a version no longer in use, the unit would name that version's own folder.
   if (found.kind === "ours" && !current) leaveToUpdate();
   prepareHome(home);
+  // One left before stays beside it: cut off before the file is there, that one still counts.
+  writeFileSync(unloaded, [...leftUnloaded(), hash].join("\n"));
   writeUnit(system.file, text);
-  await runAll(
-    starter,
-    system,
-    found.kind === "ours" ? system.restart : system.start,
-    options.stopWaitMs,
-  );
+  await load(found.kind === "ours" ? system.restart : system.start);
   return finish(
     found.kind === "ours"
       ? `The service in ${system.file} is rewritten.`

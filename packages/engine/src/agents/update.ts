@@ -10,7 +10,7 @@ import { access, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isFrom, isProgram, majorOf, programOnPath, type ProgramLaunch } from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
-import { inScope, SYSTEM_PATH, type InstallLock } from "./install.ts";
+import { inScope, lockArgs, SYSTEM_PATH, type InstallLock, type Scoped } from "./install.ts";
 import { OPENCODE_LINES, OPENCODE_VERSION } from "./installers.ts";
 
 /** How one agent's program can be updated here. */
@@ -291,13 +291,12 @@ export const npmLaunch = (
   update: NpmUpdate,
   home: string,
   lang: string,
-  scoped = false,
+  scoped: Scoped = false,
 ): ProgramLaunch =>
   inScope(lock, scoped, {
     command: lock.tool,
     args: [
-      ...lock.flags,
-      lockFile,
+      ...lockArgs(lock, lockFile),
       update.npm,
       "install",
       "-g",

@@ -37,6 +37,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   fetchInstaller,
+  INSTALL_END_S,
   INSTALL_LOCKS,
   INSTALLER_FETCH_MS,
   INSTALLER_MAX_BYTES,
@@ -49,6 +50,7 @@ import {
   startRecord,
   type InstallerGet,
   type InstallerResponse,
+  type Scoped,
 } from "../src/agents/install.ts";
 import {
   createAgentWork,
@@ -261,7 +263,7 @@ function setUpStand() {
   /** Linux's lock: how each try of it ends, free unless a test says else, and the waits for it. */
   const lock = {
     tries: [] as ProgramLaunch[],
-    says: (_scoped: boolean): number | null | "stalls" => 0,
+    says: (_scoped: boolean, _launch: ProgramLaunch): number | null | "stalls" => 0,
     /** The tries that end only when they are ended. */
     stalled: [] as Child[],
     waits: [] as (Child & { launch: ProgramLaunch })[],
@@ -269,7 +271,7 @@ function setUpStand() {
   const start = (launch: ProgramLaunch) => {
     const { command, args } = launch;
     const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
-    const waits = args[0] === "-w";
+    const waits = onlyLock && !args.includes("-n");
     if (!onlyLock) launches.push(launch);
     let ended!: (end: SetUpEnd) => void;
     const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
@@ -286,7 +288,7 @@ function setUpStand() {
     else if (waits) lock.waits.push(Object.assign(child, { launch }));
     else {
       lock.tries.push(launch);
-      const code = lock.says(command !== "/usr/bin/flock");
+      const code = lock.says(command !== "/usr/bin/flock", launch);
       if (code === "stalls") lock.stalled.push(child);
       else child.exit(code);
     }
@@ -294,6 +296,9 @@ function setUpStand() {
   };
   return { launches, children, start, lock };
 }
+
+/** What runs an installer on Linux, and ends it after an hour. */
+const LIMIT = ["/usr/bin/timeout", "-k", "10", "3600"];
 
 /** What the stand-in installer is: never run. */
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
@@ -338,6 +343,13 @@ function fetchStand(): FetchStand {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const until = (check: () => void) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
+
+/** A Claude Code with no program and no look of its own. */
+const bareClaude = (): AgentAdapter => ({
+  kind: "claude",
+  capabilities: () => new ClaudeAdapter().capabilities(),
+  openSession: () => Promise.reject(new Error("none here")),
+});
 
 function setUpWork(
   options: {
@@ -1379,6 +1391,133 @@ describe("an install", () => {
     expect(stand.children.map((child) => child.ends)).toEqual([0, 0, 0]);
   });
 
+  it("#5588: one that this engine stopped waiting for is cut off once its lock is free, not before, and Set up works again", async () => {
+    const { stand, clock, call, entry, records, attempts } = setUpWork({ platform: "linux" });
+    const slow = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await slow).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    const press = () => call("agent.install", { agent: "claude" });
+    const busy = { value: { result: "failed", reason: "busy" } };
+    expect(await press()).toEqual(busy);
+    expect(stand.lock.waits).toEqual([]);
+
+    // The system ended the script, and something it started holds the lock a while longer.
+    stand.lock.says = () => LOCK_BUSY;
+    stand.children[0]!.exit(null);
+    await until(() => expect(stand.lock.waits).toHaveLength(1));
+    expect(entry("claude")).toMatchObject({ installing: false, installUnfinished: false });
+    expect(await press()).toEqual(busy);
+    expect(attempts()).toHaveLength(1);
+
+    stand.lock.says = () => 0;
+    stand.lock.waits[0]!.exit(0);
+    await until(() => expect(entry("claude").installUnfinished).toBe(true));
+    expect(attempts()).toEqual([]);
+    expect(records("claude").names()).toHaveLength(1);
+    const again = press();
+    await until(() => expect(stand.children).toHaveLength(2));
+    expect(records("claude").names()).toHaveLength(1);
+    stand.children[1]!.exit(1);
+    await again;
+    // The engine ended none of them itself.
+    expect(stand.children.map((child) => child.ends)).toEqual([0, 0]);
+  });
+
+  it("#5459: one that was cut off and left a program that doesn't run is offered again, but not over a program found before", async () => {
+    let now: AgentLook = { found: false };
+    const agents = new Map([["claude", { ...bareClaude(), look: async () => now }]]);
+    const { stand, call, entry, records } = setUpWork({ platform: "linux", agents });
+    const press = () => call("agent.install", { agent: "claude" });
+    const again = () => call("agents.look", { agent: "claude", fresh: true });
+    const cut = press();
+    await until(() => expect(stand.children).toHaveLength(1));
+    now = COULD_NOT_LOOK;
+    // While it still runs, what it has put there so far says nothing.
+    stand.lock.says = () => LOCK_BUSY;
+    await again();
+    const unchecked = { state: "unchecked", canInstall: false, installUnfinished: false };
+    expect(entry("claude")).toMatchObject({ ...unchecked, installing: true });
+    stand.lock.says = () => 0;
+    stand.children[0]!.exit(null);
+    expect(await cut).toMatchObject({ value: { result: "failed" } });
+    const offered = { state: "not-found", canInstall: true, installUnfinished: true };
+    expect(entry("claude")).toMatchObject(offered);
+    expect(entry("claude")).not.toHaveProperty("checkFailed");
+
+    const second = press();
+    await until(() => expect(stand.children).toHaveLength(2));
+    now = { found: true, signedIn: true };
+    stand.children[1]!.exit(0);
+    expect(await second).toEqual({ value: { result: "installed" } });
+    expect(entry("claude")).toMatchObject({ state: "ready", installUnfinished: false });
+    expect(records("claude").names()).toEqual([]);
+
+    // Found since: one that can't be checked now is there, whatever start is on record.
+    now = COULD_NOT_LOOK;
+    records("claude").reserve(0);
+    await again();
+    expect(entry("claude")).toMatchObject({ state: "ready", installUnfinished: false });
+  });
+
+  it("#5459: an engine that starts after an install was cut off offers it again over a program that doesn't run, and never without such a start", async () => {
+    const answers = [
+      async () => COULD_NOT_LOOK,
+      () => Promise.reject<AgentLook>(new Error("it doesn't run")),
+    ];
+    for (const look of answers) {
+      const agents = new Map([["claude", { ...bareClaude(), look }]]);
+      const { call, entry, records } = setUpWork({ platform: "linux", agents });
+      const again = () => call("agents.look", { agent: "claude", fresh: true });
+      await again();
+      expect(entry("claude")).toMatchObject({ state: "unchecked", canInstall: false });
+      records("claude").reserve(0);
+      await again();
+      const offered = { state: "not-found", canInstall: true, installUnfinished: true };
+      expect(entry("claude")).toMatchObject(offered);
+    }
+  });
+
+  it.each(["linux", "darwin"] as const)(
+    "#5459: on %s, an installer that failed and left a program that doesn't run is offered again, also by the next engine",
+    async (platform) => {
+      let now: AgentLook = { found: false };
+      const agents = new Map([["claude", { ...bareClaude(), look: async () => now }]]);
+      const { stand, call, entry, records } = setUpWork({ platform, agents });
+      const failing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      now = COULD_NOT_LOOK;
+      stand.children[0]!.exit(137);
+      expect(await failing).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+      const offered = { state: "not-found", canInstall: true, installUnfinished: true };
+      expect(entry("claude")).toMatchObject(offered);
+      // Its start is on record, which the next engine reads.
+      expect(records("claude").names()).toHaveLength(1);
+      const again = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(2));
+      now = { found: true, signedIn: false };
+      stand.children[1]!.exit(0);
+      expect(await again).toEqual({ value: { result: "installed" } });
+      expect(records("claude").names()).toEqual([]);
+    },
+  );
+
+  it("#5588: on a Mac, one that this engine stopped waiting for isn't called cut off while it runs", async () => {
+    const { stand, clock, call, entry } = setUpWork();
+    const slow = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await slow).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    expect(entry("claude").installUnfinished).toBe(false);
+    await call("agents.look", { agent: "claude", fresh: true });
+    expect(entry("claude").installUnfinished).toBe(false);
+    stand.children[0]!.exit(null);
+    await settle();
+    await call("agents.look", { agent: "claude", fresh: true });
+    expect(entry("claude").installUnfinished).toBe(true);
+    expect(stand.lock.waits).toEqual([]);
+  });
+
   it("starts nothing without a usable lock tool", async () => {
     const work = setUpWork();
     const refused = createAgentWork({
@@ -1404,7 +1543,7 @@ describe("an install", () => {
       const installing = call("agent.install", { agent });
       await until(() => expect(stand.children).toHaveLength(at + 1));
       const launch = stand.launches[at]!;
-      const script = launch.args[5]!;
+      const script = launch.args.at(-1)!;
       const lock = join(
         home,
         ".local",
@@ -1414,7 +1553,7 @@ describe("an install", () => {
       );
       expect(launch).toEqual({
         command: "/usr/bin/flock",
-        args: ["-n", "-E", "75", lock, "/bin/bash", script],
+        args: ["-n", "-E", "75", lock, ...LIMIT, "/bin/bash", script],
         cwd: dirname(script),
         env: { ...fixed(home), ...INSTALLERS[agent]!.env },
       });
@@ -1484,7 +1623,7 @@ describe("an install", () => {
   /** The try of `agent`'s lock alone, as it is started without a scope. */
   const tryOf = ({ home, lockFile }: ReturnType<typeof setUpWork>, agent: "claude" | "codex") => ({
     command: "/usr/bin/flock",
-    args: ["-n", "-E", "75", lockFile(agent), "/bin/bash", "-c", "exit 0"],
+    args: ["-n", "-E", "75", lockFile(agent), ...LIMIT, "/bin/bash", "-c", "exit 0"],
     cwd: dirname(lockFile(agent)),
     env: { HOME: home, LANG: "en_US.UTF-8", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
   });
@@ -1532,9 +1671,13 @@ describe("an install", () => {
 
   describe("#5459: in a scope of its own on Linux", () => {
     const SCOPE = ["--user", "--scope", "--collect", "--quiet", "--"];
-    const scopedOf = ({ command, args, env, ...rest }: ProgramLaunch): ProgramLaunch => ({
+    const ENDS = ["--property=RuntimeMaxSec=3600", "--property=TimeoutStopSec=10"];
+    const scopedOf = (
+      { command, args, env, ...rest }: ProgramLaunch,
+      limit: readonly string[] = ENDS,
+    ): ProgramLaunch => ({
       command: "/usr/bin/systemd-run",
-      args: [...SCOPE, command, ...args],
+      args: [...limit, ...SCOPE, command, ...args],
       env: { ...env, XDG_RUNTIME_DIR: `/run/user/${process.getuid!()}` },
       ...rest,
     });
@@ -1552,7 +1695,7 @@ describe("an install", () => {
       expect(stand.launches[0]).toEqual(
         scopedOf({
           command: "/usr/bin/flock",
-          args: ["-n", "-E", "75", lockFile("codex"), "/bin/bash", script],
+          args: ["-n", "-E", "75", lockFile("codex"), ...LIMIT, "/bin/bash", script],
           cwd: dirname(script),
           env: { ...fixed(home), ...INSTALLERS.codex!.env },
         }),
@@ -1580,7 +1723,24 @@ describe("an install", () => {
       };
       await plain({ without: ["/usr/bin/systemd-run"] }, 1);
       await plain({ ownRuntime: () => false }, 1);
-      await plain({}, 2);
+      await plain({}, 3);
+    });
+
+    it("#5588: where the service manager knows no limit for a scope, the install keeps its scope, and only its own process group is ended after an hour", async () => {
+      const work = setUpWork({ platform: "linux", ownRuntime: () => true });
+      const { stand, call } = work;
+      stand.lock.says = (_scoped, { args }) => (args.includes(ENDS[0]!) ? 1 : 0);
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      const each = tryOf(work, "claude");
+      expect(stand.lock.tries).toEqual([scopedOf(each), scopedOf(each, [])]);
+      const { command, args } = stand.launches[0]!;
+      expect([command, ...args]).toEqual([
+        ...["/usr/bin/systemd-run", ...SCOPE, "/usr/bin/flock", "-n", "-E", "75"],
+        ...[work.lockFile("claude"), ...LIMIT, "/bin/bash", args.at(-1)],
+      ]);
+      stand.children[0]!.exit(1);
+      await installing;
     });
 
     it("#5459: a try of the lock that doesn't end is ended after ten seconds, and with the engine", async () => {
@@ -1651,14 +1811,17 @@ describe("an install", () => {
       const linux = INSTALL_LOCKS.linux!;
       const spec = INSTALLERS.codex!;
       const script = `${root}/attempt-codex-AbC123/install.sh`;
-      const built = (scoped: boolean) =>
+      const built = (scoped: Scoped) =>
         installLaunch(linux, spec, lock, script, home, "en_US.UTF-8", scoped);
-      const check = installCheck(linux, spec, lock, root, home, true);
-      const good = built(true);
+      const check = installCheck(linux, spec, lock, root, home, "limited");
+      const good = built("limited");
       expect(() => check(good)).not.toThrow();
       const { XDG_RUNTIME_DIR: _, ...bare } = good.env;
       for (const changed of [
         built(false),
+        built("unlimited"),
+        { ...good, args: good.args.filter((each) => each !== "/usr/bin/timeout") },
+        { ...good, args: good.args.map((each) => (each === "3600" ? "36000" : each)) },
         { ...good, command: "systemd-run" },
         { ...good, args: good.args.filter((each) => each !== "--user") },
         { ...good, args: ["--setenv=A=1", ...good.args] },
@@ -1698,7 +1861,7 @@ describe("an install", () => {
       expect(e.stand.lock.waits).toHaveLength(1);
       expect(e.stand.lock.waits[0]!.launch).toEqual({
         ...tryOf(e, "claude"),
-        args: ["-w", "840", "-E", "75", e.lockFile("claude"), "/bin/bash", "-c", "exit 0"],
+        args: [e.lockFile("claude"), "/bin/bash", "-c", "exit 0"],
       });
       expect(e.entry("claude").installing).toBe(true);
       expect(e.entry("codex").installing).toBe(false);
@@ -1737,20 +1900,55 @@ describe("an install", () => {
       expect(await pressed).toEqual({ value: { result: "installed" } });
     });
 
-    it("#5459: is followed for fifteen minutes from its start and no longer, though its lock stays held", async () => {
+    it("#5459: its row says installing for fifteen minutes from its start and no longer, though its lock stays held", async () => {
       const e = await startedAgain(60_000);
-      e.clock.advance(INSTALL_LIMIT_MS);
-      e.stand.lock.waits[0]!.exit(LOCK_BUSY);
+      e.clock.advance(INSTALL_LIMIT_MS - 60_000 - 1);
+      await settle();
+      expect(e.entry("claude").installing).toBe(true);
+      e.clock.advance(1);
       await until(() => expect(e.entry("claude").installing).toBe(false));
       await settle();
       expect(e.entry("claude")).toMatchObject({ state: "not-found", installUnfinished: false });
       expect(e.stand.lock.waits).toHaveLength(1);
       expect(e.attempts()).toEqual([e.attempt]);
       expect(await e.call("agent.install", { agent: "claude" })).toEqual(busy);
-      // One already older as the engine starts isn't followed at all.
-      const old = await startedAgain(INSTALL_LIMIT_MS);
-      expect(old.stand.lock.waits).toEqual([]);
-      expect(old.entry("claude").installing).toBe(false);
+    });
+
+    it("#5588: one that ends after more than fifteen minutes, also one already older as the engine starts, was cut off, and the next press installs it", async () => {
+      for (const ago of [60_000, INSTALL_LIMIT_MS, 59 * 60_000]) {
+        const e = await startedAgain(ago);
+        e.clock.advance(INSTALL_LIMIT_MS);
+        await settle();
+        // The engine only waits for the lock: the hour is the system's.
+        e.clock.advance(2 * INSTALL_END_S * 1_000);
+        await settle();
+        expect(e.entry("claude")).toMatchObject({ installing: false, installUnfinished: false });
+        expect(await e.call("agent.install", { agent: "claude" })).toEqual(busy);
+        expect(e.attempts()).toEqual([e.attempt]);
+        expect(e.stand.lock.waits.map((wait) => wait.ends)).toEqual([0]);
+        e.free();
+        e.stand.lock.waits[0]!.exit(0);
+        await until(() => expect(e.entry("claude").installUnfinished).toBe(true));
+        expect(e.entry("claude")).toMatchObject({ state: "not-found", installing: false });
+        expect(e.attempts()).toEqual([]);
+        const pressed = e.call("agent.install", { agent: "claude" });
+        await until(() => expect(e.stand.children).toHaveLength(1));
+        placeProgram(e.folder, "claude");
+        e.stand.children[0]!.exit(0);
+        expect(await pressed).toEqual({ value: { result: "installed" } });
+        await until(() => expect(e.entry("claude").installUnfinished).toBe(false));
+      }
+    });
+
+    it("#5588: a slow one that finishes inside the hour is found, and was not cut off", async () => {
+      const e = await startedAgain(INSTALL_LIMIT_MS);
+      expect(e.entry("claude").installing).toBe(false);
+      placeProgram(e.folder, "claude");
+      e.free();
+      e.stand.lock.waits[0]!.exit(0);
+      await until(() => expect(e.entry("claude").state).toBe("not-signed-in"));
+      expect(e.entry("claude").installUnfinished).toBe(false);
+      expect(e.records("claude").names()).toEqual([]);
     });
 
     it("#5459: closing the engine ends only its own wait, and nothing is looked at or removed after", async () => {
@@ -1891,6 +2089,16 @@ describe("an install", () => {
     expect(said()).toBe(false);
   });
 
+  it("#5588: on a Linux without the tool that ends an install after an hour, none is offered, and the maker's line shows", async () => {
+    const { stand, call, entry } = setUpWork({ platform: "linux", without: ["/usr/bin/timeout"] });
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "not-supported" },
+    });
+    expect(entry("claude").canInstall).toBe(false);
+    expect(entry("claude").installCommand).toContain("https://claude.ai/install.");
+    expect(stand.launches).toEqual([]);
+  });
+
   it("#5429: is not offered on Windows, or on a Linux without flock or bash, which still show the maker's line", async () => {
     for (const options of [
       { platform: "win32" },
@@ -1960,7 +2168,7 @@ describe("an install", () => {
     const onLinux = {
       ...built,
       command: "/usr/bin/flock",
-      args: ["-n", "-E", "75", ...built.args.slice(4)],
+      args: ["-n", "-E", "75", lock, ...LIMIT, ...built.args.slice(5)],
     };
     const linux = installCheck(
       INSTALL_LOCKS.linux!,
@@ -1994,7 +2202,9 @@ describe("an install", () => {
       for (const lock of [INSTALL_LOCKS.darwin!, INSTALL_LOCKS.linux!]) {
         const file = installLockFile(lock, home, spec);
         const launch = installLaunch(lock, spec, file, script, home, "en_US.UTF-8");
-        expect(launch.args.slice(lock.flags.length)).toEqual([file, "/bin/bash", script, ...args]);
+        const limit = lock.tool === "/usr/bin/flock" ? LIMIT : [];
+        const wanted = [file, ...limit, "/bin/bash", script, ...args];
+        expect(launch.args.slice(lock.flags.length)).toEqual(wanted);
         expect(launch.env).toEqual({ ...fixed(home), ...env });
         const check = installCheck(lock, spec, file, root, home);
         expect(() => check(launch)).not.toThrow();

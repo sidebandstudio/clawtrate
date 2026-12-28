@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -35,6 +36,7 @@ import {
   NO_SESSION_LINE,
   SERVICE_LABEL,
   SERVICE_LOG,
+  SERVICE_UNLOADED,
   stableProgram,
   SYSTEMD_UNIT,
   type ServiceOptions,
@@ -712,6 +714,104 @@ describe("service install", () => {
     await runService(linux.options(["install", "--home", other]));
     expect(readFileSync(linux.file, "utf8")).toBe(unit(other));
     expect(linux.commands).toEqual([...LINUX_START, LINUX_STATE, ...LINGER_TRIED]);
+  });
+
+  it.each(["linux", "darwin"] as const)(
+    "#5459: on %s, one cut off between writing the file and loading it is loaded by the next, once, also while the engine before it runs",
+    async (platform) => {
+      const s = stand(platform);
+      const install = (node: string, change: Partial<ServiceOptions> = {}) =>
+        runService(s.options(["install", "--home", s.home], { node, ...change }));
+      await install(NODE);
+      const mark = join(s.home, SERVICE_UNLOADED);
+      expect(existsSync(mark)).toBe(false);
+      s.state = "running";
+      s.answer = { ok: true, port: 4790, engineId: "e-1", version: "2.0.0", devices: 0 };
+      const moved = "/made/up/moved/node";
+      const { starter } = s.options([]);
+      const loads = (command: readonly string[]) =>
+        ["daemon-reload", "bootout", "bootstrap"].some((each) => command.includes(each));
+      // Its process is ended at its first command after the file is there: nothing more happens.
+      const cut = install(moved, {
+        starter: (command, deadline) =>
+          loads(command) ? Promise.reject(new Error("cut off")) : starter(command, deadline),
+      });
+      await expect(cut).rejects.toThrow("cut off");
+      expect(readFileSync(s.file, "utf8")).toContain(moved);
+      expect(existsSync(mark)).toBe(true);
+
+      s.commands.length = 0;
+      await install(moved);
+      expect(s.commands.filter(loads).length).toBeGreaterThan(0);
+      expect(s.printed()).toContain(
+        `The system had not loaded the last change to ${s.file}; the service is started again with it.`,
+      );
+      expect(existsSync(mark)).toBe(false);
+
+      s.commands.length = 0;
+      await install(moved);
+      expect(s.commands.filter(loads)).toEqual([]);
+      expect(s.printed()).toContain("is already installed as a service");
+    },
+  );
+
+  describe.each(["darwin", "linux"] as const)("#5459: on %s, a running service", (platform) => {
+    /** A service that runs as `NODE`'s file says, and an install that is cut off where `at` says. */
+    const running = async () => {
+      const s = stand(platform);
+      const install = (node: string, change: Partial<ServiceOptions> = {}) =>
+        runService(s.options(["install", "--home", s.home], { node, ...change }));
+      await install(NODE);
+      s.state = "running";
+      s.answer = { ok: true, port: 4790, engineId: "e-1", version: "2.0.0", devices: 0 };
+      const cutOff = async (node: string, at: "before the file" | "after the file") => {
+        const { starter } = s.options([]);
+        // A folder that takes no file stands for an end just before it is written.
+        if (at === "before the file") chmodSync(s.unitFolder, 0o500);
+        const cut = install(node, {
+          starter: (command, deadline) =>
+            LOADS.some((each) => command.includes(each))
+              ? Promise.reject(new Error("cut off"))
+              : starter(command, deadline),
+        });
+        await expect(cut).rejects.toThrow(at === "before the file" ? "EACCES" : "cut off");
+        chmodSync(s.unitFolder, 0o700);
+        expect(existsSync(join(s.home, SERVICE_UNLOADED))).toBe(true);
+        s.commands.length = 0;
+      };
+      const loaded = () =>
+        s.commands.filter((command) => LOADS.some((each) => command.includes(each))).length > 0;
+      return { s, install, cutOff, loaded };
+    };
+    const LOADS = ["daemon-reload", "bootout", "bootstrap"];
+    const MOVED = "/made/up/moved/node";
+
+    it("#5459: is left running once the computer has started again since the install was cut off", async () => {
+      const { s, install, cutOff, loaded } = await running();
+      await cutOff(MOVED, "after the file");
+      await install(MOVED, { bootedAt: Date.now() + 60_000 });
+      expect(loaded()).toBe(false);
+      expect(s.printed()).toContain("is already installed as a service");
+      expect(existsSync(join(s.home, SERVICE_UNLOADED))).toBe(false);
+    });
+
+    it("#5459: is left running when the install was cut off before it wrote the file", async () => {
+      const { s, install, cutOff, loaded } = await running();
+      await cutOff(MOVED, "before the file");
+      await install(NODE);
+      expect(loaded()).toBe(false);
+      expect(s.printed()).toContain("is already installed as a service");
+      expect(existsSync(join(s.home, SERVICE_UNLOADED))).toBe(false);
+    });
+
+    it("#5459: is started again for a file left unloaded, also after another install was cut off before its own", async () => {
+      const { s, install, cutOff, loaded } = await running();
+      await cutOff(MOVED, "after the file");
+      await cutOff("/made/up/third/node", "before the file");
+      await install(MOVED);
+      expect(loaded()).toBe(true);
+      expect(s.printed()).toContain("The system had not loaded the last change");
+    });
   });
 
   it("loads the launch agent again only once launchd says the one taken out is gone", async () => {
