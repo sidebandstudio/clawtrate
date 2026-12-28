@@ -75,11 +75,11 @@ interface LineFor {
 /**
  * Whether a line goes after what the import wrote: in a task holding an imported message after its
  * last line (`added`, one this commit adds), and none of this import's yet. With nothing added, not
- * in an imported chat gone on with here: the line would call what was said here brought over.
+ * under what was said here in an imported chat since: the line would call that brought over.
  */
 const wantsLine = (state: ImportView, taskId: string, given: LineFor, added: boolean): boolean =>
   (added ||
-    (state.needsLine(taskId) && !(state.isImportedTask(taskId) && state.saidHere(taskId)))) &&
+    (state.needsLine(taskId) && !(state.isImportedTask(taskId) && state.saidSince(taskId)))) &&
   state.knownMessages(taskId, [lineSource(given.product, given.importId)]).size === 0;
 
 /**
@@ -284,6 +284,8 @@ export interface ImportView {
   persons(taskId: string): boolean;
   /** Whether the person or the bot said anything in the task here, sent or still waiting. */
   saidHere(taskId: string): boolean;
+  /** The same, after the last message an import wrote there. */
+  saidSince(taskId: string): boolean;
   /** Whether the task holds a message no import wrote, or any but a line past `ordinal`. */
   writtenSince(taskId: string, ordinal: number): boolean;
   /**
@@ -374,6 +376,13 @@ export function importView(db: DatabaseSync): ImportView {
     saidHere: (taskId) =>
       one(
         "SELECT 1 FROM messages WHERE task_id = ? AND source IS NULL AND role <> 'system' LIMIT 1",
+        taskId,
+      ) !== undefined,
+    saidSince: (taskId) =>
+      one(
+        `SELECT 1 FROM messages WHERE task_id = ?1 AND source IS NULL AND role <> 'system'
+           AND ordinal > (SELECT COALESCE(MAX(ordinal), 0) FROM messages
+             WHERE task_id = ?1 AND source IS NOT NULL) LIMIT 1`,
         taskId,
       ) !== undefined,
     writtenSince: (taskId, ordinal) =>

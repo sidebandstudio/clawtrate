@@ -2752,6 +2752,53 @@ describe("a bot's main chat", () => {
     expect(e.record.view((state) => state.untoldLines(id))).toEqual([last.id]);
   });
 
+  it("#6695: brought over again after the person went on with it, a chat keeps their words in place and says where each part came from once", async () => {
+    const made = makeHome();
+    addDiscord(made);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } }, undefined, {
+      turns: [say("Noted.")],
+    });
+    await importAll(e);
+    const { id } = taskNamed(e, "Discord");
+    await ask(e.peer, "command", "message.send", { taskId: id, text: "Hello here" });
+    await e.worker.drain();
+    const messages = () => e.record.snapshot(id).messages;
+    const said = () => messages().map(({ text, line }) => line ?? text);
+    const goneOn = messages();
+    expect(said()).toEqual(["Ping", "Pong", FRESH, "Hello here", "Noted."]);
+    // Nothing new there: nothing changes here.
+    await importAll(e);
+    expect(messages()).toEqual(goneOn);
+    // What is new comes under what was said here, with its own line. The bot can read it.
+    addToDiscord(made, 3, ["And later"]);
+    await importAll(e);
+    const now = messages();
+    expect(now.slice(0, 5)).toEqual(goneOn);
+    expect(said().slice(5)).toEqual(["And later", FRESH]);
+    await importAll(e);
+    expect(messages()).toEqual(now);
+  });
+
+  it("#6695: what comes into a chat gone on with has its line also when it fills its last page", async () => {
+    const made = makeHome();
+    addDiscord(made);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } }, undefined, {
+      turns: [say("Noted.")],
+    });
+    await importAll(e);
+    const { id } = taskNamed(e, "Discord");
+    await ask(e.peer, "command", "message.send", { taskId: id, text: "Hello here" });
+    await e.worker.drain();
+    const rest = Array.from({ length: CHAT_BATCH_MESSAGES - 2 }, (_, index) => `Line ${index}`);
+    addToDiscord(made, 3, rest);
+    await importAll(e);
+    // The first line stands after two messages; two were said here, then the rest came.
+    const lines = [2, 5 + rest.length];
+    expect(linesAt(e, id)).toEqual(lines);
+    await importAll(e);
+    expect(linesAt(e, id)).toEqual(lines);
+  });
+
   it("#6695: Undo still removes a chat whose line came after its last full page", async () => {
     const made = makeHome();
     const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
