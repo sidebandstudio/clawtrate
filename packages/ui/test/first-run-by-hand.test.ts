@@ -389,6 +389,16 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
     expect(html).not.toMatch(new RegExp(`disabled[^>]*>${W.start}<`));
   });
 
+  it("names the two agents installed together when there is a third choice", () => {
+    const missing = [row("claude", "not-found"), row("codex", "not-found")];
+    for (const other of [free(), row("opencode", "not-found")]) {
+      const html = shown([...missing, other]);
+      expect(html).toContain(">Set up Claude Code and Codex<");
+      expect(html).not.toContain(">Set up both<");
+    }
+    expect(shown(missing)).toContain(">Set up both<");
+  });
+
   it("does not offer a free install without an installer or a command", () => {
     const html = page(
       "not-found",

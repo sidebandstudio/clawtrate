@@ -91,6 +91,7 @@ export const FIRST_RUN_WORDS = {
   /** The row the agents that aren't on the computer fold under. */
   moreAgents: "More agents",
   setUpBoth: "Set up both",
+  setUpPair: "Set up Claude Code and Codex",
   looking: (where: string) => `Looking on ${where}…`,
   notHere: (where: string) => `Not on ${where}.`,
   notYet: (where: string) =>

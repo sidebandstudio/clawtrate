@@ -2036,7 +2036,7 @@ export function FirstRun({
           {away && <span className="fr-note">{W.on(computer)}</span>}
           {bothAtOnce.length > 1 && !ready && open === null && (
             <Button primary={false} onClick={setUpBoth}>
-              {W.setUpBoth}
+              {agents.length > 2 ? W.setUpPair : W.setUpBoth}
             </Button>
           )}
         </div>

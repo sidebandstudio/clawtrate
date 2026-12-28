@@ -92,9 +92,9 @@
   margin: 22px 6px 8px;
 }
 
-/* The machine's state beside "What your bots run on": a long name moves it under the title, and
-   wraps there, since the page doesn't scroll sideways. */
-.fr-part:has(> .fr-state) {
+/* Keep a long machine name or the two agents named on the setup button below the title
+   when they don't fit beside it. */
+.fr-part:has(> .fr-state, > .button) {
   flex-wrap: wrap;
 }
 
