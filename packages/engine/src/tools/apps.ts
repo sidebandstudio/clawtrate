@@ -6,7 +6,6 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   APP_ENTRY_REMOVED,
-  APP_GONE,
   APP_NOT_ITS_BOT,
   APP_READ_ONLY,
   APP_SOURCE_BAD,

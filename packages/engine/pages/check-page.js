@@ -1,4 +1,5 @@
 // What an app's `check` has to work with: the page as the person uses it, by the words they read.
+/* oxlint-disable no-unused-vars -- the bot's own check, put after this, calls them. */
 const lower = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
 const calledOf = (el) => {
   const label = el.closest("label") ?? (el.id && document.querySelector(`label[for="${el.id}"]`));

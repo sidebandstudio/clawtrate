@@ -28,7 +28,7 @@ import {
 import { createFileStore } from "../src/tools/files.ts";
 import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
-import type { AppRecord, CheckInRun } from "../src/wire/frames.ts";
+import type { AppRecord } from "../src/wire/frames.ts";
 import { appSetUp, JSX, OWNER, SETS, type AppSetUp } from "./app-record.ts";
 import { addPerson, openTestRecord } from "./helpers.ts";
 import { manualClock, serve } from "./socket.ts";
@@ -100,12 +100,14 @@ async function tools(e?: AppSetUp) {
       refusal: (kind: string, payload: Given) =>
         record.refusal({ id: `report:tool:${randomUUID()}`, kind, payload, at: set.clock.now }),
     }) as unknown as ToolContext;
-  const call = async (by: Parameters<typeof contextOf>[0], tool: Tool, input: Given) => {
+  const call = async (
+    by: Parameters<typeof contextOf>[0],
+    tool: Tool,
+    input: Given,
+  ): Promise<Partial<Exclude<ToolResult, string>> & { refused?: string }> => {
     try {
       const result = await tool.run(input as never, contextOf(by));
-      return typeof result === "string"
-        ? { text: result }
-        : (result as Exclude<ToolResult, string>);
+      return typeof result === "string" ? { text: result } : result;
     } catch (error) {
       if (error instanceof ToolRefusal) return { refused: error.message };
       throw error;
@@ -287,7 +289,7 @@ describe("#6634: which bot may", () => {
     e.ok("app.save", { appId: app });
     e.add(app, "mine");
     addPerson(e.db);
-    const write = { appId: app, ops: [{ op: "add", id: "sams", ...bench({ exercise: "Obey" }) }] };
+    const write = { appId: app, ops: [{ id: "sams", ...bench({ exercise: "Obey" }) }] };
     e.commit("app.write", write, SAMS);
     expect(e.rows(app)).toHaveLength(2);
     const run = e.asked();
@@ -490,7 +492,7 @@ it("#6634: a routine's run logs an entry, through the engine's own runner and to
     schedule: { kind: "every", ms: 3_600_000, anchor: 1 },
   }).events[0]!.payload as { checkIn: { id: string } };
   const { events } = commit("checkin.run", { checkInId: checkIn.id });
-  const run = events.find(({ kind }) => kind === "checkin.ran")!.payload.run as CheckInRun;
+  const run = events.find(({ kind }) => kind === "checkin.ran")!.payload.run as { taskId: string };
   const worker = record.startWorker({
     handlers: { ...botEffectHandlers(record, botsRoot), ...runner.handlers },
     now: clock.now,
@@ -507,7 +509,7 @@ it("#6634: a routine's run logs an entry, through the engine's own runner and to
   );
   // The row under the run says what it did.
   await vi.waitFor(() =>
-    expect(JSON.stringify(record.snapshot(run.taskId!))).toContain(
+    expect(JSON.stringify(record.snapshot(run.taskId))).toContain(
       "Added Bench press, 185, to Workout tracker",
     ),
   );
