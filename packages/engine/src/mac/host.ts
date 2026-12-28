@@ -174,7 +174,7 @@ export function macComputer(
     driver?.close();
     driver = picture = undefined;
     if (!gone) return;
-    const all = Promise.all([leaving, gone]).then(() => {
+    const all: Promise<void> = Promise.all([leaving, gone]).then(() => {
       if (leaving === all) leaving = undefined;
     });
     leaving = all;

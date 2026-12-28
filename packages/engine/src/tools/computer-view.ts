@@ -5,7 +5,6 @@ import {
   macTime,
   type ComputerHost,
   type ComputerPreview,
-  type ComputerResult,
   type ComputerSession,
 } from "../computer.ts";
 import type { DirectCall } from "../server.ts";
@@ -53,7 +52,7 @@ export const VIEW_UNAVAILABLE_CALLERS: Readonly<Record<string, DirectCall>> = {
 export function computerView(
   host: Pick<ComputerHost, "preview" | "controller" | "installation"> | null,
   /** Resolves once nothing more of the bot's can reach the Mac. */
-  pause: () => Promise<void>,
+  pause: () => Promise<unknown> | undefined,
   activity?: ReturnType<typeof computerActivity>,
   /** What a sentence calls the engine's computer now. */
   name?: () => string | undefined,
