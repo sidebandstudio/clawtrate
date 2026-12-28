@@ -942,6 +942,7 @@ const pluginDetail = object<PluginApprovalDetail>()({
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile),
+  routineTarget: ENUM,
   toBot: object<ToBot>()({
     chat: object<NonNullable<ToBot["chat"]>>()({ messages: NUMBER, part: FLAG }),
   }),

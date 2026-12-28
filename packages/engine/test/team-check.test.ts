@@ -130,7 +130,8 @@ function team(
 }
 type Team = ReturnType<typeof team>;
 
-it.each<[string, (p: Team) => unknown, Frame]>([
+/** What may be different by its next run, and what the engine says of it. */
+const CHANGES: [string, (p: Team) => unknown, Frame][] = [
   [
     "a settled chat",
     (p) => p.ok("task.archive", { taskId: p.taskId }),
@@ -166,7 +167,8 @@ it.each<[string, (p: Team) => unknown, Frame]>([
   ],
   ["another way of working", (p) => p.update({ route: "lead" }), { changes: [{ kind: "route" }] }],
   ["another goal", (p) => p.update({ goal: GOAL }), { changes: [{ kind: "goal" }] }],
-])(
+];
+it.each(CHANGES)(
   "#6496: the engine says %s is what holds a routine, names its original chat and writes nothing",
   async (_what, change, said) => {
     const p = team();
@@ -189,6 +191,47 @@ it.each<[string, (p: Team) => unknown, Frame]>([
     expect(p.routine()).toMatchObject({ enabled: false, pausedReason: "team", nextRunAt: null });
   },
 );
+
+it.each(CHANGES)(
+  "#6762: before its next run the engine says %s will stop it, as that run is then stopped",
+  async (_what, change, said) => {
+    const p = team();
+    change(p);
+    const before = p.events();
+    const { ok, value } = await p.check("me", "checkin.nextTeam");
+    expect(ok).toBe(true);
+    expect(value).toMatchObject({
+      ...{ hold: "team", reason: CHANGED, ...said },
+      chat: { taskId: p.taskId, botId: "bot-1", ...(said.chat as Frame) },
+    });
+    // Only asked: it is still on, and the page of a held routine has nothing to say of it.
+    expect(p.events()).toBe(before);
+    expect(p.routine()).toMatchObject({ enabled: true, pausedReason: null });
+    expect(await p.check()).toMatchObject({ ok: true, value: null });
+    p.due();
+    expect(p.routine()).toMatchObject({ enabled: false, pausedReason: "team" });
+    expect(await p.check()).toMatchObject({ ok: true, value });
+    expect(await p.check("me", "checkin.nextTeam")).toMatchObject({ ok: true, value });
+  },
+);
+
+it("#6762: with its team as it was the engine names nothing that stops the next run, and that run is sent", async () => {
+  const p = team();
+  expect(await p.check("me", "checkin.nextTeam")).toMatchObject({ ok: true, value: null });
+  p.due(1);
+  expect(await p.check("me", "checkin.nextTeam")).toMatchObject({ ok: true, value: null });
+  // Paused by the person, it is told of what would refuse its Resume.
+  p.ok("checkin.disable", { checkInId: p.checkInId });
+  expect(await p.check("me", "checkin.nextTeam")).toMatchObject({ ok: true, value: null });
+  p.update({ route: "lead" });
+  expect(await p.check("me", "checkin.nextTeam")).toMatchObject({
+    value: { hold: "team", changes: [{ kind: "route" }], resume: { refused: CHANGED } },
+  });
+  expect(await p.check("me", "checkin.nextTeam", "gone")).toMatchObject({
+    ok: false,
+    reason: "That routine does not exist.",
+  });
+});
 
 it("#6496: with its original chat reopened a routine stays paused, and the engine says when Resume would first run it", async () => {
   const p = team();

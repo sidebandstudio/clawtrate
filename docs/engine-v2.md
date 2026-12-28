@@ -2332,6 +2332,8 @@ The purge takes the bot's tasks with no event for each. Every connection that fo
 
 ### Check-ins
 
+A schedule approval keeps `routineTarget` with the request. For `one-task`, the destination is the request's own task. For `new-task`, each run opens a new task under that bot. Older cards without this field give no destination preview.
+
 A person sees check-ins as routines: every line and refusal of the engine's about one that a person can read says routine (such as `The routine "<name>" was missed at <when>.`), while the code's names, commands, events and the bot's `schedule_check_in` tool keep check-in.
 
 A check-in's `madeBy` and `source` are the engine's to say, from how its command came in: a client's `checkin.create` is the person's, one the import commits under the engine's own ids is the import's and keeps its `source`, and one a bot schedules with its `schedule_check_in` tool is that bot's. A client's `checkin.create` that names `source`, and a `checkin.create` or `checkin.update` that names `madeBy`, is refused. A check-in the import made carries `importedFrom`, `"openclaw"` or `"hermes"`, in `checkins.list` and `checkin.get`, taken from the start of its `source`; the client's routine for it carries the same field (`Routine.importedFrom` in `packages/core/src/routines.ts`). Any other check-in has none.
@@ -2353,6 +2355,8 @@ An older routine that starts a new task each time can still remember a former te
 When the person paused the routine and the update could not confirm its team, the engine keeps `pausedReason: "person"` and reports `unconfirmedTeam: true` (#6775). The page can check the team without waiting for a run. Run history says why nothing was sent, including for older records. Only the page suggests making another routine when the original chat cannot be confirmed.
 
 `checkin.teamRecovery` `{ checkInId }` (read scope, #6496) checks a routine held for its team or paused with `unconfirmedTeam`. It returns null for other routines.
+
+`checkin.nextTeam` `{ checkInId }` (read scope, #6762) gives the same answer for a routine that is still on, or paused by the person, when its next run would be held for its team, by the decision that run goes by. It returns null when nothing of its team would hold it. The app asks it before it says above **Save changes** where the next answer will be. An engine from before it answers `unknown read`, and the app then names the saved chat without saying that an answer will come.
 
 - Only the person who may confirm a surviving original chat gets `confirmation` with the current chat title, lead name and a proof of the review. **Keep using this team** sends `checkin.confirmTeam` with `checkInId` and `proof` (manage scope). The engine checks the person, routine, chat, team, lead, route, goal, members, roles and access again in the write. If the review still applies, the engine binds that destination. A routine the engine held resumes at the next planned time. One the person paused stays paused, and any work still waiting from before the update ends. Nothing runs on that press. The person can then choose **Resume** or **Run once now**. A changed review needs another look. A deleted or unknown chat or a one-time schedule that has passed offers no confirmation.
 - `hold` and `reason` are what stops it now, in the kinds and words above, or null once its original team and chat can be used again. The routine still stays paused until someone resumes it.

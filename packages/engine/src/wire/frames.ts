@@ -2503,6 +2503,8 @@ export interface AgentRequest {
    * `prompt` says it too, for an app from before this. None on any other card.
    */
   toBot?: { chat?: ChatGoing };
+  /** A routine awaiting approval. One task is this request's own chat. */
+  routineTarget?: "one-task" | "new-task";
   /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
   answeredBy?: PersonShown;
   /**
