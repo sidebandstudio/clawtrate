@@ -8,6 +8,7 @@ import { listApps, makeApp, readAppTool, reviseApp } from "../src/tools/apps.ts"
 import { createFileStore } from "../src/tools/files.ts";
 import { pageBrowser } from "../src/tools/page-preview.ts";
 import type { Tool, ToolContext } from "../src/tools/tool.ts";
+import type { Payload } from "../src/types.ts";
 import { appSetUp, JSX } from "./app-record.ts";
 
 vi.mock("node:fs", async (original) => {
@@ -27,7 +28,7 @@ const WATER = { name: "Water", icon: "drop", tint: "blue", collections: [], jsx:
 async function run() {
   const set = await appSetUp();
   const record = set.record();
-  const commit = (kind: string, payload: object, id: string = randomUUID()) =>
+  const commit = (kind: string, payload: Payload, id: string = randomUUID()) =>
     record.commit({ id, kind, payload, at: ++set.clock.now });
   const taskId = set.task("pip");
   const from = { allowed: "owner" as const, owner: true };
@@ -48,9 +49,9 @@ async function run() {
     startedThisTurn: () => ({ count: 0 }),
     sweepFiles: () => {},
     files: createFileStore(tempDir("app-files-")),
-    commit: (kind: string, payload: object, id = `report:tool:${randomUUID()}`) =>
+    commit: (kind: string, payload: Payload, id = `report:tool:${randomUUID()}`) =>
       commit(kind, payload, id),
-    refusal: (kind: string, payload: object) =>
+    refusal: (kind: string, payload: Payload) =>
       record.refusal({ id: `report:tool:${randomUUID()}`, kind, payload, at: set.clock.now }),
   } as unknown as ToolContext;
   const told = async (tool: Tool, input: object) => {
