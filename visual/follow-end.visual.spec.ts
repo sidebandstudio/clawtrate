@@ -166,6 +166,26 @@ for (const theme of THEMES) {
         expect(afterResize.map((frame) => frame.short)).toEqual(Array(10).fill(0));
     });
 
+    test("#6787: Show all holds the line through a reply during the press", async ({ page }) => {
+      await openFixture(page, `scene=message-long&${OTTO_DISK}&panel=closed&gateway=on`, theme);
+      const transcript = page.getByTestId("transcript");
+      const all = transcript.getByTestId("show-all").last();
+      await atEnd(page);
+      await all.hover();
+      await settle(page);
+      const end = await transcript.evaluate((element) => element.scrollTop);
+      await page.mouse.down();
+      const pressed = await afterGrowth(page, 80);
+      expect(pressed.afterResize.map(({ top }) => top)).toEqual(Array(10).fill(end));
+      await page.mouse.up();
+      await expect(transcript).toContainText("That is the whole plan, box by box.");
+      await settle(page);
+      const opened = await transcript.evaluate((element) => element.scrollTop);
+      expect(opened).toBeCloseTo(end + 80, 0);
+      const { afterResize } = await afterGrowth(page, 100);
+      expect(afterResize.map(({ top }) => top)).toEqual(Array(10).fill(opened));
+    });
+
     test("#3402: a scroll up of a pixel or more stops following, however near the end", async ({
       page,
     }) => {
@@ -256,6 +276,35 @@ for (const theme of THEMES) {
     });
   });
 }
+
+test.describe("following with an open card", () => {
+  test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
+
+  test("#6787: returning as a tall reply arrives keeps an opened card in view", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=composer&${OTTO_DISK}&panel=closed&commands=show&gateway=on`,
+      "dark",
+    );
+    const transcript = page.getByTestId("transcript");
+    const line = transcript
+      .locator("details.card.action > summary")
+      .filter({ hasText: "Edited disk-2026-11-16.md" });
+    await line.click();
+    await settle(page);
+    await transcript.evaluate((element) => (element.scrollTop -= 100));
+    await settle(page);
+    // The heading is still visible at the old end. Keep it when following
+    // the new reply would put it above the reading line.
+    await afterGrowth(page, 1200, { shortBy: 0 });
+    await expect(line).toBeInViewport();
+    const opened = (await line.boundingBox())!.y;
+    await afterGrowth(page, 100);
+    expect((await line.boundingBox())!.y).toBeCloseTo(opened, 0);
+  });
+});
 
 // Content above a reader reading back grows in the same turn as their scroll: the place holds the
 // growth and the scroll moves it, each once (#269).

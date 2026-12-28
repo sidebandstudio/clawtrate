@@ -1241,12 +1241,9 @@ const TranscriptView = memo(function TranscriptView({
       !element.querySelector(`[${JUMP_OPENED}]`);
     const near = kept || reachedPreviousEnd || (distance < 1 && down);
     lastTop.current = element.scrollTop;
-    if (
-      (reachedPreviousEnd || (kept && distance > 1)) &&
-      !holdingQuestion.current &&
-      !press.holding()
-    )
-      toEnd();
+    // A newly reached end is followed by the resize observer, which also
+    // keeps the line of an opened card visible.
+    if (kept && distance > 1 && !holdingQuestion.current && !press.holding()) toEnd();
     else if (near) pinAt(element.scrollTop);
     // Just up from the end, the floor stays where the end was put, so content shrinking below
     // the reader can't clamp their place.
@@ -1281,6 +1278,9 @@ const TranscriptView = memo(function TranscriptView({
   // Show all draws a message's rest below where the reader is: their place stays (#1257). So does
   // the match Find opened a fold for.
   const holdPlace = useCallback(() => {
+    // Releasing a press can move the end before the click opens the message.
+    // Its queued scroll belongs to this hold, not a new scroll by the reader.
+    if (scroller.current) lastTop.current = scroller.current.scrollTop;
     pinAt(null);
     following.current = false;
     setAtEnd(false);
