@@ -122,18 +122,20 @@ const bridgeOf = (state: ClawtrateState) =>
 const oldRow = (programNeeds: "runs" | "asks") =>
   ({ agent: "opencode", state: "ready", programNeeds, canUpdate: true }) as EngineAgent;
 
-/** The dialog as drawn first: New bot on its Runs on step with `chosen`, or first-bot setup. */
+/** The dialog as drawn first: either step of New bot, or first-bot setup. */
 function draw(
   {
     engine,
     first = false,
     chosen = null,
     permissions,
+    step = "account",
   }: {
     engine: boolean;
     first?: boolean;
     chosen?: string | null;
     permissions?: "ask" | "full" | undefined;
+    step?: "look" | "account";
   },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
   more: {
@@ -171,7 +173,7 @@ function draw(
         effort: null,
         ...(permissions && { permissions }),
       },
-      step: "account",
+      step,
     });
   const accounts = accountsOf(list, more.accounts);
   const connection = connectionOf(engine, more.connection);
@@ -400,6 +402,45 @@ describe("New bot on the engine", () => {
     const held = draw({ engine: true, chosen: "opencode:opencode" }, list, models);
     expect(createLine(held)).toBe("OpenCode 2 can't run this bot yet.");
     expect(create(held)).toContain("disabled");
+  });
+
+  describe("New bot before Next", () => {
+    const look = { engine: true, step: "look", chosen: "codex:codex" } as const;
+    const free =
+      "It can change or delete files and run commands on this Mac without checking with you.";
+    const besideJob = (html: string) => {
+      expect(html).toContain(">Next</button>");
+      expect(html.match(/data-testid="permission-line"/g) ?? []).toHaveLength(1);
+      return /id="b-job"[^>]*>.*?<\/textarea><p[^>]*data-testid="permission-line"[^>]*>([^<]*)/s.exec(
+        html,
+      )?.[1];
+    };
+
+    it("#6765: the job shows this bot's own permission before Next, also after Back", () => {
+      expect(besideJob(draw(look))).toBe(free);
+      expect(besideJob(draw({ ...look, permissions: "full" }))).toBe(free);
+      expect(besideJob(draw({ ...look, permissions: "ask" }))).toBe(
+        "Ada asks you before it changes anything or runs a command that changes something.",
+      );
+      expect(besideJob(draw({ ...look, chosen: null }, []))).toBe(free);
+      expect(draw({ ...look, engine: false })).not.toContain('data-testid="permission-line"');
+    });
+
+    it("#6765: the job names the computer and explains when an agent decides or needs an update", () => {
+      const remote = draw(look, [CODEX], { connection: { computer: "Studio" } });
+      expect(besideJob(remote)).toBe(free.replace("this Mac", "Studio"));
+      const asks = { ...look, permissions: "ask" } as const;
+      const decides = draw(asks, [CODEX], {
+        engineAgents: [{ agent: "codex", canAskFirst: false } as EngineAgent],
+      });
+      expect(besideJob(decides)).toBe("Codex decides by itself when it asks.");
+      const old = draw(
+        { ...asks, chosen: "opencode:opencode" },
+        [account("opencode:opencode", { title: "OpenCode", programNeeds: "asks" })],
+        { accounts: { models: picksOf("opencode", "OpenCode picks") } },
+      );
+      expect(besideJob(old)).toBe("Update OpenCode on this Mac to use Ask before changes.");
+    });
   });
 
   describe("with an OpenCode whose bots can't ask before changes on its computer yet", () => {
