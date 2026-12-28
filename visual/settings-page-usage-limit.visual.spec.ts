@@ -479,15 +479,17 @@ for (const size of [WIDE, PHONE]) {
 
 /** Three Codex plans' five-hour limits, by how much of each is used. */
 const PLANS = { home: 100, work: 95, spare: 14 };
-/** The engine's three plans, with Otto on `on`. */
-const ottoOn = (page: Page, on: keyof typeof PLANS) =>
+type Plan = keyof typeof PLANS;
+/** The engine's three plans, with Otto on `on`; `read`, how many minutes ago each was read. */
+const ottoOn = (page: Page, on: Plan, read: Partial<Record<Plan, number>> = {}) =>
   page.evaluate(
-    ({ on, plans, now }) => {
+    ({ on, plans, read, now }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       const names = Object.keys(plans).map((id) => ({
         id: `codex:${id}`,
         label: id[0]!.toUpperCase() + id.slice(1),
         usedPercent: plans[id as keyof typeof plans],
+        ago: read[id as keyof typeof plans],
       }));
       clawtrateFixture.setState((state) => ({
         ...state,
@@ -504,18 +506,25 @@ const ottoOn = (page: Page, on: keyof typeof PLANS) =>
           ...state.usage!,
           limits: {
             ...state.usage!.limits,
-            providers: names.map(({ id, label, usedPercent }) => ({
+            providers: names.map(({ id, label, usedPercent, ago }) => ({
               provider: "codex",
               account: id,
               displayName: label,
-              windows: [{ label: "5-hour", usedPercent, resetAt: now + 2 * 3_600_000 }],
+              windows: [
+                {
+                  label: "5-hour",
+                  usedPercent,
+                  resetAt: now + 2 * 3_600_000,
+                  ...(ago === undefined ? {} : { readAt: now - ago * 60_000 }),
+                },
+              ],
               error: null,
             })),
           },
         },
       }));
     },
-    { on, plans: PLANS, now: NOW.getTime() },
+    { on, plans: PLANS, read, now: NOW.getTime() },
   );
 
 for (const size of [WIDE, PHONE]) {
@@ -543,6 +552,27 @@ for (const size of [WIDE, PHONE]) {
       const row = page.locator(".b-nav-item", { hasText: "Usage" });
       if (!(await usage.isVisible())) await row.click();
       await expect(left).toHaveText(["0%", "5%", "86%"]);
+    });
+
+    test(`#6734: a chat's limit warning has the time of its own plan's reading (${size.name})`, async ({
+      page,
+    }) => {
+      const usage = await openUsage(page);
+      await ottoOn(page, "home", { home: 20, work: 60, spare: 40 });
+      const read = usage.getByTestId("limit").locator(".u-plan-name small");
+      await expect(read).toHaveText([/Read 5:20 PM$/, /Read 4:40 PM$/, /Read 5:00 PM$/]);
+      await escapeSettings(page);
+      const note = page.getByTestId("limit-note");
+      await expect(note).toContainText("limit reached, as of 5:20 PM. It resets Nov 16.");
+      // Only another plan is read again.
+      await ottoOn(page, "home", { home: 20, work: 0, spare: 40 });
+      await expect(note).toContainText("limit reached, as of 5:20 PM. It resets Nov 16.");
+      await picture(page, `limit-note-own-reading-dark-${size.name}.png`);
+      await ottoOn(page, "work", { home: 20, work: 60, spare: 40 });
+      await expect(note).toContainText("5-hour limit used, as of 4:40 PM.");
+      // With no time known for it, none is said.
+      await ottoOn(page, "home", { work: 0 });
+      await expect(note).toContainText("limit reached. It resets Nov 16.");
     });
   });
 }

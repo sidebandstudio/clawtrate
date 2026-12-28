@@ -17,7 +17,15 @@ import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { requestUsagePage } from "./navigation.ts";
 import { useNow } from "./parts.tsx";
-import { asOf, budgetOf, limitNoteWords, reachedLine, stillClosed, warnedLine } from "./words.ts";
+import {
+  asOf,
+  budgetOf,
+  limitNoteWords,
+  reachedLine,
+  readWhen,
+  stillClosed,
+  warnedLine,
+} from "./words.ts";
 import "./usage.css";
 
 /** Between 80 and 100 percent of the bot's budget: one grey line at the end of its open task (F-396). */
@@ -89,10 +97,17 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
       const key = windowKey(each, window);
       // The window in the app's words ("its weekly limit"), never the gateway's label.
       const account = accounts.find((one) => one.id === each.account);
+      // On the engine, this window's own reading; a gateway has one time for all of them.
+      const at =
+        each.account === undefined
+          ? asOf(limits?.updatedAt ?? null)
+          : window.readAt === undefined || window.readAtShared
+            ? null
+            : `as of ${readWhen(window.readAt, now)}`;
       const words = limitNoteWords(
         account ? providerName(account, accounts) : each.displayName,
         window,
-        asOf(limits?.updatedAt ?? null),
+        at,
         window.resetAt ? day(window.resetAt) : null,
         account !== undefined,
       );
