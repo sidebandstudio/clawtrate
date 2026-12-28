@@ -74,9 +74,9 @@ describe("#6634: which apps are listed, and where", () => {
   });
 });
 
-it("#6634: Delete says how many records go, and says so without a number it couldn't read", () => {
-  expect(deleteBody(1214)).toBe("Its 1,214 records go for good after 30 days.");
-  expect(deleteBody(1)).toBe("Its 1 record goes for good after 30 days.");
-  expect(deleteBody(0)).toBe("It holds no records. It goes for good after 30 days.");
+it("#6634: Delete says how many entries go, and says so without a number it couldn't read", () => {
+  expect(deleteBody(1214)).toBe("Its 1,214 entries go for good after 30 days.");
+  expect(deleteBody(1)).toBe("Its 1 entry goes for good after 30 days.");
+  expect(deleteBody(0)).toBe("It holds no entries. It goes for good after 30 days.");
   expect(deleteBody(null)).toBe("What you keep in it goes for good after 30 days.");
 });

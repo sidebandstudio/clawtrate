@@ -190,7 +190,7 @@ function Running({
       ) : status === "failed" ? (
         <div className="app-surface-bar">
           <p role="status">
-            <b>The records didn’t load</b>
+            <b>The entries didn’t load</b>
           </p>
           <button type="button" className="button" data-size="sm" onClick={() => session.retry()}>
             Try again

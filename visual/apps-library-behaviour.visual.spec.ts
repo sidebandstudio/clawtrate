@@ -2,6 +2,7 @@
 // that nothing a person did not press changes an app. The fixture's apps are made up
 // (apps/desktop/src/fixture/app-lists.ts).
 import { expect, test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { composer, edit, rail, sent, setState, surface, view } from "./apps-helpers.ts";
@@ -16,7 +17,10 @@ import {
 } from "./fixture.ts";
 
 type FixtureWindow = {
-  clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+  clawtrateFixture: {
+    getState(): ClawtrateState;
+    invoke(command: BridgeCommand): Promise<unknown>;
+  };
 };
 
 const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
@@ -35,6 +39,13 @@ const more = async (page: Page, app: string, item: string) => {
     .click();
   await page.getByRole("menuitem", { name: item }).click();
 };
+
+const elsewhere = (page: Page, type: "removeApp" | "restoreApp") =>
+  page.evaluate((type) => {
+    const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+    const { gatewayId, target } = fixture.getState().connection;
+    return fixture.invoke({ type, appId: "app-workouts", stamp: { gatewayId, target } });
+  }, type);
 
 test.describe("apps, desktop", () => {
   test.use(contextFor(size("1440"), "dark"));
@@ -255,12 +266,87 @@ test.describe("apps, desktop", () => {
     await expect(view(page)).toContainText("New design ready");
   });
 
-  test("#6634: Delete says how many records go, and Undo puts the app back", async ({ page }) => {
+  test("#6634: Delete follows a renamed app and its entries, then closes when it goes", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Apps").click();
+    await more(page, "Workouts", "Delete…");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("196");
+    await page.evaluate(async () => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const { gatewayId, target } = fixture.getState().connection;
+      const app = { appId: "app-workouts", stamp: { gatewayId, target } };
+      await fixture.invoke({ type: "renameApp", ...app, name: "Training" });
+      await fixture.invoke({
+        type: "writeApp",
+        ...app,
+        writeId: "other",
+        ops: [{ op: "remove", id: "sets-1", revision: 1 }],
+      });
+    });
+    await expect(dialog).toHaveAccessibleName("Delete “Training”?");
+    await expect(dialog).toContainText("195 entries");
+    await elsewhere(page, "removeApp");
+    await expect(dialog).toHaveCount(0);
+    await elsewhere(page, "restoreApp");
+    await expect(row(page, "Training")).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  for (const item of ["Rename…", "Who can use it…"])
+    test(`#6634: restoring an app leaves ${item} closed`, async ({ page }) => {
+      await openFixture(page, "scene=main&apps=some");
+      await row(page, "Workouts").click();
+      await more(page, "Workouts", item);
+      const sheet = page.getByRole("dialog");
+      await expect(sheet).toBeVisible();
+      await elsewhere(page, "removeApp");
+      await expect(sheet).toHaveCount(0);
+      await elsewhere(page, "restoreApp");
+      await expect(heading(page, "Workouts")).toBeVisible();
+      await expect(sheet).toHaveCount(0);
+    });
+
+  test("#6634: removing an app with More open leaves the next More press working", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Apps").click();
+    await view(page).getByRole("button", { name: "More for Workouts" }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await elsewhere(page, "removeApp");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await view(page).getByRole("button", { name: "More for Groceries" }).click();
+    await expect(page.getByRole("menu", { name: "Groceries" })).toBeVisible();
+  });
+
+  test("#6634: when entries fail to load, Try again reads them", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = (command) => {
+        if (command.type !== "readAppRecords") return invoke(command);
+        fixture.invoke = invoke;
+        return Promise.reject(new Error("Unavailable"));
+      };
+    });
+    await row(page, "Workouts").click();
+    await expect(surface(page).getByRole("status")).toHaveText("The entries didn’t load");
+    await surface(page).getByRole("button", { name: "Try again" }).click();
+    await expect(
+      surface(page).frameLocator("iframe").getByLabel("Reps", { exact: true }),
+    ).toHaveValue("4");
+  });
+
+  test("#6634: Delete says how many entries go, and Undo puts the app back", async ({ page }) => {
     await openFixture(page, "scene=main&apps=some");
     await row(page, "Workouts").click();
     await more(page, "Workouts", "Delete…");
     const asks = page.getByRole("dialog", { name: "Delete “Workouts”?" });
-    await expect(asks).toContainText("Its 196 records go for good after 30 days.");
+    await expect(asks).toContainText("Its 196 entries go for good after 30 days.");
     await asks.getByRole("button", { name: "Cancel" }).click();
     expect(await sent(page, "removeApp")).toHaveLength(0);
     await more(page, "Workouts", "Delete…");

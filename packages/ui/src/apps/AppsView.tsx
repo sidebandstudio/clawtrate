@@ -2,6 +2,7 @@
 import {
   gatewayStamp,
   listedBots,
+  type AppDetail,
   type AppSummary,
   type Bot,
   type ClawtrateState,
@@ -73,15 +74,11 @@ export function AppsView({
   const bridge = useBridge();
   const [announcer, announce] = useAnnouncer();
   const runner = useActionRunner(announce);
-  const [menu, setMenu] = useState<{
-    app: string;
-    trigger: HTMLElement;
-    left: number;
-    top: number;
-  } | null>(null);
-  const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [access, setAccess] = useState<string | null>(null);
-  const [look, setLook] = useState<string | null>(null);
+  const [action, setAction] = useState<
+    | { kind: "menu"; app: string; trigger: HTMLElement; left: number; top: number }
+    | { kind: "access" | "look" | "delete"; app: string; trigger: HTMLElement }
+    | null
+  >(null);
   const [making, setMaking] = useState(false);
   // Closing the sheet keeps the draft with the bot it was meant for.
   const [chosen, setChosen] = useState<string | null>(null);
@@ -118,14 +115,40 @@ export function AppsView({
       });
       announce(each.pinnedAt === null ? `Pinned ${each.name}` : `Unpinned ${each.name}`);
     });
-  const remove = async (each: AppSummary, returnTo: HTMLElement) => {
-    const records = await bridge.invoke({ type: "readApp", appId: each.id, stamp }).then(
-      (detail) => (detail.values === undefined ? detail.recordCount : ("page" as const)),
-      () => null,
+  const selected = action && all.find((each) => each.id === action.app);
+  if (state.apps && action && !selected) setAction(null);
+  const menu = action?.kind === "menu" ? action : null;
+  const deleting = action?.kind === "delete" ? selected : null;
+  const [detail, setDetail] = useState<AppDetail | null>();
+  const { gatewayId, target } = stamp;
+  const deletingId = deleting?.id;
+  useEffect(() => {
+    if (!deletingId) {
+      setDetail(undefined);
+      return;
+    }
+    let shown = true;
+    bridge.invoke({ type: "readApp", appId: deletingId, stamp: { gatewayId, target } }).then(
+      (next) => {
+        if (shown) setDetail(next);
+      },
+      () => {
+        if (shown) setDetail(null);
+      },
     );
-    setDialog({
+    return () => void (shown = false);
+  }, [bridge, deletingId, deleting?.changed, gatewayId, target]);
+
+  const remove = (each: AppSummary, returnTo: HTMLElement): DialogSpec => {
+    const count =
+      detail?.changed !== each.changed
+        ? null
+        : detail.values === undefined
+          ? detail.recordCount
+          : "page";
+    return {
       title: deleteTitle(each.name),
-      body: <p>{deleteBody(records)}</p>,
+      body: <p>{deleteBody(count)}</p>,
       confirm: { label: "Delete", tone: "danger" },
       returnTo,
       onConfirm: async () => {
@@ -146,7 +169,7 @@ export function AppsView({
           },
         });
       },
-    });
+    };
   };
 
   const entries = (each: AppSummary, trigger: HTMLElement): MenuEntry[] => {
@@ -157,40 +180,38 @@ export function AppsView({
       ...(tone && { tone }),
       onSelect: () => {
         trigger.focus();
-        setMenu(null);
+        setAction(null);
         act();
       },
     });
+    const show = (kind: "access" | "look" | "delete") => () =>
+      setAction({ kind, app: each.id, trigger });
     const open = app !== null;
     return [
       ...(interactive && (!open || narrow)
         ? [item(each.pinnedAt === null ? "Pin" : "Unpin", <PinIcon />, () => pin(each))]
         : []),
-      ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, () => setLook(each.id))] : []),
+      ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, show("look"))] : []),
       ...(open ? [] : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
       ...(manages
         ? [
-            ...(open
-              ? [item(`${APP_WORDS.access}…`, <PeopleIcon />, () => setAccess(each.id))]
-              : []),
-            item("Delete…", <TrashIcon />, () => void remove(each, trigger), "danger"),
+            ...(open ? [item(`${APP_WORDS.access}…`, <PeopleIcon />, show("access"))] : []),
+            item("Delete…", <TrashIcon />, show("delete"), "danger"),
           ]
         : []),
     ];
   };
   const openMenu = (each: AppSummary, trigger: HTMLElement, at?: MouseEvent) => {
-    if (menu && !at) return setMenu(null);
+    if (menu && !at) return setAction(null);
     const rect = trigger.getBoundingClientRect();
-    setMenu({
+    setAction({
+      kind: "menu",
       app: each.id,
       trigger,
       left: at ? at.clientX : rect.right - 220,
       top: at ? at.clientY : rect.bottom + 6,
     });
   };
-  const ofMenu = menu && all.find((each) => each.id === menu.app);
-  const ofLook = look && all.find((each) => each.id === look);
-  const ofAccess = access && all.find((each) => each.id === access);
 
   const back = nav.app === null ? onClose : () => onNav(APPS_HOME);
   const backLabel =
@@ -344,34 +365,38 @@ export function AppsView({
     >
       {page}
       {announcer}
-      {menu && ofMenu && (
+      {menu && selected && (
         <Menu
-          label={ofMenu.name}
+          label={selected.name}
           className="rail-menu r-menu"
           style={{ left: menu.left, top: menu.top }}
           trigger={menu.trigger}
-          entries={entries(ofMenu, menu.trigger)}
+          entries={entries(selected, menu.trigger)}
           fitWindow
           onClose={(refocus) => {
             if (refocus) menu.trigger.focus();
-            setMenu(null);
+            setAction(null);
           }}
         />
       )}
-      {dialog && <RailDialog spec={dialog} onClose={() => setDialog(null)} />}
-      {ofAccess && (
+      {action?.kind === "delete" && deleting && detail !== undefined && (
+        <RailDialog spec={remove(deleting, action.trigger)} onClose={() => setAction(null)} />
+      )}
+      {action?.kind === "access" && selected && (
         <AppAccessSheet
-          app={ofAccess}
+          app={selected}
           bots={state.bots}
           stamp={stamp}
-          onClose={() => setAccess(null)}
+          onClose={() => setAction(null)}
         />
       )}
-      {ofLook && (
+      {action?.kind === "look" && selected && (
         <AppLookSheet
-          app={ofLook}
-          onSave={(next) => bridge.invoke({ type: "renameApp", appId: ofLook.id, ...next, stamp })}
-          onClose={() => setLook(null)}
+          app={selected}
+          onSave={(next) =>
+            bridge.invoke({ type: "renameApp", appId: selected.id, ...next, stamp })
+          }
+          onClose={() => setAction(null)}
         />
       )}
       {making && chosen !== null && (
