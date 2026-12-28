@@ -12,6 +12,8 @@ import {
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it, vi } from "vitest";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { requestRow, revealFileRow } from "../src/work/change-request.ts";
 import { revealStep, type StepRef } from "../src/work/links.tsx";
 import { ChangesView } from "../src/work/Reader.tsx";
@@ -44,7 +46,7 @@ type FollowUp = Pick<
 >;
 let tasks = 0;
 /** The file's Changes, newest first, with the patch recorded for each run in `patches`. */
-async function changesOf(
+function changesOf(
   runs: ReturnType<typeof run>[],
   items: (ReturnType<typeof said> & FollowUp)[],
   patches: Record<string, string> = {},
@@ -52,6 +54,22 @@ async function changesOf(
 ) {
   tasks += 1;
   const taskKey = `task-${tasks}`;
+  const transcript = {
+    sessionKey: taskKey,
+    status: "ready",
+    runs,
+    items,
+    hasMore: false,
+  } as unknown as Transcript;
+  return showChanges(transcript, patches, commands);
+}
+
+async function showChanges(
+  transcript: Transcript,
+  patches: Record<string, string> = {},
+  commands = false,
+) {
+  const taskKey = transcript.sessionKey;
   const live = { status: "connected" as const, gatewayId: "engine-a", target: 1, connectedAt: 1 };
   const state = {
     ...initialState,
@@ -87,13 +105,6 @@ async function changesOf(
       };
     },
   } as unknown as ClawtrateBridge;
-  const transcript = {
-    sessionKey: taskKey,
-    status: "ready",
-    runs,
-    items,
-    hasMore: false,
-  } as unknown as Transcript;
   const shown: string[] = [];
   const steps: StepRef[] = [];
   let tree!: Renderer;
@@ -160,6 +171,70 @@ it("#6746: a file edited in two requests names each one's own words, goes back t
   expect(pane.ways().map((ways) => ways.length)).toEqual([1, 1]);
   for (const [way] of pane.ways()) await act(() => (way!.onClick as () => void)());
   expect(pane.shown).toEqual(["m2", "m1"]);
+});
+
+/** Fold the engine's events, including the separate handoff to the agent, all at one time. */
+function beforeBoth(callsBefore?: number) {
+  const taskId = `task-${++tasks}`;
+  const task = {
+    ...{ id: taskId, botId: "parcel", title: "Garden", status: "running", waitingFor: null },
+    ...{ agentSessionId: null, agentSubscription: null, titleSource: "person", pinned: false },
+    ...{ unread: false, archivedAt: null, startedBy: null, isMain: false, model: null },
+    ...{ effort: null, fast: null, fastUnavailable: false, createdAt: 1, updatedAt: 1 },
+    lastSequence: 0,
+  };
+  const empty = fromSnapshot({
+    t: "task.snapshot",
+    ...{ taskId, task, sequence: 0 },
+    ...{ messages: [], turns: [], items: [], requests: [], earlier: false },
+  });
+  let sequence = 0;
+  const event = (kind: string, payload: Record<string, unknown>) => ({
+    ...{ sequence: ++sequence, eventId: `e${sequence}`, commandId: `c${sequence}` },
+    ...{ taskId, kind, payload, occurredAt: 1 },
+  });
+  const turnId = "r1";
+  const change = (itemId: string) =>
+    event("item.changed", {
+      ...{ turnId, itemId, kind: "file_change", status: "completed", title: PATH },
+      changes: [{ path: PATH, applied: true }],
+    });
+  const record = applyEvents(empty, [
+    event("message.sent", {
+      ...{ messageId: "m1", role: "person", ordinal: 1, text: "Write the list." },
+      startsTurn: turnId,
+    }),
+    event("turn.began", { turnId, canSteer: true }),
+    event("message.sent", {
+      ...{ messageId: "m2", role: "person", ordinal: 2, text: "Add beans." },
+      ...{ turnId, status: "steered" },
+      ...(callsBefore === undefined ? {} : { callsBefore }),
+    }),
+    event("message.handed", { turnId, messageId: "m2" }),
+    change("call_1"),
+    change("call_2"),
+    event("turn.ended", { turnId, status: "finished" }),
+  ]);
+  const transcript = transcriptOf(taskId, record, 1);
+  const followUp = transcript.items.find((item) => item.id === "m2");
+  expect(followUp).toMatchObject({ steered: true, intoRun: turnId });
+  expect(followUp?.steerWaiting).toBeUndefined();
+  expect(followUp?.followsCall).toBeUndefined();
+  return transcript;
+}
+
+it("#6746: a follow-up before the first call links both edits to that message", async () => {
+  const pane = await showChanges(beforeBoth(0));
+  expect(pane.rows()).toEqual([["After “Add beans.”"], ["After “Add beans.”"]]);
+  for (const [way] of pane.ways()) await act(() => (way!.onClick as () => void)());
+  expect(pane.shown).toEqual(["m2", "m2"]);
+});
+
+it("#6746: a follow-up without a recorded call count leaves both edits unlinked", async () => {
+  const pane = await showChanges(beforeBoth());
+  const unknown = "The order of these messages and changes isn't known.";
+  expect(pane.rows()).toEqual([[unknown], [unknown]]);
+  expect(pane.ways()).toEqual([[], []]);
 });
 
 it("#6746: two changes in one run lead to the messages before each call, even at the same time", async () => {

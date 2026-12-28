@@ -29,8 +29,12 @@ export function changeRequest(
   for (const next of transcript.items) {
     if (next.role !== "user" || !next.steered || next.steerWaiting || next.intoRun !== runId)
       continue;
+    if (next.beforeFirstCall) {
+      item = next;
+      continue;
+    }
+    // An older record can lack a count entirely, or the call it names may be missing.
     const after = run.steps.findIndex((step) => step.toolCallId === next.followsCall);
-    // Without a boundary the record cannot distinguish an early steer from a missing call.
     if (after < 0)
       return { words: "The order of these messages and changes isn't known.", itemId: null };
     if (after < change) item = next;
