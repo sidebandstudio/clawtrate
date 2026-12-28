@@ -17,10 +17,21 @@ const called = (name, selector) => {
 };
 const after = () => new Promise((resolve) => setTimeout(resolve, 60));
 const press = async (name) => {
-  called(
+  const el = called(
     name,
     "button,summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]",
-  ).click();
+  );
+  if (el.hasAttribute("disabled")) throw new Error(`check: "${name}" is disabled.`);
+  // The worker's click doesn't toggle an input as the browser does before sending the event.
+  const toggle = el.matches("input[type=checkbox],input[type=radio]");
+  if (toggle)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "checked").set.call(
+      el,
+      el.type === "radio" || !el.checked,
+    );
+  el.click();
+  if (toggle)
+    for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   await after();
 };
 const fill = async (name, value) => {
@@ -29,11 +40,12 @@ const fill = async (name, value) => {
   for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   await after();
 };
-const shows = (text) =>
-  lower(document.body.textContent).includes(lower(text)) ||
-  Array.from(document.querySelectorAll("input,textarea")).some((el) =>
-    lower(el.value).includes(lower(text)),
-  );
+const wrote = () => console.log("app-check-wrote");
+const shows = (text) => {
+  const body = document.body.cloneNode(true);
+  for (const el of body.querySelectorAll("input,textarea,select,script,style")) el.remove();
+  return lower(body.textContent).includes(lower(text));
+};
 const see = async (text) => {
   for (let tries = 0; !shows(text); tries += 1) {
     if (tries === 15) throw new Error(`check: "${text}" isn't on the page.`);

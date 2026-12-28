@@ -1,7 +1,7 @@
 import { APP_ICONS, APP_TINTS } from "../wire/frames.ts";
 
 // How a bot writes an app. It is given only to one that is about to make or revise one, by
-// `list_apps` or with a refusal, so no other run pays for it.
+// `list_apps` or `read_app`, so no other run pays for it.
 const SHAPE =
   'A collection is {key:"sets",fields:[{key:"weight",type:"number",label:"Weight, lb",required:true}]}. Use short camelCase keys. Types: text, number, yesno (boolean), date (YYYY-MM-DD), time (epoch ms), choice (give options, an array of strings). Labels, one (singular noun on a collection), required and default are optional.';
 const SOURCE =
@@ -9,48 +9,37 @@ const SOURCE =
 
 export const MAKING = `How to write an app
 
-One React component in \`jsx\`, default export, as short as the task allows. It is software a person opens every day, not a page to look at. Everything outside the app's own content is there already: its name and icon stand above it, entries are stored and shared by the engine, and an entry that can't be saved, or is made while not connected, is kept and shown with Try again. So write no title with the app's name, no storage, no sync, no fetch, no error banner and no state library.
+Write the app at once, no plan. For a simple app aim under 90 lines and 3.5 KB of JSX. Build only what was asked. Improve it later on request. One default React component, no title (the host shows it), no storage or sync code.
 
-import { useState } from "react";
-import { useRecords, useDraft } from "clawtrate/app";
-const sets = useRecords("sets");   // live, for every device and bot
-sets.items      // oldest first: { id, exercise, weight, day, createdAt, updatedAt, by }
-sets.loading    // true until the first entries are there: show one quiet line
-await sets.add({ exercise, weight }); await sets.update(id, { weight }); await sets.remove(id);
-const [draft, setDraft] = useDraft("new", {});  // useState that lasts through a restart; setDraft({}) clears it
+import { useRecords, useDraft, Stepper, Pills, Trend, today, dayText } from "clawtrate/app";
+const sets = useRecords("sets");
+sets.items  // live, oldest first: { id, exercise, weight, day, createdAt, updatedAt, by }
+sets.loading  // show one quiet line until ready
+const [draft, setDraft] = useDraft("new", {});  // like useState, survives a restart; setDraft({}) clears
+sets.add({ exercise, weight }); sets.update(id, { weight }); sets.remove(id);
+- Send only changed fields to update, never {}. null clears an optional field. The host offers Undo after remove. Offline the host keeps the entry for Try again. add resolves only once saved, rejects on Discard. Reset the form right away. Never keep a button disabled while waiting for a write.
 
-What you start from, so write only what differs. Buttons, fields and selects are 44 px high with 16 px text; <label>Weight<input/></label> stands as a field. Classes: on a button primary (filled, one a form) and plain (no box); pills around choices to press, each a button with aria-pressed; step around a button −, <label>Weight, lb<input type="number"/></label> and a button +, for a large number; rows around a list's entries, with grow on what takes the space; quiet for small muted text. Colors are variables: --paper --ink --muted --line --field --accent --on-accent. In your <style>, set them on :root for this subject with light-dark(), such as --accent: light-dark(#2f6b1e, #b6ec6a), and use only them.
+Built in for JSX
+- <Stepper label="Weight, lb" value={weight} onChange={setWeight} step={5}/> allows typing and −/+. Gives a number or "" when cleared. Defaults: step 1, min 0.
+- <Pills label="Cycle" options={["Monthly","Yearly"]} value={cycle} onChange={setCycle}/> picks one string.
+- <Trend points={rows.map(r => [dayText(r.day), r.weight])} unit="lb"/> shows the latest figure, adding a line with labelled ends from two points. Give [label, number] pairs oldest first. Unit optional.
+- today() gives the local YYYY-MM-DD. dayText(day) gives a short local date in words.
 
-Plan it around use
-- What the person does most is on screen first and takes the fewest taps, with the likely values filled in: the last weight for that exercise, today, the usual category. Choices are pressed, not typed or picked from a menu, while they are few. After saving it is ready for the next one.
-- Right under it, or beside it when wide, is the list or chart it feeds, newest first, by day where days matter. Leave out statistics nobody asked for.
-- Each entry can be edited, in the same form or in place, and deleted without a question: the person can undo it. Name such buttons for the entry: aria-label="Delete Bench press, 185 lb".
-- With no entries, show the first step itself and one short line on what comes of it.
-- Write in the person's own words and units. No filler, no emoji, no welcome.
-
-Make it hold
-- <form onSubmit={save}> with a plain <button>, so Enter works, and type="button" on every other button. save calls event.preventDefault(). What is typed is in state: there is no FormData and no reset().
-- <input type="number" inputMode="decimal" step="any">, or inputMode="numeric" for whole numbers, and type="date". Turn what is typed into a Number before you add it.
-- A day is text: new Date().toLocaleDateString("en-CA") is today, and new Date(day + "T12:00") reads one back. Work totals out; never store them.
-- Give long names min-width: 0 and let rows wrap. Put anything wide in a box that scrolls.
-
-Make it look made for this
-- At 360 px one column; from about 700 px two, the form about 320 px wide beside the rest; at most about 1000 px, centered. A pane can be 480 px.
-- One thing is large, about 50 px: the best lift, or what is left. The rest is quiet. font-variant-numeric: tabular-nums for figures.
-- A palette and a typeface that suit the subject, from fonts devices have. No cards inside cards and no shadows; space and thin lines are enough.
-- Where entries make a trend or a share, draw it in inline SVG, with role="img", aria-label giving the figures, and vectorEffect="non-scaling-stroke" when it stretches.
-
-No links, dialogs, alert, or anything loaded from outside: nothing of it works.
+Layout included, no CSS needed
+- <main className="split"><form onSubmit={save}>…</form><section>…</section></main> stacks at 360 px, side by side at 700. Logging: form first, start with today and last values, stay ready for the next entry. Mostly looking (subscriptions, chores): put section first, with the key figure and list, then form. With no entries give one short hint.
+- Use h2, .figure for a large number, .quiet for secondary text. <ul className="rows"> makes each li a flex row with separators. Put the name in .grow and amount at the end. Newest or most urgent first. Use the person's words and units. No extra statistics or nested cards.
+- Controls start at 44 px with 16 px text. Wrap fields in labels. One submit button className="primary". Other buttons type="button", className="plain" for text only. If editing, keep the id with the draft. Name repeated buttons (aria-label="Edit Bench press, 185 lb"). Put Delete in the edit form.
+- Call event.preventDefault() and validate in save. Controlled fields only, no FormData or reset(). Use type="date" for a day. Convert ordinary number inputs to Number. No links, dialogs, alert or external resources. Colors: --paper --ink --muted --line --field --accent --on-accent.
 
 Then make_app
-- Give name, icon, tint, collections and source. ${SOURCE}
+- Give name, icon, tint and collections. ${SOURCE}
 - icon: ${APP_ICONS.join(", ")}. tint: ${APP_TINTS.join(", ")}.
-- collections: ${SHAPE} required only where an entry means nothing without it.
-- sample: an object keyed by collection, each value an array of believable entries, including one long name. Only the check sees them.
-- check: use the app once, by the words on it. It has await fill("Weight", 190), await press("Log set"), await see("190") and await gone("190").
-It opens the app at 360 and 728 px, light and dark, with the sample and empty. If something is wrong it says all of it at once: call it again with only edits.`;
+- collections: ${SHAPE} Use required only where an entry means nothing without it.
+- sample: an object keyed by collection, each value an array of believable entries, including one long name. Include today when the app uses it. Only the check sees them.
+- check: a JavaScript string, e.g. \`await fill("Exercise","Row"); await fill("Weight",190); await press("Log set"); wrote(); await see("Row 190");\`. wrote() requires a write. fill and press match aria-label, button text or field label, exact then first substring. press also toggles a checkbox. see and gone wait for a substring to appear or disappear in page text, excluding fields. All ignore case and extra spaces.
+make_app checks and shares the app itself. Inspect the picture, fix issues with revise_app and say briefly what it does.`;
 
 export const REVISING =
   `Call revise_app with app, note (what changes) and edits. ${SOURCE} ` +
-  `In adds give only new collections or fields under their collection key. ${SHAPE} New required fields need a default. Allow for null on older entries. ` +
+  `In adds give only new collections or fields under their collection key. ${SHAPE} Omitted field settings stay as they were. New required fields need a default. Allow for null on older entries. ` +
   "A field never changes its type or goes away: add another and stop showing the old one.";

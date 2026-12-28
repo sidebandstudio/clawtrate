@@ -13,6 +13,11 @@ async function _check({ frame, worker, page, probe, views, records, collections,
     const kept = new Map(empty ? [] : records.map((record) => [record.id, record]));
     return { element, kept, probed, width, dark, drawn: false, checked: !probed, inspected: false };
   });
+  const shown = (record) => {
+    const { fields = [] } = collections.find(({ key }) => key === record.collection) ?? {};
+    const unset = Object.fromEntries(fields.map((field) => [field.key, field.default ?? null]));
+    return { ...record, values: { ...unset, ...record.values } };
+  };
   const tell = (view, message) =>
     view.element.contentWindow.postMessage({ openPage: true, ...message }, "*");
   const write = (view, { n, ops }) => {
@@ -21,29 +26,31 @@ async function _check({ frame, worker, page, probe, views, records, collections,
     const ids = [];
     for (const op of ops) {
       const was = view.kept.get(op.id);
-      said.writes.push({ ...op, collection: op.collection ?? was?.collection });
+      said.writes.push({
+        ...op,
+        collection: op.collection ?? was?.collection,
+        before: was?.values,
+        count: view.kept.size,
+      });
+      view.wrote = true;
       if (op.op === "remove") {
         view.kept.delete(op.id);
         removed.push(op.id);
         continue;
       }
-      if (op.op === "update" && !was)
-        return tell(view, { appReply: { n, error: "That entry was removed." } });
+      if (op.op === "update" && !was) continue;
       const now = Date.now();
       const id = was?.id ?? `added-${said.writes.length}`;
-      const { fields = [] } =
-        collections.find(({ key }) => key === (op.collection ?? was?.collection)) ?? {};
-      const unset = Object.fromEntries(fields.map((field) => [field.key, field.default ?? null]));
       const record = {
         ...(was ?? { id, collection: op.collection, createdAt: now }),
-        values: { ...(was?.values ?? unset), ...(op.values ?? op.set) },
+        values: { ...was?.values, ...(op.values ?? op.set) },
         ...{ updatedAt: now, by: { kind: "person", name: "You", you: true } },
       };
       view.kept.set(id, record);
       news.push(record);
       if (op.op === "add") ids.push(id);
     }
-    tell(view, { appRecords: { changed: news, removed } });
+    tell(view, { appRecords: { changed: news.map(shown), removed } });
     tell(view, { appReply: { n, ids } });
   };
   window.addEventListener("message", ({ source, data }) => {
@@ -69,13 +76,17 @@ async function _check({ frame, worker, page, probe, views, records, collections,
           ? `setTimeout(async()=>{\n${probe}\n;console.log(${JSON.stringify(done)})},50);`
           : "",
       });
-      tell(view, { appRecords: { reset: true, changed: [...view.kept.values()], removed: [] } });
+      tell(view, {
+        appRecords: { reset: true, changed: [...view.kept.values()].map(shown), removed: [] },
+      });
     }
     if (data.height) view.drawn = true;
     if (data.appWrite) write(view, data.appWrite);
     if (data.error) said.errors.push(data.error);
     if (data.log === done) view.checked = true;
-    else if (data.log) (data.level === "error" ? said.errors : said.logs).push(data.log);
+    else if (data.log === "app-check-wrote") {
+      if (!view.wrote) said.errors.push("check: no entry was written.");
+    } else if (data.log) (data.level === "error" ? said.errors : said.logs).push(data.log);
   });
   const until = async (ready, ms) => {
     const by = performance.now() + ms;

@@ -1117,7 +1117,7 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   const field = event.target;
   const form = field.localName === "input" && field.closest("form");
-  if (!form || event.key !== "Enter" || event.defaultPrevented) return;
+  if (!form || event.key !== "Enter" || event.isComposing || event.defaultPrevented) return;
   const button = form.querySelector(submits);
   if (button) button.click();
   else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
