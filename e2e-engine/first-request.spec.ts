@@ -650,6 +650,9 @@ async function lostOnHome(page: Page, home: string, work: string) {
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
+  // Each added folder has to finish a look of its own.
+  for (const account of [work, home])
+    await expect(subscription(page, "Subscriptions", account)).toBeEnabled();
   // Make a real change from the default so a retry on Work would be caught.
   await expect(subscription(page, "Subscriptions", work)).toHaveAttribute("aria-checked", "true");
   await subscription(page, "Subscriptions", home).click();
@@ -1071,6 +1074,11 @@ test("#3931: a lost Create whose model alone is gone goes on its own subscriptio
     const dialog = await lostOnHome(page, home, work);
     models.claude = [STEADY];
     await engine.owner.call("agents.look", { fresh: true });
+    // Home keeps the list its own look found.
+    await engine.owner.call("agents.look", {
+      subscription: home.slice("claude:".length),
+      fresh: true,
+    });
     const note = dialog.getByTestId("create-unconfirmed");
     await expect(note).toHaveText(choiceGoneWords("Wrenna"));
     const own = subscription(page, "Subscriptions", home);

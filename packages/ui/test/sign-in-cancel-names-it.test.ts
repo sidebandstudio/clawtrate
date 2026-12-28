@@ -134,6 +134,29 @@ async function open(at: At, { older = false, holdStart = false } = {}) {
       begin();
     },
     end,
+    begin: () => void begin(),
+    /** The card of the subscription `id`: another than Work has no sign-in under way. */
+    shows: (id: string) => {
+      const { ownSigningIn: _, ...rest } = account();
+      shown = {
+        row: row(),
+        account:
+          id === "codex:w"
+            ? account()
+            : { ...rest, id, subscription: id.slice("codex:".length), ownSigningInId: null },
+      };
+      return act(() => {
+        tree!.unmount();
+        tree = create(view());
+      });
+    },
+    /** The engine started again: nothing runs, and it has no end and no look to tell of. */
+    forgets: () => {
+      last = undefined;
+      const { ownLookedAt: _, ...rest } = account();
+      shown = { row: { ...row(), lookedAt: null }, account: rest };
+      return act(() => tree!.update(view()));
+    },
     /** From now, a stop gets no answer, or gets one again. */
     loseStops: (lost: boolean) => void (lose = lost),
     answerStart: () => act(async () => held.shift()!()),
@@ -208,69 +231,108 @@ for (const at of ["settings", "setup"] as const) {
   });
 }
 
-describe("Cancel again in setup, after a stop with no answer", () => {
-  /** This window's sign-in, cancelled with no answer to it. */
-  const unanswered = async (older = false) => {
-    const window = await open("setup", { older });
-    await window.press(W.signIn);
+for (const at of ["settings", "setup"] as const)
+  describe(`Cancel again in ${at}, after a stop with no answer`, () => {
+    /** This window's sign-in, cancelled with no answer to it. */
+    const unanswered = async (older = false) => {
+      const window = await open(at, { older });
+      await window.press(W.signIn);
+      await window.hears();
+      window.loseStops(true);
+      await window.press(W.cancel);
+      expect(window.text()).toContain(W.stopUnconfirmed);
+      return window;
+    };
+
+    it(`#6713: Cancel pressed again names the same sign-in, never one started since (${at})`, async () => {
+      const window = await unanswered();
+      window.replace();
+      const next = window.running();
+      window.loseStops(false);
+      await window.press(W.cancel);
+      const [start, ...stops] = window.asked.map(attemptOf);
+      expect(start).toBeDefined();
+      expect(stops).toEqual([start, start]);
+      expect(window.running()).toBe(next);
+      await window.hears();
+      expect(window.text()).toContain(waits);
+      await window.press(W.cancel);
+      expect(attemptOf(window.asked.at(-1))).toBe(next);
+    });
+
+    for (const older of [false, true])
+      it(`#6713: once that sign-in's end is told, the one that runs now shows, with its own Cancel (${at}, ${older ? "older engine" : "names it"})`, async () => {
+        const window = await unanswered(older);
+        window.replace();
+        await window.hears();
+        expect(window.text()).toContain(waits);
+        expect(window.text()).not.toContain(W.stopUnconfirmed);
+        expect(window.button(W.signIn)).toBeUndefined();
+      });
+
+    it(`#6713: with that one's end unheard, the one that runs shows meanwhile, and the warning is back after it (${at})`, async () => {
+      const window = await unanswered();
+      // Replaced twice before the window hears: the end told is another's.
+      window.replace();
+      window.replace();
+      await window.hears();
+      expect(window.text()).toContain(waits);
+      window.end();
+      await window.hears();
+      expect(window.text()).toContain(W.stopUnconfirmed);
+      expect(window.button(W.signIn)).toBeUndefined();
+    });
+
+    it(`#6713: a sign-in shown running that vanishes with no end told stays unconfirmed (${at})`, async () => {
+      const window = await unanswered();
+      window.end();
+      await window.forgets();
+      expect(window.text()).toContain(W.stopUnconfirmed);
+    });
+  });
+
+describe("Cancel in Settings on a sign-in another window started", () => {
+  it("#6713: names that subscription and that sign-in, again after a lost reply, and never its replacement", async () => {
+    const window = await open("settings");
+    // Started in another window: this one has no mark of its own for it.
+    window.begin();
+    const theirs = window.running();
     await window.hears();
+    expect(window.text()).toContain(waits);
     window.loseStops(true);
     await window.press(W.cancel);
     expect(window.text()).toContain(W.stopUnconfirmed);
-    return window;
-  };
-
-  it("#6713: Cancel pressed again names the same sign-in, never one started since", async () => {
-    const window = await unanswered();
+    expect(window.button(W.signIn)).toBeUndefined();
     window.replace();
     const next = window.running();
     window.loseStops(false);
     await window.press(W.cancel);
-    const [start, ...stops] = window.asked.map(attemptOf);
-    expect(start).toBeDefined();
-    expect(stops).toEqual([start, start]);
+    const named = { type: "stopAgentSignIn", agent: "codex", profileId: "codex:w" };
+    expect(window.asked).toEqual([
+      { ...named, attempt: theirs },
+      { ...named, attempt: theirs },
+    ]);
     expect(window.running()).toBe(next);
     await window.hears();
     expect(window.text()).toContain(waits);
+    expect(window.text()).not.toContain(W.stopUnconfirmed);
     await window.press(W.cancel);
-    expect(attemptOf(window.asked.at(-1))).toBe(next);
+    expect(window.asked.at(-1)).toEqual({ ...named, attempt: next });
+    expect(window.running()).toBeUndefined();
   });
 
-  for (const older of [false, true])
-    it(`#6713: once that sign-in's end is told, the one that runs now shows, with its own Cancel (${older ? "older engine" : "names it"})`, async () => {
-      const window = await unanswered(older);
-      window.replace();
-      await window.hears();
-      expect(window.text()).toContain(waits);
-      expect(window.text()).not.toContain(W.stopUnconfirmed);
-      expect(window.button(W.signIn)).toBeUndefined();
-    });
-
-  it("#6713: with that one's end unheard, the one that runs shows meanwhile, and the warning is back after it", async () => {
-    const window = await unanswered();
-    // Replaced twice before the window hears: the end told is another's.
-    window.replace();
-    window.replace();
+  it("#6713: an unconfirmed Cancel of one subscription says nothing on another's card", async () => {
+    const window = await open("settings");
+    window.begin();
     await window.hears();
-    expect(window.text()).toContain(waits);
-    window.end();
-    await window.hears();
+    window.loseStops(true);
+    await window.press(W.cancel);
+    expect(window.text()).toContain(W.stopUnconfirmed);
+    await window.shows("codex:side");
+    expect(window.text()).not.toContain(W.stopUnconfirmed);
+    expect(window.button(W.signIn)).toBeDefined();
+    await window.shows("codex:w");
     expect(window.text()).toContain(W.stopUnconfirmed);
     expect(window.button(W.signIn)).toBeUndefined();
-  });
-
-  it("#6713: a sign-in shown running that vanishes with no end told stays unconfirmed", async () => {
-    const window = await unanswered();
-    window.end();
-    const row: EngineAgent = { ...ROW, signingInId: null };
-    await act(() =>
-      tree!.update(
-        createElement(FirstRun, {
-          ...{ agents: [row], accounts: [], computer: "this Mac", hello: 1, stamp: HERE },
-          ...{ opened: "codex" as const, onStart: () => {}, onClose: () => {} },
-        }),
-      ),
-    );
-    expect(window.text()).toContain(W.stopUnconfirmed);
   });
 });

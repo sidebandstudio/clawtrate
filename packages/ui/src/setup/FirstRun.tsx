@@ -41,13 +41,7 @@ import {
   SIGN_IN_ACCOUNTS,
   toSetUp,
 } from "./first-run-words.ts";
-import {
-  anotherRuns,
-  sameComputer,
-  shownAttempt,
-  stopOf,
-  useLocalStops,
-} from "./local-sign-in-stop.ts";
+import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
 import { sameSignIn } from "./run-sign-in.ts";
@@ -225,6 +219,16 @@ const subscriptionRow = (row: EngineAgent, account: GatewayAccount): EngineAgent
       : { signedOutBecause: account.ownSignedOutBecause }),
   };
 };
+
+/**
+ * That, with whether it is signed in and when it was looked at also its own: what says that a Cancel
+ * of it came true. The agent's say nothing of it.
+ */
+const ownRow = (row: EngineAgent, account: GatewayAccount): EngineAgent => ({
+  ...subscriptionRow(row, account),
+  state: account.ownSignIn === "ready" ? "ready" : "not-signed-in",
+  lookedAt: account.ownLookedAt ?? null,
+});
 
 /** The row of the sign-in a step is of, as the bridge has it now: a named account's, or the agent's. */
 function rowNow(
@@ -949,6 +953,41 @@ export function AwaySignIn({
   );
 }
 
+/** After Cancel here, until the engine confirms it: being stopped, or no answer came. */
+function StopStep({
+  n,
+  pending,
+  primary,
+  checkAgain,
+  cancel,
+}: {
+  n?: number;
+  pending: boolean;
+  primary: boolean;
+  checkAgain: () => void;
+  cancel: () => void;
+}) {
+  return (
+    <Step
+      {...(n !== undefined && { n })}
+      at="now"
+      title={<span role="status">{pending ? W.stoppingSignIn : W.stopUnconfirmed}</span>}
+      line={pending ? undefined : W.stopUnconfirmedLine}
+    >
+      <div className="fr-acts">
+        {!pending && (
+          <Button primary={primary} onClick={checkAgain}>
+            {W.checkAgain}
+          </Button>
+        )}
+        <Button primary={false} disabled={pending} onClick={cancel}>
+          {W.cancel}
+        </Button>
+      </div>
+    </Step>
+  );
+}
+
 /** What the card's own presses left: as a first-run row's `Done` has it for its sign-in. */
 type Mine = {
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
@@ -989,7 +1028,15 @@ export function SubscriptionSignIn({
   const change = (next: Mine) => setMine((was) => ({ ...was, ...next }));
   /** Each press, counted: an answer to one before the last, or cancelled, does nothing. */
   const presses = useRef(0);
-  const starting = useRef(false);
+  /** The start not answered yet. */
+  const starting = useRef<Promise<AgentSignInStart> | null>(null);
+  const stops = useLocalStops(
+    bridge,
+    bridge.getState().connection,
+    [ownRow(row, account)],
+    profileId,
+  );
+  const stop = stops.of(agent);
   const was = mine.signIn;
   if ((was === "pending" || was === "started" || was === "running") && endedOf(own, mine.attempt))
     change({ signIn: undefined, attempt: undefined });
@@ -1006,17 +1053,23 @@ export function SubscriptionSignIn({
     change({ signIn: undefined });
   const byCode = away || own.signedOutBecause === "unreachable";
   const signIn = () => {
-    if (starting.current || (repair && !repair.current())) return;
-    starting.current = true;
+    if (starting.current || stop || (repair && !repair.current())) return;
     repair?.note();
     // Named here where the engine takes a name, so Cancel can say which one also before it answers.
     const attempt = own.signingInId === undefined ? undefined : randomId();
     change({ signIn: "pending", signInLine: undefined, attempt });
     const press = ++presses.current;
-    bridge.invoke({ type: "signInAgent", agent, profileId, ...(attempt && { attempt }) }).then(
+    const asked = bridge.invoke({
+      type: "signInAgent",
+      agent,
+      profileId,
+      ...(attempt && { attempt }),
+    });
+    starting.current = asked;
+    asked.then(
       (start) => {
         if (presses.current !== press) return;
-        starting.current = false;
+        starting.current = null;
         const id = start.result === "started" ? start.id : undefined;
         repair?.note(start);
         if (endedOf(rowNow(bridge, row, profileId), id) !== undefined)
@@ -1034,7 +1087,7 @@ export function SubscriptionSignIn({
       },
       (failure) => {
         if (presses.current !== press) return;
-        starting.current = false;
+        starting.current = null;
         change({ signIn: "failed", signInLine: messageOf(failure) });
       },
     );
@@ -1044,13 +1097,13 @@ export function SubscriptionSignIn({
   const cancel = () => {
     presses.current += 1;
     repair?.note();
-    starting.current = false;
+    stops.cancel(ownRow(row, account), shown, starting.current ?? undefined);
+    starting.current = null;
     change({ signIn: undefined, attempt: undefined });
-    void bridge
-      .invoke({ type: "stopAgentSignIn", agent, profileId, ...stopOf(own, shown) })
-      .catch(() => {});
   };
   const checkAgain = () => {
+    const now = bridge.getState().accounts.accounts.find((each) => each.id === profileId);
+    if (now) stops.check(ownRow(row, now));
     if (repair) return repair.checkAgain();
     const before = presses.current;
     const on = bridge.getState().connection.hello;
@@ -1079,6 +1132,8 @@ export function SubscriptionSignIn({
         step={null}
       />
     );
+  else if (stop)
+    step = <StopStep pending={stop.pending} primary checkAgain={checkAgain} cancel={cancel} />;
   else if (waiting)
     step = (
       <Step at="now" title={W.signingIn(facts.name)} line={W.signingInHereLine}>
@@ -1746,23 +1801,13 @@ export function FirstRun({
       );
     else if (stop)
       second = (
-        <Step
+        <StopStep
           n={2}
-          at="now"
-          title={<span role="status">{stop.pending ? W.stoppingSignIn : W.stopUnconfirmed}</span>}
-          line={stop.pending ? undefined : W.stopUnconfirmedLine}
-        >
-          <div className="fr-acts">
-            {!stop.pending && (
-              <Button primary={primary} onClick={() => checkAgain(agent)}>
-                {W.checkAgain}
-              </Button>
-            )}
-            <Button primary={false} disabled={stop.pending} onClick={() => cancel(agent)}>
-              {W.cancel}
-            </Button>
-          </div>
-        </Step>
+          pending={stop.pending}
+          primary={primary}
+          checkAgain={() => checkAgain(agent)}
+          cancel={() => cancel(agent)}
+        />
       );
     else if (byCode(agent))
       second = (

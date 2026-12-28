@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   gatewayStamp,
+  pageValueChanges,
   type AppFrame,
   type AppSession,
   type ChatFile,
@@ -247,7 +248,11 @@ export function PageSurface({
     let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const values = () => (result === undefined ? (app?.values() ?? []) : pageValues(result));
+    let changes: ReturnType<typeof pageValueChanges>;
     function open() {
+      const kept = started ? undefined : values();
+      if (kept) changes = pageValueChanges(kept);
       const styles = getComputedStyle(root);
       const color = (name: string) => styles.getPropertyValue(name).trim();
       frame?.contentWindow?.postMessage(
@@ -258,7 +263,7 @@ export function PageSurface({
             : {
                 source,
                 runtime: runtime!.worker,
-                kept: result === undefined ? (app?.values() ?? []) : pageValues(result),
+                kept,
                 ...(app && { app: { connected: app.state.connected }, fills }),
               }),
           dark: styles.colorScheme === "dark",
@@ -314,8 +319,10 @@ export function PageSurface({
         return;
       }
       if ("kept" in data) {
-        if (result !== undefined) keepPageValues(result, data.kept);
-        else records?.receive({ kept: data.kept });
+        if (!started) return;
+        const kept = app ? changes(values(), data.kept) : data.kept;
+        if (result !== undefined) keepPageValues(result, kept);
+        else records?.receive({ kept });
         return;
       }
       if (data.started && !up) {
