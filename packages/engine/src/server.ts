@@ -248,6 +248,16 @@ export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 /** Above the stream's high water mark, so a blocked follow always gets a drain (#5913). */
 const FOLLOW_BELOW_BYTES = 1024 * 1024;
 const MAX_PENDING_PER_TASK = 3;
+/** Events that change only the message or run they name. */
+const CHANGES_ONE: ReadonlySet<string> = new Set([
+  "bot.message",
+  "message.reacted",
+  "request.answered",
+  "request.changed",
+  "request.closed",
+  "request.skipped",
+  "turn.ended",
+]);
 /**
  * A frame longer than this goes in pieces of as many characters to an app that joins them
  * (`connection.understands` with `parts`): each is a sign that the engine is still there.
@@ -596,7 +606,8 @@ const APP_SETTINGS_ANSWER = "app-settings.answer";
 const MAX_ACTIONS_NAMED = 32;
 const MAX_ACTION_CHARS = 64;
 
-type TaskFollow = Extract<ClientFrame, { t: "follow"; stream: "task" }>;
+/** `own`: the engine's, for an app that didn't ask. */
+type TaskFollow = Extract<ClientFrame, { t: "follow"; stream: "task" }> & { own?: true };
 type PendingReply =
   | TaskFollow
   | Extract<ClientFrame, { t: "read" }>
@@ -717,6 +728,12 @@ interface Connection {
    * (`older-view.ts`). Fixed as `retries` is.
    */
   drafts: boolean;
+  /**
+   * It said it takes a hidden account card's words for after the answer from the card
+   * (`connection.understands` with `settledPrompts`), before anything of a task was sent to it.
+   * Any other app is never sent the answer without the chat's new words. Fixed as `retries` is.
+   */
+  settledPrompts: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -2338,7 +2355,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       try {
         for (const connection of connections) {
           if (connection.refused || !tasks.some((taskId) => connection.tasks.has(taskId))) continue;
-          if (!accountsClosed(connection)) continue;
+          // An app that doesn't read `settledPrompt` was sent the chat in place of the answer.
+          if (!connection.settledPrompts || !accountsClosed(connection)) continue;
           for (const taskId of tasks)
             if (connection.tasks.has(taskId)) refreshTask(connection, taskId);
         }
@@ -3013,6 +3031,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.drafts !== undefined && typeof payload.drafts !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.settledPrompts !== undefined && typeof payload.settledPrompts !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.parts !== undefined && typeof payload.parts !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -3075,6 +3096,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.drafts !== undefined) {
       connection.drafts = payload.drafts;
     }
+    if (!connection.delivered && payload.settledPrompts !== undefined) {
+      connection.settledPrompts = payload.settledPrompts;
+    }
     if (payload.parts !== undefined) connection.parts = payload.parts;
     if (payload.markCode !== undefined && connection.deviceId !== undefined) {
       if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
@@ -3112,6 +3136,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
+        ...(payload.settledPrompts === undefined
+          ? {}
+          : { settledPrompts: connection.settledPrompts }),
         ...(payload.parts === undefined ? {} : { parts: connection.parts }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
@@ -3221,7 +3248,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
 
-  const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
+  const follow = (
+    connection: Connection,
+    frame: Extract<ClientFrame, { t: "follow"; stream: "shell" }> | TaskFollow,
+  ): void => {
     const { pending, socket } = connection;
     // Answered once and followed no more: it connects again when the owner says it is theirs. Its
     // shell is an empty one, and as it follows none, no other is ever sent after it.
@@ -3273,8 +3303,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? state.saidByRole(taskId)
           : undefined,
       );
-      // Send the new permissions and wording before advancing the cursor past a role change.
-      if (result.mode === "snapshot" || byRole !== undefined) {
+      const closed = accountsClosed(connection);
+      const settled =
+        closed &&
+        result.mode === "events" &&
+        record.view((state) => result.events.some((event) => settlesAccounts(state, event)));
+      // Send the new permissions and wording before advancing the cursor past a role change, or past
+      // an answer whose new wording the app doesn't have.
+      if (
+        result.mode === "snapshot" ||
+        byRole !== undefined ||
+        (settled && !connection.settledPrompts)
+      ) {
         const now = result.mode === "snapshot" ? result.snapshot : record.snapshot(taskId, limit);
         const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
         const current =
@@ -3283,7 +3323,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ({ kind, payload }) =>
                 kind === "task.pinned" ||
                 kind === "item.changed" ||
-                (kind === "message.reacted" && sent.has(String(payload.messageId))),
+                (CHANGES_ONE.has(kind) && sent.has(String(payload.messageId ?? payload.turnId))),
             )) &&
           (byRole === undefined ||
             (byRole.every((id) => sent.has(id)) &&
@@ -3312,16 +3352,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A device marked, or no longer, while it was away: no event says so, so its open email
       // or card for the owner alone does, with a team any about a connected account, and to anyone a
       // line that names a device.
-      const closed = accountsClosed(connection);
       const waits = (state: StateView) =>
         state.endedByDevice(taskId) !== undefined ||
         (connection.deviceId !== undefined &&
           (state.unansweredMail().some((each) => each.taskId === taskId) ||
             state.ownersCards().includes(taskId) ||
             (state.team() &&
-              state.openRequests(taskId).some((each) => cardAsked(state, each) !== undefined)))) ||
-        (closed && events.some((event) => settlesAccounts(state, event)));
-      if (record.view(waits)) refreshTask(connection, taskId, limit);
+              state.openRequests(taskId).some((each) => cardAsked(state, each) !== undefined))));
+      if (settled || record.view(waits)) refreshTask(connection, taskId, limit);
       return;
     }
     sendSnapshot(connection, taskId, result.snapshot);
@@ -3384,8 +3422,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
       const { taskId } = reply;
       const waiting = connection.tasks.get(taskId);
-      // Even a cancelled follow counts as an answer before a later reopening.
+      // Even a cancelled follow counts as an answer before a later reopening, but for the engine's own.
       if (!Array.isArray(waiting) || waiting[0] !== reply) {
+        if (reply.own) continue;
         writeText(
           connection,
           JSON.stringify({ t: "task.events", taskId, events: [] } satisfies ServerFrame),
@@ -4239,6 +4278,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       dailyNotRun: false,
       t3Code: false,
       drafts: false,
+      settledPrompts: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
       carries: new Set(UNNAMED_ACTIONS),
@@ -4634,14 +4674,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;
+    const { taskId } = event;
+    const settles = record.view((state) => state.team() && settlesAccounts(state, event));
     // One text for each view a connection has.
     const texts = new Map<string, string>();
     for (const connection of connections) {
-      const last = connection.tasks.get(event.taskId);
+      const last = connection.tasks.get(taskId);
       if (typeof last !== "number" || event.sequence <= last) continue;
-      connection.tasks.set(event.taskId, event.sequence);
+      // Its cursor stays before the answer until the new words go out, so a drop loses neither.
+      if (settles && !connection.settledPrompts && accountsClosed(connection)) {
+        follow(connection, { t: "follow", stream: "task", taskId, after: last, own: true });
+        continue;
+      }
+      connection.tasks.set(taskId, event.sequence);
       if (!sentTo(event, connection) || !isSent(event, connection)) continue;
-      const taskId = event.taskId;
       const viewer = eventViewer(event, connection);
       const { scopes = [], deviceId } = connection;
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
@@ -4670,8 +4716,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // Nothing of a deleted task is sent after its deletion.
       if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }
-    if (record.view((state) => state.team() && settlesAccounts(state, event)))
-      queueClosed(event.taskId);
+    if (settles) queueClosed(taskId);
   });
 
   const unsubscribePrograms = programs?.subscribe(queueShell);

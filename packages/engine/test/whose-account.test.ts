@@ -2,8 +2,10 @@
 // what each person's device is sent of it. Every person, address and file here is a stand-in, each
 // card is opened as its tool opens it, and no agent runs.
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
+import type { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { BriefMaterial } from "../src/briefs/state.ts";
 import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST } from "../src/chat/work.ts";
@@ -52,8 +54,15 @@ const MAY_DECLINE = { answer: false, decline: true };
 const OTHERS = ["noor", "kit", "sam", "phone"] as const;
 type Who = (typeof OTHERS)[number] | "me" | "marked";
 
-/** A chat whose run works, the engine's socket, and each person's device. `team`: they are here. */
-async function setup({ team = true, named = true } = {}) {
+/**
+ * A chat whose run works, the engine's socket, and each person's device. `team`: they are here.
+ * `waiting`: how much each socket still has to send.
+ */
+async function setup({
+  team = true,
+  named = true,
+  waiting = (_socket: WebSocket): number => 0,
+} = {}) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   onTestFinished(() => record.close());
@@ -96,6 +105,7 @@ async function setup({ team = true, named = true } = {}) {
     readers: endpoint.readers(),
     computer: { host: HOST, os: "darwin", arch: "arm64" },
     push: { url: sender.url },
+    bufferedAmount: waiting,
   });
 
   const taskId = String(ok("task.create", { botId: "bot-1", title: "Supper" }).events[0]!.taskId);
@@ -466,6 +476,55 @@ it.each([
       for (const key of ["action", "byOwner", "settledPrompt"])
         expect(card).not.toHaveProperty(key);
     }
+  },
+);
+
+it.each(["drops right after the answer", "stays while the run goes on"])(
+  "#5913: an app from before settledPrompt, on a slow connection that %s, reads that the person was asked",
+  async (what) => {
+    let blocked = false;
+    let line: WebSocket | undefined;
+    const waiting = (socket: WebSocket) => {
+      line = socket;
+      return blocked ? 1024 * 1024 : 0;
+    };
+    const s = await setup({ waiting });
+    const { taskId, turnId } = s;
+    s.asksEmail("mail");
+    let kit = await s.enter("kit");
+    const { sequence, requests } = await chatOf(kit, taskId);
+    expect(requests).toMatchObject([{ prompt: "Robin is asked about an email." }]);
+    const seen = kit.texts.length;
+    blocked = true;
+    s.answers("mail", "send", { digest: DIGEST });
+    const settled = {
+      t: "task.snapshot",
+      requests: [{ status: "answered", prompt: "Robin was asked about an email." }],
+      // The older pages the app has loaded stay.
+      upToDate: true,
+    };
+    if (what.startsWith("drops")) {
+      kit.socket.close();
+      await kit.closed;
+      const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+      const events = sent.flatMap((frame) => (frame.events ?? []) as { sequence: number }[]);
+      blocked = false;
+      kit = await s.enter("kit");
+      const after = events.at(-1)?.sequence ?? sequence;
+      kit.send({ t: "follow", stream: "task", taskId, after });
+      expect(await until(kit, (frame) => frame.taskId === taskId)).toMatchObject(settled);
+      return;
+    }
+    s.ok("turn.message", { turnId, messageId: "reply", text: "Sent.", status: "whole" });
+    s.ok("turn.end", { turnId, status: "finished" });
+    blocked = false;
+    (line as unknown as { _socket: Socket })._socket.emit("drain");
+    await caughtUp(kit);
+    const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+    const [chat, ...more] = sent.filter((frame) => frame.taskId === taskId);
+    expect(chat).toMatchObject({ ...settled, turns: [{ status: "finished" }] });
+    expect((chat!.messages as Frame[]).at(-1)).toMatchObject({ text: "Sent." });
+    expect(more).toEqual([]);
   },
 );
 

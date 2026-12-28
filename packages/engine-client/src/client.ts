@@ -975,7 +975,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const held = records.get(taskId);
     return held === undefined
       ? { t: "follow", stream: "task", taskId }
-      : { t: "follow", stream: "task", taskId, after: held.sequence };
+      : { t: "follow", stream: "task", taskId, after: held.resumeAt ?? held.sequence };
   };
 
   /** `long`: what the socket has brought so far of a frame that comes in pieces. */
@@ -1031,6 +1031,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its card shows a draft a bot asks to save: no other app is sent its words.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
+        // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -1049,6 +1050,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             markCode: showsMarkCode,
             drafts: showsDrafts,
             parts: true,
+            settledPrompts: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);

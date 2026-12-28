@@ -26,6 +26,11 @@ type Skipped = { below: string; from?: string; tooLarge?: true };
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
   sequence: number;
+  /**
+   * Where to follow from after a drop, when it isn't `sequence`: before the answer to a card whose
+   * new words haven't come. The engine sends the chat again to an app that follows from there.
+   */
+  resumeAt?: number;
   /** Null when the engine has no such task. */
   task: Task | null;
   /** In their order. */
@@ -230,12 +235,23 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   };
 }
 
+/** An older engine's card about someone else's account, settled and still saying that it waits. */
+const saysItWaits = ({ status, byOwner, you, t3Code }: AgentRequest): boolean =>
+  status !== "open" && byOwner === true && you?.answer === false && t3Code === undefined;
+
 /** Events at or before the record's sequence are already in it: nothing is applied twice. */
 export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]): TaskRecord {
   let next = record;
   for (const event of events) {
     if (event.sequence <= next.sequence) continue;
-    next = { ...(PROJECT[event.kind]?.(next, event) ?? next), sequence: event.sequence };
+    const folded = PROJECT[event.kind]?.(next, event) ?? next;
+    next = {
+      ...folded,
+      sequence: event.sequence,
+      ...(folded.requests !== next.requests &&
+        next.resumeAt === undefined &&
+        folded.requests.some(saysItWaits) && { resumeAt: next.sequence }),
+    };
   }
   return next === record ? record : settleLive(next);
 }
