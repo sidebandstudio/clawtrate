@@ -1,0 +1,399 @@
+// What Apps does (#6634): where it opens from and goes back to, what stays when it is left, and
+// that nothing a person did not press changes an app. The fixture's apps are made up
+// (apps/desktop/src/fixture/app-lists.ts).
+import { expect, test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
+import { composer, edit, rail, sent, setState, surface, view } from "./apps-helpers.ts";
+import {
+  contextFor,
+  keepWidth,
+  openFixture,
+  OTTO_DISK,
+  reloadFixture,
+  showList,
+  SIZES,
+} from "./fixture.ts";
+
+const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
+const FORWARD = process.platform === "darwin" ? "Meta+]" : "Alt+ArrowRight";
+const size = (name: string) => SIZES.find((each) => each.name === name)!;
+
+const row = (page: Page, name: string) => rail(page).getByRole("button", { name, exact: true });
+const rows = (page: Page) =>
+  rail(page)
+    .getByRole("button")
+    .evaluateAll((all) => all.map((each) => each.getAttribute("aria-label")));
+const heading = (page: Page, name: string) => view(page).getByRole("heading", { name });
+const more = async (page: Page, app: string, item: string) => {
+  await view(page)
+    .getByRole("button", { name: `More for ${app}` })
+    .click();
+  await page.getByRole("menuitem", { name: item }).click();
+};
+
+test.describe("apps, desktop", () => {
+  test.use(contextFor(size("1440"), "dark"));
+
+  test("#6634: an engine from before apps shows no Apps row, and finds none", async ({ page }) => {
+    await openFixture(page, "scene=main");
+    await expect(page.getByRole("button", { name: "Routines", exact: true })).toBeVisible();
+    await expect(rail(page)).toHaveCount(0);
+  });
+
+  test("#6634: the sidebar lists the pinned apps, then those opened last, five at most, and pressing one moves no row", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=many");
+    const listed = [
+      "Apps",
+      "Workouts",
+      "Groceries",
+      "Books to read",
+      "Budget",
+      "Watering the plants",
+    ];
+    expect(await rows(page)).toEqual(listed);
+    await row(page, "Watering the plants").click();
+    await expect(heading(page, "Watering the plants")).toBeFocused();
+    await expect(row(page, "Watering the plants")).toHaveAttribute("aria-current", "page");
+    expect(await rows(page)).toEqual(listed);
+    // Opened from the library, an app not listed takes the place of the one opened longest ago.
+    await row(page, "Apps").click();
+    await view(page)
+      .getByRole("button", { name: /^Sleep,/ })
+      .click();
+    await expect(row(page, "Sleep")).toHaveAttribute("aria-current", "page");
+    expect(await rows(page)).toHaveLength(6);
+  });
+
+  test("#6634: with an app open the bots keep their numbers, and one goes to its bot", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&apps=some&${OTTO_DISK}`);
+    await row(page, "Workouts").click();
+    await expect(surface(page)).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+1");
+    await expect(view(page)).toHaveCount(0);
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto\b/);
+  });
+
+  test("#6634: the sidebar of pictures has each app as its picture, named", async ({ page }) => {
+    await keepWidth(page, "railWidth", "72");
+    await openFixture(page, "scene=main&apps=some");
+    await expect(row(page, "Groceries")).toHaveAttribute("title", "Groceries");
+    for (const each of await rail(page).getByRole("button").all()) {
+      const box = (await each.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(72);
+    }
+    await row(page, "Groceries").click();
+    await expect(heading(page, "Groceries")).toBeVisible();
+  });
+
+  test("#6634: Search finds an app by its name and opens it", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=many");
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByRole("combobox", { name: "Search" }).fill("dog wal");
+    await page.getByRole("option", { name: /Dog walks/ }).click();
+    await expect(heading(page, "Dog walks")).toBeVisible();
+  });
+
+  test("#6634: back and forward go through the chats, the library and the apps", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&apps=some&${OTTO_DISK}`);
+    await row(page, "Apps").click();
+    await row(page, "Workouts").click();
+    await row(page, "Groceries").click();
+    await page.keyboard.press(BACK);
+    await expect(heading(page, "Workouts")).toBeVisible();
+    await page.keyboard.press(BACK);
+    await expect(heading(page, "Apps")).toBeVisible();
+    await page.keyboard.press(BACK);
+    await expect(view(page)).toHaveCount(0);
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto\b/);
+    await page.keyboard.press(FORWARD);
+    await page.keyboard.press(FORWARD);
+    await expect(heading(page, "Workouts")).toBeVisible();
+  });
+
+  test("#6634: an app open as the window closes is open again in the next, and one left is not", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await expect(surface(page)).toBeVisible();
+    await reloadFixture(page);
+    await expect(heading(page, "Workouts")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+1");
+    await expect(view(page)).toHaveCount(0);
+    await reloadFixture(page);
+    await expect(view(page)).toHaveCount(0);
+  });
+
+  test("#6634: Back returns to the library with focus on the app, then to the chat with focus on Apps", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Apps").press("Enter");
+    await expect(heading(page, "Apps")).toBeFocused();
+    const trips = view(page).getByRole("button", { name: /^Trips,/ });
+    await trips.press("Enter");
+    await expect(heading(page, "Trips")).toBeFocused();
+    await view(page).getByRole("button", { name: "Back to apps" }).press("Enter");
+    await expect(trips).toBeFocused();
+    await view(page).getByRole("button", { name: "Back to conversation" }).press("Enter");
+    await expect(view(page)).toHaveCount(0);
+    await expect(row(page, "Apps")).toBeFocused();
+  });
+
+  test("#6634: a chat an app covers is not marked read", async ({ page }) => {
+    await openFixture(page, `scene=main&apps=some&${OTTO_DISK}`);
+    await row(page, "Workouts").click();
+    await expect(surface(page)).toBeVisible();
+    const before = (await sent(page, "markTask")).length;
+    await setState(page, (state) => ({
+      ...state,
+      tasksByBot: {
+        ...state.tasksByBot,
+        otto: state.tasksByBot.otto!.map((task) =>
+          task.key === "agent:otto:disk-space" ? { ...task, unread: true } : task,
+        ),
+      },
+    }));
+    await page.waitForTimeout(400);
+    expect(await sent(page, "markTask")).toHaveLength(before);
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateChatOnScreen(): string | null }).clawtrateChatOnScreen(),
+      ),
+    ).toBeNull();
+  });
+
+  test("#6634: Edit with bot opens the app's own chat beside it, begun, and takes back what was not finished", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&apps=some&${OTTO_DISK}`);
+    await row(page, "Workouts").click();
+    await edit(page).click();
+    await expect(edit(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Pip, Workout log/);
+    await expect(composer(page)).toBeFocused();
+    await expect(composer(page)).toHaveValue("Change the app “Workouts”: ");
+    // Beside it, not over it: the app's end is the chat's start, and no scrim is between.
+    const app = (await surface(page).boundingBox())!;
+    const chat = (await page.locator(".conversation").boundingBox())!;
+    expect(Math.round(app.x + app.width)).toBeLessThanOrEqual(Math.round(chat.x));
+    await page.locator(".icon-button[aria-label='Close chat']").click();
+    await expect(edit(page)).toBeFocused();
+    await expect(composer(page)).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+1");
+    // Finished words stay with the chat.
+    await row(page, "Workouts").click();
+    await edit(page).click();
+    await composer(page).pressSequentially("add rest times");
+    await page.locator(".icon-button[aria-label='Close chat']").click();
+    await edit(page).click();
+    await expect(composer(page)).toHaveValue("Change the app “Workouts”: add rest times");
+  });
+
+  test("#6634: a new design is tried on a copy, then used or discarded, and pressing Preview changes nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=proposed");
+    await row(page, "Workouts").click();
+    await view(page).getByRole("button", { name: "Preview" }).click();
+    await expect(view(page)).toContainText("Trying the new design on a copy.");
+    const trial = surface(page).filter({ visible: true }).frameLocator("iframe");
+    await trial.getByRole("button", { name: "Log set" }).click();
+    await expect(trial.getByRole("button", { name: /^Remove Squat/ }).first()).toBeVisible();
+    expect(await sent(page, "writeApp")).toHaveLength(0);
+    await view(page).getByRole("button", { name: "Back to yours" }).click();
+    await expect(view(page)).toContainText("New design ready");
+    expect(await sent(page, "useAppVersion")).toHaveLength(0);
+    await view(page).getByRole("button", { name: "Use it" }).click();
+    await expect(view(page)).not.toContainText("New design ready");
+    await expect(heading(page, "Workouts")).toBeFocused();
+    expect(await sent(page, "useAppVersion")).toMatchObject([{ appId: "app-workouts", n: 3 }]);
+  });
+
+  test("#6634: Discard keeps the design in use", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=proposed");
+    await row(page, "Workouts").click();
+    await view(page).getByRole("button", { name: "Discard" }).click();
+    await expect(view(page)).not.toContainText("New design ready");
+    expect(await sent(page, "setAsideAppVersion")).toMatchObject([{ appId: "app-workouts", n: 3 }]);
+    expect(await sent(page, "useAppVersion")).toHaveLength(0);
+  });
+
+  test("#6634: a change the engine refuses is said, and the design still waits", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=failing");
+    await row(page, "Workouts").click();
+    await view(page).getByRole("button", { name: "Use it" }).click();
+    await expect(view(page)).toContainText("The engine didn't take it.");
+    await expect(view(page)).toContainText("New design ready");
+  });
+
+  test("#6634: Delete says how many records go, and Undo puts the app back", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await more(page, "Workouts", "Delete…");
+    const asks = page.getByRole("dialog", { name: "Delete “Workouts”?" });
+    await expect(asks).toContainText("Its 196 records go for good after 30 days.");
+    await asks.getByRole("button", { name: "Cancel" }).click();
+    expect(await sent(page, "removeApp")).toHaveLength(0);
+    await more(page, "Workouts", "Delete…");
+    await asks.getByRole("button", { name: "Delete" }).click();
+    await expect(heading(page, "Apps")).toBeVisible();
+    await expect(row(page, "Workouts")).toHaveCount(0);
+    await view(page).getByRole("button", { name: "Undo" }).click();
+    await expect(row(page, "Workouts")).toBeVisible();
+  });
+
+  test("#6634: Unpin takes an app off its place and deletes nothing", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Groceries").click();
+    const pin = view(page).getByRole("button", { name: "Pin", exact: true });
+    await expect(pin).toHaveAttribute("aria-pressed", "true");
+    await pin.click();
+    await expect(pin).toHaveAttribute("aria-pressed", "false");
+    expect(await sent(page, "removeApp")).toHaveLength(0);
+  });
+
+  test("#6634: Rename gives an app its name, colour and icon in one save", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Groceries").click();
+    await more(page, "Groceries", "Rename…");
+    const sheet = page.getByTestId("app-look");
+    await expect(sheet.getByRole("textbox", { name: "Name" })).toBeFocused();
+    await sheet.getByRole("textbox", { name: "Name" }).fill("Shopping");
+    await sheet.getByRole("radio", { name: "leaf" }).click();
+    await sheet
+      .getByRole("radiogroup", { name: "Colour" })
+      .getByRole("radio", { checked: true })
+      .press("Home");
+    await sheet.getByRole("button", { name: "Save" }).click();
+    await expect(heading(page, "Shopping")).toBeVisible();
+    expect(await sent(page, "renameApp")).toMatchObject([
+      { appId: "app-shopping", name: "Shopping", icon: "leaf", tint: "green" },
+    ]);
+  });
+
+  test("#6634: Who can use it starts every other bot at Off and keeps a choice", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await more(page, "Workouts", "Who can use it…");
+    const sheet = page.getByTestId("app-access");
+    await expect(sheet).toContainText("Reads and changes");
+    const otto = sheet.getByRole("button", { name: /^Otto/ });
+    await expect(otto).toContainText("Off");
+    await pickFrom(otto, "Can read");
+    await expect(otto).toContainText("Can read");
+    expect(await sent(page, "setAppAccess")).toMatchObject([
+      { appId: "app-workouts", botId: "otto", level: "read" },
+    ]);
+  });
+
+  test("#6634: a new app is asked of the bot chosen, and its chat opens", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=none");
+    await row(page, "Apps").click();
+    await page.getByTestId("new-app").click();
+    const sheet = page.getByTestId("new-app-sheet");
+    await expect(sheet.getByRole("button", { name: "Start" })).toBeDisabled();
+    await sheet.getByRole("button", { name: "Use the Groceries example" }).click();
+    const box = sheet.getByRole("textbox", { name: "What should it do?" });
+    await expect(box).toHaveValue(/^Keep our grocery list/);
+    await expect(box).toBeFocused();
+    // Closed, what was typed is still there.
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await page.getByTestId("new-app").click();
+    await expect(box).toHaveValue(/^Keep our grocery list/);
+    await sheet.getByRole("button", { name: "Start" }).click();
+    await expect(view(page)).toHaveCount(0);
+    expect(await sent(page, "createTask")).toMatchObject([
+      { botId: "otto", text: expect.stringMatching(/^Make me an app: Keep our grocery list/) },
+    ]);
+  });
+
+  test("#6634: with one bot, a new app asks for no bot", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=one-bot");
+    await row(page, "Apps").click();
+    await page.getByTestId("new-app").click();
+    const sheet = page.getByTestId("new-app-sheet");
+    await expect(sheet.getByRole("textbox")).toBeFocused();
+    await expect(sheet.getByRole("button", { name: /^Bot/ })).toHaveCount(0);
+  });
+
+  test("#6634: a device that only reads opens an app and changes nothing", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=proposed&access=read");
+    await row(page, "Workouts").click();
+    await expect(view(page).getByRole("button")).toHaveText(["", "Preview"]);
+    await expect(edit(page)).toHaveCount(0);
+    await row(page, "Apps").click();
+    await expect(page.getByTestId("new-app")).toHaveCount(0);
+    expect(await sent(page, "openedApp")).toHaveLength(0);
+  });
+
+  test("#6634: an app deleted elsewhere says so and leads back to the rest", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await setState(page, (state) => ({
+      ...state,
+      apps: state.apps!.filter((app) => app.id !== "app-workouts"),
+    }));
+    await expect(heading(page, "This app isn't here")).toBeVisible();
+    await view(page).getByRole("button", { name: "Back to apps" }).last().click();
+    await expect(heading(page, "Apps")).toBeVisible();
+  });
+
+  test("#6634: at twice the text size nothing leaves the pane", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=long");
+    await page.evaluate(() => (document.documentElement.style.zoom = "2"));
+    await row(page, "Apps").click();
+    const wide = () => view(page).evaluate((pane) => pane.scrollWidth - pane.clientWidth);
+    expect(await wide()).toBeLessThanOrEqual(0);
+    await view(page).locator("[data-app]").first().click();
+    await expect(edit(page)).toBeInViewport();
+    expect(await wide()).toBeLessThanOrEqual(0);
+  });
+});
+
+test.describe("apps, 1100", () => {
+  test.use(contextFor(size("1100"), "dark"));
+
+  test("#6634: with no room beside it the chat is over the app, and Escape closes it", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await edit(page).click();
+    await expect(composer(page)).toBeFocused();
+    await expect(surface(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(composer(page)).toHaveCount(0);
+    await expect(edit(page)).toBeFocused();
+  });
+});
+
+test.describe("apps, phone", () => {
+  test.use(contextFor(size("phone"), "dark"));
+
+  test("#6634: on a phone an app opens from the list, and Back goes to the apps, then the list", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await showList(page);
+    await row(page, "Workouts").tap();
+    await expect(surface(page)).toBeVisible();
+    await edit(page).tap();
+    await page.locator(".icon-button[aria-label='Close chat']").tap();
+    await expect(surface(page)).toBeVisible();
+    await view(page).getByRole("button", { name: "Back to apps" }).tap();
+    await view(page).getByRole("button", { name: "Back to bots" }).tap();
+    await expect(row(page, "Apps")).toBeVisible();
+  });
+});
