@@ -257,7 +257,9 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
 
   it("is brought over from another product as before, with full access, and moved here as it was", () => {
     const { record, commit, bots } = onWindows();
-    expect(commit("import.bot", { source: "s", name: "Cy", agent: "opencode" })).toBe("accepted");
+    // What the person saw it start on: OpenCode's name alone brings none over (#6462).
+    const seen = { engine: "gw", ...TO_OPENCODE, effort: null, permissions: "full" };
+    expect(commit("import.bot", { source: "s", name: "Cy", agent: seen })).toBe("accepted");
     expect(bots().find(({ name }) => name === "Cy")!.permissions).toBe("full");
     const limits = { permissions: "ask", usesProfile: true };
     const moved = { source: "m", name: "Dot", agent: "opencode", limits };

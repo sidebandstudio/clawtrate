@@ -33,7 +33,15 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { allowedOn, availableMac, availableScreen, machineName } from "../format.ts";
+import {
+  allowedOn,
+  availableMac,
+  availableScreen,
+  exactDate,
+  fullDate,
+  machineName,
+  sentence,
+} from "../format.ts";
 import { ALLOWED_LABEL } from "../bots/rule-words.ts";
 import { DOCS_URL } from "../help-prompt.ts";
 import {
@@ -146,10 +154,15 @@ export const computerUseWords = {
   allowed: ALLOWED_LABEL,
   // The tasks whose own yes stands (“Allow for this task”), each with the way to end it.
   tasks: "Tasks allowed without asking",
-  taskLine: (bot: string, mac: string, looks: boolean) =>
-    `${bot} may ${looks ? "see" : "use"} ${mac} in this task.`,
+  taskLine: (bot: string, mac: string, looks: boolean, apart = "") =>
+    sentence(`${bot} may ${looks ? "see" : "use"} ${mac} in this task${apart && `, ${apart}`}`),
+  // What tells it from another of its bot with the same title.
+  started: (when: string) => `started ${when}`,
+  nth: (n: number, of: number) => `${n} of ${of}`,
   remove: "Remove",
   removeFrom: (task: string) => `Remove access from ${task}`,
+  // To see first which chat it is.
+  openThe: (task: string) => `Open task ${task}`,
   removed: "The bot asks again in that task.",
   tasksOlder: (mac: string) => `To remove one here, update the engine on ${mac}.`,
   // Said where this device may not change the switches: who can, and where.
@@ -724,17 +737,54 @@ export const macTasks = (
         .map((task) => ({ bot, task })),
     );
 
+/**
+ * What tells each of those tasks from another with its title and its bot's name, by key: when it was
+ * started, to the second where the minute is the same, and where even that is, its number, the oldest
+ * first. The order of the rows changes none of it. A task that only one row could mean has none.
+ */
+function macTasksApart(tasks: ReturnType<typeof macTasks>): Map<string, string> {
+  const apart = new Map<string, string>();
+  const madeAt = (row: { task: Task }) => row.task.createdAt ?? null;
+  const named = Map.groupBy(tasks, ({ bot, task }) =>
+    JSON.stringify([bot.name, railTaskTitle(task)]),
+  );
+  for (const alike of named.values()) {
+    if (alike.length === 1) continue;
+    const minutes = Map.groupBy(alike, (row) => fullDate(madeAt(row)));
+    const times = Map.groupBy(alike, (row) => {
+      const minute = fullDate(madeAt(row));
+      return minutes.get(minute)!.length > 1 ? exactDate(madeAt(row)) : minute;
+    });
+    for (const [time, rows] of times) {
+      const keys = rows
+        .toSorted((a, b) => madeAt(a)! - madeAt(b)! || (a.task.key < b.task.key ? -1 : 1))
+        .map(({ task }) => task.key);
+      for (const [index, key] of keys.entries()) {
+        const number = keys.length > 1 && W.nth(index + 1, keys.length);
+        apart.set(key, [time && W.started(time), number].filter(Boolean).join(", "));
+      }
+    }
+  }
+  return apart;
+}
+
 /** One of those tasks, and Remove, which leaves the bot's switch and its other tasks as they are. */
 function TaskAccessRow({
   bot,
   task,
+  apart = "",
   mac,
   announce,
+  onOpen,
   heading,
 }: {
   bot: Bot;
   task: Task;
+  /** What tells it from another of its title (`macTasksApart`): it then has a way to its chat too. */
+  apart?: string | undefined;
   mac: string;
+  /** Null where this window has no chat to show. */
+  onOpen: OpenTask | null;
   announce: (text: string) => void;
   /** The bots' heading, which takes the keyboard when the row goes with it. */
   heading: RefObject<HTMLHeadingElement | null>;
@@ -767,20 +817,35 @@ function TaskAccessRow({
       .finally(() => setBusy(false));
   };
   const title = railTaskTitle(task);
+  const which = [title, bot.name, apart].filter(Boolean).join(", ");
+  const failure = apart
+    ? `${W.failed} ${sentence(apart[0]!.toUpperCase() + apart.slice(1))}`
+    : W.failed;
   return (
     <SettingsRow
       icon={<Avatar bot={bot} />}
       title={title}
-      line={failed ? W.failed : W.taskLine(bot.name, mac, bot.macLevel === "view")}
+      line={failed ? failure : W.taskLine(bot.name, mac, bot.macLevel === "view", apart)}
       testId={`computer-use-task-${task.key}`}
     >
       {connection.macTaskAccess === true && (
-        <span className="cu-running" ref={row}>
+        <span className="cu-running" data-apart={apart ? "" : undefined} ref={row}>
+          {apart && onOpen && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-label={W.openThe(which)}
+              onClick={() => onOpen(bot.id, task.key)}
+            >
+              {W.openTask}
+            </button>
+          )}
           <button
             type="button"
             className="button"
             data-size="sm"
-            aria-label={W.removeFrom(title)}
+            aria-label={W.removeFrom(which)}
             aria-busy={busy || undefined}
             onClick={remove}
           >
@@ -906,6 +971,7 @@ export function ComputerUsePage({
   const session = useRef<HTMLHeadingElement>(null);
   const botsHead = useRef<HTMLHeadingElement>(null);
   const allowedTasks = macTasks(bots, state.tasksByBot);
+  const apart = macTasksApart(allowedTasks);
   const mac = availableMac(connection);
   const shown = macOf(connection);
   const listed = macBots(bots);
@@ -1021,8 +1087,10 @@ export function ComputerUsePage({
                   key={task.key}
                   bot={bot}
                   task={task}
+                  apart={apart.get(task.key)}
                   mac={shown}
                   announce={announce}
+                  onOpen={openTask}
                   heading={botsHead}
                 />
               ))}

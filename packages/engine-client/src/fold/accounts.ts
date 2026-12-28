@@ -108,6 +108,7 @@ function accountOf(
       ? own?.plan
       : found?.plan
     : (subscription.plan ?? subscription.limits?.plan);
+  const freeModels = found?.state === "looking" ? own?.freeModels : found?.freeModels;
   const status = statusOf(
     shell,
     agent,
@@ -145,9 +146,7 @@ function accountOf(
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
     // A look under way says nothing of them: what was known stays.
-    ...((found?.state === "looking" ? own?.freeModels : found?.freeModels) === "offered"
-      ? { freeModels: "offered" as const }
-      : {}),
+    ...(freeModels === undefined ? {} : { freeModels }),
     ...(needs === undefined ? {} : { programNeeds: needs }),
     ...(found?.asksNotYet === true && { asksNotYet: true as const }),
     ...(untried === undefined ? {} : { programUntried: untried }),
@@ -251,6 +250,7 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
         ...(starts?.noGoogle === true && { noGoogle: true as const }),
       }),
       ...(own ? { today: own.name } : {}),
+      ...(CHOICE_REQUIRED[agent] && starts && { startingModelId: starts.id }),
     },
     ...listed.map((each) => catalogOf(agent, each)),
   ];

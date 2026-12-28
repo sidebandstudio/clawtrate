@@ -49,11 +49,18 @@ async function connections(
   await expect(page.getByTestId("connections")).toBeVisible();
 }
 
-/** The access a job is missing, for the bot and account chosen first or named. */
-async function review(page: Page, job: string, bot?: string) {
+/** Reading mail, a choice of its own beside drafts. */
+const reads = (page: Page) => card(page).getByRole("switch", { name: "Read Gmail" });
+
+/**
+ * The access a job is missing, for the bot and account chosen first or named; `reading` is turned
+ * on with drafts.
+ */
+async function review(page: Page, job: string, bot?: string, reading = false) {
   await start(page).click();
   await press(page, job);
   if (bot) await pickFrom(select(page, "Bot"), bot);
+  if (reading) await reads(page).click();
   await press(page, "Review access");
   await expect(heading(page)).toHaveText("Review access");
 }
@@ -199,7 +206,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(select(page, "Account")).toHaveAccessibleName("Account: desk@example.com");
         // Each row's name stays whole on one line, clear of its menu, and the two menus line up.
         const rows = await card(page)
-          .locator(".sp-row")
+          .locator(".sp-row:has(.b-select)")
           .evaluateAll((all) =>
             all.map((row) => {
               const words = document.createRange();
@@ -216,6 +223,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         expect(botRow!.clear).toBeGreaterThanOrEqual(8);
         expect(accountRow!.left).toBeCloseTo(botRow!.left, 0);
         expect(accountRow!.width).toBeCloseTo(botRow!.width, 0);
+        await expect(reads(page)).not.toBeChecked();
+        await expect(reads(page)).toHaveAccessibleDescription(
+          "Optional, so it can answer a message.",
+        );
         await picture(page, name("pick"));
         await select(page, "Account").click();
         await picture(page, name("accounts"));
@@ -223,9 +234,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
         await press(page, "Review access");
         await expect(card(page)).toContainText("Otto · desk@example.com");
-        await expect(card(page).getByTestId("task-read")).toContainText(
-          "Reads messages without asking each time.",
-        );
+        await expect(card(page).getByTestId("task-read")).toHaveCount(0);
         await expect(card(page).getByTestId("task-draft")).toContainText(
           "Write drafts in Gmail without sending them.",
         );
@@ -240,7 +249,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "aria-selected",
           "true",
         );
-        await expect(access(page, "Read Gmail")).toBeChecked();
+        await expect(access(page, "Read Gmail")).not.toBeChecked();
         await expect(access(page, "Save drafts")).toBeChecked();
         await expect(access(page, "Read calendar")).not.toBeChecked();
         await expect(page.getByTestId("access-send")).toHaveText("Off");
@@ -267,7 +276,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await review(page, "Prepare email drafts");
         await blockOtto(page);
         await expect(card(page).getByRole("alert")).toHaveText(
-          "Otto can't read Gmail on this model. Choose another bot.",
+          "Otto can't use Gmail on this model. Choose another bot.",
         );
         await expect(card(page).getByRole("button", { name: "Allow access" })).toBeDisabled();
         await picture(page, name("blocked-review"));
@@ -313,7 +322,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         page,
       }) => {
         await connections(page, "on", theme, "&changes=1");
-        await review(page, "Prepare email drafts", "Pip");
+        await review(page, "Prepare email drafts", "Pip", true);
         await press(page, "Allow access");
         await expect(card(page).getByRole("alert")).toHaveText(
           "Read Gmail is on for Pip, but Save drafts isn't. The bot or the account changed just now. Check it, then allow access again.",
@@ -325,6 +334,35 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
   }
 }
+
+test("#6667: reading mail is turned on by the keyboard, listed with drafts before either is given, and not kept for another bot", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  await start(page).click();
+  await press(page, "Prepare email drafts");
+  await reads(page).focus();
+  await page.keyboard.press("Space");
+  await expect(reads(page)).toBeChecked();
+  await pickFrom(select(page, "Bot"), "Pip");
+  await expect(reads(page)).not.toBeChecked();
+  await reads(page).click();
+  await press(page, "Review access");
+  await expect(card(page).getByTestId("task-missing").locator(".sp-row")).toHaveCount(2);
+  await expect(card(page).getByTestId("task-read")).toContainText(
+    "Reads messages without asking each time.",
+  );
+  await press(page, "Allow access");
+  await expect(access(page, "Read Gmail")).toBeChecked();
+  await expect(access(page, "Save drafts")).toBeChecked();
+  // Pip reads already: that is said, and stays.
+  await page.getByRole("button", { name: "Back to Connections" }).click();
+  await start(page).click();
+  await press(page, "Prepare email drafts");
+  await pickFrom(select(page, "Bot"), "Pip");
+  await expect(reads(page)).toHaveCount(0);
+  await expect(card(page)).toContainText("Already on");
+});
 
 test("#4249: Back returns to the row or button it came from, and Escape to the row that opened it", async ({
   page,
@@ -390,7 +428,7 @@ test("#4249: access that changed while it was reviewed says so, and lists what i
   page,
 }) => {
   await connections(page, "on");
-  await review(page, "Prepare email drafts", "Pip");
+  await review(page, "Prepare email drafts", "Pip", true);
   await card(page).getByRole("button", { name: "Allow access" }).focus();
   await setAccounts(page, "pip-reads");
   await expect(card(page).getByTestId("task-note")).toHaveText(
@@ -405,7 +443,7 @@ test("#4249: access turned off elsewhere after a refusal says it changed, in the
   page,
 }) => {
   await connections(page, "on", "dark", "&changes=1");
-  await review(page, "Prepare email drafts", "Pip");
+  await review(page, "Prepare email drafts", "Pip", true);
   await press(page, "Allow access");
   await expect(card(page).getByTestId("task-failed")).toBeVisible();
   await setAccounts(page, "pip-off");
@@ -419,7 +457,7 @@ test("#4249: a connection that drops partway through still says what is on, once
   page,
 }) => {
   await connections(page, "on");
-  await review(page, "Prepare email drafts", "Pip");
+  await review(page, "Prepare email drafts", "Pip", true);
   await secondFails(page, "dropped");
   await press(page, "Allow access");
   await expect(card(page)).toHaveCount(0);
@@ -443,7 +481,7 @@ test("#4249: the last account needing to sign in again partway through is said o
   page,
 }) => {
   await connections(page, "on");
-  await review(page, "Prepare email drafts", "Pip");
+  await review(page, "Prepare email drafts", "Pip", true);
   await secondFails(page, "away");
   await press(page, "Allow access");
   await expect(card(page)).toHaveCount(0);
@@ -460,7 +498,7 @@ test("#4249: with another account to choose, what an Allow left to say stays on 
   page,
 }) => {
   await connections(page, "mixed");
-  await review(page, "Prepare email drafts", "Otto");
+  await review(page, "Prepare email drafts", "Otto", true);
   await secondFails(page, "away");
   await press(page, "Allow access");
   await expect(heading(page)).toHaveText("Prepare email drafts");
@@ -475,7 +513,7 @@ test("#4249: with nothing left to set up the card closes itself, and the keyboar
   page,
 }) => {
   await connections(page, "on");
-  await review(page, "Prepare email drafts", "Pip");
+  await review(page, "Prepare email drafts", "Pip", true);
   await setAccounts(page, "desk-away");
   await expect(card(page)).toHaveCount(0);
   await expect(start(page)).toHaveCount(0);
@@ -583,9 +621,10 @@ for (const [bot, send, missing] of [
   }) => {
     await connections(page, "asking", "dark", "&sendchoice=on");
     await start(page).click();
-    await expect(card(page)).toContainText("Read Gmail and save drafts. Sending stays as it is.");
+    await expect(card(page)).toContainText("Save drafts in Gmail. Sending stays as it is.");
     await press(page, "Prepare email drafts");
     await pickFrom(select(page, "Bot"), bot);
+    await reads(page).click();
     await press(page, "Review access");
     const rows = card(page).getByTestId("task-missing");
     await expect(rows.locator(".sp-row")).toHaveCount(missing.length);

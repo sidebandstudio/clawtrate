@@ -19,7 +19,9 @@ import {
   type Bound,
 } from "../src/bounds.ts";
 import {
+  boundRoutineMade,
   MAX_ID_CHARS,
+  MAX_ROUTINE_MADE_TEXT_CHARS,
   MAX_RUN_TEXT_CHARS,
   MAX_TRACKED_TASKS,
   STATE,
@@ -35,7 +37,7 @@ import {
   STEP,
 } from "../src/state-bounds.ts";
 import { MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
-import type { ClawtrateState } from "../src/types.ts";
+import type { ClawtrateState, RoutineMade } from "../src/types.ts";
 import { ENGINE_ROW_TITLE_CHARS, engineRowTitle, type Step } from "../src/runs.ts";
 
 describe("the totals", () => {
@@ -44,6 +46,40 @@ describe("the totals", () => {
     // {"a":<10>,"b":<4>}: braces, then per field its quoted name, a colon, the value and a comma.
     expect(worstCase(bound)).toBe(2 + (3 + 1 + 10 + 1) + (3 + 1 + 4 + 1));
     expect(JSON.stringify({ a: "12345678", b: "12" }).length).toBeLessThanOrEqual(worstCase(bound));
+  });
+});
+
+describe("a model's row", () => {
+  const row = (STATE as Extract<Bound, { kind: "object" }>).fields.accounts!;
+  const models = (row as Extract<Bound, { kind: "object" }>).fields.models!;
+  const own = {
+    provider: "opencode",
+    id: "default",
+    name: "OpenCode picks",
+    startingModelId: "\ud800".repeat(100),
+  };
+
+  it("#6461: an agent's own pick keeps the longest model it starts on, and a listed one its whole id", () => {
+    // A program may call a model anything, a name every object has included.
+    const rows = [own, { id: "i".repeat(MAX_ID_CHARS - 2) }, { id: "constructor" }, { id: 7 }];
+    expect(enforce(models, rows)).toBe(rows);
+  });
+
+  it("#6461: a model it starts on counts only on that row, so a list of them stays within its total", () => {
+    const listed = { id: "studio/standard", name: "Studio Standard" };
+    expect(enforce(models, [own, { ...listed, startingModelId: "studio/other" }])).toEqual([
+      own,
+      listed,
+    ]);
+    const full = Array.from({ length: 200 }, (_, at) => ({
+      ...(at % 2 ? own : { id: "i".repeat(2_000), startingModelId: "s".repeat(2_000) }),
+      alias: "a".repeat(2_000),
+      provider: "p".repeat(2_000),
+      name: "n".repeat(2_000),
+      today: "t".repeat(2_000),
+      note: "o".repeat(2_000),
+    }));
+    expect(JSON.stringify(enforce(models, full)).length).toBeLessThanOrEqual(worstCase(models));
   });
 });
 
@@ -106,7 +142,9 @@ function adversary(bound: Bound, shape: Shape, depth = 0, variant = { n: 0 }): u
     }
     case "union": {
       const tags = Object.keys(bound.variants);
-      const tag = tags[(variant.n += 1) % tags.length]!;
+      const next = (variant.n += 1) % (tags.length + (bound.otherwise ? 1 : 0));
+      if (next === tags.length) return adversary(bound.otherwise!, "maximal", depth, variant);
+      const tag = tags[next]!;
       return {
         ...(adversary(bound.variants[tag]!, "maximal", depth, variant) as object),
         [bound.tag]: tag,
@@ -359,6 +397,12 @@ it("#6585: a waiting request keeps the call of its kind and its title whole", ()
   }
 });
 
+it("#6661: when a chat with that yes was made is kept", () => {
+  const chat = { mayUseMac: true, createdAt: 1_766_900_000_000 };
+  const state = { tasksByBot: { ada: [chat] } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada?.[0]).toEqual(chat);
+});
+
 it("#4657: a chat's own yes to the Mac is kept", () => {
   const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);
@@ -418,6 +462,79 @@ it("#3612: retaining a missed run keeps an 80-character name with multi-code-poi
   expect(kept.items[0]?.missedRun.name).toBe(name);
 });
 
+describe("#6711: a routine its bot scheduled, on its chat's line", () => {
+  const uuid = "0b2f1c1e-7d5a-4b53-9a55-3f0f6f1f2a77";
+  const range = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => from + i).join(",");
+  // The longest expression there is with each value named once.
+  const everyValue = [range(0, 59), range(0, 23), range(1, 31), range(1, 12), range(0, 6)].join(
+    " ",
+  );
+  const made = (more: Partial<RoutineMade> = {}): RoutineMade => ({
+    ...{ routineId: uuid, runId: uuid, name: "Report", newTask: true, firstRunAt: 5 },
+    schedule: {
+      kind: "cron",
+      expr: "15 8 * * *",
+      tz: "America/Argentina/ComodRivadavia",
+      ...{ everyMs: null, at: null, name: null },
+    },
+    text: "Count the boxes.",
+    ...more,
+  });
+
+  it("#6711: long instructions keep their start and say so, and its id, name, time, zone and first run stay whole", () => {
+    const text = '"Count" the boxes.\n'.repeat(3_400);
+    const whole = made({
+      ...{ text, name: "👍🏽".repeat(80) },
+      schedule: { ...made().schedule, expr: everyValue },
+    });
+    const kept = boundRoutineMade(whole)!;
+    expect(kept).toEqual({ ...whole, text: kept.text, textCut: true });
+    expect(text.startsWith(kept.text)).toBe(true);
+    expect(jsonTextLength(kept.text)).toBeLessThanOrEqual(MAX_ROUTINE_MADE_TEXT_CHARS);
+    expect(kept.text.length).toBeGreaterThan(MAX_ROUTINE_MADE_TEXT_CHARS / 2);
+    // Within the page's bound as it is: the state cuts nothing more of it.
+    const [item] = enforce(TRANSCRIPT, { items: [{ routineMade: kept }] }).items;
+    expect(item).toEqual({ routineMade: kept });
+  });
+
+  it("#6711: short instructions stay whole, unmarked, at each kind of schedule", () => {
+    const none = { expr: null, tz: null, everyMs: null, at: null, name: null };
+    for (const schedule of [
+      made().schedule,
+      { ...none, kind: "every", everyMs: 7_200_000, anchorMs: Date.now() },
+      { ...none, kind: "at", at: new Date(8.64e15).toISOString() },
+    ] as RoutineMade["schedule"][]) {
+      const line = made({ schedule });
+      expect(boundRoutineMade(line)).toBe(line);
+    }
+  });
+
+  it("#6711: an id, name or time longer than the line keeps is never cut: that line stays the engine's words", () => {
+    const { schedule } = made();
+    for (const more of [
+      { routineId: "r".repeat(129) },
+      { name: "n".repeat(1_023) },
+      { schedule: { ...schedule, expr: `${everyValue},${everyValue}` } },
+      { schedule: { ...schedule, tz: "Z".repeat(65) } },
+    ])
+      expect(boundRoutineMade(made(more))).toBeNull();
+  });
+
+  it("#6711: the ids of a missed run, its plan and a lowered limit stay whole, as the engine writes them", () => {
+    const missedRun = {
+      ...{ kind: "routine-plan-out", routineId: uuid, name: "Report", dueAt: 0, wallAt: 0 },
+      ...{ timeZone: "UTC", plan: { id: uuid, name: "Work", until: 1 } },
+    };
+    const limitLowered = {
+      ...{ kind: "run-limit-lowered", botId: "b".repeat(255), changeId: `effect:tool:${uuid}` },
+      ...{ from: 20, to: 10, undone: false },
+    };
+    const items = [{ missedRun }, { limitLowered }];
+    expect(enforce(TRANSCRIPT, { items }).items).toEqual(items);
+  });
+});
+
 it("#4319: the runs a chat's line says are used stay with it", () => {
   const kept = enforce(TRANSCRIPT, { items: [{ runsUsed: 20 }] });
   expect(kept.items[0]?.runsUsed).toBe(20);
@@ -466,4 +583,11 @@ it("#5680: the name ssh reaches a computer by is kept whole at its longest, and 
   expect(parseBridgeCommand({ type: "machineAdd", name: longest })).toMatchObject({
     name: longest,
   });
+});
+
+it("#6674: the approval keeps how much of the chat goes with a bot’s message", () => {
+  for (const toBot of [{}, { chat: { messages: 1 } }, { chat: { messages: 12, part: true } }]) {
+    const kept = enforce(APPROVAL, { plugin: { toBot } });
+    expect(kept.plugin.toBot).toEqual(toBot);
+  }
 });

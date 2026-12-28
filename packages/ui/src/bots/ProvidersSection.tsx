@@ -31,7 +31,7 @@ import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
-import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
+import { FreeModelChoice, PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
   BackTo,
   PAGE_TITLE,
@@ -387,6 +387,7 @@ export function useProvidersSection({
               ))}
             </SettingsCard>
           </SettingsGroup>
+          <FreeModelChoice key={connection.target} announce={announce} />
         </SettingsPage>
       ) : (
         <p className="b-hint" data-testid="no-subscriptions">

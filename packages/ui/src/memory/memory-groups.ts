@@ -86,9 +86,10 @@ export function memorySourceLine(entry: MemoryEntry, names: MemoryNames, now = D
 }
 
 /**
- * The item a "Remembered" row saved: the one whose text reads as the row's title, in the profile,
- * the bot's memory or the row's own conversation. The engine keeps no call input, so the call's
- * scope is not known: null when no item matches, or more than one, so Forget never takes another.
+ * The item a "Remembered" row saved, as the iPhone's chat still finds it: the one whose text reads as
+ * the row's title, in the profile, the bot's memory or the row's own conversation; null when none or
+ * more than one does. The Mac reads the call's very item instead (`readRememberedEntry`, #6687), as
+ * another item can read the same once this one was edited.
  */
 export function rememberedItem(
   items: readonly MemoryEntry[],

@@ -16,13 +16,12 @@ import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
-import { AGENT_NAMES, isOffered, type RequestAction } from "../wire/frames.ts";
+import { AGENT_NAMES, type ChatGoing, isOffered, type RequestAction } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
-import type { OutgoingFile } from "./outgoing.ts";
 import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
 import { WRITE_TOOL } from "./written.ts";
 
@@ -81,6 +80,7 @@ function cardWords(
   computers: ComputerRequests | undefined,
   asks: boolean,
   from: string | undefined,
+  chat: ChatGoing | undefined,
 ): string {
   if (tool === "connect_computer_again") {
     // An id no list gave was refused before this.
@@ -117,6 +117,7 @@ function cardWords(
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     asks,
     ...(from !== undefined && { from }),
+    ...(chat && { chat: chat.part ? "part" : "whole" }),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
     ...(subscription && {
@@ -152,7 +153,8 @@ function standsFor(
  * else is a refusal the agent reads, with nothing done. `held` throws why the call can't run for a
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
- * Returns the files the call would send, as the card listed them: the yes is for those alone.
+ * Returns the files the call would send and the messages of its chat, as the card listed them: the
+ * yes is for those alone.
  * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings.
  */
 export async function askPerson(
@@ -161,7 +163,7 @@ export async function askPerson(
   context: ToolContext,
   held: () => void,
   ruleAsked: boolean,
-): Promise<readonly OutgoingFile[] | undefined> {
+): Promise<Pick<ToolContext, "approved" | "approvedChat">> {
   const { record, botId, signal } = context;
   /** A call that ran nothing and had no card: a try on an account all the same. */
   const notRun = (error: unknown): never => {
@@ -176,6 +178,8 @@ export async function askPerson(
   }
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
+  // What was said by now: what comes while the card waits doesn't go with a yes to it.
+  const chat = tool.sends?.(input, context);
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
   const checked = () => {
     if (signal.aborted || !goesOn(context)) return notRun(new NotAllowed(STOPPED));
@@ -192,6 +196,7 @@ export async function askPerson(
         // A bot it makes asks as it does itself, now or to the end of this run.
         state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
         context.offered?.from,
+        chat?.said,
       ),
       // The same schedule and words in a team chat can come to mean a different audience.
       meant:
@@ -231,6 +236,7 @@ export async function askPerson(
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
+    ...(tool.sends && { toBot: { ...(chat?.said && { chat: chat.said }) } }),
   };
   // The record closes the card of a draft as the bot's access ends (`draftsWithoutAccess`): its call
   // is told once that is kept.
@@ -271,5 +277,8 @@ export async function askPerson(
   // days of a calendar read are settled, and are only said with their year once another has begun.
   const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
   if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
-  return approved;
+  return {
+    ...(approved !== undefined && { approved }),
+    ...(tool.sends && { approvedChat: chat?.approved ?? { ids: [], left: 0 } }),
+  };
 }

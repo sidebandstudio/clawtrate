@@ -222,6 +222,19 @@ describe("a bot's week", () => {
     expect(usedAt()).toBe(last);
   });
 
+  it("#6504: a run that gave a cost and no tokens adds none to the week, and stops no work", () => {
+    const e = engine();
+    e.limit({ tokens: 1000 });
+    const usage = [{ of: "turn", count: { cost: { amount: 9, unit: "USD" } }, conversation: null }];
+    e.end(e.asked().turnId, undefined, { usage });
+    expect(e.week()).toMatchObject({ used: 0, counted: 1, unreported: 0, reached: false });
+    e.ran(999);
+    expect(e.week()).toMatchObject({ used: 999, counted: 2, reached: false });
+    e.ran(1);
+    expect(e.week()).toMatchObject({ used: 1000, counted: 3, reached: true });
+    expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.error).toBe(REACHED);
+  });
+
   it("#4659: a week runs from Monday's midnight to the next in its time zone, 167 hours as the clock goes forward and 169 as it goes back", () => {
     const newYork = (at: string) => weekOf(Date.parse(at), "America/New_York");
     const ordinary = { from: Date.parse("2026-06-08T04:00Z"), to: Date.parse("2026-06-15T04:00Z") };
