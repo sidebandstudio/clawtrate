@@ -213,6 +213,25 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       const name = (state: string) =>
         `settings-page-computer-use-${state}-${theme}-${size.name}.png`;
 
+      if (theme === "dark")
+        test("#6670: dismissing the example leaves the original draft ready and unsent", async ({
+          page,
+        }) => {
+          const words = "Keep this note for the morning.";
+          const card = await setUp(page, theme, "", () => field(page).fill(words));
+          await give(page);
+          await card.getByRole("button", { name: "Try it" }).click();
+          await expect(settingsPage(page)).toHaveCount(0);
+          const notice = page.getByTestId("left-out");
+          await expect(notice.getByRole("button", { name: "Use it in a new task" })).toBeVisible();
+          await expect(field(page)).toHaveValue(words);
+          await picture(page.getByTestId("composer"), name("draft-kept"));
+          await notice.getByRole("button", { name: "Dismiss" }).click();
+          await expect(notice).toHaveCount(0);
+          await expect(field(page)).toHaveValue(words);
+          expect(await sends(page)).toEqual([]);
+        });
+
       test("#4657: lists each bot of this Mac with its switch, and how a session is watched or stopped", async ({
         page,
       }) => {
