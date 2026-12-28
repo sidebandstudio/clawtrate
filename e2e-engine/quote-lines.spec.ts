@@ -17,8 +17,12 @@ Write the **total** on the green card.
 
 - A long item
   carries on.`;
-const FIRST = "Keep sets together.\nLeave the tall shelf empty.";
+const FIRST = "Keep sets together. Leave the tall shelf empty.";
 const SECOND = "Count the blue tickets twice.\nWrite the total on the green card.";
+/** The reply up to there as engines and apps count it: a line only between blocks. */
+const COUNTED =
+  "Sort picture books by size. Keep sets together. Leave the tall shelf empty. Check it on Friday.\nSorting\n" +
+  `Sort picture books by size. ${FIRST}\n${SECOND}`;
 
 /** Selects the last of the reply's words from `start` to the end of `end`, as a drag does. */
 const select = (page: Page, start: string, end: string) =>
@@ -38,26 +42,13 @@ const select = (page: Page, start: string, end: string) =>
       [start, end],
     );
 
-test("#6474: two passages, one over a plain line break, keep their comments and lines through a refusal, a send and a jump back", async ({
+test("#6474: two passages, one over a plain line break, keep their comments through a refusal, are sent as every engine and app counts them, and are found again", async ({
   page,
-}, testInfo) => {
+}) => {
   const own = await startRecordingEngine({
     answer: (text) => (text === "Plan it" ? [{ type: "say", pieces: [REPLY] }] : undefined),
   });
   const viewer = await openViewer(own.url);
-  /** What the person sees, at both widths. */
-  const pictures = async (name: string) => {
-    for (const [at, width, height] of [
-      ["phone", 390, 844],
-      ["1440", 1440, 900],
-    ] as const) {
-      await page.setViewportSize({ width, height });
-      await testInfo.attach(`${name}-${at}`, {
-        body: await page.screenshot(),
-        contentType: "image/png",
-      });
-    }
-  };
   try {
     await seedBot(own.url, "Rowan", "full");
     await page.goto(own.url);
@@ -83,6 +74,18 @@ test("#6474: two passages, one over a plain line break, keep their comments and 
       await page.getByRole("button", { name: "Add to draft" }).click();
     }
     await expect(held).toHaveCount(2);
+    // An engine from before takes a passage only where these words stand at its place.
+    const chosen = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((name) => name.includes("draft-quotes"))!;
+      const { quotes } = JSON.parse(localStorage.getItem(key)!) as {
+        quotes: { text: string; reply: { at: number } }[];
+      };
+      return quotes.map(({ text, reply }) => ({ text, at: reply.at }));
+    });
+    expect(chosen).toEqual([
+      { text: FIRST, at: COUNTED.lastIndexOf(FIRST) },
+      { text: SECOND, at: COUNTED.lastIndexOf(SECOND) },
+    ]);
     await field.fill("Check these steps.");
 
     // A passage changed since it was chosen still stops the send, and leaves all of the draft.
@@ -106,17 +109,15 @@ test("#6474: two passages, one over a plain line break, keep their comments and 
     await expect(held.nth(1)).toContainText("Assign a helper.");
     await expect(field).toHaveValue("Check these steps.");
     expect(own.turns).toHaveLength(1);
-    await pictures("quotes-refused");
 
     await swap("wide shelf", "tall shelf");
     await field.press("Enter");
     await expect.poll(() => own.turns.length).toBe(2);
     expect(own.turns[1]).toBe(
-      `> Quoting Rowan:\n> ${FIRST.replace("\n", "\n> ")}\n\nUse two low shelves.\n\n` +
+      `> Quoting Rowan:\n> ${FIRST}\n\nUse two low shelves.\n\n` +
         `> Quoting Rowan:\n> ${SECOND.replace("\n", "\n> ")}\n\nAssign a helper.\n\nCheck these steps.`,
     );
     await expect(held).toHaveCount(0);
-    await pictures("quotes-sent");
 
     const key = Object.values(viewer.state().tasksByBot).flat()[0]!.key;
     await viewer.call({ type: "openSession", key });
@@ -124,30 +125,30 @@ test("#6474: two passages, one over a plain line break, keep their comments and 
       viewer.state().transcripts[key]?.items.flatMap((item) => item.quotes ?? []) ?? [];
     await expect.poll(() => quoted().length).toBe(2);
     const messageId = quoted()[0]!.messageId;
-    const words =
-      "Sort picture books by size. Keep sets together.\nLeave the tall shelf empty. Check it on Friday.\nSorting\n" +
-      "Sort picture books by size. Keep sets together.\nLeave the tall shelf empty.\n" +
-      SECOND;
     const from = { messageId, from: "Rowan", cut: false };
-    const first = { ...from, at: words.lastIndexOf(FIRST), text: FIRST };
-    const second = { ...from, at: words.lastIndexOf(SECOND), text: SECOND };
+    const first = { ...from, at: COUNTED.lastIndexOf(FIRST), text: FIRST };
+    const second = { ...from, at: COUNTED.lastIndexOf(SECOND), text: SECOND };
     expect(quoted()).toEqual([
       { ...first, comment: "Use two low shelves." },
       { ...second, comment: "Assign a helper." },
     ]);
 
-    // An app from before drew that break as a space. The engine takes it, and it is found here too.
-    const flat = FIRST.replace("\n", " ");
+    // An app that draws that break as a line may send one. It is recorded as the others are, so it
+    // is found here, and by an app from before.
     await viewer.call({
       type: "sendMessage",
       key,
-      text: "From an older app",
+      text: "From an app that draws lines",
       mode: "auto",
       attachmentIds: [],
-      quotes: [{ messageId, at: first.at, text: flat, comment: "" }],
+      quotes: [
+        { messageId, at: first.at, text: FIRST.replace("together. ", "together.\n"), comment: "" },
+      ],
     });
     const passages = page.getByTestId("transcript").locator(".quoted-passage");
     await expect(passages).toHaveCount(3);
+    await expect.poll(() => quoted().length).toBe(3);
+    expect(quoted()[2]).toEqual({ ...first, comment: "" });
     for (const [i, end] of ["shelf empty.", "green card.", "shelf empty."].entries()) {
       await passages.nth(i).getByRole("button").click();
       const lit = () =>

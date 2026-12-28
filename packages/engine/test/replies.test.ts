@@ -71,7 +71,7 @@ describe("passages quoted from a reply", () => {
     expect(send(1, "Read this page").events).toEqual([]);
   });
 
-  it("#6474: a line of a paragraph can be quoted with the next as lines or as one, and altered words are refused", () => {
+  it("#6474: a line of a paragraph can be quoted with the next as lines or as one, is recorded as one, and altered words are refused", () => {
     const record = testRecord();
     const twice = "Sort books by size.  Keep\r\nsets **together**\nin one box.";
     const { taskId, answer } = answered(
@@ -92,7 +92,7 @@ describe("passages quoted from a reply", () => {
         const at = start + "Sort books by ".length;
         expect(send(at, text).receipt.error).toBeNull();
         expect(record.snapshot(taskId).messages.at(-1)?.quotes).toEqual([
-          { messageId: answer, at, text, comment: "", from: "Bot", cut: false },
+          { messageId: answer, at, text: flat, comment: "", from: "Bot", cut: false },
         ]);
         for (const [place, altered] of [
           [at - 1, text],
@@ -149,8 +149,52 @@ describe("passages quoted from a reply", () => {
     const sent = run(record, "message.send", { taskId, text: "Check both.", quotes: corrected });
     expect(sent.receipt.error).toBeNull();
     expect(record.snapshot(taskId).messages.at(-1)?.quotes).toEqual(
-      corrected.map((quote) => ({ ...quote, from: "Bot", cut: false })),
+      corrected.map((quote) => ({
+        ...{ ...quote, text: quote.text.replace("\n", " ") },
+        ...{ from: "Bot", cut: false },
+      })),
     );
+  });
+
+  it("#6474: an app from before finds each passage where it was taken, also one sent with its lines", () => {
+    const record = testRecord();
+    const shelf = "Keep sets together.\nLeave the tall shelf empty.";
+    const { taskId, answer } = answered(
+      record,
+      `${shelf} Check it on Friday.\n\n${shelf}\n\nCount the tickets.  \nTwice.\n\nThen **stop**.`,
+    );
+    const flat = shelf.replace("\n", " ");
+    // The reply as an engine, a Mac and an iPhone from before count it. Each compares with this alone.
+    const counted = `${flat} Check it on Friday.\n${flat}\nCount the tickets.\nTwice.\nThen stop.`;
+    const found = ({ at, text }: { at: number; text: string }) => counted.startsWith(text, at);
+    const second = counted.lastIndexOf(flat);
+    const across = "empty.\nCount the tickets.\nTwice.\nThen stop.";
+    for (const text of [shelf, flat]) {
+      const quotes = [
+        { messageId: answer, at: second, text, comment: "Two low shelves" },
+        { messageId: answer, at: counted.indexOf(across), text: across, comment: "" },
+      ];
+      expect(run(record, "message.send", { taskId, text: "", quotes }).receipt.error).toBeNull();
+      const kept = record.snapshot(taskId).messages.at(-1)!.quotes!;
+      expect(kept.map(({ at, text }) => [at, text])).toEqual([
+        [second, flat],
+        [counted.indexOf(across), across],
+      ]);
+      expect(kept.every(found)).toBe(true);
+      // As it was sent, only the one with a space is there.
+      expect(quotes.map(found)).toEqual([text === flat, true]);
+    }
+    // Neither passage reaches into the other's words, whatever stands at their edges.
+    const edge = second + flat.length;
+    for (const text of ["empty. Count", "empty.\n\nCount", "empty.\nCount the tickets. Twice."])
+      expect(
+        run(record, "message.send", {
+          taskId,
+          text: "",
+          quotes: [{ messageId: answer, at: edge - "empty.".length, text, comment: "" }],
+        }).events,
+        text,
+      ).toEqual([]);
   });
 
   it("F-778 refuses a quoted command before it reaches the agent", () => {

@@ -1,4 +1,3 @@
-import { quotedAt } from "@clawtrate/core";
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -14,8 +13,8 @@ import {
 
 // Offsets count the displayed words, with one break between blocks. A link's
 // destination and Markdown delimiters cannot be quoted as the bot's words. A single
-// line break in a paragraph is a space in `flat` and a line in `lines` (#6474).
-function replyWords(markdown: string): { flat: string; lines: string } {
+// line break in a paragraph is a space in `words`, and a line in `lines` (#6474).
+function replyWords(markdown: string): { words: string; lines: string } {
   const root = fromMarkdown(markdown, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
@@ -23,8 +22,8 @@ function replyWords(markdown: string): { flat: string; lines: string } {
   const stack: Nodes[] = [root];
   let words = "";
   let lines = "";
-  const add = (flat: string, drawn = flat) => {
-    words += flat;
+  const add = (text: string, drawn = text) => {
+    words += text;
     lines += drawn;
   };
   while (stack.length) {
@@ -62,7 +61,18 @@ function replyWords(markdown: string): { flat: string; lines: string } {
     if ("children" in node)
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
-  return { flat: words, lines };
+  return { words, lines };
+}
+
+/**
+ * The reply's own words at `at`, where `passage` is them; null where it isn't. An app that draws a
+ * single line break in a paragraph as a line may send it so. It is recorded as the space every app
+ * looks for, or one from before would not find the passage again.
+ */
+function wordsAt({ words, lines }: ReturnType<typeof replyWords>, at: number, passage: string) {
+  for (let i = 0; i < passage.length; i++)
+    if (passage[i] !== words[at + i] && passage[i] !== lines[at + i]) return null;
+  return words.slice(at, at + passage.length);
 }
 
 export function messageQuotes(
@@ -97,12 +107,12 @@ export function messageQuotes(
       shown = replyWords(source.text);
       replies.set(source.id, shown);
     }
-    if (!passage.trim() || !quotedAt(shown.lines, shown.flat, passage, at))
-      return "That passage doesn't match the reply.";
+    const words = passage.trim() ? wordsAt(shown, at, passage) : null;
+    if (words === null) return "That passage doesn't match the reply.";
     quotes.push({
       messageId: source.id,
       at,
-      text: passage,
+      text: words,
       comment,
       from,
       cut: cut === true || passage.length < text.length,

@@ -36,17 +36,6 @@ export type ReplyQuote = {
   from?: string;
 };
 
-/**
- * Whether `passage` is a reply's words at `at`. A single line break inside a paragraph is drawn as a
- * line by some apps and as a space by others, so the words come both ways, one character for one:
- * `lines` and `flat` differ only at those breaks, and only there may the passage be either.
- */
-export function quotedAt(lines: string, flat: string, passage: string, at: number): boolean {
-  for (let i = 0; i < passage.length; i++)
-    if (passage[i] !== lines[at + i] && passage[i] !== flat[at + i]) return false;
-  return true;
-}
-
 export type Quote = {
   /** The item, as the reader names it. */
   title: string;

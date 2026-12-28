@@ -1,7 +1,6 @@
 import {
   MAX_QUOTE_CHARS,
   QUOTE_CUT_WORDS,
-  quotedAt,
   type ReplyQuote,
   type Transcript,
 } from "@clawtrate/core";
@@ -31,9 +30,6 @@ const OMIT =
 function passage(unit: HTMLElement, target: Range | ReplyQuote) {
   const spans: { node: Text; start: number; offset: number; length: number }[] = [];
   let text = "";
-  // The same words with each line break inside a paragraph as a space, as an app that draws it so
-  // quotes them (#6474).
-  let flat = "";
   let first = -1;
   let last = -1;
   let block: Element | null = null;
@@ -47,7 +43,6 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
       const parent = node.parentElement!;
       if (node instanceof HTMLBRElement && !node.closest(OMIT) && node.getClientRects().length) {
         text += "\n";
-        flat += "\n";
         continue;
       }
       if (
@@ -61,10 +56,7 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
       part.selectNodeContents(node);
       if (!part.getClientRects().length) continue;
       const current = parent.closest("p,pre,li,td,th,h1,h2,h3,h4,h5,h6,blockquote") ?? root;
-      if (block && current !== block && !text.endsWith("\n")) {
-        text += "\n";
-        flat += "\n";
-      }
+      if (block && current !== block && !text.endsWith("\n")) text += "\n";
       block = current;
       const selected = target instanceof Range && target.intersectsNode(node);
       const begin = selected && target.startContainer === node ? target.startOffset : 0;
@@ -78,23 +70,20 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
         const raw = token[0];
         const space = !pre && /^[ \n\t\r]/.test(raw);
         if (space && (!text || /[ \n]$/.test(text))) continue;
-        // Markdown keeps a soft break in a text node. Explicit breaks above stay lines.
-        const soft = space && /[\r\n]/.test(raw);
-        const shown = soft ? "\n" : space ? " " : raw;
+        const shown = space ? " " : raw;
         if (selected && begin < offset + raw.length && end > offset && end > begin) {
           if (first < 0) first = text.length + (space ? 0 : Math.max(0, begin - offset));
           last = text.length + (space ? 1 : Math.min(end - offset, raw.length));
         }
         spans.push({ node, start: text.length, offset, length: shown.length });
         text += shown;
-        flat += space ? " " : raw;
       }
     }
   }
   if (!(target instanceof Range)) {
     first = target.at;
     last = first + target.text.length;
-    if (!quotedAt(text, flat, target.text, first)) return null;
+    if (text.slice(first, last) !== target.text) return null;
   }
   if (first < 0 || !text.slice(first, last).trim()) return null;
   const start = spans.find((s) => s.start + s.length > first);
