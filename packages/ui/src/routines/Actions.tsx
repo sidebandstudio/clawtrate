@@ -71,6 +71,8 @@ export function useRoutineActions(
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [runs, setRuns] = useState<Record<string, RunNote>>({});
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  /** Each routine's last Run now press: only its answer says how Run now went. */
+  const presses = useRef(new Map<string, number>());
   /**
    * Run-now replies that only mean the gateway took the request: "Running" is
    * said when the run is seen on the routine, not on the reply alone.
@@ -153,6 +155,9 @@ export function useRoutineActions(
   /** Whether the run started. */
   const runNow = useCallback(
     async (routine: Routine, pastWeek = false): Promise<boolean> => {
+      const press = (presses.current.get(routine.id) ?? 0) + 1;
+      presses.current.set(routine.id, press);
+      clearTimeout(timers.current.get(routine.id));
       putRun(routine.id, { status: "starting" });
       let result: RoutineRunNow;
       try {
@@ -166,6 +171,8 @@ export function useRoutineActions(
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
       }
+      // A press from the menu can come while an earlier one waits: that one's answer says nothing.
+      if (presses.current.get(routine.id) !== press) return false;
       if (result.status === "started") {
         putRun(routine.id, null);
         queued.current.add(routine.id);

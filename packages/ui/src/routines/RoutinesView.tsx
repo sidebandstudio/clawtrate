@@ -1476,11 +1476,13 @@ export function RoutinesView({
               <Calendar
                 gateway={gateway}
                 routines={listed}
+                botId={nav.bot}
                 bots={bots}
                 days={SPAN_DAYS[mode]}
                 onDays={(days) => onNav({ ...nav, mode: SPAN_MODE[days] })}
                 now={now}
                 onOpen={openRoutine}
+                onOpenRun={(run) => onNav({ ...nav, routine: run.jobId, run })}
                 onAdd={admin ? onDay : null}
               />
             ) : (

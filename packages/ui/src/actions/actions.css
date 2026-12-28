@@ -581,7 +581,7 @@
   font-size: inherit;
 }
 
-.run-record .copy-words-warning {
+.copy-words-warning {
   position: absolute;
   color: var(--danger);
 }

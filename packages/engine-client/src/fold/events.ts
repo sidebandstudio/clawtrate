@@ -872,8 +872,15 @@ export const PROJECT: Record<string, Projector> = {
       messages: change(
         ended.messages,
         (message) =>
-          message.turnId === turnId && message.role === "bot" && message.status === "streaming",
-        (message) => ({ ...message, status: "whole" }),
+          message.turnId === turnId &&
+          ((message.role === "bot" && message.status === "streaming") ||
+            (message.answers?.turnId === turnId &&
+              message.answers.requestId === payload.answeredRequest &&
+              typeof payload.replyId === "string")),
+        (message) =>
+          message.answers && typeof payload.replyId === "string"
+            ? { ...message, answers: { ...message.answers, replyId: payload.replyId } }
+            : { ...message, status: "whole" },
       ),
     };
   },
@@ -1186,6 +1193,9 @@ export const PROJECT: Record<string, Projector> = {
       status: "answered",
       answer: event.payload.answer,
       answeredAt: event.occurredAt,
+      ...(event.payload.answeredBy != null && {
+        answeredBy: event.payload.answeredBy as NonNullable<AgentRequest["answeredBy"]>,
+      }),
     })),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>

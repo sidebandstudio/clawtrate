@@ -2610,7 +2610,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (there !== undefined && there !== payload.taskId)
           return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
       }
-      return { t: "result", id, ok: true, committed, sequence, made, at };
+      // A Run now is taken whether it starts a run or is skipped; a repeat answers from the first's
+      // events, and says nothing once the record no longer keeps them.
+      const ran =
+        kind === "checkin.run"
+          ? events.find(
+              (event) =>
+                event.kind === "checkin.ran" && event.payload.checkInId === payload.checkInId,
+            )
+          : undefined;
+      const runOutcome = (ran?.payload.run as { status?: unknown } | undefined)?.status;
+      return {
+        t: "result",
+        id,
+        ok: true,
+        committed,
+        sequence,
+        made,
+        at,
+        ...((runOutcome === "sent" || runOutcome === "skipped-busy") && { runOutcome }),
+      };
     } catch (error) {
       lastError = error;
       return { t: "result", id, ok: false, reason: "failed" };

@@ -964,8 +964,8 @@ export type BridgeCommand =
   | { type: "readUnreadRoutines" }
   /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
   | { type: "readRoutineHistory"; botId: string | null; offset: number }
-  /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
-  | { type: "readCalendarRuns"; from: number; to: number }
+  /** Every routine's runs, or one bot's, due from `from` to `to` (epoch ms), for the calendar. */
+  | { type: "readCalendarRuns"; from: number; to: number; botId?: string }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
   | {
       type: "readRunConversation";
@@ -4245,6 +4245,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readCalendarRuns",
         from: count(command.from, Number.MAX_SAFE_INTEGER, "time"),
         to: count(command.to, Number.MAX_SAFE_INTEGER, "time"),
+        ...(command.botId === undefined ? {} : { botId: botId(command.botId) }),
       };
     case "readBotRoutines":
       return { type: "readBotRoutines", botId: botId(command.botId) };

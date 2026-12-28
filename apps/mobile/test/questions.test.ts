@@ -19,6 +19,7 @@ import {
   type TranscriptBlock,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { approvalCard } from "../../../packages/engine-client/src/fold/cards.ts";
 import { answerTarget } from "../src/question-drafts.ts";
 import { homeModel, taskRows } from "../src/lists.ts";
 import { accessWords, phoneAccess } from "../src/presentation/access.ts";
@@ -260,6 +261,207 @@ describe("an engine's question once it is settled (F-113, F-302)", () => {
     expect(shape(rowsOf(transcript({ items, runs, questions: [engineCard({})] }), ENGINE))).toEqual(
       ["user", "bot", "question:turn-1:route"],
     );
+  });
+});
+
+describe("#6442: on the engine an open card waits with the run going on", () => {
+  const ENGINE = { ...ANSWERS, engine: true as const };
+  const ASKED = "turn-q:route";
+  const open = (id = ASKED, createdAt = 10) => card({ id, createdAt, raw: { kind: "question" } });
+  const LONG = "Here is the whole plan for Sunday, stop by stop. ".repeat(40);
+  /** `stopped` runs that each stopped after a message of yours, then your message that started the run going on. */
+  function chat(stopped: number, going: Partial<Run> = {}, extra: Partial<Transcript> = {}) {
+    const items = [];
+    const runs: Run[] = [];
+    for (let n = 1; n <= stopped; n++) {
+      const prompt = user(`s${n}`, `Plan stop ${n}`, items.length);
+      items.push(prompt);
+      runs.push(run("stopped", { id: `run-${n}`, anchorItemId: prompt.id, messageId: `s${n}` }));
+    }
+    const prompt = user("u", "And Sunday?", items.length);
+    items.push(prompt);
+    runs.push(run("waiting", { anchorItemId: prompt.id, messageId: "u", ...going }));
+    return transcript({ items, runs, questions: [open()], ...extra });
+  }
+  /** `chat` with the run's reply in history. */
+  const replied = (stopped: number, going: Partial<Run> = {}, extra: Partial<Transcript> = {}) => {
+    const t = chat(stopped, going, extra);
+    return { ...t, items: [...t.items, said("a", "Sunday starts at the lake.", t.items.length)] };
+  };
+  const placed = (t: Transcript, link: typeof LINK = LINK) =>
+    withQuestions(
+      withOutgoing(chatRows(TASK, t, "Otto", 0, link), t, link.connected, "Otto"),
+      t,
+      ENGINE,
+    ).map((row) =>
+      row.kind === "question"
+        ? `question:${row.id}`
+        : row.kind === "approval-card"
+          ? `approval:${row.card.status}`
+          : row.id.startsWith("live:")
+            ? "live"
+            : row.kind,
+    );
+
+  it("an earlier stopped run's ending never takes the run's question above the message that asked", () => {
+    expect(placed(replied(1))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("after several stopped runs, still after the run's own reply", () => {
+    expect(placed(replied(3))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "ending",
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("a run stopped with its question still open keeps it before its own ending, below an earlier stop", () => {
+    expect(placed(replied(1, { state: "stopped" }))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "ending",
+    ]);
+  });
+
+  it("an earlier stopped run's open question stays before that run's ending; the run going on asks at the end", () => {
+    const earlier = card({
+      id: "turn-1:route",
+      runId: "run-1",
+      createdAt: 5,
+      raw: { kind: "question" },
+    });
+    const t = { ...replied(1), questions: [earlier, open()] };
+    expect(placed(t)).toEqual([
+      "user",
+      "question:turn-1:route",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("a second question waits after the first, both with the run going on", () => {
+    const t = { ...replied(1), questions: [open(), open("turn-q:time", 20)] };
+    expect(placed(t).slice(-4)).toEqual([
+      "bot",
+      `question:${ASKED}`,
+      "question:turn-q:time",
+      "running",
+    ]);
+  });
+
+  it("in an ordinary chat, after what the run writes live", () => {
+    const items = [
+      user("c", "Plan Saturday", 0),
+      message("assistant", "c-reply:1", "Saturday is the lake.", { runId: "run-c" }),
+      user("u", "And Sunday?", 2),
+    ];
+    const t = transcript({
+      items,
+      runs: [
+        run("completed", { id: "run-c", anchorItemId: items[0]!.id, messageId: "c" }),
+        run("waiting", { anchorItemId: items[2]!.id, messageId: "u", text: "Sunday starts" }),
+      ],
+      questions: [open()],
+    });
+    expect(placed(t)).toEqual(["user", "bot", "user", "live", `question:${ASKED}`, "running"]);
+  });
+
+  it("a long reply written live comes before the question, not after it", () => {
+    const t = chat(0, { text: LONG });
+    expect(placed(t)).toEqual(["user", "live", `question:${ASKED}`, "running"]);
+    expect(placed(chat(2, { text: LONG })).slice(-3)).toEqual([
+      "live",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("ahead of a message that waits on the shelf, below an earlier stop", () => {
+    const t = replied(1, {}, { outbox: [waiter("held")] });
+    expect(placed(t)).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+      "outgoing",
+    ]);
+  });
+
+  it("while the link is down and once the chat is read again after the reconnect", () => {
+    const down = { connected: false, closed: false };
+    expect(placed(chat(1, { text: "Sunday starts at the lake." }), down)).toEqual([
+      "user",
+      "ending",
+      "user",
+      "live",
+      `question:${ASKED}`,
+      "running",
+    ]);
+    expect(placed(replied(1))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("an open approval waits with the question; a settled one keeps its place in its own stopped run", () => {
+    const approval = (id: string, turnId: string, status: "open" | "skipped") =>
+      approvalCard(
+        {
+          id,
+          createdAt: 5,
+          kind: "approval",
+          turnId,
+          taskId: KEY,
+          prompt: "Delete the old drafts",
+          options: [],
+          status,
+          answer: null,
+        },
+        "otto",
+      );
+    const t = replied(
+      1,
+      {},
+      {
+        approvals: [approval("ap-old", "run-1", "skipped"), approval("ap-now", RUN, "open")],
+      },
+    );
+    expect(placed(t)).toEqual([
+      "user",
+      "approval:denied",
+      "ending",
+      "user",
+      "bot",
+      "approval:pending",
+      `question:${ASKED}`,
+      "running",
+    ]);
   });
 });
 

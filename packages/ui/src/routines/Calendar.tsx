@@ -1,18 +1,20 @@
 // The Calendar tab (automation.md section 4, F-197): a day, three days or a week, in the viewer's
 // own time. A strip of the week's days, each with a dot for what it holds, then each day's list:
-// the runs the engine recorded that day and the times to come from each routine's next run on,
-// computed from its schedule. A routine that runs more than four times a day is one row on each
-// coming day it runs; its recorded runs are still listed. A day from today on can start a routine
-// that runs once on it.
+// the runs the engine recorded as due that day, each with how it went and opening that run, and
+// the times to come from each routine's next run on, computed from its schedule. A routine that
+// runs more than four times a day is one row on each coming day it runs; its recorded runs are
+// still listed. A day from today on can start a routine that runs once on it.
 
-import type { Bot, Routine } from "@clawtrate/core";
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { Bot, Routine, RoutineRun } from "@clawtrate/core";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Note } from "../bots/parts.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
+import { outcomeOf } from "./History.tsx";
 import { useKeyedRead } from "./read.ts";
 import {
   frequent,
@@ -32,8 +34,8 @@ type Chip = {
   key: string;
   routine: Routine;
   at: number;
-  past: boolean;
-  failed: boolean;
+  /** What ran then, as the engine recorded it. */
+  run?: RoutineRun;
   running: boolean;
   /** Due then, and waiting for its bot's folder since. */
   waits?: true;
@@ -48,7 +50,8 @@ function startOfDay(ms: number): number {
 function addDays(ms: number, days: number): number {
   const date = new Date(ms);
   date.setDate(date.getDate() + days);
-  return date.getTime();
+  // A day whose midnight the clocks skip starts at 1:00, and the day after it at midnight again.
+  return startOfDay(date.getTime());
 }
 
 /** "Today", else the day's whole name. */
@@ -146,21 +149,28 @@ function SpanSwitch({
 export function Calendar({
   gateway,
   routines,
+  botId,
   bots,
   days,
   onDays,
   now,
   onOpen,
+  onOpenRun,
   onAdd,
 }: {
   /** The engine the routines are from: a read for another is never shown. */
   gateway: string;
   routines: Routine[];
+  /** One bot's routines only: their runs are read from that bot's whole list. */
+  botId: string | null;
   bots: Bot[];
   days: CalendarDays;
   onDays: (days: CalendarDays) => void;
   now: number;
+  /** A time to come or a band: its routine. */
   onOpen: (id: string) => void;
+  /** A recorded run: that run, never its routine's editor. */
+  onOpenRun: (run: RoutineRun) => void;
   /** With admin access: a new routine that runs once on the day, from today on. */
   onAdd: ((day: number) => void) | null;
 }) {
@@ -174,61 +184,59 @@ export function Calendar({
     days === 3 ? columns : Array.from({ length: 7 }, (_, index) => addDays(weekOf(cursor), index));
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
-  const revision = routines.map((each) => `${each.id}:${each.lastRunAt}`).join(",");
+  const revision = routines
+    .map((each) => `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitingSessionKey}`)
+    .join(",");
   const bridge = useBridge();
-  // Read again for other dates, another engine's routines, or as routines run.
-  const [recorded, retry] = useKeyedRead(`${gateway}:${from}:${to}:${revision}`, () =>
-    bridge.invoke({ type: "readCalendarRuns", from, to }),
+  const { workMachines } = useClawtrateState();
+  // Read again for other dates, another engine's routines or bot, or as routines run and
+  // their runs end or wait for an answer.
+  const readKey = `${gateway}:${botId ?? ""}:${from}:${to}:${revision}`;
+  const [recorded, retry] = useKeyedRead(readKey, () =>
+    bridge.invoke({ type: "readCalendarRuns", from, to, ...(botId === null ? {} : { botId }) }),
   );
+  const read = recorded.status === "ready" ? recorded.value : null;
+  // Read from another list than the one shown, which changed meanwhile: not every run is here until
+  // the list is read again, and with it these runs.
+  const stale =
+    read !== null &&
+    (read.ids.length !== routines.length || routines.some((each) => !read.ids.includes(each.id)));
+  useEffect(() => {
+    if (stale) void bridge.invoke({ type: "refreshRoutines" });
+  }, [bridge, stale, read]);
+  const complete = read !== null && !read.partial && !stale;
   const byId = useMemo(() => new Map(routines.map((each) => [each.id, each])), [routines]);
   const viewer = viewerZone();
   const gridRef = useRef<HTMLDivElement>(null);
 
   const chips: Chip[] = [];
-  for (const run of recorded.status === "ready" ? recorded.value.runs : []) {
+  for (const run of read?.runs ?? []) {
     const routine = byId.get(run.jobId);
     if (!routine) continue;
-    chips.push({
-      key: runKey(run.jobId, run.runId, run.runAt),
-      routine,
-      at: run.runAt,
-      past: true,
-      failed: run.status === "error" || run.completion === "failed",
-      running: false,
-    });
+    // At the time it was due; still the run the engine decided on, by its id or when it fired.
+    const at = run.dueAt ?? run.runAt;
+    chips.push({ key: runKey(run.jobId, run.runId, run.runAt), routine, at, run, running: false });
   }
+  // A time drawn with what ran then isn't drawn again as running, waiting or to come.
+  const drawn = new Set(chips.map((chip) => `${chip.routine.id}:${chip.at}`));
+  const add = (chip: Chip) => {
+    if (!drawn.has(`${chip.routine.id}:${chip.at}`)) chips.push(chip);
+  };
   for (const routine of routines) {
     if (routine.runningAt !== null && routine.runningAt >= from && routine.runningAt < to)
-      chips.push({
+      add({
         key: runKey(routine.id, null, routine.runningAt),
         routine,
         at: routine.runningAt,
-        past: false,
-        failed: false,
         running: true,
       });
     const due = routine.nextRunAt;
     if (due !== null && due >= from && due < to)
       if (waitingSince(routine, ownerOf(bots, routine.botId), now) !== null)
-        chips.push({
-          key: `next:${routine.id}:${due}`,
-          routine,
-          at: due,
-          past: false,
-          failed: false,
-          running: false,
-          waits: true,
-        });
+        add({ key: `next:${routine.id}:${due}`, routine, at: due, running: false, waits: true });
     if (frequent(routine)) continue;
     for (const at of occurrences(routine, Math.max(from, now), to))
-      chips.push({
-        key: `next:${routine.id}:${at}`,
-        routine,
-        at,
-        past: false,
-        failed: false,
-        running: false,
-      });
+      add({ key: `next:${routine.id}:${at}`, routine, at, running: false });
   }
   chips.sort((a, b) => a.at - b.at || a.routine.name.localeCompare(b.routine.name));
   const chipsOn = (day: number) =>
@@ -312,12 +320,11 @@ export function Calendar({
           </button>
         </Note>
       ) : (
-        recorded.status === "ready" &&
-        recorded.value.partial && (
+        read !== null &&
+        !complete && (
           <Note testId="calendar-partial">
             <p>
-              <strong>Some runs on these days aren&apos;t shown.</strong> More ran then than
-              Clawtrate reads at once.
+              <strong>Some runs on these days aren&apos;t shown.</strong>
             </p>
           </Note>
         )
@@ -384,7 +391,7 @@ export function Calendar({
                 aria-labelledby={`${headId}-${dayIndex}`}
                 data-testid="calendar-day"
               >
-                {empty && <li className="r-free">Nothing scheduled.</li>}
+                {empty && complete && <li className="r-free">Nothing scheduled.</li>}
                 {bands.map((routine) => {
                   const bot = ownerOf(bots, routine.botId);
                   const words = `${scheduleWords(routine.schedule).text} · ${routine.name}`;
@@ -412,16 +419,13 @@ export function Calendar({
                 })}
                 {mine.map((chip) => {
                   const bot = ownerOf(bots, chip.routine.botId);
+                  const { run } = chip;
+                  const outcome = run && outcomeOf(run, awayWait(workMachines, run));
+                  const time = timeName(chip.at);
                   const waits = chip.waits ? `, waits for ${bot.name}'s folder` : "";
-                  const outcome = chip.running
-                    ? ", running"
-                    : chip.past
-                      ? chip.failed
-                        ? ", failed"
-                        : ", ran"
-                      : "";
+                  const state = outcome ? `, ${outcome.text}` : chip.running ? ", running" : "";
                   const later =
-                    !chip.past && !chip.running && mayStagger(chip.routine)
+                    !run && !chip.running && mayStagger(chip.routine)
                       ? ", may start up to 5 minutes later"
                       : "";
                   return (
@@ -430,33 +434,32 @@ export function Calendar({
                         type="button"
                         className="r-event r-occ"
                         data-testid="occurrence"
-                        data-past={chip.past || undefined}
-                        data-outcome={chip.failed ? "failed" : undefined}
+                        data-past={run !== undefined || undefined}
                         data-waits={chip.waits}
                         data-minute={wallMinutes(chip.at, viewer)}
-                        aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${timeName(chip.at)}${outcome}${waits}`}
-                        title={`${timeName(chip.at)}${later}${waits}`}
-                        onClick={() => onOpen(chip.routine.id)}
+                        aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${time}${state}${waits}`}
+                        title={outcome ? `${time}, ${outcome.text}` : `${time}${later}${waits}`}
+                        onClick={() => (run ? onOpenRun(run) : onOpen(chip.routine.id))}
                       >
                         <time className="r-event-time" dateTime={new Date(chip.at).toISOString()}>
                           {chip.running && (
                             <span className="glyph" data-state="working" aria-hidden="true" />
                           )}
-                          {timeName(chip.at)}
+                          {time}
                         </time>
                         <Avatar bot={bot} />
-                        <strong>{chip.routine.name}</strong>
-                        <small>
-                          {chip.failed ? (
-                            <span data-tone="danger">Failed</span>
-                          ) : chip.past ? (
-                            "Ran"
-                          ) : chip.waits ? (
-                            "Not run yet"
-                          ) : (
-                            bot.name
-                          )}
-                        </small>
+                        {outcome ? (
+                          // How it went goes under its name, whole, at every width.
+                          <span className="r-event-text">
+                            <strong>{chip.routine.name}</strong>
+                            <small data-tone={outcome.tone}>{outcome.text}</small>
+                          </span>
+                        ) : (
+                          <>
+                            <strong>{chip.routine.name}</strong>
+                            <small>{chip.waits ? "Not run yet" : bot.name}</small>
+                          </>
+                        )}
                         <ChevronIcon />
                       </button>
                     </li>

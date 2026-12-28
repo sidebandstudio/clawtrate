@@ -1245,6 +1245,8 @@ describe("migration 34", () => {
         used_account: 0,
         read_unproven: 0,
         files_before: null,
+        ran_model: null,
+        ran_effort: null,
       })),
     );
     // What names a turn still does, one that runs or waits included.
