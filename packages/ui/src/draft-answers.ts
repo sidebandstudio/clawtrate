@@ -4,7 +4,7 @@
 // it holds after the chat was left and after a restart. With nothing kept, the words are a message.
 // The answer to a question that asks for a secret isn't kept here but in `secret-draft.ts`.
 import { useCallback, useSyncExternalStore } from "react";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { onDropped, storage, typedHere } from "./kept-drafts.ts";
 
 /** Over words that are a message while a question could take them as its answer. */
 export const MEANT_WORDS = {
@@ -63,7 +63,10 @@ export function setDraftAnswers(key: string, question: string | null): void {
   store(key, question);
   tell();
 }
-/** Keeps it once more, as the storage has room again. */
+/**
+ * Keeps it once more: as the words are written, since another window may have kept its own there
+ * meanwhile, and as the storage has room again.
+ */
 export function storeDraftAnswers(key: string): void {
   const known = here.get(key);
   if (known !== undefined) store(key, known);
@@ -77,13 +80,20 @@ export function boxEmptied(key: string, question: string | null): void {
   empty.set(key, question);
   tell();
 }
-/** Something is in the box of `key`: it is for what the box was for while it was empty. */
+/**
+ * Something is in the box of `key`: it is for what the box was for while it was empty. Of words the
+ * box was drawn with, what is kept with them then holds, whatever another window keeps later.
+ */
 export function boxBegun(key: string): void {
   const question = empty.get(key);
   if (question !== undefined) setDraftAnswers(key, question);
+  else if (!here.has(key)) here.set(key, draftAnswers(key));
 }
-/** The box of `key` is no longer drawn. */
-export const boxLeft = (key: string): void => void empty.delete(key);
+/** The box of `key` is no longer drawn. Words not written here are read again, and this with them. */
+export function boxLeft(key: string): void {
+  empty.delete(key);
+  if (!typedHere(key)) here.delete(key);
+}
 
 /** The draft of `from` went to `to` (`followDraft`), beside another one there or not. */
 export function moveDraftAnswers(from: string, to: string, beside: boolean): void {

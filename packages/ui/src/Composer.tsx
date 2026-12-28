@@ -1077,6 +1077,7 @@ export function Composer({
       setTextState(next);
       const home = homeToWrite();
       writeWords(home, next, how);
+      storeDraftAnswers(home);
       draftWritten(home);
     },
     [homeToWrite],
@@ -1800,6 +1801,7 @@ export function Composer({
       const { answers, begun } = at.current;
       if (draft.trim() === "") setDraftAnswers(home, begun);
       writeWords(home, text, { answers, ...(answers === null && { mixed: true }) });
+      storeDraftAnswers(home);
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
@@ -2035,6 +2037,8 @@ export function Composer({
   /** The person says that the words in the box are the answer after all. */
   const makeAnswer = () => {
     setQueueFor(null);
+    // With these words, as another window may keep its own there by now.
+    setText(text, { answers: null });
     setDraftAnswers(homeToWrite(), boxAsks);
   };
   /** And sends them as that. What can't go stays in the box, as the answer. */

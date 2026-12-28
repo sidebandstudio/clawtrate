@@ -342,6 +342,41 @@ test("#6328: Send as the answer sends the words in the box as the answer, and no
   await expect(shelf(page)).toHaveCount(0);
 });
 
+test("#6328: a message typed on in one window while another begins the answer waits as a message after a reload, and the other one answers", async ({
+  page,
+  browser,
+}) => {
+  await newBot(page, "Toadflaxwort");
+  const second = await page.context().newPage();
+  await second.goto(URL);
+  await botRow(second, "Toadflaxwort").click();
+  await expect(field(second)).toBeEnabled();
+  await field(page).fill("Also keep the seedlings");
+  await askedElsewhere(browser, "Toadflaxwort");
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await expect(second.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
+  await expect(field(second)).toHaveValue("");
+  await field(second).fill("The herb bed");
+  await field(page).fill("Also keep the seedlings warm.");
+
+  await page.goto(URL);
+  await botRow(page, "Toadflaxwort").click();
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await expect(field(page)).toHaveValue("Also keep the seedlings warm.");
+  await expect(page.getByTestId("as-message")).toBeVisible();
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+  await expect(shelf(page).filter({ hasText: "Also keep the seedlings warm." })).toHaveCount(1);
+  await expect(card).toHaveAttribute("data-state", "pending");
+
+  await expect(second.getByTestId("as-message")).toHaveCount(0);
+  await field(second).press("Enter");
+  await expect(said(page, "The herb bed")).toHaveCount(1);
+  await expect(said(page, WATERED)).toHaveCount(1);
+  await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
+});
+
 test("F-468: Send works at once after Stop and the question still takes an answer", async ({
   page,
 }) => {

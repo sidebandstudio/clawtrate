@@ -8,7 +8,7 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -70,11 +70,28 @@ const LISTED: ThreadLinks = {
   tasks: [{ key: "t9", botId: "ada", title: "Beds", updatedAt: 1 }],
 };
 let boxes = 0;
+const HERE = { Composer, BridgeProvider, ThreadLinksContext };
+/** A window of the app: the modules as it loads them, over the one storage. Also one loaded again. */
+async function openWindow(): Promise<typeof HERE> {
+  vi.resetModules();
+  const { Composer } = await import("../src/Composer.tsx");
+  const { BridgeProvider } = await import("../src/bridge.tsx");
+  const { ThreadLinksContext } = await import("../src/ThreadLink.tsx");
+  return { Composer, BridgeProvider, ThreadLinksContext };
+}
 /** One composer of the chat `task` over `record`. `refuse` refuses what it sent last. */
 async function box(
   record: Record_,
-  more: { gateway?: string; task?: string; queueSends?: boolean; tasks?: string[] } = {},
+  more: {
+    gateway?: string;
+    task?: string;
+    queueSends?: boolean;
+    tasks?: string[];
+    /** The window it is drawn in. */
+    on?: typeof HERE;
+  } = {},
 ) {
+  const { Composer, BridgeProvider, ThreadLinksContext } = more.on ?? HERE;
   const { gateway = `engine:meant-${++boxes}`, task = "t1", queueSends = true, tasks = [] } = more;
   const sent: BridgeCommand[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true, queueSends };
@@ -467,4 +484,56 @@ it("#6328: what a new bot's chat holds is for the same once that chat is listed"
     else await goesAsMessage(on, "The north one");
     await on.end();
   }
+});
+
+it("#6328: a message typed on in one window while another begins the answer is a message still, once its window is loaded again", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const a = await box(working, { gateway, on: await openWindow() });
+  const b = await box(working, { gateway, on: await openWindow() });
+  await a.type(BEGUN);
+  await a.show(asked);
+  await b.show(asked);
+  await b.type("The north one");
+  await a.type(`${BEGUN} beans`);
+  await a.end();
+  const again = await box(asked, { gateway, on: await openWindow() });
+  await goesAsMessage(again, `${BEGUN} beans`);
+  await answers(b, "The north one");
+  await again.end();
+  await b.end();
+});
+
+it("#6328: an answer typed on in one window while another begins a message is the answer still, once its window is loaded again", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const a = await box(working, { gateway, on: await openWindow() });
+  const b = await box(asked, { gateway, on: await openWindow() });
+  await b.type("The north");
+  // This window hasn't heard of the question yet.
+  await a.type(BEGUN);
+  await b.type("The north one");
+  await b.end();
+  const again = await box(asked, { gateway, on: await openWindow() });
+  await answers(again, "The north one");
+  await a.show(asked);
+  await goesAsMessage(a);
+  await again.end();
+  await a.end();
+});
+
+it("#6328: a message a window was loaded with stays one there as another window begins the answer, and the chat opened again shows that answer as one", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const b = await box(working, { gateway, on: await openWindow() });
+  const first = await box(working, { gateway, on: await openWindow() });
+  await first.type(BEGUN);
+  await first.end();
+  const a = await box(asked, { gateway, on: await openWindow() });
+  await b.show(asked);
+  await b.type("The north one");
+  await a.show(asked);
+  expect([a.value(), a.says(), a.sendName()]).toEqual([BEGUN, LINE, "Send when it's done"]);
+  // Nothing was typed in this window, so what the other one keeps is what is there now.
+  await a.reopen();
+  await answers(a, "The north one");
+  await a.end();
+  await b.end();
 });
