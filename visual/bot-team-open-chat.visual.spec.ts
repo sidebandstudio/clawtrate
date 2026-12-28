@@ -80,6 +80,18 @@ const slackWaits = (page: Page, botId: string) =>
       return { ...state, tasksByBot: { ...state.tasksByBot, [botId]: [own, like!, ...rest] } };
     });
   }, botId);
+/** The team with these bots from now on, the first of them its lead. */
+const teamNow = (page: Page, botIds: string[]) =>
+  page.evaluate((botIds) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      botTeams: state.botTeams!.map((team) => ({
+        ...{ ...team, leadBotId: botIds[0]! },
+        members: botIds.map((botId) => ({ botId, role: "" })),
+      })),
+    }));
+  }, botIds);
 /** The engine's connection or team, changed as the client would set it. */
 const change = (page: Page, what: "other-route" | "older") =>
   page.evaluate((what) => {
@@ -497,6 +509,20 @@ test.describe("a team's open chat", () => {
     await expect(chat(page)).toContainText(
       "Otto wasn't given what was said here: it joined the team after this chat began.",
     );
+  });
+
+  test("#6678: an earlier Team chat marks the lead and the helper that left the team, and still says what each does there", async ({
+    page,
+  }) => {
+    await open(page, "closing");
+    await teamNow(page, ["marlow", "ada"]);
+    await box(page).focus();
+    await page.keyboard.type("@");
+    await expect(page.getByTestId("composer-menu-row")).toHaveText([
+      /^@Pip\s*Not in this team\. Still leads here, and answers when nobody is named/,
+      /^@Otto\s*Not in this team\. Only Otto answers/,
+      /^@Marlow\s*Only Marlow answers/,
+    ]);
   });
 
   test('#4322: with a skill chosen, "@" is the list of every chat, and the message goes to the lead', async ({

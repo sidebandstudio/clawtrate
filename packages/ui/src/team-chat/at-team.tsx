@@ -9,6 +9,7 @@ export type OpenChatBox = { botIds: readonly string[]; empty: boolean };
 
 export const TEAM_BOX_WORDS = {
   leads: "Leads, and answers when nobody is named",
+  stillLeads: "Still leads here, and answers when nobody is named",
   only: (bot: string) => `Only ${bot} answers`,
   goesTo: (bot: string) => `Only ${bot} answers. Any bot on the team may see messages here.`,
   first: (lead: string) =>
@@ -22,8 +23,8 @@ export const TEAM_BOX_WORDS = {
 } as const;
 
 /**
- * "@" there: the chat's own bots, whatever the bot at hand may message; then, once typed, tasks. A
- * helper no longer on the team (`members`) still answers in this chat, and is marked.
+ * "@" there: the chat's own bots, whatever the bot at hand may message; then, once typed, tasks. One
+ * no longer on the team (`members`) still leads or answers in this chat, and is marked.
  */
 export function teamAtRows(
   rows: readonly MenuRow[],
@@ -36,9 +37,12 @@ export function teamAtRows(
     const bot = bots.find((each) => each.id === botId);
     if (!bot) return [];
     const { name } = bot;
-    const only = TEAM_BOX_WORDS.only(name);
-    const helps = members.includes(botId) ? only : `${TEAM_BOX_WORDS.outside}. ${only}`;
-    const description = at === 0 ? TEAM_BOX_WORDS.leads : helps;
+    const { leads, stillLeads, only, outside } = TEAM_BOX_WORDS;
+    const description = members.includes(botId)
+      ? at === 0
+        ? leads
+        : only(name)
+      : `${outside}. ${at === 0 ? stillLeads : only(name)}`;
     return [{ kind: "bot", name, description, insert: `@${name}`, botId }];
   });
   return [...team, ...(query === "" ? [] : rows.filter((row) => row.kind !== "bot"))];

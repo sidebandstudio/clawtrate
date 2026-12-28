@@ -49,6 +49,21 @@ describe("the words of a bot team's open chat", () => {
     expect(listed("s").at(-1)).toEqual(["Seed order", undefined]);
   });
 
+  it('#6678: "@" in an earlier Team chat marks who left the team, the lead too, and says it still leads there', () => {
+    const bots = ["june", "pip"].map((id) => ({ id, name: name(id) }) as Bot);
+    const listed = (members: string[]) =>
+      teamAtRows([], ["pip", "june"], members, bots, "").map((row) => row.description);
+    expect(listed(["otto"])).toEqual([
+      "Not in this team. Still leads here, and answers when nobody is named",
+      "Not in this team. Only June answers",
+    ]);
+    // One that only leads no more is on the team.
+    expect(listed(["june", "pip"])).toEqual([
+      "Leads, and answers when nobody is named",
+      "Only June answers",
+    ]);
+  });
+
   it("#4322: says who needs you first, then who works, then what is done, and nothing of a lead that waits", () => {
     const all = { pip: "waiting", june: "answered", otto: "needs", wren: "working" } as const;
     expect(atWorkSaid(work(all), name)).toBe("Otto needs you. Wren is working. June has answered.");
