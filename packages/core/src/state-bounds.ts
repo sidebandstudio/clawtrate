@@ -900,13 +900,16 @@ const execDetail = object<ExecApprovalDetail>()({
   runsOn: ENUM,
   systemRunPlan: json(MAX_RECORD_CHARS),
 });
+type ToBot = NonNullable<PluginApprovalDetail["toBot"]>;
 const pluginDetail = object<PluginApprovalDetail>()({
   title: text(MAX_APPROVAL_FIELD_CHARS),
   description: text(MAX_APPROVAL_FIELD_CHARS),
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile),
-  toBot: json(MAX_RECORD_CHARS),
+  toBot: object<ToBot>()({
+    chat: object<NonNullable<ToBot["chat"]>>()({ messages: NUMBER, part: FLAG }),
+  }),
   severity: NAME,
   pluginId: NAME,
   toolName: ID,

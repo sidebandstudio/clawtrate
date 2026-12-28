@@ -461,3 +461,10 @@ it("#5680: the name ssh reaches a computer by is kept whole at its longest, and 
     name: longest,
   });
 });
+
+it("#6674: the approval keeps how much of the chat goes with a bot’s message", () => {
+  for (const toBot of [{}, { chat: { messages: 1 } }, { chat: { messages: 12, part: true } }]) {
+    const kept = enforce(APPROVAL, { plugin: { toBot } });
+    expect(kept.plugin.toBot).toEqual(toBot);
+  }
+});
