@@ -1064,6 +1064,7 @@ describe("the hook before each tool is used, when asking", () => {
   ];
 
   it("#4187: in a session kept to the bot's folder one of the program's own helpers starts with no card, for a helper too", async () => {
+    nothingAbove();
     const at = folder();
     const { asks } = keptToFolder(at);
     const every = askingEveryTime(at).asks;
@@ -1110,6 +1111,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a helper asks before it starts while the bot's folder or one above has a folder of agents or is a git repository, or that can't be told", async () => {
+    nothingAbove();
     const places: [string, (root: string, at: string) => void][] = [
       ["its own", (_, at) => mkdirSync(join(at, ".claude", "agents"), { recursive: true })],
       ["one above", (root) => mkdirSync(join(root, ".claude", "agents"), { recursive: true })],
@@ -1230,6 +1232,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: each tool on that list asks or is left to the program as before, and the engine's own are never refused by it", async () => {
+    nothingAbove();
     const at = folder();
     const { asks, stand } = keptToFolder(at);
     mkdirSync(join(at, ".claude", "skills", "menus"), { recursive: true });

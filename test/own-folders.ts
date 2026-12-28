@@ -4,9 +4,12 @@
 // doesn't hold the bot's folder that search goes on to the root of the disk. Where the temporary
 // folder lies below the person's own home, as on Windows, it passes through that home.
 //
-// Vitest loads this before each test file. A look at such a file above the temporary folder finds
-// nothing, whatever is there, and the test that did it fails with the path. Nothing of the file is
-// read, so none of it can be in a test's result or output.
+// Vitest loads this before each test file. A look at such a file by its path, above the temporary
+// folder, finds nothing, whatever is there, and the test that did it fails with the path. Nothing of
+// the file is read, so none of it can be in a test's result or output.
+//
+// It covers the calls the app looks with: `ASYNC` and `SYNC` below. It doesn't see another call of
+// `node:fs`, a link in the temporary folder that leads above it, or what a program a test starts reads.
 import fs, { realpathSync } from "node:fs";
 import promises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -24,6 +27,14 @@ const NAMES: ReadonlySet<string> = new Set([
   "CLAUDE.md",
 ]);
 const ASYNC = ["lstat", "open", "readdir", "readFile", "readlink", "realpath", "stat"] as const;
+const SYNC = [
+  "existsSync",
+  "lstatSync",
+  "openSync",
+  "readdirSync",
+  "readFileSync",
+  "statSync",
+] as const;
 
 type Call = (path: unknown, ...rest: unknown[]) => unknown;
 
@@ -32,10 +43,13 @@ const isWithin = (folder: string, path: string): boolean => {
   return !isAbsolute(rest) && rest.split(sep)[0] !== "..";
 };
 
-/** Where `folder` leads, or itself where it isn't there. */
+/**
+ * Where `folder` leads, or itself where it isn't there. By the system's own call, as the search does:
+ * the other one keeps a Windows short name, such as `LONGNA~1`, as it is spelled.
+ */
 function real(folder: string): string {
   try {
-    return realpathSync(folder);
+    return realpathSync.native(folder);
   } catch {
     return folder;
   }
@@ -60,7 +74,7 @@ const SHARED = process.platform === "win32" ? [] : ["/tmp/a-test"];
 
 /** From now on nothing of an instruction file above `folder` is found, and each look is kept. */
 export function keepBelow(folder: string): { looks: string[]; restore: () => void } {
-  const roots = [folder, realpathSync(folder), ...SHARED];
+  const roots = [folder, real(folder), ...SHARED];
   const looks: string[] = [];
   const refused = (given: unknown): string | undefined => {
     if (typeof given !== "string" && !(given instanceof URL)) return undefined;
@@ -69,24 +83,39 @@ export function keepBelow(folder: string): { looks: string[]; restore: () => voi
     looks.push(path);
     return path;
   };
-  const calls = promises as unknown as Record<(typeof ASYNC)[number], Call>;
-  const before = ASYNC.map((name) => [name, calls[name]] as const);
-  for (const [name, call] of before)
-    calls[name] = (given, ...rest) => {
-      const path = refused(given);
-      if (path === undefined) return call(given, ...rest);
-      const error = new Error(`ENOENT: no such file or directory, ${name} '${path}'`);
-      return Promise.reject(Object.assign(error, { code: "ENOENT" }));
-    };
-  const sync = fs as unknown as { existsSync: Call };
-  const { existsSync } = sync;
-  sync.existsSync = (given) => refused(given) === undefined && existsSync(given);
+  const undo: (() => void)[] = [];
+  /** Has each of these calls answer with `absent` for such a path, and as before for any other. */
+  const replace = (
+    from: unknown,
+    names: readonly string[],
+    absent: (name: string, missing: Error, options: unknown) => unknown,
+  ) => {
+    const calls = from as Record<string, Call>;
+    for (const name of names) {
+      const call = calls[name]!;
+      calls[name] = (given, ...rest) => {
+        const path = refused(given);
+        if (path === undefined) return call(given, ...rest);
+        const missing = new Error(`ENOENT: no such file or directory, ${name} '${path}'`);
+        return absent(name, Object.assign(missing, { code: "ENOENT" }), rest[0]);
+      };
+      undo.push(() => {
+        calls[name] = call;
+      });
+    }
+  };
+  replace(promises, ASYNC, (_name, missing) => Promise.reject(missing));
+  replace(fs, SYNC, (name, missing, options) => {
+    if (name === "existsSync") return false;
+    if ((options as { throwIfNoEntry?: boolean } | undefined)?.throwIfNoEntry === false)
+      return undefined;
+    throw missing;
+  });
   syncBuiltinESMExports();
   return {
     looks,
     restore: () => {
-      for (const [name, call] of before) calls[name] = call;
-      sync.existsSync = existsSync;
+      for (const each of undo) each();
       syncBuiltinESMExports();
     },
   };

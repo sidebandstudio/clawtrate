@@ -26,6 +26,7 @@ import { KEPT_TOOLS } from "../../src/claude/asks.ts";
 import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
+import { nothingAbove } from "../../../../test/own-folders.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { claude, OWN, saysVersion } from "./harness.ts";
 
@@ -604,6 +605,7 @@ describe("a session kept to the bot's folder", () => {
   };
   /** Such a session, whose program says `frames` before its first turn. */
   const kept = async (p: Program, frames: readonly unknown[] = [first(LIST)], more = {}) => {
+    nothingAbove();
     const opened = await open(p, {
       cwd: tempDir("claude-helpers-"),
       permissionMode: "ask",
