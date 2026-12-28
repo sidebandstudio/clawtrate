@@ -558,6 +558,8 @@ export type Run = {
   /** True once the gateway has named this run. */
   bound: boolean;
   state: RunState;
+  /** The engine says this finished run received a routine brief and posted none. */
+  noBrief?: true;
   /** Who started it: this client, another client or the gateway, or only known from history. */
   origin: "local" | "gateway" | "history";
   /** The outgoing message that started it, while it is in the outbox. */
@@ -589,6 +591,8 @@ export type Run = {
   /** Latest preparation phase from `chat` status or `agent` run_status events. */
   phase: string | null;
   model: string | null;
+  /** An engine run's own effort. Null when the program gave none, absent on legacy runs. */
+  reportedEffort?: string | null;
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */

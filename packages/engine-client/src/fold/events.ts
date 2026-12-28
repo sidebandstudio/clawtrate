@@ -10,6 +10,7 @@ import {
   MAX_SERVICE_NAME_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
+  runReport,
   serviceOfCall,
   type AgentRequest,
   type AskedFile,
@@ -315,6 +316,17 @@ const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): T
   ...record,
   turns: change(record.turns, (turn) => turn.id === id, edit),
 });
+
+/** A new attempt replaces the previous request, even when it asks for the default. */
+function attempt(
+  { model: _model, ranModel: _ran, ranEffort: _effort, ...turn }: Turn,
+  payload: Payload,
+): Turn {
+  return {
+    ...turn,
+    ...(typeof payload.model === "string" && { model: payload.model }),
+  };
+}
 
 /** A failed turn's retry as it stands from here on. */
 const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<TurnRetry>) =>
@@ -721,15 +733,18 @@ export const PROJECT: Record<string, Projector> = {
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>
-    editTurn(record, text(event.payload, "turnId"), (turn) => ({
-      ...turn,
-      status: "running",
-      startedAt: event.occurredAt,
-      canSteer: event.payload.canSteer === true,
-      ...ranOn(event.payload, turn),
-      ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
-      handed: handedBy(event.payload, turn),
-    })),
+    editTurn(
+      record,
+      text(event.payload, "turnId"),
+      ({ subscriptionId: _subscription, ...turn }) => ({
+        ...attempt(turn, event.payload),
+        status: "running",
+        startedAt: event.occurredAt,
+        canSteer: event.payload.canSteer === true,
+        ...ranOn(event.payload, turn),
+        handed: handedBy(event.payload, turn),
+      }),
+    ),
   // Begun on a machine whose link went before its message was given: it waits for that machine
   // again, as a message sent while it was away does, and nothing of it ran.
   "turn.requeued": (record, event) =>
@@ -749,10 +764,11 @@ export const PROJECT: Record<string, Projector> = {
     const earlier = Object.values(record.live).filter(
       (piece) => piece.turnId === turnId && !piece.messageId.startsWith(own),
     );
-    if (earlier.length === 0) return record;
+    const resumed = editTurn(record, turnId, (turn) => attempt(turn, event.payload));
+    if (earlier.length === 0) return resumed;
     const live = { ...record.live };
     for (const piece of earlier) delete live[piece.messageId];
-    return { ...record, live };
+    return { ...resumed, live };
   },
   // What a restart did to the turn, told on its own: a put-back turn its agent took again.
   "turn.recovery": (record, event) =>
@@ -828,9 +844,10 @@ export const PROJECT: Record<string, Projector> = {
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
-    const ended = editTurn(record, turnId, (turn) => ({
+    const ended = editTurn(record, turnId, ({ ranModel: _model, ranEffort: _effort, ...turn }) => ({
       ...turn,
       status: payload.status as Turn["status"],
+      ...(payload.status === "finished" && payload.noBrief === true && { noBrief: true as const }),
       endedAt: event.occurredAt,
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),
@@ -842,6 +859,7 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
+      ...runReport(payload.ranModel, payload.ranEffort),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),

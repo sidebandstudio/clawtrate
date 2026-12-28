@@ -572,6 +572,10 @@
   color: var(--text-faint);
 }
 
+.run-record > span {
+  overflow-wrap: anywhere;
+}
+
 /* "Copy run id": quiet words at the line's own size. Pulled back by their padding, the words start
    where the record does when alone or wrapped, and sit the line's gap after the dot. */
 .run-record .button.copy-words {

@@ -37,6 +37,7 @@ import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
+  runReport,
   serviceOfCall,
   type ReferenceRead,
   type RequestAction,
@@ -137,6 +138,7 @@ export const toTurn = (row: Row): Turn => ({
   resetsAt: orNull(row.resets_at, Number),
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
   ...(row.model == null ? {} : { model: String(row.model) }),
+  ...runReport(row.ran_model, row.ran_effort),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),
@@ -1234,7 +1236,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     const turnId = value(event, "turnId");
     db.prepare(
       `UPDATE turns SET status = ?, ended_at = ?, failure_kind = ?, failure_message = ?,
-         failure_detail = ?, failure_choice = ?, resets_at = ?, stop_reason = ? WHERE id = ?`,
+         failure_detail = ?, failure_choice = ?, resets_at = ?, stop_reason = ?,
+         ran_model = ?, ran_effort = ? WHERE id = ?`,
     ).run(
       value(event, "status"),
       event.occurredAt,
@@ -1244,6 +1247,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       orNullValue(event, "failureChoice") as string | null,
       orNullValue(event, "resetsAt") as number | null,
       event.payload.stopReason === "limit" ? "limit" : null,
+      orNullValue(event, "ranModel") as string | null,
+      orNullValue(event, "ranEffort") as string | null,
       turnId,
     );
     // Its program ended by itself: what waits in the task doesn't go at once (`recovery.ts`). One

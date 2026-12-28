@@ -118,6 +118,8 @@ export interface RunTurn {
   failureMessage?: string;
   startedAt: number | null;
   endedAt: number | null;
+  /** It finished, was handed the routine's brief and stored none. Absent where that isn't known. */
+  noBrief?: true;
   /**
    * The opening of the bot's last reply in the turn, on one line and cut to `PREVIEW_MAX_CHARS` as
    * a task's preview is; absent when it has none with words.
