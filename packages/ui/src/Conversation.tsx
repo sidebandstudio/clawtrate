@@ -3577,7 +3577,7 @@ export function Conversation({
     body = (
       <TaskTranscript
         key={task.key}
-        task={task}
+        task={teamTitle ? { ...task, title: teamTitle } : task}
         bot={bot}
         state={transcriptState ?? "empty"}
         status={transcript?.status}

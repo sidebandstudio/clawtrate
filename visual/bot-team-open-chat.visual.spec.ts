@@ -183,6 +183,84 @@ for (const size of [WIDE, PHONE]) {
       await pictureOnly(page).toHaveScreenshot(`bot-team-name-dark-${size.name}.png`);
     });
 
+    test("#6796: after a rename the old name opens and writes to the other team only", async ({
+      page,
+    }) => {
+      await open(page, "closing");
+      const renamed = "Tours";
+      const other = "agent:pip:second";
+      const heading = page.getByTestId("team-heading");
+      const sheet = page.getByTestId("who-can-see");
+      const check = async (name: string) => {
+        await expect(heading.locator(".title-pill-name")).toHaveText(name);
+        await expect(heading).toHaveAccessibleName(`${name}, Pip leads. Who can see this?`);
+        await expect(chat(page).locator("h1")).toHaveText(name);
+        await heading.click();
+        await expect(sheet.getByRole("list")).toHaveAccessibleName(`Bots in ${name}`);
+        await expect(sheet.getByText(`Bots in ${name}`, { exact: true })).toBeVisible();
+        await sheet.getByRole("button", { name: "Done" }).click();
+      };
+      await expect(heading.locator(".title-pill-name")).toHaveText(TEAM);
+      await page.evaluate((name) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          botTeams: state.botTeams!.map((team) => ({ ...team, name, revision: team.revision + 1 })),
+        }));
+      }, renamed);
+      await check(renamed);
+      await page.evaluate(
+        ({ key, other, name, empty }) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => {
+            const team = state.botTeams![0]!;
+            const second = { ...team, id: "second", name, chatKey: other, revision: 1 };
+            const tasks = state.tasksByBot.pip!;
+            const first = tasks.find((task) => task.key === key)!;
+            const next = {
+              ...first,
+              key: other,
+              teamChat: { ...first.teamChat!, teamId: second.id },
+            };
+            return {
+              ...state,
+              botTeams: [second, team],
+              tasksByBot: { ...state.tasksByBot, pip: [next, ...tasks] },
+              transcripts: { ...state.transcripts, [other]: { ...empty, sessionKey: other } },
+            };
+          });
+        },
+        { key: TASK, other, name: TEAM, empty: SCENES.empty().scene().transcript },
+      );
+      await showList(page);
+      const row = (name: string) =>
+        page.getByTestId("task").and(page.getByRole("button", { name, exact: true }));
+      for (const [name, key] of [
+        [TEAM, other],
+        [renamed, TASK],
+      ] as const) {
+        await expect(row(name)).toHaveAttribute("data-key", key);
+        await expect(row(name).locator(".task-title")).toHaveText(name);
+      }
+      await pictureOnly(page).toHaveScreenshot(`bot-team-renamed-dark-${size.name}.png`);
+      await row(TEAM).click();
+      await check(TEAM);
+      await box(page).fill("Check the price.");
+      await box(page).press("Enter");
+      await expect.poll(() => sent(page, "sendMessage")).toMatchObject([{ key: other }]);
+      await showList(page);
+      await row(renamed).click();
+      await check(renamed);
+      await box(page).fill("Check the tour time.");
+      await box(page).press("Enter");
+      await expect
+        .poll(() => sent(page, "sendMessage"))
+        .toMatchObject([
+          { key: other, text: "Check the price." },
+          { key: TASK, text: "Check the tour time." },
+        ]);
+    });
+
     test("#6676: after a swap the shortcut and sidebar keep each chat's history and draft separate", async ({
       page,
     }) => {

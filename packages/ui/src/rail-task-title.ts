@@ -28,7 +28,7 @@ export function teamBotNames(
 
 /**
  * Use the same names in the sidebar, search and the open chat. Only chats that would read
- * alike need the bots they began with. A chat can also have a name of its own.
+ * alike need the bots they began with.
  */
 export function railTaskTitles(
   tasks: readonly Task[],
@@ -48,10 +48,8 @@ export function railTaskTitles(
   );
   const named = chats.map(({ task, chat, team }) => {
     const beside = chats.filter((each) => each.task !== task && each.chat.teamId === chat.teamId);
-    // Several chats may still carry the team's former name after a rename.
-    const title = task.title.trim();
-    const shared = beside.some((each) => each.task.title.trim() === title);
-    const name = title && !shared ? title : team?.name.trim() || title;
+    // A task can still carry the team's old name. Use it only where the team isn't listed.
+    const name = team?.name.trim() || task.title.trim();
     // After the lead, the bots another chat of the team hasn't: a full row cuts a name's end.
     const [lead, ...rest] = chat.botIds;
     const everywhere = (id: string) => beside.every((each) => each.chat.botIds.includes(id));

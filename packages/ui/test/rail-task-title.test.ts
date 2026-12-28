@@ -59,9 +59,17 @@ it("#6675: chats with the same bots say what else tells them apart", () => {
   expect(names([chat("a", pair), other], teams)).toEqual(["Parcel", "Returns"]);
 });
 
-it("#6675: a name the person gave a team chat stays, and a renamed team's chats still differ", () => {
+it("#6675: a chat keeps its title without a team record and follows the team when known", () => {
   const mine = chat("a", ["lark", "moss"], { title: "Friday count" });
-  expect(names([mine, chat("b", ["lark", "reed"])])).toEqual(["Friday count", "Parcel"]);
+  const tasks = [mine, chat("b", ["lark", "reed"])];
+  expect(names(tasks, [])).toEqual(["Friday count", "Parcel"]);
+  expect(names(tasks)).toEqual(["Parcel · Lark and Moss", "Parcel · Lark and Reed"]);
+  // The list also distinguishes two teams whose names read alike.
+  const other = chat("b", ["lark", "reed"], { teamId: "another" });
+  expect(names([mine, other], [team, { ...team, id: "another" }])).toEqual([
+    "Parcel · Lark and Moss",
+    "Parcel · Lark and Reed",
+  ]);
   // Both began under the team's earlier name.
   const both = [chat("a", ["lark", "moss"]), chat("b", ["lark", "reed"])];
   expect(names(both, [{ ...team, name: "Orders" }])).toEqual([
@@ -132,5 +140,74 @@ it("#6796: after a swap each row says who it reaches, by sight and to a screen r
   });
   await waitUntil(() => rows()[0]![0] === earlier, "the reply to move its row");
   expect(said()).toEqual(expected);
+  await act(async () => tree.unmount());
+});
+
+it("#6796: renaming a one-chat team frees its old name for another team with the same bots", async () => {
+  const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+  const me = await peer(address);
+  const lead = await bot(me, "Lark");
+  const helper = await bot(me, "Moss");
+  const at = stamp(me.client);
+  const settings = (name: string) => ({
+    ...{ name, goal: "", example: "", leadBotId: lead, route: "lead" as const },
+    members: [lead, helper].map((botId) => ({ botId, role: "" })),
+  });
+  const open = async () => {
+    const { teamId } = await me.apply({
+      ...{ type: "createBotTeam", team: settings("Parcel"), stamp: at },
+    });
+    const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: at });
+    const team = await until(me.client, (s) => s.botTeams?.find((t) => t.chatKey === key));
+    return { teamId, key, revision: team.revision };
+  };
+  const first = await open();
+  const tree = await drawRail(me);
+  await pressBot(tree, lead);
+  const rows = () => taskBlock(tree)!.findAllByProps({ "data-testid": "task" });
+  const labels = () =>
+    rows().map((row) => [
+      row.props["data-key"],
+      row.props["aria-label"],
+      textOf(row.findAllByProps({ className: "task-title" })[0]!),
+    ]);
+  expect(labels()).toEqual([[first.key, "Parcel", "Parcel"]]);
+  await act(async () => {
+    await me.apply({
+      type: "updateBotTeam",
+      ...{ teamId: first.teamId, revision: first.revision, team: settings("Orders"), stamp: at },
+    });
+    await until(me.client, (s) => s.botTeams?.some((t) => t.name === "Orders"));
+  });
+  expect(labels()).toEqual([[first.key, "Orders", "Orders"]]);
+  const second = await open();
+  await waitUntil(() => rows().length === 2, "both team chats");
+  expect(labels()).toEqual(
+    expect.arrayContaining([
+      [first.key, "Orders", "Orders"],
+      [second.key, "Parcel", "Parcel"],
+    ]),
+  );
+  for (const [name, chat] of [
+    ["Orders", first],
+    ["Parcel", second],
+  ] as const) {
+    const row = rows().find((row) => row.props["aria-label"] === name)!;
+    await act(async () => (row.props.onClick as () => void)());
+    const key = rows().find((row) => row.props["aria-current"])!.props["data-key"] as string;
+    expect(key).toBe(chat.key);
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (s) => s.transcripts[key]?.status === "ready");
+    await me.apply({
+      ...{ type: "sendMessage", key, text: `Count for ${name}`, mode: "auto", attachmentIds: [] },
+    });
+    await until(me.client, (s) =>
+      s.tasksByBot[lead]?.some((t) => t.key === key && t.status === "done"),
+    );
+    const state = me.client.state;
+    expect(state.tasksByBot[lead]?.find((t) => t.key === key)?.teamChat?.teamId).toBe(chat.teamId);
+    const sent = state.transcripts[key]!.items.filter((item) => item.role === "user");
+    expect(sent).toMatchObject([{ blocks: [{ kind: "text", text: `Count for ${name}` }] }]);
+  }
   await act(async () => tree.unmount());
 });

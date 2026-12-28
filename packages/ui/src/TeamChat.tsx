@@ -154,6 +154,9 @@ function WhoCanSee({
               whoMaySee(chat.botIds, members),
             )}
           </p>
+          <p className="b-group" aria-hidden="true" style={{ overflowWrap: "anywhere" }}>
+            Bots in <bdi>{team.name}</bdi>
+          </p>
           <ul className="team-who-bots" aria-label={`Bots in ${team.name}`}>
             {rows.map((row) => (
               <li key={row.botId}>
