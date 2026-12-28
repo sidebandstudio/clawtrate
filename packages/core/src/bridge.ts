@@ -1210,6 +1210,9 @@ export type BridgeCommand =
    * the named subscription of `agent` to sign in, as its account; absent, the agent's own.
    * `account`: the kind of account chosen, for an agent whose row has `signInAccounts`.
    * `ref`: the screen's own reference, so leaving it can stop only its own start.
+   * `attempt`: for one on the engine's own computer, a fresh UUID that becomes the sign-in's mark,
+   * where the agent's row has `signingInId`, or a named one's account `ownSigningInId`. A stop with
+   * one ends that sign-in or none.
    */
   | {
       type: "signInAgent";
@@ -1218,6 +1221,7 @@ export type BridgeCommand =
       profileId?: string;
       account?: SignInAccount;
       ref?: string;
+      attempt?: string;
     }
   | {
       type: "stopAgentSignIn";
@@ -1225,6 +1229,7 @@ export type BridgeCommand =
       away?: true;
       profileId?: string;
       ref?: string;
+      attempt?: string;
     }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
@@ -4812,7 +4817,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const named = account === undefined ? {} : { profileId: account };
       if (command.type === "sendAgentSignInCode")
         return { type: command.type, agent, code: secretText(command.code), ...named };
-      if (command.away !== true) return { type: command.type, agent, ...named };
+      if (command.away !== true)
+        return {
+          ...{ type: command.type, agent, ...named },
+          ...(command.attempt !== undefined && { attempt: id(command.attempt, "sign-in attempt") }),
+        };
       const ref = command.ref === undefined ? {} : { ref: id(command.ref, "sign-in reference") };
       if (command.type === "signInAgent" && command.account !== undefined) {
         const kind = command.account;

@@ -3390,6 +3390,8 @@ export interface SubscriptionSignIn {
   lastSignIn: SignInEnd | null;
   /** With `lastSignIn`, that sign-in's own mark, as its start gave it (#4119). */
   lastSignInId?: string | null;
+  /** As on an agent's row (#6713). */
+  signingInId?: string | null;
   /**
    * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
    * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
@@ -3712,6 +3714,11 @@ export interface ShellAgent {
    * Absent from an engine from before it.
    */
   lastSignInId?: string | null;
+  /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. An engine that sends it stops a
+   * sign-in by its mark alone (`agent.sign-in.stop` `{ attempt }`).
+   */
+  signingInId?: string | null;
   /**
    * Why the last look did not finish, while it is the last one: cut by its deadline or the
    * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be
