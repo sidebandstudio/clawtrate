@@ -16,6 +16,8 @@
 //   unreadruns=<n>     nobody opened Morning digest's last n runs, until it is kept
 //   routinefiles=on|lost   an engine that keeps a routine's files: every chat holds one Delivery.xlsx
 //                      and two Plan.pdf, and Morning digest keeps notes.csv, or lost it
+//   routinefiles=backup|backup-lost   Nightly backup check keeps one with a long name and Sizes.csv,
+//                      or lost Sizes.csv
 //   old=<n>            each routine's old runs left n chats, which can be settled at once
 //   calendar=fail|partial   the calendar's read fails, or says it is partial
 // With `access=admin` (accounts.ts) the routines can be changed, and:
@@ -88,8 +90,8 @@ export type RoutineParams = {
   old?: number;
   /** How many of Morning digest's last runs nobody opened, on an engine that can tell. */
   unreadRuns?: number;
-  /** An engine that keeps a routine's files; `lost`: Morning digest's is gone. */
-  files?: "on" | "lost" | null;
+  /** An engine that keeps a routine's files; `lost`: Morning digest's is gone. `backup`: see above. */
+  files?: "on" | "lost" | "backup" | "backup-lost" | null;
 };
 
 const oneOf = <T extends string>(value: string | null, options: readonly T[]): T | null =>
@@ -124,7 +126,7 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     botOmitted: Number(params.get("botomitted")) || 0,
     old: Number(params.get("old")) || 0,
     unreadRuns: Number(params.get("unreadruns")) || 0,
-    files: oneOf(params.get("routinefiles"), ["on", "lost"] as const),
+    files: oneOf(params.get("routinefiles"), ["on", "lost", "backup", "backup-lost"] as const),
   };
 }
 
@@ -259,6 +261,27 @@ const digestFile = (lost: boolean): RoutineFile => ({
   ...(lost ? { lost: true as const } : {}),
 });
 
+/** What Nightly backup check keeps with `routinefiles=backup`; with `backup-lost`, the second is gone. */
+const backupFiles = (lost: boolean): RoutineFile[] => [
+  {
+    id: "file-checklist",
+    name: `${"Overnight-backup-checklist-for-the-media-box-and-the-two-drives-in-the-garden-studio-".repeat(2)}final.xlsx`,
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    size: 48_000,
+  },
+  {
+    ...{ id: "file-sizes", name: "Sizes.csv", type: "text/csv", size: 3_100 },
+    ...(lost && { lost: true as const }),
+  },
+];
+/** The files a routine keeps as the fixture opens. */
+const firstFiles = ({ files }: RoutineParams): [id: string, files: RoutineFile[]][] =>
+  files === "backup" || files === "backup-lost"
+    ? [["routine-backup", backupFiles(files === "backup-lost")]]
+    : files
+      ? [[DIGEST, [digestFile(files === "lost")]]]
+      : [];
+
 /** What every chat holds with `routinefiles`, as the engine names them in an instruction. */
 function chatFilesNamed(now: number, text: string): RoutineFilesNamed {
   const file = (id: string, name: string, size: number, minutes: number): RoutineChatFile => ({
@@ -290,6 +313,7 @@ function chatFilesNamed(now: number, text: string): RoutineFilesNamed {
 
 export function fixtureRoutineList(now: number, params: RoutineParams): Routine[] {
   const lastDigest = at(now, NY, now > at(now, NY, 0, 8) ? 0 : -1, 8);
+  const files = new Map(firstFiles(params));
   // A bot past the 32 the client holds: its routine is listed under its id.
   const absent =
     params.state === "truncated"
@@ -312,8 +336,6 @@ export function fixtureRoutineList(now: number, params: RoutineParams): Routine[
       name: "Morning digest",
       schedule: schedule({ expr: "0 8 * * 1-5", tz: NY }),
       text: "Summarise the notes I added yesterday, and list anything I need to answer today.",
-      ...(params.files ? { fileIds: [digestFile(false).id] } : {}),
-      ...(params.files === "lost" ? { lostFiles: 1 } : {}),
       nextRunAt: nextWeekday8(now),
       lastRunAt: lastDigest,
       // As long as its run took (`run`).
@@ -399,7 +421,7 @@ export function fixtureRoutineList(now: number, params: RoutineParams): Routine[
       lastRunAt: now - 80 * MINUTE,
       lastStatus: "ok",
     }),
-  ];
+  ].map((each) => withoutRoutineFiles(withRoutineFiles(each, files.get(each.id))));
 }
 
 export function fixtureRoutines(now: number, params: RoutineParams): RoutinesState {
@@ -617,9 +639,7 @@ export function routineCommands(
   /** Creates in doubt whose write has not landed yet, by draft key. */
   const drafts = new Map<string, RoutineWhole>();
   /** The files each routine keeps: the state says only their ids. */
-  const files = new Map<string, RoutineFile[]>(
-    params.files ? [[DIGEST, [digestFile(params.files === "lost")]]] : [],
-  );
+  const files = new Map(firstFiles(params));
   /**
    * Each routine's recorded runs, newest first, as first read. A run record is
    * a fact: a later edit or Run now adds to it and never rebuilds it from the

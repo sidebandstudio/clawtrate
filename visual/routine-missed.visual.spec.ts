@@ -225,6 +225,65 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
     });
   });
 
+// The same check with files: a name far wider than the phone, and one of the two gone.
+for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
+  test.describe(`#6698: the files of a missed routine's review, ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), timezoneId: "UTC" });
+    const name = "Nightly backup check";
+    const long = `${"Overnight-backup-checklist-for-the-media-box-and-the-two-drives-in-the-garden-studio-".repeat(2)}final.xlsx`;
+    const openWith = async (page: Page, files: string) => {
+      const items = [missed(19, name, "routine-backup")];
+      await open(page, "dark", "this Mac", items, `&routines=on&routinefiles=${files}`);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          routines: {
+            ...state.routines,
+            routines: state.routines.routines.map((each) =>
+              each.id === "routine-backup"
+                ? { ...each, lastStatus: "skipped", lastSkip: "missed", lastError: null }
+                : each,
+            ),
+          },
+        }));
+      });
+    };
+
+    test("#6698: the review names the files its run is given, and a long name wraps inside it", async ({
+      page,
+    }) => {
+      await openWith(page, "backup");
+      await backupReview(page, name);
+      const review = page.getByTestId("run-review");
+      await expect(review.getByTestId("run-review-files")).toHaveText(`Files: ${long}, Sizes.csv`);
+      expect(
+        await review.evaluate(
+          (el) =>
+            el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth,
+        ),
+      ).toBe(true);
+      await expect(page.getByTestId("transcript")).toHaveScreenshot(
+        `routine-missed-files-dark-${size.name}.png`,
+      );
+    });
+
+    test("#6698: with a file missing the review names it and offers no Run now", async ({
+      page,
+    }) => {
+      await openWith(page, "backup-lost");
+      const review = page.getByTestId("run-review");
+      await expect(review.getByRole("status")).toHaveText(
+        "Sizes.csv is missing. This routine won't run until you choose it again.",
+      );
+      await expect(review.getByRole("button")).toHaveText(["Check again"]);
+      await expect(page.getByRole("button", { name: `Run now: ${name}` })).toHaveCount(0);
+      await expect(page.getByTestId("transcript")).toHaveScreenshot(
+        `routine-missed-file-gone-dark-${size.name}.png`,
+      );
+    });
+  });
+
 // Otto's plan, used up when the check came due: one line, and Run now once its reset has passed.
 for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
   test.describe(`#5276: a routine whose bot's plan was used up, ${size.name}`, () => {
