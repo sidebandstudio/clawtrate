@@ -56,7 +56,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           }
         }
         await expect(page.getByTestId("send")).toBeEnabled();
-        // So do the words, once there are any: a full disk takes neither (#6853).
+        // So do the words, once there are any (#6853).
         const words = page.locator(".composer .attachments-note");
         await expect(words).toHaveCount(0);
         if (why === "full") {

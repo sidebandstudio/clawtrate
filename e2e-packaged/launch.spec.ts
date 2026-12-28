@@ -272,13 +272,18 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On both, `chatOnScreen` says which chat is on screen, by its id, or none.
   // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
   // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
-  // screen, and opens the page of each in System Settings. Anything else here is a regression.
+  // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
+  // whether it could be written (#6853). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chatOnScreen",
     "chooseFolder",
     "computerKeys",
     "desktopUpdates",
+    "draftCopy",
+    "draftsAre",
+    "draftsChanged",
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
@@ -287,6 +292,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onAppSetting",
     "onChatLink",
     "onDifferentiateColor",
+    "onDraftCopyState",
     "onFullScreen",
     "onLowPower",
     "onMenuShortcut",
@@ -1448,6 +1454,8 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
     await expect(shown.getByTestId("composer-input")).toHaveValue(words);
     await expect(chips(shown)).toHaveText([/plan\.txt/]);
     await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+    // Nothing is left to show that it is the latest.
+    await expect(shown.getByText("This may be an older copy.")).toBeVisible();
     await shown.getByTestId("composer-input").press("Enter");
     const transcript = shown.getByTestId("transcript");
     await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);

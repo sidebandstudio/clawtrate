@@ -17,6 +17,7 @@ import type {
   ClawtrateState,
   DesktopNotifications,
   DraftCopyHost,
+  DraftCopyState,
   HostInfo,
   NoticeTarget,
   NotificationsSnapshot,
@@ -61,7 +62,7 @@ export type DesktopHostApi = {
   draftCopy: DraftCopyHost["draftCopy"];
   draftsAre: DraftCopyHost["draftsAre"];
   draftsChanged: DraftCopyHost["draftsChanged"];
-  onDraftsFull: DraftCopyHost["onDraftsFull"];
+  onDraftCopyState: DraftCopyHost["onDraftCopyState"];
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -332,10 +333,10 @@ const api: DesktopHostApi = {
   draftCopy: () => ipcRenderer.invoke("clawtrate:draft-copy"),
   draftsAre: (all) => ipcRenderer.send("clawtrate:drafts-are", all),
   draftsChanged: (changes, atOnce) => ipcRenderer.send("clawtrate:drafts-changed", changes, atOnce),
-  onDraftsFull(listener) {
-    const handler = (_event: IpcRendererEvent, full: unknown) => listener(full === true);
-    ipcRenderer.on("clawtrate:drafts-full", handler);
-    return () => ipcRenderer.removeListener("clawtrate:drafts-full", handler);
+  onDraftCopyState(listener) {
+    const handler = (_event: IpcRendererEvent, state: DraftCopyState) => listener(state);
+    ipcRenderer.on("clawtrate:draft-copy-state", handler);
+    return () => ipcRenderer.removeListener("clawtrate:draft-copy-state", handler);
   },
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),

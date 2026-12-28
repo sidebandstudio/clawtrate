@@ -1452,8 +1452,8 @@ async function startInterface(): Promise<void> {
   // Every way the app ends by itself or is asked to: Quit, a restart for an update or from another
   // folder, and this Mac's own shutdown. Each may come more than once.
   const typed = typedOnDisk(() => session.defaultSession.flushStorageData());
-  const words = unsentWords(join(app.getPath("userData"), "unsent-words"), (full) =>
-    appWindow()?.webContents.send("clawtrate:drafts-full", full),
+  const words = unsentWords(join(app.getPath("userData"), "unsent-words"), (state) =>
+    appWindow()?.webContents.send("clawtrate:draft-copy-state", state),
   );
   const ending = () => {
     typed.now();
@@ -1466,7 +1466,7 @@ async function startInterface(): Promise<void> {
   }
   ipcMain.handle("clawtrate:draft-copy", async (event) => {
     if (!fromAppPage(event)) throw new NotAvailable();
-    return { copy: await words.copy(), full: words.full() };
+    return { copy: await words.copy(), state: words.state() };
   });
   ipcMain.on("clawtrate:drafts-are", (event, raw: unknown) => {
     const all = fromAppPage(event) ? draftCopyOf(raw) : null;

@@ -11,7 +11,7 @@ import {
   readThere,
   withBothSides,
 } from "./background-engine.ts";
-import { draftsFull } from "../../../../packages/ui/src/draft-copy.ts";
+import { sayUnkept } from "../../../../packages/ui/src/draft-copy.ts";
 import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
@@ -758,8 +758,8 @@ export function createFixtureBridge(
   /** The next plain archive meets a run that had just started, and stops it. */
   raceArchive(): void;
   /**
-   * From now on this computer's disk takes no file added to a message: it is full, which its words
-   * say too, or it can't.
+   * From now on this computer's disk takes no file added to a message: it is full, or it can't. Its
+   * words say so too.
    */
   takeNoFile(why: "full" | "other"): void;
   /**
@@ -2043,7 +2043,7 @@ export function createFixtureBridge(
     raceArchive: () => void (railRace.archive = true),
     takeNoFile(why: "full" | "other") {
       disk = why;
-      draftsFull(why === "full");
+      sayUnkept(why);
     },
     hold: timers.hold,
     release: timers.release,

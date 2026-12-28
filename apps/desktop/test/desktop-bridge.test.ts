@@ -52,7 +52,7 @@ const PAGE_ONLY = [
   "draftCopy",
   "draftsAre",
   "draftsChanged",
-  "onDraftsFull",
+  "onDraftCopyState",
   "setBackground",
   "computerKeys",
   "windowMenu",

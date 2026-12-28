@@ -63,6 +63,8 @@ const ALLOWED: Record<string, string> = {
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
     "one entry per part of an unsent message in the page's storage, together at most MAX_CHARS",
+  "apps/desktop/src/main/unsent-words.ts:unsentWords>changedAt":
+    "one count per entry name the page changed since the app's start",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",

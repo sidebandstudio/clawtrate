@@ -1035,7 +1035,7 @@ it.each([
     const text = readFileSync(join(dataDir, "unsent-words", "words"), "utf8");
     expect(text).toContain("Water the beds");
     expect(text).not.toContain("Not the app's");
-    expect(await ask(own)).toMatchObject({ copy: { count: 1 }, full: false });
+    expect(await ask(own)).toMatchObject({ copy: { count: 1 }, state: { full: false } });
   },
 );
 
