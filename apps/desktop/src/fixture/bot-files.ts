@@ -8,6 +8,7 @@
 
 import {
   mapHistory,
+  MAX_CHAT_FILE_BYTES,
   RawTable,
   runsFromHistory,
   toBase64,
@@ -1222,6 +1223,7 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
       bytes: 16,
       transfer: { id: null, chunks: 1, data: btoa("RIFF not a wave.") },
     };
+  if (command.artifactId === PHOTOS) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
   if (command.artifactId === LOG)
     return { status: "unsupported", message: "The gateway lists this file, but not its content." };
   const pane =

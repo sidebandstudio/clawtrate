@@ -171,6 +171,15 @@ export function firstPhase(file: ChatFile): ArtifactPhase {
   return { status: "loading" };
 }
 
+/**
+ * `firstPhase`, but a host that saves a file by its ids is asked for one too large to show too. It
+ * finds the file then, so Save still works once the file's message is no longer loaded (#6565).
+ */
+const openingPhase = (bridge: ClawtrateBridge, file: ChatFile): ArtifactPhase => {
+  const first = firstPhase(file);
+  return first.status === "too-large" && bridge.saveHanded ? { status: "loading" } : first;
+};
+
 const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code", "table", "json", "svg"]);
 
 /** Bodies with a preview and, beside it, Source: the text as it came. */
@@ -400,12 +409,12 @@ export function ArtifactReader({
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
   const { file } = request;
-  const [phase, setPhase] = useState<ArtifactPhase>(() => firstPhase(file));
+  const [phase, setPhase] = useState<ArtifactPhase>(() => openingPhase(bridge, file));
   const generation = useRef(0);
   const requestRef = useRef(request);
   const load = useCallback(() => {
     const request = requestRef.current;
-    if (firstPhase(request.file).status !== "loading") return;
+    if (openingPhase(bridge, request.file).status !== "loading") return;
     generation.current += 1;
     const mine = generation.current;
     setPhase({ status: "loading" });
