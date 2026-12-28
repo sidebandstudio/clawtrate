@@ -197,6 +197,55 @@ describe("#6487: the chat's line after Always allow", () => {
     expect(me.client.state.tasksByBot[iris]?.some((task) => task.waitingFor) ?? false).toBe(false);
   });
 
+  it("#6487: another bot asks for the same file itself, and keeps its own yes when the first bot's is removed", async () => {
+    const home = join(tempDir("always-allowed-two-"), "home");
+    const path = join(home, "bots", "poppy", "stock.txt");
+    const file: Action = { kind: "file_change", paths: [path], exact: true };
+    // One script for each bot's chat.
+    const turns = [ask("file", file), ask("file again", file)];
+    const first = await engine(turns, { home });
+    const me = await peer(first.address);
+    const poppy = await bot(me, "Poppy");
+    const iris = await bot(me, "Iris");
+    const { key: poppys } = await me.apply({ type: "newTask", botId: poppy, label: null });
+    const { key: iriss } = await me.apply({ type: "newTask", botId: iris, label: null });
+    const poppyChat = await chatOf(me, poppys);
+    const irisChat = await chatOf(me, iriss);
+    const POPPY = ["Poppy was allowed to change stock.txt without asking. Rules"];
+    const IRIS = ["Iris was allowed to change stock.txt without asking. Rules"];
+    const allowed: AllowedAction[] = [{ kind: "file_change", path }];
+
+    // Poppy's yes answers nothing for Iris.
+    await allowAlways(me, poppys, await asks(me, poppys, 1, "pending"));
+    const irisAsks = await asks(me, iriss, 1, "pending");
+    expect(linesOf(irisChat)).toEqual([]);
+    expect(botOf(me, iris).allowed).toBeUndefined();
+    await allowAlways(me, iriss, irisAsks);
+
+    await act(async () => {
+      await me.apply({
+        type: "removeAllowedAction",
+        botId: poppy,
+        action: allowed[0]!,
+        stamp: stamp(me.client),
+      });
+      await until(me.client, () => botOf(me, poppy).allowed === undefined);
+    });
+    expect(botOf(me, iris).allowed).toEqual(allowed);
+    await asks(me, iriss, 1, "allowed");
+    await asks(me, poppys, 2, "pending");
+    expect(linesOf(poppyChat)).toEqual(POPPY);
+    expect(linesOf(irisChat)).toEqual(IRIS);
+
+    // The engine started again: both records, and only the yes that was left.
+    await first.close();
+    const restarted = await peer((await engine(turns, { home })).address);
+    expect(linesOf(await chatOf(restarted, poppys))).toEqual(POPPY);
+    expect(linesOf(await chatOf(restarted, iriss))).toEqual(IRIS);
+    expect(botOf(restarted, poppy).allowed).toBeUndefined();
+    expect(botOf(restarted, iris).allowed).toEqual(allowed);
+  });
+
   /** The line of a request answered "Always allow", with the computer it was given on. */
   async function lineOf(action: Action, on?: string, more: Partial<ClawtrateState> = {}) {
     const state = { ...initialState, ...more } as ClawtrateState;
