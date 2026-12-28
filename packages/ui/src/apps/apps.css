@@ -230,6 +230,7 @@
 
 .a-offer > div {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-left: auto;
 }
@@ -444,4 +445,82 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.a-view .a-deleted {
+  margin-top: var(--space-3);
+  color: var(--text-muted);
+}
+
+.a-history .b-body {
+  overflow-wrap: anywhere;
+}
+
+.a-history h3 {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.a-event {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px 0;
+  font-size: var(--text-md);
+}
+
+.a-event + .a-event {
+  border-top: 1px solid var(--border);
+}
+
+.a-event strong {
+  font-weight: var(--weight-medium);
+}
+
+.a-event > div:first-of-type {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.a-facts {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a-event > div > span {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.a-event > .button {
+  flex: none;
+  margin-left: auto;
+}
+
+.a-event:has(.a-recover) {
+  flex-wrap: wrap;
+}
+
+.a-recover {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: 100%;
+  padding-left: 40px;
+}
+
+.a-history .b-body > .button {
+  display: block;
+  margin: var(--space-3) auto 0;
+}
+
+[data-input="touch"] .a-history button,
+[data-input="touch"] .a-deleted {
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
 }

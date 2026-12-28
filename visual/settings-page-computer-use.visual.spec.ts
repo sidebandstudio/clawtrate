@@ -188,9 +188,12 @@ const session = (page: Page, running: boolean | "recording" = true) =>
     { task: TASK, running },
   );
 
-/** Two of Otto's chats have a yes of their own to this Mac. The fixture ends one as the engine does. */
-const allowTasks = (page: Page) =>
-  page.evaluate(() => {
+/**
+ * Two of Otto's chats have a yes of their own to this Mac, and `settled` more with the first one's
+ * title. The fixture ends one as the engine does, and refuses while it is offline.
+ */
+const allowTasks = (page: Page, settled = 0) =>
+  page.evaluate((settled) => {
     type Ends = { type: string; key?: string };
     const { clawtrateFixture: fixture } = window as unknown as {
       clawtrateFixture: Fixture & { invoke(command: Ends): Promise<unknown> };
@@ -201,19 +204,42 @@ const allowTasks = (page: Page) =>
         tasksByBot: {
           ...state.tasksByBot,
           otto: state.tasksByBot.otto!.map(({ mayUseMac: _, ...each }, index) =>
-            on(each.key, index) ? { ...each, mayUseMac: true as const } : each,
+            on(each.key, index)
+              ? { ...each, mayUseMac: true as const, createdAt: Date.UTC(2026, 11, 19, 9) }
+              : each,
           ),
         },
+        bots: state.bots.map((bot) => {
+          const kept = bot.settledMac?.filter(({ key }) => on(key, 0));
+          return bot.id === "otto" && kept ? { ...bot, settledMac: kept } : bot;
+        }),
       }));
     const allowed = new Set<string>();
+    if (settled > 0)
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) =>
+          bot.id === "otto"
+            ? {
+                ...bot,
+                settledMac: Array.from({ length: settled }, (_, n) => ({
+                  key: `settled-${n}`,
+                  title: state.tasksByBot.otto![0]!.title,
+                  createdAt: Date.UTC(2026, 11, 20 + n, 9),
+                })),
+              }
+            : bot,
+        ),
+      }));
     own((key, index) => index < 2 && allowed.add(key).has(key));
     const invoke = fixture.invoke.bind(fixture);
     fixture.invoke = async (command) => {
       if (command.type !== "endTaskMac") return invoke(command);
+      if (fixture.getState().connection.status !== "connected") throw new Error("offline");
       allowed.delete(command.key!);
       own((key) => allowed.has(key));
     };
-  });
+  }, settled);
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
@@ -285,6 +311,54 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(tasks).toHaveCount(0);
         await expect(bots.getByRole("heading", { name: "Bots on this Mac" })).toBeFocused();
         await expect(bots.locator('[role="switch"][aria-checked="true"]')).toHaveCount(0);
+        expect(
+          await page.evaluate(() =>
+            (window as unknown as { sent: { type: string }[] }).sent.map((each) => each.type),
+          ),
+        ).toEqual([]);
+      });
+
+      test("#6608: a settled task's access is told from others of its name, and removed by key without reopening it", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "", null, () => allowTasks(page, 2));
+        await expect(section.getByText("Asks, except in 4 tasks", { exact: true })).toBeVisible();
+        const tasks = section.getByRole("group", { name: "Tasks allowed without asking" });
+        const remove = tasks.getByRole("button", { name: /^Remove access from /u });
+        await expect(remove).toHaveCount(4);
+        const row = (n: number) => section.getByTestId(`computer-use-task-settled-${n}`);
+        for (const n of [0, 1]) {
+          await expect(row(n)).toContainText(
+            "Otto may use this Mac in this settled task, started ",
+          );
+          await expect(row(n).getByRole("button")).toHaveText(["Remove"]);
+        }
+        const names = await remove.evaluateAll((all) =>
+          all.map((each) => each.getAttribute("aria-label")),
+        );
+        expect(new Set(names).size).toBe(4);
+        await tasks.scrollIntoViewIfNeeded();
+        await picture(page, name("settled-tasks"));
+        const online = (status: "connected" | "reconnecting") =>
+          page.evaluate((status) => {
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: Fixture;
+            };
+            fixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, status },
+            }));
+          }, status);
+        // Offline nothing goes, and it says so. Back online the same press takes that one alone.
+        await online("reconnecting");
+        await row(0).getByRole("button").press("Enter");
+        await expect(row(0)).toContainText("Couldn’t change Mac access. Started ");
+        await expect(remove).toHaveCount(4);
+        await online("connected");
+        await row(0).getByRole("button").press("Enter");
+        await expect(row(0)).toHaveCount(0);
+        await expect(row(1)).toBeVisible();
+        await expect(remove).toHaveCount(3);
         expect(
           await page.evaluate(() =>
             (window as unknown as { sent: { type: string }[] }).sent.map((each) => each.type),

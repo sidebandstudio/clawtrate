@@ -52,6 +52,7 @@
 - main "Workouts":
   - button "Back to apps"
   - heading "Workouts" [level=1]
+  - button "More for Workouts"
   - status: New design ready
   - button "Preview"
   - iframe

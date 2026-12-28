@@ -33,6 +33,7 @@
 // words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
 
 import type { ClawtrateState, ConnectionState, KeyValueStore, MenuRow } from "@clawtrate/core";
+import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
 
@@ -635,9 +636,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   // interruption. Only leaving New task combines the two, never sending or switching away.
   const mergeNew = (field: string) => {
     const task = taskOf(field);
-    if (field === activeField || !task.startsWith("field:new:") || !order.has(field)) return false;
-    const saved = field.replace("|field:new:", "|new:");
-    const words = [get(saved), get(field)].filter(Boolean).join("\n\n");
+    if (field === activeField || !/^field:(new|app):/.test(task) || !order.has(field)) return false;
+    const saved = field.replace("|field:", "|");
+    const words = [get(saved), get(field)]
+      .filter(
+        (text) => text && !(task.startsWith("field:app:") && text === COMPOSER_WORDS.newAppStart),
+      )
+      .join("\n\n");
     const links = [...new Set([...getTaskKeys(saved), ...getTaskKeys(field)])];
     const at = edited.get(field);
     const restored = returned.has(field);
@@ -661,10 +666,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       for (const [key, text, question] of kept.drafts) {
         if (!earlyOrder.has(key) || dropped.has(key)) continue;
         const typed = early.get(key);
+        const prefill =
+          taskOf(key).startsWith("app:") && typed?.text === COMPOSER_WORDS.newAppStart;
         const chip = keptChips.get(key) ?? null;
         if (text || chip) {
           const both = returnedDraft(
-            { text: typed?.text ?? "", chip: earlyChips.get(key) ?? null },
+            { text: prefill ? "" : (typed?.text ?? ""), chip: earlyChips.get(key) ?? null },
             [{ words: text, chip }],
           );
           early.set(key, { text: both.text, question: typed?.question ?? question });
@@ -869,7 +876,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     list: (engineId) => {
       const rows = new Map<string, DraftPreview>();
       for (const key of order) {
-        if (gatewayOf(key) !== engineId || taskOf(key).startsWith("field:new:")) continue;
+        if (gatewayOf(key) !== engineId || /^field:(new|app):/.test(taskOf(key))) continue;
         // Typed for a secret, the words show only in the box (#5923).
         const text = answerOf(answers.get(key))?.secret
           ? "Unsent answer"
@@ -887,7 +894,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     moveNew: (from, to) => {
       if (from === to || gatewayOf(from) !== gatewayOf(to)) return taskOf(from);
-      const field = order.has(to) || !read ? to.replace("|new:", "|field:new:") : to;
+      const field = order.has(to) || !read ? to.replace("|", "|field:") : to;
       activeField = field;
       const words = get(from);
       const links = getTaskKeys(from);

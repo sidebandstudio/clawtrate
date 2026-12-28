@@ -30,7 +30,7 @@ export type NeedsYouRow = {
   botId: string;
   botName: string;
   taskKey: string;
-  /** The task's name as the rail lists it (`railTaskTitle`). */
+  /** The task's name as the rail lists it (`railTaskTitles`). */
   taskTitle: string;
 };
 

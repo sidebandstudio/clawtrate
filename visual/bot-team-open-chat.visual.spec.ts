@@ -24,6 +24,7 @@ import {
   PLAY_BOTS,
   showScene,
   TASK,
+  TEAM,
   taskIdOf,
   TeamPlay,
   type ShowOptions,
@@ -170,6 +171,124 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`an earlier team chat ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#6796: a named team's chat has the same heading and sidebar label", async ({ page }) => {
+      await open(page, "closing");
+      const heading = page.getByTestId("team-heading");
+      await expect(heading.locator(".title-pill-name")).toHaveText(TEAM);
+      await expect(heading).toHaveAccessibleName(`${TEAM}, Pip leads. Who can see this?`);
+      await showList(page);
+      const row = page.locator(`[data-testid="task"][data-key="${TASK}"]`);
+      await expect(row).toHaveAccessibleName(TEAM);
+      await expect(row.locator(".task-title")).toHaveText(TEAM);
+      await pictureOnly(page).toHaveScreenshot(`bot-team-name-dark-${size.name}.png`);
+    });
+
+    test("#6796: after a rename the old name opens and writes to the other team only", async ({
+      page,
+    }) => {
+      await open(page, "closing");
+      const renamed = "Tours";
+      const other = "agent:pip:second";
+      const heading = page.getByTestId("team-heading");
+      const sheet = page.getByTestId("who-can-see");
+      const check = async (name: string, teamName = name) => {
+        await expect(heading.locator(".title-pill-name")).toHaveText(name);
+        await expect(heading).toHaveAccessibleName(`${name}, Pip leads. Who can see this?`);
+        await expect(chat(page).locator("h1")).toHaveText(name);
+        await heading.click();
+        await expect(sheet.getByRole("list")).toHaveAccessibleName(`Bots in ${teamName}`);
+        await expect(sheet.getByText(`Bots in ${teamName}`, { exact: true })).toBeVisible();
+        await sheet.getByRole("button", { name: "Done" }).click();
+      };
+      await expect(heading.locator(".title-pill-name")).toHaveText(TEAM);
+      /** As the engine records it: the chat's title, and the team's name when that changed. */
+      const record = (title: string, name?: string) =>
+        page.evaluate(
+          ({ key, title, name }) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              botTeams: state.botTeams!.map((team) =>
+                name && team.chatKey === key
+                  ? { ...team, name, revision: team.revision + 1 }
+                  : team,
+              ),
+              tasksByBot: {
+                ...state.tasksByBot,
+                pip: state.tasksByBot.pip!.map((task) =>
+                  task.key === key ? { ...task, title } : task,
+                ),
+              },
+            }));
+          },
+          { key: TASK, title, name },
+        );
+      await record(renamed, renamed);
+      await check(renamed);
+      await page.evaluate(
+        ({ key, other, name, empty }) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => {
+            const team = state.botTeams![0]!;
+            const second = { ...team, id: "second", name, chatKey: other, revision: 1 };
+            const tasks = state.tasksByBot.pip!;
+            const first = tasks.find((task) => task.key === key)!;
+            const next = {
+              ...first,
+              key: other,
+              title: name,
+              teamChat: { ...first.teamChat!, teamId: second.id },
+            };
+            return {
+              ...state,
+              botTeams: [second, team],
+              tasksByBot: { ...state.tasksByBot, pip: [next, ...tasks] },
+              transcripts: { ...state.transcripts, [other]: { ...empty, sessionKey: other } },
+            };
+          });
+        },
+        { key: TASK, other, name: TEAM, empty: SCENES.empty().scene().transcript },
+      );
+      await showList(page);
+      const row = (name: string) =>
+        page.getByTestId("task").and(page.getByRole("button", { name, exact: true }));
+      for (const [name, key] of [
+        [TEAM, other],
+        [renamed, TASK],
+      ] as const) {
+        await expect(row(name)).toHaveAttribute("data-key", key);
+        await expect(row(name).locator(".task-title")).toHaveText(name);
+      }
+      await pictureOnly(page).toHaveScreenshot(`bot-team-renamed-dark-${size.name}.png`);
+      await row(TEAM).click();
+      await check(TEAM);
+      await box(page).fill("Check the price.");
+      await box(page).press("Enter");
+      await expect.poll(() => sent(page, "sendMessage")).toMatchObject([{ key: other }]);
+      await showList(page);
+      await row(renamed).click();
+      await check(renamed);
+      await box(page).fill("Check the tour time.");
+      await box(page).press("Enter");
+      await expect
+        .poll(() => sent(page, "sendMessage"))
+        .toMatchObject([
+          { key: other, text: "Check the price." },
+          { key: TASK, text: "Check the tour time." },
+        ]);
+      // A name the person typed is the chat's, and the sheet still says which team it is.
+      const typed = "Friday tours";
+      await record(typed);
+      await check(typed, renamed);
+      await showList(page);
+      await expect(row(typed)).toHaveAttribute("data-key", TASK);
+      await pictureOnly(page).toHaveScreenshot(`bot-team-typed-dark-${size.name}.png`);
+      await row(typed).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Delete/ }).click();
+      await expect(page.getByRole("dialog", { name: `Delete “${typed}”?` })).toBeVisible();
+      await page.getByRole("button", { name: "Cancel" }).last().click();
+    });
+
     test("#6676: after a swap the shortcut and sidebar keep each chat's history and draft separate", async ({
       page,
     }) => {
@@ -227,10 +346,16 @@ for (const size of [WIDE, PHONE]) {
       await showList(page);
       const row = (name: string) =>
         page.getByTestId("task").and(page.getByRole("button", { name, exact: true }));
-      for (const name of ["Pip, Otto and Marlow", "Pip, Reed and Marlow"]) {
+      const oldName = `${TEAM} · Pip, Otto and Marlow`;
+      const newName = `${TEAM} · Pip, Reed and Marlow`;
+      const heading = page.getByTestId("team-heading");
+      for (const name of [oldName, newName]) {
         await expect(row(name).locator(".task-title")).toHaveText(name);
       }
-      await row("Pip, Otto and Marlow").click();
+      await pictureOnly(page).toHaveScreenshot(`bot-team-names-dark-${size.name}.png`);
+      await row(oldName).click();
+      await expect(heading.locator(".title-pill-name")).toHaveText(oldName);
+      await expect(heading).toHaveAccessibleName(`${oldName}, Pip leads. Who can see this?`);
       await expect(chat(page)).toContainText("Is 14 Willow Lane worth a tour?");
       await expect(box(page)).toHaveValue(earlier);
       await expect(prompt).toBeInViewport();
@@ -238,6 +363,8 @@ for (const size of [WIDE, PHONE]) {
       await expect(go).toBeInViewport();
       await pictureOnly(page).toHaveScreenshot(`bot-team-earlier-dark-${size.name}.png`);
       await go.click();
+      await expect(heading.locator(".title-pill-name")).toHaveText(newName);
+      await expect(heading).toHaveAccessibleName(`${newName}, Pip leads. Who can see this?`);
       await expect(box(page)).toHaveValue(current);
       await expect(prompt).toHaveCount(0);
       // A draft can also be all an earlier chat has.
@@ -248,6 +375,12 @@ for (const size of [WIDE, PHONE]) {
       await expect(box(page)).toHaveValue(earlier);
       await expect(prompt).toHaveCount(0);
       expect(await sent(page, "sendMessage")).toEqual([]);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await palette.getByRole("combobox", { name: "Search" }).fill(TEAM);
+      for (const name of [oldName, newName]) {
+        await expect(palette.getByRole("option").filter({ hasText: name })).toBeVisible();
+      }
     });
   });
 }

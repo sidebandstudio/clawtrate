@@ -134,7 +134,10 @@ export interface KeptAppVersion extends Pick<AppVersion, "n" | "note" | "madeAt"
 
 export type AppLevel = AppAccess["level"] | "none";
 
-type PageApp = Pick<KeptApp, "id" | "botId" | "taskId" | "fileId"> & { linked: boolean };
+type PageApp = Pick<KeptApp, "id" | "botId" | "taskId" | "fileId"> & {
+  linked: boolean;
+  removedAt: number;
+};
 
 export interface AppView {
   /** An app in use: neither it nor its bot is removed. */
@@ -173,9 +176,9 @@ const SUMMARY = `apps.id, apps.bot_id, apps.name, apps.icon, apps.tint, apps.sav
 const VISIBLE = `FROM apps JOIN bots ON bots.id = apps.bot_id WHERE bots.status <> 'removed'`;
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
 const DETAIL = `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id ${IN_USE}`;
-export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE} AND apps.removed_at IS NOT NULL`;
+export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at, apps.record_count, apps.file_id ${VISIBLE} AND apps.removed_at IS NOT NULL`;
 
-const PAGE_APP = `SELECT apps.id, apps.bot_id, apps.task_id, apps.file_id,
+const PAGE_APP = `SELECT apps.id, apps.bot_id, apps.task_id, apps.file_id, apps.removed_at,
   (SELECT json_extract(messages.file_json, '$.app') FROM files
    JOIN messages ON messages.id = files.message_id WHERE files.id = apps.file_id) AS linked`;
 const pageApp = (row: Row): PageApp => ({
@@ -184,6 +187,7 @@ const pageApp = (row: Row): PageApp => ({
   taskId: orNull(row.task_id, String),
   fileId: orNull(row.file_id, String),
   linked: row.linked === row.id,
+  removedAt: Number(row.removed_at),
 });
 
 export const toSummary = (row: Row): AppSummary => ({
@@ -389,14 +393,17 @@ export const collectionOf = (
 ): AppCollection => collections.find(({ key }) => key === collection)!;
 
 /** The record in a few words: its first text, or what one entry of its collection is called. */
+export const titleField = (collection: AppCollection, values: AppValues) =>
+  collection.fields.find(
+    ({ key, type }) => (type === "text" || type === "choice") && String(values[key] ?? "").trim(),
+  );
+
 function titleOf(collections: AppCollection[], record: KeptRecord): string {
   const collection = collectionOf(collections, record);
   const values = filled(collection, record.values);
-  const said = collection.fields
-    .filter(({ type }) => type === "text" || type === "choice")
-    .map(({ key }) => String(values[key] ?? "").trim())
-    .find((text) => text !== "");
-  return cutAtWord((said ?? collection.one).replace(/\s+/g, " "), TITLE_CHARS);
+  const field = titleField(collection, values);
+  const said = field ? String(values[field.key]).trim() : collection.one;
+  return cutAtWord(said.replace(/\s+/g, " "), TITLE_CHARS);
 }
 
 /** One change of a write, before it has its number. */
@@ -702,6 +709,11 @@ export const APP_DECIDERS: Record<string, Decider> = {
   "app.purge"(state, { payload }) {
     const app = state.removedApp(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
+    if (payload.removedAt !== app.removedAt)
+      return {
+        refused:
+          "This app was restored and deleted again. Check its entries before deleting it for good.",
+      };
     return only({ kind: "app.purged", payload: { appId: app.id } }, ...pageChange(app, false));
   },
 
