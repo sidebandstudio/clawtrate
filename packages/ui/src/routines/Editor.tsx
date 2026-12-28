@@ -960,6 +960,14 @@ export function Editor({
                 </div>
               )}
             </div>
+            {engine && bot && (
+              <RoutineModel
+                key={bot.id}
+                state={state}
+                bot={bot}
+                taskKey={draft.target === "isolated" ? undefined : kept?.sharedSessionKey}
+              />
+            )}
             <Field id="e-text" label="Instructions" error={errors.text}>
               <textarea
                 className="input"
@@ -978,14 +986,6 @@ export function Editor({
                 </p>
               )}
             </Field>
-            {engine && bot && (
-              <RoutineModel
-                key={bot.id}
-                state={state}
-                bot={bot}
-                taskKey={draft.target === "isolated" ? undefined : kept?.sharedSessionKey}
-              />
-            )}
             <div className="r-timing">
               {when}
               {!draft.locked && tzField}

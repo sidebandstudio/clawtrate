@@ -638,9 +638,9 @@
     background: var(--border);
   }
 
-  /* Its bot's model goes under the instructions, and the line between the columns beside it. */
+  /* Its bot's model goes above the instructions, which keep the height that is left. */
   .r-fields:has(> .r-model) {
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto auto 1fr;
   }
 
   .r-fields:has(> .r-model) > .r-timing {
