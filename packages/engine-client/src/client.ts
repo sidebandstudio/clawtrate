@@ -40,6 +40,7 @@ import {
   type DevicePaired,
   type MachineModels,
   type Payload,
+  type ServerFrame,
   type ShellBot,
   type ShellSubscription,
   type ShellTask,

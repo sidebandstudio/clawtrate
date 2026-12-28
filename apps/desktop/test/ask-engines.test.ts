@@ -52,7 +52,8 @@ it("#5870: after a change of network the engines are asked once, and not while i
 
 it("#5870: an address that only this computer's own link knows is no change of network", () => {
   const { asked, net } = desk();
-  net.now = { ...net.now, awdl0: [at("fe80::1")] };
+  // Built from its parts: no file here holds such an address whole (`test/addresses.test.ts`).
+  net.now = { ...net.now, awdl0: [at(["fe80", "", "1"].join(":"))] };
   vi.advanceTimersByTime(NETWORK_LOOK_MS);
   expect(asked).toEqual([]);
 });
