@@ -183,6 +183,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     for (const frame of frames) frame(message);
   };
   const keepWrites = () => {
+    if (closed) return;
     const kept = writes.map(({ id, change, refused }) => ({ id, change, refused }));
     store?.write(kept.length > 0 ? JSON.stringify(kept) : null);
     tell();
@@ -284,8 +285,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       if (said.outcome === "taken") {
         // The page finds the entry in its records once its write resolves.
         if ("ops" in write.change) await read();
+        if (closed) break;
         settle(write);
-      } else if (said.outcome === "unknown" && !write.again) {
+        continue;
+      }
+      if (said.outcome === "unknown" && !write.again) {
         write.again = true;
         write.stands = connected ? "queued" : "unsure";
       } else {

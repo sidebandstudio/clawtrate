@@ -20,12 +20,20 @@ const SETS: AppCollection = {
     { key: "lift", label: "Lift", type: "text", required: true },
     { key: "reps", label: "Reps", type: "number" },
     { key: "done", label: "Done", type: "yesno", default: false },
+    {
+      key: "unit",
+      label: "Unit",
+      type: "choice",
+      options: ["kg", "lb"],
+      default: "kg",
+      required: true,
+    },
   ],
 };
 const PAGE = "<p>Budget</p><input>";
 
 /** An engine with Lifts, an app its bot made in its chat, and a page the bot published there. */
-async function setUp() {
+async function make() {
   const first = await engine([
     [
       {
@@ -55,10 +63,15 @@ async function setUp() {
   });
   record.close();
   expect(receipt.error).toBeNull();
-  const { address } = await engine([], { home: first.home });
+  return { home: first.home, key, botId, appId: receipt.made[0]! };
+}
+
+async function setUp() {
+  const { home, key, appId } = await make();
+  const { address } = await engine([], { home });
   const me = await peer(address);
   await until(me.client, ({ apps }) => apps);
-  return { address, me, key, appId: receipt.made[0]! };
+  return { address, me, key, appId };
 }
 const on = (me: Peer, appId: string) => ({ appId, stamp: stamp(me.client) });
 const app = (me: Peer, appId: string) => me.client.state.apps?.find(({ id }) => id === appId);
@@ -97,6 +110,7 @@ function open(me: Peer, appId: string) {
   let n = 0;
   return {
     session,
+    records,
     replies,
     say: (op: object) => frame.receive({ appWrite: { n: ++n, ops: [op] } }),
     reps: () => [...records.values()].map(({ values }) => values.reps),
@@ -156,6 +170,46 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "removeApp", ...on(me, appId) });
     await me.apply({ type: "purgeApp", ...on(me, appId) });
     expect(await removed()).toEqual([]);
+  });
+
+  it("#6634: using a version reloads older sets with the new default and keeps omitted field settings", async () => {
+    const { home, appId, botId } = await make();
+    const record = openRecord(join(home, "record.sqlite"));
+    const adds = [
+      {
+        key: "sets",
+        fields: [
+          { key: "unit", label: "Weight unit" },
+          { key: "rest", type: "number", label: "Rest", default: 90 },
+        ],
+      },
+    ];
+    const payload = { botId, appId, kind: "html", source: "<p>Rest</p>", note: "Rest", adds };
+    record.commit({ id: "save", kind: "app.save", at: Date.now(), payload: { appId } });
+    const { receipt } = record.commit({
+      id: "revise",
+      kind: "app.revise",
+      at: Date.now(),
+      payload,
+    });
+    record.close();
+    expect(receipt.error).toBeNull();
+    const { address } = await engine([], { home });
+    const me = await peer(address);
+    await until(me.client, ({ apps }) => apps);
+    await me.apply({ type: "writeApp", ...on(me, appId), writeId: "start", ops: [add("a")] });
+    const page = open(me, appId);
+    await vi.waitFor(() => expect(page.reps()).toEqual([5]));
+    const after = app(me, appId)!.changed;
+    await me.apply({ type: "useAppVersion", ...on(me, appId), n: 2 });
+    expect(await me.apply({ type: "readAppChanges", ...on(me, appId), after })).toEqual({
+      reset: true,
+    });
+    await vi.waitFor(() =>
+      expect(page.records.get("a")?.values).toMatchObject({ rest: 90, unit: "kg" }),
+    );
+    const { collections } = await me.apply({ type: "readApp", ...on(me, appId) });
+    expect(collections[0]!.fields).toContainEqual({ ...SETS.fields.at(-1), label: "Weight unit" });
   });
 
   it("#6634: a write says what became of it, and one sent again under its id lands once", async () => {
@@ -223,12 +277,19 @@ describe("apps, against an engine", () => {
   });
 
   it("#6634: a page saved as an app has what was set on it, and its file names the app", async () => {
-    const { me, key } = await setUp();
+    const { me, key, address } = await setUp();
     await me.apply({ type: "openSession", key });
     const file = await until(me.client, ({ transcripts }) =>
       transcripts[key]?.items.flatMap((item) => (item.files ?? []) as ChatFile[]).at(0),
     );
     expect(file.app).toBeUndefined();
+    const other = await peer(address);
+    await other.apply({ type: "openSession", key });
+    const pageFile = (client: Peer["client"]) =>
+      client.state.transcripts[key]?.items
+        .flatMap((item) => item.files ?? [])
+        .find((each) => each.artifactId === file.artifactId);
+    await vi.waitFor(() => expect(pageFile(other.client)).toEqual(file));
     const { appId } = await me.apply({
       ...{ type: "savePageAsApp", key, artifactId: file.artifactId!, stamp: stamp(me.client) },
       values: [["rent", "900"]],
@@ -237,11 +298,15 @@ describe("apps, against an engine", () => {
     await until(me.client, ({ transcripts }) =>
       transcripts[key]?.items.some((item) => item.files?.some((each) => each.app === appId)),
     );
+    await vi.waitFor(() => expect(pageFile(other.client)?.app).toBe(appId));
     const values = async () => (await me.apply({ type: "readApp", ...on(me, appId) })).values;
     expect(await values()).toEqual([["rent", "900"]]);
     const set = { ...on(me, appId), writeId: "values-1", values: [["rent", "950"]] };
     expect(await me.apply({ type: "setAppValues", ...set } as never)).toEqual({ outcome: "taken" });
     expect(await values()).toEqual([["rent", "950"]]);
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    await vi.waitFor(() => expect(pageFile(other.client)).toEqual(file));
   });
 
   it("#6634: what one device logs is on the other, and a set changed on both waits for the person", async () => {

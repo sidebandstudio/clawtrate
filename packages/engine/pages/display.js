@@ -40,6 +40,7 @@
     return values;
   };
   const MAX_APP_OPS = 50;
+  const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
   // What a page opened as an app asks of its records (#6634): each change rebuilt from the
   // fields its kind has, its values plain and short. Null is anything else. The host checks it all
   // again (packages/core/src/app-session.ts), and says which app it is.
@@ -72,6 +73,7 @@
       } else if (op === "remove" && name(id)) ops.push({ op, id });
       else return null;
     }
+    if (new TextEncoder().encode(JSON.stringify(ops)).length > MAX_APP_WRITE_BYTES) return null;
     return { n: write.n, ops };
   };
   const body = document.body;
