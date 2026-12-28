@@ -107,12 +107,14 @@ async function mount(first: ClawtrateState, draw: (state: ClawtrateState) => Rea
     getState: () => state,
     subscribe: () => () => {},
     send: () => Promise.resolve(),
-    invoke: (command: { type: string }) => {
+    invoke: (command: { type: string; patch?: unknown }) => {
       if (command.type === "listTaskModels")
         return Promise.resolve({ status: "ready", models: MODELS });
       if (!command.type.startsWith("set")) return new Promise(() => {});
       writes.push(command);
-      return answer.promise;
+      if (command.type !== "setTaskModel") return answer.promise;
+      const receipt = { at: 50, patch: command.patch, previousEffort: null };
+      return answer.promise.then(() => receipt);
     },
   } as unknown as ClawtrateBridge;
   const element = () => createElement(BridgeProvider, { bridge, children: draw(state) });
@@ -182,6 +184,26 @@ it("#6567: a refused change of the bot's model is said in the chat's Details, an
   expect(view.text()).toContain("Couldn't change Ada's model: Ada is on another subscription now.");
   await view.press(view.button(EVERYTHING));
   expect(view.writes).toHaveLength(2);
+});
+
+it("#6567: why the bot couldn't have the chat's model goes once another model is picked for the chat", async () => {
+  const view = await mount(stateOf({ tasks: [OWN] }), details);
+  await view.press(view.button(EVERYTHING));
+  await view.answer(new Error(`${ELECTRON}Ada is on another subscription now.`));
+  expect(view.text()).toContain("Couldn't change Ada's model");
+  const menu = view.find((each) => each.props.testId === "task-model-select");
+  await act(async () => (menu!.props.onChoose as (model: string) => void)("default"));
+  expect(view.writes.at(-1)).toMatchObject({
+    type: "setTaskModel",
+    patch: { model: "codex/default" },
+  });
+  // The engine sends the chat's row, then its answer.
+  await view.show(stateOf({ tasks: [taskOf({ modelOverride: "codex/default" })] }));
+  await view.answer();
+  // Still a model of the chat's own, with nothing refused about it.
+  expect(view.text()).toContain("Only for this chat.");
+  expect(view.text()).not.toContain("Couldn't change");
+  expect(view.button(EVERYTHING)?.props.disabled).toBe(false);
 });
 
 it("#6567: a chat on its bot's model says neither, and someone who can't change the bot gets only the words", async () => {

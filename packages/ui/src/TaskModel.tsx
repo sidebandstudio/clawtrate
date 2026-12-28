@@ -239,6 +239,8 @@ export function TaskModel({
   const busy = status.kind === "saving";
   const save = async (patch: TaskModelPatch, order = nextMade()) => {
     if (read === null) return;
+    // Why the bot couldn't have the model before goes once another is picked.
+    if (patch.model !== undefined) setGiven((now) => (now?.error ? null : now));
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     const mine = scope;
     const settle = (next: Status) => setKept((now) => new Map(now).set(mine, next));
