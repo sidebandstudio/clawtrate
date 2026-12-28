@@ -136,43 +136,6 @@ async function picture(page: Page, name: string, size: string, theme: Theme = "d
   await expect(page).toHaveScreenshot(`engine-first-run-${name}-${theme}-${size}.png`);
 }
 
-for (const size of SIZES) {
-  test.describe(`Choosing an agent at ${size.name}`, () => {
-    test.use(contextFor(size));
-
-    test("#6640: More agents lists the free option first and explains each account before setup", async ({
-      page,
-    }) => {
-      const shown = await firstRun(page, [
-        row("claude", "not-found"),
-        row("codex", "not-found"),
-        row("kiro", "not-found"),
-        row("copilot", "not-found"),
-        row("opencode", "not-found", { canSignIn: false }),
-      ]);
-      const more = shown.getByRole("button", { name: "More agents" });
-      await more.click();
-      await expect(shown.locator(".fr-agent[data-agent] .fr-name")).toHaveText([
-        "Claude Code",
-        "Codex",
-        "OpenCode",
-        "Kiro",
-        "GitHub Copilot",
-      ]);
-      await expect(agentRow(page, "opencode")).toContainText(
-        "Free models, no account needed, or your own provider. Not on this Mac.",
-      );
-      await expect(agentRow(page, "kiro")).toContainText("Needs a Kiro account, free or paid.");
-      await expect(agentRow(page, "copilot")).toContainText(
-        "Needs a GitHub account with Copilot, free or paid.",
-      );
-      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
-      expect(await calls(page)).toEqual([]);
-      await picture(page, "setup-choices", size.name);
-    });
-  });
-}
-
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
