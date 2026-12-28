@@ -233,10 +233,11 @@ function AskedLine({ asks }: { asks: readonly TeamAsk[] }) {
             const bot = botOf(ask.botId);
             return (
               <li className="exchange-item" key={ask.taskKey}>
-                <Avatar bot={bot} />
+                <Avatar bot={lead} />
                 <div>
                   <div className="exchange-meta">
-                    <b>{bot.name}</b>
+                    <b>{lead.name}</b>
+                    <span>{W.askedOne(bot.name)}</span>
                     <time>{clockTime(ask.at)}</time>
                   </div>
                   {ask.text === null ? (
