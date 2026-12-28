@@ -941,6 +941,17 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#6634: making an app or saving a page carries the chat's Google mark in the same commit", async () => {
+    const s = await appSetUp();
+    s.record().markGmailRead("pip", s.taskId);
+    const page = { taskId: s.taskId, fileId: s.page("Budget.html"), source: "<p>Budget</p>" };
+    const ids = [s.make(), s.ok("app.save-page", page)];
+    expect(s.record().view((state) => ids.map((id) => state.googleReadIn(id)))).toEqual([
+      ["mail"],
+      ["mail"],
+    ]);
+  });
+
   it("#6634: is saved with what it holds, and its last values stay", async () => {
     const s = await appSetUp();
     const fileId = s.page("Budget.html");

@@ -6,7 +6,7 @@
 // that an app changed, and what is written goes beside it (`NewEvent.beside`), into these tables.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { forgetGoogleReadIn } from "../connections/google-models.ts";
+import { forgetGoogleReadIn, passGoogleRead } from "../connections/google-models.ts";
 import { stmt } from "../statements.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import type {
@@ -836,6 +836,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       ...[app.id, app.botId, app.taskId, app.fileId ?? null, app.name, app.icon, app.tint],
       ...[app.saved ? 1 : 0, JSON.stringify(beside.adds), values, now],
     );
+    passGoogleRead(db, app.taskId, app.id);
     addVersion(db, { appId: app.id, n: 1, now }, beside, "used");
   },
   "file.app"(db, { taskId, sequence, payload }) {

@@ -252,6 +252,17 @@ describe("#6634: a bot uses an app", () => {
     expect(e.rows(app)).toHaveLength(4);
   });
 
+  it("#6634: a bot's unused id on an add does not make the retry a second entry", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    await e.call(run, changeAppRecords, { app, ops: [{ ...bench(), id: "unused" }] });
+    expect(await e.call(run, changeAppRecords, { app, ops: [bench()] })).toMatchObject({
+      existed: true,
+    });
+    expect(e.rows(app)).toHaveLength(1);
+  });
+
   it("#6634: a receipt answers a repeat without looking for another command id", async () => {
     const e = await tools();
     const run = e.asked();
@@ -363,6 +374,19 @@ describe("#6634: which bot may", () => {
     );
   });
 
+  it("#6634: listing apps carries the Google marks of every app shown into the chat", async () => {
+    const e = await tools();
+    for (const mark of ["mail", "calendar"]) {
+      const app = e.make();
+      e.db
+        .prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
+        .run(`google-read-in:${app}`, mark);
+    }
+    const run = e.asked();
+    expect(JSON.parse((await e.call(run, listApps, {})).text!)).toHaveLength(2);
+    expect(e.record.view((state) => state.googleReadIn(run.taskId))).toEqual(["mail", "calendar"]);
+  });
+
   it("#6634: what was read of a Google account stays marked through an app, both ways", async () => {
     const e = await tools();
     const app = e.make();
@@ -441,6 +465,17 @@ describe("#6634: a bot makes an app", () => {
     });
     expect(revised.filter((r) => r.existed)).toHaveLength(1);
     expect(e.get(app).version).toBe(2);
+  });
+
+  it("#6634: replaying a revision after a lost reply never applies its edits twice", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    const revise = { app, edits: [{ find: "Lifts", replace: "Lifts tracker" }], note: "Title" };
+    expect((await e.call(run, reviseApp, revise)).text).toContain("Version 2");
+    expect(await e.call(run, reviseApp, revise)).toMatchObject({ existed: true });
+    expect(e.get(app).version).toBe(2);
+    expect(check.seen).toHaveLength(1);
   });
 
   it("#6634: a revision that lost its place must read the newer source", async () => {
