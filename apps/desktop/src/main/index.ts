@@ -115,6 +115,7 @@ import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
+import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -1460,11 +1461,32 @@ async function startInterface(): Promise<void> {
   // Every way the app ends by itself or is asked to: Quit, a restart for an update or from another
   // folder, and this Mac's own shutdown. Each may come more than once.
   const typed = typedOnDisk(() => session.defaultSession.flushStorageData());
-  app.on("before-quit", typed.now);
+  const words = unsentWords(join(app.getPath("userData"), "unsent-words"), (state) =>
+    appWindow()?.webContents.send("clawtrate:draft-copy-state", state),
+  );
+  const ending = () => {
+    typed.now();
+    words.now();
+  };
+  app.on("before-quit", ending);
   if (process.platform === "darwin") {
-    autoUpdater.on("before-quit-for-update", typed.now);
-    powerMonitor.on("shutdown", typed.now);
+    autoUpdater.on("before-quit-for-update", ending);
+    powerMonitor.on("shutdown", ending);
   }
+  ipcMain.handle("clawtrate:draft-copy", async (event) => {
+    // The page asks as it starts, before its window is the app's.
+    await ready.promise;
+    if (!fromAppPage(event)) throw new NotAvailable();
+    return words.copy();
+  });
+  ipcMain.on("clawtrate:drafts-are", (event, raw: unknown) => {
+    const all = fromAppPage(event) ? allDraftsOf(raw) : null;
+    if (all) words.replace(all);
+  });
+  ipcMain.on("clawtrate:drafts-changed", (event, raw: unknown, atOnce: unknown) => {
+    const changes = fromAppPage(event) ? draftChangesOf(raw) : null;
+    if (changes) words.change(changes, atOnce === true);
+  });
   ipcMain.on("clawtrate:storage-written", (event, atOnce: unknown) => {
     if (!fromAppPage(event)) return;
     if (atOnce === true) typed.now();

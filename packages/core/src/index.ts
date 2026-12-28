@@ -39,6 +39,7 @@ export * from "./late-questions.ts";
 export * from "./open-questions.ts";
 export * as actionWords from "./action-words.ts";
 export * from "./attachments.ts";
+export * from "./draft-copy.ts";
 export * from "./app-settings.ts";
 export * from "./files.ts";
 export * from "./pictures.ts";

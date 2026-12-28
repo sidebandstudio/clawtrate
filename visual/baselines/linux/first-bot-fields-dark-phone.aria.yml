@@ -17,12 +17,15 @@
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: Keeps my reading list and tells me what to read next.
+  - paragraph: It can change or delete files and run commands without asking.
   - radiogroup "Subscription":
     - list:
       - listitem:
         - radio "Codex" [checked]
       - listitem:
         - radio "Claude Code"
+  - heading "Model" [level=4]
+  - paragraph: Codex picks
   - heading "Ask before changes" [level=4]
   - radiogroup "Ask before changes":
     - radio "Ask me first"
