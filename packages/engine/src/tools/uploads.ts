@@ -17,6 +17,7 @@ import { ARCHIVED } from "../turns/commands.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import {
+  APP_KEEP_DAYS,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
   MAX_TASK_FILE_BYTES,
@@ -278,7 +279,10 @@ export function createUploads(options: UploadsOptions): Uploads {
     return { value: { kept: fileIds } };
   };
 
-  /** Files put and not sent in their time are removed; nothing is written when there are none. */
+  /**
+   * Files put and not sent in their time are removed, and so are apps removed long enough ago;
+   * nothing is written when there are none.
+   */
   let stopExpiring = () => {};
   const expire = (): void => {
     if (closed) return;
@@ -287,6 +291,10 @@ export function createUploads(options: UploadsOptions): Uploads {
     try {
       if (record.view((state) => state.unsentFiles(before, keptBefore).length > 0)) {
         commit("files.expire", { before, keptBefore });
+      }
+      const appsBefore = clock.now() - APP_KEEP_DAYS * DAY_MS;
+      if (record.view((state) => state.oldApps(appsBefore))) {
+        commit("apps.expire", { before: appsBefore });
       }
     } catch {
       // The record is closed: the engine is ending, and the next start looks again.

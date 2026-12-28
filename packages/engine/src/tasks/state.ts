@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
@@ -636,6 +637,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
+    leaveTaskApps(db, taskId);
     forgetGoogleReadIn(db, taskId);
   },
 };
