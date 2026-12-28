@@ -47,6 +47,21 @@ const withBridge = (children: ReturnType<typeof createElement>) =>
     } as unknown as ClawtrateBridge,
     children,
   });
+const idleReading = {
+  localChoice: null,
+  computer: { name: "this Mac", own: true },
+  working: false,
+  message: null,
+  retryRead: async () => {},
+  chooseTrack: async () => {},
+  check: async () => {},
+  restart: async () => {},
+  download: async () => {},
+  setBackgroundDownload: async () => {},
+  setIdleInstall: async () => {},
+  moveToApplications: async () => {},
+};
+
 function render(
   state: DesktopUpdateState,
   extra: Partial<DesktopUpdateSnapshot> = {},
@@ -59,18 +74,7 @@ function render(
       createElement(Updates, {
         pending: pending ?? s.pendingTrack,
         snapshot: s,
-        localChoice: null,
-        computer: { name: "this Mac", own: true },
-        working: false,
-        message: null,
-        retryRead: async () => {},
-        chooseTrack: async () => {},
-        check: async () => {},
-        restart: async () => {},
-        download: async () => {},
-        setBackgroundDownload: async () => {},
-        setIdleInstall: async () => {},
-        moveToApplications: async () => {},
+        ...idleReading,
         onOpenSending,
       }),
     ),
@@ -1109,6 +1113,8 @@ it("#6836: the panel shows three changes and counts only the remaining changes a
         withBridge(
           createElement(UpdateButton, {
             reading: {
+              ...idleReading,
+              pending: null,
               snapshot: {
                 ...snapshot,
                 state: { kind: "verified", version: "1.2.0", size: 100, offerId: "A" },
@@ -1121,7 +1127,7 @@ it("#6836: the panel shows three changes and counts only the remaining changes a
                   running: ["Old change"],
                 },
               },
-            } as Parameters<typeof UpdateButton>[0]["reading"],
+            },
             waitingMessages: "",
             onOpenUpdates: () => {},
           }),
