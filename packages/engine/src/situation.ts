@@ -470,8 +470,11 @@ export function buildTurnNote(input: {
   readonly timeZone: string;
   readonly current: Told;
   readonly told: Told | undefined;
-  /** The names of the threads the person unlinked since a note last told of an unlink. */
-  readonly unlinked?: readonly string[];
+  /**
+   * The threads the person unlinked since a note last told of an unlink. `unread`: the bot has no
+   * other way to read it.
+   */
+  readonly unlinked?: readonly { readonly name: string; readonly unread: boolean }[];
   /** What of the bot's own text is no longer what its conversation was given. */
   readonly changed?: ChangedText;
   /** As its start text has it (`SituationFacts.saying`). */
@@ -507,8 +510,9 @@ export function buildTurnNote(input: {
     }
     lines.push(team === "" ? "This task is no longer for a bot team." : team);
   }
-  for (const name of input.unlinked ?? []) {
-    lines.push(`The person unlinked the thread "${value(name)}": you can no longer read it.`);
+  for (const { name, unread } of input.unlinked ?? []) {
+    const what = `The person unlinked the thread "${value(name)}"`;
+    lines.push(unread ? `${what}: you can no longer read it.` : `${what} from a message.`);
   }
   for (const [kind, [removed, now]] of Object.entries(CHANGED_WORDS)) {
     const text = input.changed?.[kind as GivenKind];
@@ -732,6 +736,14 @@ export function createSituation(options: {
     const asked = (task.startedBy?.botId ?? task.botId) !== task.botId;
     return { saying: asked ? LAST_MESSAGE_TEXT : MOVED_ON_TEXT };
   };
+  /** Whether `read_task` refuses the task's bot an unlinked task: not its own, nor one it started. */
+  const unreadBy = (task: Task, linkedId: string): boolean =>
+    record.view((state) => {
+      const linked = state.task(linkedId);
+      if (linked?.botId === task.botId || linked?.startedBy?.botId === task.botId) return false;
+      // Another message may still link it.
+      return state.linkReach(task.botId, task.id, linkedId) === "unlinked";
+    });
   return {
     start(task, messages, bot, machine, resumed = false) {
       const elsewhere = machine !== undefined;
@@ -790,7 +802,7 @@ export function createSituation(options: {
         timeZone: zone,
         current,
         told: last,
-        unlinked: unlinked.map((link) => link.name),
+        unlinked: unlinked.map(({ name, taskId }) => ({ name, unread: unreadBy(task, taskId) })),
         ...(changed !== undefined && { changed }),
         ...(bot && { agent: bot.agent }),
         runsCommands: mayRunCommands(bot?.rules),
