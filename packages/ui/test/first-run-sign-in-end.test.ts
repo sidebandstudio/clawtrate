@@ -576,7 +576,7 @@ describe("a sign-in here whose Cancel the engine doesn't confirm", () => {
   it("#6516: a stop with no answer is said, and no new start is offered until that sign-in's own end", async () => {
     const page = await cancelled(true);
     await page.loseStop(0);
-    expect(page.status()).toBe("Couldn't confirm the sign-in stopped.");
+    expect(page.status()).toBe("Sign-in may still be running.");
     expect(page.has(W.checkAgain)).toBe(true);
     expect(page.disabled(W.cancel)).toBe(false);
     expect(page.has(W.signIn)).toBe(false);

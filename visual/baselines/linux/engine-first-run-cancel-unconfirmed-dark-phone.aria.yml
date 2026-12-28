@@ -17,8 +17,8 @@
           - paragraph: Installed
         - listitem:
           - paragraph:
-            - status: Couldn't confirm the sign-in stopped.
-          - paragraph: It may still be running, so check again or cancel it again.
+            - status: Sign-in may still be running.
+          - paragraph: Couldn't confirm that it stopped, so check again or cancel it again.
           - button "Check again"
           - button "Cancel"
     - listitem:

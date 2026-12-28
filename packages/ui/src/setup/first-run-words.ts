@@ -185,8 +185,8 @@ export const FIRST_RUN_WORDS = {
   waitingFor: (name: string) => `Waiting for ${name}`,
   /** After Cancel on this computer, until the engine answers; then where no answer came. */
   stoppingSignIn: "Stopping the sign-in…",
-  stopUnconfirmed: "Couldn't confirm the sign-in stopped.",
-  stopUnconfirmedLine: "It may still be running, so check again or cancel it again.",
+  stopUnconfirmed: "Sign-in may still be running.",
+  stopUnconfirmedLine: "Couldn't confirm that it stopped, so check again or cancel it again.",
   signInDidnt: "Sign-in didn't finish.",
   /** One the page itself starts: Try again opens the sign-in for `account`. */
   signInDidntOpens: (account: string) =>

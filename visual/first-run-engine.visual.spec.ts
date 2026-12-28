@@ -188,9 +188,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await release(page, "signInAgent", { result: "started", id: "one" });
       await answers(page, { stopAgentSignIn: "refuse", refreshAccounts: undefined });
       await claude.getByRole("button", { name: "Cancel" }).click();
-      await expect(claude.getByRole("status")).toHaveText("Couldn't confirm the sign-in stopped.");
+      await expect(claude.getByRole("status")).toHaveText("Sign-in may still be running.");
       await expect(claude).toContainText(
-        "It may still be running, so check again or cancel it again.",
+        "Couldn't confirm that it stopped, so check again or cancel it again.",
       );
       await expect(claude.getByRole("button")).toHaveText(["Check again", "Cancel"]);
       await picture(page, "cancel-unconfirmed", size.name);
