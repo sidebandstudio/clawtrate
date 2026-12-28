@@ -1,3 +1,4 @@
+import { keepTabInside } from "./chat-focus.ts";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -3717,6 +3718,9 @@ export function Conversation({
       className="conversation"
       id={beside && "app-chat"}
       aria-label="Conversation"
+      role={beside?.over ? "dialog" : undefined}
+      aria-modal={beside?.over || undefined}
+      onKeyDown={beside?.over ? keepTabInside : undefined}
       inert={inert}
       data-strip={strip ? "true" : undefined}
       onDragEnter={onDragOver}

@@ -39,7 +39,9 @@ export function AppChatEdge({
   useEffect(() => {
     if (!over) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !shellRef.current?.inert) close();
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat)
+        return;
+      if (event.key === "Escape" && !shellRef.current?.inert) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

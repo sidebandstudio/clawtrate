@@ -103,6 +103,7 @@ test.describe("apps, desktop", () => {
     }
     await row(page, "Groceries").click();
     await expect(heading(page, "Groceries")).toBeVisible();
+    await expect(row(page, "Groceries")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   });
 
   test("#6634: Search finds an app by its name and opens it", async ({ page }) => {
@@ -193,6 +194,14 @@ test.describe("apps, desktop", () => {
     await edit(page).click();
     await expect(edit(page)).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Pip, Workout log/);
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as FixtureWindow).clawtrateFixture
+            .getState()
+            .tasksByBot.pip!.find((task) => task.title === "Workout log")?.botId,
+      ),
+    ).toBe("pip");
     await expect(composer(page)).toBeFocused();
     await expect(composer(page)).toHaveValue("");
     const remove = page.getByRole("button", { name: "Remove Workouts" });
@@ -790,6 +799,15 @@ test.describe("apps, 1100", () => {
     await page.setViewportSize({ width: 800, height: 800 });
     await expect(edge).toHaveCount(0);
     await expect(page.locator(".drawer-scrim:visible")).toBeVisible();
+    await composer(page).press("End");
+    await composer(page).dispatchEvent("keydown", { key: "Escape", isComposing: true });
+    const dialog = page.getByRole("dialog", { name: "Conversation" });
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+    const first = dialog.getByRole("button").first();
+    await first.press("Shift+Tab");
+    expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(composer(page)).toHaveCount(0);
     await expect(edit(page)).toBeFocused();
