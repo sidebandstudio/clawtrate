@@ -26,12 +26,13 @@ export async function editWaiting(
   try {
     back = await bridge.invoke({ ...command, ...(kept && { editId: kept.id }) });
   } catch (error) {
-    // It may be out of the chat already.
-    const lost = unsureSend(error) || error instanceof HostReplyLost;
+    // It may be out of the chat already, also by the command that went before under its id.
+    const lost = kept?.again || unsureSend(error) || error instanceof HostReplyLost;
     if (!(lost && kept?.leaves())) kept?.settled();
     throw error;
   }
-  restore(back, kept);
+  // The open chat may have asked under the same id, and have it in its box by now.
+  if (!kept?.gone()) restore(back, kept);
   // On the disk in the draft before it goes from beside it.
   kept?.settled();
 }

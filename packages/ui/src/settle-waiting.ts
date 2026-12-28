@@ -7,19 +7,31 @@ import {
 import { draftHome, keepEdit, keepTakenBack, storeAgain } from "./Composer.tsx";
 import { editWaiting } from "./edit-waiting.ts";
 import { readDraftHandTo } from "./hand-to.ts";
-import { editsKept, lookAgain } from "./kept-sends.ts";
+import { editsKept, lookAgain, settleOver } from "./kept-sends.ts";
 
-export const NO_ROOM_APART =
-  "Clawtrate has no room left to keep a waiting message apart from your draft. Send or delete some unsent messages to make room.";
+export const NO_ROOM_TO_SETTLE =
+  "Clawtrate has no room left to keep a copy of your waiting messages. Send or delete some unsent messages to make room.";
 
 /** Whether the draft of the chat `key` goes to another bot: what waits there can't go in with it. */
 export const draftGoesElsewhere = ({ gatewayId }: GatewayStamp, key: string): boolean =>
   readDraftHandTo(draftHome(`engine:${gatewayId}|${key}`)) !== null;
 
 /**
+ * When a message was written, as an engine that doesn't say has it: by its place among those that
+ * wait (`left`). Before those that a settle cut short took from behind it, after the others.
+ */
+function byPlace(left: number, taken: readonly { at: number; left: number | undefined }[]): number {
+  const of = (is: (place: number) => boolean) =>
+    taken.flatMap((each) => (each.left !== undefined && is(each.left) ? [each.at] : []));
+  const after = Math.max(Date.now(), ...of((place) => place <= left)) + left;
+  return Math.min(after, ...of((place) => place > left));
+}
+
+/**
  * Edit prepends to the draft. Take the newest first, one confirmed removal at a time. Beside a draft
  * for another bot each waits by itself instead. One written before a message whose answer was lost
- * stays kept with that one: the chat asks for both once it is open, and has them back in order.
+ * stays kept with that one: the chat asks for both once it is open, and has them back in order. With
+ * no room for a copy a message stays in its chat, as its answer may be lost.
  */
 export async function takeBackBeforeSettling(
   bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
@@ -43,17 +55,21 @@ export async function takeBackBeforeSettling(
       bridge,
       { type: "takeBackMessage", key, messageId, replyQuotes: true, settling: stamp },
       (back) => {
-        // What waits still is before those taken out already: also with the same time, or with an
-        // engine that doesn't say when.
         const taken = editsKept(home());
-        const unsure = taken.flatMap((each) => (each.unsure ? [each.at] : []));
-        written = back.at ?? Math.min(Date.now(), written, ...unsure);
-        while (taken.some(({ at }) => at === written)) written -= 1;
-        const kept = keepEdit(scope, key, { ...back, id: messageId }, back, null, written);
-        if (kept?.kept() || !draftGoesElsewhere(stamp, key)) return kept;
-        // Still in its chat: better there than in a message for another bot.
+        // Asked for before, and waiting still: again under the same id, which the engine answers
+        // once and for all, so there is one copy of it.
+        const same = taken.find(({ edit, unsure }) => unsure && edit === messageId);
+        const others = taken.filter((each) => each !== same);
+        written = back.at ?? same?.at ?? Math.min(written, byPlace(left, others));
+        // With the same time, what waits still is the earlier.
+        while (others.some(({ at }) => at === written)) written -= 1;
+        const kept = keepEdit(scope, key, { ...back, id: messageId }, back, null, {
+          ...{ id: same?.id, at: written },
+          ...(back.at === undefined && { left }),
+        });
+        if (kept?.kept()) return kept;
         kept?.settled();
-        throw new Error(NO_ROOM_APART);
+        throw new Error(NO_ROOM_TO_SETTLE);
       },
       (back, kept) => {
         const behind = editsKept(home()).some(({ at, unsure }) => unsure && at > written);
@@ -65,4 +81,5 @@ export async function takeBackBeforeSettling(
     storeAgain(home(), place);
     if (left > 1) waiting = await read();
   }
+  settleOver(home());
 }
