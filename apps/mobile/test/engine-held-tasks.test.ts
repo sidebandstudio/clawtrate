@@ -835,6 +835,17 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
     );
   });
 
+  it("#6319: over an emptied answer they go, in the order sent, in front of the words it set aside, and none is its answer", async () => {
+    const { chat, runtime, renderer, box, draft } = await waiting("First of all", "And this");
+    const aside = { answer: "ask_1", aside: "Typed since" };
+    await act(async () => runtime.drafts.set(draft, "", undefined, undefined, aside));
+    await stopAndSettle(renderer, chat.key);
+    await answer("Stop and settle");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(box().text).toBe("");
+    expect(runtime.drafts.aside(draft)).toBe("First of all\nAnd this\nTyped since");
+  });
+
   it("#6319: one that can't be taken back leaves the task as it is, says why, and asks again", async () => {
     const { chat, renderer, box } = await waiting("First of all");
     const asked = await stopAndSettle(renderer, chat.key);

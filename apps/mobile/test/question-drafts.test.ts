@@ -94,7 +94,7 @@ it("F-704 F-073: the answer and its question survive relaunch together, until ch
   expect(next.questionId(key)).toBeNull();
 });
 
-it("#6526: an Edit's words landing in an emptied answer leave what it set aside", async () => {
+it("#6526: an Edit's words over an emptied answer go in front of what it set aside, not in the answer", async () => {
   const drafts = createDrafts(memoryStorage());
   await drafts.ready;
   const key = `gw-1|${TASK}`;
@@ -105,8 +105,8 @@ it("#6526: an Edit's words landing in an emptied answer leave what it set aside"
   };
   expect(await drafts.keepEdit(key, edit)).toBe(true);
   expect(drafts.editEnded("e1", true)).toEqual(edit);
-  expect(drafts.get(key)).toBe("Later");
-  expect(drafts.aside(key)).toBe("Earlier");
+  expect(drafts.get(key)).toBe("");
+  expect(drafts.aside(key)).toBe("Later\nEarlier");
 });
 
 it("#6319: a message taken out with a file lands with it in the write that ends its copy, also over words typed for a secret", async () => {

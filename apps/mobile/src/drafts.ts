@@ -892,7 +892,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     key: string,
   ) => {
     const answering = answerOf(answers.get(key));
-    if (answering?.secret || (answering?.aside && get(key))) {
+    if (answering?.secret || answering?.aside) {
       const aside = lines(bodyOf(each.chip, each.text), answering.aside);
       assign(key, get(key), { ...answering, aside });
     } else {
