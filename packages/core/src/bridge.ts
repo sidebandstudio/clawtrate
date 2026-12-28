@@ -964,8 +964,8 @@ export type BridgeCommand =
   | { type: "readUnreadRoutines" }
   /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
   | { type: "readRoutineHistory"; botId: string | null; offset: number }
-  /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
-  | { type: "readCalendarRuns"; from: number; to: number }
+  /** Every routine's runs, or one bot's, due from `from` to `to` (epoch ms), for the calendar. */
+  | { type: "readCalendarRuns"; from: number; to: number; botId?: string }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
   | {
       type: "readRunConversation";
@@ -1995,6 +1995,17 @@ export type BridgeCommand =
   | { type: "refreshUsage" }
   /** The routines a budget can be set for, read now. */
   | { type: "listRoutines" }
+  | ({ type: "saveAnswer"; messageId: string; stamp: HelloStamp } & (
+      | { saved: true }
+      | { saved: false; saveId: string }
+    ))
+  | {
+      type: "readSavedAnswers";
+      messageId?: string;
+      after?: SearchedTo;
+      offset?: number;
+      stamp: HelloStamp;
+    }
   // Search (search.md). Read now, never kept; the query is never logged.
   /**
    * `sessions.search` across bots, or one bot's with `botId`. On the engine, `stamp` is the
@@ -2504,6 +2515,20 @@ export type BridgeResultByType = {
   changeBudget: void;
   refreshUsage: void;
   listRoutines: BudgetRoutine[];
+  saveAnswer: void;
+  readSavedAnswers: {
+    answers: {
+      messageId: string;
+      taskId: string;
+      botId: string;
+      savedAt: number;
+      saveId: string;
+      archivedTitle?: string;
+      text: string;
+      nextOffset?: number;
+    }[];
+    next: SearchedTo | null;
+  };
   searchMessages: MessageSearch;
   searchRoutines: RoutineSearch;
   searchFiles: FileSearch;
@@ -4220,6 +4245,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readCalendarRuns",
         from: count(command.from, Number.MAX_SAFE_INTEGER, "time"),
         to: count(command.to, Number.MAX_SAFE_INTEGER, "time"),
+        ...(command.botId === undefined ? {} : { botId: botId(command.botId) }),
       };
     case "readBotRoutines":
       return { type: "readBotRoutines", botId: botId(command.botId) };
@@ -6498,6 +6524,27 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "refreshUsage":
     case "listRoutines":
       return { type: command.type };
+    case "saveAnswer":
+      return {
+        type: command.type,
+        messageId: id(command.messageId, "message id"),
+        ...(flag(command.saved)
+          ? { saved: true as const }
+          : { saved: false as const, saveId: id(command.saveId, "save id") }),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "readSavedAnswers":
+      return {
+        type: command.type,
+        ...(command.messageId === undefined
+          ? {}
+          : { messageId: id(command.messageId, "message id") }),
+        ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
+        ...(command.offset === undefined
+          ? {}
+          : { offset: count(command.offset, 0x7fffffff, "answer offset") }),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "searchMessages":
       return {
         type: "searchMessages",

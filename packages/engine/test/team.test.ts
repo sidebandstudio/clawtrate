@@ -2361,6 +2361,7 @@ describe("#3617: what each role may ask for", () => {
       "message.delete",
       "message.unlink",
       "message.react",
+      "message.save",
       // Their own message alone, in a chat of theirs (`whose.ts`).
       "message.at-reset",
       "request.answer",
@@ -2421,6 +2422,7 @@ describe("#3617: what each role may ask for", () => {
       "task.exchange",
       "task.item",
       "task.file",
+      "messages.saved",
       "checkins.list",
       "checkin.get",
       "checkin.removed",

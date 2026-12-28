@@ -226,6 +226,8 @@ export type RoutineRun = {
   jobId: string;
   runId: string | null;
   runAt: number;
+  /** On the engine: when it was due, which a run decided late (`runAt`) can be a day before. */
+  dueAt?: number;
   status: "ok" | "error" | "skipped" | "other";
   /** On the engine, for a skipped run: why. */
   skip?: RoutineSkip;
@@ -309,8 +311,11 @@ export type RoutineHistoryRun = RoutineRun & { name: string; botId: string };
 /** Every routine's runs, or one bot's, newest first, and where the next older page starts. */
 export type RoutineHistory = { runs: RoutineHistoryRun[]; nextOffset: number | null };
 
-/** The calendar's recorded runs for its dates, and whether older ones in them were left unread. */
-export type CalendarRuns = { runs: RoutineRun[]; partial: boolean };
+/**
+ * The calendar's recorded runs for its dates, and whether some in them were left unread. `ids` are
+ * the routines whose runs were read, which the screen holds against those it shows.
+ */
+export type CalendarRuns = { runs: RoutineRun[]; partial: boolean; ids: string[] };
 
 const str = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;

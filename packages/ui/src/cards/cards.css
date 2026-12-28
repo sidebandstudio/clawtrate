@@ -1914,6 +1914,10 @@ button.draft-head {
   color: var(--danger);
 }
 
+.draft-choices .compare-choice-name {
+  white-space: pre-wrap;
+}
+
 .draft-card .raw-panel {
   margin-top: 12px;
 }

@@ -1556,19 +1556,22 @@ function seedRoutines(db: DatabaseSync) {
         enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by,
         source_id, created_at, started_by_task, chain_depth, removed_at, change_id, purpose,
         reads_json, deliver_json, chain_json, undo_json, person_id, allowed, asked_for,
-        week_skipped_slot, unproven, skipped_daily, kept_for)
+        week_skipped_slot, unproven, skipped_daily, kept_for, team_target, team_confirm_chat,
+        team_hold)
       VALUES
         ('brief', 'bot-1', 'Morning', 'Write my brief.',
           '{"kind":"cron","expression":"30 7 * * 1-5","timeZone":"UTC"}', 'one-task', 'chat-1',
           1, NULL, 172800000, 86400000, 'sent', NULL, 'person', NULL, 1000, NULL, 0, NULL,
           'change-1', 'brief', '[{"kind":"tasks"},{"kind":"overnight"}]',
-          '{"chat":true,"phone":true}', NULL, NULL, 'person-1', 'owner', 1, NULL, 0, 0, NULL),
+          '{"chat":true,"phone":true}', NULL, NULL, 'person-1', 'owner', 1, NULL, 0, 0, NULL,
+          NULL, NULL, NULL),
         ('digest', 'bot-2', 'Digest', 'Sum up the day.',
           '{"kind":"every","everyMs":3600000}', 'new-task', NULL, 0, 'person', NULL, 90000000,
           'skipped-run-limit', 'Its bot had used its 20 runs for the day.', 'bot', 'import-7',
           2000, 'task-0', 2, 95000000, 'change-2', 'digest', '[{"kind":"questions"}]',
           '{"chat":true,"phone":false}', '{"from":"brief","depth":2}', '{"enabled":true}',
-          'person-2', 'operate', 0, 604800000, 1, 1, 'person-3')`);
+          'person-2', 'operate', 0, 604800000, 1, 1, 'person-3', 'unconfirmed',
+          '["chat-2","team-1"]', 'team')`);
   db.exec(`INSERT INTO check_in_runs (id, check_in_id, slot, fired_at, task_id, turn_id,
         status, reason)
       VALUES

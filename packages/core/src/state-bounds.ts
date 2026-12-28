@@ -1482,6 +1482,7 @@ const item = flagged<TranscriptItem>()({
   callId: ID,
   heardUpTo: NUMBER,
   progress: FLAG,
+  answerToSave: FLAG,
   routineBrief,
   // Its ids are the engine's own, as a proposed brief's are.
   handedTo: object<HandedTo>()({
@@ -1630,6 +1631,7 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
   pushBotCode: FLAG,

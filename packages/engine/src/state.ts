@@ -358,6 +358,7 @@ const toMessage = (
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
   ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
   ...(row.progress === 1 ? { progress: true as const } : {}),
+  ...(row.role === "bot" && row.source != null && { importedReply: true as const }),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
   ...(row.via == null ? {} : { via: row.via as ChatService }),
 });

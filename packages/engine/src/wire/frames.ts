@@ -326,6 +326,8 @@ export interface Message {
    * doesn't ask for it (`connection.understands` with `progress`).
    */
   progress?: true;
+  /** Imported bot messages have no original run outcome or progress marks. */
+  importedReply?: true;
   /**
    * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
    * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
@@ -4295,6 +4297,8 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
+  savedAnswers?: number;
   /**
    * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
@@ -4931,6 +4935,12 @@ export type ServerFrame =
        * id never has. Absent from an engine before it.
        */
       at?: number;
+      /**
+       * For `checkin.run`: whether it sent the routine's message or was skipped as its last run
+       * hadn't finished. Absent for any other run's status, once a repeat's events are no longer
+       * kept, and from an engine before it.
+       */
+      runOutcome?: "sent" | "skipped-busy";
     }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of

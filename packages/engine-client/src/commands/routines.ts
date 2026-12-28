@@ -189,22 +189,28 @@ function failureOf(
   return status === "failed" ? { lastFailure: "not-started" } : {};
 }
 
+/** When a run was due, only when its slot is a time. */
+function dueOf(run: CheckInRun | undefined): number | undefined {
+  const slot: unknown = run?.slot;
+  return typeof slot === "number" && Number.isFinite(new Date(slot).getTime()) && slot > 0
+    ? slot
+    : undefined;
+}
+
 /**
  * The routine with when its last run was due: that run's slot, only for the run its last status is
  * of, and only a time. Unchanged for any other.
  */
 export function withDue(routine: Routine, status: string, run: CheckInRun | undefined): Routine {
-  const slot: unknown = run?.slot;
+  const due = dueOf(run);
   if (
     run?.status !== status ||
     run.checkInId !== routine.id ||
     run.firedAt !== routine.lastRunAt ||
-    typeof slot !== "number" ||
-    !Number.isFinite(new Date(slot).getTime()) ||
-    slot <= 0
+    due === undefined
   )
     return routine;
-  return { ...routine, lastDueAt: slot };
+  return { ...routine, lastDueAt: due };
 }
 
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
@@ -269,10 +275,12 @@ export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
+  const due = dueOf(run);
   return {
     jobId: run.checkInId,
     runId: run.id,
     runAt: run.firedAt,
+    ...(due === undefined ? {} : { dueAt: due }),
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     ...(skip === undefined ? {} : { skip }),
@@ -651,22 +659,32 @@ export const ROUTINE_COMMANDS = {
     byStart.set(key(nextOffset), page.next);
     return { runs, nextOffset };
   },
-  // The engine reads runs a check-in at a time: each listed routine's, newest first, back to `from`.
+  // The engine reads runs a check-in at a time: each routine's, newest fired first, back to `from`.
+  // A run is placed when it was due. One decided late fired after `to`, maybe days later, and slots
+  // needn't keep the order runs fired in, so only a run fired before `from` ends the walk.
   async readCalendarRuns(command, { client }) {
+    const { botId } = command;
+    const listed: readonly { id: string }[] =
+      botId === undefined ? client.state.routines.routines : await listAll(client, botId);
+    const ids = listed.slice(0, MAX_ROUTINES).map((each) => each.id);
+    const partial =
+      botId === undefined ? client.state.routines.omitted > 0 : listed.length > ids.length;
     const runs: RoutineRun[] = [];
-    for (const routine of client.state.routines.routines) {
+    for (const id of ids) {
       let after: Cursor | null = null;
       do {
-        const page = await runsPage(client, routine.id, after, 200);
+        const page = await runsPage(client, id, after, 200);
         for (const run of page.runs) {
-          if (run.firedAt >= command.from && run.firedAt < command.to) runs.push(runOf(run));
-          if (runs.length >= MAX_CALENDAR_RUNS) return { runs, partial: true };
+          const shown = runOf(run);
+          const at = shown.dueAt ?? shown.runAt;
+          if (at >= command.from && at < command.to) runs.push(shown);
+          if (runs.length >= MAX_CALENDAR_RUNS) return { runs, partial: true, ids };
         }
         const oldest = page.runs.at(-1);
         after = oldest !== undefined && oldest.firedAt >= command.from ? page.next : null;
       } while (after !== null);
     }
-    return { runs, partial: false };
+    return { runs, partial, ids };
   },
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
@@ -923,12 +941,17 @@ export const ROUTINE_COMMANDS = {
       return { status: "refused", error: "Too many routine starts are still unconfirmed." };
     const start = async (id?: string): Promise<RoutineRunNow> => {
       try {
-        if (id) await client.commandOnce("checkin.run", payload, id);
-        else await client.command("checkin.run", payload);
+        const { runOutcome } = id
+          ? await client.commandOnce("checkin.run", payload, id)
+          : await client.command("checkin.run", payload);
         // A remounted phone row can still show the old skip. Keep its start or retry
         // pending in the session until a read begun after confirmation finishes.
         await refresh(client, routineStarts !== undefined);
         routineStarts?.delete(key);
+        // Taken either way: an engine that doesn't say what became of it is never asked again.
+        if (runOutcome === "skipped-busy") return { status: "already-running" };
+        if (runOutcome !== "sent")
+          return { status: "unknown", error: new OutcomeUnknownError().message };
         return { status: "started", runId: null, ...(previous && { retried: true }) };
       } catch (error) {
         const result = failed(error);

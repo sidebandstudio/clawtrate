@@ -1260,6 +1260,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
+        ...((viewer.owner || viewer.person !== null) &&
+          viewer.scopes.includes("read") && {
+            savedAnswers: lastDeletion,
+          }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
@@ -2606,7 +2610,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (there !== undefined && there !== payload.taskId)
           return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
       }
-      return { t: "result", id, ok: true, committed, sequence, made, at };
+      // A Run now is taken whether it starts a run or is skipped; a repeat answers from the first's
+      // events, and says nothing once the record no longer keeps them.
+      const ran =
+        kind === "checkin.run"
+          ? events.find(
+              (event) =>
+                event.kind === "checkin.ran" && event.payload.checkInId === payload.checkInId,
+            )
+          : undefined;
+      const runOutcome = (ran?.payload.run as { status?: unknown } | undefined)?.status;
+      return {
+        t: "result",
+        id,
+        ok: true,
+        committed,
+        sequence,
+        made,
+        at,
+        ...((runOutcome === "sent" || runOutcome === "skipped-busy") && { runOutcome }),
+      };
     } catch (error) {
       lastError = error;
       return { t: "result", id, ok: false, reason: "failed" };
@@ -2710,9 +2733,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               })
           : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
             ? (given: Payload) => deviceCallTable[kind]!(given, caller)
-            : Object.hasOwn(table, kind)
-              ? table[kind]
-              : undefined;
+            : kind === "messages.saved" || kind === "message.save"
+              ? (given: Payload) => {
+                  if (!scopes.includes("read") || (!caller.owner && person === null))
+                    return { refused: "not allowed" };
+                  const who = caller.owner ? null : person;
+                  return frame.t === "read"
+                    ? record.savedAnswers(who, connection.kinds, given)
+                    : record.saveAnswer(who, connection.kinds, given, clock.now());
+                }
+              : Object.hasOwn(table, kind)
+                ? table[kind]
+                : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -4429,7 +4461,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   schedulePing();
 
+  // A settlement can hide a deletion in the same shell's archived count.
+  let lastDeletion = 0;
   const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "task.deleted") lastDeletion = event.sequence;
     if (event.kind === "task.created") chatsFrom = undefined;
     peopleChanged(event);
     if (event.kind === "bot.purged") {

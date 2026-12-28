@@ -1502,6 +1502,9 @@ export function Chat({
     targetId ? questions.subscribe : drafts.subscribe,
     () => !!targetId && questions.get(questionKey(draftKey, targetId)).sending,
   );
+  // The card Answer or Own answer was pressed on: it comes into view once the keyboard leaves it
+  // room (`revealAnswered`), unless the reader drags first or the box no longer answers it.
+  const answerAsked = useRef<string | null>(null);
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
     // Words typed for a secret go as nothing else until the box is empty (#5923).
@@ -1523,7 +1526,9 @@ export function Chat({
       undefined,
       active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
     );
-    if (active) setFocusAt((count) => count + 1);
+    answerAsked.current = active ? id : null;
+    if (!active) return;
+    setFocusAt((count) => count + 1);
   };
   const shelf = useShelf({
     taskKey: task.key,
@@ -2138,30 +2143,47 @@ export function Chat({
     revealField();
   };
   // Risen at the chat's end while the composer answers a card, the keyboard leaves only the card's
-  // foot in view on a short screen: its question and choices come into view instead (#3824).
+  // foot in view on a short screen: its question and choices come into view instead (#3824), as
+  // they do on Answer or Own answer.
   const revealAnswered = () => {
-    const box = answering ? boxOf(`question:${answering.id}`) : undefined;
-    if (!box) return;
-    const y = revealOffset(box, {
-      scrollY: scrollY.current,
-      view: visibleHeight(),
-      content: extent.current.content,
-      band: readingTop,
-      gap: S["space-2"],
+    const key = answering ? `question:${answering.id}` : null;
+    const list = scroller.current?.getNativeScrollRef() as ComponentRef<typeof View> | undefined;
+    if (!key || !list) return;
+    // The list as drawn now: the answer bar that comes with the field's focus takes its room before
+    // the list's layout says so (#6442).
+    list.measureInWindow((_x, _y, _width, height) => {
+      const box = boxOf(key);
+      if (!box || height <= 0) return;
+      const y = revealOffset(box, {
+        scrollY: scrollY.current,
+        view: Math.max(0, height - keyboardInset),
+        content: extent.current.content,
+        band: readingTop,
+        gap: S["space-2"],
+      });
+      if (y === scrollY.current) return;
+      rewrap.current.place = null;
+      void scroller.current?.scrollToOffset({ offset: y, animated: true });
+      scrollY.current = y;
     });
-    if (y === scrollY.current) return;
-    rewrap.current.place = null;
-    void scroller.current?.scrollToOffset({ offset: y, animated: true });
-    scrollY.current = y;
+  };
+  const takeAsked = () => {
+    const asked = answerAsked.current === answering?.id;
+    answerAsked.current = null;
+    return asked;
   };
   // Once the keyboard has risen, and the list's foot with it.
   const revealNow = useRef<(atEnd: boolean) => void>(revealField);
   useLayoutEffect(() => {
     revealNow.current = (atEnd) => {
       revealField();
-      if (atEnd) revealAnswered();
+      if (takeAsked() || atEnd) revealAnswered();
     };
   });
+  // With the keyboard already up no keyboardDidShow comes: the card comes into view as pressed.
+  useEffect(() => {
+    if (keyboardHeight > 0 && takeAsked()) revealAnswered();
+  }, [focusAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // The new inset can put the old end off screen before the keyboard finishes rising.
     let followed: number | null = null;
@@ -3087,6 +3109,7 @@ export function Chat({
               setHolding(false);
               bringCard.current = false;
               brought.current = null;
+              answerAsked.current = null;
               if (resumeAt.current) endRestore();
               // A message opened from Search that hasn't been brought in yet stays where it is.
               cancelJump();

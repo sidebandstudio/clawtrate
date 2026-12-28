@@ -719,10 +719,12 @@ test.describe("1440", () => {
     await expect(
       page.locator('.r-occ[data-past="true"]', { hasText: "Inbox tidy-up" }),
     ).toHaveCount(1);
-    // A failed run has its mark; future times follow the schedule.
+    // A failed run says so as History does; future times follow the schedule.
     await page.getByRole("button", { name: "Today" }).click();
     await expect(
-      page.getByRole("button", { name: "Nightly backup check, Otto, Mon Nov 16 3:30 AM, failed" }),
+      page.getByRole("button", {
+        name: "Nightly backup check, Otto, Mon Nov 16 3:30 AM, Failed: That bot is not ready.",
+      }),
     ).toBeVisible();
     await expect(
       page.locator(".r-occ:not([data-past])", { hasText: "Morning digest" }),

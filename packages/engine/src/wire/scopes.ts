@@ -146,6 +146,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What became of an import.start, by its command's exact id: started, refused, settled or none yet.
   "import.started": "manage",
   "task.file": "read",
+  "messages.saved": "read",
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
@@ -233,6 +234,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "task.unseen": "read",
   // That somebody is at a chat this connection follows: their own phones aren't told of its answer.
   "task.present": "read",
+  "message.save": "operate",
   // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
   "bots.deleted.said": "read",
   "connection.connect": "owner",

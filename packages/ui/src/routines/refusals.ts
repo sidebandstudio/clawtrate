@@ -70,7 +70,7 @@ export function runNoteWords(note: RunNote, paused: boolean): string {
     case "starting":
       return paused ? "Starting a run. It stays paused." : "Starting…";
     case "already":
-      return "It's already running.";
+      return "Already running";
     case "failed":
       return `Couldn't start a run: ${note.error}`;
     case "unknown":

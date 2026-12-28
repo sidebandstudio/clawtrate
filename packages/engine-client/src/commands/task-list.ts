@@ -255,6 +255,38 @@ export const TASK_LIST_COMMANDS = {
     return { tasks: tasks.map(archived), more: next !== null };
   },
 
+  async saveAnswer(command, { client }) {
+    const { stamp, messageId } = command;
+    heldToHello(client, stamp);
+    await client.call("message.save", {
+      messageId,
+      saved: command.saved,
+      ...(!command.saved && { saveId: command.saveId }),
+    });
+    heldToHello(client, stamp);
+  },
+
+  async readSavedAnswers({ stamp, messageId, after, offset }, { client }) {
+    heldToHello(client, stamp);
+    const once = client.readNow("messages.saved", { messageId, after, offset, limit: 20 });
+    if (once === null) throw new Error(NOT_CONNECTED);
+    const { answers, next } = (await once) as BridgeResultByType["readSavedAnswers"];
+    heldToHello(client, stamp);
+    return {
+      answers: answers.map((answer) => ({
+        ...answer,
+        ...(answer.archivedTitle !== undefined && {
+          archivedTitle: titleOf(client.hideOwnExcerpt(answer.archivedTitle)),
+        }),
+        text:
+          offset || answer.nextOffset
+            ? client.hideOwnExcerpt(answer.text)
+            : client.hideOwn(answer.text),
+      })),
+      next,
+    };
+  },
+
   /**
    * With the palette's `stamp`, held to the connection it asked on: refused at once, and before
    * and after each page, on any other engine or connection; each page goes once, when a socket

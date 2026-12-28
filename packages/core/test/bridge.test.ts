@@ -568,6 +568,14 @@ describe("parseBridgeCommand for routines", () => {
       to: 2,
     });
     expect(() => parseBridgeCommand({ type: "readCalendarRuns", from: -1, to: 2 })).toThrow();
+    // #6385: one bot's, by an id checked as History's is.
+    const calendar = { type: "readCalendarRuns", from: 1, to: 2 };
+    expect(parseBridgeCommand({ ...calendar, botId: "pip" })).toEqual({
+      ...calendar,
+      botId: "pip",
+    });
+    for (const botId of [null, "", 7])
+      expect(() => parseBridgeCommand({ ...calendar, botId })).toThrow();
     expect(parseBridgeCommand({ type: "readRoutineHistory", botId: null, offset: 0 })).toEqual({
       type: "readRoutineHistory",
       botId: null,
