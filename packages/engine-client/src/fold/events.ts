@@ -31,6 +31,7 @@ import {
   type T3Watch,
   type TaskChange,
   type TaskLink,
+  type MeantFor,
   type Turn,
   type TurnRetry,
   type WorkItem,
@@ -249,7 +250,16 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     handed: event.payload.handed === true,
     // Bound as it was queued: what it waits for, whatever its bot moves to since.
     ...(typeof event.payload.worksOn === "string" && { worksOn: event.payload.worksOn }),
+    ...runsOnOf(event.payload),
   };
+}
+
+/** The word for what a turn runs on (`Turn.runsOn`), when the engine gives it. */
+const runsOnOf = ({ runsOn }: Payload) => (typeof runsOn === "string" ? { runsOn } : {});
+
+/** A waiting turn that no longer asks where to go. */
+function asksNoMore({ meantFor: _, ...turn }: Turn): Turn {
+  return turn;
 }
 
 /** Where a message came into its turn among the calls (`Message.callsBefore`), when the engine says. */
@@ -735,12 +745,29 @@ export const PROJECT: Record<string, Projector> = {
   },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
+  // It can't run on what it was sent for, so it asks (`Turn.meantFor`).
+  "turn.held": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      meantFor: event.payload.meantFor as MeantFor,
+    })),
+  // Sent with what its bot runs on now: that computer is the one it waits for.
+  "turn.rebound": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => {
+      const { worksOn: _, ...rest } = asksNoMore(turn);
+      const { worksOn } = event.payload;
+      const now = { ...rest, ...runsOnOf(event.payload) };
+      return typeof worksOn === "string" ? { ...now, worksOn } : now;
+    }),
+  "turns.woken": (record, event) =>
+    (event.payload.turnIds as string[]).reduce((now, id) => editTurn(now, id, asksNoMore), record),
   "turn.began": (record, event) =>
     editTurn(
       record,
       text(event.payload, "turnId"),
       ({ subscriptionId: _subscription, ...turn }) => ({
-        ...attempt(turn, event.payload),
+        ...attempt(asksNoMore(turn), event.payload),
+        ...runsOnOf(event.payload),
         status: "running",
         startedAt: event.occurredAt,
         canSteer: event.payload.canSteer === true,
@@ -847,8 +874,9 @@ export const PROJECT: Record<string, Projector> = {
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
-    const ended = editTurn(record, turnId, ({ ranModel: _model, ranEffort: _effort, ...turn }) => ({
-      ...turn,
+    const over = ({ ranModel: _model, ranEffort: _effort, runsOn: _on, ...turn }: Turn) => turn;
+    const ended = editTurn(record, turnId, (turn) => ({
+      ...over(asksNoMore(turn)),
       status: payload.status as Turn["status"],
       ...(payload.status === "finished" && payload.noBrief === true && { noBrief: true as const }),
       endedAt: event.occurredAt,

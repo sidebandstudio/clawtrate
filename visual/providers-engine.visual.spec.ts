@@ -650,7 +650,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-runs-on-dark-${size.name}.png`);
     });
 
-    test("the sheet: every subscription with what's left; one press moves the bot", async ({
+    test("the sheet: every subscription with what's left; a yes moves the bot", async ({
       page,
     }) => {
       await openFixture(page, PANE);
@@ -666,7 +666,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(
         sheet.getByText(
-          "Otto moves from its next task. A task that's running finishes where it started.",
+          "Otto moves from your next message. Messages you already sent finish where they started.",
         ),
       ).toBeVisible();
       await expect(sheet.getByText("Add a subscription")).toHaveCount(0);
@@ -674,8 +674,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       await keepCommands(page);
       await sheet.getByRole("radio", { name: /^Claude Code\s·\sWork/ }).click();
+      // Said before anything is written: where the open chat's next message goes, and what with it.
+      const change = page.getByRole("alertdialog", { name: /^Change to Claude Code\s·\sWork\?$/ });
+      await expect(change).toContainText(
+        /Your next message in this chat uses Claude Code\s·\sWork\. The conversation so far goes along\./,
+      );
+      expect(await commands(page)).toEqual([]);
+      await change.getByRole("button", { name: "Change", exact: true }).click();
       await expect(sheet).toHaveCount(0);
-      // One press, one write: the subscription chosen, with the bot's model kept.
+      // One write: the subscription chosen, with the bot's model kept.
       expect(await commands(page)).toEqual([
         expect.objectContaining({
           type: "changeBotAccount",

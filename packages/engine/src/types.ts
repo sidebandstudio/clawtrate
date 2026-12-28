@@ -168,6 +168,25 @@ export interface MacYes {
 /** The models `agent`'s program lists on another computer, as it last said; undefined until then. */
 export type ModelsThere = (machineId: string, agent: string) => readonly KeptModel[] | undefined;
 
+/**
+ * What a bot ran on as the engine took a person's message: its turn runs on that, whatever the bot
+ * was changed to before it starts, or waits for the person (`turn.held`). `model`, `effort` and `fast`
+ * are the task's over the bot's. What the bot may do is never part of it: that is as it is now.
+ */
+export interface SentFor {
+  agent: string;
+  subscription: string;
+  /** The name the person had given that subscription; null for an agent's own. */
+  name: string | null;
+  /** The machine it was sent for; null for this engine's computer. */
+  worksOn: string | null;
+  model: string | null;
+  effort: string | null;
+  fast: boolean;
+  /** The bot asked before changes then. */
+  asks: boolean;
+}
+
 export interface StateView
   extends
     BotView,
@@ -463,6 +482,16 @@ export interface StateView
    * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
+  /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */
+  sentFor(turnId: string): SentFor | undefined;
+  /** What a message a person sends to the task now is sent for; `botId`: to a new task of that bot. */
+  sendsFor(taskId: string, botId?: string): SentFor | undefined;
+  /** What a message sent into a run, or an answer it was given, was sent for, until that is over. */
+  steerSentFor(messageId: string): SentFor | undefined;
+  /** What a running turn began on; undefined for one begun before that was kept. */
+  beganOn(turnId: string): SentFor | undefined;
+  /** The same as it begins, by its `turn.begin`'s payload. */
+  startsOn(turnId: string, begins: Payload): SentFor | undefined;
   /** Such an ended turn of the task, when the command `commandId` sends its message again. */
   heldRun(taskId: string, commandId: string): string | undefined;
   /** The folder a named subscription was confirmed on when the turn began; null with none kept. */

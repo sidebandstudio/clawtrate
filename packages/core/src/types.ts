@@ -224,6 +224,12 @@ export type ConnectionState = {
    */
   sendsAsRun?: boolean;
   /**
+   * A message that waits for a run goes on what its bot ran on as it was sent, or asks (its
+   * welcome's `waitsAsSent`). False on an engine from before, which runs it on whatever the bot has
+   * by then: nothing is promised of it there.
+   */
+  waitsAsSent?: boolean;
+  /**
    * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
    * connection that may operate. False on a gateway and on an engine from before: "@" only names a
    * bot in the message.

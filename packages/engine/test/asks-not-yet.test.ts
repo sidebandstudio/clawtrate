@@ -402,7 +402,7 @@ function runnerOnWindows(permissions: "ask" | "full") {
   const db = new DatabaseSync(path);
   const add = db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, subscription, model, model_subscription, permissions, created_at, status)
-     VALUES (?, ?, 'null', 'opencode', 'opencode', 'one', 'opencode', ?, 0, 'ready')`,
+     VALUES (?, ?, 'null', 'opencode', 'opencode', 'studio/one', 'opencode', ?, 0, 'ready')`,
   );
   add.run("ada", "Ada", permissions);
   add.run("bob", "Bob", "full");

@@ -1967,10 +1967,33 @@ export interface Turn {
    */
   worksOn?: string;
   /**
+   * On a waiting turn that asks the person where to go: what its message was sent for, which it
+   * can't run on any more. It stays, its files with it, until the person sends it with what its bot
+   * runs on now (`queued.send-with`) or takes it away, or what it was meant for can run it again.
+   */
+  meantFor?: MeantFor;
+  /**
+   * On a waiting or running turn: one word for all it runs on, its computer, subscription, model,
+   * effort and speed. Not the running turn's, a waiting message can't be told to it
+   * (`queued.send-now`). Not there on a turn an earlier version queued or began.
+   */
+  runsOn?: string;
+  /**
    * Its run took steps this page leaves out, as it was read with `steps: false`. Only in such a page
    * of `task.history`, and never on a turn that took none.
    */
   stepsLeftOut?: true;
+}
+
+/**
+ * What a waiting message was sent for: its agent's subscription, with the name the person had given
+ * it (null for the agent's own), and the machine, not there for this engine's computer.
+ */
+export interface MeantFor {
+  agent: string;
+  subscriptionId: string;
+  name: string | null;
+  worksOn?: string;
 }
 
 /**
@@ -5045,6 +5068,12 @@ export type ServerFrame =
        * wherever the bot is now, so an app that needs that held sends it nothing.
        */
       sendsAsRun?: true;
+      /**
+       * A person's message that waits for a run goes on the computer, subscription and model its bot
+       * had as it was sent, or asks (`Turn.meantFor`, answered with `queued.send-with`). An engine
+       * without it runs it on whatever the bot has by then, so an app says nothing of it there.
+       */
+      waitsAsSent?: true;
       /**
        * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
        * words and links. An app offers that only after this; an engine without it refuses the

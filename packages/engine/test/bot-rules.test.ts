@@ -546,7 +546,7 @@ describe("#3548: a bot's rules on the engine", () => {
     const checking = Promise.withResolvers<void>();
     const checked = Promise.withResolvers<void>();
     const agent = new ScriptedAgent({ turns: [] });
-    // Only the first program refuses the rule. The requeued message goes to the new one.
+    // Only the first program refuses the rule. The message was sent for that one, and goes nowhere else.
     const claude = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi."] }]] });
     const { peer, botId } = await engineWith(
       "codex",
@@ -566,11 +566,15 @@ describe("#3548: a bot's rules on the engine", () => {
       ok: true,
     });
     checked.resolve();
-    expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
+    expect((await ended(peer, taskId)).turns).toMatchObject([
+      { status: "failed", failureMessage: notHeldLine("Codex", ["using docs"]) },
+    ]);
     expect(agent.started).toHaveLength(0);
+    expect(claude.opened).toEqual([]);
+    await command(peer, "message.send", { taskId, text: "Hello again" });
+    await vi.waitFor(() => expect(claude.prompts).toHaveLength(1));
     expect(claude.opened.map((input) => input.rules)).toEqual([{ deny: ["mcp__docs"] }]);
-    expect(claude.prompts).toHaveLength(1);
-    expect(claude.prompts[0]).toContain("Hello");
+    expect(claude.prompts[0]).toContain("Hello again");
     const moved = await shownBot(peer, botId, (each) => each.agent === "claude");
     expect(moved.ruleStatus).toEqual({ deny: { mcp__docs: "bypassable" } });
     expect(moved.tools).toBeUndefined();

@@ -56,7 +56,9 @@ function engine(failure: TurnFailure | "settings") {
     record,
     agents: new Map([["claude", agent]]),
     resolveBot: async (id) => {
-      if (failure === "settings") db.exec("UPDATE bots SET fast = 1 - fast");
+      // What the bot may do: a person's message keeps all else as it was sent.
+      if (failure === "settings")
+        db.exec("UPDATE bots SET permissions = iif(permissions = 'full', 'ask', 'full')");
       return { folder: `/bots/${id}`, agent: "claude", instructions: "" };
     },
     live: new Live(),

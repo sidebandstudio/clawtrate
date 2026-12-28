@@ -626,7 +626,8 @@ export class EngineRecord {
   /**
    * Whether a turn is running or queued that an engine's restart would stop. Not one that only asks
    * a question, which a restart keeps open, nor one queued for a linked computer, which goes there
-   * after it. One with an approval or an email card open counts: a restart closes those. `but`: a
+   * after it, nor one that asks where to go (`turn.held`), which a restart leaves asking. One with
+   * an approval or an email card open counts: a restart closes those. `but`: a
    * turn left out, for whether another one is.
    */
   turnsRunning(but = ""): boolean {
@@ -634,7 +635,8 @@ export class EngineRecord {
       this.#db
         .prepare(
           `SELECT 1 FROM turns WHERE status IN ('queued', 'running') AND id <> ?
-             AND NOT (status = 'queued' AND works_on IS NOT NULL)
+             AND NOT (status = 'queued' AND (works_on IS NOT NULL
+               OR EXISTS (SELECT 1 FROM meta WHERE key = 'asks-turn:' || turns.id)))
              AND NOT (
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
                  AND kind = 'question')
@@ -1018,6 +1020,11 @@ export class EngineRecord {
       }
     }, delay).unref();
     this.#retries.add(timer);
+  }
+
+  /** Whether its database can still be read: not once `close` was called. */
+  get isOpen(): boolean {
+    return this.#db.isOpen;
   }
 
   /** Stops the worker, without waiting for a handler in flight, then closes the database. */

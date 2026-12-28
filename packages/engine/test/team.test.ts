@@ -2421,6 +2421,7 @@ describe("#3617: what each role may ask for", () => {
       "turn.retry.cancel",
       "queued.cancel",
       "queued.send-now",
+      "queued.send-with",
       "queued.take-back",
       "message.delete",
       "message.unlink",

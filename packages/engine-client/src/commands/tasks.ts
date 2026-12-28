@@ -302,6 +302,13 @@ export const TASK_COMMANDS = {
     if (client.endWait(mine(command.key), command.messageId, "now")) return;
     await client.command("queued.send-now", { messageId: command.messageId });
   },
+  async sendQueuedWith({ messageId, account, worksOn }, { client }) {
+    await client.command("queued.send-with", {
+      messageId,
+      subscriptionId: account.slice(account.indexOf(":") + 1),
+      ...(worksOn !== undefined && { worksOn }),
+    });
+  },
   // One still on its way here is waited for first: until then nothing can be said of it. One that
   // ended here says why; of one that couldn't be known then, the engine may know by now.
   async findSent({ key, sendId, edit }, { client, mine }) {

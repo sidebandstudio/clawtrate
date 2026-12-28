@@ -17,6 +17,7 @@ import {
   withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
+  botIdFromSessionKey,
   MAX_QUOTES,
   quotedMessage,
   HostReplyLost,
@@ -35,6 +36,7 @@ import {
   type LinkedThread,
   type Bot,
   type MenuRow,
+  type MeantFor,
   type OutgoingMessage,
   type Quote,
   type RefusedLinkState,
@@ -61,7 +63,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import {
@@ -73,7 +75,7 @@ import {
   writeDraftHandTo,
   type HandTo,
 } from "./hand-to.ts";
-import { waitingComputer } from "./bots/works-on-words.ts";
+import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
@@ -4546,10 +4548,74 @@ function isLive(run: Run): boolean {
   return run.state === "running" || run.state === "waiting" || run.state === "stopping";
 }
 
+/** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
+function useAskedWhere(meantFor: MeantFor, taskKey: string) {
+  const { bots, accounts, workMachines, connection } = useClawtrateState();
+  const bot = bots.find((each) => each.id === botIdFromSessionKey(taskKey));
+  return askedWhere(meantFor, bot, accounts, workMachines, connection);
+}
+
+function AskedWhere({ meantFor, taskKey }: { meantFor: MeantFor; taskKey: string }) {
+  return useAskedWhere(meantFor, taskKey).line;
+}
+
+/** The waiting message's Send, with what its bot runs on now; not there while that is nothing. */
+function SendWith({
+  message,
+  meantFor,
+  taskKey,
+  offline,
+  describedBy,
+  act,
+  onNotice,
+}: {
+  message: OutgoingMessage;
+  meantFor: MeantFor;
+  taskKey: string;
+  offline: boolean;
+  describedBy: string;
+  act: (action: () => unknown) => void;
+  onNotice: (notice: Omit<Notice, "id">) => void;
+}) {
+  const bridge = useBridge();
+  const sending = useRef(false);
+  const { send: to } = useAskedWhere(meantFor, taskKey);
+  if (to === null) return null;
+  /** One press, one send; an engine that refuses it says why, as when the bot moved again. */
+  const send = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      await bridge.send({ type: "sendQueuedWith", key: taskKey, messageId: message.id, ...to });
+    } catch (error) {
+      if (unsureSend(error) || error instanceof HostReplyLost) return;
+      onNotice({
+        title: "Couldn't send this message.",
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      sending.current = false;
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      aria-disabled={offline || undefined}
+      aria-describedby={describedBy}
+      onClick={() => !offline && act(send)}
+    >
+      Send
+    </button>
+  );
+}
+
 /**
  * One unsent message on the shelf, in the same words and with the same recovery wherever it
  * shows: "Not sent" (Send, Remove), "Couldn't start" (Try again, Delete), "Held until you answer"
  * (Edit, Cancel) or "Sends when it's done" (Tell it now, Cancel) (conversation.md, section 15).
+ * One that can't run on what it was sent for asks whether to use what its bot runs on now (Send).
  */
 export function ShelfRow({
   message,
@@ -4605,8 +4671,9 @@ export function ShelfRow({
   const recovery = useRef<HTMLButtonElement>(null);
   const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
-  // Nothing can be told on a computer that isn't connected.
-  const waits = wait !== undefined;
+  // Nothing can be told on a computer that isn't connected, nor while it asks where to go.
+  const meantFor = message.onItsWay ? undefined : message.meantFor;
+  const waits = wait !== undefined || meantFor !== undefined;
   const noRoom = useNoRoom(message);
   useLayoutEffect(() => {
     if (waits && steering.current) {
@@ -4733,11 +4800,14 @@ export function ShelfRow({
             : "Sending"
     : held
       ? "Held until you answer"
-      : (wait?.label ?? "Sends when it's done");
+      : meantFor
+        ? null
+        : (wait?.label ?? "Sends when it's done");
+  const explained = meantFor !== undefined || wait?.removed === true;
   const edit = (
     <button
       ref={canEdit ? recovery : undefined}
-      aria-describedby={wait?.removed ? reasonId : undefined}
+      aria-describedby={explained ? reasonId : undefined}
       type="button"
       className="button"
       data-size="sm"
@@ -4762,9 +4832,9 @@ export function ShelfRow({
             {by}
           </span>
         )}
-        {wait?.removed ? (
+        {explained ? (
           <b role="status" id={reasonId} data-wrap="">
-            {label}
+            {meantFor ? <AskedWhere meantFor={meantFor} taskKey={taskKey} /> : label}
           </b>
         ) : (
           <b>{label}</b>
@@ -4775,24 +4845,37 @@ export function ShelfRow({
         </span>
       </span>
       {message.attachments.length > 0 && <ShelfFiles files={message.attachments} />}
-      {!going && canEdit && !message.cantChange && edit}
-      {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          {...writing}
-          onFocus={() => {
-            steering.current = true;
-          }}
-          onBlur={() => {
-            steering.current = false;
-          }}
-          onClick={() => send("sendQueuedNow")}
-        >
-          Tell it now
-        </button>
+      {meantFor && !message.cantChange && !closed && (
+        <SendWith
+          {...{ message, meantFor, taskKey, offline, act, onNotice }}
+          describedBy={reasonId}
+        />
       )}
+      {!going && canEdit && !message.cantChange && edit}
+      {!held &&
+        !message.cantChange &&
+        !stopping &&
+        !asking &&
+        steers &&
+        !message.apart &&
+        !closed &&
+        !waits && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            {...writing}
+            onFocus={() => {
+              steering.current = true;
+            }}
+            onBlur={() => {
+              steering.current = false;
+            }}
+            onClick={() => send("sendQueuedNow")}
+          >
+            Tell it now
+          </button>
+        )}
       {going && message.carried === "waiting" && !message.takingBack && (
         <button
           type="button"
@@ -4812,7 +4895,7 @@ export function ShelfRow({
           data-size="sm"
           {...writing}
           ref={canEdit ? undefined : recovery}
-          aria-describedby={wait?.removed ? reasonId : undefined}
+          aria-describedby={explained ? reasonId : undefined}
           onClick={() => send("cancelQueued")}
         >
           Cancel

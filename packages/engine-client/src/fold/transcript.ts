@@ -1104,6 +1104,7 @@ function outgoing(
   message: Message,
   turn: Turn,
   answer: ReturnType<typeof answerOf>,
+  running: Turn | undefined,
 ): OutgoingMessage {
   return {
     id: message.id,
@@ -1124,6 +1125,10 @@ function outgoing(
     ...(message.call && { callId: message.call.id }),
     // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
+    ...(turn.meantFor !== undefined && { meantFor: turn.meantFor }),
+    ...(turn.runsOn !== undefined &&
+      running?.runsOn !== undefined &&
+      turn.runsOn !== running.runsOn && { apart: true as const }),
     ...whoseOf(message),
   };
 }
@@ -1465,6 +1470,7 @@ function staticFoldOf(
   const sentUnder = new Set<string>();
 
   const brief = briefOf(record);
+  const running = record.turns.find((turn) => turn.status === "running");
   const handed = handedAnswers(record.messages);
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
@@ -1500,7 +1506,7 @@ function staticFoldOf(
     const own = message.role === "person" && senderOf(message) === null && message.id !== brief;
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
-      outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
+      outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message), running));
     } else if (
       message.line &&
       message.line.kind !== "main-started" &&

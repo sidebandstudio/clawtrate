@@ -164,6 +164,7 @@ import type {
   CaughtUp,
   ClosedCard,
   OutgoingAttachmentInfo,
+  MeantFor,
   OutgoingMessage,
   PendingCard,
   QuestionCard,
@@ -824,6 +825,17 @@ const replyQuote = object<ReplyQuote>()({
   from: NAME,
 });
 const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
+/**
+ * What a waiting message was sent for, at the engine's own limits: a subscription and a machine have
+ * its UUIDs, or an agent's kind for its own subscription, and a subscription's name has at most 60
+ * characters (`SUBSCRIPTION_NAME_MAX_CHARS`), here with an escape at every one. Two quotes each.
+ */
+const meantFor = object<MeantFor>()({
+  agent: ENUM,
+  subscriptionId: id(38),
+  name: text(60 * 2 + 2),
+  worksOn: id(38),
+});
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -843,6 +855,8 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   callId: ID,
   handTo: id(MAX_BRIEF_ID_CHARS),
   waitsFor: ID,
+  meantFor,
+  apart: FLAG,
   sessionId: ID,
   steer: ENUM,
   earlierDelivery: ENUM,
@@ -1711,6 +1725,7 @@ const connection = object<ConnectionState>()({
   askFirst: json(2_048),
   queueSends: FLAG,
   sendsAsRun: FLAG,
+  waitsAsSent: FLAG,
   handTo: FLAG,
   library: FLAG,
   libraryOwn: FLAG,

@@ -850,6 +850,8 @@ export interface MachineHubOptions {
   back?(machineId: string): void;
   /** The machine's newest link closed. */
   lost?(machineId: string): void;
+  /** A linked machine said its agents' sign-ins, the first time or again. */
+  saidSignIns?(machineId: string): void;
   /** Whether two computers have connected on this join: nothing new starts there then. */
   twoConnected?(machineId: string): boolean;
   /** Keeps that they have. */
@@ -1562,12 +1564,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 link.lookedAt = Date.now();
                 for (const settle of link.looks) settle(true);
               }
+              const saidSignIns = () => {
+                if (isObject(body.signIns)) options.saidSignIns?.(machineId);
+              };
               // What waits for it is started once a link is ready: another list only says it again.
-              if (link.ready) return;
+              if (link.ready) return saidSignIns();
               link.ready = true;
               askOlder(machineId);
               if (!twoConnected(machineId)) options.back?.(machineId);
-              return;
+              return saidSignIns();
             }
             case "answer": {
               const waiting = isText(body.id) ? link.calls.get(body.id) : undefined;

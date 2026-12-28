@@ -13,7 +13,7 @@ import type { BotSetup, TurnRunner } from "../turns/runner.ts";
 import { memoryPart } from "../turns/made-on.ts";
 import { turnGetsProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
-import type { Payload, StateView } from "../types.ts";
+import type { Payload, SentFor, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
 import {
   isOffered,
@@ -605,21 +605,27 @@ export type BotSettings = Pick<
  * How a ready bot runs, from the record alone; undefined when it is not ready. It runs on its
  * subscription, or on its agent's default when that subscription is not of its agent. The one
  * source of these settings: a resolved setup is built from it and checked against it. A tool its
- * rules turn off is refused, so it isn't among those the bot asks about.
+ * rules turn off is refused, so it isn't among those the bot asks about. `sent`: for a message that
+ * waited, what it was sent for, in place of what the bot runs on now.
  */
-export function botSettingsOf(state: StateView, botId: string): BotSettings | undefined {
+export function botSettingsOf(
+  state: StateView,
+  botId: string,
+  sent?: SentFor,
+): BotSettings | undefined {
   const bot = state.bot(botId);
   if (bot?.status !== "ready" || bot.failure === "missing") return undefined;
-  const named = state.subscription(bot.subscription);
-  const subscription = named?.agent === bot.agent ? named : undefined;
+  const on = sent ?? bot;
+  const named = state.subscription(on.subscription);
+  const subscription = named?.agent === on.agent ? named : undefined;
   const askFirst = leftToAsk(bot.askFirst, bot.rules?.deny ?? []);
   return {
-    agent: bot.agent,
-    subscription: subscription?.id ?? bot.agent,
+    agent: on.agent,
+    subscription: subscription?.id ?? on.agent,
     ...(subscription?.home == null ? {} : { home: subscription.home }),
-    ...(bot.model === null ? {} : { model: bot.model }),
-    ...(bot.effort === null ? {} : { effort: bot.effort }),
-    fast: bot.fast,
+    ...(on.model === null ? {} : { model: on.model }),
+    ...(on.effort === null ? {} : { effort: on.effort }),
+    fast: on.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
     ...(bot.rules === null ? {} : { botRules: bot.rules }),
     ...(askFirst.length > 0 && { askFirst }),
@@ -655,8 +661,8 @@ const loadsOf = ({
  * for a bot now, which a setup is held to.
  */
 export interface BotResolver {
-  (botId: string, taskId?: string): Promise<BotSetup | undefined>;
-  current?(botId: string): BotSettings | undefined;
+  (botId: string, taskId?: string, sent?: SentFor): Promise<BotSetup | undefined>;
+  current?(botId: string, sent?: SentFor): BotSettings | undefined;
   /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
   missing?(botId: string): string | undefined;
   /** As it resolves for a turn of the task, with nothing recorded: no memory taken in. */
@@ -679,19 +685,21 @@ export function createBotResolver(options: {
   profile?: string;
 }): BotResolver & Required<Pick<BotResolver, "current" | "missing" | "preview">> {
   const { record, botsRoot, profile } = options;
-  const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
+  const current = (botId: string, sent?: SentFor) =>
+    record.view((state) => botSettingsOf(state, botId, sent));
   /** A preview (`look` false) changes nothing: it takes no memory in and marks no folder gone. */
-  const setupOf = (botId: string, taskId: string | undefined, look: boolean) => {
-    const settings = current(botId);
+  const setupOf = (botId: string, taskId: string | undefined, look: boolean, sent?: SentFor) => {
+    const settings = current(botId, sent);
     if (settings === undefined) return undefined;
     const row = record.view((state) => state.bot(botId));
     if (!row) return undefined;
     const identity = folderIdentity(botsRoot, row);
     if (look && identity !== "own") folderChanged(record, botId, identity);
     if (identity === "missing") return undefined;
-    const elsewhere = worksElsewhere(row.worksOn);
+    const { worksOn } = sent ?? row;
+    const elsewhere = worksElsewhere(worksOn);
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
-    const rules = (elsewhere && options.elsewhereRules?.(row.worksOn!)) || options.rules;
+    const rules = (elsewhere && options.elsewhereRules?.(worksOn!)) || options.rules;
     let parts: ContextPart[];
     let loaded: string | undefined;
     // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
@@ -743,8 +751,7 @@ export function createBotResolver(options: {
       ...(rules === "" ? {} : { rules }),
     };
   };
-  const resolve = async (botId: string, taskId?: string): Promise<BotSetup | undefined> =>
-    setupOf(botId, taskId, true);
+  const resolve: BotResolver = async (botId, taskId, sent) => setupOf(botId, taskId, true, sent);
   const preview = (botId: string, taskId: string) => setupOf(botId, taskId, false);
   const missing = (botId: string) => {
     const row = record.view((state) => state.bot(botId));

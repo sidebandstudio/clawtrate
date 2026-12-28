@@ -374,7 +374,7 @@ describe("a bot's Runs on row", () => {
 });
 
 describe("the sheet a bot moves from", () => {
-  const sheet = (state: ClawtrateState) =>
+  const sheet = (state: ClawtrateState, waitsAsSent = true) =>
     draw(
       state,
       createElement(RunsOnSheet, {
@@ -382,7 +382,7 @@ describe("the sheet a bot moves from", () => {
         botName: "Otto",
         binding: state.accounts.bindings.find((each) => each.botId === "otto")!,
         accounts: state.accounts,
-        connection,
+        connection: { ...connection, waitsAsSent },
         admin: true,
         announce: () => {},
         onClose: () => {},
@@ -409,10 +409,18 @@ describe("the sheet a bot moves from", () => {
     ]);
     expect(rows[3]![0]).toContain('<span data-tone="warn">12% left, resets in 38 min</span>');
     expect(html).toContain(
-      "Otto moves from its next task. A task that's running finishes where it started.",
+      "Otto moves from your next message. Messages you already sent finish where they started.",
     );
     // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
+  });
+
+  it("#6726: the sheet says nothing of waiting messages on an engine that would move them too", () => {
+    const html = sheet(folded(), false);
+    expect(html).toContain(
+      "Otto moves from its next run. A run that's going finishes where it started.",
+    );
+    expect(html).not.toContain("Messages you already sent");
   });
 
   it("the sheet keeps an agent whose bots can't ask here yet in sight, off and with the reason, for a bot that asks", () => {

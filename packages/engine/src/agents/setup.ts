@@ -544,6 +544,13 @@ export interface AgentWork {
    */
   foundSignedOut(subscription: string): boolean;
   /**
+   * What the engine knows of the sign-in of exactly the subscription `id`: signed in as a look of
+   * its own found it, in the folder it has now, not yet looked at, or anything else.
+   */
+  isSignedIn(id: string): boolean | "unchecked";
+  /** Looks at that one subscription, as no app asked for; settles once that look is over. */
+  lookAt(id: string): Promise<void>;
+  /**
    * Whether the last finished look at the agent's own program found only its own free models;
    * undefined while none has finished since the engine started. Read while a write decides, as
    * `foundSignedIn` is.
@@ -2638,6 +2645,20 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     foundSignedOut: (id) => {
       const seen = named.get(id) ?? defaults.get(id as BotAgent);
       return seen?.state === "not-signed-in" || seen?.state === "not-found";
+    },
+    isSignedIn(id) {
+      const found = record.view((state) => state.subscription(id));
+      const state = found && signInOf(found)?.state;
+      if (state === "unchecked") return state;
+      // A named one's folder is still the one confirmed for it, not another sign-in in its place.
+      const own =
+        found?.home === null ||
+        (found?.homeChanged === false && named.get(id)?.identity === found.homeIdentity);
+      return state === "ready" && own;
+    },
+    async lookAt(id) {
+      const target = targetOf(id);
+      if (!closed && typeof target !== "string" && !updates.has(target.agent)) await look(target);
     },
     foundOnlyFree: (agent) => {
       const seen = defaults.get(agent as BotAgent);
