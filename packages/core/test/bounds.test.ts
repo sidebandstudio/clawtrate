@@ -47,6 +47,40 @@ describe("the totals", () => {
   });
 });
 
+describe("a model's row", () => {
+  const row = (STATE as Extract<Bound, { kind: "object" }>).fields.accounts!;
+  const models = (row as Extract<Bound, { kind: "object" }>).fields.models!;
+  const own = {
+    provider: "opencode",
+    id: "default",
+    name: "OpenCode picks",
+    startingModelId: "\ud800".repeat(100),
+  };
+
+  it("#6461: an agent's own pick keeps the longest model it starts on, and a listed one its whole id", () => {
+    // A program may call a model anything, a name every object has included.
+    const rows = [own, { id: "i".repeat(MAX_ID_CHARS - 2) }, { id: "constructor" }, { id: 7 }];
+    expect(enforce(models, rows)).toBe(rows);
+  });
+
+  it("#6461: a model it starts on counts only on that row, so a list of them stays within its total", () => {
+    const listed = { id: "studio/standard", name: "Studio Standard" };
+    expect(enforce(models, [own, { ...listed, startingModelId: "studio/other" }])).toEqual([
+      own,
+      listed,
+    ]);
+    const full = Array.from({ length: 200 }, (_, at) => ({
+      ...(at % 2 ? own : { id: "i".repeat(2_000), startingModelId: "s".repeat(2_000) }),
+      alias: "a".repeat(2_000),
+      provider: "p".repeat(2_000),
+      name: "n".repeat(2_000),
+      today: "t".repeat(2_000),
+      note: "o".repeat(2_000),
+    }));
+    expect(JSON.stringify(enforce(models, full)).length).toBeLessThanOrEqual(worstCase(models));
+  });
+});
+
 describe("a retained type", () => {
   it("cannot gain a field without a bound", () => {
     type Grown = { a: string; added: string };
@@ -106,7 +140,9 @@ function adversary(bound: Bound, shape: Shape, depth = 0, variant = { n: 0 }): u
     }
     case "union": {
       const tags = Object.keys(bound.variants);
-      const tag = tags[(variant.n += 1) % tags.length]!;
+      const next = (variant.n += 1) % (tags.length + (bound.otherwise ? 1 : 0));
+      if (next === tags.length) return adversary(bound.otherwise!, "maximal", depth, variant);
+      const tag = tags[next]!;
       return {
         ...(adversary(bound.variants[tag]!, "maximal", depth, variant) as object),
         [bound.tag]: tag,
