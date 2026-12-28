@@ -195,6 +195,11 @@ async function capture<T>(
       // "Keychain Not Found" window. The preview keeps nothing, so it needs none. Chrome, Chromium
       // and Edge share this switch, on a Mac only.
       ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
+      // At every start on a Mac, the browser copies its own app, so that an update can't disturb it
+      // while it runs, and links the copy to the installed program. macOS refuses that link when
+      // another app started the browser, and tells the person that Clawtrate tried to modify apps.
+      // This browser is gone in seconds and needs no copy.
+      ...(process.platform === "darwin" ? ["--disable-features=MacAppCodeSignClone"] : []),
       "--remote-debugging-pipe",
       "--user-data-dir=" + folder,
       "about:blank",
