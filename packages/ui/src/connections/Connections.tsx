@@ -17,7 +17,15 @@ import {
   type GoogleRemovalQuestion,
   type HelloStamp,
 } from "@clawtrate/core";
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { BACKGROUND_WORDS, backgroundShown } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -42,7 +50,7 @@ import {
   type SendChoice,
 } from "./AccountPage.tsx";
 import { ActivityPage, ActivityFilter } from "./ActivityPage.tsx";
-import { BY_WORDS, heldAccounts } from "./bot-words.ts";
+import { botsToldApart, BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { BotPage, RemoveAllConfirm } from "./BotPage.tsx";
 import { botPage, ByBot, ByChoice, type By } from "./ByBot.tsx";
 import { connectionPage, ConnectionsList, NoConnections } from "./ConnectionsList.tsx";
@@ -170,7 +178,7 @@ const firstBot = (account: GoogleAccount | undefined, bots: readonly Bot[]) =>
   (account && bots.find((bot) => holds(account, bot.id))) ?? bots[0];
 
 export function useConnectionsSection({
-  bots,
+  bots: listedBots,
   back,
   announce,
   shown,
@@ -197,6 +205,7 @@ export function useConnectionsSection({
   /** Opens a bot's chat, in place of Settings; null where there is none to open. */
   openBot: ((botId: string) => void) | null;
 }): SectionView {
+  const bots = useMemo(() => botsToldApart(listedBots), [listedBots]);
   const bridge = useBridge();
   const land = useLanding();
   const state = useClawtrateState();
@@ -216,7 +225,8 @@ export function useConnectionsSection({
   // Else the one whose chat is open behind Settings.
   const cameFrom = (by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "");
   const services = useServiceLinks({
-    bots,
+    // Its own list shows each bot's label under its name.
+    bots: listedBots,
     first: cameFrom,
     announce,
     shown,

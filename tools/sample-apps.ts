@@ -16,7 +16,6 @@ button:active{transform:scale(.97)}
 button:focus-visible,input:focus-visible,svg:focus-visible{outline:2px solid var(--pop);outline-offset:2px}
 .main{background:var(--pop);color:var(--on-pop);font-weight:600}
 .main:hover{background:color-mix(in srgb,var(--pop) 88%,var(--foreground))}
-.main:disabled{background:var(--soft);color:var(--muted-foreground);cursor:default}
 .mute{color:var(--muted-foreground)}
 .small{font-size:13px}
 [hidden]{display:none!important}
@@ -242,24 +241,17 @@ function look(next) {
 }
 
 const number = (id) => Number(el(id).value.replace(",", "."));
-async function save() {
+function save() {
   const weight = number("weight");
   const reps = number("reps");
   if (!el("weight").value || !(weight >= 0 && weight <= 1000)) return say("Enter a weight up to 1000 kg.");
   if (!Number.isInteger(reps) || reps < 1 || reps > 100) return say("Enter 1 to 100 reps.");
   say("");
-  const button = el("save");
-  button.disabled = true;
-  button.textContent = app.connected ? "Saving…" : "Not saved yet";
-  try {
-    await sets.add({ exercise, weight, reps, date: dayOf(clock()) });
-    if (number("weight") === weight) keep("weight", "");
-    if (number("reps") === reps) keep("reps", "");
-  } catch (error) {
-    say(error.message);
+  sets.add({ exercise, weight, reps, date: dayOf(clock()) }).catch((error) => say(error.message));
+  for (const key of ["weight", "reps"]) {
+    el(key).value = "";
+    keep(key, "");
   }
-  button.disabled = false;
-  button.textContent = "Log set";
 }
 
 document.addEventListener("click", (event) => {
@@ -288,7 +280,7 @@ document.addEventListener("click", (event) => {
 for (const id of ["weight", "reps"]) {
   el(id).addEventListener("input", () => keep(id, el(id).value));
   el(id).addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing && !el("save").disabled) save();
+    if (event.key === "Enter" && !event.isComposing) save();
   });
 }
 const nearest = (event) => {
@@ -361,17 +353,17 @@ h2{margin:24px 0 4px;font-size:13px;color:var(--muted-foreground)}
 <script>
 const items = app.records("items");
 const el = (id) => document.getElementById(id);
-const rows = new Map();
+const rows = new WeakMap();
 function row(item) {
-  if (!rows.has(item.id)) {
+  if (!rows.has(item)) {
     const li = document.createElement("li");
     li.innerHTML = '<label><input type="checkbox"><span></span></label><button>×</button>';
     li.querySelector("input").addEventListener("change", (event) =>
-      items.update(item.id, { got: event.target.checked }).catch(said).finally(draw));
+      items.update(item, { got: event.target.checked }).catch(said).finally(draw));
     li.querySelector("button").addEventListener("click", () => items.remove(item.id).catch(said));
-    rows.set(item.id, li);
+    rows.set(item, li);
   }
-  const li = rows.get(item.id);
+  const li = rows.get(item);
   li.className = item.got ? "got" : "";
   li.querySelector("input").checked = item.got;
   li.querySelector("span").textContent = item.name;
@@ -392,21 +384,13 @@ function draw() {
   el("none").hidden = left.length > 0;
   el("none").textContent = items.loading ? "Loading…" : got.length ? "That’s everything." : "Nothing on the list yet.";
 }
-async function add() {
+function add() {
   const name = el("name").value.trim();
-  if (!name || el("add").disabled) return;
+  if (!name) return;
   said();
-  el("add").disabled = true;
-  try {
-    await items.add({ name });
-    if (el("name").value.trim() === name) {
-      el("name").value = "";
-      localStorage.removeItem("name");
-    }
-  } catch (error) {
-    said(error);
-  }
-  el("add").disabled = false;
+  items.add({ name }).catch(said);
+  el("name").value = "";
+  localStorage.removeItem("name");
 }
 el("add").addEventListener("click", add);
 el("name").value = localStorage.getItem("name") || "";

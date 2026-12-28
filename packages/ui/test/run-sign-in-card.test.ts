@@ -47,6 +47,8 @@ type Facts = {
   work?: object;
   told?: object;
   connection?: object;
+  /** Of the run: what the record says of it beside its plan. */
+  run?: object;
 };
 
 function stateOf({
@@ -127,15 +129,16 @@ async function mount(first: Facts, answers: Record<string, unknown> = {}) {
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       asked.push(command);
-      return command.type in answers
-        ? Promise.resolve(answers[command.type])
-        : new Promise(() => {});
+      const answer = answers[command.type];
+      if (answer instanceof Error) return Promise.reject(answer);
+      return command.type in answers ? Promise.resolve(answer) : new Promise(() => {});
     },
   } as unknown as ClawtrateBridge;
   const run = {
     ...newRun("run-1", { state: "running", origin: "local", bound: true }, ENDED - 1),
     ...{ state: "failed", outcomeKnown: true, endedAt: ENDED, anchorItemId: "m1" },
     error: { kind: "not-signed-in", message: "", subscription: first.plan },
+    ...first.run,
   } as Run;
   const transcript = {
     ...{ ...emptyActivity, sessionKey: "t1", status: "ready", outbox: [], error: null },
@@ -262,17 +265,48 @@ it("#6507: a bot moved after the check, or between Try again showing and its pre
   ]);
 });
 
-it("#6507: on an engine from before, Try again on a named plan still asks for its own, which is refused there, and a default's goes as it did", async () => {
-  const connection = { sendsAsRun: false };
-  const named = await mount({ plan: "work", scopes: OWNER, work: signedIn, connection });
-  await press("Try again");
-  expect(named.asked).toMatchObject([{ type: "retryNotRun", asRun: "run-1" }]);
-  await act(() => shown!.unmount());
-  const own = await mount({ plan: "codex", scopes: OWNER, agent: signedIn, connection });
-  await press("Try again");
-  expect(own.types()).toEqual(["retryNotRun"]);
-  expect(own.asked[0]).not.toHaveProperty("asRun");
-});
+it.each(["work", "codex"] as const)(
+  "#6697: on an engine from before, Try again on %s still asks for the run's own plan, which is refused there",
+  async (plan) => {
+    const facts = { agent: signedIn, work: signedIn, connection: { sendsAsRun: false } };
+    const at = await mount({ plan, scopes: OWNER, ...facts });
+    await press("Try again");
+    expect(at.asked).toMatchObject([{ type: "retryNotRun", asRun: "run-1" }]);
+  },
+);
+
+const kinds = ["not-signed-in", "not-found", "auth-required"].flatMap((kind) =>
+  (["retryNotRun", "sendAgain"] as const).map((type) => [kind, type] as const),
+);
+it.each(kinds)(
+  "#6697: sent past the weekly limit, a run that ended %s goes with %s only as it ran, also on an engine from before",
+  async (kind, type) => {
+    const weekLimit = {
+      botId: "pip",
+      botName: "Pip",
+      tokens: 1_000,
+      resetsAt: Date.now() + 3_600_000,
+    };
+    const over = Object.assign(new Error("Pip has used its 1,000 tokens."), {
+      weekLimit: { ...weekLimit, mayChange: true },
+    });
+    const run = {
+      error: { kind, message: "", subscription: "codex" },
+      ...(type === "sendAgain" && { startSaid: true, reportedStartAt: ENDED - 1 }),
+    };
+    for (const sendsAsRun of [true, false]) {
+      const facts = { agent: signedIn, connection: { sendsAsRun }, run };
+      const at = await mount({ plan: "codex", scopes: OWNER, ...facts }, { [type]: over });
+      await press("Try again");
+      await press("Send once anyway");
+      expect(at.asked).toMatchObject([
+        { type, asRun: "run-1" },
+        { type, asRun: "run-1", pastWeekLimit: true },
+      ]);
+      await act(() => shown!.unmount());
+    }
+  },
+);
 
 it("#6507: an owner's sign-in of a named plan gives a Member Try again, and no check or sign-in of their own", async () => {
   const told = { cantRunComputer: true, ownersAlone: true };

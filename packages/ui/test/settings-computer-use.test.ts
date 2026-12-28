@@ -834,17 +834,17 @@ describe("#4657: Try it and what that chat already allows", () => {
   const main = chat("main", { isMain: true });
   const allowed = chat("main", { isMain: true, mayUseMac: true });
   const ASKS =
-    "Opens a chat with June. June asks before it uses this Mac. Nothing is sent until you press Send.";
+    "Opens June’s main chat with an example. June asks before it uses this Mac. Nothing is sent until you press Send.";
 
   it("#4657: a chat with its own yes says the bot may already use this Mac there", async () => {
     expect(await line({}, [allowed])).toContain(
-      "Opens a chat with June. June may already use this Mac in that chat. Nothing is sent until you press Send.",
+      "Opens June’s main chat with an example. June may already use this Mac in that chat. Nothing is sent until you press Send.",
     );
   });
 
   it("#4657: a View only bot may already see it there", async () => {
     expect(await line({ macLevel: "view" }, [allowed])).toContain(
-      "Opens a chat with June. June may already see this Mac in that chat. Nothing is sent until you press Send.",
+      "Opens June’s main chat with an example. June may already see this Mac in that chat. Nothing is sent until you press Send.",
     );
   });
 
@@ -859,7 +859,7 @@ describe("#4657: Try it and what that chat already allows", () => {
     for (const tasks of [[main], [allowed]])
       for (const macLevel of ["control", "view"] as const)
         expect(await line({ canUseMac: true, macLevel }, tasks)).toContain(
-          "Opens a chat with June. Nothing is sent until you press Send.",
+          "Opens June’s main chat with an example. Nothing is sent until you press Send.",
         );
   });
 });

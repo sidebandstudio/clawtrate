@@ -543,6 +543,16 @@ export function resolvedView(
     const tone = outcome.tag === "Allowed" ? "accent" : null;
     return { ...outcome, tone, saved: null, winner: null };
   }
+  // Of this request alone: the same draft may have been asked for, and saved, in another.
+  if (card.draft !== undefined && card.accessEnded && card.status === "closed") {
+    return {
+      tag: "Not saved",
+      tone: null,
+      sentence: `${name}'s access to save drafts on ${card.draft.from} ended before this was answered. This request saved nothing.`,
+      saved: null,
+      winner: null,
+    };
+  }
   const grant = standingGrant(card);
   const machine = machineOf(card);
   switch (card.status) {

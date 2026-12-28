@@ -52,7 +52,9 @@ import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
 import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
 import mark from "../assets/logo-mark.png";
+import type { OpenTask } from "./BotTeams.tsx";
 import { InfoSheet } from "./InfoSheet.tsx";
+import { useMacWaited } from "./mac-waited.ts";
 import {
   RowState,
   SettingsCard,
@@ -193,9 +195,14 @@ export const computerUseWords = {
     "Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.",
   unknown: (permission: string) => `Clawtrate can’t tell right now whether ${permission} is on.`,
   tryIt: "Try it",
+  // In its place where a task waited for this Mac while the page was open.
+  back: "Go back to the task",
+  backLine: (bot: string, task: string) =>
+    `${bot} asked to use this Mac in “${task}”. Going back sends nothing.`,
+  openTask: "Open task",
   // `already` is what the bot may do in that chat without asking, by the chat's own yes.
   tryLine: (bot: string, asks: boolean, already?: "use" | "see") =>
-    `Opens a chat with ${bot}. ${already ? `${bot} may already ${already} this Mac in that chat. ` : asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
+    `Opens ${bot}’s main chat with an example. ${already ? `${bot} may already ${already} this Mac in that chat. ` : asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
   makeBotFirst: "Make a bot first, then try it here.",
   makeBotHere: "Make a bot on this Mac first, then try it here.",
   tryWords: "Take a screenshot and tell me what you see.",
@@ -498,7 +505,9 @@ function SetUpMac({
   first,
   mac,
   read,
+  waited,
   openBot,
+  openTask,
   onClose,
   fallbackFocus,
 }: {
@@ -507,7 +516,10 @@ function SetUpMac({
   first: string | undefined;
   mac: string | undefined;
   read: MacPermissions;
+  /** The task that waited for this Mac: the second step leads back to it, with no example. */
+  waited: { bot: Bot; task: Task } | null;
   openBot: ((botId: string) => void) | null;
+  openTask: OpenTask | null;
   onClose: () => void;
   fallbackFocus: RefObject<HTMLElement | null>;
 }) {
@@ -609,23 +621,42 @@ function SetUpMac({
               ))}
               {!given && <p>{W.turnOn}</p>}
             </Step>
-            <Step
-              n={2}
-              title={W.tryIt}
-              line={chosen ? W.tryLine(chosen.name, asks, already) : first}
-              testId="computer-use-setup-try"
-            >
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                data-testid="computer-use-try"
-                disabled={!given || !chosen || !openBot}
-                onClick={() => chosen && openBot && tryMac(state, chosen.id, openBot)}
+            {waited && openTask ? (
+              <Step
+                n={2}
+                title={W.back}
+                line={W.backLine(waited.bot.name, railTaskTitle(waited.task))}
+                testId="computer-use-setup-try"
               >
-                {W.tryIt}
-              </button>
-            </Step>
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  data-testid="computer-use-back"
+                  onClick={() => openTask(waited.bot.id, waited.task.key)}
+                >
+                  {W.openTask}
+                </button>
+              </Step>
+            ) : (
+              <Step
+                n={2}
+                title={W.tryIt}
+                line={chosen ? W.tryLine(chosen.name, asks, already) : first}
+                testId="computer-use-setup-try"
+              >
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  data-testid="computer-use-try"
+                  disabled={!given || !chosen || !openBot}
+                  onClick={() => chosen && openBot && tryMac(state, chosen.id, openBot)}
+                >
+                  {W.tryIt}
+                </button>
+              </Step>
+            )}
             {bots.length > 0 && (
               <Step
                 n="optional"
@@ -837,6 +868,7 @@ function RunningRow({
 export function ComputerUsePage({
   announce,
   openBot = null,
+  openTask = null,
   onWatch = null,
 }: {
   announce: (text: string) => void;
@@ -844,11 +876,14 @@ export function ComputerUsePage({
   onWatch?: ((botId: string, key: string) => void) | null;
   /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
   openBot?: ((botId: string) => void) | null;
+  /** The same for one of its tasks. */
+  openTask?: OpenTask | null;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const { connection, bots } = state;
   const running = macSession(state);
+  const waited = useMacWaited(state);
   const session = useRef<HTMLHeadingElement>(null);
   const botsHead = useRef<HTMLHeadingElement>(null);
   const allowedTasks = macTasks(bots, state.tasksByBot);
@@ -1025,7 +1060,9 @@ export function ComputerUsePage({
           first={none?.first}
           mac={mac}
           read={read ?? {}}
+          waited={waited}
           openBot={openBot}
+          openTask={openTask}
           onClose={() => setSettingUp(null)}
           fallbackFocus={guide}
         />

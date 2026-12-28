@@ -2,9 +2,11 @@
 // (conversation.md, 7.11), and the credits and licenses one level down.
 
 import type { ReactNode } from "react";
-import { CommandIcon } from "../icons.tsx";
+import { DOCS_URL } from "../help-prompt.ts";
+import { CommandIcon, HelpIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { useShowCommands, useShowThinking } from "../preferences.ts";
+import { CLAWTRATE_HELP } from "../settings-meta.ts";
 import { BookIcon, BrainIcon } from "./page-icons.tsx";
 import {
   SettingsCard,
@@ -62,6 +64,17 @@ export function AdvancedPage({
       </SettingsGroup>
       <SettingsGroup heading={ADVANCED_PAGE_WORDS.about}>
         <SettingsCard>
+          <SettingsRow icon={<HelpIcon />} title={CLAWTRATE_HELP.title}>
+            <a
+              className="sp-guide"
+              data-testid={CLAWTRATE_HELP.row}
+              href={DOCS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {CLAWTRATE_HELP.link}
+            </a>
+          </SettingsRow>
           <SettingsOpenRow
             icon={<BookIcon />}
             title="Credits and licenses"

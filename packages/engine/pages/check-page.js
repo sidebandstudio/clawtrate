@@ -15,11 +15,11 @@ const called = async (name, selector) => {
     const found =
       all.find((el) => compact(calledOf(el)) === wanted) ??
       all.find((el) => compact(calledOf(el)).includes(wanted));
-    if (found) {
-      if (found.matches(":disabled")) throw new Error(`check: "${name}" is disabled.`);
-      return found;
+    if (found && !found.matches(":disabled")) return found;
+    if (tries === 15) {
+      if (found) throw new Error(`check: "${name}" stayed disabled.`);
+      break;
     }
-    if (tries === 15) break;
     await after();
   }
   const there = all
