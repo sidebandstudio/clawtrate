@@ -583,7 +583,9 @@ describe("New bot on the engine", () => {
     const beside = (html: string) =>
       /id="b-job".*?<\/textarea>(.*?)role="radiogroup"/s.exec(html)?.[1];
     const full = draw(setup);
-    expect(beside(full)).toContain("It can change or delete files and run commands without asking.");
+    expect(beside(full)).toContain(
+      "It can change or delete files and run commands without asking.",
+    );
     expect(full).toContain('data-testid="model-plain">Codex picks');
     expect(full.split("<footer")[1]).toContain("run commands on this Mac without checking");
     const asks = draw({ ...setup, permissions: "ask" });
