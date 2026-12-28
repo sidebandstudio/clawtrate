@@ -377,6 +377,16 @@ describe("a choice is never changed for the person", () => {
     expect(dialog.creates()).toMatchObject([{ account: WORK }]);
   });
 
+  it("#6485: a person who loses the right to make bots has their choice cleared, not kept for later", async () => {
+    const homes = { homes: true };
+    const dialog = await open(stateOf(both("ok", "ready"), homes), { draft: { homeId: "mac" } });
+    await dialog.choose(WORK);
+    const now = stateOf(both("ok", "ready"), homes);
+    await dialog.now({ ...now, connection: { ...now.connection, canManage: false } });
+    await dialog.now(now);
+    expect(dialog.chosen()).not.toContain(WORK);
+  });
+
   it("#6485: with Work removed, nothing takes its place until the person chooses", async () => {
     for (const homes of [false, true]) {
       const dialog = await open(stateOf(both("ok", "ready"), { homes }), {

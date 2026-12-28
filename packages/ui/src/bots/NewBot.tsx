@@ -813,7 +813,9 @@ export function NewBot({
     !onlySuggested(draft) &&
     homeId === opening.homeId &&
     openedOn !== null &&
-    draft.chosenOn?.gatewayId === openedOn;
+    draft.chosenOn?.gatewayId === openedOn &&
+    // Not once this person may make no bots there: that choice is theirs to make again.
+    !(connection.status === "connected" && !admin);
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
