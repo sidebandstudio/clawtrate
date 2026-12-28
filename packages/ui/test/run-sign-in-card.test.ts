@@ -63,7 +63,12 @@ function stateOf({
     ...initialState.connection,
     ...{ status: "connected", gatewayUrl: "ws://127.0.0.1:1/ws", ...read, hello: 1 },
     ...{ engine: true, computer: "studio", canOperate: true, scopes },
-    ...{ canManage: scopes.includes("manage"), clientId: "viewer", signInAttempts: true, ...on },
+    ...{
+      canManage: scopes.includes("manage"),
+      clientId: "viewer",
+      signInAttempts: true,
+      ...{ sendsAsRun: true, ...on },
+    },
   };
   const sub = (id: string, name: string, more: object = {}) => ({
     ...{ id, agent: "codex", name, isDefault: id === "codex", limits: null, out: null },
@@ -251,7 +256,22 @@ it("#6507: a bot moved after the check, or between Try again showing and its pre
   expect(at.asked).toEqual([]);
   await at.becomes({ worksOn: undefined });
   await press("Try again");
-  expect(at.asked).toMatchObject([{ type: "retryNotRun", key: "t1", runId: "run-1" }]);
+  // The engine holds it to the run's own plan and computer: this app may hear of a move late.
+  expect(at.asked).toMatchObject([
+    { type: "retryNotRun", key: "t1", runId: "run-1", asRun: "run-1" },
+  ]);
+});
+
+it("#6507: on an engine from before, Try again on a named plan still asks for its own, which is refused there, and a default's goes as it did", async () => {
+  const connection = { sendsAsRun: false };
+  const named = await mount({ plan: "work", scopes: OWNER, work: signedIn, connection });
+  await press("Try again");
+  expect(named.asked).toMatchObject([{ type: "retryNotRun", asRun: "run-1" }]);
+  await act(() => shown!.unmount());
+  const own = await mount({ plan: "codex", scopes: OWNER, agent: signedIn, connection });
+  await press("Try again");
+  expect(own.types()).toEqual(["retryNotRun"]);
+  expect(own.asked[0]).not.toHaveProperty("asRun");
 });
 
 it("#6507: an owner's sign-in of a named plan gives a Member Try again, and no check or sign-in of their own", async () => {

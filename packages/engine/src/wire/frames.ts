@@ -4830,6 +4830,12 @@ export type ServerFrame =
        */
       queueSends?: true;
       /**
+       * `message.send` takes `asRun`, a failed turn of the task: sent only while the bot works where
+       * that turn ran, on its subscription. An engine without it ignores `asRun` and runs the message
+       * wherever the bot is now, so an app that needs that held sends it nothing.
+       */
+      sendsAsRun?: true;
+      /**
        * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
        * words and links. An app offers that only after this; an engine without it refuses the
        * command. What else such a message may carry is told inside, as `files: true` will be:

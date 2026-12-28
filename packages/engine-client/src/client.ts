@@ -98,6 +98,7 @@ import {
   createRequests,
   EngineRefusal,
   NOT_CONNECTED,
+  UPDATE_TO_TRY_AGAIN,
   type Committed,
 } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
@@ -1933,6 +1934,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         } else if (!store.get().connection.replyQuotes)
           return Promise.reject(new Error("Update the engine to send quotes from replies."));
       }
+      if (
+        kind === "message.send" &&
+        payload.asRun !== undefined &&
+        !store.get().connection.sendsAsRun
+      )
+        return Promise.reject(new Error(UPDATE_TO_TRY_AGAIN));
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       // Taken back, or its engine left, while its files went up: nothing of it goes.
       if (outgoing !== undefined && going === undefined)
