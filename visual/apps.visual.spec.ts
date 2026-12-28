@@ -94,7 +94,7 @@ test.describe("Apps, what isn't in", () => {
     const bar = page.getByRole("group", { name: "1 entry waiting" });
     await expect(bar.getByText("Saves when you’re back online")).toBeVisible();
     await expect(bar.getByRole("button", { name: "Try again" })).toHaveCount(0);
-    await expect(inside(page).getByRole("button", { name: "Not saved yet" })).toBeDisabled();
+    await expect(inside(page).getByRole("button", { name: "Log set" })).toBeEnabled();
     await expect(page).toHaveScreenshot("app-held-dark-1440.png");
     expect(await sent(page)).toEqual([]);
 
@@ -116,6 +116,10 @@ test.describe("Apps, what isn't in", () => {
     await item.fill("Tea");
     await item.press("Enter");
     await expect(page.getByRole("group", { name: "1 entry waiting" })).toBeVisible();
+    await expect(item).toHaveValue("");
+    await expect(inside(page).getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+    await page.reload();
+    await expect(item).toHaveValue("");
     await item.fill("Rice");
     await connected(page, true);
     await expect(inside(page).getByRole("button", { name: "Add", exact: true })).toBeEnabled();
