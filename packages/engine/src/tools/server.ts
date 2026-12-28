@@ -94,6 +94,7 @@ import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
@@ -151,6 +152,7 @@ export const TOOLS: readonly Tool[] = [
   messageTask,
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
+  ...APP_TOOLS,
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -361,7 +363,7 @@ interface MacTask {
 
 /** The task whose bot has the engine's Mac, and what its run was given and waits for. */
 interface MacSession extends MacTask {
-  seen(): Pick<ShellTask, "sawMac" | "macNeeds">;
+  seen(): Pick<ShellTask, "sawMac" | "macNeeds" | "macPaused" | "macWaits">;
 }
 
 export interface ToolEndpoint extends ToolGrants {

@@ -156,6 +156,7 @@ import {
   viewEvent,
   viewHeld,
 } from "./older-view.ts";
+import { withCommands } from "./turns/command-does.ts";
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENT_NAMES,
@@ -1829,11 +1830,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return record.view((state) => accountsClosedTo(state, viewer));
   };
   /** A snapshot or a page of history as the connection is sent it. */
-  const heldFor = <T extends Parameters<typeof callsFor>[0]>(given: T, to: Connection): T => {
+  const heldFor = <T extends Parameters<typeof callsFor>[0] & { items?: WorkItem[] }>(
+    given: T,
+    to: Connection,
+  ): T => {
     const viewer = viewerOf(to);
-    const open = record.view((state) =>
-      accountsClosedTo(state, viewer) ? closedHeld(given, state) : given,
-    );
+    const open = record.view((state) => {
+      const taskId = given.items?.[0]?.taskId;
+      const items = given.items && taskId && withCommands(state, taskId, given.items);
+      const held: T = items ? { ...given, items } : given;
+      return accountsClosedTo(state, viewer) ? closedHeld(held, state) : held;
+    });
     const called = callsFor(open, to);
     const all = called.messages.some(({ change }) => change !== undefined)
       ? {
@@ -1983,6 +1990,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : cardFile(event)
         ? !accountsClosed(to)
         : !isOwnersLine(event.payload.line) || viewerOf(to).owner;
+  /** A step's event with what its command does, where it is one (`WorkItem.does`). */
+  const stepFor = ({ taskId }: StoredEvent, payload: Payload): Payload => {
+    const { itemId, turnId, kind, title } = payload;
+    if (kind !== "command" || taskId === null) return payload;
+    const step = { id: String(itemId), turnId: String(turnId), kind, title: String(title) };
+    const [{ does } = {}] = record.view((state): Partial<WorkItem>[] =>
+      withCommands(state, taskId, [step]),
+    );
+    return does === undefined ? payload : { ...payload, does };
+  };
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (
     given: StoredEvent,
@@ -1993,7 +2010,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ) => {
     // What a program says of a command is the engine's alone (`checkins/unread.ts`).
     const { onlyReads: _, ...payload } = given.payload;
-    const said = given.kind === "item.changed" ? { ...given, payload } : given;
+    const said =
+      given.kind === "item.changed" ? { ...given, payload: stepFor(given, payload) } : given;
     const open = closed ? record.view((state) => closedEvent(said, state)) : said;
     const seen = viewEvent(open, to, isOwners(to.scopes ?? [], to.deviceId));
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;

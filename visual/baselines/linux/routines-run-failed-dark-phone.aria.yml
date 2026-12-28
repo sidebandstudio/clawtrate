@@ -6,7 +6,7 @@
   - paragraph:
     - strong: Failed
   - paragraph: That bot is not ready.
-  - button "Open chat"
+  - button "Open failed run's chat"
   - button "Get help"
   - status
 - status

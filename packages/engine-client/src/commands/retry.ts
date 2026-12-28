@@ -114,6 +114,7 @@ function sendCopy(
       text: message.text,
       attachments,
       files,
+      ...(message.app && { app: message.app }),
       quotes: message.quotes,
       ...(answered && { replyToId: answered }),
     },
@@ -126,6 +127,7 @@ function sendCopy(
       const payload = {
         taskId: key,
         text: message.text,
+        ...(message.app && { app: message.app }),
         ...(message.quotes?.length && { quotes: message.quotes }),
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
         ...(answered !== undefined && { replyTo: answered }),

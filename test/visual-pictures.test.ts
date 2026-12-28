@@ -1,7 +1,7 @@
 // The visual fixture's two picture modes (CLAWTRATE_VISUAL_PICTURES): unset and `capture` on a
 // stand-in page with no browser.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
@@ -61,7 +61,13 @@ test("the same words", async ({}, info) => {
   } else expect(shots).toEqual([]);
 });
 
-test("a changed word", async () => {
+if (process.env.CI) {
+  test("several captures in one case", async () => {
+    await expect(standIn("New").page as never).toHaveScreenshot("setup/new.png");
+    await expect(standIn("Sent").page as never).toHaveScreenshot("shot.png");
+    await expect(standIn("Saved").page as never).toHaveScreenshot("last.png");
+  });
+} else test("a changed word", async () => {
   const { page, shots } = standIn("Sent");
   const error = await expect(page as never)
     .toHaveScreenshot("shot.png")
@@ -76,7 +82,7 @@ test("a changed word", async () => {
 );
 
 /** The run's output, and whether it passed. */
-const run = (pictures?: string) =>
+const run = (pictures?: string, ci = false) =>
   promisify(execFile)(
     join(ROOT, "node_modules/.bin/playwright"),
     ["test", "-c", join(dir, "playwright.config.ts")],
@@ -84,7 +90,7 @@ const run = (pictures?: string) =>
       cwd: ROOT,
       env: {
         ...process.env,
-        CI: "",
+        CI: ci ? "true" : "",
         CLAWTRATE_VISUAL_PICTURES: pictures ?? "",
         // Its compile cache goes with the folder.
         PLAYWRIGHT_TRANSFORM_CACHE_DIR: join(dir, "transform-cache"),
@@ -110,5 +116,32 @@ describe("the visual fixture's pictures", () => {
     expect(output).toMatch(/2 passed/);
     expect(passed, output).toBe(true);
     expect(existsSync(join(dir, "out", "pictures", "shot.png"))).toBe(true);
+  }, 60_000);
+
+  it("#6822: Pictures keeps missing and changed text, fails and takes the next shot", async () => {
+    const records = join(dir, "records");
+    const pictures = join(dir, "out", "pictures");
+    writeFileSync(join(records, "last.aria.yml"), '- paragraph: "Saved"\n');
+
+    const gate = await run(undefined, true);
+    expect(gate.passed).toBe(false);
+    expect(gate.output).toContain("No text snapshot");
+    expect(gate.output).not.toContain("the scene's text matches");
+
+    const { passed, output } = await run("capture", true);
+    expect(passed).toBe(false);
+    expect(output).toContain("No text snapshot");
+    expect(output).toContain("the scene's text matches");
+    expect(readFileSync(join(pictures, "setup/new-actual.aria.yml"), "utf8")).toBe(
+      '- paragraph: "New"\n',
+    );
+    expect(readFileSync(join(pictures, "shot-actual.aria.yml"), "utf8")).toBe(
+      '- paragraph: "Sent"\n',
+    );
+    expect(existsSync(join(pictures, "setup/new.png"))).toBe(true);
+    expect(existsSync(join(pictures, "last.png"))).toBe(true);
+    expect(existsSync(join(pictures, "last-actual.aria.yml"))).toBe(false);
+    expect(existsSync(join(records, "setup-new.aria.yml"))).toBe(false);
+    expect(readFileSync(join(records, "shot.aria.yml"), "utf8")).toBe('- paragraph: "Saved"\n');
   }, 60_000);
 });

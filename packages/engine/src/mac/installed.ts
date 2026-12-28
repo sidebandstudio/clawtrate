@@ -66,6 +66,7 @@ export function installedComputer(
           const driver = await start(signal);
           return {
             call: driver.call,
+            ...(driver.gone && { gone: driver.gone }),
             close() {
               closeStream();
               driver.close();

@@ -63,14 +63,27 @@ test("F-321: on the engine, the file a run changed is marked Changed this run, t
   own.release();
   await expect(reader).toContainText("peas by the gate");
   await expect(reader).toContainText("Updated just now");
-  // Each change the engine recorded is a row of its own: the engine keeps no patch, and nothing
-  // went wrong to say so.
+  // Each change the engine recorded is a row of its own, named by its request (#6746). The engine
+  // keeps no patch, so what changed is said not to be recorded, and nothing went wrong.
   await reader.getByRole("tab", { name: "Changes" }).click();
   const changes = reader.getByTestId("changes");
   await expect(changes.locator(".change-summary")).toHaveText("2 changes in this task");
   // With Show commands off the chat draws no steps, so no change offers to go to one (#3888).
   await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(0);
-  await expect(changes.locator(".change-note")).toHaveCount(0);
+  await expect(changes.locator(".change-note")).toHaveText([
+    "Only the times of these changes were recorded.",
+    "Run for “Revise the plan.”",
+    "Run for “Write the plan.”",
+  ]);
+  // The way back to a request needs no steps in the chat.
+  const requests = changes.getByRole("button", { name: "Show request" });
+  await expect(requests).toHaveCount(2);
+  for (const [index, text] of ["Revise the plan.", "Write the plan."].entries()) {
+    await requests.nth(index).click();
+    const request = page.getByTestId("transcript").locator(".msg", { hasText: text });
+    await expect(request).toBeFocused();
+    await expect(request).toBeInViewport();
+  }
   await reader.getByRole("button", { name: "Back to this task's files" }).click();
   await expect(mark(page, "this-run")).toHaveText(/Changed this run$/);
   own.release();
@@ -110,7 +123,13 @@ test("a run that called a Clawtrate tool folds its steps under its line, and Sho
   await plan(page).click();
   const reader = pane(page).getByTestId("file-reader");
   await reader.getByRole("tab", { name: "Changes" }).click();
-  await reader.getByTestId("changes").getByRole("button", { name: "Show in chat" }).click();
+  const changes = reader.getByTestId("changes");
+  await changes.getByRole("button", { name: "Show request" }).click();
+  await expect(
+    transcript.locator(".msg", { hasText: "Read this task, then write the plan." }),
+  ).toBeFocused();
+  await expect(step).toBeHidden();
+  await changes.getByRole("button", { name: "Show in chat" }).click();
   await expect(fold).toHaveAttribute("open", "");
   await expect(step.locator(":scope > summary")).toBeFocused();
   await expect(step).toBeInViewport();

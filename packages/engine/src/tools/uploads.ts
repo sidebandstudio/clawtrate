@@ -285,20 +285,27 @@ export function createUploads(options: UploadsOptions): Uploads {
    */
   let stopExpiring = () => {};
   const expire = (): void => {
-    if (closed) return;
+    // With the record closed the engine is ending, and the next start looks again.
+    if (closed || !record.isOpen) return;
     const before = clock.now() - PUT_FILE_KEEP_MINUTES * MINUTE_MS;
     const keptBefore = clock.now() - KEPT_FILE_DAYS * DAY_MS;
-    try {
-      if (record.view((state) => state.unsentFiles(before, keptBefore).length > 0)) {
-        commit("files.expire", { before, keptBefore });
+    const appsBefore = clock.now() - APP_KEEP_DAYS * DAY_MS;
+    const looks = [
+      () => {
+        if (record.view((state) => state.unsentFiles(before, keptBefore).length > 0))
+          commit("files.expire", { before, keptBefore });
+      },
+      () => {
+        if (record.view((state) => state.oldApps(appsBefore)))
+          commit("apps.expire", { before: appsBefore });
+      },
+    ];
+    for (const look of looks) {
+      try {
+        look();
+      } catch {
+        // Such as a full disk: the next look tries again, and the other is not held up.
       }
-      const appsBefore = clock.now() - APP_KEEP_DAYS * DAY_MS;
-      if (record.view((state) => state.oldApps(appsBefore))) {
-        commit("apps.expire", { before: appsBefore });
-      }
-    } catch {
-      // The record is closed: the engine is ending, and the next start looks again.
-      return;
     }
     stopExpiring = clock.after(EXPIRE_EVERY_MS, expire);
   };

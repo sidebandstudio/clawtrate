@@ -100,6 +100,7 @@ import {
   ofBot,
   ROUTINE_SAID,
   ROUTINES_EMPTY,
+  RUN_CHATS,
   scheduleLine,
   teamHold,
   teamHoldWords,
@@ -150,7 +151,15 @@ const RunIcon = () => (
   </svg>
 );
 
-function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean }) {
+function OpenChat({
+  onClick,
+  waiting,
+  label = "Open chat",
+}: {
+  onClick: () => void;
+  waiting?: boolean;
+  label?: string;
+}) {
   return (
     <button
       type="button"
@@ -159,7 +168,7 @@ function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean
       data-variant={waiting ? "primary" : undefined}
       onClick={onClick}
     >
-      Open chat
+      {label}
     </button>
   );
 }
@@ -606,6 +615,7 @@ function RunView({
   gateway,
   routine,
   run,
+  runs,
   on,
   connected,
   reading,
@@ -617,6 +627,8 @@ function RunView({
   gateway: string;
   routine: Routine;
   run: RoutineRun;
+  /** The routine's runs, this one among them. */
+  runs: Read<RoutineRuns>;
   /** The machine the routine runs on. */
   on: string;
   connected: boolean;
@@ -696,19 +708,23 @@ function RunView({
               connected={connected}
               onOpenTask={onOpenTask}
               look="plain"
+              runs={runs}
             >
               {({ button, under }) => (
-                <>
-                  <div className="b-actions">
-                    {button}
-                    {chat}
-                    <GetHelpButton
-                      quiet={false}
-                      subject={{ botId: routine.botId, routine: routine.id }}
+                <div className="b-actions">
+                  {button}
+                  {key !== null && (
+                    <OpenChat
+                      label={RUN_CHATS.failed}
+                      onClick={() => onOpenTask(routine.botId, key)}
                     />
-                  </div>
+                  )}
+                  <GetHelpButton
+                    quiet={false}
+                    subject={{ botId: routine.botId, routine: routine.id }}
+                  />
                   {under}
-                </>
+                </div>
               )}
             </RunNow>
           ) : (
@@ -1368,6 +1384,7 @@ export function RoutinesView({
                 gateway={gateway}
                 routine={shown.routine}
                 run={run}
+                runs={runs}
                 taskStatus={run.turn === "running" ? runTask(state, run)?.status : undefined}
                 announce={announce}
                 onOpenTask={onOpenTask}

@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -200,6 +201,9 @@ export type ConnectionState = {
    * commands (`shell`) and going online (`web`). Absent from an engine that can't.
    */
   askFirst?: { tools: string[]; on: Record<string, string[]> };
+  /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
+  apps?: boolean;
+  engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
   /**
@@ -911,6 +915,10 @@ export type Task = {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac. */
+  macPaused?: true;
+  /** Beside `macPaused`, while the bot waits for that Mac. Without it, it is at other work. */
+  macWaits?: true;
   /**
    * On the engine, its own yes to the engine's Mac stands (“Allow for this task”): its bot goes
    * ahead there without asking. Present only on a connection that may change Mac access.
@@ -1082,6 +1090,8 @@ export type ChatFile = {
   updates?: string;
   /** For a page's revision, the page's first version, when the engine names it. */
   page?: string;
+  /** The app this page was made as: it is drawn as that app, whatever version that is at now. */
+  app?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -1224,6 +1234,7 @@ export type TranscriptItem = {
    */
   replyTo?: ReplyReference;
   quotes?: ReplyQuote[];
+  app?: string;
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).
@@ -1290,6 +1301,8 @@ export type TranscriptItem = {
    * then.
    */
   steerWaiting?: true;
+  /** The engine recorded this steer before the turn's first call (`callsBefore` was zero). */
+  beforeFirstCall?: true;
   /**
    * On the engine, the run a person's message was sent into: a steer, or their answer to a question
    * of a run still going (`Message.turnId`). An answer given after that run has its own here. Absent
@@ -2643,6 +2656,8 @@ export type ClawtrateState = {
   serviceLinks?: ServiceLinksState;
   /** On an engine that keeps them, the bot teams, in the order they were made. */
   botTeams?: BotTeam[];
+  /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
+  apps?: AppSummary[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**

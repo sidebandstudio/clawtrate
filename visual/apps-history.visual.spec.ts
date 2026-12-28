@@ -1,0 +1,296 @@
+import { test, type Page } from "@playwright/test";
+import type { AppActivity, BridgeCommand, RemovedApp } from "../packages/core/src/index.ts";
+import { rail, sent, setState, surface, view } from "./apps-helpers.ts";
+import { contextFor, expect, openFixture, picture, SIZES, THEMES } from "./fixture.ts";
+
+const history = (page: Page) => page.getByTestId("app-history");
+const open = async (page: Page, item: string) => {
+  await view(page).getByRole("button", { name: "More for Workouts" }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+};
+const library = (page: Page) =>
+  rail(page).getByRole("button", { name: "Apps", exact: true }).click();
+const deleted = (page: Page) =>
+  view(page).getByRole("button", { name: "Recently deleted" }).click();
+const work = async (page: Page) => {
+  await rail(page).getByRole("button", { name: "Workouts", exact: true }).click();
+  await expect(
+    surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }),
+  ).toBeVisible();
+};
+
+for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
+  for (const theme of THEMES)
+    test.describe(`${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      const shot = (page: Page, name: string) =>
+        picture(page, `apps-history-${name}-${theme}-${size.name}.png`);
+      const start = async (page: Page, query = "apps=some") => {
+        await openFixture(page, query, theme);
+        if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      };
+      const close = async (page: Page) => {
+        await history(page)
+          .getByRole("button", { name: size.phone ? "Back" : "Close" })
+          .click();
+        await expect(view(page).getByRole("button", { name: "More for Workouts" })).toBeFocused();
+      };
+      test("#6634: designs, a copy, activity in pages and a choice of export", async ({ page }) => {
+        await start(page);
+        await work(page);
+        await view(page).getByRole("button", { name: "More for Workouts" }).click();
+        await expect(page.getByRole("menu")).toBeVisible();
+        await shot(page, "menu");
+        await page.getByRole("menuitem", { name: "Designs…" }).click();
+        await expect(history(page).getByText("Current")).toBeVisible();
+        await shot(page, "designs");
+        await history(page).getByRole("button", { name: "Preview" }).click();
+        await expect(
+          surface(page)
+            .filter({ visible: true })
+            .frameLocator("iframe")
+            .getByRole("button", { name: "Log set" }),
+        ).toBeVisible();
+        await expect(view(page).getByRole("button", { name: "Back to yours" })).toBeFocused();
+        await shot(page, "preview");
+        await setState(page, (s) => ({
+          ...s,
+          apps: s.apps!.map((app) => (app.id === "app-workouts" ? { ...app, version: 1 } : app)),
+        }));
+        await expect(view(page)).toContainText("This design is now in use");
+        await expect(view(page).getByText("Use this design")).toHaveCount(0);
+        await shot(page, "adopted");
+        await view(page).getByRole("button", { name: "Back to yours" }).click();
+        expect(await sent(page, "useAppVersion")).toHaveLength(0);
+        await expect(view(page).getByRole("button", { name: "More for Workouts" })).toBeFocused();
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            if (command.type === "undoAppChange")
+              throw new Error("That entry changed since. Look at it again.");
+            const result = await invoke(command);
+            if (command.type === "readAppActivity" && !command.before) {
+              const { changes } = result as AppActivity;
+              changes[0]!.op = "remove";
+              changes[1]!.op = "update";
+              changes[1]!.fields = [{ type: "number", label: "Weight", before: 100, value: 102.5 }];
+              changes[1]!.by = { kind: "bot", botId: "pip", name: "Pip" };
+              changes[2]!.undoable = false;
+            }
+            return result;
+          };
+        });
+        await open(page, "What changed…");
+        await expect(history(page).getByText("Show earlier changes")).toBeVisible();
+        await shot(page, "activity");
+        await history(page).getByText("Show earlier changes").click();
+        const undo = history(page).getByRole("button", { name: "Undo" });
+        await expect(undo).toHaveCount(99);
+        await expect(undo.nth(1)).toHaveAccessibleDescription(/Weight from 100 to 102.5/);
+        await expect(undo.first()).toHaveAccessibleDescription(/kg × [0-9]/);
+        await undo.first().click();
+        await expect(undo.first()).toHaveAccessibleDescription(/That entry changed since/);
+        await expect(history(page).getByRole("alert")).toBeInViewport();
+        await expect(history(page).getByText("Show earlier changes")).toBeVisible();
+        await shot(page, "refused");
+        await close(page);
+        await open(page, "Export…");
+        await expect(history(page).getByText("Save CSV")).toBeVisible();
+        await expect(history(page)).not.toContainText("on this device");
+        await shot(page, "export");
+        await close(page);
+      });
+      test("#6634: Export counts unsaved changes and still offers the saved entries", async ({
+        page,
+      }) => {
+        await start(page, "apps=refused");
+        await work(page);
+        await expect(surface(page).getByRole("group", { name: "1 entry not saved" })).toBeVisible();
+        await open(page, "Export…");
+        await expect(history(page)).toContainText(
+          "1 change on this device isn’t saved yet, so it won’t be in the file.",
+        );
+        await shot(page, "export-unsaved");
+        await history(page).getByText("Save CSV").click();
+        await expect(history(page)).toContainText("Downloaded Workouts - sets.csv");
+        await close(page);
+        await setState(page, (s) => ({
+          ...s,
+          connection: { ...s.connection, status: "disconnected" },
+        }));
+        await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
+        await open(page, "Export…");
+        await expect(history(page)).toContainText(
+          "2 changes on this device aren’t saved yet, so they won’t be in the file.",
+        );
+        await setState(page, (s) => ({
+          ...s,
+          connection: { ...s.connection, status: "connected" },
+        }));
+        await expect(history(page)).toContainText("1 change on this device isn’t saved yet");
+      });
+      test("#6634: Undo and Restore announce the result, and a first design has no earlier preview", async ({
+        page,
+      }) => {
+        await start(page);
+        await work(page);
+        await open(page, "What changed…");
+        await history(page).getByRole("button", { name: "Undo" }).first().click();
+        await expect(history(page).getByRole("status")).toHaveText("Removed Squat");
+        await expect(history(page).getByText("Show earlier changes")).toBeVisible();
+        await shot(page, "undone");
+        await close(page);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await deleted(page);
+        await history(page).getByRole("button", { name: "Restore" }).click();
+        await expect(history(page).getByText("Restored Workouts")).toBeVisible();
+        await expect(history(page).getByText("No recently deleted apps")).toBeVisible();
+        await shot(page, "restored");
+        await page.keyboard.press("Escape");
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
+        await expect(view(page).getByRole("heading", { name: "Apps" })).toBeFocused();
+        await view(page)
+          .getByRole("button", { name: /^Trips,/ })
+          .click();
+        await view(page).getByRole("button", { name: "More for Trips" }).click();
+        await page.getByRole("menuitem", { name: "Designs…" }).click();
+        await expect(history(page).getByText("No other designs yet")).toBeVisible();
+        await shot(page, "first");
+      });
+      test("#6634: recently deleted apps, cancelling a permanent deletion and confirming it", async ({
+        page,
+      }) => {
+        await start(page);
+        await library(page);
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
+        await shot(page, "library");
+        await deleted(page);
+        const purge = history(page).getByRole("button", { name: "Delete for good…" });
+        await expect(purge).toBeVisible();
+        await shot(page, "deleted");
+        await purge.click();
+        const confirm = page.getByRole("alertdialog");
+        await expect(confirm).toHaveAccessibleName("Delete “Workouts” for good?");
+        await expect(confirm).toContainText("196 entries");
+        await shot(page, "confirm");
+        await page.keyboard.press("Escape");
+        await expect(purge).toBeFocused();
+        expect(await sent(page, "purgeApp")).toHaveLength(0);
+        await purge.click();
+        await confirm.getByRole("button", { name: "Delete for good" }).click();
+        await expect(history(page).getByText("No recently deleted apps")).toBeVisible();
+        await shot(page, "purged");
+        await page.keyboard.press("Escape");
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
+      });
+      test("#6634: the last deleted app stays reachable and a stale confirmation reloads its count", async ({
+        page,
+      }) => {
+        await start(page);
+        await setState(page, (s) => ({
+          ...s,
+          apps: s.apps!.filter((app) => app.id === "app-workouts"),
+        }));
+        await library(page);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await expect(view(page).getByText("No apps yet")).toBeVisible();
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
+        await shot(page, "last");
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            const answer = await invoke(command);
+            if (command.type !== "listRemovedApps") return answer;
+            fixture.invoke = invoke;
+            const [app] = answer as RemovedApp[];
+            return [{ ...app, removedAt: app!.removedAt - 1000, recordCount: 195 }];
+          };
+        });
+        await deleted(page);
+        const purge = history(page).getByRole("button", { name: "Delete for good…" });
+        await purge.click();
+        const confirm = page.getByRole("alertdialog");
+        await expect(confirm).toContainText("195 entries");
+        await confirm.getByRole("button", { name: "Delete for good" }).click();
+        await expect(history(page).getByRole("alert")).toContainText("restored and deleted again");
+        await expect(purge).toBeVisible();
+        await shot(page, "stale");
+        await purge.click();
+        await expect(confirm).toContainText("196 entries");
+      });
+      test("#6634: read access allows history without Undo or changing designs", async ({
+        page,
+      }) => {
+        await start(page, "apps=some&access=read");
+        await work(page);
+        await open(page, "What changed…");
+        await expect(history(page).getByText("Show earlier changes")).toBeVisible();
+        await expect(history(page).getByText("Undo")).toHaveCount(0);
+        await shot(page, "read");
+        await close(page);
+        await open(page, "Designs…");
+        await history(page).getByRole("button", { name: "Preview" }).click();
+        await expect(view(page).getByText("Use this design")).toHaveCount(0);
+      });
+      test("#6634: a list loading, a failed read, retry, offline and deletion elsewhere", async ({
+        page,
+      }) => {
+        await start(page);
+        await work(page);
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          let reads = 0;
+          fixture.invoke = (command) => {
+            if (command.type !== "readAppActivity") return invoke(command);
+            reads++;
+            if (reads === 1) return new Promise(() => {});
+            if (reads === 2) return Promise.reject(new Error("Unavailable"));
+            return Promise.resolve({ changes: [], next: null });
+          };
+        });
+        await open(page, "What changed…");
+        await expect(history(page).getByText("Loading…")).toBeVisible();
+        await shot(page, "loading");
+        await close(page);
+        await open(page, "What changed…");
+        await expect(history(page).getByText("Try again")).toBeVisible();
+        await shot(page, "failed");
+        await history(page).getByText("Try again").click();
+        await expect(history(page).getByText("No recent changes")).toBeVisible();
+        await shot(page, "empty");
+        await setState(page, (s) => ({
+          ...s,
+          connection: { ...s.connection, status: "disconnected" },
+        }));
+        await expect(history(page).getByText("Not connected")).toBeVisible();
+        await shot(page, "offline");
+        await setState(page, (s) => ({
+          ...s,
+          connection: { ...s.connection, status: "connected" },
+          apps: [],
+        }));
+        await expect(history(page)).toHaveCount(0);
+        await expect(view(page).getByText("This app isn't here")).toBeFocused();
+        await shot(page, "gone");
+      });
+    });

@@ -198,7 +198,7 @@ describe("Run now on a missed run's line", () => {
     await line.press();
     // The button goes with the run, so the line under it has the focus from the press on.
     expect(line.focused).toEqual(["missed-run-note"]);
-    await line.answer({ status: "started", runId: null });
+    await line.answer({ status: "started", runId: "run-2", sessionKey: "chat-2" });
     expect(line.words().at(-1)).toBe("Queued Morning brief");
     const ran = { lastStatus: "ok" as const, lastSkip: undefined, lastTurn: "running" as const };
     await line.now(ran, [chat("chat-2", 2), old]);
@@ -214,12 +214,13 @@ describe("Run now on a missed run's line", () => {
   it("#5255: a run that goes to this same chat offers no way to it", async () => {
     const line = await drawn({ ...routine, target: "other", sharedSessionKey: "chat-1" });
     await line.press();
-    await line.answer({ status: "started", runId: null });
-    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "running" });
+    await line.answer({ status: "started", runId: "run-2", sessionKey: "chat-1" });
+    const here = [chat("chat-1", 1)];
+    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "running" }, here);
     expect(line.words().at(-1)).toBe("Running Morning brief");
     expect(line.button()).toBeUndefined();
     // Over: only the missed line stays.
-    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "done" });
+    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "done" }, here);
     expect(line.words()).toHaveLength(1);
   });
 

@@ -254,7 +254,7 @@ export interface StateView
   sentByClient(id: string): boolean;
   /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
   begunByPerson(taskId: string): boolean;
-  /** What the bot works without while it asks first, as a chat of its said last (`turn.asks-without`). */
+  /** What the bot works without while it asks first, as its program said last (`turn.asks-without`). */
   saidWithout(botId: string): string | undefined;
   /**
    * The first message (`turns/first-message.ts`) of the newest message the person sent into the
@@ -548,6 +548,8 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /** Those of the commands of these turns, each by its turn's id, a NUL and its own. */
+  commandInputs(turnIds: readonly string[]): ReadonlyMap<string, unknown>;
   /**
    * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
    * proved them, that name none and were never done: in the order made, one that failed last.
@@ -768,6 +770,7 @@ export type KeptChatNote = ChatNote &
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {
   id: string;
+  app?: string;
   name: string;
   type: string;
   updates?: string;

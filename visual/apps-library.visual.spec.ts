@@ -1,0 +1,167 @@
+// Apps on the desktop (#6634): the sidebar's rows, the library, an app open in the main pane with
+// its bot's chat, a design waiting, and what is asked before an app is made, shared or deleted.
+// The fixture's apps are made up (apps/desktop/src/fixture/app-lists.ts).
+import { test, type Page } from "@playwright/test";
+import { composer, edit, rail, setState, surface, view } from "./apps-helpers.ts";
+import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
+
+type Scene = {
+  name: string;
+  query: string;
+  /** Drawn in every size and both themes; the rest at 1440 and on a phone, dark. */
+  everywhere?: true;
+  ready: (page: Page, phone: boolean) => Promise<void>;
+};
+
+async function library(page: Page, phone: boolean) {
+  if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
+  await rail(page).getByRole("button", { name: "Apps", exact: true }).click();
+  await expect(view(page)).toBeVisible();
+}
+const open = (name: string) => async (page: Page, phone: boolean) => {
+  if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
+  await rail(page).getByRole("button", { name }).first().click();
+  await drawn(page);
+};
+/** Workouts has its records and its chart. */
+const drawn = (page: Page) =>
+  expect(
+    surface(page)
+      .filter({ visible: true })
+      .frameLocator("iframe")
+      .getByRole("img", { name: /^Squat, one-rep/ }),
+  ).toBeVisible();
+const openMenu = async (page: Page, name: string) => {
+  await view(page)
+    .getByRole("button", { name: `More for ${name}` })
+    .click();
+  await expect(page.getByRole("menu")).toBeVisible();
+};
+
+const SCENES: Scene[] = [
+  { name: "empty", query: "apps=none", everywhere: true, ready: library },
+  { name: "library", query: "apps=some", everywhere: true, ready: library },
+  { name: "open", query: "apps=some", everywhere: true, ready: open("Workouts") },
+  { name: "offered", query: "apps=proposed", everywhere: true, ready: open("Workouts") },
+  {
+    name: "chat",
+    query: "apps=some",
+    everywhere: true,
+    ready: async (page, phone) => {
+      await open("Workouts")(page, phone);
+      await edit(page).click();
+      await expect(composer(page)).toBeFocused();
+    },
+  },
+  { name: "many", query: "apps=many", ready: library },
+  { name: "long-library", query: "apps=long", ready: library },
+  { name: "long-open", query: "apps=long", ready: open("Everything") },
+  {
+    name: "trying",
+    query: "apps=proposed",
+    ready: async (page, phone) => {
+      await open("Workouts")(page, phone);
+      await view(page).getByRole("button", { name: "Preview" }).click();
+      await drawn(page);
+    },
+  },
+  {
+    name: "menu",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await library(page, phone);
+      await openMenu(page, "Trips");
+    },
+  },
+  {
+    name: "new",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await library(page, phone);
+      await page.getByTestId("new-app").click();
+      await expect(page.getByTestId("new-app-sheet")).toBeVisible();
+    },
+  },
+  {
+    name: "access",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await open("Workouts")(page, phone);
+      await openMenu(page, "Workouts");
+      await page.getByRole("menuitem", { name: "Who can use it…" }).click();
+      await expect(page.getByTestId("app-access")).toBeVisible();
+    },
+  },
+  {
+    name: "look",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await open("Workouts")(page, phone);
+      await openMenu(page, "Workouts");
+      await page.getByRole("menuitem", { name: "Rename…" }).click();
+      await expect(page.getByTestId("app-look")).toBeVisible();
+    },
+  },
+  {
+    name: "delete",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await library(page, phone);
+      await openMenu(page, "Workouts");
+      await page.getByRole("menuitem", { name: "Delete…" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+    },
+  },
+  {
+    name: "deleted",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await library(page, phone);
+      await openMenu(page, "Workouts");
+      await page.getByRole("menuitem", { name: "Delete…" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+      await expect(view(page).getByRole("button", { name: "Undo" })).toBeVisible();
+    },
+  },
+  {
+    name: "gone",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await open("Workouts")(page, phone);
+      await setState(page, (state) => ({
+        ...state,
+        apps: state.apps!.filter((app) => app.id !== "app-workouts"),
+      }));
+      await expect(view(page).getByRole("heading", { name: "This app isn't here" })).toBeVisible();
+    },
+  },
+  {
+    name: "offline",
+    query: "apps=some",
+    ready: async (page, phone) => {
+      await open("Workouts")(page, phone);
+      await setState(page, (state) => ({
+        ...state,
+        connection: { ...state.connection, status: "disconnected" },
+      }));
+      await expect(view(page).getByText("Not connected")).toBeVisible();
+      await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
+      await expect(view(page).getByRole("group", { name: "1 entry waiting" })).toBeVisible();
+    },
+  },
+  { name: "read-only", query: "apps=proposed&access=read", ready: open("Workouts") },
+];
+
+for (const size of SIZES)
+  for (const theme of THEMES)
+    test.describe(`${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      const all = theme === "dark" && (size.name === "1440" || size.phone);
+      for (const scene of SCENES.filter((each) => each.everywhere || all))
+        test(`#6634: apps: ${scene.name}`, async ({ page }) => {
+          await openFixture(page, scene.query, theme);
+          await scene.ready(page, size.phone === true);
+          await settle(page);
+          await expect(page).toHaveScreenshot(`apps-${scene.name}-${theme}-${size.name}.png`);
+        });
+    });

@@ -1,11 +1,14 @@
 // Back and forward through the places a person has been in this window (F-625): a bot's
-// conversation or a task, newest last, at most `HISTORY_LIMIT`, in memory only. Going somewhere
+// conversation or a task, an app or the library of apps, newest last, at most `HISTORY_LIMIT`, in memory only. Going somewhere
 // new after going back drops what was ahead. A place that is gone is skipped. The history belongs
 // to the gateway it was made on: on another gateway it starts empty, so nothing of one gateway is
 // ever opened under another.
 
-/** A place: a bot's conversation, its main one or a task, by the bot and the session's key. */
-export type Place = { botId: string; key: string };
+/**
+ * A place: a bot's conversation, its main one or a task, by the bot and the session's key; or an
+ * app by its id, null for the library of them.
+ */
+export type Place = { botId: string; key: string } | { app: string | null };
 
 /** The gateway a history was made on: the host's target, and the gateway's identity once known. */
 export type HistoryGateway = { target: number; gatewayId: string | null };
@@ -18,7 +21,11 @@ export function emptyVisits(gateway: HistoryGateway): Visits {
   return { gateway, places: [], at: -1 };
 }
 
-const samePlace = (a: Place | undefined, b: Place) => a?.botId === b.botId && a.key === b.key;
+const samePlace = (a: Place | undefined, b: Place) =>
+  a !== undefined &&
+  ("app" in a
+    ? "app" in b && a.app === b.app
+    : "key" in b && a.botId === b.botId && a.key === b.key);
 
 /**
  * The history for the gateway shown now: the same one while it is the gateway it was made on (its

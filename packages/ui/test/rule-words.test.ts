@@ -376,6 +376,27 @@ describe("#4315: what a bot does without asking, in words", () => {
     }
   });
 
+  it("#6492: with a rule to ask, no line says the bot never asks or surely asks again", () => {
+    const off = "Ask before changes is off for Pip. A rule can still make it ask.";
+    expect(allowedLead("Pip", false, undefined, true)).toBe(
+      `You answered Always allow for these. ${off}`,
+    );
+    expect(allowedRemoved("Pip", false, undefined, true)).toBe(`Removed. ${off}`);
+    // Asking first, or on an agent that decides that, the rule changes no words.
+    for (const [asks, decides] of [
+      [true, undefined],
+      [false, "kiro"],
+    ] as const) {
+      expect(allowedLead("Pip", asks, decides, true)).toBe(allowedLead("Pip", asks, decides));
+      expect(allowedRemoved("Pip", asks, decides, true)).toBe(allowedRemoved("Pip", asks, decides));
+    }
+    const { named, between, after } = neverAskWords(["Pip", "Otto"], true);
+    expect(named).toBe(2);
+    expect(`${between[0]}Pip${between[1]}Otto${after}`).toBe(
+      "Ask before changes is off for Pip and Otto. A rule can still make them ask.",
+    );
+  });
+
   it("#4315: names the bots that never ask, and counts the rest past three", () => {
     const said = (names: string[]) => {
       const { named, between, after } = neverAskWords(names);

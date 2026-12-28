@@ -4,7 +4,7 @@
 // engine's in one write; OpenCode's models are made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { CatalogModel, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, pictureOnly } from "./fixture.ts";
 
 const MAKER = "Free. Its maker may use your chats.";
 const WORKS =
@@ -102,6 +102,49 @@ for (const size of [
 ])
   test.describe(`what to know before Create, at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    test("#6765: the permission beside the job is in sight before Next and follows changes on Back", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onOpenCode(page);
+      await page.keyboard.press("ControlOrMeta+n");
+      const dialog = page.getByTestId("new-bot");
+      const job = dialog.getByRole("textbox", { name: "What is it for?" });
+      const line = dialog.getByTestId("permission-line");
+      const next = dialog.getByRole("button", { name: "Next" });
+      const back = dialog.getByRole("button", { name: "Back to the picture" });
+      const besideJob = async (text: string) => {
+        await expect(job).toHaveAccessibleDescription(text);
+        await expect(line).toHaveText(text);
+        await expect(next).toBeInViewport({ ratio: 1 });
+        const field = (await job.boundingBox())!;
+        const gap = (await line.boundingBox())!.y - field.y - field.height;
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(16);
+        await inSight(line, next);
+      };
+      await besideJob(WORKS);
+      await dialog.getByRole("textbox", { name: "Name" }).fill("Heron");
+      await job.fill("Keep the notes in order.\n".repeat(16));
+      await besideJob(WORKS);
+      await pictureOnly(page).toHaveScreenshot(`new-bot-before-next-${size.name}.png`);
+
+      await next.click();
+      await expect(line).toHaveText(WORKS);
+      await inSight(line, dialog.getByTestId("create"));
+      await dialog.getByRole("radio", { name: "Ask me first" }).click();
+      await expect(line).toHaveCount(0);
+      await back.click();
+      await besideJob(
+        "Heron asks you before it changes anything or runs a command that changes something.",
+      );
+      await pictureOnly(page).toHaveScreenshot(`new-bot-after-back-${size.name}.png`);
+      await next.click();
+      await dialog.getByRole("radio", { name: "Let it work without asking" }).click();
+      await back.click();
+      await besideJob(WORKS);
+    });
 
     for (const first of [true, false])
       test(`#6798: ${first ? "first setup" : "New bot's last step"} keeps both notices in sight over Create without scrolling, each while its choice is on`, async ({

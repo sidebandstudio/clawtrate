@@ -1,6 +1,9 @@
 export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
 export * from "./bot-teams.ts";
+export * from "./apps.ts";
+export * from "./app-export.ts";
+export * from "./app-session.ts";
 export * from "./open-chat.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";
@@ -25,7 +28,7 @@ export * from "./not-run.ts";
 export * from "./no-reply.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export * from "./approvals.ts";
-export { commandTitle } from "./command-title.ts";
+export { commandDoes, commandTitle, type CommandDoes } from "./command-title.ts";
 export { pastFolder } from "./past-folder.ts";
 export * from "./cards.ts";
 export * from "./who-answers.ts";

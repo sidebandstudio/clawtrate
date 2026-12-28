@@ -248,6 +248,8 @@ export interface BotView {
   folderChecks: FolderChecks;
   bot(id: string): BotRow | undefined;
   bots(): BotRow[];
+  /** The bot's own folder on this computer; undefined where the record isn't told where they are. */
+  botFolder(id: string): string | undefined;
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
@@ -423,8 +425,8 @@ export function toolsReported(
 }
 
 /**
- * Each bot with what it works without while it asks first (`ShellBot.asksWithout`): as its chat said
- * last, and before any did what each bot on its agent does without.
+ * Each bot with what it works without while it asks first (`ShellBot.asksWithout`): as its program
+ * said last in a chat, and before any did what each bot on its agent does without.
  */
 export function withAsksWithout(db: DatabaseSync, bots: ShellBot[]): ShellBot[] {
   return bots.map((bot) => {
@@ -535,6 +537,7 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return row === undefined ? undefined : toBot(row, botsRoot);
     },
     bots: () => listBotRows(db, botsRoot),
+    botFolder: (id) => (botsRoot === undefined ? undefined : join(botsRoot, id)),
     arrivingFrom(id) {
       const row = db.prepare(`SELECT source, ${ARRIVING} FROM bots WHERE id = ?`).get(id);
       if (row?.arriving !== 1) return undefined;
@@ -1614,7 +1617,7 @@ export const lateLooksOf = (botId: string): string => `bot-look-late:${botId}`;
 export const forgetLateLooks = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(lateLooksOf(botId));
 
-/** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
+/** Where what a bot's program last said it works without is kept, until it no longer asks first. */
 export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;
 const forgetSaidWithout = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(saidWithoutOf(botId));
@@ -2447,7 +2450,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (set.permissions === "full") forgetSaidWithout(db, id);
     forgetCommandsOf(db, id);
   },
-  /** With the line in a chat that says it (`turn.asks-without`). */
+  /** For its settings; the first with its chat's one line (`turn.asks-without`). */
   "bot.asks-without"(db, event) {
     const { botId, parts } = event.payload;
     writeMeta(db, saidWithoutOf(String(botId)), String(parts));
