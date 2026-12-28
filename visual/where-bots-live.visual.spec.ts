@@ -383,6 +383,18 @@ async function onMachine(page: Page, lingerCommand: string | null, name = "homel
   return shown;
 }
 
+for (const size of SIZES.filter(({ name }) => name === "1100" || name === "800")) {
+  test.describe(`Welcome at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6640: Welcome mentions free models before choosing a computer", async ({ page }) => {
+      const shown = await open(page, [], "dark");
+      await expect(shown.getByText(/your own plan or free models/)).toBeVisible();
+      await picture(page, `where-bots-live-none-dark-${size.name}.png`);
+    });
+  });
+}
+
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     const name = (scene: string) => `where-bots-live-${scene}-${theme}-${size.name}.png`;

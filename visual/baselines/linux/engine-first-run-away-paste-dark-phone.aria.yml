@@ -6,7 +6,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your bots run on an agent on your computer.
   - heading "What your bots run on" [level=3]
   - text: On studio
   - list:
@@ -24,7 +24,7 @@
           - status: Waiting for the code
     - listitem:
       - paragraph: Codex
-      - paragraph: Not signed in
+      - paragraph: Works with any ChatGPT plan, even the free one. Not signed in.
       - button "Sign in"
   - button "Skip for now"
   - button "Start" [disabled]

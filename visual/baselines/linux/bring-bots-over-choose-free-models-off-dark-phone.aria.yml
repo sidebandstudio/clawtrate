@@ -11,12 +11,12 @@
   - button "Set up both"
   - list:
     - listitem:
-      - paragraph: Claude Code
-      - paragraph: Needs a paid Claude plan. Not on this Mac.
+      - paragraph: OpenCode
+      - paragraph: Free models, no account needed.
       - button "Set up"
     - listitem:
-      - paragraph: OpenCode
-      - paragraph: Installed
+      - paragraph: Claude Code
+      - paragraph: Needs a paid Claude plan. Not on this Mac.
       - button "Set up"
     - listitem:
       - paragraph: Codex
