@@ -266,7 +266,7 @@ export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 
 /** The chips' tasks a send links, only when there are any: a send without chips is unchanged. */
 const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {});
-// The task a new task's Send made before its first message was refused, by engine and bot: Send
+// The task a new task's Send made before its first message was refused, by draft: Send
 // again goes into it, with or without files, also once New task has been closed and opened again.
 // shortcut: forgotten when the app ends, so a Send after a relaunch makes another task; keep it
 // with the draft if that matters.
@@ -556,9 +556,8 @@ export function Composer({
     quotes.length > 0;
   // A new task's draft emptied by the person lets go of the task its refused first message made.
   useEffect(() => {
-    if (!taskKey && bot && !hasContent && !sending.current)
-      madeFor.delete(`${connection.gatewayId}|${bot.id}`);
-  }, [taskKey, bot, hasContent, connection.gatewayId]);
+    if (!taskKey && !hasContent && !sending.current) madeFor.delete(draftKey);
+  }, [taskKey, hasContent, draftKey]);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const machines = client.store.get().workMachines;
@@ -1019,13 +1018,12 @@ export function Composer({
     };
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const pressedOn = opened;
-    const madeAt = `${connection.gatewayId}|${bot.id}`;
-    const saved = madeFor.get(madeAt);
+    const saved = madeFor.get(where);
     // A task deleted since is not sent into: Send makes another.
     if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
-      madeFor.delete(madeAt);
+      madeFor.delete(where);
     // With any chip, even one only gone, so the chips leave the box with the message.
-    const makeThenSend = !taskKey && (!!edit || attach.chips.length > 0 || madeFor.has(madeAt));
+    const makeThenSend = !taskKey && (!!edit || attach.chips.length > 0 || madeFor.has(where));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
@@ -1094,9 +1092,8 @@ export function Composer({
         await attached.send(where, async (attachmentIds) => {
           // createTask takes neither files nor an app.
           const key =
-            madeFor.get(madeAt) ??
-            (await send({ type: "newTask", botId: bot.id, label: null })).key;
-          madeFor.set(madeAt, key);
+            madeFor.get(where) ?? (await send({ type: "newTask", botId: bot.id, label: null })).key;
+          madeFor.set(where, key);
           // A message goes only to a task open in this view; its chat opens it again for itself.
           await send({ type: "openSession", key });
           // Refused, the task made for it stays, and Send again goes into it: a delete sent by
@@ -1117,8 +1114,8 @@ export function Composer({
             void send({ type: "closeSession", key }).catch(() => {});
           }
         });
-        const key = madeFor.get(madeAt)!;
-        madeFor.delete(madeAt);
+        const key = madeFor.get(where)!;
+        madeFor.delete(where);
         // The bot New task starts with next, once its first message went, on the engine it went to.
         const now = client.store.get().connection;
         if (now.engine && now.gatewayId && now.gatewayId === connection.gatewayId)
@@ -1141,7 +1138,7 @@ export function Composer({
         onCreated?.(key);
       }
     } catch (error) {
-      const made = makeThenSend ? madeFor.get(madeAt) : undefined;
+      const made = makeThenSend ? madeFor.get(where) : undefined;
       // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
       // sent twice, nor are the files `attached.send` gave back to the draft. A new task's files
       // went only once its task was made, so that task opens.
@@ -1152,7 +1149,7 @@ export function Composer({
         held.went();
         for (const chip of taken) attached.remove(where, chip.key);
         if (made !== undefined) {
-          madeFor.delete(madeAt);
+          madeFor.delete(where);
           onCreated?.(made);
         }
       }

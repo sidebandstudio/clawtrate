@@ -1067,6 +1067,21 @@ describe("a new task on the engine (F-282)", () => {
     }
   });
 
+  it("#6634: a refused edit keeps its new task separate from another app's", async () => {
+    const chat = await engineChat([]);
+    const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+    const requests = [];
+    for (const id of ["one", "two", "one"]) {
+      const drawn = await drawOn(chat, { newTask: true, edit: { id, remove: vi.fn() } }, drafts);
+      await sendText(drawn, "Larger labels");
+      await settle(() => all(drawn, "composer-notice").length === 1);
+      requests.push(drawn.commands.find((command) => command.type === "sendMessage")!.key);
+      await act(async () => drawn.renderer.unmount());
+    }
+    expect(requests[0]).not.toBe(requests[1]);
+    expect(requests[2]).toBe(requests[0]);
+  });
+
   it("F-708: the bot picker has a 44-point touch target at normal text size", async () => {
     const drawn = await drawOn(await engineChat([]), { newTask: true });
     const picker = one(drawn, "new-task-bot");
