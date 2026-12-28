@@ -306,7 +306,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
  * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
- * `accountsClosed`, `stopAsking` and the files a yes would send.
+ * `accountsClosed`, `stopAsking`, and the files and the part of the chat a yes would send.
  */
 function keptDetails(
   json: unknown,
@@ -325,11 +325,12 @@ function keptDetails(
   | "t3Code"
   | "stopAsking"
   | "files"
+  | "toBot"
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
+  const { unanswered, byOwner, t3Code, stopAsking, files, toBot, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -344,6 +345,7 @@ function keptDetails(
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
     ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
+    ...(toBot != null ? { toBot: toBot as NonNullable<AgentRequest["toBot"]> } : {}),
   };
 }
 
@@ -351,7 +353,7 @@ function keptDetails(
 function detailsJson(payload: Record<string, unknown>): string | null {
   const { action, text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files } =
     payload;
-  const { address } = payload;
+  const { address, toBot } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -367,6 +369,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
+    toBot,
   };
   const json = JSON.stringify(kept);
   return json === "{}" ? null : json;

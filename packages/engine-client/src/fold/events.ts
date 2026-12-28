@@ -425,6 +425,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.missedRun != null && {
         missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
       }),
+      ...(payload.routineMade != null && {
+        routineMade: payload.routineMade as NonNullable<Message["routineMade"]>,
+      }),
       ...(typeof payload.runsUsed === "number" && { runsUsed: payload.runsUsed }),
       ...(payload.limitLowered != null && {
         limitLowered: payload.limitLowered as NonNullable<Message["limitLowered"]>,
@@ -1185,6 +1188,9 @@ export const PROJECT: Record<string, Projector> = {
           ? { t3Code: payload.t3Code }
           : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.toBot == null
+          ? {}
+          : { toBot: payload.toBot as NonNullable<AgentRequest["toBot"]> }),
         ...(payload.you === undefined
           ? {}
           : { you: payload.you as NonNullable<AgentRequest["you"]> }),

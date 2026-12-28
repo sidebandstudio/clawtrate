@@ -223,6 +223,38 @@ for (const size of SIZES) {
   for (const theme of THEMES) {
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
+      if (theme === "dark" && (size.name === "1440" || size.phone))
+        test("#6649: Stop and settle explains where waiting messages go beside another bot's draft", async ({
+          page,
+        }) => {
+          await openFixture(page, `scene=rail-synced&${OTTO}`, theme);
+          await railOnEngine(page);
+          await settle(page);
+          await showList(page);
+          await page.evaluate(() => {
+            type Call = { type: string; key: string; stamp: { gatewayId: string } };
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: { invoke(command: Call): Promise<unknown> };
+            };
+            const invoke = fixture.invoke.bind(fixture);
+            fixture.invoke = async (command) => {
+              if (command.type !== "waitingToSettle") return invoke(command);
+              localStorage.setItem(
+                `clawtrate.draft-hand-to.engine:${command.stamp.gatewayId}|${command.key}`,
+                JSON.stringify({ botId: "juniper", name: "Juniper", insert: "@Juniper" }),
+              );
+              return { count: 2, last: "second" };
+            };
+          });
+          await taskMenu(page, "Rotate the logs");
+          await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
+          const dialog = page.getByRole("dialog", { name: /Stop and settle/ });
+          await expect(dialog).toContainText(
+            "Your draft stays in the message box. Your 2 waiting messages appear above it.",
+          );
+          await expect(dialog).toHaveScreenshot(`rail-settle-beside-draft-dark-${size.name}.png`);
+        });
+
       for (const scene of RAIL_TASK_SCENES) {
         if (scene.darkOnly && theme !== "dark") continue;
         test(`${scene.rows}: ${scene.name}`, async ({ page }) => {

@@ -37,7 +37,8 @@ import { appearanceStore, useAppearance } from "../appearance/store.ts";
 import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
 import { Avatar } from "../Avatar.tsx";
-import { letsPhonesIn } from "../access.ts";
+import { isMembers, letsPhonesIn } from "../access.ts";
+import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
@@ -57,6 +58,8 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { offersBringOver } from "../import/door.ts";
+import { BRING_WORDS } from "../import/words.ts";
 import { t3CodeListed, useT3Code } from "../connections/T3Code.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
@@ -117,7 +120,9 @@ export type SearchTarget =
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
-  | { kind: "setting"; section: SettingsSection; row?: string };
+  | { kind: "setting"; section: SettingsSection; row?: string }
+  /** Bring your bots over, on the machine searched. */
+  | { kind: "bring-over" };
 
 /** Bots whose files one batch searches. */
 const FILE_BATCH = 8;
@@ -301,6 +306,9 @@ const PAGE_AT: typeof FOUND_AT = [
   ["by bot", "usage", null],
   ["invite someone", "people", "invite-someone"],
   ["connected apps", "access", null],
+  ["Gmail", "access", null],
+  ["email", "access", null],
+  ["Google Calendar", "access", null],
   ["let bots use this Mac", "computer-use", null],
   ["bots on this Mac", "computer-use", null],
   ["Mac permissions", "computer-use", null],
@@ -1266,9 +1274,13 @@ export function SearchPalette({
 
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);
+  const member = isMembers(state.connection);
+  // Listed on this Mac's background bots too, to say why it has no accounts.
+  const accessNotYet = notYetOf(state.connection, state.botHomes).google;
   const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const runs = runsBots(state);
+  const bringsOver = connected && offersBringOver(state.connection);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1526,6 +1538,8 @@ export function SearchPalette({
         people: state.people !== undefined,
         access:
           t3CodeShown ||
+          member ||
+          accessNotYet ||
           connectionsListed(
             engineHere,
             state.connection.google,
@@ -1569,6 +1583,27 @@ export function SearchPalette({
           hint: "Open",
           open: () => onOpen({ kind: "setting", section, ...(row ? { row } : {}) }),
         };
+      });
+    // Its row is a page down in Computers: found here, it opens the sheet that row opens.
+    if (
+      engineHere &&
+      bringsOver &&
+      query.length >= 2 &&
+      BRING_WORDS.foundBy.some((word) => findIn(word, query)?.[0] === 0)
+    )
+      settingRows.push({
+        key: "setting:bring-over",
+        kind: "setting",
+        name: `Setting ${BRING_WORDS.title}, ${where}`,
+        lead: (
+          <span className="s-icon">
+            <SettingsIcon />
+          </span>
+        ),
+        first: <Marked text={BRING_WORDS.title} query={query} />,
+        second: `${MACHINES_WORDS.name} · ${where}`,
+        hint: "Open",
+        open: () => onOpen({ kind: "bring-over" }),
       });
     out.push({
       id: "settings",
@@ -1920,7 +1955,10 @@ export function SearchPalette({
     state.serviceLinks?.offered,
     computerUse,
     runs,
+    bringsOver,
     t3CodeShown,
+    member,
+    accessNotYet,
     phones,
     aboutYou,
     bridge.notifications,

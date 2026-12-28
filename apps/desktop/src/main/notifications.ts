@@ -147,6 +147,11 @@ type Kept = {
   made: boolean;
   gone: boolean;
   /**
+   * Its one choice is over: it was chosen, or the app took it away. A close the app didn't ask for
+   * doesn't end it, since the system can say that before it says the click.
+   */
+  spent: boolean;
+  /**
    * Closed the moment it is made: this notification alone, never another for the same request.
    * On macOS a close before the system has delivered a notification misses it, and on Windows a
    * close before the toast is made.
@@ -656,6 +661,18 @@ export function startNotifications(options: {
   // most `MAX_REQUESTS_KEPT`, the oldest let go first, so a system that never answers can't grow
   // it. On Windows a toast can still appear after its computer is removed.
   const ending = new Set<Kept>();
+  // The ids of the last `MAX_REQUESTS_KEPT` spent: one can be heard from twice, as this launch shows
+  // it or is opened with it and again as Notification Center gives it back (`keepDelivered`).
+  const spentIds = new Set<string>();
+  const spendId = (id: string) => {
+    spentIds.add(id);
+    if (spentIds.size > MAX_REQUESTS_KEPT) spentIds.delete(spentIds.keys().next().value!);
+  };
+  const isSpent = ({ spent, id }: Kept) => spent || (id !== undefined && spentIds.has(id));
+  const spend = (kept: Kept) => {
+    kept.spent = true;
+    if (kept.id !== undefined) spendId(kept.id);
+  };
   const endWhenMade = (kept: Kept) => {
     kept.closing = true;
     ending.add(kept);
@@ -679,6 +696,7 @@ export function startNotifications(options: {
       const oldest = counted.find((each) => each.up);
       if (oldest === undefined) break;
       forget(oldest);
+      spend(oldest);
       oldest.handle!.close();
     }
     keepRequests();
@@ -696,6 +714,7 @@ export function startNotifications(options: {
   const takeAway = (some: Kept[]) => {
     for (const kept of some) {
       forget(kept);
+      spend(kept);
       if (kept.made) close(kept);
       else endWhenMade(kept);
     }
@@ -742,10 +761,10 @@ export function startNotifications(options: {
     card: notice.card,
     ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
   });
+  const stateOf = (notice: RequestNotice): NoticeState | undefined =>
+    options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
   const canOpen = (notice: RequestNotice) => {
-    const state = options.homes
-      ? options.homes.homeClients().get(notice.homeId ?? "")?.state
-      : options.current();
+    const state = stateOf(notice);
     return state !== undefined && noticeStillOpens(targetOf(notice), state);
   };
   const chooseOnceRead = (notice: RequestNotice) => {
@@ -763,7 +782,12 @@ export function startNotifications(options: {
     ending.delete(kept);
   };
   const chosen = (kept: Kept) => {
+    if (isSpent(kept)) return;
     done(kept);
+    spend(kept);
+    // On macOS one the system closed is no longer here for `withdraw` when its request settles.
+    const state = mac ? stateOf(kept.notice) : undefined;
+    if (state && requestSettled(kept.notice, state)) return;
     if (kept.earlier) chooseOnceRead(kept.notice);
     else choose(targetOf(kept.notice), kept.notice.homeId);
   };
@@ -785,6 +809,7 @@ export function startNotifications(options: {
     // One request, one notification: an earlier launch's gives way to this one.
     for (const each of shown.filter((one) => one.earlier && requestIdOf(one.notice) === request)) {
       forget(each);
+      spend(each);
       each.handle!.close();
     }
     const id = mac ? notificationIdOf(notice) : undefined;
@@ -795,6 +820,7 @@ export function startNotifications(options: {
       up: !windows,
       made: false,
       gone: false,
+      spent: false,
       closing: false,
       id,
       earlier: false,
@@ -843,7 +869,7 @@ export function startNotifications(options: {
     if (stopped || !loaded || silent() || options.focused()) return null;
     const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
     let handle: { close(): void } | null = null;
-    let [made, over, gone] = [false, false, false];
+    let [made, over, gone, spent] = [false, false, false, false];
     const end = () => {
       over = true;
       own.delete(end);
@@ -860,7 +886,9 @@ export function startNotifications(options: {
       {
         chosen: () => {
           done();
-          if (!over && !stopped) chosen();
+          if (over || spent || stopped) return;
+          spent = true;
+          chosen();
         },
         shown: () => {
           made = true;
@@ -915,6 +943,7 @@ export function startNotifications(options: {
         up: true,
         made: true,
         gone: false,
+        spent: spentIds.has(handle.id),
         closing: false,
         id: handle.id,
         earlier: true,
@@ -1302,7 +1331,10 @@ export function startNotifications(options: {
   if (mac) {
     options.system.delivered?.().then(keepDelivered, () => {});
     const opened = options.openedWith ? requestIn(options.openedWith) : null;
-    if (opened) chooseOnceRead(opened);
+    if (opened) {
+      spendId(options.openedWith!);
+      chooseOnceRead(opened);
+    }
   }
 
   // The change under way; the next one starts after it.

@@ -3,10 +3,11 @@
 // and saves as a file a bot handed over does (`BotFiles`); before that, or when they never went,
 // they are their names, with the size where it is known.
 
-import type { MessageFile } from "@clawtrate/core";
+import type { MessageFile, PluginApprovalDetail } from "@clawtrate/core";
 import { BotFiles } from "../BotFiles.tsx";
 import type { FileSender } from "../work/file-sender.ts";
 import { formatSize } from "../work/files-format.ts";
+import { RowsIcon } from "../icons.tsx";
 import { FileIcon } from "./parts.tsx";
 
 export function MessageFiles({
@@ -37,6 +38,27 @@ export function MessageFiles({
           )}
         </li>
       ))}
+    </ul>
+  );
+}
+
+/**
+ * On the card that asks before a message goes to another bot: how much of the conversation goes with
+ * it, listed as its files are. Nothing where none does.
+ */
+export function ConversationSent({ toBot }: { toBot: PluginApprovalDetail["toBot"] }) {
+  const chat = toBot?.chat;
+  if (chat === undefined) return null;
+  const count = chat.messages === 1 ? "1 message" : `${chat.messages} messages`;
+  return (
+    <ul className="message-files" aria-label="From this chat">
+      <li>
+        <RowsIcon />
+        <span className="message-file-name">
+          {chat.part ? "Part of the conversation so far" : "The conversation so far"}
+        </span>
+        <span className="message-file-size">{chat.part ? `newest ${count}` : count}</span>
+      </li>
     </ul>
   );
 }

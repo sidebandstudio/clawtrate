@@ -2,15 +2,24 @@
 // or the window moved to another engine. Each goes again by itself once the window is on its
 // engine, under its own id, so the engine answers with the bot it made, never a second one.
 
-import { gatewayStamp, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  HostReplyLost,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { useEffect, useSyncExternalStore } from "react";
 import { sameShown } from "../stamp.ts";
 import {
   answeredAway,
+  attemptAfter,
   canFinish,
   choiceGoneAway,
   comesDue,
   connectionKey,
+  COST_CHANGED,
+  costChanged,
+  createBecame,
   createCommand,
   createGoing,
   createHeld,
@@ -54,6 +63,8 @@ async function finish(bridge: Bridge): Promise<void> {
   const { attempt, first } = due;
   const { choices } = attempt;
   const computer = state.connection.computer ?? "this computer";
+  if (attempt.made === undefined && costChanged(choices, state.accounts))
+    return askWhatBecame(bridge, state, attempt, first);
   // Never a bot that can't answer: that is said, and what was typed is kept.
   if (!canFinish(attempt, state.accounts, computer)) return void choiceGoneAway(attempt, first);
   const already = madeAlready(attempt, state.accounts, computer);
@@ -69,7 +80,28 @@ async function finish(bridge: Bridge): Promise<void> {
         (made) => ({ made }),
         (error: unknown) => ({ error }),
       );
-  answeredAway(tried, first, answer, bridge.getState().connection, true);
+  const now = bridge.getState();
+  answeredAway(tried, first, answer, now.connection, true, costChanged(choices, now.accounts));
+}
+
+/** One whose model costs other than its press showed never goes again: the engine only says if it made the bot. */
+async function askWhatBecame(
+  bridge: Bridge,
+  state: ClawtrateState,
+  attempt: CreateAttempt,
+  first: boolean,
+): Promise<void> {
+  const bots = state.bots.map((bot) => bot.id);
+  const asked = goAgain(attempt, bots, connectionKey(state.connection), first);
+  const became = await createBecame(bridge, asked);
+  // Asked again once a bot is listed, or on the next connection.
+  if (became === "later" || became === "never") {
+    const waits = attemptAfter(asked, new HostReplyLost(), first);
+    if (became === "never" && waits) choiceGoneAway(waits, first);
+    return;
+  }
+  const answer = became === "not-made" ? { error: new Error(COST_CHANGED) } : became;
+  answeredAway(asked, first, answer, bridge.getState().connection, true, true);
 }
 
 export function useHeldCreates(bridge: Bridge, state: ClawtrateState): void {

@@ -7,7 +7,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Select } from "../bots/parts.tsx";
 import { BotIcon, CheckIcon, MailIcon, PlugIcon, PlusIcon, SparkleIcon } from "../icons.tsx";
-import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsRow } from "../settings/parts.tsx";
+import {
+  SettingsCard,
+  SettingsGroup,
+  SettingsOpenRow,
+  SettingsRow,
+  SettingsSwitchRow,
+} from "../settings/parts.tsx";
 import { ICONS, Sheet } from "./AccountPage.tsx";
 import { SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
 import { AddPermissionRow } from "./connect-parts.tsx";
@@ -27,7 +33,7 @@ import {
   type Missing,
   type TaskFailed,
 } from "./task-words.ts";
-import { ABILITY_WORDS, ACCESS_WORDS } from "./words.ts";
+import { ABILITY_WORDS, ACCESS_WORDS, allowedFor } from "./words.ts";
 import "./task.css";
 
 const MARKS: Record<Job, ReactNode> = { draft: <GmailMark />, calendar: <CalendarMark /> };
@@ -76,6 +82,8 @@ type Step =
   | {
       step: "review";
       job: Job;
+      /** Reading was chosen with it. */
+      reads: boolean;
       botId: string;
       accountId: string;
       /**
@@ -122,6 +130,7 @@ export function SetUpTaskDialog({
     account: GoogleAccount,
     bot: Bot,
     job: Job,
+    reads: boolean,
     missing: readonly Missing[],
     seen: number,
     open: () => boolean,
@@ -135,6 +144,8 @@ export function SetUpTaskDialog({
   /** The first one that can once a job is opened, then whichever the person chooses. */
   const [botId, setBotId] = useState<string | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
+  /** The bot and account reading was turned on for: no other pair takes that choice over. */
+  const [readsOn, setReadsOn] = useState<string | null>(null);
   const [adding, setAdding] = useState<Extract<SignInFor, { kind: "add" }> | null>(null);
   /** The list a press sent, drawn until it is answered. */
   const [sent, setSent] = useState<readonly Missing[] | null>(null);
@@ -169,9 +180,13 @@ export function SetUpTaskDialog({
   const on = step.step === "review" ? accounts.find(({ id }) => id === step.accountId) : undefined;
   const who = step.step === "review" ? bots.find(({ id }) => id === step.botId) : undefined;
   const ready =
-    step.step === "review" && on && who && fits(on, step.job, offer) ? { on, who } : null;
+    step.step === "review" && on && who && fits(on, step.job, offer, step.reads)
+      ? { on, who }
+      : null;
   const now =
-    ready && step.step === "review" ? missingFor(ready.on, ready.who, step.job, offer) : [];
+    ready && step.step === "review"
+      ? missingFor(ready.on, ready.who, step.job, offer, step.reads)
+      : [];
   const list = shortOf(now);
   if (step.step === "review" && !sent && !adding) {
     if (!ready)
@@ -243,8 +258,12 @@ export function SetUpTaskDialog({
     // Once the one chosen is gone none is, however many are left: the owner says who gets access.
     const bot = bots.find(({ id }) => id === botId);
     const blocked = bot?.google?.access !== undefined;
+    const pair = `${bot?.id} ${account?.id}`;
+    const mayRead = job === "draft" && account && fits(account, job, offer, true);
+    const alreadyReads = account && bot && allowedFor(account, bot.id).includes("read");
+    const reads = mayRead === true && !alreadyReads && readsOn === pair;
     const cannotReview =
-      !bot || (blocked && account && missingFor(account, bot, job, offer).length > 0);
+      !bot || (blocked && account && missingFor(account, bot, job, offer, reads).length > 0);
     // That the access changed is what the note says, unless some of it is on.
     const said = step.failed ? wordsOf(step.failed) : null;
     const failed = said === TASK_WORDS.changed ? null : said;
@@ -283,6 +302,29 @@ export function SetUpTaskDialog({
             />
           </SettingsRow>
         </SettingsCard>
+        {mayRead && (
+          <SettingsCard>
+            {alreadyReads ? (
+              <SettingsRow
+                icon={ICONS.read}
+                title={ABILITY_WORDS.read.name}
+                line={TASK_WORDS.readsLine}
+              >
+                {TASK_WORDS.alreadyOn}
+              </SettingsRow>
+            ) : (
+              <SettingsSwitchRow
+                icon={ICONS.read}
+                title={ABILITY_WORDS.read.name}
+                line={TASK_WORDS.readsLine}
+                testId="task-reads"
+                on={reads}
+                disabled={(!bot || blocked) && !reads}
+                onToggle={() => setReadsOn(reads ? null : pair)}
+              />
+            )}
+          </SettingsCard>
+        )}
         <p className="cx-card-line">{TASK_WORDS.adds}</p>
         <Foot onBack={() => to({ step: "jobs" }, `[data-page="task-${job}"]`)}>
           <button
@@ -296,6 +338,7 @@ export function SetUpTaskDialog({
               to({
                 step: "review",
                 job,
+                reads,
                 botId: bot.id,
                 accountId: account.id,
                 drawn: null,
@@ -324,6 +367,7 @@ export function SetUpTaskDialog({
         account,
         bot,
         step.job,
+        step.reads,
         missing,
         step.drawn.reviewed,
         () => open.current,

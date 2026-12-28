@@ -18,6 +18,8 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
+import { isMembers } from "../access.ts";
+import { ACCESS_WORDS } from "../connections/words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
@@ -34,6 +36,7 @@ import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
+import { reviewedStart } from "./reviewed-start.ts";
 import { duplicateReason } from "./copy-words.ts";
 import { decidesItself, decidesThere } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
@@ -357,6 +360,7 @@ export function BotSettings({
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
   // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
   const [memoryAsked, setMemoryAsked] = useState(0);
+  const [memoryItem, setMemoryItem] = useState<string | null>(null);
   const running = (state.tasksByBot[bot.id] ?? [])
     .filter((task) => task.status === "running")
     .map((task) => task.key)
@@ -396,6 +400,7 @@ export function BotSettings({
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
     if (request.part === "memory") setMemoryAsked(request.seq);
+    setMemoryItem(request.part === "memory" ? file : null);
     setKnowledgeFile(request.part === "knowledge" && file !== null ? { name: file } : null);
     setError(null);
     setPick(null);
@@ -446,6 +451,7 @@ export function BotSettings({
           connection={connection}
           announce={announce}
           onBack={() => go("main", "[data-bs='memory']")}
+          {...(connection.engine && { asked: memoryItem, onAsked: () => setMemoryItem(null) })}
         />
       </div>
     );
@@ -950,6 +956,16 @@ export function BotSettings({
               }}
             />
           )}
+          {isMembers(connection) && (
+            <div className="facts b-notify b-fast" data-testid="bot-owner-connects">
+              <div>
+                <span className="b-fast-text">
+                  <span>{ACCESS_WORDS.section}</span>
+                  <span className="b-fast-line">{ACCESS_WORDS.askOwner(name)}</span>
+                </span>
+              </div>
+            </div>
+          )}
         </section>
         {places.length > 0 && (
           <WhereItWorks
@@ -1104,14 +1120,18 @@ export function BotSettings({
       saveAttempt.current = attempt;
       setSaving(true);
       setError(null);
+      const to = { account: chosen, provider: targetProvider, model, effort };
+      const permissions = bot.permissions === "ask" ? "ask" : "full";
+      const reviewed =
+        chosen === null
+          ? undefined
+          : reviewedStart({ connection, accounts }, { ...to, account: chosen, permissions });
       try {
         await bridge.invoke({
           type: "changeBotAccount",
           botId: bot.id,
-          account: chosen,
-          provider: targetProvider,
-          model,
-          effort,
+          ...{ ...to, model: reviewed?.model ?? model },
+          ...(reviewed && { reviewed }),
           stamp: await screenStamp(bridge, choicesRead),
         });
         announce(`${name} now runs on ${target ? accountInSentence(target, accounts) : chosen}`);

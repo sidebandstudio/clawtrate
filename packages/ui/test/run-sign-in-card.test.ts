@@ -346,3 +346,44 @@ it("#6507: a plan found signed out where the engine can't start its sign-in says
   expect(text()).not.toMatch(/Couldn't check|inside Codex itself/);
   expect(buttons()).toContain("Check again");
 });
+
+it("#6731: a plan signed in from Settings after Back is ready in its chat, by its name, and nothing is sent until Try again", async () => {
+  const at = await mount(
+    { plan: "work", scopes: OWNER, work: { state: "ready", lookedAt: ENDED - 1 } },
+    { refreshAccounts: { subscription: "work", agent: "codex", state: "not-signed-in" } },
+  );
+  await press("Sign in");
+  await at.becomes({ work: signedOut });
+  expect(dialogs()).toBe(1);
+  await press("Back");
+  const asksToSignIn = () => {
+    expect(text()).toContain("Pip can't answer yet");
+    expect(text()).toContain("Codex\u00a0·\u00a0Work isn't signed in on studio.");
+    expect(buttons()).toEqual(["Sign in"]);
+  };
+  asksToSignIn();
+  // Only the other account is repaired, then this one's own sign-in fails: neither makes it ready.
+  await at.becomes({ agent: signedIn });
+  asksToSignIn();
+  await at.becomes({ work: { ...signedOut, lastSignIn: "failed", lastSignInId: "settings-1" } });
+  asksToSignIn();
+  // Settings signs this one in: the same card says so, with no visit to another chat.
+  const done = { ...signedIn, lastSignIn: "finished", lastSignInId: "settings-2" };
+  await at.becomes({ work: done });
+  expect(text()).toContain("Codex\u00a0·\u00a0Work is ready on studio.");
+  expect(text()).not.toContain("can't answer yet");
+  expect(buttons()).toEqual(["Try again"]);
+  expect(at.types()).toEqual(["refreshAccounts"]);
+  // It is of the plan and computer that failed: a bot that moved since gets no retry from it.
+  await at.becomes({ worksOn: "air" }, false);
+  await press("Try again");
+  expect(at.types()).toEqual(["refreshAccounts"]);
+  await at.becomes({ worksOn: undefined });
+  await press("Try again");
+  expect(at.asked.slice(1)).toMatchObject([
+    { type: "retryNotRun", key: "t1", runId: "run-1", asRun: "run-1" },
+  ]);
+  // Signed out once more, it asks again.
+  await at.becomes({ work: { ...signedOut, lookedAt: ENDED + 3 } });
+  asksToSignIn();
+});
