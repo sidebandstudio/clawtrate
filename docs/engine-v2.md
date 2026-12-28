@@ -557,7 +557,8 @@ node engine.mjs serve [--home <folder>] [--port <n>]
 - `CLAWTRATE_ENGINE_VERSION` names the release, as `1.4.0` or `1.4.0-beta.2`; any other value fails the build. Built without it, the file's version is `unversioned`; run from source, it is `source`. The welcome frame's `version` is the same.
 - `CLAWTRATE_ENGINE_TEAM_ID` names the Apple team, ten capital letters and digits, whose signature a package's `lib/node` must carry for `update` to take it on macOS (see [Brought up to date](#brought-up-to-date-update)); any other value fails the build. Built without it, `update` skips that check.
 - `CLAWTRATE_ENGINE_CHAT_URL` is the `https` origin of the [channel service](#slack-and-discord), and `CLAWTRATE_ENGINE_DISCORD_KEY` the public key of Clawtrate's app at Discord, 64 hex digits; any other value fails the build. Built without the address, the engine offers neither Slack nor Discord; without the key, it offers no Discord.
-- `clawtrate-engine --version` (or `version`) prints one line: `clawtrate-engine 1.4.0, protocol 1, record schema 27`, with ` run from source` or `, an unversioned build` in place of the version. With `--json` it prints `{"version":"1.4.0","protocol":1,"schema":27,"team":"ABCDE12345"}`; `team` is `null` for a build given none, whose `update` does not check the signature.
+- `CLAWTRATE_APPS=off` builds an engine without [apps](#a-build-without-apps); `on`, or none, builds one with them, and any other value fails the build.
+- `clawtrate-engine --version` (or `version`) prints one line: `clawtrate-engine 1.4.0, protocol 1, record schema 27`, with ` run from source` or `, an unversioned build` in place of the version. With `--json` it prints `{"version":"1.4.0","protocol":1,"schema":27,"team":"ABCDE12345"}`; `team` is `null` for a build given none, whose `update` does not check the signature. An engine built without apps adds `"apps":"off"`.
 - `packages/engine/test/built.test.ts` builds it once into a temporary folder and runs it there with a `PATH` that holds no program and a home of its own: `--version`, then `serve` on the port it says it listens on (once more on another if a program took the first), `status`, `pair --host` and `sharing off`, plain and with `--json`, over its socket, then `serve` ended by its pid and waited for. It adds about 3 to 9 seconds to the unit run, as the machine is loaded.
 
 #### Answers a program reads: `--json`
@@ -1406,6 +1407,12 @@ A client reads an app with `app.get`, and `app.source` for the document of a ver
 | Another bot is deleted      | Loses that bot's access. What it wrote keeps its name.                                              |
 
 While a bot moves, the engine it leaves refuses `app.make`, `app.save`, `app.save-page` and `app.restore` for that bot (`APP_BOT_MOVING`). If the move stops, the bot can have apps again, even when the engine keeps the join for a retry.
+
+#### A build without apps
+
+A build given `CLAWTRATE_APPS=off` has no apps ([`apps/on.ts`](../packages/engine/src/apps/on.ts)). Its `welcome` has no `apps` and its shell carries none, so no client shows any. It refuses every `app.*` command and read, takes a message that names an app as its words alone, and gives a bot none of the app tools and no word of them. The record is migrated and kept as in any other build, so a build with apps on the same record has every app, entry and pin. The 30 days of a removed app still run, a deleted chat still takes the apps nobody saved, and a bot deleted for good still takes its own.
+
+The engine's word decides. A Mac app packaged without apps shows them on another computer whose engine has them, and one packaged with them shows none on an engine without.
 
 #### How a bot uses an app
 

@@ -97,6 +97,18 @@ After packaging, `node packaging/feed.ts <https address of the folder>` in `apps
 
 The installed updater trial must establish cache-only trust using the actual signing leaf. Signed Windows builds keep Restart unavailable pending the installed sharing and in-place upgrade trial.
 
+## A package without apps
+
+Set `CLAWTRATE_APPS=off` for a whole packaging run to leave [apps](../engine-v2.md#a-build-without-apps) out of it. `pnpm package:mac`, `pnpm package:win`, `pnpm engine:package` and `pnpm release:beta` all take it. Leave it unset, or set it to `on`, for a package with them. Any other value stops the build. So does an app or an engine package that was built the other way.
+
+The [Windows beta](releases.md#the-windows-beta-build) needs nothing set: it reads the choice from the engine package of the beta it is built from.
+
+To see it in a finished package:
+
+- `node packaging/build.ts` prints `Apps are off in …` for each app it made.
+- `lib/node lib/engine.mjs --version --json` in an unpacked engine package has `"apps":"off"`.
+- `CLAWTRATE_PACKAGED_APP=<path> CLAWTRATE_APPS=off pnpm check:packaged` checks the app's own engine and its window.
+
 ## Private Mac computer use trials
 
 Ordinary builds reject `CLAWTRATE_MAC_COMPUTER_PROOF` and `CLAWTRATE_MAC_PROOF_ORIGIN` even when empty. Leave both unset. They cannot enable computer use at runtime.
