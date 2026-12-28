@@ -480,6 +480,27 @@ describe("what a page writes", () => {
     expect(session.state.status).toBe("ready");
   });
 
+  it("#6634: a lost receipt replayed after removal finishes after one full read", async () => {
+    const { engine, link } = fakeEngine();
+    const change: AppWriteChange = {
+      ops: [{ op: "add", id: "a", collection: "sets", values: { reps: 5 } }],
+    };
+    await link.write("lost", change);
+    engine.take({ op: "remove", id: "a", revision: 1 });
+    let kept: string | null = JSON.stringify([{ id: "lost", change }]);
+    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+    const records = vi.spyOn(link, "records");
+    const session = createAppSession({ appId: "app", gatewayId: "g", link, store });
+    const here = page(session);
+    session.follow(known(engine.changed));
+    here.write(add(6));
+    await settled();
+    expect(session.state.status).toBe("ready");
+    expect(records).toHaveBeenCalledTimes(2);
+    expect(here.reps()).toEqual([6]);
+    expect(kept).toBeNull();
+  });
+
   it("#6634: a failed refresh keeps offline entries visible and retry reads before sending", async () => {
     const { page: here, engine, session, follow } = await opened();
     follow(false);

@@ -66,6 +66,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve));
 const add = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] };
 
 beforeEach(() => {
+  kept.clear();
   id = `app-${apps++}`;
   sent = [];
   values = undefined;
@@ -166,6 +167,52 @@ describe("the apps open in a window", () => {
       kept.clear();
     },
   );
+
+  it("#6634: another window's refusal still holds the later edit to that record", async () => {
+    const app = await open();
+    await settled();
+    const frame = app.session.open(() => {});
+    frame.receive({ appWrite: add });
+    await settled();
+    const first = sent.find((command) => command.type === "writeApp")!;
+    const record = first.ops[0]!.id;
+    go(false);
+    for (const reps of [6, 7]) {
+      const ops = [{ op: "update", id: record, set: { reps } }];
+      frame.receive({ appWrite: { n: reps, ops } });
+    }
+    expect(kept.size).toBe(2);
+    const [key, raw] = [...kept][0]!;
+    kept.set(key, JSON.stringify({ ...JSON.parse(raw), refused: "Changed elsewhere." }));
+    sent = [];
+    go(true);
+    await settled();
+    expect(sent.filter(({ type }) => type === "writeApp")).toEqual([]);
+    expect(app.session.state).toMatchObject({ unsaved: 2, why: "Changed elsewhere." });
+    app.session.discard();
+    expect(kept.size).toBe(0);
+  });
+
+  it("#6634: a full store keeps only the entry it couldn’t save when another window discards the first", async () => {
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ appWrite: add });
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    frame.receive({ appWrite: { n: 2, ops: [{ ...add.ops[0], values: { reps: 7 } }] } });
+    full.mockRestore();
+    expect(kept.size).toBe(1);
+    kept.clear();
+    go(true);
+    await settled();
+    expect(sent.filter(({ type }) => type === "writeApp")).toMatchObject([
+      { ops: [{ values: { reps: 7 } }] },
+    ]);
+    expect(app.session.state.unsaved).toBe(0);
+  });
 
   it("#6634: a replacement that cannot fit leaves no stale value to send on a restart", async () => {
     values = [["a", "1"]];

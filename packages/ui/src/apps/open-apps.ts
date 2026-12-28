@@ -34,15 +34,20 @@ const unsaved = new Map<string, Map<string, string>>();
 function storeOf(id: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
-  function current(key: string) {
-    return unsaved.get(id)?.has(key) || storage().getItem(key) === seen.get(key);
-  }
+  const stored = (key: string) => unsaved.get(id)?.get(key) ?? storage().getItem(key);
   return {
     current(writeId: string) {
       try {
-        return current(prefix + writeId);
-      } catch {
-        return true;
+        const key = prefix + writeId;
+        const raw = stored(key);
+        if (raw === seen.get(key)) return true;
+        if (!raw) return false;
+        const entry = JSON.parse(raw);
+        if (entry?.id !== writeId || typeof entry.refused !== "string") return false;
+        seen.set(key, raw);
+        return { refused: entry.refused as string };
+      } catch (error) {
+        return !(error instanceof SyntaxError);
       }
     },
     read(): string | null {
@@ -69,20 +74,28 @@ function storeOf(id: string) {
       const next = new Map<string, string>();
       for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
         next.set(prefix + entry.id, JSON.stringify(entry));
-      try {
-        for (const key of seen.keys())
-          if (!next.has(key) && current(key)) storage().removeItem(key);
-        for (const [key, value] of next) {
-          if (seen.has(key) && !current(key)) next.set(key, seen.get(key)!);
-          else if (seen.get(key) !== value || unsaved.get(id)?.has(key))
-            storage().setItem(key, value);
+      const memory = new Map<string, string>();
+      for (const key of seen.keys()) {
+        if (next.has(key)) continue;
+        try {
+          if (stored(key) === seen.get(key)) storage().removeItem(key);
+        } catch {
+          // Storage may be unavailable.
         }
-        seen = next;
-        unsaved.delete(id);
-      } catch {
-        // If storage fills up, keep the entry in this window.
-        unsaved.set(id, next);
       }
+      for (const [key, value] of next) {
+        const old = seen.get(key);
+        if (old === value && !unsaved.get(id)?.has(key)) continue;
+        try {
+          if (old && stored(key) !== old) next.set(key, old);
+          else storage().setItem(key, value);
+        } catch {
+          memory.set(key, value);
+        }
+      }
+      seen = next;
+      if (memory.size) unsaved.set(id, memory);
+      else unsaved.delete(id);
     },
   };
 }
