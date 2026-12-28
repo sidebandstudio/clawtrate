@@ -153,6 +153,7 @@ for (const size of [WIDE, PHONE]) {
             "Otto moves from your next message. In each chat, the conversation so far goes along. Messages you already sent finish where they started.",
           ),
         ).toBeVisible();
+        await picture(page, `settings-picker-${theme}-${size.name}.png`);
         await sheet.locator('[data-account="claude:work"]').click();
         expect(await commands(page)).toEqual([
           expect.objectContaining({

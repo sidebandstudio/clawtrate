@@ -1,0 +1,45 @@
+- status
+- region "Providers":
+  - button "Back to settings": Settings
+  - heading "Providers" [level=3]
+  - button "Add account"
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Claude Code, Claude Max · 3 bots · New bots start here, Signed in. Open.": Claude Code Default Claude Max Signed in
+      - listitem:
+        - button "Claude Code · Work, Claude Team · 1 bot, Signed in. Open.": Claude Code · Work Claude Team Signed in
+      - listitem:
+        - button "Codex, ChatGPT Plus · 1 bot, Signed in. Open.": Codex ChatGPT Plus Signed in
+      - listitem:
+        - button "Codex · Side project, No bots yet, Signed in. Open.": Codex · Side project Signed in
+    - paragraph: The default applies to new bots. Each bot uses its own selected account.
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "Juniper Claude Code": Juniper research Claude Code
+    - button "Marlow Claude Code · Work": Marlow editing Claude Code · Work
+    - button "Otto Claude Code": Otto home server operations Claude Code
+    - button "Pip Codex": Pip planning Codex
+    - button "Quartermaster of the Family Calendar and Errands Claude Code": Quartermaster of the Family Calendar and Errands household logistics Claude Code
+    - dialog "Otto runs on":
+      - heading "Otto runs on" [level=2]
+      - button "Close"
+      - radiogroup "Claude Code":
+        - heading "Claude Code" [level=4]
+        - list:
+          - listitem:
+            - radio "Claude Code Claude Max" [checked]
+          - listitem:
+            - radio "Claude Code · Work Claude Team"
+      - radiogroup "Codex · Uses its default model":
+        - heading "Codex · Uses its default model" [level=4]
+        - list:
+          - listitem:
+            - radio "Codex ChatGPT Plus"
+          - listitem:
+            - radio "Codex · Side project"
+      - paragraph: Otto moves from your next message. In each chat, the conversation so far goes along. Messages you already sent finish where they started.
+  - button "View all usage"
+  - status
+- status
