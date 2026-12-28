@@ -51,7 +51,7 @@ class Card extends Part {
   focused = false;
   readonly marks = new Set<string>();
   readonly way = { textContent: "Open in Moss", focus: () => (this.focused = true) };
-  override closest(selector: string) {
+  override closest(selector: string): unknown {
     if (selector === "details") return this;
     return /transcript/.test(selector) ? this.parentElement : null;
   }
