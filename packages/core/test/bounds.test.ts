@@ -54,7 +54,7 @@ it("#6571: all 200 routines keep ten files with full names and both ids", () => 
       id: "00000000-0000-4000-8000-" + String(r * 10 + f).padStart(12, "0"),
       from: "00000000-0000-4000-9000-" + String(r * 10 + f).padStart(12, "0"),
       name: '"'.repeat(255),
-      type: "application/octet-stream",
+      type: "application/vnd.clawtrate.page",
       size: 25 * 1024 * 1024,
       lost: true,
     })),

@@ -2425,7 +2425,7 @@ const routine = object<Routine>()({
       from: id(38),
       // At most 255 UTF-8 bytes, all double quotes in the longest JSON encoding.
       name: text(255 * 2 + 2),
-      type: text("application/octet-stream".length + 2),
+      type: text("application/vnd.clawtrate.page".length + 2),
       size: scalar(8), // At most 32 MiB per file.
       lost: scalar(4), // Only true, or absent.
     }),
