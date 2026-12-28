@@ -69,7 +69,7 @@
     - button "cleanup.log, Text, 2 KB. Open in the Work pane.": cleanup.log Text · 2 KB
     - button "Save cleanup.log": Save
     - status
-    - paragraph: reviews-draft.pdf 1 KB
+    - paragraph: reviews-draft.pdf 861 B
     - group "You":
       - paragraph: Page 1
       - paragraph: What changed on this page?

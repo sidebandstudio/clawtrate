@@ -4,7 +4,7 @@
     - text: banner.png 5.5 MB
     - button "Remove banner.png"
   - listitem:
-    - text: notes.txt 1 KB
+    - text: notes.txt 5 B
     - button "Remove notes.txt"
 - button "Attach files"
 - textbox "Message Otto"

@@ -46,7 +46,9 @@ const ALLOWED: Record<string, string> = {
     "one line for a chat and a speech service, gone with a key for it or as the person closes it",
   // The files added to a message, kept on the disk over a restart (#6134).
   "apps/desktop/src/host/waiting-files.ts:filesIn>stored":
-    "capped, the ids of at most MAX_PENDING_ATTACHMENTS files on the disk, each gone with its file",
+    "one entry per saved file id, including copies whose draft lost its reference, dropped with the window",
+  "apps/desktop/src/host/waiting-files.ts:filesIn>damaged":
+    "one id per failed direct file validation while listing is blocked, cleared on listing, release or rewrite",
   "apps/desktop/src/host/waiting-files.ts:store>full":
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   // Static: built once from constants, never grown.

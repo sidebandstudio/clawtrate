@@ -98,6 +98,7 @@ import {
   createRequests,
   EngineRefusal,
   NOT_CONNECTED,
+  UPDATE_TO_TRY_AGAIN,
   type Committed,
 } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
@@ -583,7 +584,7 @@ const ANSWER_CALL_ID = "computers-answer";
 /** The ids of the calls that carry a change to the app's own settings, the same way. */
 const APP_CARRY_CALL_ID = "app-settings-carry";
 const APP_ANSWER_CALL_ID = "app-settings-answer";
-/** The id of each `task.unseen` call; its answer is not waited for. */
+/** A refusal of `task.unseen` tells us when an older engine needs the window's help. */
 const UNSEEN_CALL_ID = "task-unseen";
 /** The id of each `task.present` call; its answer is not waited for. */
 const PRESENT_CALL_ID = "task-present";
@@ -1103,7 +1104,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             const held = transcripts[taskId];
             if (held !== undefined) transcripts[taskId] = { ...held, behind: true };
           }
-          const { join: _waited, ...was } = state.connection;
+          const { join: _waited, needsUnreadMark: _older, ...was } = state.connection;
           return {
             ...state,
             connection: welcomed(was, frame, clock.now(), fileLimits, shown, here === false),
@@ -1140,6 +1141,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
+        if (frame.t === "answer" && frame.id === UNSEEN_CALL_ID) {
+          if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
+          return;
+        }
         // A refusal can quote what it was sent, this device's own credential too.
         return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
@@ -1955,6 +1960,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         } else if (!store.get().connection.replyQuotes)
           return Promise.reject(new Error("Update the engine to send quotes from replies."));
       }
+      if (
+        kind === "message.send" &&
+        payload.asRun !== undefined &&
+        !store.get().connection.sendsAsRun
+      )
+        return Promise.reject(new Error(UPDATE_TO_TRY_AGAIN));
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       // Taken back, or its engine left, while its files went up: nothing of it goes.
       if (outgoing !== undefined && going === undefined)

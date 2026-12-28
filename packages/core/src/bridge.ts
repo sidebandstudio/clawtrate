@@ -695,7 +695,14 @@ export type BridgeCommand =
   /** Good call or Bad call, or null to take it back. */
   | { type: "callFeedback"; key: string; callId: string; feedback: "good" | "bad" | null }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
-  | { type: "sendAgain"; key: string; messageId: string; pastWeekLimit?: true }
+  | {
+      type: "sendAgain";
+      key: string;
+      messageId: string;
+      pastWeekLimit?: true;
+      /** Only while its bot works as this failed run did: on its plan, on its computer. */
+      asRun?: string;
+    }
   /** On the engine, that of a run its plan's limit stopped, once the limit resets; or no longer. */
   | { type: "sendAtReset"; key: string; runId: string; cancel?: true }
   | {
@@ -704,6 +711,8 @@ export type BridgeCommand =
       runId: string;
       stamp?: GatewayStamp;
       pastWeekLimit?: true;
+      /** As `sendAgain`'s. */
+      asRun?: string;
     }
   | {
       type: "changeNotRunComputerUse";
@@ -1121,7 +1130,15 @@ export type BridgeCommand =
    * engine, each added subscription is also looked at on its own folder. `fresh`, from a person's
    * Check again: on the engine, the agents are looked at again however recent the last look.
    */
-  | { type: "refreshAccounts"; named?: true; fresh?: true }
+  | { type: "refreshAccounts"; named?: true; fresh?: true; subscription?: never; stamp?: never }
+  /** Check just the named subscription on the engine where the person saw it. */
+  | {
+      type: "refreshAccounts";
+      fresh: true;
+      subscription: string;
+      stamp: GatewayStamp;
+      named?: never;
+    }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -2362,7 +2379,8 @@ export type BridgeResultByType = {
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
   restoreRoutine: RoutineRestore;
-  refreshAccounts: void;
+  /** Only a check of one named subscription returns its answer. */
+  refreshAccounts: { subscription: string; agent: string; state: string } | void;
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
@@ -3612,6 +3630,9 @@ export const isWeekTokens = (value: unknown): value is number =>
 const pastWeekLimitOf = (value: unknown): { pastWeekLimit?: true } =>
   value === true ? { pastWeekLimit: true } : {};
 
+const asRunOf = (value: unknown): { asRun?: string } =>
+  value === undefined ? {} : { asRun: id(value, "run id") };
+
 function weekLimitOf(value: unknown): WeekLimitAsked {
   const { tokens, pause, once } = (value ?? {}) as Partial<WeekLimitAsked>;
   if (!isWeekTokens(tokens) || typeof pause !== "boolean" || typeof once !== "boolean")
@@ -4529,6 +4550,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "claudeCodeSetUp":
       return { type: "claudeCodeSetUp" };
     case "refreshAccounts":
+      if ("subscription" in command || "stamp" in command) {
+        only(command, ["type", "fresh", "subscription", "stamp"]);
+        const subscription = id(command.subscription, "subscription");
+        const stamp = gatewayStampOf(command.stamp);
+        if (
+          command.fresh !== true ||
+          subscription.trim() !== subscription ||
+          !stamp.gatewayId?.trim()
+        )
+          throw new Error("invalid subscription check");
+        return { type: command.type, fresh: true, subscription, stamp };
+      }
       return {
         type: command.type,
         ...(command.named === true ? { named: true as const } : {}),
@@ -5769,6 +5802,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         runId: id(command.runId, "run id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
         ...pastWeekLimitOf(command.pastWeekLimit),
+        ...asRunOf(command.asRun),
       };
     case "retryMessage":
     case "deleteMessage":
@@ -5787,7 +5821,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           command.editId !== undefined && { editId: id(command.editId, "edit id") }),
         ...(command.type === "takeBackMessage" &&
           command.settling !== undefined && { settling: gatewayStampOf(command.settling) }),
-        ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
+        ...(command.type === "sendAgain" && {
+          ...pastWeekLimitOf(command.pastWeekLimit),
+          ...asRunOf(command.asRun),
+        }),
       };
     case "findSent":
       return {

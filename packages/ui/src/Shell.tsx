@@ -1531,9 +1531,8 @@ export function Shell({
     readTask,
     conversationVisible,
   ]);
-  // The engine leaves a task some window holds open as it is read. The chat left for a result is
-  // held open unseen, so what arrives there marks it unread; going back reads it. Not another
-  // person's chat: what is new there is unread for them alone.
+  // The engine marks a reply in the chat left for Search unread. Repeating that mark here
+  // would look like a person's choice and survive Back. Only older engines need this fallback.
   const leftChat = leftKey === null ? undefined : state.transcripts[leftKey];
   const leftNews =
     leftChat?.status === "ready"
@@ -1553,9 +1552,11 @@ export function Shell({
     if (seen?.key !== leftKey || ids.every((id) => seen.ids.has(id))) return;
     // In a routine's run it is on the screen.
     const { connection, tasksByBot } = bridge.getState();
-    if (leftKey === previewKey || !connection.canOperate) return;
-    const left = Object.values(tasksByBot).flat();
-    if (left.some((each) => each.key === leftKey && each.cantWrite)) return;
+    if (leftKey === previewKey || !connection.canOperate || !connection.needsUnreadMark) return;
+    const left = Object.values(tasksByBot)
+      .flat()
+      .find((each) => each.key === leftKey);
+    if (!left || left.cantWrite || left.unread) return;
     void send({
       type: "markTask",
       key: leftKey,
