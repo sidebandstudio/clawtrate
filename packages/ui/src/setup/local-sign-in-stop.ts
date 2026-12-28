@@ -13,6 +13,8 @@ type Stop = {
   /** Which Cancel this is: an answer to one that is over changes nothing. */
   id: object;
   agent: EngineAgentKind;
+  /** The named subscription it was for; none for the agent's own. */
+  profileId: string | undefined;
   /** The computer it was pressed for. */
   on: GatewayStamp;
   /** Asked and not answered yet. Else its answer was lost or refused. */
@@ -67,18 +69,22 @@ function isOver(stop: Stop, row: EngineAgent): boolean {
   );
 }
 
-/** The Cancels of the computer `on` that the engine hasn't confirmed, over its rows. */
+/**
+ * The Cancels of the computer `on` that the engine hasn't confirmed, over its rows: those of the
+ * agents' own sign-ins, or with `profileId`, that named subscription's alone, whose own is the row.
+ */
 export function useLocalStops(
   bridge: ClawtrateBridge,
   on: GatewayStamp,
   rows: readonly EngineAgent[],
+  profileId?: string,
 ) {
   let store = byBridge.get(bridge);
   if (!store) byBridge.set(bridge, (store = makeStops()));
   const { read, subscribe, set } = store;
   const stops = useSyncExternalStore(subscribe, read, read);
   const rowOf = (stop: Stop) => rows.find((row) => row.agent === stop.agent);
-  const here = stops.filter((stop) => sameComputer(stop.on, on));
+  const here = stops.filter((stop) => stop.profileId === profileId && sameComputer(stop.on, on));
   const over = here.filter((stop) => {
     const row = rowOf(stop);
     return row !== undefined && isOver(stop, row);
@@ -106,7 +112,7 @@ export function useLocalStops(
       else {
         const { gatewayId, target } = on;
         const stop: Stop = {
-          ...{ id, agent, on: { gatewayId, target }, pending: true, attempt },
+          ...{ id, agent, profileId, on: { gatewayId, target }, pending: true, attempt },
           ...{ starting: start !== undefined, before: row.lastSignInId, ran: row.signingIn },
         };
         set([...read().filter((each) => !over.includes(each)), stop]);
@@ -122,7 +128,8 @@ export function useLocalStops(
       }
       // The engine has the start before the stop, so either answer, that it ended the sign-in or
       // that none runs, confirms it. Without one nothing is known.
-      bridge.invoke({ type: "stopAgentSignIn", agent }).then(
+      const named = profileId === undefined ? {} : { profileId };
+      bridge.invoke({ type: "stopAgentSignIn", agent, ...named }).then(
         () => change(id, null),
         () => change(id, { pending: false }),
       );
