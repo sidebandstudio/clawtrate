@@ -5,6 +5,7 @@ import { useContext, useId, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { OpenTaskContext } from "../cards/context.tsx";
+import { ChatCovered } from "../settings-close.ts";
 import { startsChats } from "../whose.ts";
 import { useOpenTeamChat } from "./useOpenTeamChat.ts";
 import "./open-chat.css";
@@ -56,7 +57,9 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
   const { team, connection } = state;
   const shown =
     team?.route === "open" && chat.route !== "open" && !chat.atWork && team.leadBotId !== null;
-  const { opening, open } = useOpenTeamChat(state, shown ? team : null, openTask);
+  // Settings opened meanwhile cancels the open: its answer would close Settings and lose its words.
+  const covered = useContext(ChatCovered);
+  const { opening, open } = useOpenTeamChat(state, shown && !covered ? team : null, openTask);
   const [error, setError] = useState<string | null>(null);
   if (!shown || openTask === null) return null;
   const { chatKey } = team;

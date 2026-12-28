@@ -17,6 +17,7 @@ import { Composer } from "../src/Composer.tsx";
 import { attachedAs, keptFilesOf, keepFiles } from "../src/kept-files.ts";
 import { draftScopeOf } from "../src/legacy-drafts.ts";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
+import { ChatCovered } from "../src/settings-close.ts";
 import { TeamSwitched } from "../src/team-chat/TeamStart.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, type Instance, type Renderer } from "./rail-harness.ts";
@@ -134,11 +135,14 @@ function world() {
           },
         }),
       ),
-    banner: () =>
+    banner: (covered = false) =>
       show(
-        createElement(OpenTaskContext.Provider, {
-          value: open,
-          children: createElement(TeamSwitched, { chat: task(old).teamChat!, lead: bots[0]! }),
+        createElement(ChatCovered.Provider, {
+          value: covered,
+          children: createElement(OpenTaskContext.Provider, {
+            value: open,
+            children: createElement(TeamSwitched, { chat: task(old).teamChat!, lead: bots[0]! }),
+          }),
         }),
       ),
     pressBanner: () => click(byId("team-switched").findAll((node) => node.type === "button")[0]!),
@@ -189,6 +193,23 @@ it("#4322: leaving the old chat cancels navigation even when the new task appear
   await view.publish(ready, task(ready));
   await view.reply();
   expect(view.opened).toEqual([]);
+});
+
+it("#6517: Settings opened over the old chat cancels its Open Team chat, also once Settings is closed again", async () => {
+  for (const closed of [false, true]) {
+    const view = world();
+    await view.banner();
+    await view.pressBanner();
+    await view.banner(true);
+    if (closed) await view.banner();
+    await view.publish(ready, task(ready));
+    await view.reply();
+    expect(view.opened).toEqual([]);
+    // A fresh press opens it.
+    if (!closed) await view.banner();
+    await view.pressBanner();
+    expect(view.opened).toEqual([["pip", "shared"]]);
+  }
 });
 
 it("#4322: an intervening roster change or rename requires a fresh press for the new Team chat", async () => {
