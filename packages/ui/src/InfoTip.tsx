@@ -72,9 +72,7 @@ export function InfoTip({
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pressing = useRef(false);
   const afterPress = useRef<(() => void) | null>(null);
-  // Focus left the "i" while its card was put away, and this script hasn't ended yet. Focus that
-  // comes back before it ends was passed through and back by script (a copy's fallback selects
-  // in a helper, then returns focus), not brought back by the person: the card stays away.
+  // Returning focus by script in the same turn must not reopen a dismissed card.
   const passing = useRef(false);
   const wanted = !dismissed && (pinned || hovered || focused);
   const current = useOpenId();
@@ -255,7 +253,6 @@ export function InfoCard({
       onFocus={() => hovers.get(id)?.focus()}
       onBlur={(event) => {
         const card = event.currentTarget;
-        // Checked once focus settles: a copy in the card passes focus through a helper and back.
         setTimeout(() => {
           const now = document.activeElement;
           if (!card.contains(now) && now?.getAttribute("aria-controls") !== id)

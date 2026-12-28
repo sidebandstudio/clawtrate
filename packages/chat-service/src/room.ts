@@ -133,7 +133,10 @@ export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /** The link is over at its installation. What still waited for its computer, which won't run. */
   ended(removed: ChatRemoved): Promise<HeldRun[]>;
-  /** Its person deleted a question there. Nothing changes unless it still waits for its computer. */
+  /**
+   * Its person deleted a question there. One that waits for its computer won't run, nor one that
+   * comes only now, within two minutes and two seconds. One the engine has goes on.
+   */
   takeBack(linkId: string, question: Question): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
@@ -323,17 +326,18 @@ export async function within<T>(ms: number, work: (over: AbortSignal) => Promise
 /**
  * At most `max` in each minute, or each `ms`. Kept in memory: a room that rested starts at none.
  */
-export function minuteLimit(
-  max: number,
-  now: () => number,
-  ms = MINUTE,
-): (key?: string) => boolean {
+export function minuteLimit(max: number, now: () => number, ms = MINUTE) {
   let start = now();
   const counts = new Map<string, number>();
-  return (key = "") => {
+  // Releasing old keys spends no allowance and leaves the next window to its first request.
+  const expire = (at = now()) => {
+    if (counts.size && at - start >= ms) counts.clear();
+  };
+  const limit = (key = "") => {
+    const at = now();
     // A flood of new keys costs a new start, never the memory.
-    if (now() - start >= ms || counts.size >= MAX_KEYS) {
-      start = now();
+    if (at - start >= ms || counts.size >= MAX_KEYS) {
+      start = at;
       counts.clear();
     }
     const count = counts.get(key) ?? 0;
@@ -341,4 +345,5 @@ export function minuteLimit(
     counts.set(key, count + 1);
     return true;
   };
+  return Object.assign(limit, { expire });
 }

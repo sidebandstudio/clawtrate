@@ -1,4 +1,4 @@
-import type { Bot, Routine } from "@clawtrate/core";
+import type { Bot, ConnectionState, Routine } from "@clawtrate/core";
 import {
   fullWhen,
   routineZone,
@@ -85,6 +85,35 @@ export function waitingSince(
 export const folderWaitWords = (since: string, bot: string) =>
   `Was due ${since}. It runs once ${bot}'s folder is back.`;
 
+/**
+ * Why the engine holds a routine made for a bot team's chat, by its kind alone: its row says `why`,
+ * and its page `next` too, where the run it stopped recorded no words of its own.
+ */
+export const TEAM_HOLD = {
+  team: {
+    why: "The team or its chat changed.",
+    next: "Check the original team chat before running this routine again.",
+  },
+  "team-lost": {
+    why: "Its original team chat is gone or couldn't be confirmed.",
+    next: "Make a new routine in the team chat you want.",
+  },
+} as const;
+
+/** Which of those a routine is held for; null for one that is on, or paused for anything else. */
+export const teamHold = ({ enabled, pausedReason }: Routine): keyof typeof TEAM_HOLD | null =>
+  !enabled && (pausedReason === "team" || pausedReason === "team-lost") ? pausedReason : null;
+
+/**
+ * What a held routine's page says: the engine's own words for the run it stopped. That run started
+ * no turn, so the words of any other last run are never given as why it is paused.
+ */
+export function teamHoldWords(routine: Routine, hold: keyof typeof TEAM_HOLD): string {
+  const { why, next } = TEAM_HOLD[hold];
+  const stopped = routine.lastStatus === "error" && routine.lastFailure === "not-started";
+  return `Paused. ${(stopped && routine.lastError) || `${why} ${next}`}`;
+}
+
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {
   if (!routine.enabled) return "None while paused";
@@ -112,6 +141,21 @@ export function nextRunZoneWords(routine: Routine, now: number, on?: string): st
 export function omittedWords(omitted: number, on?: string): string {
   return `${on === undefined ? "The gateway" : atStart(on)} has ${omitted} more ${omitted === 1 ? "routine" : "routines"} than Clawtrate keeps.`;
 }
+
+/**
+ * A delete held to the version of the routine the person saw, on an engine that keeps guards; on
+ * any other, or for one the engine named no change for, a delete as before.
+ */
+export const deleteGuard = (
+  connection: Pick<ConnectionState, "routineGuards">,
+  routine: Routine,
+): { ifChange?: string } =>
+  connection.routineGuards === true && routine.change !== undefined
+    ? { ifChange: routine.change }
+    : {};
+
+/** What a delete held to a version since changed says, before it asks again. */
+export const DELETE_CHANGED = "This routine changed. Check it before deleting it.";
 
 /** The delete confirmation's last sentence (F-352). */
 export function deleteLastRunLine(routine: Routine, now: number): string {

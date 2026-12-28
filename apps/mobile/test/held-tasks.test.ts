@@ -1394,11 +1394,12 @@ it("F-022: leaving an engine task keeps it unread until the person opens it agai
   await press(row(drawn, backups));
   expect(chat.sent("task.mark")).toEqual([{ taskId: disk, unread: true }]);
   expect(chat.task().unread).toBe(true);
+  const ifMarkedAt = chat.task().unreadMarker;
   await press(row(drawn, disk));
   await settle(() => chat.task().unread === false);
   expect(chat.sent("task.mark")).toEqual([
     { taskId: disk, unread: true },
-    { taskId: disk, unread: false },
+    { taskId: disk, unread: false, ifMarkedAt, readThrough: expect.any(Number) },
   ]);
 });
 

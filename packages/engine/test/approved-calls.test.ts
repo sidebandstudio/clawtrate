@@ -379,6 +379,16 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
     expect(e.requestOf(up.id).status).toBe("answered");
   });
 
+  it("#6522: the card shows an indented message exactly as the other bot gets it", async () => {
+    const e = await engine();
+    const message = "    if ready:\n        run()\n";
+    const { card: up, said } = await e.asked("message_bot", { ...MESSAGE, message });
+    expect(up).toMatchObject({ prompt: "Message Bo: if ready: run()", text: message });
+    e.answer(up.id, "allow_once");
+    expect(await said).toMatchObject({ error: false });
+    expect(e.record.snapshot(e.started()[0]!.id).messages[0]!.text).toBe(message);
+  });
+
   it("#4320: a rule turned on while the person decides blocks the call, with a row in the chat", async () => {
     const e = await engine();
     const { card: up, said } = await e.asked("message_bot", MESSAGE);

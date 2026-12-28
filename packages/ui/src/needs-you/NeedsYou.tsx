@@ -99,7 +99,7 @@ export function NeedsYou({
         ))}
         {computer.ask !== null && <ComputerRow ask={computer.ask} onOpen={computer.open} />}
         {shown.map((row) => {
-          const words = needsYouWords(row, row.settled, on);
+          const words = needsYouWords(row, row.settled, on, true);
           return (
             <li key={row.asking.requestId}>
               <button

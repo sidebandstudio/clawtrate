@@ -1,5 +1,5 @@
-- region "Otto wants to run a command. Needs approval.":
-  - heading "Otto wants to run a command" [level=2]
+- region "Delete old-receipts, and everything inside if it's a folder? Needs your answer.":
+  - heading "Delete old-receipts, and everything inside if it's a folder?" [level=2]
   - paragraph:
     - code: rm -rf ~/Downloads/old-receipts
   - group: Details

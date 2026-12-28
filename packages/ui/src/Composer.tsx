@@ -92,6 +92,7 @@ import {
   writeWords,
   type Written,
 } from "./secret-draft.ts";
+import { toldApartFiles } from "./same-name-files.ts";
 import { shownStamp } from "./stamp.ts";
 import {
   draftAnew,
@@ -119,6 +120,7 @@ import {
   letGoIds,
   limitPreviews,
   onFilesChanged,
+  savingFile,
   type Attached,
   storeFilesAgain,
 } from "./kept-files.ts";
@@ -134,9 +136,9 @@ import {
   type KeptSend,
   type KeptSendFile,
 } from "./kept-sends.ts";
-import { onLinkWords, takeLinkWords } from "./link-words.ts";
+import { addLinkWords, onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdRecording } from "./unsent-here.ts";
-import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
+import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
 import { atStart } from "./format.ts";
 import {
   ArrowUpIcon,
@@ -208,6 +210,7 @@ import {
   useQuotes,
   type QuotePlace,
 } from "./quotes.ts";
+import { OpenTaskContext } from "./cards/context.tsx";
 import { QuoteAction } from "./ReplyQuotes.tsx";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 import { ShelfFiles } from "./ShelfFiles.tsx";
@@ -630,6 +633,12 @@ export function fieldEscape(
   return field.sheet || field.draft ? null : "stop";
 }
 
+/** Said of an example another page had for this chat, whose box holds a draft (#6670). */
+const LEFT_OUT = {
+  title: "Your draft is still here.",
+  text: "The example wasn't added to it.",
+  newTask: "Use it in a new task",
+};
 const STILL_IN_COMPOSER = "This message is still in the composer.";
 const COULDNT_SEND = "Couldn't send this message.";
 export const UNCONFIRMED = "Couldn't confirm this message.";
@@ -1023,11 +1032,12 @@ export function Composer({
   const changeFiles = useCallback(
     (change: (current: Attached[]) => Attached[]) => {
       const home = homeToWrite();
-      if (here.current && home === draftNow.current) return setFiles(change);
       const at = home.indexOf("|");
       const scope = home.slice(0, at);
       const task = home.slice(at + 1);
+      // Kept at once, not only once it is drawn: the copy of its message goes right after.
       keepFiles(scope, task, change(keptFilesOf(scope, task)));
+      if (here.current && home === draftNow.current) return setFiles(change);
       draftWritten(`files:${home}`);
     },
     [homeToWrite, setFiles],
@@ -1158,8 +1168,11 @@ export function Composer({
   /** The latest skill chosen to attach; only its answer sets the line. */
   const attachChoice = useRef(0);
   const [active, setActive] = useState(0);
-  /** Where the caret goes once the field shows the text just set, if somewhere. */
-  const caretAt = useRef<number | null>(null);
+  /**
+   * Where the caret goes once the field shows the text just set, if somewhere. A draft opened again
+   * starts with it at the end, not the browser's start: what is said or typed next goes on from there.
+   */
+  const caretAt = useRef<number | null>(text.length || null);
   /** Empties the box of a secret answer. A message set aside for that is back as it stood. */
   const clearSecret = useCallback(() => {
     const home = homeToWrite();
@@ -1276,6 +1289,9 @@ export function Composer({
   );
   useImperativeHandle(addDraft, () => appendDraft, [appendDraft]);
   const [linkArrivals, setLinkArrivals] = useState(0);
+  // An example this draft kept out of the box, and the draft it was: said until that one is gone.
+  const [leftOut, setLeftOut] = useState<{ words: string; draft: string } | null>(null);
+  const openTask = useContext(OpenTaskContext);
   useEffect(() => {
     return onLinkWords(() => setLinkArrivals((count) => count + 1));
   }, []);
@@ -1573,9 +1589,13 @@ export function Composer({
         },
       );
       changeFiles((current) => {
-        const held = new Set(current.map(({ info }) => info?.id));
-        const back = files.filter(({ info }) => !info || !held.has(info.id));
-        return inOrder(home, send.at, back, current, ({ key }) => key);
+        const heldAs = ({ info }: Attached) =>
+          info ? current.find((each) => each.info?.id === info.id) : undefined;
+        const back = files.map((file) => heldAs(file) ?? file);
+        if (back.every((file) => current.includes(file))) return current;
+        // Some may be there still, as the box was being emptied: together they are in its order.
+        const others = current.filter((file) => !back.includes(file));
+        return inOrder(home, send.at, back, others, ({ key }) => key);
       });
       const chips = send.chips.map((chip): MenuRow => ({ ...chip, description: null }));
       setTokens((current) => {
@@ -1678,6 +1698,12 @@ export function Composer({
   }, [dictation]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
+  // What Done says of words never settled holds for the draft as it left it: a change of the words,
+  // a send or the switch turned off ends it.
+  const unsettled = dictationLine?.kind === "unconfirmed" || dictationLine?.kind === "unheard";
+  useLayoutEffect(() => {
+    if (unsettled) return () => dictation?.clearLine();
+  }, [unsettled, text, dictation]);
   // A recording that waits: with Dictate off it does so out of sight, and is back with it.
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
@@ -1718,11 +1744,37 @@ export function Composer({
   useEffect(() => {
     const words = takeLinkWords(gatewayId, taskKey);
     if (!words) return;
+    if (words.once && (text === words.text || text.endsWith(`\n\n${words.text}`))) return;
     if (textAlone && (text === "" || words.over?.includes(text))) putDraft(words.text);
     else if (!words.onlyEmpty) appendDraft(words.text, []);
-    else return;
+    // Pressed again, with the example as it was put there.
+    else if (textAlone && text === words.text) return;
+    else return setLeftOut({ words: words.text, draft: draftKey });
+    setLeftOut(null);
     linkWordsIn.current += 1;
-  }, [linkArrivals, gatewayId, taskKey, text, putDraft, appendDraft, textAlone]);
+  }, [linkArrivals, gatewayId, taskKey, draftKey, text, putDraft, appendDraft, textAlone]);
+  if (leftOut && ((text === "" && textAlone) || draftHome(leftOut.draft) !== draftKey))
+    setLeftOut(null);
+  /** The example in a task of its own, unsent: this draft stays where it is. */
+  const startingExample = useRef(false);
+  const exampleInNewTask = async () => {
+    if (!leftOut || !openTask || gatewayId === null || !connected || startingExample.current)
+      return;
+    startingExample.current = true;
+    try {
+      const { key } = await bridge.invoke({ type: "newTask", botId: bot.id, label: null });
+      // The person went elsewhere meanwhile: they stay there.
+      if (!here.current || bridge.getState().connection.gatewayId !== gatewayId) return;
+      setLeftOut(null);
+      addLinkWords({ gatewayId, taskKey: key, text: leftOut.words, onlyEmpty: true });
+      openTask(bot.id, key);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (here.current) onNotice({ title: refusedTitle(error, true), reason });
+    } finally {
+      startingExample.current = false;
+    }
+  };
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
@@ -1929,6 +1981,7 @@ export function Composer({
     (file.preview !== null || file.drawing !== null) &&
     refusalOf(file) === null &&
     unkeptNote(file.unkept) === null;
+  const twins = toldApartFiles(files);
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
@@ -1989,7 +2042,8 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
         onDismissNotice(notice.id);
-  }, [notices, onDismissNotice]);
+    if (unsettled) dictation?.clearLine();
+  }, [notices, onDismissNotice, unsettled, dictation]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
   // notices, as a reply to the message of the version on screen. Whatever is in the field stays
@@ -3207,6 +3261,7 @@ export function Composer({
               key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
               name: file.name,
               bytes: file.size,
+              changed: file.lastModified,
               mimeType: file.type || "application/octet-stream",
               file,
               info: null,
@@ -3489,6 +3544,36 @@ export function Composer({
         )}
         <button type="button" className="button" data-size="sm" onClick={() => act(clearSecret)}>
           {SECRET_WORDS.clear}
+        </button>
+      </div>,
+    );
+  }
+  if (leftOut) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="left-out" data-testid="left-out">
+        <span className="shelf-text" role="status">
+          <b>{LEFT_OUT.title}</b> <span>{LEFT_OUT.text}</span>
+        </span>
+        {newTasks && openTask && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-disabled={!connected || undefined}
+            onClick={() => void exampleInNewTask()}
+          >
+            {LEFT_OUT.newTask}
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() => act(() => setLeftOut(null))}
+        >
+          <CloseIcon />
         </button>
       </div>,
     );
@@ -3935,72 +4020,94 @@ export function Composer({
                     </li>
                   );
                 })}
-                {files.map((file) => (
-                  <li
-                    key={file.key}
-                    className="chip"
-                    data-tone={refusalOf(file) ? "danger" : undefined}
-                    data-note={!refusalOf(file) && file.unkept ? "" : undefined}
-                    data-preview={asTile(file) ? "" : undefined}
-                    aria-busy={pending(file) || undefined}
-                  >
-                    {asTile(file) ? (
-                      <>
-                        {file.preview ? (
-                          <OpenableAttachment
-                            name={file.name}
-                            mimeType={file.mimeType}
-                            picture={file.picture}
-                            opened={file.opened ?? null}
-                            onGone={() => {
-                              const title = ARTIFACT_WORDS.failed(file.name);
-                              // Said once, however often it is pressed.
-                              if (!notices.some((notice) => notice.title === title))
-                                onNotice({ title, reason: null });
-                            }}
-                          >
-                            <img
-                              className="chip-preview"
-                              src={file.preview}
-                              alt=""
-                              // Its title is for the pointer; a screen reader reads the tile's words.
-                              aria-hidden="true"
-                              title={`${file.name}, ${size(file.bytes)}`}
-                              data-testid="chip-preview"
-                            />
-                          </OpenableAttachment>
-                        ) : (
-                          <span className="chip-preview" data-testid="chip-drawing" />
-                        )}
-                        <span className="visually-hidden">{`${file.name} ${size(file.bytes)}`}</span>
-                      </>
-                    ) : (
-                      <>
-                        <FileIcon />
-                        <b>{file.name}</b>
-                        <span>
-                          {refusalOf(file) ?? unkeptNote(file.unkept) ?? size(file.bytes)}
-                        </span>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="chip-remove"
-                      aria-label={`Remove ${file.name}`}
-                      onClick={() => {
-                        // What the host holds for it is free again at once.
-                        if (file.info && !file.missing)
-                          void bridge.send({
-                            type: "releaseAttachments",
-                            attachmentIds: [file.info.id],
-                          });
-                        setFiles((current) => current.filter((each) => each.key !== file.key));
-                      }}
+                {files.map((file, at) => {
+                  const twin = twins[at];
+                  const named = twin ? `${file.name}, ${twin.place}` : file.name;
+                  const apart = twin && [twin.place, twin.changed].filter(Boolean).join(" · ");
+                  return (
+                    <li
+                      key={file.key}
+                      className="chip"
+                      data-tone={refusalOf(file) ? "danger" : undefined}
+                      data-note={!refusalOf(file) && file.unkept ? "" : undefined}
+                      data-preview={asTile(file) ? "" : undefined}
+                      data-twin={twin ? "" : undefined}
+                      aria-busy={
+                        pending(file) ||
+                        (keepsFilesAway(gateway) && savingFile(file, bridge)) ||
+                        undefined
+                      }
                     >
-                      <CloseIcon />
-                    </button>
-                  </li>
-                ))}
+                      {asTile(file) ? (
+                        <>
+                          {file.preview ? (
+                            <OpenableAttachment
+                              name={named}
+                              mimeType={file.mimeType}
+                              picture={file.picture}
+                              opened={file.opened ?? null}
+                              onGone={() => {
+                                const title = ARTIFACT_WORDS.failed(named);
+                                // Said once, however often it is pressed.
+                                if (!notices.some((notice) => notice.title === title))
+                                  onNotice({ title, reason: null });
+                              }}
+                            >
+                              <img
+                                className="chip-preview"
+                                src={file.preview}
+                                alt=""
+                                // Its title is for the pointer; a screen reader reads the tile's words.
+                                aria-hidden="true"
+                                title={[file.name, apart, attachedSize(file.bytes)]
+                                  .filter(Boolean)
+                                  .join(", ")}
+                                data-testid="chip-preview"
+                              />
+                            </OpenableAttachment>
+                          ) : (
+                            <span className="chip-preview" data-testid="chip-drawing" />
+                          )}
+                          {twin && (
+                            <span className="chip-place" aria-hidden="true">
+                              {twin.place}
+                            </span>
+                          )}
+                          <span className="visually-hidden">
+                            {[file.name, apart, attachedSize(file.bytes)].filter(Boolean).join(" ")}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <FileIcon />
+                          <b>{file.name}</b>
+                          {apart && <span className="chip-apart">{apart}</span>}
+                          <span>
+                            {refusalOf(file) ?? unkeptNote(file.unkept) ?? attachedSize(file.bytes)}
+                          </span>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="chip-remove"
+                        aria-label={`Remove ${file.name}${apart ? `, ${apart}` : ""}`}
+                        onClick={() => {
+                          // What the host holds for it is free again at once.
+                          if (file.info && !file.missing)
+                            void bridge.send({
+                              type: "releaseAttachments",
+                              attachmentIds: [file.info.id],
+                            });
+                          setFiles((current) => current.filter((each) => each.key !== file.key));
+                          if (twin) onAnnounce(`Removed ${named}`);
+                          focusRef.current?.focus();
+                        }}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
@@ -4217,6 +4324,8 @@ export function Composer({
                   longPressed.current = false;
                   return;
                 }
+                // A fast transcription can put Send under the second click on Done.
+                if (event.detail > 1) return;
                 if (event.detail > 0 && from !== null && from !== linkWordsIn.current) return;
                 void sendAs(view.mode);
               }}

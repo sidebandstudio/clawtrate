@@ -114,6 +114,7 @@ export function desktopSpeech(
       ipc.send("clawtrate:dictate", how, mine.id);
     };
     return {
+      reportsFinish: true,
       finish() {
         if (active !== mine || mine.finishing) return;
         mine.finishing = true;

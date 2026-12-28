@@ -2915,6 +2915,72 @@ describe("a gallery theme's own light and weather", () => {
     return kept.theme;
   };
 
+  for (const edited of ["dark", "light"] as const) {
+    const other = edited === "dark" ? "light" : "dark";
+    it(`#6509: changing only the ${edited} accent keeps Sundown's ${other} painting through reload and import`, () => {
+      const { here, page } = extended();
+      const original = gallery("sundown");
+      const { light, dark } = original;
+      const kept = page.store.saveCopy(
+        original,
+        { id: "", name: "Coast", light, dark, [edited]: { ...original[edited], accent: ACCENT } },
+        edited,
+      );
+      if ("refused" in kept) throw new Error(kept.refused);
+      const reloaded = here.window().store.shownTheme();
+      const imported = elsewhere().page.store.importTheme(themeFileText(reloaded, edited));
+      if (!imported.ok) throw new Error(imported.line);
+      expect(imported.theme.id).not.toBe(kept.theme.id);
+      const both = customized("sundown", { accent: ACCENT });
+      expect(landscape(both, edited)).not.toEqual(landscape(original, edited));
+      expect(pictures(reloaded)).toEqual(pictures(kept.theme));
+      expect(pictures(imported.theme)).toEqual(pictures(kept.theme));
+      expect(kept.theme[other]).toEqual(original[other]);
+      expect(landscape(kept.theme, edited)).toEqual(landscape(both, edited));
+      expect(landscape(kept.theme, other)).toEqual(landscape(original, other));
+    });
+  }
+
+  it("#6509: Studio keeps Ocean's light painting when it refines only the dark accent", () => {
+    const { page } = extended();
+    page.store.chooseTheme("ocean");
+    const studio = storeHost(page.store);
+    const draft = studio.current(true);
+    const result = studio.refine({
+      ...draft,
+      change: "ui",
+      look: DEFAULT_LOOK,
+      layout: DEFAULT_LAYOUT,
+      dark: { ...draft.dark, accent: ACCENT },
+    });
+    expect(result).toMatchObject({ copied: true });
+    const copy = page.store.shownTheme();
+    expect(seeds(copy)).toEqual(seeds(gallery("ocean")));
+    expect(landscape(copy, "dark")).not.toEqual(landscape(gallery("ocean"), "dark"));
+    expect(landscape(copy, "light")).toEqual(landscape(gallery("ocean"), "light"));
+  });
+
+  it("#6509: editing the second side of an older copy keeps the first side's drawing", () => {
+    const { here, page } = extended();
+    const original = gallery("sundown");
+    const before = page.store.saveTheme({
+      id: "",
+      name: "Sunset",
+      scene: landscape(original, "dark").scene,
+      look: DEFAULT_LOOK,
+      light: original.light,
+      dark: { ...original.dark, accent: ACCENT },
+    });
+    if ("refused" in before) throw new Error(before.refused);
+    const copy = before.theme;
+    expect(copy).not.toHaveProperty("seed");
+    expect(landscape(copy, "light")).toEqual(landscape(original, "light"));
+    const edited = page.store.saveTheme({ ...copy, light: { ...copy.light, accent: ACCENT } });
+    if ("refused" in edited) throw new Error(edited.refused);
+    expect(landscape(edited.theme, "dark")).toEqual(landscape(copy, "dark"));
+    expect(seeds(here.window().store.shownTheme())).toEqual(seeds(original));
+  });
+
   for (const id of THEMES.map((theme) => theme.id))
     it(`#3585: Customize a copy of ${id} with a new accent keeps the original's details, in its own colours`, () => {
       const { here, page } = extended();

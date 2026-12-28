@@ -17,23 +17,7 @@ const answer = (page: Page) =>
 const ask = (page: Page) =>
   page.getByTestId("transcript-turn").filter({ hasText: 'The box marked "kitchen 1"' });
 
-/**
- * Record what Copy puts on the clipboard. The fixture is served over plain http, where Copy
- * copies through a selection (`clipboard.ts`).
- */
-async function recordCopies(page: Page) {
-  await page.evaluate(() => {
-    const w = window as unknown as { copied: string | null };
-    w.copied = null;
-    document.execCommand = (command: string) => {
-      const area = document.body.lastElementChild;
-      if (command === "copy" && area instanceof HTMLTextAreaElement) w.copied = area.value;
-      return true;
-    };
-  });
-}
-const copied = (page: Page) =>
-  page.evaluate(() => (window as unknown as { copied: string | null }).copied);
+const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
 /** The transcript scrolled so the answer's notice is in the middle of the view. */
 async function toNotice(page: Page) {
@@ -44,7 +28,7 @@ async function toNotice(page: Page) {
 }
 
 test.describe("a long message", () => {
-  test.use(contextFor(WIDE));
+  test.use({ ...contextFor(WIDE), permissions: ["clipboard-read", "clipboard-write"] });
 
   test("#1257: a message kept only in part says so under it, the person's and the bot's", async ({
     page,
@@ -97,7 +81,9 @@ test.describe("a long message", () => {
 
   test("#1257: Copy text on a message kept in part copies all of it", async ({ page }) => {
     await open(page, "message-long");
-    await recordCopies(page);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", { value: undefined });
+    });
     for (const [turn, end] of [
       [answer(page), END],
       [ask(page), ASK_END],
@@ -111,8 +97,7 @@ test.describe("a long message", () => {
       await page.getByRole("menuitem", { name: "Copy text" }).click();
       await expect.poll(() => copied(page)).toContain(end);
       await expect(page.getByTestId("announcer")).toHaveText("Copied text");
-      expect((await copied(page))!.length).toBeGreaterThan(16_384);
-      await recordCopies(page);
+      expect((await copied(page)).length).toBeGreaterThan(16_384);
     }
   });
 
@@ -120,7 +105,7 @@ test.describe("a long message", () => {
     page,
   }) => {
     await open(page, "message-long-failed");
-    await recordCopies(page);
+    await page.evaluate(() => navigator.clipboard.writeText("Keep this."));
     const turn = answer(page);
     await turn
       .locator(".bubble")
@@ -132,7 +117,7 @@ test.describe("a long message", () => {
     await expect(page.getByTestId("announcer")).toHaveText(
       "Couldn't copy: The gateway didn't answer in time.",
     );
-    expect(await copied(page)).toBeNull();
+    expect(await copied(page)).toBe("Keep this.");
   });
 
   test("#1257: Reply opens the thread on the whole message", async ({ page }) => {

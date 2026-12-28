@@ -333,6 +333,59 @@ const card = (page: Page, bot: string) =>
   page.getByTestId("messaged-card").filter({ has: page.getByText(bot, { exact: true }) });
 const line = (page: Page, bot: string) => card(page, bot).locator(":scope > summary");
 
+test.describe("the team’s earlier conversation in the sidebar", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#4322: same-named team chats say who receives messages before you open one", async ({
+    page,
+  }) => {
+    await open(page, "stopped");
+    const shared = "agent:otto:shared";
+    const row = (key: string) => page.locator(`[data-testid="task"][data-key="${key}"]`);
+    await expect(row(TASK).locator(".task-title")).toHaveText(NAME);
+    await page.evaluate(
+      ({ key, shared }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const tasks = state.tasksByBot.otto!;
+          const earlier = tasks.find((task) => task.key === key)!;
+          const both = { ...earlier, pinned: false, unread: false };
+          return {
+            ...state,
+            botTeams: state.botTeams!.map((team) => ({
+              ...team,
+              route: "open" as const,
+              chatKey: shared,
+            })),
+            tasksByBot: {
+              ...state.tasksByBot,
+              otto: [
+                ...tasks.filter((task) => task.isMain),
+                {
+                  ...both,
+                  key: shared,
+                  teamChat: { ...both.teamChat!, route: "open" as const },
+                },
+                both,
+              ],
+            },
+          };
+        });
+      },
+      { key: TASK, shared },
+    );
+    for (const [key, route] of [
+      [TASK, "Through the lead"],
+      [shared, "Team chat"],
+    ] as const) {
+      const label = `${route} · ${NAME}`;
+      await expect(row(key).locator(".task-title")).toHaveText(label);
+      await expect(row(key)).toHaveAccessibleName(label);
+    }
+    await expect(row(TASK)).toHaveAttribute("aria-current", "true");
+  });
+});
+
 for (const [size, theme] of [
   [WIDE, "dark"],
   [WIDE, "light"],

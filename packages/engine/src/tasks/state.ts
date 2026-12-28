@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { commandTitle, pastFolder } from "@clawtrate/core";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -29,7 +30,7 @@ import {
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
-import { ITEMS, toItem } from "../turns/state.ts";
+import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
@@ -195,7 +196,8 @@ const asksInLines = (
 
 /**
  * A request's words, cut. The address in a request to open a web page keeps its site and its end:
- * its middle is cut, unless its site alone leaves no room for that.
+ * its middle is cut, unless its site alone leaves no room for that. A command starts at what it
+ * does, not at the folder it goes to first.
  */
 function askedPrompt(prompt: string, action: RequestAction | undefined): string {
   const name = `${WEB_PAGE_TOOL}: `;
@@ -207,7 +209,12 @@ function askedPrompt(prompt: string, action: RequestAction | undefined): string 
     const line = oneLine(name + shortAddress(address, ASKING_PROMPT_MAX_CHARS - name.length));
     if (line.length <= ASKING_PROMPT_MAX_CHARS) return line;
   }
-  return cutLine(prompt, ASKING_PROMPT_MAX_CHARS);
+  const command = action?.command;
+  const asks =
+    command && prompt.endsWith(command)
+      ? prompt.slice(0, -command.length) + pastFolder(command)
+      : prompt;
+  return cutLine(asks, ASKING_PROMPT_MAX_CHARS);
 }
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
@@ -221,6 +228,7 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(action.computer === undefined ? {} : { computer: action.computer }),
     ...(action.macLevel === undefined ? {} : { macLevel: action.macLevel }),
     ...(action.macControl === undefined ? {} : { macControl: action.macControl }),
+    ...(action.macBlocked === undefined ? {} : { macBlocked: action.macBlocked }),
     ...(action.command === undefined
       ? {}
       : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),
@@ -311,6 +319,10 @@ function askingOf(row: Row, running: boolean): ShellAsking {
   const action = askedAction(kept);
   const approval = row.kind === "approval";
   const prompt = String(row.prompt);
+  const title =
+    approval && action?.kind === "command" && kept?.command
+      ? commandTitle(kept.command, kept)?.asks
+      : undefined;
   return {
     requestId: String(row.id),
     turnId: String(row.turn_id),
@@ -319,7 +331,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     prompt: asksInLines(String(row.id), kept, prompt)
       ? ownersQuestion(prompt)
       : approval
-        ? askedPrompt(prompt, action)
+        ? askedPrompt(prompt, action && kept)
         : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
     ...(!approval && { inWords: true }),
     createdAt: Number(row.created_at),
@@ -328,6 +340,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     ...(kept?.byOwner === true && { byOwner: true }),
     ...(running && { live: true }),
     ...(kept?.stopAsking !== undefined && { stopAsking: true }),
+    ...(title !== undefined && { title }),
   };
 }
 
@@ -456,7 +469,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("said")} AS last_said,
+    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+         ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
            THEN said.missed_run_json END AS missed_run_json,
@@ -486,6 +500,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+      ...(row.last_status === "streaming" && { replyInProgress: true as const }),
       ...(row.missed_id != null &&
         row.missed_run_json != null && {
           missedRun: {
@@ -603,6 +618,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
     keepDeletedRuns(db, taskId, event.occurredAt);
+    dropHeldIn(db, taskId);
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(
         `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)`,

@@ -16,7 +16,7 @@ const { create, act } = createRequire(import.meta.url)(
 const LOADING: Read<RunConversation> = { status: "loading" };
 const conversation = (readsChat: boolean, message = "Look."): RunConversation => ({
   ...{ status: "kept", message, messageCut: false, items: [], omitted: 0 },
-  ...(readsChat && { readsChat }),
+  ...(readsChat && { readThrough: 12 }),
 });
 /** The run as it was read: `whole` when it has ended and nothing newer is in its chat. */
 const run = (whole: boolean): Read<RunConversation> => ({
@@ -28,19 +28,23 @@ const run = (whole: boolean): Read<RunConversation> => ({
 async function view(opened: Partial<Shown> = {}) {
   type Again = () => Promise<RunConversation>;
   const said: string[] = [];
+  const through: (number | undefined)[] = [];
   let again: Again = async () => conversation(true);
   let drawn!: Read<RunConversation>;
   let now: Shown = { ...{ read: LOADING, connected: true, shown: true }, mark: null, kept: [] };
   function View(props: Shown) {
     drawn = useReadRun(
-      { key: "tides", mark: props.mark },
+      { key: "tides", mark: props.mark, unread: props.unread === true },
       props.read,
       () => (said.push("again"), again()),
       props.connected,
       {
         shown: props.shown,
         kept: new Set(props.kept),
-        read: (key) => void said.push(`reads ${key}`),
+        read: (key, _mark, sequence) => {
+          through.push(sequence);
+          said.push(`reads ${key}`);
+        },
       },
     );
     return null;
@@ -52,7 +56,7 @@ async function view(opened: Partial<Shown> = {}) {
     now = { ...now, ...next };
     await act(async () => tree.update(createElement(View, now)));
   };
-  return { said, show, drawn: () => drawn, answer: (next: Again) => void (again = next) };
+  return { said, through, show, drawn: () => drawn, answer: (next: Again) => void (again = next) };
 }
 type Shown = {
   read: Read<RunConversation>;
@@ -60,8 +64,29 @@ type Shown = {
   shown: boolean;
   /** When the chat was marked as unread by hand, on any device, and the chats marked here. */
   mark: number | null;
+  unread?: boolean;
   kept: string[];
 };
+
+it("#6366: reading a run uses the last event in the conversation shown", async () => {
+  const { show, through } = await view();
+  const shown = { ...conversation(true), readThrough: 41 };
+  await show({ read: { status: "ready", value: shown } });
+  expect(through).toEqual([41]);
+});
+
+it.each([false, true])(
+  "#6366: after a lost read, refresh a still-unread run before reading again (new reply: %s)",
+  async (newer) => {
+    const { show, said, answer } = await view({ read: run(true), unread: true, mark: 7 });
+    await show({ connected: false });
+    answer(async () => conversation(!newer));
+    await show({ connected: true });
+    expect(said).toEqual(
+      newer ? ["reads tides", "again"] : ["reads tides", "again", "reads tides"],
+    );
+  },
+);
 
 it("#5470: a run reads its chat once it is shown in full, and only once", async () => {
   const { said, show } = await view();

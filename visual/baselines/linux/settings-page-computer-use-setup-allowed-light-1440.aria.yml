@@ -29,12 +29,12 @@
   - heading "Computer use" [level=3]
   - region "Let bots use this Mac":
     - heading "Let bots use this Mac" [level=4]
-    - paragraph: A bot asks before it uses this Mac, unless you turn it on here. You stay in control of each session.
+    - paragraph: A bot asks before it uses this Mac, unless you allowed the task or turned the bot on here. You stay in control of each session.
     - button "How it works"
   - group "Mac permissions":
     - heading "Mac permissions" [level=4]
     - button "How Mac permissions work"
-    - button "Screen Recording On": Screen Recording See what’s on the screen. On
+    - button "Screen Recording On": Screen Recording See the main display while it’s awake and the Mac is unlocked. On
     - button "Accessibility On": Accessibility Move the pointer, click and type. On
     - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
   - group "Bots on this Mac":
@@ -78,10 +78,11 @@
     - list:
       - listitem:
         - heading "Give two macOS permissions Done" [level=3]
-        - text: Screen Recording See what’s on the screen. On Accessibility Move the pointer, click and type. On
+        - paragraph: The Mac app runs on Apple silicon and Intel Macs with macOS 13 or later.
+        - text: Screen Recording See the main display while it’s awake and the Mac is unlocked. On Accessibility Move the pointer, click and type. On
       - listitem:
         - heading "Try it" [level=3]
-        - paragraph: Opens a chat with Pip. Nothing is sent until you press Send.
+        - paragraph: Opens Pip’s main chat with an example. Nothing is sent until you press Send.
         - button "Try it"
       - listitem:
         - text: Optional

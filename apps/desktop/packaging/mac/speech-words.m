@@ -30,7 +30,10 @@
 }
 
 - (SpeechNext)error:(BOOL)silence {
-    return self.stopping ? SpeechNextFinish : [self end:silence];
+    // Done stops capture. Only a final result can confirm the last words.
+    if (!self.stopping) return [self end:silence];
+    _why = @"The last words weren’t confirmed.";
+    return SpeechNextFail;
 }
 
 - (SpeechNext)end:(BOOL)silence {

@@ -240,6 +240,7 @@ export async function peer(
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
     showsServiceWaits?: boolean;
+    showsWorkspaces?: boolean;
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
     holdsQueued?: boolean;
@@ -270,6 +271,7 @@ export async function peer(
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
+    ...(options.showsWorkspaces && { showsWorkspaces: true }),
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),

@@ -559,7 +559,7 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
-  const { command, paths, tool, reason, exact } = value;
+  const { command, paths, tool, reason, botReason, folder, exact } = value;
   const fits =
     maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
@@ -568,6 +568,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ) &&
     maybe(tool, isName) &&
     maybe(reason, isText) &&
+    maybe(botReason, (flag) => flag === true) &&
+    maybe(folder, (path) => isText(path) && path.length <= APPROVAL_CHARS) &&
     maybe(exact, (flag) => flag === true);
   if (!fits) return undefined;
   return {
@@ -576,6 +578,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
+    ...(reason !== undefined && botReason === true && { botReason }),
+    ...(folder !== undefined && { folder: folder as string }),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
@@ -679,6 +683,9 @@ function heardEvent(event: Members, rules: BotRules | undefined): AgentEvent | u
     } as unknown as AgentEvent;
   }
   const heard = namedFields(event, rules);
+  // Older machines also stop streaming when a turn cuts a message short.
+  if (event.type === "message" && !event.streaming && event.whole !== true)
+    return { ...heard, unfinished: true } as unknown as AgentEvent;
   if (event.type !== "request") return heard as unknown as AgentEvent;
   const action = event.action === undefined ? undefined : actionOf(event.action);
   const prompt = event.prompt as string;

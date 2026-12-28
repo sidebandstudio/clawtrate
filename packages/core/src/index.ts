@@ -25,6 +25,8 @@ export * from "./not-run.ts";
 export * from "./no-reply.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export * from "./approvals.ts";
+export { commandTitle } from "./command-title.ts";
+export { pastFolder } from "./past-folder.ts";
 export * from "./cards.ts";
 export * from "./who-answers.ts";
 export * from "./started-task-card.ts";
@@ -138,6 +140,8 @@ export {
   type ContextPart,
   type TurnContext,
   type MemoryItems,
+  type MemoryItemSource,
+  type MemoryCut,
   type MemoryUnread,
   type BotReferences,
   type FileReadState,

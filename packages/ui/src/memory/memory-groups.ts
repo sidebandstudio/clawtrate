@@ -20,6 +20,9 @@ export const USES_PROFILE = "Uses your profile";
 /** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
 export const forgotLine = (text: string) =>
   `Forgot “${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
+/** Under an item that stands in place of its Forget, before its file's name. */
+export const TOO_LARGE_TO_FORGET =
+  "This note is too large to forget here. Edit the original file to remove it.";
 export const usesProfileLine = (bot: string) => `${bot} gets what you've shared in About you.`;
 
 /** Over the page of a memory longer than a turn is given, beside Preview context. */

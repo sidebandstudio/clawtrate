@@ -2,6 +2,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { chatEnginePath, chatSignInText, type ChatFromService } from "@clawtrate/core";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ObjectNamespace, ObjectState, WorkerSocket } from "../src/cloudflare.ts";
 import {
@@ -325,6 +326,90 @@ describe("the service on Cloudflare", () => {
       expect([values.size, alarm]).toEqual([0, null]);
   });
 
+  it("#5896: the next request releases expired page, file and socket counts, even on another route", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.resetModules();
+    const room = await import("../src/room.ts");
+    const made = vi.spyOn(room, "minuteLimit");
+    try {
+      started = await import("../src/worker.ts");
+      await ask("/open");
+      const limits = made.mock.results.map(
+        ({ value }) => value as ReturnType<typeof room.minuteLimit>,
+      );
+      expect(limits).toHaveLength(6);
+      const start = Date.now();
+      for (const [i, count] of limits.entries()) {
+        const [max] = made.mock.calls[i]!;
+        for (let n = 0; n < max; n += 1) count("one");
+        expect(count("one")).toBe(false);
+      }
+      // Turn the clock back before asking each counter, so that lookup itself expires nothing.
+      vi.setSystemTime(start + room.MINUTE);
+      await ask(chatEnginePath(engineKey().id));
+      vi.setSystemTime(start);
+      for (const [i, count] of limits.entries())
+        expect(count("one")).toBe(made.mock.calls[i]![2] !== room.DAY);
+      vi.setSystemTime(start + room.DAY);
+      await ask("/nowhere");
+      vi.setSystemTime(start);
+      for (const count of limits) expect(count("one")).toBe(true);
+    } finally {
+      made.mockRestore();
+    }
+  });
+
+  it("#5896: an unrelated call releases both expired counts of people in a Slack room", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const room = await import("../src/room.ts");
+    const made = vi.spyOn(room, "minuteLimit");
+    try {
+      const call = () =>
+        installations.one("slack:T0").fetch(
+          new Request("https://room/call", {
+            method: "POST",
+            headers: { "x-clawtrate-room": "slack:T0" },
+            body: JSON.stringify({ name: "slackEvent", given: [{}, false] }),
+          }),
+        );
+      await call();
+      const limits = made.mock.results
+        .slice(-2)
+        .map(({ value }) => value as ReturnType<typeof room.minuteLimit>);
+      expect(limits).toHaveLength(2);
+      const start = Date.now();
+      for (const count of limits) {
+        for (let i = 0; i < 300; i += 1) count("one");
+        expect(count("one")).toBe(false);
+      }
+      vi.setSystemTime(start + room.DAY);
+      await call();
+      vi.setSystemTime(start);
+      for (const count of limits) expect(count("one")).toBe(true);
+    } finally {
+      made.mockRestore();
+    }
+  });
+
+  it("#5896: link pages and both returns share minute and day limits on one network", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const paths = [`/link/${engineKey().id}.start`, "/slack/return", "/discord/return"];
+    const visit = async (i: number, client = `2001:db8:1:2::${i}`) =>
+      (await ask(paths[i % paths.length]!, { headers: { "cf-connecting-ip": client } })).status;
+    for (let i = 0; i < 200; i += 1) {
+      if (i > 0 && i % 60 === 0) {
+        expect(await visit(i + 200)).toBe(429);
+        vi.setSystemTime(Date.now() + 60_000);
+      }
+      expect(await visit(i)).toBe(410);
+    }
+    expect(await visit(200)).toBe(429);
+    expect(await visit(201, "2001:db8:1:3::1")).toBe(410);
+    expect(await visit(202, "127.0.0.1")).toBe(410);
+    vi.setSystemTime(Date.now() + 24 * 60 * 60_000);
+    expect(await visit(203)).toBe(410);
+  });
+
   it("#5324: the sockets of one address count together in every instance, and one too many reaches no room", async () => {
     const asked = new Map<string, number>();
     env.SOCKETS = {
@@ -347,6 +432,28 @@ describe("the service on Cloudflare", () => {
     expect([...asked.keys()]).toEqual(["2001:db8:1:2", "2001:db8:1:3"]);
     expect(engines.objects.size).toBe(SOCKETS_A_MINUTE + 1);
   });
+
+  it.each(["wrangler.jsonc", "page/wrangler.jsonc"])(
+    "#5896: nothing of a person's request is logged in any environment of %s",
+    (file) => {
+      const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      const { config, error } = ts.parseConfigFileTextToJson(file, source);
+      expect(error).toBeUndefined();
+      const settings = config as { env?: Record<string, object> };
+      for (const [name, scope] of [
+        ["default", settings],
+        ...Object.entries(settings.env ?? {}),
+      ] as const) {
+        expect(scope, name).not.toHaveProperty("logpush");
+        expect(scope, name).not.toHaveProperty("tail_consumers");
+        if ("observability" in scope) {
+          expect(scope.observability, name).toMatchObject({ enabled: false });
+          expect(scope.observability, name).not.toHaveProperty("logs.enabled", true);
+          expect(scope.observability, name).not.toHaveProperty("traces.enabled", true);
+        }
+      }
+    },
+  );
 
   it("#5324: the settings Cloudflare gets name the same limit, and the page in front hands on what came as it came", async () => {
     const at = (name: string) => new URL(`../${name}`, import.meta.url);

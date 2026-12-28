@@ -3311,6 +3311,86 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1893: on the engine: after a sample bot's chat, a phone pairs with a code and sends, and opened again it is still paired with the message kept once",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const sampleSent = "Could you check the fan?";
+      const sent = "Water the beds after the sample";
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Sweetbriar"]));
+      const [bot] = await engineBots(engine.url, engine.credential, ["Sweetbriar"]);
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(engine.url, engine.credential)));
+      launch({ fresh: true, engine: "joined" });
+      await steps("1893-sample", [
+        waitFor({ id: "welcome" }, 120_000),
+        tap({ id: "try-sample-bots" }),
+        waitFor({ id: "home" }),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        typeInto("composer-field", sampleSent),
+        dismissKeyboard,
+        still,
+        tap({ id: "send" }),
+        waitGone({ id: "send" }),
+        waitFor(lit(SAMPLE_REPLY)),
+        navBack("Home"),
+        waitFor({ id: "home" }),
+        tap({ id: "leave-sample-bots" }),
+        waitFor({ id: "welcome" }),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      // Made just before it is pasted: a code lasts five minutes.
+      const link = await engineLink(engine.url, engine.credential);
+      await withSetupCode("1893-join", link, () =>
+        steps("1893-join", [
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          notSee({ id: "bot-otto" }),
+        ]),
+      );
+      await steps("1893-send", [
+        tap({ id: `bot-${bot}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", sent),
+        tap({ id: "send" }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+      ]);
+      launch({ engine: "joined" });
+      await steps("1893-relaunch", [
+        waitFor({ id: "home" }, 120_000),
+        notSee({ id: "welcome" }),
+        notSee(lit("Sample bots. Nothing here is real.")),
+        ...openSettings,
+        see({
+          id: "gateway-details-open",
+          text: `.*${lit(MACHINE_WORDS.line(ENGINE_COMPUTER, true))}`,
+        }),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }, 20_000),
+        homeRow({ id: `bot-${bot}` }),
+        tap({ id: `bot-${bot}` }),
+        waitFor(lit(sent), 60_000),
+        see(lit(ENGINE_REPLY)),
+        notSee(lit(sampleSent)),
+      ]);
+      const main = (await engineTasks(engine.url, engine.credential, bot!)).find(
+        (task) => task.isMain,
+      )!;
+      expect(
+        (await engineSent(engine.url, engine.credential, main.key)).map((each) => each.text),
+      ).toEqual([sent]);
+    },
+  );
+
+  it(
     "on the engine: F-684: iPhone first-run choices and empty panes make it clear what to do next",
     { tags: ["engine"] },
     async () => {
@@ -8417,7 +8497,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
+    "on the engine: hidden controls: a task names the computer its bot works on, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -8438,6 +8518,8 @@ describe("the iOS app", () => {
               tap({ id: `bot-${ada}` }),
               waitFor({ id: "composer-field" }, 60_000),
               typeInto("composer-field", "/"),
+              // The engine answers with the bot's own skills and its agent's: Ada has none yet.
+              waitFor({ id: "composer-menu-empty" }, 30_000),
               notSee({ text: ".*Your skill.*" }),
               notSee({ id: "skill-line" }),
               typeInto("composer-field", "Water the beds"),
@@ -8466,7 +8548,7 @@ describe("the iOS app", () => {
               ...composer,
               ...chatAction("Task details"),
               waitFor({ id: "task-info" }, 20_000),
-              notSee({ id: "phone-computer-row" }),
+              scrollTo({ id: "task-computer", text: lit(`${ENGINE_COMPUTER}, Connected`) }, "DOWN"),
             ],
             "dark",
           );

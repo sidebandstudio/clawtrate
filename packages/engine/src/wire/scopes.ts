@@ -76,6 +76,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
+  "checkin.confirmTeam": "manage",
   "checkin.disable": "manage",
   "checkin.keep": "manage",
   "checkin.remove": "manage",
@@ -110,6 +111,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory": "read",
   // The person's profile alone, with who saved each item.
   "profile.memory": "read",
+  // One of their items as its file holds it, which an edit starts from (#6382).
+  "bot.memory.source": "manage",
+  "profile.memory.source": "manage",
   // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
   "bot.memory.change": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
@@ -146,6 +150,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What became of an import.start, by its command's exact id: started, refused, settled or none yet.
   "import.started": "manage",
   "task.file": "read",
+  "messages.saved": "read",
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
@@ -156,6 +161,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.runs.old": "read",
   "checkins.runs": "read",
   "checkins.unread": "read",
+  // Whether the team chat a held routine was made for can be used again, and what may be done.
+  "checkin.teamRecovery": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
   // What runs used by hour or day, by bot, subscription and model: as their programs reported it.
@@ -205,6 +212,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 // A paired manager gets only the listed Mac operations, only on a host that offers them.
 const MAC_CALLS = {
   "computer.set": "owner",
+  // One task's own yes, ended.
+  "computer.task.end": "owner",
   // What a bot may do on this Mac, and its own change of that, put back.
   "computer.level": "owner",
   "computer.level.undo": "owner",
@@ -217,6 +226,7 @@ const MAC_CALLS = {
 /** Those of a host that offers no view of its screen. */
 const MAC_ACCESS_CALLS: ReadonlySet<string> = new Set([
   "computer.set",
+  "computer.task.end",
   "computer.level",
   "computer.level.undo",
   "computer.settings",
@@ -233,6 +243,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "task.unseen": "read",
   // That somebody is at a chat this connection follows: their own phones aren't told of its answer.
   "task.present": "read",
+  "message.save": "operate",
   // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
   "bots.deleted.said": "read",
   "connection.connect": "owner",
@@ -270,15 +281,26 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.kept-always.remove": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
+  // One item's source changed, only while its file is as it was listed (#6382).
+  "bot.memory.edit": "manage",
+  // One item removed as it was listed, and its Undo (#6390).
+  "bot.memory.remove": "manage",
+  "bot.memory.put-back": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.
   "bot.memory.restore": "manage",
   // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
   "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
+  // One added as the person typed it (#6451). An engine from before refuses it, and flattens nothing.
+  "bot.memory.write": "manage",
   // One item of the person's profile changed or removed, or added, with no bot named.
   "profile.memory.item": "manage",
+  "profile.memory.edit": "manage",
+  "profile.memory.remove": "manage",
+  "profile.memory.put-back": "manage",
   "profile.memory.add": "manage",
+  "profile.memory.write": "manage",
   // A file of the person's given to a bot to use, or taken out of its files again (#3857).
   "bot.reference.add": "manage",
   "bot.reference.remove": "manage",

@@ -17,7 +17,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { firstDraft } from "../src/bots/first-request.ts";
+import { firstDraft, keepTyped, takeTyped } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -144,6 +144,7 @@ function draw(
       gatewayId: READ.gatewayId,
       name: "Juniper",
       account: chosen,
+      ...(permissions && { permissions }),
     });
   if (!first)
     remember("new-bot", {
@@ -337,6 +338,8 @@ describe("New bot on the engine", () => {
       }),
     ];
     const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const FREE =
+      "It can change or delete files and run commands on this Mac without checking with you.";
     const FACT = "Asking before changes doesn&#x27;t work with OpenCode on Windows yet.";
     const choices = (html: string) =>
       [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)]
@@ -347,43 +350,149 @@ describe("New bot on the engine", () => {
         }))
         .filter(({ name }) => name === "Ask me first" || name === "Let it work without asking");
 
-    it("New bot keeps Ask me first in sight and off, says why, and waits for the person to choose", () => {
+    it("#6564: New bot keeps Ask me first in sight and off, says why, and waits only for a person who chose to be asked", () => {
       const on = (permissions?: "ask" | "full") =>
         draw({ engine: true, chosen: "opencode:opencode", permissions }, list, models);
-      for (const permissions of [undefined, "ask"] as const) {
-        const html = on(permissions);
-        expect(html).toContain(`${FACT} Choose another agent, or give Ada full access.`);
-        // Nothing is chosen in its place.
-        expect(choices(html)).toEqual([
-          { name: "Ask me first", checked: false, off: true },
-          { name: "Let it work without asking", checked: false, off: false },
-        ]);
-        expect(create(html)).toContain("disabled");
-        expect(html).not.toContain('data-testid="agent-update"');
+      const asks = on("ask");
+      expect(asks).toContain(`${FACT} Choose another agent, or give Ada full access.`);
+      // Nothing is chosen in its place.
+      expect(choices(asks)).toEqual([
+        { name: "Ask me first", checked: false, off: true },
+        { name: "Let it work without asking", checked: false, off: false },
+      ]);
+      expect(asks).not.toContain(FREE);
+      expect(create(asks)).toContain("disabled");
+      expect(asks).not.toContain('data-testid="agent-update"');
+      for (const permissions of [undefined, "full"] as const) {
+        const full = on(permissions);
+        expect(full).toContain(FACT);
+        expect(full).toContain(FREE);
+        expect(full).not.toContain("Choose another agent");
+        expect(choices(full).map(({ checked }) => checked)).toEqual([false, true]);
+        expect(create(full)).not.toContain("disabled");
       }
-      const full = on("full");
-      expect(full).toContain(FACT);
-      expect(full).not.toContain("Choose another agent");
-      expect(choices(full).map(({ checked }) => checked)).toEqual([false, true]);
-      expect(create(full)).not.toContain("disabled");
       // Another agent has both, as before.
       const other = draw({ engine: true, chosen: "codex:codex" }, list, models);
       expect(other).not.toContain(FACT);
       expect(choices(other)).toEqual([
-        { name: "Ask me first", checked: true, off: false },
-        { name: "Let it work without asking", checked: false, off: false },
+        { name: "Ask me first", checked: false, off: false },
+        { name: "Let it work without asking", checked: true, off: false },
       ]);
     });
 
-    it("first setup has the same choice there, and nowhere else", () => {
+    it("#6564: first setup has the same choice, there and on an agent that can ask", () => {
       const html = draw({ engine: true, first: true }, [list[1]!], models);
-      expect(html).toContain(`${FACT} Choose another agent, or give Juniper full access.`);
+      expect(html).toContain(FACT);
+      expect(html).toContain(FREE);
       expect(choices(html).map(({ checked, off }) => [checked, off])).toEqual([
         [false, true],
-        [false, false],
+        [true, false],
       ]);
-      expect(create(html)).toContain("disabled");
-      expect(choices(draw({ engine: true, first: true }))).toEqual([]);
+      expect(create(html)).not.toContain("disabled");
+      const other = draw({ engine: true, first: true });
+      expect(other).toContain(FREE);
+      expect(choices(other)).toEqual([
+        { name: "Ask me first", checked: false, off: false },
+        { name: "Let it work without asking", checked: true, off: false },
+      ]);
+    });
+
+    it("#6564: both screens name the computer the bot runs on, and none where that isn't known", () => {
+      const at = (name: string, more: Partial<BotHome> = {}): BotHome => ({
+        ...{ id: "h1", name, current: true, connected: true, gatewayId: READ.gatewayId },
+        ...{ bots: [], tasksByBot: {}, ...more },
+      });
+      const UNKNOWN = "the computer this bot runs on";
+      const unnamed = { computer: undefined } as unknown as Partial<ConnectionState>;
+      for (const first of [false, true]) {
+        const on = (
+          computer: string | undefined,
+          homes?: BotHome[],
+          botHomeId = homes?.[0]?.id,
+        ): string | undefined => {
+          const html = draw({ engine: true, first, chosen: "codex:codex" }, [CODEX], {
+            connection: computer === undefined ? unnamed : { computer },
+            ...(homes && { botHomes: homes }),
+            ...(botHomeId && { botHomeId }),
+          });
+          return /run commands on (.*?) without checking with you\./.exec(html)?.[1];
+        };
+        // No list of machines: the one the window is on, as its engine says it.
+        expect(["this Mac", "this PC", "Studio"].map((each) => on(each))).toEqual([
+          ...["this Mac", "this PC", "Studio"],
+        ]);
+        expect(on("this computer")).toBe(UNKNOWN);
+        expect(on(undefined)).toBe(UNKNOWN);
+        // The machine chosen, whatever the window says of its own.
+        expect(on("this Mac", [at("Studio", { kind: "ssh" })])).toBe("Studio");
+        expect(on(undefined, [at("Studio", { kind: "code" })])).toBe("Studio");
+        expect(on("Studio", [at("This Mac, while Clawtrate is open", { kind: "here" })])).toBe(
+          "this Mac",
+        );
+        expect(on("this computer", [at("this computer", { kind: "here" })])).toBe(UNKNOWN);
+      }
+    });
+
+    it("#6564: a choice to be asked first is still chosen when either screen opens again", () => {
+      for (const first of [false, true]) {
+        const html = draw({ engine: true, first, chosen: "codex:codex", permissions: "ask" });
+        expect(choices(html).map(({ checked }) => checked)).toEqual([true, false]);
+        expect(html).not.toContain(FREE);
+        expect(create(html)).not.toContain("disabled");
+      }
+    });
+
+    it("#6564: Ask me first, kept with nothing typed, is chosen again on both screens after a restart, on every agent, and Create waits where it can't ask", () => {
+      const storage = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => void storage.set(key, value),
+        removeItem: (key: string) => void storage.delete(key),
+      });
+      const agents = ["codex", "claude", "opencode", "kiro", "copilot"];
+      const cases = [
+        ...agents.map((agent) => ({ agent, windows: false })),
+        { agent: "opencode", windows: true },
+      ];
+      for (const { agent, windows } of cases)
+        for (const first of [false, true])
+          for (const permissions of ["ask", "full"] as const) {
+            const at = `${agent}-${windows}-${first}-${permissions}`;
+            // Kept by one start for its engine, and read by the next, which never opened it.
+            keepTyped({ name: first ? "Juniper" : "", permissions }, "before");
+            const kept = storage.get("clawtrate.draft.kept/engine:before|new-bot");
+            expect(kept !== undefined, at).toBe(permissions === "ask");
+            if (kept) storage.set(`clawtrate.draft.kept/engine:${at}|new-bot`, kept);
+            const again = first ? undefined : takeTyped(at)?.permissions;
+            const html = draw(
+              { engine: true, first, chosen: first ? null : `${agent}:x`, permissions: again },
+              [account(`${agent}:x`, { title: "Plan", ...(windows && { asksNotYet: true }) })],
+              {
+                accounts: { readOn: { ...READ, gatewayId: at }, models: [model(agent, "Picks")] },
+                connection: { gatewayId: at, computer: windows ? "this PC" : "this Mac" },
+              },
+            );
+            const asks = permissions === "ask";
+            expect(choices(html), at).toEqual([
+              { name: "Ask me first", checked: asks && !windows, off: windows },
+              { name: "Let it work without asking", checked: !asks, off: false },
+            ]);
+            expect(html.includes("without checking with you"), at).toBe(!asks);
+            expect(html.includes(FACT), at).toBe(windows);
+            expect(create(html)!.includes("disabled"), at).toBe(asks && windows);
+          }
+    });
+
+    it("#6564: an agent that decides by itself when it asks says so in the choice's place on both screens", () => {
+      const engineAgents = [{ agent: "codex", canAskFirst: false } as EngineAgent];
+      for (const first of [false, true]) {
+        const html = draw({ engine: true, first, chosen: "codex:codex" }, [CODEX], {
+          engineAgents,
+        });
+        expect(html).toContain('data-testid="bot-decides-itself"');
+        expect(choices(html)).toEqual([]);
+        expect(html).not.toContain(FREE);
+      }
     });
   });
 
@@ -413,20 +522,27 @@ describe("New bot on the engine", () => {
     it("#5467: for one that asks, it can be chosen, and Create waits while the bot is to ask", () => {
       const on = (permissions?: "ask" | "full", list = [old("asks")]) =>
         draw({ engine: true, chosen: "opencode:opencode", permissions }, list, models);
-      for (const permissions of [undefined, "ask"] as const) {
-        const html = on(permissions);
-        expect(html).toContain(ASKS);
-        expect(create(html)).toContain("disabled");
+      const asks = on("ask");
+      expect(asks).toContain(ASKS);
+      expect(create(asks)).toContain("disabled");
+      for (const permissions of [undefined, "full"] as const) {
+        const full = on(permissions);
+        expect(full).not.toContain(ASKS);
+        expect(create(full)).not.toContain("disabled");
       }
-      const full = on("full");
-      expect(full).not.toContain(ASKS);
-      expect(create(full)).not.toContain("disabled");
       const { programNeeds: _needs, ...current } = old("asks");
-      expect(create(on(undefined, [current]))).not.toContain("disabled");
-      // The first bot asks, and has no choice for it here.
-      const first = draw({ engine: true, first: true }, [old("asks")], models);
-      expect(createLine(first)).toBe(ASKS);
-      expect(create(first)).toContain("disabled");
+      expect(create(on("ask", [current]))).not.toContain("disabled");
+      // First setup's bot is the same.
+      const first = (permissions?: "ask") =>
+        draw(
+          { engine: true, first: true, chosen: "opencode:opencode", permissions },
+          [old("asks")],
+          models,
+        );
+      expect(first("ask").split(ASKS)).toHaveLength(2);
+      expect(create(first("ask"))).toContain("disabled");
+      expect(first()).not.toContain(ASKS);
+      expect(create(first())).not.toContain("disabled");
     });
 
     it("#5658: too old for any bot, it has Update under its row with nothing chosen, once for all its plans", () => {
@@ -449,22 +565,24 @@ describe("New bot on the engine", () => {
         needs: "runs" | "asks",
         dialog: { first?: boolean; permissions?: "ask" | "full" } = {},
       ) => {
-        const on = { engine: true, ...(!dialog.first && { chosen: "opencode:opencode" }) };
+        const on = { engine: true, chosen: "opencode:opencode" };
         const more = { ...models, engineAgents: [oldRow(needs)] };
         const html = draw({ ...on, ...dialog }, [old(needs)], more);
         return html.split('data-testid="agent-update"').length - 1;
       };
       expect(updates("runs")).toBe(1);
-      expect(updates("asks")).toBe(1);
-      expect(updates("asks", { permissions: "full" })).toBe(0);
-      expect(updates("asks", { first: true })).toBe(1);
+      for (const first of [false, true]) {
+        expect(updates("asks", { first, permissions: "ask" })).toBe(1);
+        expect(updates("asks", { first })).toBe(0);
+        expect(updates("asks", { first, permissions: "full" })).toBe(0);
+      }
     });
 
     it("#5658: one that left nothing that starts has Try again and the person's command there", () => {
       for (const needs of ["runs", "asks"] as const) {
         const broke = { updateBroke: true as const, updateCommand: "a command" };
         const engineAgents = [{ ...oldRow(needs), ...broke }];
-        const on = { engine: true, chosen: "opencode:opencode" };
+        const on = { engine: true, chosen: "opencode:opencode", permissions: "ask" as const };
         const html = draw(on, [old(needs)], { ...models, engineAgents });
         for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in"])
           expect(html).toContain(each);
@@ -523,9 +641,9 @@ describe("New bot on the engine", () => {
         checked: false,
         disabled: true,
       },
-      // #3747: a new bot asks first unless the person lets it work without asking.
-      { name: "Ask me first", checked: true, disabled: false },
-      { name: "Let it work without asking", checked: false, disabled: false },
+      // #6564: a new bot works without asking unless the person chooses to be asked.
+      { name: "Ask me first", checked: false, disabled: false },
+      { name: "Let it work without asking", checked: true, disabled: false },
     ]);
     expect(html).toContain('<p class="b-model-plain" data-testid="model-plain">Codex picks</p>');
     expect(html).not.toContain('data-testid="model-select"');
@@ -769,6 +887,8 @@ describe("first-bot setup on the engine", () => {
         checked: false,
         disabled: true,
       },
+      { name: "Ask me first", checked: false, disabled: false },
+      { name: "Let it work without asking", checked: true, disabled: false },
     ]);
     expect(create(html)).not.toContain("disabled");
     expect(createLine(html)).toBeNull();
@@ -807,7 +927,7 @@ describe("first-bot setup on the engine", () => {
       radios(both)
         .filter((each) => each.checked)
         .map((each) => each.name),
-    ).toEqual(["Claude Code"]);
+    ).toEqual(["Claude Code", "Let it work without asking"]);
     expect(create(both)).not.toContain("disabled");
     // Claude signs out: its row stays chosen, Create is off, and Codex is not chosen instead.
     const out = draw({ engine: true, first: true, chosen: "claude:claude" }, [

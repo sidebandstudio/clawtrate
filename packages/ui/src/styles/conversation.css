@@ -1056,8 +1056,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
    that is on. Only the level moves, by transform; under reduced motion it is still. */
-.composer-box[data-dictating],
-.composer-box[data-dictating]:focus-within {
+.composer-box:has(.dictation:not([data-phase="finishing"])) {
   box-shadow:
     inset 0 0 0 1px var(--danger-line),
     0 0 0 3px var(--danger-soft);
@@ -1096,6 +1095,11 @@ button.status-line[data-tool]:hover > .status-meter {
   border-radius: 50%;
   background: var(--danger);
   opacity: 0.7;
+}
+
+/* The microphone is off: the words are still to come, and nothing listens. */
+.dictation[data-phase="finishing"] .dictation-dot {
+  background: var(--text-muted);
 }
 
 /* The words heard so far, on one line from the start; once they are longer, the latest stay in
@@ -1449,6 +1453,19 @@ button.status-line[data-tool]:hover > .status-meter {
   outline-offset: -1px;
 }
 
+/* A picture's place among those of its name, on its foot. A press on it opens the picture. */
+.chip .chip-place {
+  position: absolute;
+  bottom: var(--space-1);
+  left: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
 /* The thumbnail opens the picture larger, as a picture in the conversation does (#1369). */
 .chip[data-preview] .picture-open {
   border-radius: inherit;
@@ -1495,6 +1512,25 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .chip[data-note] span {
   white-space: normal;
+}
+
+/* What tells a file from another of its name takes a second line there too; its size never does. */
+@container main (max-width: 560px) {
+  .chip[data-twin]:not([data-preview]) {
+    height: auto;
+    min-height: 28px;
+    padding-block: var(--space-1);
+  }
+
+  .chip[data-twin] b {
+    flex-shrink: 0;
+    max-width: 45%;
+  }
+
+  .chip .chip-apart,
+  .chip[data-twin][data-tone="danger"] span {
+    white-space: normal;
+  }
 }
 
 /* A refused chip, a file's or a thread link's, reads as refused at a glance: a hairline edge and
@@ -3107,22 +3143,35 @@ button.reaction {
   width: min(70%, 280px);
 }
 
+.sent-picture-detail,
 .sent-file {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  max-width: min(86%, 420px);
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
   font-size: var(--text-sm);
 }
 
+.sent-picture-detail {
+  justify-self: stretch;
+  min-width: 0;
+  padding: 8px 12px;
+}
+
+.sent-file {
+  position: relative;
+  max-width: min(86%, 420px);
+  margin: 0;
+  padding: 8px 12px 8px 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
 .sent-file > svg {
-  flex: none;
+  position: absolute;
+  left: 12px;
+  top: calc(8px + (1lh - 16px) / 2);
   color: var(--text-muted);
 }
 
@@ -3132,6 +3181,7 @@ button.reaction {
 }
 
 .sent-file-size {
+  white-space: nowrap;
   color: var(--text-muted);
 }
 

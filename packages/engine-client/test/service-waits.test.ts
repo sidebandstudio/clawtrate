@@ -9,6 +9,8 @@ import {
   chatEngine,
   chatService,
   DIRECT,
+  OTHER_CHANNEL,
+  OTHER_DIRECT,
   soon,
 } from "../../engine/test/chat-service-stand-in.ts";
 import { SECRET } from "../../engine/test/socket.ts";
@@ -70,6 +72,7 @@ it("#4187: a reply that waits is on its chat, with its place and no word of it, 
     stands: "post",
     service: "slack",
     place: "#rota",
+    workspace: "Harbour",
     at: task.serviceWaits![0]!.at,
     messageId: expect.any(String),
     turnId: expect.any(String),
@@ -300,4 +303,79 @@ it("#4187: someone else's device hears of nothing that waits and can answer none
   await decide(stranger, seq, "dismiss").catch(() => {});
   expect(waiting(me)).toBeDefined();
   expect(service.texts()).toEqual([]);
+});
+
+/** What waits in each chat of the window, by its workspace. */
+const byWorkspace = (each: Peer) =>
+  new Map(
+    tasksOf(each).flatMap(({ key, serviceWaits }) =>
+      (serviceWaits ?? []).map((wait) => [wait.workspace, { key, ...wait }] as const),
+    ),
+  );
+
+it("#6454: two channels of one name are told apart by their workspace, also when the app opens again, and a yes posts only in its own", async () => {
+  const { engine, linkId, service, window } = await asked({ showsWorkspaces: true });
+  service.slack = { workspace: "Bakery", direct: OTHER_DIRECT };
+  const other = await engine.link(OTHER_CHANNEL.placeId);
+  service.deliver(other, { threadId: "200.1" });
+  await soon(() => expect(engine.links()?.waiting).toHaveLength(2));
+  const first = await window();
+  await until(first.client, () => byWorkspace(first).size === 2);
+  const before = byWorkspace(first);
+  first.client.stop();
+
+  const me = await window();
+  await until(me.client, () => byWorkspace(me).size === 2);
+  expect(byWorkspace(me)).toEqual(before);
+  const [harbour, bakery] = [before.get("Harbour")!, before.get("Bakery")!];
+  expect([harbour.place, bakery.place]).toEqual(["#rota", "#rota"]);
+  expect(harbour.key).not.toBe(bakery.key);
+  // The chat's own card says the same as the list, whichever is opened.
+  for (const { key, seq, workspace } of [harbour, bakery, harbour])
+    expect(await read(me, key)).toMatchObject([{ seq, place: "#rota", workspace }]);
+
+  const [card] = await read(me, bakery.key);
+  await decide(me, bakery.seq, "post", card!.reply!.digest);
+  await until(me.client, () => byWorkspace(me).size === 1);
+  expect(
+    service.posted.filter(({ what }) => what.as === "post").map((sent) => sent.linkId),
+  ).toEqual([other]);
+  expect(other).not.toBe(linkId);
+  expect(byWorkspace(me).get("Harbour")).toEqual(harbour);
+  expect(await read(me, harbour.key)).toMatchObject([{ stands: "post", workspace: "Harbour" }]);
+});
+
+it("#6454: a computer that gives no workspace, and an app that doesn't ask for it, name the channel alone", async () => {
+  const { window } = await asked();
+  const older = (workspace: null | undefined) =>
+    window({
+      showsWorkspaces: true,
+      reshape: ({ serviceLinks }) => {
+        const said = serviceLinks as { links?: { workspace?: string | null }[] } | undefined;
+        for (const link of said?.links ?? []) {
+          if (workspace === null) link.workspace = null;
+          else delete link.workspace;
+        }
+      },
+    });
+  for (const each of [await older(null), await older(undefined)]) {
+    const { card } = await shown(each);
+    expect(waiting(each)!.serviceWaits![0]).toMatchObject({ place: "#rota" });
+    expect(waiting(each)!.serviceWaits![0]).not.toHaveProperty("workspace");
+    expect(card).not.toHaveProperty("workspace");
+  }
+  const phone = await window();
+  await until(phone.client, () => waiting(phone));
+  expect(waiting(phone)!.serviceWaits![0]).not.toHaveProperty("workspace");
+});
+
+it("#6454: what waits from direct messages names no workspace", async () => {
+  const { engine } = await asked();
+  const [waits] = await engine.waiting();
+  const [link] = engine.links()!.links;
+  const own = { ...link!, placeId: DIRECT.placeId, place: null, direct: true };
+  expect(link!.workspace).toBe("Harbour");
+  const card = serviceWaitCardOf({ ...waits!, place: null }, [own], String);
+  expect(card).toMatchObject({ direct: true, place: null });
+  expect(card).not.toHaveProperty("workspace");
 });
