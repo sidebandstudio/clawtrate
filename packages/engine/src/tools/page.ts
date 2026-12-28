@@ -47,8 +47,19 @@ export async function compilePage(
   if (path && !/\.(?:html?|[jt]sx)$/i.test(path)) return refuse("Use a .html, .jsx or .tsx file.");
   const code = path ? new TextDecoder().decode(botFile(context, path, limit)) : (jsx ?? html ?? "");
   if (!code.trim()) return refuse("The page is empty.");
+  const isJsx = jsx !== undefined || path?.match(/\.[jt]sx$/i);
+  const content = await compileSource(isJsx ? "jsx" : "html", code);
+  if (Buffer.byteLength(content) > limit)
+    return refuse(
+      "Page exceeds 256 KiB including libraries. Shorten the source or use plain HTML.",
+    );
+  return content;
+}
+
+/** The document a page runs as, from what its bot wrote. */
+export async function compileSource(kind: "jsx" | "html", code: string): Promise<string> {
   let content = code;
-  if (jsx !== undefined || path?.match(/\.[jt]sx$/i)) {
+  if (kind === "jsx") {
     let js;
     try {
       js = transform(code, { transforms: ["typescript", "jsx", "imports"], production: true }).code;
@@ -73,10 +84,6 @@ export async function compilePage(
       '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>' +
       content +
       "</body></html>";
-  if (Buffer.byteLength(content) > limit)
-    return refuse(
-      "Page exceeds 256 KiB including libraries. Shorten the source or use plain HTML.",
-    );
   return content;
 }
 

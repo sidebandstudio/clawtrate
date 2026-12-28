@@ -125,6 +125,8 @@ import { createKeyWay, KEY_PATH } from "./key-way.ts";
 import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
+import { compiledSources } from "./apps/source.ts";
+import type { KeptAppSource } from "./apps/reads.ts";
 import type { HelpReach } from "./tools/check-bot.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import { MOVED_LIMITS } from "./move.ts";
@@ -211,6 +213,7 @@ import type {
   Call,
   CanAsk,
   DevicePaired,
+  AppRecord,
   GoogleOffer,
   Message,
   Sharing,
@@ -622,6 +625,8 @@ interface Connection {
   shell: boolean;
   /** Its shells carry the bot teams: it asked for them (`follow`). */
   botTeams: boolean;
+  /** And the apps, which it asked for too. */
+  apps: boolean;
   /** After a whole shell it is sent only the tasks that changed: it asked for that (`follow`). */
   changes: boolean;
   /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
@@ -1159,7 +1164,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // Settings can be opened there too: it offers nothing of the engine's to change.
         ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
       };
-    const { connections: accounts, bots: all, tasks, botTeams, ...shared } = shell;
+    const { connections: accounts, bots: all, tasks, botTeams, apps, ...shared } = shell;
     const managing = seesMachines(connection);
     // Every bot of this shell goes by one answer of each program here, read once.
     const canAsk = managing ? options.canAsk?.() : undefined;
@@ -1234,6 +1239,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.botTeams && { botTeams }),
+        ...(connection.apps && { apps }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
         subscriptions: shell.subscriptions.map(({ home, ...each }) => ({
@@ -2098,6 +2104,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesFolders(connection),
       seesWork(connection),
       connection.botTeams,
+      connection.apps,
       seesTunnel(connection),
       lan !== undefined && seesLan(connection),
       seesMachines(connection),
@@ -2295,6 +2302,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         lastError = error;
       }
     });
+  };
+
+  const compiled = compiledSources();
+  /** What `app.save-page` keeps of a page: its file as it is, whole, or undefined. */
+  const pageSource = ({ taskId, fileId }: Payload): string | undefined => {
+    const read = (readTable["task.file"] as DirectRequest | undefined)?.({ taskId, fileId });
+    const file =
+      read && "value" in read ? (read.value as { bytes: string; done: boolean }) : undefined;
+    return file?.done ? Buffer.from(file.bytes, "base64").toString("utf8") : undefined;
   };
 
   const command = (
@@ -2550,7 +2566,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                     ...payload,
                     device: deviceId === undefined ? undefined : devices.name(deviceId),
                   }
-                : payload;
+                : kind === "app.save-page"
+                  ? { ...payload, source: pageSource(payload) }
+                  : payload;
       // Who sends it, as this connection proves: what it may do, and whether it is the original
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
@@ -2600,6 +2618,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
         const reason = error === STILL_ARRIVING ? stillArriving(payload.botId) : error;
+        if (refusedKind === "app-record-changed") {
+          // As it is now, for the writer to look at: the receipt keeps no value.
+          const { appId } = payload;
+          const now = record.readApp("app.record", { appId, id: refusedFor }, { viewer });
+          return {
+            ...{ t: "result", id, ok: false, reason, kind: refusedKind },
+            ...("value" in now && { recordId: refusedFor!, record: now.value as AppRecord | null }),
+          };
+        }
         return {
           t: "result",
           id,
@@ -2750,9 +2777,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                     ? record.savedAnswers(who, connection.kinds, given)
                     : record.saveAnswer(who, connection.kinds, given, clock.now());
                 }
-              : Object.hasOwn(table, kind)
-                ? table[kind]
-                : undefined;
+              : kind.startsWith("app.") || kind === "apps.removed"
+                ? (given: Payload) => {
+                    const who = { viewer: viewerOf(connection), kinds: connection.kinds };
+                    const read = record.readApp(kind, given, who);
+                    return kind === "app.source" && "value" in read
+                      ? compiled(String(given.appId), read.value as KeptAppSource)
+                      : read;
+                  }
+                : Object.hasOwn(table, kind)
+                  ? table[kind]
+                  : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -3203,6 +3238,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
+      connection.apps = frame.apps === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
       connection.nth = 0;
@@ -3688,6 +3724,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       queueSends: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
+      apps: true,
       shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
@@ -4077,6 +4114,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       lan: lanDoor,
       shell: false,
       botTeams: false,
+      apps: false,
       changes: false,
       rows: undefined,
       nth: 0,
