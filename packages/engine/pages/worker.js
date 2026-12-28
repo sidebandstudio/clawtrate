@@ -1080,7 +1080,9 @@ env.addEventListener("message", ({ data }) => {
   if (data.checked !== undefined) {
     if (node.type === "radio" && data.checked && node.name)
       for (const other of document.querySelectorAll('input[type="radio"]')) {
-        if (other !== node && other.name === node.name) userEdit(other, "checked", false);
+        if (other === node || other.name !== node.name) continue;
+        if (data.edit !== undefined) edits.set(other, data.edit);
+        userEdit(other, "checked", false);
       }
     userEdit(node, "checked", data.checked);
   }
