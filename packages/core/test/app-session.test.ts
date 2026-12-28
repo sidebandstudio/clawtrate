@@ -55,7 +55,10 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
         records.delete(op.id);
       } else {
         for (const [key, was] of Object.entries(op.was))
-          if ((held.values[key] ?? null) !== was) return moved("It changed.");
+          if ((held.values[key] ?? null) !== was && held.values[key] !== op.set[key])
+            return moved("It changed.");
+        if (Object.keys(op.set).every((key) => held.values[key] === op.set[key]))
+          return { outcome: "taken" };
         const values = { ...held.values, ...op.set };
         records.set(op.id, { ...held, values, revision: held.revision + 1, updatedBy: you });
       }
@@ -117,6 +120,7 @@ const known = (changed: number | null, connected = true, gatewayId = "g"): Clawt
     ...initialState.connection,
     status: connected ? "connected" : "reconnecting",
     gatewayId,
+    engineStartId: "first",
   },
   apps: changed === null ? [] : [{ id: "app", changed } as AppSummary],
 });
@@ -351,6 +355,154 @@ describe("what a page writes", () => {
       (each) => "appRecords" in each && each.appRecords.changed.length > 0,
     );
     expect(record).toBeLessThan(reply);
+  });
+
+  it.each(["restart", "reset"])(
+    "#6634: after a %s, matching revision numbers cannot hide different records",
+    async (kind) => {
+      const {
+        page: here,
+        engine,
+        session,
+        follow,
+        link,
+      } = await opened({
+        a: { reps: 1 },
+        b: { reps: 2, kg: 50 },
+        c: { reps: 3 },
+      });
+      follow(false);
+      here.write({ op: "remove", id: "a" });
+      here.write({ op: "update", id: "b", set: { reps: 4 } });
+      here.write({ op: "remove", id: "c" });
+      here.write(add(6));
+      const other = fakeEngine({ a: { reps: 8 }, b: { reps: 2, kg: 70 }, c: { reps: 3 } });
+      Object.assign(link, other.link);
+      const next = known(engine.changed);
+      if (kind === "restart") next.connection.engineStartId = "next";
+      else other.engine.next.changes = async () => ({ reset: true });
+      session.follow(next);
+      await settled();
+      expect(here.reps()).toEqual([8, 2, 6]);
+      expect(other.engine.writes).toHaveLength(2);
+      expect(session.state.unsaved).toBe(2);
+      session.retry();
+      await settled();
+      expect(here.reps()).toEqual([4, 6]);
+    },
+  );
+
+  it("#6634: losing the answer after a restore cannot replay a removal on a different record", async () => {
+    const { page: here, engine, link, session, follow } = await opened({ a: { reps: 1 } });
+    let lost = () => {};
+    engine.next.write = () =>
+      new Promise((resolve) => (lost = () => resolve({ outcome: "unknown" })));
+    here.write({ op: "remove", id: "a" });
+    follow(false);
+    const other = fakeEngine({ a: { reps: 8 } });
+    Object.assign(link, other.link);
+    const next = known(1);
+    next.connection.engineStartId = "next";
+    session.follow(next);
+    await settled();
+    lost();
+    await settled();
+    expect(other.engine.writes).toEqual([]);
+    expect(session.state.unsaved).toBe(1);
+    expect(here.reps()).toEqual([8]);
+  });
+
+  it("#6634: a refusal holds later edits of the same entry alone until retry", async () => {
+    const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } });
+    follow(false);
+    for (const reps of [2, 3]) here.write({ op: "update", id: "a", set: { reps } });
+    here.write(add(9));
+    engine.take({ op: "update", id: "a", set: { reps: 3 }, was: { reps: 1 } });
+    follow();
+    await settled();
+    expect(engine.writes).toHaveLength(2);
+    expect(here.reps()).toEqual([3, 9]);
+    expect(session.state.unsaved).toBe(2);
+    session.retry();
+    await settled();
+    expect(engine.writes.slice(2)).toMatchObject([
+      { change: { ops: [{ was: { reps: 3 }, set: { reps: 2 } }] } },
+      { change: { ops: [{ was: { reps: 2 }, set: { reps: 3 } }] } },
+    ]);
+    expect(here.reps()).toEqual([3, 9]);
+    expect(session.state.unsaved).toBe(0);
+  });
+
+  it("#6634: a refused page change holds its replacement until retry", async () => {
+    const { page: here, engine, session } = await opened({}, { values: [] });
+    engine.next.write = async () => ({ outcome: "refused", why: "Wait." });
+    here.frame.receive({ kept: [["a", "1"]] });
+    here.frame.receive({ kept: [["a", "2"]] });
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    session.retry();
+    await settled();
+    expect(engine.values).toEqual([["a", "2"]]);
+  });
+
+  it("#6634: a short confirming read has to reach the add before the next write", async () => {
+    const { page: here, engine } = await opened();
+    engine.take({ op: "add", id: "other", collection: "sets", values: { reps: 1 } });
+    engine.next.changes = async () => ({
+      records: [engine.records.get("other")!],
+      removed: [],
+      changed: 1,
+    });
+    here.write(add(5));
+    here.write(add(6));
+    let before: unknown[] = [];
+    engine.next.write = () => {
+      before = here.reps();
+      return undefined;
+    };
+    await settled();
+    expect(before).toEqual([1, 5]);
+    expect(here.reps()).toEqual([1, 5, 6]);
+  });
+
+  it("#6634: removal before confirmation completes the add and lets the next entry through", async () => {
+    const { page: here, engine, session } = await opened();
+    engine.next.changes = () => {
+      const [id] = engine.records.keys();
+      engine.take({ op: "remove", id: id!, revision: 1 });
+      return undefined;
+    };
+    const n = here.write(add(5));
+    here.write(add(6));
+    await settled();
+    expect(here.seen.replies.get(n)).toHaveLength(1);
+    expect(here.reps()).toEqual([6]);
+    expect(session.state.status).toBe("ready");
+  });
+
+  it("#6634: a failed refresh keeps offline entries visible and retry reads before sending", async () => {
+    const { page: here, engine, session, follow } = await opened();
+    follow(false);
+    here.write(add(5));
+    engine.next.changes = () => Promise.reject(new Error("Lost"));
+    follow();
+    await settled();
+    expect(session.state).toMatchObject({
+      status: "failed",
+      unsaved: 1,
+      why: "The records didn’t load",
+    });
+    expect(engine.writes).toHaveLength(0);
+    let resume = () => {};
+    engine.next.changes = () => new Promise<void>((resolve) => (resume = resolve));
+    session.retry();
+    await settled();
+    expect(engine.writes).toHaveLength(0);
+    expect(session.state.unsaved).toBe(1);
+    resume();
+    await settled();
+    expect(here.reps()).toEqual([5]);
+    expect(session.state.unsaved).toBe(0);
   });
 
   it("#6634: an accepted add waits for a failed refresh to be retried without writing again", async () => {

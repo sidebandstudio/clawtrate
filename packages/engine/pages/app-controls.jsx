@@ -16,7 +16,13 @@ export function dayText(day) {
 }
 
 export function Stepper({ label, value, onChange, step = 1, min = 0 }) {
-  const move = (delta) => onChange(Math.max(min, Number((Number(value) + delta).toPrecision(12))));
+  const move = (delta) => {
+    const next = Number(value) + delta;
+    const rounded = Number(next.toFixed(12));
+    const noise =
+      !Number.isInteger(delta) && Math.abs(next - rounded) <= Math.abs(next) * Number.EPSILON;
+    onChange(Math.max(min, noise ? rounded : next));
+  };
   return (
     <div className="step">
       <button type="button" aria-label={"Decrease " + label} onClick={() => move(-step)}>
@@ -72,9 +78,12 @@ export function Trend({ points, unit = "" }) {
   const values = points.map(([, value]) => value);
   const low = Math.min(...values);
   const high = Math.max(...values);
+  const scale = Math.max(Math.abs(low), Math.abs(high)) || 1;
+  const start = low / scale;
+  const range = high / scale - start;
   const dots = values.map((value, i) => ({
     x: `${3 + (94 * i) / (points.length - 1)}%`,
-    y: high === low ? 50 : 92 - (84 * (value - low)) / (high - low),
+    y: range === 0 ? 50 : 92 - (84 * (value / scale - start)) / range,
   }));
   const text = ([label, value]) => `${label}, ${value} ${unit}`.trim();
   return (

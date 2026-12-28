@@ -828,6 +828,25 @@
         return;
       }
       if (msg.failure) return stop(msg.failure);
+      if (asApp && data.check && msg.checkText) {
+        const texts = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let checkText = "";
+        for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+          const el = text.parentElement;
+          if (
+            el.closest(
+              "input,textarea,select,script,style,[hidden],details:not([open]) > :not(summary:first-of-type)",
+            ) ||
+            el.matches("details:not([open])")
+          )
+            continue;
+          range.selectNodeContents(text);
+          if (range.getClientRects().length && getComputedStyle(el).visibility === "visible")
+            checkText += text.data;
+        }
+        worker.postMessage({ checkText });
+      }
       // Errors have their own allowance, so a talkative page cannot crowd one out.
       if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });

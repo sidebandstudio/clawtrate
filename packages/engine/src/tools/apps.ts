@@ -9,7 +9,7 @@ import {
   APP_NOT_ITS_BOT,
   APP_READ_ONLY,
   APP_SOURCE_BAD,
-  type KeptActor,
+  writer,
   type KeptApp,
   type KeptRecord,
 } from "../apps/apps.ts";
@@ -107,13 +107,12 @@ function reach(
 /**
  * Whether the entry is of the asker's own words, by hand or through a bot. Where it counts who said
  * what, what someone else wrote in an app is kept from the run, as it could steer it.
- * shortcut: whoever changed it between its first writer and its last isn't looked at; look at its
- * changes too once several people write in one entry.
  */
 function isSeen(state: StateView, person: string | null, record: KeptRecord): boolean {
   if (!wordsCount(state)) return true;
-  const by = (actor: KeptActor) => ("bot" in actor ? actor.asked : actor.person);
-  return by(record.createdBy) === person && by(record.updatedBy) === person;
+  return (
+    !record.mixed && writer(record.createdBy) === person && writer(record.updatedBy) === person
+  );
 }
 
 const read = <T>({ record }: ToolContext, kind: string, payload: Record<string, unknown>): T => {
@@ -218,6 +217,11 @@ export const listApps = defineTool({
         ];
       }),
     );
+    if (apps.length)
+      context.record.passGoogleRead(
+        apps.map(({ id }) => id),
+        context.taskId,
+      );
     const text = apps.length === 0 ? "There is no app you can use yet." : JSON.stringify(apps);
     return making ? `${text}\n\n${MAKING}` : text;
   },
@@ -257,7 +261,7 @@ function entriesOf(
   context: ToolContext,
   { app, person }: { app: KeptApp; person: string | null },
   collection: AppCollection,
-): AppRecord[] {
+) {
   const found: AppRecord[] = [];
   let after: string | null = "";
   while (after !== null) {
@@ -270,7 +274,8 @@ function entriesOf(
       ? found.filter(({ id }) => isSeen(state, person, state.appRecord(app.id, id)!))
       : found,
   );
-  return seen.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+  seen.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+  return { seen, leftOut: found.length - seen.length };
 }
 
 const compare = (a: AppValue, b: AppValue): number =>
@@ -303,7 +308,8 @@ export const readAppRecords = defineTool({
         return refuse(`${collection.label} has no field ${each}. It has: ${fields.join(", ")}.`);
     const valueOf = (entry: AppRecord, field: string): AppValue =>
       field === "createdAt" || field === "updatedAt" ? entry[field] : (entry.values[field] ?? null);
-    const all = entriesOf(context, found, collection).filter((entry) =>
+    const { seen, leftOut } = entriesOf(context, found, collection);
+    const all = seen.filter((entry) =>
       Object.entries(where).every(([field, asked]) => {
         const value = valueOf(entry, field);
         if (asked === null || typeof asked !== "object") return value === asked;
@@ -323,6 +329,7 @@ export const readAppRecords = defineTool({
     const rows = sorted.slice(start, start + limit);
     return JSON.stringify({
       matching: sorted.length,
+      ...(leftOut && { left_out: leftOut }),
       columns: ["id", "revision", ...fields],
       rows: rows.map((entry) => [
         ...[entry.id, entry.revision],
@@ -409,15 +416,13 @@ export const changeAppRecords = defineTool({
     const { record, botId, taskId } = context;
     const same = {
       app: appId,
-      ops: ops.map(({ op, collection, id, revision, values, set, was }) => ({
-        op,
-        collection,
-        id,
-        revision,
-        values: ordered(values),
-        set: ordered(set),
-        was: ordered(was),
-      })),
+      ops: ops.map(({ op, collection, id, revision, values, set, was }) =>
+        op === "add"
+          ? { op, collection, values: ordered(values) ?? {} }
+          : op === "update"
+            ? { op, id, set: ordered(set), was: ordered(was) }
+            : { op, id, revision },
+      ),
     };
     const before = repeated(context, "change_app_records", same);
     if (before !== undefined) return { text: "Already changed in this run.", existed: true };
@@ -449,12 +454,8 @@ export const changeAppRecords = defineTool({
       "app.write.bot",
       {
         ...{ botId, appId, asked: person },
-        ops: ops.map(({ op, collection, values, id, set, was, revision }, at) =>
-          op === "add"
-            ? { op, id: `${stem}-${String(at).padStart(2, "0")}`, collection, values: values ?? {} }
-            : op === "update"
-              ? { op, id, set, was }
-              : { op, id, revision },
+        ops: same.ops.map((op, at) =>
+          op.op === "add" ? { ...op, id: `${stem}-${String(at).padStart(2, "0")}` } : op,
         ),
       },
       commandId,
@@ -659,7 +660,6 @@ export const makeApp = defineTool({
     if (full !== undefined) return refuse(full);
     const id = nextAskId(context, "make_app", look);
     const appId = done(context.commit("app.make", payload, id)).made[0]!;
-    record.passGoogleRead([taskId], appId);
     drafts.delete(key);
     show(context, { id: appId, name: name! }, page);
     return {
@@ -686,8 +686,23 @@ export const reviseApp = defineTool({
     const key = draftKey(context, app);
     const last = drafts.get(key) as (typeof input & Source) | undefined;
     const base = record.view((state) => state.appVersion(app.id, newest(app)))!;
-    const version = sourceOf(input, last, context, last ?? base);
     const { note, adds = [], sample, check } = { ...last, ...input };
+    // An edit may still match its own replacement after a lost reply.
+    const source = input.edits ? undefined : sourceOf(input, last, context, base);
+    const same = input.edits
+      ? {
+          app: app.id,
+          edits: input.edits.map(({ find, replace }) => [find, replace]),
+          note: input.note,
+          adds: input.adds,
+        }
+      : { app: app.id, ...source, note, adds };
+    const made = () => {
+      drafts.delete(key);
+      return { text: "Made already in this run.", title: app.name, existed: true as const };
+    };
+    if (repeated(context, "revise_app", same)) return made();
+    const version = source ?? sourceOf(input, last, context, last ?? base);
     const draft = { note, adds, sample, check, ...version };
     try {
       // It takes the place of one that waits, and so brings what that one would add.
@@ -698,12 +713,6 @@ export const reviseApp = defineTool({
       if ("refused" in shape) return refuse(shape.refused);
       const all = waiting ? shape.collections : labelled(adds, there);
       const payload = { botId, appId: app.id, adds: all, ...version, note };
-      const same = { app: app.id, ...version, note };
-      const made = () => {
-        drafts.delete(key);
-        return { text: "Made already in this run.", title: app.name, existed: true as const };
-      };
-      if (repeated(context, "revise_app", same)) return made();
       if (!note?.trim()) return refuse("Give note: what changes for the person.");
       const refused = context.refusal("app.revise", payload);
       if (refused !== undefined) return refuse(refused);

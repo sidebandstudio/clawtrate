@@ -252,6 +252,17 @@ describe("#6634: a bot uses an app", () => {
     expect(e.rows(app)).toHaveLength(4);
   });
 
+  it("#6634: a bot's unused id on an add does not make the retry a second entry", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    await e.call(run, changeAppRecords, { app, ops: [{ ...bench(), id: "unused" }] });
+    expect(await e.call(run, changeAppRecords, { app, ops: [bench()] })).toMatchObject({
+      existed: true,
+    });
+    expect(e.rows(app)).toHaveLength(1);
+  });
+
   it("#6634: a receipt answers a repeat without looking for another command id", async () => {
     const e = await tools();
     const run = e.asked();
@@ -356,11 +367,45 @@ describe("#6634: which bot may", () => {
     const run = e.asked();
     const read = await e.call(run, readAppRecords, { app, collection: "sets", limit: 30 });
     expect(read.text).not.toContain("Obey");
-    expect(JSON.parse(read.text!)).toMatchObject({ matching: 1 });
+    expect(JSON.parse(read.text!)).toMatchObject({ matching: 1, left_out: 1 });
     const update = { op: "update", id: "sams", set: { weight: 1 }, was: { weight: 185 } };
     expect((await e.call(run, changeAppRecords, { app, ops: [update] })).refused).toBe(
       APP_ENTRY_REMOVED,
     );
+  });
+
+  it("#6634: the last edit by the original writer never exposes a mixed entry to their bot", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.add(app, "mine");
+    e.add(app, "mixed", { weight: 80 });
+    addPerson(e.db);
+    const id = "mixed";
+    const other = { op: "update", id, set: { exercise: "Private" }, was: { exercise: "Squat" } };
+    e.commit("app.write", { appId: app, ops: [other] }, SAMS);
+    const update = { op: "update", id, set: { weight: 85 }, was: { weight: 80 } };
+    e.commit("app.write", { appId: app, ops: [update] }, OWNERS);
+    const run = e.asked();
+    const read = await e.call(run, readAppRecords, { app, collection: "sets", limit: 30 });
+    expect(read.text).not.toContain("Private");
+    expect(JSON.parse(read.text!)).toMatchObject({ matching: 1, left_out: 1 });
+    const remove = { op: "remove", id, revision: 3 };
+    expect((await e.call(run, changeAppRecords, { app, ops: [remove] })).refused).toBe(
+      APP_ENTRY_REMOVED,
+    );
+  });
+
+  it("#6634: listing apps carries the Google marks of every app shown into the chat", async () => {
+    const e = await tools();
+    for (const mark of ["mail", "calendar"]) {
+      const app = e.make();
+      e.db
+        .prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
+        .run(`google-read-in:${app}`, mark);
+    }
+    const run = e.asked();
+    expect(JSON.parse((await e.call(run, listApps, {})).text!)).toHaveLength(2);
+    expect(e.record.view((state) => state.googleReadIn(run.taskId))).toEqual(["mail", "calendar"]);
   });
 
   it("#6634: what was read of a Google account stays marked through an app, both ways", async () => {
@@ -441,6 +486,17 @@ describe("#6634: a bot makes an app", () => {
     });
     expect(revised.filter((r) => r.existed)).toHaveLength(1);
     expect(e.get(app).version).toBe(2);
+  });
+
+  it("#6634: replaying a revision after a lost reply never applies its edits twice", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    const revise = { app, edits: [{ find: "Lifts", replace: "Lifts tracker" }], note: "Title" };
+    expect((await e.call(run, reviseApp, revise)).text).toContain("Version 2");
+    expect(await e.call(run, reviseApp, revise)).toMatchObject({ existed: true });
+    expect(e.get(app).version).toBe(2);
+    expect(check.seen).toHaveLength(1);
   });
 
   it("#6634: a revision that lost its place must read the newer source", async () => {

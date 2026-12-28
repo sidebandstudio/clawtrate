@@ -144,6 +144,29 @@ describe("the apps open in a window", () => {
     expect(kept.size).toBe(0);
   });
 
+  it.each(["discard", "replace"])(
+    "#6634: another window can %s a restored write before this window reconnects",
+    async (action) => {
+      if (action === "replace") values = [["a", "1"]];
+      const app = await open();
+      go(false);
+      app.session.open(() => {}).receive(values ? { kept: [["a", "2"]] } : { appWrite: add });
+      app.stop();
+      const other = await open();
+      await settled();
+      expect(other.session.state.unsaved).toBe(1);
+      const [key, raw] = [...kept][0]!;
+      if (values) kept.set(key, raw.replace('"2"', '"3"'));
+      else kept.delete(key);
+      go(true);
+      await settled();
+      expect(sent.filter(({ type }) => type === "writeApp" || type === "setAppValues")).toEqual([]);
+      expect(other.session.state.unsaved).toBe(0);
+      expect(kept.size).toBe(values ? 1 : 0);
+      kept.clear();
+    },
+  );
+
   it("#6634: a replacement that cannot fit leaves no stale value to send on a restart", async () => {
     values = [["a", "1"]];
     const app = await open();
