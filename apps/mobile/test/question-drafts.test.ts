@@ -94,7 +94,7 @@ it("F-704 F-073: the answer and its question survive relaunch together, until ch
   expect(next.questionId(key)).toBeNull();
 });
 
-it("#6526: an Edit's words landing in an emptied answer leave what it set aside", async () => {
+it("#6526: an Edit's words over an emptied answer go in front of what it set aside, not in the answer", async () => {
   const drafts = createDrafts(memoryStorage());
   await drafts.ready;
   const key = `gw-1|${TASK}`;
@@ -102,8 +102,8 @@ it("#6526: an Edit's words landing in an emptied answer leave what it set aside"
   const edit = { id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] };
   expect(await drafts.keepEdit(key, edit)).toBe(true);
   expect(drafts.editEnded("e1", true)).toBe(true);
-  expect(drafts.get(key)).toBe("Later");
-  expect(drafts.aside(key)).toBe("Earlier");
+  expect(drafts.get(key)).toBe("");
+  expect(drafts.aside(key)).toBe("Later\nEarlier");
 });
 
 it("#6526: an Edit the store refused is in no write after it, also one already waiting", async () => {

@@ -1037,6 +1037,29 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(sentText(drawn)).not.toContain(TYPED);
   });
 
+  it("#6526: a message taken back over an emptied answer is never its answer, and comes back in front of the words from before once the question closes", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(""));
+    const edit = { id: "e1", message: "m1", text: "Bring the map", chip: null, taskKeys: [] };
+    await act(async () => {
+      await runtime.drafts.keepEdit(draftOf(drawn), edit);
+      runtime.drafts.editEnded("e1", true);
+    });
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    // Nothing in the box to send as the answer.
+    expect(all(renderer, "send")).toHaveLength(0);
+    await press(one(renderer, "question-dismiss"));
+    await settle(() => transcript().questions[0]?.status !== "pending");
+    await settle(() => one(renderer, "composer-field").props.value !== "");
+    expect(one(renderer, "composer-field").props.value).toBe(`Bring the map\n${EARLIER}`);
+    expect(runtime.drafts.questionId(draftOf(drawn))).toBeNull();
+    expect(sentText(drawn)).not.toContain("Bring the map");
+  });
+
   it("#5923: words typed for a secret never reach the Keychain, and a relaunch drops them while the words set aside come back", async () => {
     const storage = memoryStorage();
     const writes: string[] = [];
