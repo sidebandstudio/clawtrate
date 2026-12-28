@@ -22,6 +22,7 @@ import {
   UploadIcon,
 } from "../icons.tsx";
 import { noteFilesChanged } from "../files-read.ts";
+import { noteMemoryChanged } from "../memory/memory-changes.ts";
 import { stillMotion } from "../rail-motion.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { holdWords } from "../unsent-here.ts";
@@ -208,7 +209,14 @@ type Open =
 /** A Remove card keeps the file or the memory as it was listed when the card opened. */
 type Confirm =
   | { kind: "file"; name: string; addedAt: number; missing: boolean }
-  | { kind: "memory"; row: string; id: string; revision: string | undefined; from: ReferenceOrigin }
+  | {
+      kind: "memory";
+      row: string;
+      id: string;
+      revision: string | undefined;
+      entryId: string | undefined;
+      from: ReferenceOrigin;
+    }
   | { kind: "steps"; name: string };
 
 /** Whether the file listed now is the one a Remove card was opened for. */
@@ -457,6 +465,7 @@ export function KnowledgePage({
       // Refused or not, the list is what the engine has now: the page open then reads it again.
       answered();
       noteFilesChanged();
+      noteMemoryChanged();
     }
   };
 
@@ -537,7 +546,7 @@ export function KnowledgePage({
           setOpen(null);
         }
       } else if (what.kind === "memory") {
-        const { id, revision } = what;
+        const { id, revision, entryId } = what;
         await (revision === undefined
           ? bridge.invoke({
               type: "changeMemoryItem",
@@ -551,6 +560,7 @@ export function KnowledgePage({
               botId,
               id,
               revision,
+              ...(entryId === undefined ? {} : { entryId }),
               stamp: await stamp(),
             }));
       } else {
@@ -577,6 +587,7 @@ export function KnowledgePage({
       // Refused or not, the list is what the engine has now.
       setReads((n) => n + 1);
       noteFilesChanged();
+      noteMemoryChanged();
       setRemoving(false);
     }
   };
@@ -1069,6 +1080,7 @@ export function KnowledgePage({
                             row: key,
                             id: each.id,
                             revision: each.revision,
+                            entryId: each.entryId,
                             from: each.from,
                           })
                         }

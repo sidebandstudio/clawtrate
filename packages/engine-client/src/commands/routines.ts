@@ -34,6 +34,7 @@ import {
   type RoutineWrite,
 } from "@clawtrate/core";
 import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
@@ -64,10 +65,6 @@ const TARGETS: Partial<Record<Routine["target"], Target>> = {
 
 // The engine's check-in, as its reads give it (`packages/engine/src/checkins/state.ts`).
 type Target = "new-task" | "one-task";
-type Schedule =
-  | { kind: "once"; at: number }
-  | { kind: "every"; ms: number; anchor: number }
-  | { kind: "cron"; expression: string; timeZone: string };
 export interface CheckIn {
   changeId?: string;
   id: string;
@@ -126,16 +123,6 @@ interface CheckInRun {
 type HistoryRun = CheckInRun & { botId: string; name: string };
 export type Cursor = { at: number; id: string };
 export type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
-
-const NO_FIELDS = { expr: null, tz: null, everyMs: null, at: null, name: null };
-
-export function scheduleOf(schedule: Schedule): RoutineSchedule {
-  if (schedule.kind === "cron")
-    return { ...NO_FIELDS, kind: "cron", expr: schedule.expression, tz: schedule.timeZone };
-  if (schedule.kind === "every")
-    return { ...NO_FIELDS, kind: "every", everyMs: schedule.ms, anchorMs: schedule.anchor };
-  return { ...NO_FIELDS, kind: "at", at: new Date(schedule.at).toISOString() };
-}
 
 /** A routine's schedule as the engine keeps it; a cron with no zone runs in this computer's. */
 function engineSchedule(schedule: RoutineSchedule, now: number): Schedule {

@@ -1754,16 +1754,17 @@ const fold = (text: string): string => {
 };
 
 /**
- * The plain files in the bot's folder whose names hold `query`, case aside, each its file's only
- * name (one with a name elsewhere too is listed as another kind and never read): at most `limit`,
- * each with its exact `path` and the `name` that is shown, folder by folder from the top, each
- * folder's names in order of their exact names. It walks as `listBotFolder` reads, a batch at a
- * time, skipping known links and going into no folder of `WORKSPACE_SEARCH_SKIPPED` nor one more than
- * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
- * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
- * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`
- * by `now`, with a folder left out past the depth limit, when a matching file cannot be checked
- * or when Windows cannot hold a folder.
+ * The plain files in the bot's folder whose names, or whose paths in it, hold `query`, case aside,
+ * each its file's only name (one with a name elsewhere too is listed as another kind and never
+ * read): at most `limit`, each with its exact `path` and the `name` that is shown. Those whose names
+ * hold it come first, so a full folder of that name hides none of them; both go folder by folder
+ * from the top, each folder's names in order of their exact names. It walks as `listBotFolder`
+ * reads, a batch at a time, skipping known links and going into no folder of
+ * `WORKSPACE_SEARCH_SKIPPED` nor one more than `WORKSPACE_SEARCH_MAX_DEPTH` folders below the
+ * bot's folder, and leaves out the engine's own files. `complete` is false when it stopped first:
+ * at `limit` with more to find, or past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a
+ * test) or `WORKSPACE_SEARCH_MAX_MS` by `now`, with a folder left out past the depth limit, when a
+ * matching file cannot be checked or when Windows cannot hold a folder.
  * The walk's clock starts once the root is held. A folder that cannot be read, or
  * changes as it is read, is passed over, as is every one once the bot's folder is not the very one
  * its `bot.json` was read from.
@@ -1778,15 +1779,20 @@ export async function searchBotFolder(
   const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now, signal } = bounds;
   const top = guard(label(id), () => openBot(root, id, "read").folders[0] as Folder);
   const folded = fold(query);
-  const hits: { path: string; name: string }[] = [];
-  const stopped = { hits, complete: false };
+  type Hit = { path: string; name: string };
+  const named: Hit[] = [];
+  const located: Hit[] = [];
+  const answer = (complete: boolean) => ({
+    hits: [...named, ...located].slice(0, limit),
+    complete: complete && named.length + located.length <= limit,
+  });
   let until: number | undefined;
   let timer: NodeJS.Timeout | undefined;
-  const cancelled = Promise.withResolvers<typeof stopped>();
+  const cancelled = Promise.withResolvers<ReturnType<typeof answer>>();
   let ended = signal?.aborted ?? false;
   const stop = () => {
     ended = true;
-    cancelled.resolve(stopped);
+    cancelled.resolve(answer(false));
   };
   const expired = () => ended || (until !== undefined && now() >= until);
 
@@ -1806,26 +1812,27 @@ export async function searchBotFolder(
     let complete = true;
     const waiting: string[][] = [[]];
     for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
-      if (expired()) return stopped;
+      if (expired()) return answer(false);
       const entries: Dirent[] = [];
-      const found: typeof hits = [];
+      const found: Hit[] = [];
+      const foundIn: Hit[] = [];
       let release: (() => Promise<void>) | undefined;
       let full = false;
       try {
         const folders = guard(label(id), () => walk(top.path, parts, false, top.whole));
         if (folders === undefined) continue;
         const at = folders.at(-1)?.path as string;
-        if (expired()) return stopped;
+        if (expired()) return answer(false);
         if (process.platform === "win32") {
           try {
             release = await holdFolders(id, folders);
           } catch {
-            if (parts.length === 0) return stopped;
+            if (parts.length === 0) return answer(false);
             complete = false;
             continue;
           }
         }
-        if (expired()) return stopped;
+        if (expired()) return answer(false);
         if (until === undefined) {
           until = now() + WORKSPACE_SEARCH_MAX_MS;
           timer = setTimeout(stop, WORKSPACE_SEARCH_MAX_MS);
@@ -1833,14 +1840,14 @@ export async function searchBotFolder(
         const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
         for await (const entry of folder) {
           visited += 1;
-          if (visited > maxEntries || expired()) return stopped;
+          if (visited > maxEntries || expired()) return answer(false);
           entries.push(entry);
         }
-        if (expired()) return stopped;
+        if (expired()) return answer(false);
         guard(label(id), () => confirmFolders(folders));
         entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
         for (const entry of entries) {
-          if (expired()) return stopped;
+          if (expired()) return answer(false);
           const path = [...parts, entry.name];
           if (entry.isDirectory()) {
             if (SKIPPED.has(entry.name)) continue;
@@ -1849,7 +1856,14 @@ export async function searchBotFolder(
             continue;
           }
           const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
-          if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
+          if (!entry.isFile() || engine) continue;
+          const byName = fold(entry.name).includes(folded);
+          if (!byName && !fold(path.join("/")).includes(folded)) continue;
+          // Past the most it can give, a file found by its folder isn't looked at.
+          if (!byName && located.length + foundIn.length === limit) {
+            complete = false;
+            continue;
+          }
           // A file with a name elsewhere too is listed as another kind and never read: no hit.
           let file: BigIntStats | undefined;
           try {
@@ -1863,11 +1877,11 @@ export async function searchBotFolder(
             complete = false;
             continue;
           }
-          if (hits.length + found.length === limit) {
+          if (byName && named.length + found.length === limit) {
             full = true;
             break;
           }
-          found.push({ path: path.join("/"), name: shownName(entry.name) });
+          (byName ? found : foundIn).push({ path: path.join("/"), name: shownName(entry.name) });
         }
       } catch {
         // An unreadable or changed folder contributes neither hits nor subfolders.
@@ -1875,11 +1889,12 @@ export async function searchBotFolder(
       } finally {
         if (release) await release().catch(stop);
       }
-      if (expired()) return stopped;
-      hits.push(...found);
-      if (full) return stopped;
+      if (expired()) return answer(false);
+      named.push(...found);
+      located.push(...foundIn);
+      if (full) return answer(false);
     }
-    return { hits, complete: complete && !expired() };
+    return answer(complete && !expired());
   }
 }
 

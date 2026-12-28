@@ -346,6 +346,9 @@ describe("archiving and deleting", () => {
     expect(read(first)).toMatchObject({
       value: { count: 1, last: first, message: { id: first, text: "First" } },
     });
+    // #6649: with when it was written, for its place among those taken back.
+    const { createdAt } = record.snapshot(taskId).messages.find((m) => m.id === first)!;
+    expect(read(first)).toMatchObject({ value: { message: { createdAt } } });
     expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("refused");
     // Stop outside an archive still cancels the queued turn.
     run(record, "turn.stop", { turnId: record.snapshot(taskId).turns[0]!.id });

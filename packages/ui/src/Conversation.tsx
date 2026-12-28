@@ -103,11 +103,13 @@ import { FirstRequestLine } from "./bots/FirstRequestField.tsx";
 import {
   chatExample,
   FILL_EXAMPLE,
-  placeOnce,
   requestNotSentWords,
   sendRequestWords,
-  type UnsentDraft,
 } from "./bots/first-request.ts";
+import { placeOnce, type UnsentDraft } from "./bots/first-request-window.ts";
+import { endForm } from "./bots/bot-forms.ts";
+import { requestOver } from "./bots/request-kept.ts";
+import { useWithRequest } from "./bots/request-shown.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
 import { namesHomes } from "./computer-title.ts";
 import { TitleHome } from "./TitleHome.tsx";
@@ -218,6 +220,7 @@ import { HeldLines } from "./routines/HeldLine.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
+import { RoutineMadeLine } from "./routines/RoutineMade.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
 import { SettingChangeLine, SettingLine } from "./bots/SettingLine.tsx";
 import { HandedCard } from "./cards/HandedCard.tsx";
@@ -1607,6 +1610,8 @@ const TranscriptView = memo(function TranscriptView({
             <HandedCard item={item} handed={item.handedTo} />
           ) : item.missedRun ? (
             <MissedRunLine line={item.missedRun} announce={onAnnounce} />
+          ) : item.routineMade ? (
+            <RoutineMadeLine line={item.routineMade} itemId={item.id} />
           ) : item.runsUsed !== undefined ? (
             <RunsUsedLine
               botId={bot.id}
@@ -2560,7 +2565,7 @@ export function Conversation({
   bot,
   taskCount,
   discovery,
-  transcript: given,
+  transcript: recorded,
   openError,
   panelOpen,
   onTogglePanel,
@@ -2626,6 +2631,8 @@ export function Conversation({
     job?: string;
     /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
     request?: string;
+    /** With `request`, the id it goes under. */
+    id?: string | undefined;
     /** The person takes it away: it is offered no more. */
     drop: () => void;
   } | null;
@@ -2668,6 +2675,7 @@ export function Conversation({
   /** The engine is known to restart on its update (`engineRestart`). */
   restarting?: boolean;
 }) {
+  const given = useWithRequest(recorded, task, setupAsk);
   // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
   // An answer to a message sent straight to another bot is in that message's card, not a row.
   const givenItems = given?.items;
@@ -2688,7 +2696,7 @@ export function Conversation({
   const replyCache = useMemo(() => createReplyCache(), [connection.target, connection.gatewayId]);
   const send = useCommand();
   // New bot's first message goes once the conversation it belongs to has loaded.
-  const setupReady = setupAsk?.state === "send" && transcript?.status === "ready";
+  const setupReady = setupAsk?.state === "send" && recorded?.status === "ready";
   useEffect(() => {
     if (setupReady) setupAsk?.ask();
     // Once per readiness: the ask itself moves the state on.
@@ -2705,8 +2713,11 @@ export function Conversation({
     if (!unsentReady || !unsentDraft || !add) return;
     const text = placeOnce(unsentDraft);
     if (text) add(text, []);
+    // In the field, its draft keeps it.
+    requestOver(unsentDraft.id);
+    endForm(connection.gatewayId, unsentDraft.form);
     // Each bot's own words, placed only once each.
-  }, [unsentReady, unsentDraft]);
+  }, [unsentReady, unsentDraft, connection.gatewayId]);
   const sectionRef = useRef<HTMLElement>(null);
   // The open task's transcript's wrap, kept through its states (`TaskTranscript`).
   const [transcriptWrap, setTranscriptWrap] = useState<HTMLDivElement | null>(null);
@@ -3271,7 +3282,8 @@ export function Conversation({
     draftKeys,
     (id) =>
       transcript?.outbox.some((message) => message.id === id) === true ||
-      transcript?.items.some((item) => item.messageId === id) === true,
+      transcript?.items.some((item) => item.messageId === id || item.idempotencyKey === id) ===
+        true,
   );
   const addNotice = useCallback(
     ({ back, ...notice }: Omit<Notice, "id">) => {
@@ -3802,6 +3814,7 @@ export function Conversation({
                 team
                   ? {
                       ...{ name: team.name, atWork: task.teamChat!.atWork },
+                      members: team.members.map((member) => member.botId),
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,

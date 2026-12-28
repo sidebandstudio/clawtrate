@@ -2558,7 +2558,7 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
-    const { address } = command.payload;
+    const { address, toBot } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2630,10 +2630,12 @@ const RUNNER: Record<string, Decider> = {
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),
       ...(Array.isArray(files) && { files }),
+      ...(typeof toBot === "object" && toBot !== null && { toBot }),
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {
-      // A routine has one question open at most: asking anew closes what an earlier run asked.
+      // Asking anew closes what an earlier run of the routine asked, unless that run is still under
+      // way beside this one, as one by hand can be.
       const older = kind === "question" && status === "open" ? state.routineQuestions(turn.id) : [];
       const closed = older.map((each): NewEvent => ({
         kind: "request.closed",

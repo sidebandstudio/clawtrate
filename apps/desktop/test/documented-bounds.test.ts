@@ -59,6 +59,8 @@ import * as setupCode from "../../../packages/core/src/setup.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
 import * as wholeReads from "../../../packages/core/src/whole-reads.ts";
+import { isId } from "../../../packages/engine/src/agents/models.ts";
+import { MODEL_TEXT_MAX_CHARS } from "../../../packages/engine/src/wire/frames.ts";
 import {
   MAX_RESULT_CHARS,
   MAX_SNAPSHOTS_IN_FLIGHT,
@@ -77,12 +79,13 @@ it("F-642: a quiet run's two minutes are registered with the app's bounds", () =
   );
 });
 
-/** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
+/** The bound at `path`: field names, `item` for a list's item, `value` for a map's, a union's tag. */
 function at(bound: Bound, path: string): Bound {
   return path.split(".").reduce((each, step) => {
     if (each.kind === "object" && each.fields[step]) return each.fields[step];
     if (each.kind === "list" && step === "item") return each.item;
     if (each.kind === "map" && step === "value") return each.value;
+    if (each.kind === "union" && each.variants[step]) return each.variants[step];
     throw new Error(`No ${step} in a ${each.kind} bound`);
   }, bound);
 }
@@ -482,6 +485,26 @@ function table(): string {
   }
   return lines.join("\n");
 }
+
+it("#6461: every catalog keeps the longest OpenCode starting model ID intact", () => {
+  // JSON escapes each unpaired surrogate as six characters.
+  const id = "\ud800".repeat(MODEL_TEXT_MAX_CHARS);
+  expect(isId(id)).toBe(true);
+  expect(isId(id + "x")).toBe(false);
+  for (const list of [
+    "accounts.models",
+    "accounts.accounts.item.models",
+    "workMachines.item.models",
+  ]) {
+    const row = at(STATE, list + ".item");
+    assert(row.kind === "union" && row.otherwise, list);
+    // Held on the agent's own pick alone, whose id is short, it adds nothing to a row's worst case.
+    expect(worstCase(row)).toBe(worstCase(row.otherwise));
+    const field = at(row, "default.startingModelId");
+    expect(worstCase(field)).toBe(JSON.stringify(id).length);
+    expect(bounds.enforce(field, id)).toBe(id);
+  }
+});
 
 describe("the documented retention bounds", () => {
   it("state each field cap and count as the code has it, one a line, sorted by name", () => {

@@ -17,7 +17,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { firstDraft, keepTyped, takeTyped } from "../src/bots/first-request.ts";
+import { saveForm, takeForm } from "../src/bots/bot-forms.ts";
+import { firstDraft } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -58,6 +59,15 @@ const model = (provider: string, name: string) => ({
   levels: [],
   defaultLevel: null,
 });
+
+/** What `agent` lists: its own pick, and on OpenCode the model that is, which a first bot is shown. */
+const picksOf = (agent: string, name: string) =>
+  agent === "opencode"
+    ? [
+        { ...model(agent, name), today: "Studio", startingModelId: "studio/standard" },
+        { ...model(agent, "Studio"), id: "studio/standard" },
+      ]
+    : [model(agent, name)];
 
 const CODEX = account("codex:codex", {
   title: "Your ChatGPT plan",
@@ -133,6 +143,9 @@ function draw(
     botHomes?: BotHome[];
     botHomeId?: string;
     canSetUp?: boolean;
+    choice?: ClawtrateState["freeModelChoice"];
+    model?: string;
+    request?: string;
     engineAgents?: EngineAgent[];
   } = {},
 ) {
@@ -153,7 +166,8 @@ function draw(
         job: "Keeps my reading list.",
         picture: null,
         account: chosen,
-        model: chosen ? "default" : null,
+        model: chosen ? (more.model ?? "default") : null,
+        request: more.request,
         effort: null,
         ...(permissions && { permissions }),
       },
@@ -169,6 +183,7 @@ function draw(
     ...(more.homes && { botHomeId: more.homes[0]!.id, botHomes: more.homes }),
     ...(botHomes && { botHomes }),
     ...(botHomeId && { botHomeId }),
+    ...(more.choice && { freeModelChoice: more.choice }),
     ...(engineAgents && { engineAgents }),
   };
   return renderToStaticMarkup(
@@ -312,6 +327,64 @@ describe("New bot on the engine", () => {
     });
   });
 
+  describe("a connected OpenCode that also lists free models", () => {
+    const open = account("opencode:opencode", { title: "OpenCode", status: "ok" });
+    const free = {
+      ...model("opencode", "Demo Free"),
+      id: "opencode/demo-free",
+      note: "Free. Its maker may use your chats.",
+    };
+    const standard = { ...model("opencode", "Studio Standard"), id: "studio/standard" };
+    const form = (options: Parameters<typeof draw>[2] = {}, starts: { id: string } = free) =>
+      draw({ engine: true, chosen: open.id }, [open], {
+        canSetUp: true,
+        accounts: {
+          models: [
+            { ...model("opencode", "OpenCode picks"), startingModelId: starts.id },
+            standard,
+            free,
+          ],
+        },
+        ...options,
+      });
+
+    it("#6461: creation and the first request wait for permission when the default is free", () => {
+      const html = form({ request: "Plan my trip." });
+      expect(html).toContain("Demo Free");
+      expect(html).toContain("may use your chats");
+      expect(html).toContain("on this Mac");
+      expect(html).toContain(">Enable free models</button>");
+      expect(create(html)).toContain("disabled");
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>Create and ask<\/button>/);
+      expect(html).toContain("Plan my trip.");
+      expect(create(form({ choice: "chosen" }))).not.toContain("disabled");
+      expect(create(form({ choice: "legacy" }))).not.toContain("disabled");
+    });
+
+    it("#6461: naming a free model also waits, and someone who cannot enable it can still choose another", () => {
+      const html = form({ model: free.id, canSetUp: false }, standard);
+      expect(html).toContain("Only the owner");
+      expect(html).not.toContain(">Enable free models</button>");
+      expect(create(html)).toContain("disabled");
+      const member = form({ model: free.id, connection: { cantRunComputer: true } }, standard);
+      expect(member).not.toContain(">Enable free models</button>");
+      expect(create(member)).toContain("disabled");
+      const connected = form({ model: standard.id });
+      expect(connected).toContain("Studio Standard");
+      expect(connected).not.toContain(">Enable free models</button>");
+      expect(create(connected)).not.toContain("disabled");
+    });
+
+    it("#6461: a model chosen before reconnect stays selected, or asks for another if it has gone", () => {
+      const html = form({ model: "studio/former" });
+      expect(html).toContain("Choose another model");
+      expect(create(html)).toContain("disabled");
+      const ready = form({}, standard);
+      expect(ready).toContain("Studio Standard");
+      expect(create(ready)).not.toContain("disabled");
+    });
+  });
+
   it("#5467: an OpenCode no bot runs on yet can't be chosen, and the line under Create says why", () => {
     const list = [
       CODEX,
@@ -337,7 +410,7 @@ describe("New bot on the engine", () => {
         asksNotYet: true,
       }),
     ];
-    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const models = { accounts: { models: picksOf("opencode", "OpenCode picks") } };
     const FREE =
       "It can change or delete files and run commands on this Mac without checking with you.";
     const FACT = "Asking before changes doesn&#x27;t work with OpenCode on Windows yet.";
@@ -448,6 +521,10 @@ describe("New bot on the engine", () => {
         getItem: (key: string) => storage.get(key) ?? null,
         setItem: (key: string, value: string) => void storage.set(key, value),
         removeItem: (key: string) => void storage.delete(key),
+        key: (at: number) => [...storage.keys()][at] ?? null,
+        get length() {
+          return storage.size;
+        },
       });
       const agents = ["codex", "claude", "opencode", "kiro", "copilot"];
       const cases = [
@@ -459,16 +536,21 @@ describe("New bot on the engine", () => {
           for (const permissions of ["ask", "full"] as const) {
             const at = `${agent}-${windows}-${first}-${permissions}`;
             // Kept by one start for its engine, and read by the next, which never opened it.
-            keepTyped({ name: first ? "Juniper" : "", permissions }, "before");
-            const kept = storage.get("clawtrate.draft.kept/engine:before|new-bot");
+            const id = `${at}-form`;
+            saveForm("before", { id, name: first ? "Juniper" : "", permissions });
+            const kept = storage.get(`clawtrate.draft.kept/engine:before|new-bot|${id}`);
             expect(kept !== undefined, at).toBe(permissions === "ask");
-            if (kept) storage.set(`clawtrate.draft.kept/engine:${at}|new-bot`, kept);
-            const again = first ? undefined : takeTyped(at)?.permissions;
+            if (kept)
+              storage.set(
+                `clawtrate.draft.kept/engine:${at}|new-bot|${id}-next`,
+                kept.replace(id, `${id}-next`),
+              );
+            const again = first ? undefined : takeForm(at)?.permissions;
             const html = draw(
               { engine: true, first, chosen: first ? null : `${agent}:x`, permissions: again },
               [account(`${agent}:x`, { title: "Plan", ...(windows && { asksNotYet: true }) })],
               {
-                accounts: { readOn: { ...READ, gatewayId: at }, models: [model(agent, "Picks")] },
+                accounts: { readOn: { ...READ, gatewayId: at }, models: picksOf(agent, "Picks") },
                 connection: { gatewayId: at, computer: windows ? "this PC" : "this Mac" },
               },
             );
@@ -504,7 +586,7 @@ describe("New bot on the engine", () => {
         status: "ok",
         programNeeds,
       });
-    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const models = { accounts: { models: picksOf("opencode", "OpenCode picks") } };
     const ASKS = "Update OpenCode on this Mac to use Ask before changes.";
 
     it("#5467: for any bot, it can't be chosen, and the line under Create says why", () => {

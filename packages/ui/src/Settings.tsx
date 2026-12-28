@@ -43,6 +43,7 @@ import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
 import { useLanguages } from "./speech-languages.ts";
 import { useSpokenReplies } from "./call-offered.ts";
+import { isMembers } from "./access.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
@@ -297,7 +298,7 @@ export function Settings({
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
   // Connections: for the engine's owner, with an account or a service there, or a way to add one;
-  // for anyone, with T3 Code there.
+  // for a Member, to say who connects one; for anyone, with T3 Code there.
   const known = useClawtrateState();
   const { connections: google, serviceLinks } = known;
   const t3Code = useT3Code(known);
@@ -318,7 +319,7 @@ export function Settings({
   const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
     people: known.people !== undefined,
-    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet,
+    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet || isMembers(connection),
     computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),

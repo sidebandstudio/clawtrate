@@ -10,7 +10,7 @@ import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
-import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import { providerName, ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
@@ -1080,7 +1080,9 @@ function RunEndingCard({
       (onePlan && run.error?.kind === "auth-required"))
   ) {
     const where = ranAt ?? "this computer";
-    const name = AGENT_FACTS[agent].name;
+    // A sign-in is one subscription's: named as Settings names it, for the one the run ran on.
+    const ran = missing || there !== undefined ? undefined : ranOn(run, accounts.accounts);
+    const name = ran ? providerName(ran, accounts.accounts) : AGENT_FACTS[agent].name;
     // Ready only by a look that ended after the turn did: an earlier one said ready before it failed.
     const look = programs.engineAgents?.find((each) => each.agent === agent);
     const plan =

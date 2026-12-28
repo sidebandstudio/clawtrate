@@ -24,8 +24,8 @@ const ask = (question: string): ScriptStep => ({
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 /** Works on until it is stopped. */
 const works: ScriptStep = { type: "pause", ms: 1 };
-const scripted = (turns: ScriptStep[][]) =>
-  new ScriptedAgent({ turns, clock: { sleep: () => new Promise(() => {}) } });
+const scripted = (turns: ScriptStep[][], sleep = () => new Promise<void>(() => {})) =>
+  new ScriptedAgent({ turns, clock: { sleep } });
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
   for (;;) {
@@ -39,10 +39,12 @@ async function hourly(
   sessions: ScriptStep[][][],
   target: "new-task" | "one-task" = "new-task",
   options: Partial<StartEngineOptions> = {},
+  /** What each session's pauses wait for; without one, they never end. */
+  sleeps: (() => Promise<void>)[] = [],
 ) {
   const clock = manualClock();
   clock.jump(Date.UTC(2026, 11, 21, 9, 0));
-  let agents = sessions.map(scripted);
+  let agents = sessions.map((turns, at) => scripted(turns, sleeps[at]));
   let opened = 0;
   const adapter = {
     kind: "scripted",
@@ -61,7 +63,7 @@ async function hourly(
   /** Starts the engine again on the same home, with these sessions from then on. */
   const restart = async (next: ScriptStep[][][]) => {
     await engine.close();
-    agents = next.map(scripted);
+    agents = next.map((turns) => scripted(turns));
     opened = 0;
     engine = await start();
     peer = await owner(engine.port);
@@ -134,7 +136,7 @@ async function hourly(
       answer: given,
     });
   };
-  return { clock, botId, checkInId, command, runs, row, shows, answer, agents, restart };
+  return { clock, botId, checkInId, command, runs, told, row, shows, answer, agents, restart };
 }
 
 /** What the bot said in the first run's chat. */
@@ -391,4 +393,76 @@ it("#5349: with every place for runs taken, a run still gives way, and the next 
   await e.shows([ended, { ...done, turn: "running", said: [] }]);
   await e.command("turn.stop", { turnId: turns[0] });
   await e.shows([ended, done]);
+});
+
+/** Asks as its agent's own program does: no later run ends it. */
+const own = (prompt: string): ScriptStep => ({ type: "ask", id: prompt, kind: "question", prompt });
+const RUN_NOW = "Which day?";
+const PLANNED = "Which notes?";
+
+it.each([
+  ["ask_question", ask],
+  ["its program", own],
+] as const)(
+  "#6701: a question of a run by hand and one of the planned run beside it both stay, asked with %s in either order",
+  async (_, asks) => {
+    for (const handFirst of [true, false]) {
+      const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const pause: ScriptStep = { type: "pause", ms: 1 };
+      const e = await hourly(
+        [[[pause, asks(RUN_NOW), say("Done.")]], [[pause, asks(PLANNED), say("Sorted.")]]],
+        "new-task",
+        {},
+        gates.map((gate) => () => gate.promise),
+      );
+      e.clock.advance(HOUR - MINUTE);
+      await e.command("checkin.run", { checkInId: e.checkInId });
+      const works = { status: "sent", turn: "running", said: [], asked: [] };
+      await e.shows([works]);
+      e.clock.advance(MINUTE);
+      await e.shows([works, works]);
+      const [first, second] = handFirst ? [0, 1] : [1, 0];
+      gates[first]!.resolve();
+      await e.shows(handFirst ? [waiting, works] : [works, waiting]);
+      gates[second]!.resolve();
+      await e.shows([waiting, waiting]);
+      // Each answer still reaches the run that waits for it.
+      const [hand, planned] = await e.runs();
+      await e.answer(hand!, { text: "Monday." });
+      await e.answer(planned!, { text: "Blue." });
+      const answered = { status: "sent", turn: "done", asked: ["answered"] };
+      await vi.waitFor(async () => {
+        const rows = (await e.runs()).map(e.told);
+        expect(rows).toMatchObject([answered, answered]);
+        expect(rows.map(({ said }) => said.at(-1))).toEqual(["Done.", "Sorted."]);
+      });
+    }
+  },
+);
+
+it("#6701: a run by hand that already waits for its program's answer keeps it as the planned run asks", async () => {
+  const e = await hourly([[[own(RUN_NOW), say("Done.")]], [[ask(PLANNED), say("Sorted.")]]]);
+  e.clock.advance(HOUR - MINUTE);
+  await e.command("checkin.run", { checkInId: e.checkInId });
+  await e.shows([waiting]);
+  e.clock.advance(MINUTE);
+  await e.shows([waiting, waiting]);
+  await e.answer((await e.runs())[0]!, { text: "Monday." });
+  await e.shows([{ status: "sent", turn: "done", said: ["Done."], asked: ["answered"] }, waiting]);
+});
+
+it("#6701: a run by hand that only waits for an answer still gives way, also while it finishes", async () => {
+  for (const finishes of [say("Done."), works]) {
+    const e = await hourly([[[ask(RUN_NOW), finishes]], [[ask(PLANNED), say("Sorted.")]]]);
+    e.clock.advance(HOUR - MINUTE);
+    await e.command("checkin.run", { checkInId: e.checkInId });
+    await e.shows([waiting]);
+    e.clock.advance(MINUTE);
+    const ended =
+      finishes === works
+        ? { turn: "running", said: [LEFT_OPEN] }
+        : { turn: "done", said: [LEFT_OPEN, "Done."] };
+    // It waits for no answer any more, so its question closes as the planned run asks.
+    await e.shows([{ status: "sent", asked: ["closed"], ...ended }, waiting]);
+  }
 });

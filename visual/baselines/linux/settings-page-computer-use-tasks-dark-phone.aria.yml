@@ -42,9 +42,9 @@
   - group "Tasks allowed without asking":
     - heading "Tasks allowed without asking" [level=4]
     - text: Rotate the logs on every machine in the rack before the disks fill up again Otto may use this Mac in this task.
-    - button "Remove access from Rotate the logs on every machine in the rack before the disks fill up again": Remove
+    - button "Remove access from Rotate the logs on every machine in the rack before the disks fill up again, Otto": Remove
     - text: Disk almost full on the media box Otto may use this Mac in this task.
-    - button "Remove access from Disk almost full on the media box": Remove
+    - button "Remove access from Disk almost full on the media box, Otto": Remove
   - group "During a session":
     - heading "During a session" [level=4]
     - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.

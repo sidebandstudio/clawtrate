@@ -12,9 +12,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { roleRefusal } from "../../engine/src/devices/roles.ts";
 import { ENGINE_NOT_AVAILABLE } from "../src/NotAvailable.tsx";
-import { costNote, Status, unread, USAGE_REFUSED } from "../src/settings/UsagePage.tsx";
+import { costNote, Report, Status, unread, USAGE_REFUSED } from "../src/settings/UsagePage.tsx";
 import {
   bucketName,
+  costOnlyLine,
   countedFromLine,
   drawnLines,
   limitColumns,
@@ -31,6 +32,7 @@ import {
   valueText,
   windowTitle,
   type ChartLine,
+  type UsageReportInput,
 } from "../src/settings/usage-chart.ts";
 import { providerName, providerPlan } from "../src/bots/runs-on-words.ts";
 import { apiEquivalent, priceOf, PRICE_SOURCES, PRICES } from "../src/usage/prices.ts";
@@ -86,6 +88,7 @@ describe("#4655: API prices", () => {
     expect(costNote(0.931)).toBe("Not a bill · Prices cover 93% of tokens");
     expect(costNote(0.001)).toBe("Not a bill · Prices cover 1% of tokens");
     expect(costNote(1)).toBe("Not a bill");
+    expect(costNote(0)).toBe("Not a bill · Prices cover 0% of tokens");
   });
 
   it("#4655: a cost the program reported is used as it is, and only the rest is priced", () => {
@@ -133,6 +136,84 @@ const history = (rows: UsageHistoryRow[], more: Partial<UsageHistory> = {}): Usa
 const all = { figure: "total", grouping: "account", accounts: null } as const;
 
 describe("#4655: what isn't known is never 0", () => {
+  function shown(used: UsageHistory, input: UsageReportInput = all) {
+    const report = usageReport(used, input);
+    return renderToStaticMarkup(
+      createElement(Report, {
+        report,
+        history: used,
+        at: Date.now(),
+        figure: input.figure,
+        setFigure: () => {},
+        grouping: input.grouping,
+        setGrouping: null,
+        chosen: input.accounts !== null,
+        onAll: () => {},
+        lines: drawnLines(
+          report.lines,
+          (line) => line.key,
+          () => 1,
+        ),
+        onLegend: null,
+        zone: "UTC",
+      }),
+    );
+  }
+
+  it("#6504: a cut keeps the reported totals and marks the omitted days on the page and chart", () => {
+    const used = history([row({ bucket: 2 })], { cut: 2000 });
+    const report = usageReport(used, all);
+    expect(report.lines[0]).toMatchObject({
+      total: 1_000_000,
+      values: [null, null, 1_000_000],
+      missing: ["omitted", "omitted", null],
+    });
+    expect(report.bots[0]!.missing).toEqual(report.lines[0]!.missing);
+    const page = shown(used);
+    expect(page).toContain("Partial totals. The first 2 days are missing from this range.");
+    expect(page).toContain("<b>1M</b>");
+    expect(page).toContain("<b>$2.00</b>");
+    expect(page).toContain('data-testid="usage-chart"');
+
+    const zero = { read: 0, reread: 0, written: 0 };
+    const paid = row({ bucket: 2, costOnly: 1, tokens: zero, costed: { usd: 0.37, tokens: zero } });
+    const partial = shown(history([paid], { cut: 2000, ran: true }));
+    expect(partial).toContain("Partial totals");
+    expect(partial).toContain("<b>$0.37</b>");
+    expect(partial.match(/<b>–<\/b>/g)).toHaveLength(2);
+  });
+
+  it("#6504: when the newest hour cannot fit, even an older engine shows no zero or empty history", () => {
+    for (const engine of [{ ran: true }, {}]) {
+      const used = history([], { ...engine, range: "24h", cut: 3000 });
+      expect(usageReport(used, all).none).toEqual({
+        total: "omitted",
+        cached: "omitted",
+        cost: "omitted",
+      });
+      const page = shown(used);
+      expect(page.match(/<b>–<\/b>/g)).toHaveLength(3);
+      expect(page).toContain("Usage unavailable");
+      expect(page).toContain("Even the latest hour has too much data to show.");
+      expect(page).not.toMatch(/No recorded usage|Nothing used yet|usage-chart|usage-view-data/);
+    }
+  });
+
+  it("#6504: a filter with no rows after a cut cannot rule out earlier usage", () => {
+    const used = history([row({ bucket: 2 })], { cut: 1000, ran: true });
+    for (const input of [
+      { ...all, bot: "b" },
+      { ...all, accounts: ["other"] },
+    ]) {
+      const page = shown(used, input);
+      expect(page.match(/<b>–<\/b>/g)).toHaveLength(3);
+      expect(page).toContain("The first day is missing from this range.");
+      expect(page).not.toContain("No recorded usage");
+    }
+    expect(shown(history([]))).toContain("No recorded usage");
+    expect(shown(history([], { ran: false }))).toContain("Nothing used yet");
+  });
+
   it("#4655: a day whose runs reported nothing is a gap; a day with no runs is 0", () => {
     const { lines, none } = usageReport(history([row({}), row({ bucket: 1, ...silent })]), all);
     expect(lines[0]!.values).toEqual([1_000_000, null, 0]);
@@ -175,6 +256,64 @@ describe("#4655: what isn't known is never 0", () => {
     const { none, lines } = usageReport(history([row(silent)]), { ...all, figure: "cost" });
     expect(none).toEqual({ total: "unreported", cost: "unreported", cached: "unreported" });
     expect(lines[0]).toMatchObject({ total: null, none: "unreported" });
+  });
+
+  it("#6504: a cost with no tokens leaves the tokens unknown and keeps the cost; tokens of 0 are 0", () => {
+    const none = { read: 0, reread: 0, written: 0 };
+    const costed = { usd: 0.37, tokens: none };
+    const paid = { agent: "opencode", model: null, tokens: none, costed };
+    const alone = history([row({ ...paid, costOnly: 1 })]);
+    const total = usageReport(alone, all);
+    expect(total.none).toEqual({ total: "unreported", cached: "unreported", cost: null });
+    expect(total.lines[0]).toMatchObject({ total: null, none: "unreported", values: [null, 0, 0] });
+    expect(total.bots[0]).toMatchObject({ total: null, none: "unreported" });
+    expect(usageReport(alone, { ...all, figure: "cached" }).lines[0]!.total).toBeNull();
+    const cost = usageReport(alone, { ...all, figure: "cost" });
+    expect(cost.cost).toEqual({ usd: 0.37, covered: 1 });
+    expect(cost.lines[0]).toMatchObject({ total: 0.37, none: null, values: [0.37, 0, 0] });
+
+    const zero = usageReport(history([row(paid)]), all);
+    expect(zero.none).toEqual({ total: null, cached: null, cost: null });
+    expect(zero.lines[0]).toMatchObject({ total: 0, none: null, values: [0, 0, 0] });
+    expect(zero.cost).toEqual({ usd: 0.37, covered: 1 });
+  });
+
+  it("#6504: a cost with no tokens is a gap on its own day, and beside tokens the tokens stay", () => {
+    const none = { read: 0, reread: 0, written: 0 };
+    const elm = { tokens: { read: 29, reread: 7, written: 5 } };
+    const alone = { tokens: none, costOnly: 1, costed: { usd: 0.37, tokens: none } };
+    const used = history([
+      row({ ...elm, bucket: 0 }),
+      row({ ...alone, bucket: 0, model: null }),
+      row({ ...alone, bucket: 1, model: null }),
+      row({ ...silent, bucket: 2 }),
+    ]);
+    const { lines, none: why } = usageReport(used, all);
+    expect(lines[0]).toMatchObject({
+      values: [41, null, null],
+      missing: [null, "unreported", "unreported"],
+      total: 41,
+      none: null,
+    });
+    expect(why).toEqual({ total: null, cached: null, cost: null });
+    // One that gave nothing and one that gave a cost alone: no tokens, and still the cost.
+    const both = usageReport(history([row(silent), row({ ...alone, model: null })]), all);
+    expect(both.none).toEqual({ total: "unreported", cached: "unreported", cost: null });
+    // Beside tokens with no price, the cost stands and says that it covers none of them.
+    const other = usageReport(
+      history([row({ ...alone, model: null }), row({ model: "unlisted" })]),
+      all,
+    );
+    expect(other.cost).toEqual({ usd: 0.37, covered: 0 });
+  });
+
+  it("#6504: the page says how many runs gave a cost and no tokens", () => {
+    expect(costOnlyLine(1)).toBe(
+      "1 run reported a cost but no tokens, so it isn't in the token figures.",
+    );
+    expect(costOnlyLine(1200)).toBe(
+      "1,200 runs reported a cost but no tokens, so they aren't in the token figures.",
+    );
   });
 
   it("#4655: with no runs at all the figures are 0, which is known", () => {

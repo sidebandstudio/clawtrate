@@ -192,6 +192,12 @@ export interface Message {
     plan?: { id: string; name: string; until: number };
   };
   /**
+   * On the line that says its bot scheduled a routine for itself: that routine by its id, and what
+   * was saved then, whatever has become of it since. `turnId`: the run that did. Separate from
+   * `line`, as `missedRun` is.
+   */
+  routineMade?: RoutineMade;
+  /**
    * On the line that says its bot has used its runs for the day: how many those were. Separate from
    * `line`, as `missedRun` is.
    */
@@ -824,6 +830,23 @@ export const EXCHANGE_PAGE = 50;
  */
 export const EXCHANGE_PAGE_BYTES = 200_000;
 
+/** A routine as its bot saved it with `schedule_check_in` (`Message.routineMade`). */
+export interface RoutineMade {
+  checkInId: string;
+  turnId?: string;
+  name: string;
+  /** As the check-in keeps it. */
+  schedule:
+    | { kind: "once"; at: number }
+    | { kind: "every"; ms: number; anchor: number }
+    | { kind: "cron"; expression: string; timeZone: string };
+  /** What it is sent at each run, whole. */
+  text: string;
+  /** Each run goes to a new task, not to the one it was scheduled in. */
+  newTask?: true;
+  firstRunAt: number;
+}
+
 /** How much of a bot team's open chat a bot is given with a request made there. */
 export interface ChatGiven {
   kind: "team-chat-given";
@@ -833,6 +856,17 @@ export interface ChatGiven {
   left: number;
   /** There are older ones still, not counted. */
   more?: true;
+}
+
+/** How much of the chat a bot's message is sent from would go with it (`AgentRequest.toBot`). */
+export interface ChatGoing {
+  /** How many messages, the newest. */
+  messages: number;
+  /**
+   * Not all of it: earlier ones stay behind, for their size or number or as that bot was given them
+   * before, or a long one goes shortened.
+   */
+  part?: true;
 }
 
 /** Where a message stands in the exchange: when it was sent, then the order they were made in. */
@@ -2417,6 +2451,12 @@ export interface AgentRequest {
    * finds them in `prompt`, or is offered no yes when they don't fit there.
    */
   files?: AskedFile[];
+  /**
+   * On the engine's card for a message to another bot: what goes with it besides its text and
+   * `files`, as it was when it asked. A yes sends nothing of the chat that isn't said here. Its
+   * `prompt` says it too, for an app from before this. None on any other card.
+   */
+  toBot?: { chat?: ChatGoing };
   /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
   answeredBy?: PersonShown;
   /**
@@ -2597,6 +2637,38 @@ export const isKnown = (value: unknown): value is KnownAgent =>
 
 /** Why a request naming a known agent this engine does not offer yet is refused. */
 export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
+
+/**
+ * What a person saw a bot would run on, sent as one choice: `reviewed` in `bot.create` and in the
+ * `bot.update` that moves a bot, and each source's value in `import.start`'s `agent` map. The engine
+ * makes or moves the bot on exactly this, or refuses and says what changed (`bots/reviewed.ts`).
+ */
+export interface ReviewedStart {
+  /** The computer, by its engine's id. */
+  engine: string;
+  agent: BotAgent;
+  subscription: string;
+  /**
+   * The whole id. Null for the agent's own pick where it needs none chosen, and for one that does
+   * (`CHOICE_REQUIRED`) only while its list named none.
+   */
+  model: string | null;
+  effort: string | null;
+  permissions: "full" | "ask";
+  /** The model's `note`, as shown. */
+  note?: string;
+  /** The person typed the id: the list didn't have it. */
+  unlisted?: true;
+}
+
+/** Ends each refusal of a choice that is gone or changed: an app then offers to look again. */
+export const REVIEW_AGAIN = "Look again before you choose.";
+
+/** Why no new bot is made on OpenCode by its name alone: its own pick can be a free model. */
+export const NOT_REVIEWED = `Nobody was shown the model this bot would start on. ${REVIEW_AGAIN}`;
+
+/** Why a bot already here as its import started isn't made anew: it was removed since. */
+export const REMOVED_SINCE = `The bot that was here was removed since. ${REVIEW_AGAIN}`;
 
 /** Why Undo of an import leaves a chat it added: something was written in it since. */
 export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
@@ -2815,7 +2887,7 @@ export interface MemoryCut {
 
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
-  /** The same while its file and text stay the same: what `bot.memory.item` names. */
+  /** The same while it stays the same item with the same text: what `bot.memory.item` names. */
   id: string;
   /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
   revision?: string;
@@ -2834,7 +2906,21 @@ export interface MemoryEntry {
   source: MemorySource;
   /** When it was last saved, or, from "earlier", when its file last changed. */
   updatedAt: number;
+  /**
+   * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
+   * edit and a removal hold it to. Missing only on one the engine hasn't taken in yet.
+   */
+  entryId?: string;
 }
+
+/**
+ * What `bot.memory.remembered` answers (#6687): the item one call of `remember` saved, as it is now,
+ * `changed` when it reads otherwise than when it was saved; `gone` once it was removed; `unknown`
+ * where the engine can't tell which it is, as for a call from before it kept that.
+ */
+export type RememberedEntry =
+  | { state: "here"; entry: MemoryEntry; changed?: true }
+  | { state: "gone" | "unknown" };
 
 /**
  * One labelled piece of the text a bot's session opens with: the pieces, in order, are that text.
@@ -2879,8 +2965,9 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
-    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    /** As listed with it (`MemoryEntry`): Remove takes this very item, and no other. */
     revision?: string;
+    entryId?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;
@@ -3629,6 +3716,8 @@ export interface EngineSettings {
    * their chats there. Absent until then.
    */
   freeModels?: true;
+  /** The engine accepts settings.set with resetFreeModels for this saved choice. */
+  canResetFreeModels?: true;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */
@@ -3914,6 +4003,11 @@ export interface UsageBucketRow {
   runs: number;
   /** Of `runs`, those whose program said what they used: `tokens` sums these alone. */
   counted: number;
+  /**
+   * Of `counted`, those whose program gave a cost and no tokens: what they used in tokens is not
+   * known, and `tokens` has nothing of them. Not there when none did, nor from an older engine.
+   */
+  costOnly?: number;
   /** Of `counted`, those known to have used more than their program said. */
   partly: number;
   /**
@@ -4380,6 +4474,8 @@ export interface Shell {
   you?: PersonShown;
   /** With a team, to a Member and any device that is nobody's: no bot is made from here. */
   cantMakeBots?: true;
+  /** It holds a bot to what the person saw (`ReviewedStart`); absent from an engine before that. */
+  reviewsStarts?: true;
   /**
    * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
    * refused every other change. Its app offers none.
@@ -4778,7 +4874,9 @@ export interface LivePiece {
 }
 
 export const ENGINE_PROTOCOL = 1;
-const MAX_NAME_CHARS = 256;
+export const MAX_NAME_CHARS = 256;
+/** An answer to a read longer than this is not sent; the client is told it is too large. */
+export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 /**
  * `owner`: only the owner's secret gives it; a device session never has it. `work`: only a work

@@ -34,6 +34,7 @@ import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
@@ -306,7 +307,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
  * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
- * `accountsClosed`, `stopAsking` and the files a yes would send.
+ * `accountsClosed`, `stopAsking`, and the files and the part of the chat a yes would send.
  */
 function keptDetails(
   json: unknown,
@@ -325,11 +326,12 @@ function keptDetails(
   | "t3Code"
   | "stopAsking"
   | "files"
+  | "toBot"
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
+  const { unanswered, byOwner, t3Code, stopAsking, files, toBot, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -344,6 +346,7 @@ function keptDetails(
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
     ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
+    ...(toBot != null ? { toBot: toBot as NonNullable<AgentRequest["toBot"]> } : {}),
   };
 }
 
@@ -351,7 +354,7 @@ function keptDetails(
 function detailsJson(payload: Record<string, unknown>): string | null {
   const { action, text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files } =
     payload;
-  const { address } = payload;
+  const { address, toBot } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -367,6 +370,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
+    toBot,
   };
   const json = JSON.stringify(kept);
   return json === "{}" ? null : json;
@@ -698,14 +702,22 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
         .all(taskId)
         .map(toRequest),
+    // A run still under way keeps its question (#6701), unless it gave way: the planned run it gave
+    // way to names it as `ends`, in the event of the id the scheduler fired that one under.
     routineQuestions: (turnId) =>
       db
         .prepare(
           `SELECT requests.* FROM turns JOIN messages ON messages.id = turns.message_id
              JOIN check_in_runs AS runs ON runs.check_in_id = messages.check_in_id
              JOIN requests ON requests.turn_id = runs.turn_id
+             JOIN turns AS asked ON asked.id = runs.turn_id
            WHERE turns.id = ?1 AND requests.turn_id <> ?1 AND requests.status = 'open'
-             AND requests.kind = 'question' ORDER BY requests.rowid`,
+             AND requests.kind = 'question' AND (asked.status <> 'running' OR EXISTS (
+               SELECT 1 FROM check_in_runs AS next JOIN events ON events.command_id =
+                 '${REPORT_ID_PREFIX}checkin:' || next.check_in_id || ':' || next.slot
+               WHERE next.check_in_id = runs.check_in_id AND events.kind = 'checkin.ran'
+                 AND json_extract(events.payload_json, '$.ends') = runs.turn_id))
+           ORDER BY requests.rowid`,
         )
         .all(turnId)
         .map(toRequest),

@@ -37,6 +37,26 @@ const earlier = (me: Peer) => ({
 });
 
 describe("OpenCode's free models, on the engine", () => {
+  it("#6461: the computer remembers a choice and can be asked again only from a screen of that computer", async () => {
+    const { me } = await task();
+    await expect(me.apply({ type: "useFreeModels", stamp: earlier(me) })).rejects.toThrow(
+      CHANGED_WHILE_CHOOSING,
+    );
+    expect(frames(me, "settings.set")).toHaveLength(0);
+    await me.apply({ type: "useFreeModels", stamp: stamp(me.client) });
+    await until(me.client, (state) => state.freeModelChoice === "chosen");
+    await expect(me.apply({ type: "resetFreeModels", stamp: earlier(me) })).rejects.toThrow(
+      CHANGED_WHILE_CHOOSING,
+    );
+    expect(frames(me, "settings.set")).toHaveLength(1);
+    await me.apply({ type: "resetFreeModels", stamp: stamp(me.client) });
+    await until(me.client, (state) => state.freeModelChoice === undefined);
+    expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
+      { freeModels: true },
+      { resetFreeModels: true },
+    ]);
+  });
+
   it("#5467: choosing them is the engine's setting, and then its agents are looked at afresh", async () => {
     const { me } = await task();
     const before = frames(me, "agents.look").length;

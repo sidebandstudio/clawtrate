@@ -1,0 +1,272 @@
+// Who a message goes to in a bot team's chat, through the real composer on a real engine: which bots
+// "@" says are outside the team, and the names of the message box and Send, both ways a team shares
+// its messages. Each bot's scripted agent keeps what it was given, so a check reads who got what.
+import { mkdirSync } from "node:fs";
+import { basename } from "node:path";
+import { createElement, type ComponentProps } from "react";
+import { beforeAll, describe, expect, it } from "vitest";
+import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import type { BotTeam } from "@clawtrate/core";
+import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { Composer } from "../src/Composer.tsx";
+import { ThreadLinksContext } from "../src/ThreadLink.tsx";
+import {
+  act,
+  bridgeFor,
+  create,
+  setUpRailWorld,
+  storage,
+  waitUntil,
+  type Renderer,
+} from "./rail-harness.ts";
+
+setUpRailWorld();
+// Its names can be read one by one, as a browser's can.
+beforeAll(() => {
+  Object.defineProperties(localStorage, {
+    length: { get: () => storage.size },
+    key: { value: (at: number) => [...storage.keys()][at] ?? null },
+  });
+});
+
+/** What a part of the page reads as, with what its components draw. */
+const readAs = (node: unknown): string =>
+  typeof node === "string" ? node : (node as { children: unknown[] }).children.map(readAs).join("");
+
+type Route = BotTeam["route"];
+const ROUTES: Route[] = ["lead", "open"];
+const EARLIER = "The order reference is QX-7731.";
+const WORDS = "How many labels are left?";
+const NOT_HERE = "Not in this team";
+
+/** Agents that say one thing each turn, and keep what each bot's turn was given, by its folder. */
+function listening(given: Record<string, string[]>): AgentAdapter {
+  return {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    async openSession(input) {
+      mkdirSync(input.cwd, { recursive: true });
+      const turns: ScriptStep[][] = [];
+      const session = await new ScriptedAgent({ turns }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn: (turn) => {
+          (given[basename(input.cwd)] ??= []).push(`${turn.context ?? ""}\n${turn.text}`);
+          turns.push([{ type: "say", pieces: ["Noted."] }]);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+}
+
+/** Lark leads Moss, Reed is in no team, and Lark was already told something in the team's chat. */
+async function shop(route: Route) {
+  const given: Record<string, string[]> = {};
+  const { address } = await engine([], { agents: new Map([["codex", listening(given)]]) });
+  const me = await peer(address);
+  const lark = await bot(me, "Lark");
+  const moss = await bot(me, "Moss");
+  const reed = await bot(me, "Reed");
+  const members = [lark, moss].map((botId) => ({ botId, role: "" }));
+  const team = { name: "Parcel", goal: "", example: "", leadBotId: lark, route };
+  const { teamId } = await me.apply({
+    ...{ type: "createBotTeam", team: { ...team, members }, stamp: stamp(me.client) },
+  });
+  const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+  await me.apply({
+    ...{ type: "sendMessage", key, text: EARLIER, mode: "auto", attachmentIds: [] },
+  });
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+  /** The team with these bots from now on; the chat keeps the ones it began with. */
+  const now = (botIds: string[]) => {
+    const { revision } = me.client.state.botTeams!.find((each) => each.id === teamId)!;
+    return me.apply({
+      ...{ type: "updateBotTeam", teamId, revision, stamp: stamp(me.client) },
+      team: { ...team, members: botIds.map((botId) => ({ botId, role: "" })) },
+    });
+  };
+  return { me, key, teamId, lark, moss, reed, given, now };
+}
+type Shop = Awaited<ReturnType<typeof shop>>;
+
+/** The team chat's message box as the conversation draws it. */
+function boxOf({ me, key, teamId, lark }: Shop, more: { inTeam?: false } = {}) {
+  const said: string[] = [];
+  const how: Partial<ComponentProps<typeof Composer>> = {};
+  const Here = () => {
+    const state = useClawtrateState();
+    const team = state.botTeams!.find((each) => each.id === teamId)!;
+    const { teamChat } = state.tasksByBot[lark]!.find((task) => task.key === key)!;
+    const composer = createElement(Composer, {
+      bot: state.bots.find((each) => each.id === lark)!,
+      gateway: `engine:${key}`,
+      gatewayId: state.connection.gatewayId,
+      taskKey: key,
+      transcript: state.transcripts[key],
+      connected: true,
+      notesHost: {} as HTMLElement,
+      notices: [],
+      needsYou: null,
+      onReview() {},
+      onNotice() {},
+      onDismissNotice() {},
+      onClearNotices() {},
+      onAnnounce: (words: string) => void said.push(words),
+      focusRef: { current: null },
+      limits: null,
+      canAnswer: true,
+      team:
+        more.inTeam === false
+          ? null
+          : {
+              ...{ name: team.name, atWork: teamChat!.atWork },
+              members: team.members.map((member) => member.botId),
+              open: teamChat!.route === "open" ? { botIds: teamChat!.botIds, empty: false } : null,
+            },
+      ...how,
+    });
+    const value = { gatewayId: null, tasks: [], open() {}, bot: () => null, engine: true };
+    return createElement(ThreadLinksContext.Provider, { value }, composer);
+  };
+  const drawn = () =>
+    createElement(BridgeProvider, { bridge: bridgeFor(me), children: createElement(Here) });
+  let tree: Renderer;
+  const byId = (id: string) => tree.root.findAllByProps({ "data-testid": id })[0];
+  const field = () => byId("composer-input")!.props;
+  const row = (name: string) => tree.root.findAllByProps({ "data-name": name })[0];
+  const box = {
+    said,
+    open: () => act(() => void (tree = create(drawn()))),
+    leave: () => act(() => tree.unmount()),
+    /** Draws it again with these, as a connection that comes or goes does. */
+    async as(next: Partial<ComponentProps<typeof Composer>>) {
+      Object.assign(how, next);
+      await act(() => tree.update(drawn()));
+    },
+    text: () => field().value,
+    /** What the empty field shows, what it is called, and what Send is called and shows. */
+    names: () => {
+      const { "aria-label": send, title } = byId("send")!.props;
+      return [field().placeholder, field()["aria-label"], send, title];
+    },
+    line: () => (byId("hand-to") ? readAs(byId("hand-to")!) : null),
+    type: (value: string) =>
+      act(() =>
+        (field().onChange as (event: unknown) => void)({
+          target: { value, selectionStart: value.length },
+        }),
+      ),
+    press: (key: string) =>
+      act(async () => {
+        const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange() {} };
+        const event = { key, preventDefault() {}, stopPropagation() {}, currentTarget };
+        const nativeEvent = { isComposing: false };
+        (field().onKeyDown as (event: unknown) => void)({ ...event, nativeEvent });
+      }),
+    /** The bots "@" lists, each as it reads. */
+    async listed(query: string, first: string, before = "") {
+      await box.type(`${before}@${query}`);
+      await waitUntil(() => row(first) !== undefined, `${first} in the @ list`);
+      return tree.root.findAllByProps({ "data-kind": "bot" }).map((each) => readAs(each));
+    },
+    async choose(name: string) {
+      await box.listed(name, name);
+      await act(() => (row(name)!.props.onClick as () => void)());
+    },
+    /** The chip's own way back to the lead. */
+    clear: () =>
+      act(() =>
+        (
+          tree.root
+            .findAllByProps({ className: "chip-remove" })
+            .find((each) => String(each.props["aria-label"]).startsWith("Send to"))!.props
+            .onClick as () => void
+        )(),
+      ),
+  };
+  return box;
+}
+
+describe('which bots "@" says are outside the team (#6678)', () => {
+  it("#6678: Through the lead, @ marks a bot outside the team, also when filtered by name, and a teammate reads as before", async () => {
+    const box = boxOf(await shop("lead"));
+    await box.open();
+    expect(await box.listed("", "Reed")).toEqual(["@MossBot", `@Reed${NOT_HERE}`]);
+    expect(await box.listed("Re", "Reed")).toEqual([`@Reed${NOT_HERE}`]);
+    expect(await box.listed("Mo", "Moss")).toEqual(["@MossBot"]);
+    // Named later in the words, for the lead to read, it is marked the same.
+    expect(await box.listed("Re", "Reed", "Ask ")).toEqual([`@Reed${NOT_HERE}`]);
+    await box.leave();
+  });
+
+  it("#6678: the bot chosen from outside the team is said to be, before Send and after coming back, and gets that message alone", async () => {
+    const world = await shop("lead");
+    const box = boxOf(world);
+    await box.open();
+    await box.choose("Reed");
+    await box.type(WORDS);
+    const line =
+      "Reed isn't in this team. Only this message goes to Reed. Lark reads it on its next run.";
+    expect(box.line()).toContain(line);
+    expect(box.said).toEqual([line]);
+    await box.leave();
+    await box.open();
+    expect(box.line()).toContain(line);
+    await box.press("Enter");
+    await waitUntil(() => world.given[world.reed] !== undefined, "Reed's run");
+    expect(world.given[world.reed]).toHaveLength(1);
+    expect(world.given[world.reed]![0]).toContain(WORDS);
+    expect(world.given[world.reed]![0]).not.toContain("QX-7731");
+    expect([world.given[world.moss], world.given[world.lark]!.length]).toEqual([undefined, 1]);
+    await box.leave();
+  });
+
+  it("#6678: a teammate chosen with @ is not said to be outside the team, either way the team shares", async () => {
+    for (const route of ROUTES) {
+      const box = boxOf(await shop(route));
+      await box.open();
+      await box.choose("Moss");
+      expect(box.line()).toContain(route === "open" ? "Only Moss answers." : "goes to Moss.");
+      expect(box.line()).not.toContain("in this team");
+      await box.leave();
+    }
+  });
+
+  it("#6678: once a helper is replaced, its earlier chat marks it and not the bot that took its place", async () => {
+    for (const route of ROUTES) {
+      const world = await shop(route);
+      const box = boxOf(world);
+      await world.now([world.lark, world.reed]);
+      await box.open();
+      expect(await box.listed("", "Moss")).toEqual(
+        route === "open"
+          ? [
+              "@LarkLeads, and answers when nobody is namedBot",
+              `@Moss${NOT_HERE}. Only Moss answersBot`,
+            ]
+          : [`@Moss${NOT_HERE}`, "@ReedBot"],
+      );
+      await box.choose("Moss");
+      expect(box.line()).toContain("Moss isn't in this team. ");
+      await box.leave();
+    }
+  });
+
+  it("#6678: a chat of no team lists its bots as before", async () => {
+    const box = boxOf(await shop("lead"), { inTeam: false });
+    await box.open();
+    expect(await box.listed("", "Reed")).toEqual(["@MossBot", "@ReedBot"]);
+    await box.choose("Reed");
+    expect(box.line()).toContain("Only this message goes to Reed.");
+    expect(box.line()).not.toContain("in this team");
+    await box.leave();
+  });
+});

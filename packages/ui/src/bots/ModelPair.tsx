@@ -201,11 +201,11 @@ export function refreshLine(result: ModelRefresh): string {
 
 /**
  * A typed model id, or why it can't be one, under the rule the bridge applies to every model id
- * (`modelIdProblem`). A leading `<provider>/` is the provider's own and is dropped.
+ * (`modelIdProblem`). OpenCode needs the vendor prefix even when the vendor is OpenCode itself.
  */
 export function typedModel(text: string, provider: string): { id: string } | { error: string } {
   let id = text.trim();
-  if (id.startsWith(`${provider}/`)) id = id.slice(provider.length + 1);
+  if (provider !== "opencode" && id.startsWith(`${provider}/`)) id = id.slice(provider.length + 1);
   switch (modelIdProblem(id)) {
     case "empty":
       return { error: "Type a model id." };

@@ -335,7 +335,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
       macNeeds: task.macNeeds,
     }),
-    ...(task.mayUseMac === true && { mayUseMac: true as const }),
+    ...(task.mayUseMac === true && { mayUseMac: true as const, createdAt: task.createdAt }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
     ...(task.cantWrite === true && { cantWrite: true as const }),
@@ -505,6 +505,12 @@ export function foldShell(
     held.botsRead != null &&
     same(held.botsRead, read);
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
+  const freeModelChoice =
+    shell.settings?.freeModels !== true
+      ? undefined
+      : shell.settings.canResetFreeModels === true
+        ? "chosen"
+        : "legacy";
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
   // Whether the bots may use T3 Code. An engine from before the switch says nothing, as one with it off.
@@ -564,6 +570,7 @@ export function foldShell(
   const ownersDevice = shell.ownersDevice === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
+  const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
@@ -601,6 +608,7 @@ export function foldShell(
     sameTasks &&
     sameDiscovery &&
     sameLimit &&
+    state.freeModelChoice === freeModelChoice &&
     sameAgents &&
     sameImport &&
     sameLan &&
@@ -609,6 +617,7 @@ export function foldShell(
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
+    reviews === (state.reviewsStarts === true) &&
     sameWork &&
     sameJoining
   )
@@ -616,8 +625,14 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
-  const { people: _people, apps: _apps, ...rest } = known;
+  const {
+    botTeams: _teams,
+    botsElsewhere: _elsewhere,
+    cantMakeBots: _none,
+    reviewsStarts: _reviews,
+    ...known
+  } = others;
+  const { people: _people, apps: _apps, freeModelChoice: _choice, ...rest } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -638,11 +653,13 @@ export function foldShell(
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
+    ...(reviews && { reviewsStarts: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     ...(taskNews && { taskNews }),
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
+    ...(freeModelChoice !== undefined && { freeModelChoice }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),

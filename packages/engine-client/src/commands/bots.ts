@@ -21,6 +21,7 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryChange,
+  type RememberedEntry,
   type BotChange,
   type BotChanger,
   type DeletedBots,
@@ -92,6 +93,19 @@ const asChanged = (error: unknown): never => {
     ? new Error(CHANGED_SINCE_READ)
     : error;
 };
+/** An item as it was listed: the engine changes that very one, in that version of its file, or none. */
+const listedAs = ({
+  id,
+  revision,
+  entryId,
+}: {
+  id: string;
+  revision: string;
+  entryId?: string;
+}) => ({
+  ...{ id, revision },
+  ...(entryId !== undefined && { entryId }),
+});
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
 const JOB = "SOUL.md";
 
@@ -273,6 +287,7 @@ export const BOT_COMMANDS = {
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
       ...(command.proposal === undefined ? {} : { proposal: command.proposal }),
+      ...(command.reviewed === undefined ? {} : { reviewed: command.reviewed }),
     };
     // Under the Create's own id (#3734), the engine answers a second try with the first one's
     // receipt: the bot it made, or its refusal.
@@ -469,10 +484,12 @@ export const BOT_COMMANDS = {
     const on = runsOn(client, command.account, command.provider);
     const model = modelOf(command.model);
     // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
+    // A bot that had none on that agent already gets none there: the person chooses (#6462).
     const starts = model === null && CHOICE_REQUIRED[on.agent];
     await client.command("bot.update", {
       ...{ botId, ...on, effort },
       ...(!starts && { model }),
+      ...(command.reviewed === undefined ? {} : { reviewed: command.reviewed }),
       ...(withoutAsking !== undefined && { withoutAsking }),
     });
   },
@@ -528,28 +545,31 @@ export const BOT_COMMANDS = {
   },
   async readMemoryItemSource(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, id, revision } = command;
+    const { botId } = command;
+    const item = listedAs(command);
     return (await (botId === null
-      ? client.read("profile.memory.source", { id, revision })
-      : client.read("bot.memory.source", { botId, id, revision }))) as MemoryItemSource;
+      ? client.read("profile.memory.source", item)
+      : client.read("bot.memory.source", { botId, ...item }))) as MemoryItemSource;
   },
   async editMemoryItemSource(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, id, revision, text } = command;
+    const { botId, text } = command;
+    const item = listedAs(command);
     // Calls of their own, which an engine from before refuses: it would ignore the revision.
     await (
       botId === null
-        ? client.call("profile.memory.edit", { id, revision, text })
-        : client.call("bot.memory.edit", { botId, id, revision, text })
+        ? client.call("profile.memory.edit", { ...item, text })
+        : client.call("bot.memory.edit", { botId, ...item, text })
     ).catch(asChanged);
   },
   async removeMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, id, revision } = command;
+    const { botId } = command;
+    const item = listedAs(command);
     const removal =
       botId === null
-        ? client.call("profile.memory.remove", { id, revision })
-        : client.call("bot.memory.remove", { botId, id, revision });
+        ? client.call("profile.memory.remove", item)
+        : client.call("bot.memory.remove", { botId, ...item });
     return (await removal.catch(asChanged)) as MemoryCut;
   },
   async putMemoryItemBack(command, { client }) {
@@ -574,6 +594,10 @@ export const BOT_COMMANDS = {
       itemId,
       text,
     })) as MemoryChange;
+  },
+  async readRememberedEntry({ botId, turnId, itemId }, { client }) {
+    const call = { botId, turnId, itemId };
+    return (await client.read("bot.memory.remembered", call)) as RememberedEntry;
   },
   async undoMemoryChange(command, { client }) {
     heldTo(client, command.stamp);

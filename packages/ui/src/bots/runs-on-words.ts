@@ -27,6 +27,9 @@ export const RUNS_ON_WORDS = {
   sheetTitle: (bot: string) => `${bot} runs on`,
   moves: (bot: string) =>
     `${bot} moves from its next task. A task that's running finishes where it started.`,
+  /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
+  startsOn: (agent: string) => `${agent} · Model`,
+  move: "Move",
   /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",
