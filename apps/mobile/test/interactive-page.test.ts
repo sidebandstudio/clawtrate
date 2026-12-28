@@ -11,6 +11,8 @@ import {
   type AppSummary,
   type ChatFile,
   type BridgeCommand,
+  type ClawtrateState,
+  type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
@@ -78,7 +80,7 @@ vi.mock("../src/bot-files.ts", () => ({
         };
   },
 }));
-const store = createStore({
+const store = createStore<ClawtrateState>({
   ...initialState,
   apps: [{ id: "counter", changed: 0 } as AppSummary],
   connection: {
@@ -616,6 +618,20 @@ it("#6634: Save as app takes the current values from the displayed page", async 
     values: [["count", "2"]],
     stamp: { gatewayId: "engine", target: 1 },
   });
+});
+
+it("#6634: Save as app stays out of a chat the person can only read", async () => {
+  const state = store.get();
+  store.set({ ...state, tasksByBot: { fern: [{ key: "task-1", cantWrite: true } as Task] } });
+  try {
+    const { say, drawn } = await mount();
+    await say({ ready: true });
+    await say({ started: true });
+    await say({ height: 200, controls: true });
+    expect(drawn.root.findAllByProps({ testID: "interactive-page-save-app" })).toHaveLength(0);
+  } finally {
+    store.set(state);
+  }
 });
 
 it("#6634: a stopped app starts again with its draft and ignores the old page", async () => {

@@ -202,6 +202,16 @@ function PageSheet({
   /** Whether a person can do something on it, so whether it is worth saving as an app. */
   const [controls, setControls] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // Saving replaces the page in this chat, so only its writer can do it.
+  const canSaveAsApp =
+    controls &&
+    failure === null &&
+    state.apps &&
+    appRights(state).manage &&
+    !state.connection.onlyReads &&
+    !Object.values(state.tasksByBot).some((tasks) =>
+      tasks.some((task) => task.key === taskKey && task.cantWrite),
+    );
   const [slow, setSlow] = useState(false);
   // The version drawn when iOS ended the page's process: the next one drawn loads the page anew.
   const [lostOn, setLostOn] = useState<string | null>(null);
@@ -483,7 +493,7 @@ function PageSheet({
           {toApps.failed}
         </Txt>
       )}
-      {controls && failure === null && state.apps && appRights(state).manage && (
+      {canSaveAsApp && (
         <Button
           small
           label={APPS_WORDS.saveAsApp}
