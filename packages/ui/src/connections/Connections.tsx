@@ -689,6 +689,7 @@ export function useConnectionsSection({
     of: GoogleAccount,
     who: Bot,
     job: Job,
+    reads: boolean,
     missing: readonly Missing[],
     seen: number,
     open: () => boolean,
@@ -699,7 +700,10 @@ export function useConnectionsSection({
     setNotRemoved((held) =>
       held.filter((each) => each.accountId !== of.id || each.botId !== who.id),
     );
-    const failed = await turnOn(bridge, { job, accountId: of.id, bot: who, missing, seen, stamp });
+    const failed = await turnOn(bridge, {
+      ...{ job, reads, accountId: of.id, bot: who },
+      ...{ missing, seen, stamp },
+    });
     setBusy(false);
     if (failed !== null) {
       const asked = missing.map(({ ability }) => ability);

@@ -28,7 +28,7 @@ export const ACCESS_WORDS = {
   listNote: "Access to an account is separate for every bot. A new bot starts with none.",
   bot: "Bot",
   taskBlocked: (bot: string, job: Job) =>
-    `${bot} can't read ${job === "calendar" ? "Calendar" : "Gmail"} on this model. Choose another bot.`,
+    `${bot} can't ${job === "calendar" ? "read Calendar" : "use Gmail"} on this model. Choose another bot.`,
   allBots: "All bots",
   today: "Today",
   send: "Send email",
