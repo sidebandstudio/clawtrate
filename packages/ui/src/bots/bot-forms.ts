@@ -256,6 +256,9 @@ export async function askedAlone(id: string, ask: () => Promise<void>): Promise<
   await shared.request(lockOf(id), { ifAvailable: true }, (lock) => (lock ? ask() : undefined));
 }
 
+/** Whether the words `key` are a form's. */
+export const isForm = (key: string): boolean => `${key}|`.includes(MARK);
+
 /** Whether what is written to the storage is a form whose Create is about to go. */
 export const isPressedForm = (key: string, value: string): boolean =>
   key.includes(MARK) && value.includes('"create":{');

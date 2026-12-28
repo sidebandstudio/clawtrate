@@ -17,7 +17,7 @@ import {
   type AttachmentInfo,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { onDropped, storage, storedNames } from "./kept-drafts.ts";
 import { isKeptSend, type KeptSendFile } from "./kept-sends.ts";
 import { unnamed, type SavedFile } from "./private-files.ts";
 import { holdFiles, reachable } from "./unsent-here.ts";
@@ -226,6 +226,18 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   askSoon();
   return files;
 }
+
+/** The keys that start with `start` of the drafts with a file still to send, another window's too. */
+export const keysWithFiles = (start: string): string[] => [
+  ...[...kept].flatMap(([key, files]) =>
+    key.startsWith(start) && files.some((file) => !file.missing) ? [key] : [],
+  ),
+  ...LASTING.flatMap((list) =>
+    storedNames(list.start + start)
+      .filter((name) => storedAt(name).length > 0)
+      .map((name) => name.slice(list.start.length)),
+  ),
+];
 
 /** Keeps `files` for the draft of `taskKey` in `scope`, or lets them go when none are left. */
 export function keepFiles(

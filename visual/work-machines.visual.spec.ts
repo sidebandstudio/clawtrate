@@ -152,6 +152,26 @@ const twoConnected = (page: Page) =>
     })),
   );
 
+/** The engine's next shell: each of these bots has a run in progress on that computer, and no other has. */
+const runsOn = (page: Page, on: Record<string, string>) =>
+  page.evaluate(
+    (on) =>
+      (window as unknown as Host).clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map(({ runningOn: _was, ...task }, index) =>
+              index === 0 && on[botId]
+                ? { ...task, status: "running" as const, runningOn: on[botId] }
+                : { ...task, status: "idle" as const },
+            ),
+          ]),
+        ),
+      })),
+    on,
+  );
+
 const workRow = (settings: ReturnType<Page["getByRole"]>, name: string) =>
   settings.locator('[data-machine="work"]').filter({ hasText: name });
 
@@ -271,6 +291,37 @@ for (const theme of ["dark", "light"] as const) {
         );
         await expect(settings.locator('[data-machine="work"]')).toHaveCount(1);
         await picture(page, name("removed"));
+      });
+
+      test("#6469: Remove while a bot's run is in progress there: the run comes first, and Cancel leaves it be", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await runsOn(page, { marlow: "machine-air", pip: "machine-pro" });
+        await workRow(settings, "MacBook Pro").locator(".mh-open").click();
+        await settings.getByRole("button", { name: "Remove MacBook Pro from this Mac…" }).click();
+        const sheet = page.getByTestId("work-machine-remove");
+        // Marlow works there from its next task: the run it has now is on the other computer.
+        await expect(sheet.getByRole("paragraph")).toHaveText([
+          "Pip has a run in progress on MacBook Pro. Removing that computer can interrupt it.",
+          "Marlow and Pip need a subscription on this Mac before they can work there. Their working folders stay on MacBook Pro.",
+        ]);
+        await expect(sheet).toHaveAccessibleDescription(/^Pip has a run in progress .* Marlow and/);
+        await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await picture(page, name("remove-running"));
+
+        // The run ends while the question is open, and another begins.
+        await runsOn(page, {});
+        await expect(sheet.getByRole("paragraph")).toHaveCount(1);
+        await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await runsOn(page, { pip: "machine-pro" });
+        await expect(sheet.getByRole("alert")).toHaveText(/^Pip has a run in progress/);
+        await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+
+        await page.keyboard.press("Enter");
+        await expect(sheet).toHaveCount(0);
+        expect(await page.evaluate(() => (window as unknown as Host).workCalls)).toEqual([]);
+        await expect(settings.getByTestId("work-machine-page")).toBeVisible();
       });
 
       test("#2531: two computers have connected as one: its row, its page and Remove's question say so, connected or not", async ({

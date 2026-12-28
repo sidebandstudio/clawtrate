@@ -568,6 +568,16 @@ export const MACHINES_WORDS = {
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
+  /** Under what any of these removals does, while something typed for its bots goes with it (#6468). */
+  removeTyped: ({ chats, unsaved }: { chats: number; unsaved: boolean }, from: string) => {
+    const unsent = `Unsent words or files in ${chats === 1 ? "1 chat" : `${chats} chats`}`;
+    const what =
+      chats === 0
+        ? "Unsaved changes for its bots"
+        : `${unsent}${unsaved ? " and unsaved changes for its bots" : ""}`;
+    return `${what} will be deleted from ${from}. To keep any, go back and copy them first.`;
+  },
+  removeWithTyped: "Delete and remove",
   /**
    * This Mac's background engine (#4124): its row's grey line, and what Remove says of it, which
    * takes it from this app, not from this Mac.
@@ -647,6 +657,16 @@ export const MACHINES_WORDS = {
   noBotsThere: (name: string, home: string) => `${name} stops running bots for ${home}.`,
   noSubscription: "No subscription chosen",
   removeWorkFailed: (name: string) => `Couldn't remove ${name}. Press Try again.`,
+  /** Remove's sheet, first: the bots with a run in progress on `name`; `maybe`, one that may be. */
+  runsThere: (bots: readonly string[], name: string, maybe: boolean) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "has a run" : "have runs"} in progress${maybe ? ", which may be" : ""} on ${name}. Removing that computer can interrupt ${bots.length === 1 ? "it" : "them"}.`,
+  /** The same where Remove stops the engine on `name` itself, so every run of its bots. */
+  runsStopped: (bots: readonly string[], name: string) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "has a run" : "have runs"} in progress. Removing ${name} can interrupt ${bots.length === 1 ? "it" : "them"}.`,
+  stopUnknown: (name: string) =>
+    `Clawtrate can't tell right now if a run is in progress on ${name}. Removing that computer can interrupt one.`,
+  runsUnknown: (name: string) =>
+    `Clawtrate isn't connected to your bots right now, so it can't tell if a run is in progress on ${name}. Removing that computer can interrupt one.`,
   // Add a computer: a code for one to join, and setting one up over SSH.
   workTitle: "Run your bots on another computer",
   workLine: (home: string) =>

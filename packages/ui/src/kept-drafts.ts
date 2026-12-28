@@ -268,3 +268,18 @@ export function forgetWords(engineId: string | null, taskKey?: string): void {
       (key.startsWith(thread) && key.includes(inThread)),
   );
 }
+
+/** The names in the browser's storage that start with `start`; none where it is unavailable. */
+export function storedNames(start: string): string[] {
+  try {
+    const kept = storage();
+    return Array.from({ length: kept.length }, (_, at) => kept.key(at) ?? "").filter((name) =>
+      name.startsWith(start),
+    );
+  } catch {
+    return [];
+  }
+}
+/** Whether words wait at `key`, in this window or, from another, in the browser. */
+export const hasWords = (key: string): boolean =>
+  [readDraft(key), keptDraft(key)].some((words) => words.trim() !== "");

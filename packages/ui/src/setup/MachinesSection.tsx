@@ -98,8 +98,9 @@ import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { RemoveAllDevices } from "./RemoveAllDevices.tsx";
 import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
-import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
-import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
+import { engineToForget, forgetComputer, useTypedFor } from "../bots/forget-typed.ts";
+import { AddPage, RunWarning, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
+import { stopWarning } from "./work-runs.ts";
 import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
 import { ComputerDetails, MacUse, type ComputerPages } from "../settings/ComputerDetails.tsx";
 import { PEOPLE_WORDS } from "../settings/people-words.ts";
@@ -1359,11 +1360,15 @@ export function RemoveSheet({
   const name = calledOf(machine, here);
   const from = fromOf(machine, here);
   const ssh = machine.kind === "ssh";
-  const { connection, joining, botHomes } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection, joining, botHomes } = state;
+  // Its engine stops only over SSH. Said before it is confirmed: a failed try says what happened.
+  const running = ssh && failed === null && !busy ? stopWarning(state, machine, name) : undefined;
   // What was typed for its bots goes with it, by its engine as the sheet opened on it.
   const [engineId] = useState(() =>
     engineToForget(machine.homeId, botHomes, machine.current ? connection.gatewayId : null),
   );
+  const typed = useTypedFor(engineId);
   // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
   // so any more.
   const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
@@ -1469,11 +1474,12 @@ export function RemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="machine-remove-title"
-      describedBy={
-        machine.called === undefined
-          ? "machine-remove-line"
-          : "machine-remove-own machine-remove-line"
-      }
+      describedBy={[
+        ...(machine.called === undefined ? [] : ["machine-remove-own"]),
+        "machine-remove-line",
+        ...(running === undefined ? [] : ["machine-remove-run"]),
+        ...(typed === null ? [] : ["machine-remove-typed"]),
+      ].join(" ")}
       onClose={onClose}
       testId="machine-remove"
       role="alertdialog"
@@ -1512,6 +1518,12 @@ export function RemoveSheet({
                   ? W.removeThisMacLine
                   : `${W.removeThisMacLine} ${W.removeThisMacBack(here)}`
                 : W.removeCodeLine(name)}
+          </p>
+        )}
+        <RunWarning lineId="machine-remove-run" warning={running} />
+        {typed !== null && (
+          <p id="machine-remove-typed" className="mh-remove-warning">
+            {W.removeTyped(typed, from)}
           </p>
         )}
         {refused !== null && (
@@ -1553,7 +1565,7 @@ export function RemoveSheet({
               aria-disabled={busy || undefined}
               onClick={remove}
             >
-              {busy ? W.removing : W.remove}
+              {busy ? W.removing : typed === null ? W.remove : W.removeWithTyped}
             </button>
           </div>
         )}

@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { atStart, engineMachine } from "../format.ts";
+import { storedNames } from "../kept-drafts.ts";
 import { folderWords } from "../live.ts";
 import { HOW_IT_WORKS, PERSONALITY } from "./settings-sections.ts";
 
@@ -133,6 +134,13 @@ export function forgetInstructionsOf(
 export const hasUnsaved = (gatewayId: string | null, botId: string, file?: InstructionFile) => {
   const drafts = keptOf(draftKey(gatewayId, botId));
   return file ? drafts?.[file] !== undefined : drafts !== undefined;
+};
+/** `hasUnsaved`, of any bot of an engine. */
+export const anyUnsaved = (gatewayId: string): boolean => {
+  const stored = storedNames(STORED).map((name) => name.slice(STORED.length));
+  return [...kept.keys(), ...stored].some(
+    (key) => key.startsWith(draftKey(gatewayId, "")) && keptOf(key) !== undefined,
+  );
 };
 const watch = (change: () => void) => {
   watchers.add(change);

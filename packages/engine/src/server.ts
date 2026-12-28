@@ -1211,8 +1211,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       {
         t: "shell" as const,
         ...shared,
-        // Which machine a bot works on, was allowed something on, or a run waits for, goes with the
-        // machines alone.
+        // Which machine a bot works on, was allowed something on, or a run waits for or is on, goes
+        // with the machines alone.
         bots: managing
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
@@ -1235,9 +1235,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ...(member && { cantStartMain: true as const }),
             })),
         tasks: chatsFor(
-          waitsFor(told, viewer).map(({ waitsFor: machine, teamChat, ...task }) => ({
+          waitsFor(told, viewer).map(({ waitsFor: machine, runningOn, teamChat, ...task }) => ({
             ...task,
             ...(managing && machine !== undefined && { waitsFor: machine }),
+            ...(managing && runningOn !== undefined && { runningOn }),
             ...(connection.botTeams && teamChat && { teamChat }),
           })),
           viewer,

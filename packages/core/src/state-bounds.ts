@@ -2141,6 +2141,7 @@ const task = flagged<Task>()({
   waitsForReset: FLAG,
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
+  runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   teamChat: object<TeamChat>()({
     teamId: ID,
