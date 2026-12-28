@@ -364,6 +364,12 @@ it("#4657: a chat's own yes to the Mac is kept", () => {
   expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);
 });
 
+it("#6666: what a session has seen of the Mac, and the permission it waits for, are kept", () => {
+  const said = { usesMac: true, sawMac: true, macNeeds: "recording" };
+  const state = { tasksByBot: { ada: [said] } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada?.[0]).toMatchObject(said);
+});
+
 it("#4657: the chat whose bot has the Mac is kept, and its Stop names it with the engine it was pressed on", () => {
   const state = { tasksByBot: { ada: [{ usesMac: true }] } } as unknown as ClawtrateState;
   const kept = enforceState(state);

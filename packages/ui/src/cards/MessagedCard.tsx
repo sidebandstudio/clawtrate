@@ -37,6 +37,7 @@ import {
   conversationLine,
   firstLineOf,
   incomingRaw,
+  noBriefNote,
   LIVE_STATES,
   MESSAGED_STATES,
   RECEIVED_STATES,
@@ -674,7 +675,8 @@ export function ReceivedCardView({
   const state = receivedState(run);
   const [mark, stateWord, tone] = RECEIVED_STATES[state];
   const waits = state === "waiting" && run ? runWaits(run, env.transcript) : undefined;
-  const word = waits ?? stateWord;
+  const noBrief = routine && state === "completed" && run?.noBrief === true;
+  const word = noBrief ? "No brief posted" : (waits ?? stateWord);
   const first = firstLineOf(message.text);
   const lost = env.connection.status !== "connected";
   const pending = receivedPending(state, run, env.transcript.approvals, env.transcript.questions);
@@ -712,7 +714,9 @@ export function ReceivedCardView({
         {state !== "queued" && state !== "working" && (
           <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
             <p className="exchange-note">
-              {receivedNote(state, me, pending?.kind ?? null, run, waits)}
+              {noBrief && run
+                ? noBriefNote(run)
+                : receivedNote(state, me, pending?.kind ?? null, run, waits)}
             </p>
           </NoteItem>
         )}
@@ -757,7 +761,7 @@ export function ReceivedCardView({
         className="card messaged"
         data-run-id={run?.id}
         data-target="routine"
-        data-state={state}
+        data-state={noBrief ? "no-brief" : state}
         data-connection={lost ? "lost" : undefined}
         data-testid="received-card"
         id={id}
@@ -766,8 +770,8 @@ export function ReceivedCardView({
           <span className="messaged-verb">{ROUTINE}</span>
           <span className="messaged-first">{first}</span>
           <span className="state" data-tone={tone ?? undefined}>
-            <Glyph state={mark} />
-            {line.word}
+            {!noBrief && <Glyph state={mark} />}
+            {noBrief ? word : line.word}
           </span>
           <ChevronIcon className="chevron" />
         </summary>
