@@ -148,7 +148,7 @@ function world() {
         createElement(ChatCovered.Provider, {
           value: covered,
           children: createElement(OpenTaskContext.Provider, {
-            value: open,
+            value: (botId: string, key: string) => open(botId, key),
             children: createElement(TeamSwitched, { chat: shown.teamChat!, lead: bots[0]! }),
           }),
         }),
