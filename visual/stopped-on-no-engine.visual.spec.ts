@@ -12,6 +12,7 @@ import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const AT = NOW.getTime();
 const LINE = "You didn't allow this, so Otto stopped. Tell Otto what to do instead.";
+const TEAM = "This wasn't allowed, so Otto stopped. Tell Otto what to do instead.";
 const ANSWER = "I can't see how full the disk is without that. What does Finder say?";
 const REFUSED = { status: "answered", answer: { optionId: "decline" }, answeredAt: AT - 40_000 };
 
@@ -149,12 +150,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pictureOnly(page).toHaveScreenshot(`stopped-on-no-answered-${size.name}.png`);
     });
 
-    test("#6832: a run that ended on the no says so once", async ({ page }) => {
-      const chat = await show(page, record(REFUSED));
-      await expect(chat.getByTestId("stopped-on-no")).toHaveText(LINE);
-      await expect(chat.getByTestId("no-reply")).toHaveCount(0);
-      await settle(page);
-      await pictureOnly(page).toHaveScreenshot(`stopped-on-no-ended-${size.name}.png`);
-    });
+    for (const [name, words, by] of [
+      ["ended", LINE, undefined],
+      ["team", TEAM, { name: "Wren" }],
+    ] as const)
+      test(`#6832: a run that ended on the no says so once, as plain to read as a message: ${name}`, async ({
+        page,
+      }) => {
+        const chat = await show(page, record({ ...REFUSED, ...(by && { answeredBy: by }) }));
+        const line = chat.getByTestId("stopped-on-no");
+        await expect(line).toHaveText(words);
+        await expect(chat.getByTestId("no-reply")).toHaveCount(0);
+        const text = await line.evaluate((node) => {
+          const probe = document.createElement("span");
+          probe.style.color = "var(--text)";
+          node.append(probe);
+          const { color } = getComputedStyle(probe);
+          probe.remove();
+          return color;
+        });
+        await expect(line).toHaveCSS("color", text);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`stopped-on-no-${name}-${size.name}.png`);
+      });
   });
 }

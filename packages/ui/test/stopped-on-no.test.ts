@@ -10,6 +10,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import type { AgentRequest, Message, Turn, WorkItem } from "@clawtrate/engine/wire";
+import { readFileSync } from "node:fs";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -91,8 +92,8 @@ function record({
 }
 
 const keyOf = (node: ReactNode) => String((node as { key?: unknown } | null)?.key);
-/** The lines the chat draws at the end of its runs. */
-function ending(held: TaskRecord): string {
+/** The lines the chat draws at the end of its runs, as drawn. */
+function drawn(held: TaskRecord): string {
   const transcript: Transcript = transcriptOf("t1", held, 50);
   const parts = buildLive(
     { id: "juniper", name: "Juniper" } as never,
@@ -113,10 +114,13 @@ function ending(held: TaskRecord): string {
       bridge: {} as ClawtrateBridge,
       children: lines as ReactNode,
     }),
-  )
+  );
+}
+/** Their words alone. */
+const ending = (held: TaskRecord) =>
+  drawn(held)
     .replace(/<[^>]+>/gu, "|")
     .replaceAll("&#x27;", "'");
-}
 const count = (markup: string, words: string) => markup.split(words).length - 1;
 
 it("#6832: the card is an approval with Don't allow, never a question with the agent's own list", () => {
@@ -165,6 +169,24 @@ it("#6832: with a team, someone else's no isn't said to be yours", () => {
   });
   expect(ending(record(by()))).toContain(ELSES);
   expect(ending(record(by(true)))).toContain(LINE);
+});
+
+it("#6832: the line that says what to do next is in the colour of ordinary text, and a quiet one stays faint", () => {
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const colourOf = (selector: string) => {
+    const at = css.indexOf(`\n${selector} {`);
+    expect(at, selector).toBeGreaterThan(-1);
+    return /\scolor: ([^;]+);/u.exec(css.slice(at, css.indexOf("}", at)))?.[1];
+  };
+  const theirs = { ...asked, ...refused, answeredBy: { name: "Wren" } };
+  for (const held of [record(), record({ request: theirs })])
+    expect(drawn(held)).toContain('class="event-line" data-tone="text"');
+  expect(colourOf('.event-line[data-tone="text"]')).toBe("var(--text)");
+
+  const quiet = record({ request: { ...asked, ...refused, answer: { optionId: "allow_once" } } });
+  expect(drawn(quiet)).toContain(QUIET);
+  expect(drawn(quiet)).not.toContain("data-tone");
+  expect(colourOf(".event-line")).toBe("var(--text-faint)");
 });
 
 it("#6832: a run that went on after the no has no such line", () => {

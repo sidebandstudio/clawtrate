@@ -2076,7 +2076,7 @@ function NoReplyLine({ bot }: { bot: Bot }) {
 /** In its place under a run that ended on a no to what it asked to do: what to do next. */
 function StoppedOnNoLine({ bot, by }: { bot: Bot; by: NonNullable<Run["endedOnNo"]> }) {
   return (
-    <div className="event-line" data-testid="stopped-on-no">
+    <div className="event-line" data-tone="text" data-testid="stopped-on-no">
       {stoppedOnNoWords(bot.name, by)}
     </div>
   );
