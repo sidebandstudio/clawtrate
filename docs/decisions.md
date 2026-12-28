@@ -192,6 +192,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_PREAMBLES_PER_RUN` 8: texts beside a tool call per run, each at most `MAX_BLOCK_CHARS`
   - `MAX_QUESTION_ITEMS` 3: questions of each pending or settled question card
   - `MAX_QUESTION_OPTIONS` 8: options of each of those questions
+  - `MAX_RUNNING_JOBS` 16: jobs running at once across bots, kept by bot with the subscription each began on
   - `MAX_RUNS_PER_TASK` 16: finished runs kept per task
   - `MAX_RUN_LIST` 32: runs listed per task
   - `MAX_SCOPES` 16: scopes

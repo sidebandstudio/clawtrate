@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, pastFolder } from "@clawtrate/core";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
+import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
@@ -496,6 +497,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
+         (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -529,6 +532,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+      ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
@@ -536,6 +540,16 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
+}
+
+/** The subscription a running turn began on, with what it was once it is removed. */
+function runsOn(db: DatabaseSync, id: string): NonNullable<ShellTask["runsOn"]> {
+  const gone = stmt(
+    db,
+    "SELECT agent, name FROM subscription_removals WHERE subscription_id = ?",
+  ).get(id);
+  if (gone === undefined) return { id };
+  return { id, removed: { agent: gone.agent as BotAgent, name: String(gone.name) } };
 }
 
 /** A task's open requests while it is at work, left out when there are too many to list. */

@@ -489,6 +489,13 @@ export type AllowedAction = (
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];
 
+/**
+ * A subscription that turns of a bot's tasks began on (`GatewayAccount.subscription`), and those
+ * tasks (`Task.key`): they finish there though the bot has moved since. A bot can have several, each
+ * once. `removed`: that one is gone, and was this agent's, by this name.
+ */
+export type JobsOn = { id: string; removed?: { agent: string; name: string }; tasks: string[] };
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
@@ -607,6 +614,8 @@ export type Bot = {
   weekLimit?: WeekLimit | null;
   /** On the engine, when its last counted run ended: `readBotWeek` has more to say from then on. */
   usedAt?: number;
+  /** On the engine, where its running tasks run; absent while none runs on the engine's computer. */
+  jobsOn?: JobsOn[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**

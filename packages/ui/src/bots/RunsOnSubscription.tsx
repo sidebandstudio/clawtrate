@@ -39,6 +39,7 @@ import {
   RUNS_ON_WORDS as W,
   signedOut,
   signedOutLine,
+  stillRunning,
   subscriptionGroups,
 } from "./runs-on-words.ts";
 import { EFFORT_LABEL, effortFor, firstModel, levelWord, modelsOf, stateWord } from "./words.ts";
@@ -68,11 +69,13 @@ export function useSubscriptionLine(): (
 
 /** The bot's Runs on row, in a fact block. */
 export function SubscriptionRow({
+  botId,
   account,
   bindings,
   siblings,
   onOpen,
 }: {
+  botId: string;
   account: GatewayAccount | null;
   bindings: readonly BotBinding[];
   /** Every subscription, so the agent's own is never named like a named one. */
@@ -84,13 +87,16 @@ export function SubscriptionRow({
     account && lineOf(account, bindings.filter((each) => each.account === account.id).length);
   const logo = account ? engineAgentLogo(account.provider) : null;
   const name = account ? providerName(account, siblings) : null;
+  const { bots, tasksByBot } = useClawtrateState();
+  const jobsOn = bots.find((each) => each.id === botId)?.jobsOn;
+  const still = account && stillRunning(jobsOn, tasksByBot[botId] ?? [], account, siblings);
   return (
     <div>
       <button
         type="button"
         className="b-open"
         data-bs="subscription"
-        aria-label={openLabel([W.row, name, line?.text])}
+        aria-label={openLabel([W.row, name, line?.text, still])}
         onClick={onOpen}
       >
         {/* "Runs on", then what it runs on (beside it, or under it when narrow), then the limit. */}
@@ -109,6 +115,7 @@ export function SubscriptionRow({
               {line.text}
             </small>
           )}
+          {still && <small className="b-runs-on-line">{still}</small>}
         </span>
         <ChevronIcon />
       </button>

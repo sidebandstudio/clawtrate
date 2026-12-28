@@ -8,6 +8,7 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  JobsOn,
   ReadStamp,
   Task,
   TaskAsking,
@@ -453,6 +454,20 @@ const importOf = (shell: Shell): EngineImport | undefined => {
 export const shownBots = (shell: Shell): Shell["bots"] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
+/** Where each bot's running tasks run: a subscription once a bot, not on each of its tasks. */
+function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
+  const byBot = new Map<string, JobsOn[]>();
+  for (const { id, botId, runsOn } of tasks) {
+    if (runsOn === undefined) continue;
+    const jobs = byBot.get(botId) ?? [];
+    byBot.set(botId, jobs);
+    const there = jobs.find((each) => each.id === runsOn.id);
+    if (there) there.tasks.push(id);
+    else jobs.push({ ...runsOn, tasks: [id] });
+  }
+  return byBot;
+}
+
 export function foldShell(
   state: ClawtrateState,
   shell: Shell & { changed?: ShellChanges },
@@ -467,7 +482,11 @@ export function foldShell(
   /** It names the Slack workspace of each (`EngineClientOptions.showsWorkspaces`). */
   showsWorkspaces = false,
 ): ClawtrateState {
-  const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
+  const jobs = jobsOf(shell.tasks);
+  const shown = shownBots(shell).map((bot) => {
+    const jobsOn = jobs.get(bot.id);
+    return { ...botOf(bot, pictureOf(bot)), ...(jobsOn && { jobsOn }) };
+  });
   const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
