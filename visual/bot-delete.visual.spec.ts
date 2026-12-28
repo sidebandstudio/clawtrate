@@ -220,6 +220,33 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       });
     });
 
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a bot with apps ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6634: deleting a bot with its folder says that its apps go too, and only then", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin&delapps=1`, "dark");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const line = dialog.getByText("Its apps, with everything kept in them", { exact: true });
+      await expect(dialog.getByTestId("delete-goes")).toBeVisible();
+      await expect(line).toHaveCount(0);
+      await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(dialog.getByTestId("delete-goes").getByRole("listitem")).toHaveText([
+        "Pip, with its settings and its place in your sidebar",
+        "Its tasks",
+        "Its routines",
+        "Its apps, with everything kept in them",
+        "Its folder, with its job, instructions, memory, skills and files",
+      ]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-engine-apps-dark-${size.name}.png`);
+    });
+  });
+
 const sentRestores = (page: Page) =>
   page.evaluate(
     () =>

@@ -90,14 +90,20 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
   };
 }
 
-/** The same, with the bot teams it leads, which the engine is asked for. */
+/** The same, with the bot teams it leads and whether it has apps, which the engine is asked for. */
 async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
   if (!read.listed || client.state.connection.botTeams !== true) return read;
-  const { teams } = (await client.read("bot.teams", { botId: read.botId })) as {
+  const { teams, hasApps } = (await client.read("bot.teams", { botId: read.botId })) as {
     teams: BotTeamLeft[];
+    /** Absent when it has none, and from an engine that doesn't say. */
+    hasApps?: true;
   };
   const leads = teams.filter((team) => team.leads);
-  return { ...read, leads: leads.map(({ name, chats }) => ({ team: name, chats })) };
+  return {
+    ...read,
+    leads: leads.map(({ name, chats }) => ({ team: name, chats })),
+    ...(hasApps && { hasApps }),
+  };
 }
 
 /** Ask for dependent team routines too. Older engines list only the bot's own. */

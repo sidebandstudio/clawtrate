@@ -205,6 +205,21 @@ describe("apps, against an engine", () => {
     expect(await removed()).toEqual([]);
   });
 
+  it("#6634: the question before deleting a bot knows that it has apps, a removed one too, and of no other", async () => {
+    const { me, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const other = await bot(me, "Otto");
+    const read = (id: string) => me.apply({ type: "readBotDelete", botId: id });
+    expect(await read(botId)).toMatchObject({ listed: true, hasApps: true });
+    expect(await read(other)).not.toHaveProperty("hasApps");
+    // Out of the list, it is kept for 30 days, and the bot's delete takes it all the same.
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    expect(await read(botId)).toMatchObject({ hasApps: true });
+    const [removed] = await me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    await me.apply({ type: "purgeApp", ...on(me, appId), removedAt: removed!.removedAt });
+    expect(await read(botId)).not.toHaveProperty("hasApps");
+  });
+
   it("#6634: using a version reloads older sets with the new default and keeps omitted field settings", async () => {
     const { home, appId, botId } = await make();
     const record = openRecord(join(home, "record.sqlite"));

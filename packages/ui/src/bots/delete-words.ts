@@ -225,12 +225,15 @@ export const keepsHeading = (on?: string) =>
 export const folderLabel = (on?: string) =>
   on === undefined ? FOLDER_OPTION : "Also remove this bot's folder";
 
+/** Said only of a bot that has apps: they go with it when its folder does. */
+const APPS_LINE = "Its apps, with everything kept in them";
+
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
   name: string,
   read: Pick<
     BotDeleteRead,
-    "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted" | "ends"
+    "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted" | "ends" | "hasApps"
   >,
   removeFolder: boolean,
   /** On the engine, the machine the bot lives on. */
@@ -247,7 +250,16 @@ export function deleteLines(
   if (on !== undefined) {
     const bot = botGoesLine(name);
     return folder
-      ? { goes: [bot, "Its tasks", "Its routines", FOLDER_LINE], stays: [said] }
+      ? {
+          goes: [
+            bot,
+            "Its tasks",
+            "Its routines",
+            ...(read.hasApps ? [APPS_LINE] : []),
+            FOLDER_LINE,
+          ],
+          stays: [said],
+        }
       : {
           goes: undo ? [bot, endsLine(read.ends)] : [bot],
           stays: [

@@ -131,6 +131,15 @@ describe("Delete bot…: what goes and what stays", () => {
       goes: [pip, "Its tasks", "Its routines", folder],
       stays: [said],
     });
+    // One that has apps says so, only where they go: with its folder kept they stay in the record.
+    const withApps = { ...engine, hasApps: true } as const;
+    expect(deleteLines("Pip", withApps, true, "this Mac")).toEqual({
+      goes: [pip, "Its tasks", "Its routines", "Its apps, with everything kept in them", folder],
+      stays: [said],
+    });
+    expect(deleteLines("Pip", withApps, false, "this Mac")).toEqual(
+      deleteLines("Pip", engine, false, "this Mac"),
+    );
     // With its folder kept, the engine only hides the bot: its tasks and routines stay in its
     // record, where the app can't bring them back.
     expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({

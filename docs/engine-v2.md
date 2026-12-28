@@ -1811,7 +1811,7 @@ A team has a name no other bot team has in any case, and two to six bots, its le
 - `botTeam.remove` `{ teamId }` keeps the team for an hour (`BOT_TEAM_KEEP_MS`), and `botTeam.restore` `{ teamId }` puts it back as it was, unless another team has taken its name. The next removal after the hour deletes its rows.
 - The engine keeps at most 100 teams (`BOT_TEAMS_MAX`), as many as an app shows. Past them `botTeam.create` and `botTeam.restore` are refused with "Clawtrate shows 100 bot teams at most. Remove one first.", so two apps that each count 99 can't make 101 together.
 - `botTeams.list` gives each team with its `revision`. A client that follows the shell with `botTeams: true`, which it does only after a `welcome` that has `botTeams`, gets the same teams in each shell. There each has a `chatId` too: its newest chat that is not archived and has the lead, the bots and the route the team has now, or null. A removed bot has its `removedName`. No client is sent a team unasked. A change of one moves the shell's sequence, as every change of the record does.
-- `bot.teams` `{ botId }` names the teams that deleting the bot for good would change: whether it leads each (`leads`), and how many of the team's chats are its tasks and so go with it (`chats`).
+- `bot.teams` `{ botId }` names the teams that deleting the bot for good would change: whether it leads each (`leads`), and how many of the team's chats are its tasks and so go with it (`chats`). `hasApps` is there when the bot has [apps](#apps), removed ones too, which go with it as well.
 
 The commands need `manage`, the reads `read`.
 

@@ -450,7 +450,10 @@ export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
 export const BOT_TEAM_READERS: Record<string, Reader> = {
   "botTeams.list": (db) => ({ value: { teams: shownTeams(db) } }),
 
-  /** What deleting the bot for good would change: the question before it names these. */
+  /**
+   * What deleting the bot for good would change, and whether apps of its go too (`forgetBotApps`), a
+   * removed one among them: the question before it names these.
+   */
   "bot.teams"(db, { botId }) {
     if (typeof botId !== "string") return { refused: "Bad read." };
     const teams = db
@@ -469,6 +472,7 @@ export const BOT_TEAM_READERS: Record<string, Reader> = {
         leads: row.leads === 1,
         chats: Number(row.chats),
       }));
-    return { value: { teams } };
+    const apps = db.prepare("SELECT 1 FROM apps WHERE bot_id = ? LIMIT 1").get(botId);
+    return { value: { teams, ...(apps !== undefined && { hasApps: true }) } };
   },
 };

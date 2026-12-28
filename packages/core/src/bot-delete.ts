@@ -72,6 +72,8 @@ export type BotDeleteRead = BotDeleteReview & {
    * are its tasks and leave the app with it. Shown only: a delete isn't held to them.
    */
   leads?: { team: string; chats: number }[];
+  /** It has apps, removed ones too, which go with it when its folder does. Shown only, as `leads` is. */
+  hasApps?: true;
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
   routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
