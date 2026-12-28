@@ -3,9 +3,8 @@
 // follows their changes, and carries what the page writes to the engine. A page never says which
 // app it is, and nothing here lets it ask for anything else.
 //
-// A write goes under an id made here and stays until the engine has it. One that fails, or is made
-// while there is no connection, is held for the person: Try again (`retry`) or Discard. The page's
-// own promise waits with it, so a form keeps what was typed until its entry is in or let go.
+// A write keeps its id through a disconnect or restart. Only the person retries a refusal.
+// The page's promise waits so a form keeps what was typed until its entry is in or let go.
 import {
   APP_TEXT_MAX_CHARS,
   MAX_APP_OPS,
@@ -66,7 +65,7 @@ export interface AppSessionState {
   /** `closed`: the app was removed, or this person may not see it any more. */
   status: "loading" | "ready" | "failed" | "closed";
   connected: boolean;
-  /** Entries that aren't in, each waiting for the person. */
+  /** Entries waiting for a connection or for the person. */
   unsaved: number;
   /** What the engine said of the first of them, when it refused it. */
   why: string | null;
@@ -120,8 +119,9 @@ const CLOSED = "This app isn't available any more.";
 interface Write {
   id: string;
   change: AppWriteChange;
-  /** `unsure`: it went and no answer came, so it goes once more by itself on the next connection. */
-  stands: "queued" | "going" | "unsure" | "held";
+  /** Storage can return separate entries in any order. */
+  order: number;
+  stands: "queued" | "going" | "held";
   again: boolean;
   /** Why the engine took none of it. It goes again as a new write, on the records as they are then. */
   refused: string | null;
@@ -157,13 +157,16 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let newest = -1;
   let state = stateNow();
 
+  function waiting({ stands }: Write) {
+    return stands === "held" || (!connected && stands === "queued");
+  }
   function stateNow(): AppSessionState {
-    const waiting = writes.filter(({ stands }) => stands === "held" || stands === "unsure");
+    const pending = writes.filter(waiting);
     return {
       status: closed ? "closed" : loaded ? "ready" : failed ? "failed" : "loading",
       connected,
-      unsaved: waiting.length,
-      why: waiting.find(({ refused }) => refused !== null)?.refused ?? null,
+      unsaved: pending.length,
+      why: pending.find(({ refused }) => refused !== null)?.refused ?? null,
     };
   }
   const keep = (record: AppRecord): PageRecord => {
@@ -184,7 +187,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   };
   const keepWrites = () => {
     if (closed) return;
-    const kept = writes.map(({ id, change, refused }) => ({ id, change, refused }));
+    const kept = writes.map(({ id, order, change, refused }) => ({ id, order, change, refused }));
     store?.write(kept.length > 0 ? JSON.stringify(kept) : null);
     tell();
   };
@@ -290,8 +293,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         continue;
       }
       if (said.outcome === "unknown" && !write.again) {
-        write.again = true;
-        write.stands = connected ? "queued" : "unsure";
+        write.again = connected;
+        write.stands = "queued";
       } else {
         write.stands = "held";
         write.refused = said.outcome === "refused" ? said.why : null;
@@ -314,8 +317,16 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       return reply();
     }
     if (writes.length >= MAX_APP_WRITES) return reply(TOO_MANY);
-    const stands = connected ? "queued" : "held";
-    writes.push({ id: randomId(), change, stands, again: false, refused: null, reply });
+    const order = Math.max(Date.now(), (writes.at(-1)?.order ?? 0) + 1);
+    writes.push({
+      id: randomId(),
+      order,
+      change,
+      stands: "queued",
+      again: false,
+      refused: null,
+      reply,
+    });
     keepWrites();
     void sendAll();
   }
@@ -418,9 +429,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       if (here !== connected) {
         connected = here;
         send({ appConnected: here });
-        for (const each of writes) {
-          if (here && each.stands === "unsure") each.stands = "queued";
-          if (!here && each.stands === "queued") each.stands = "held";
+        if (!here) {
+          for (const each of writes) {
+            each.again = false;
+            if (each.stands === "held" && each.refused === null) each.stands = "queued";
+          }
         }
         tell();
       }
@@ -482,14 +495,14 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     values: () => values,
     retry() {
       for (const each of writes) {
-        if (each.stands !== "held") continue;
+        if (!connected || each.stands !== "held") continue;
         if (each.refused !== null) {
           // The engine answers a refused id the same again; the records' own ids stay.
           each.id = randomId();
           each.change = onTheseNow(each.change);
           each.refused = null;
         }
-        if (connected) each.stands = "queued";
+        each.stands = "queued";
       }
       if (failed) {
         failed = false;
@@ -499,8 +512,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       void sendAll();
     },
     discard() {
-      for (const each of writes.filter(({ stands }) => stands === "held" || stands === "unsure"))
-        settle(each, DISCARDED);
+      for (const each of writes.filter(waiting)) settle(each, DISCARDED);
     },
     close() {
       if (!closed) end();
@@ -542,17 +554,22 @@ function restored(kept: string | null): Write[] {
     return [];
   }
   if (!Array.isArray(entries)) return [];
-  return entries.slice(0, MAX_APP_WRITES).flatMap((each: unknown): Write[] => {
-    const { id, change, refused } = asRecord(each) ?? {};
-    const { ops, values } = asRecord(change) ?? {};
-    const [set, kept] = [appOpsOf(ops), pageValuesOf(values)];
-    if (typeof id !== "string" || (set === null && kept === null)) return [];
-    return [
-      {
-        ...{ id, stands: "held", again: true, reply: () => {} },
-        refused: typeof refused === "string" ? refused : null,
-        change: set ? { ops: set } : { values: kept! },
-      },
-    ];
-  });
+  return entries
+    .slice(0, MAX_APP_WRITES)
+    .flatMap((each: unknown): Write[] => {
+      const { id, order, change, refused } = asRecord(each) ?? {};
+      const { ops, values } = asRecord(change) ?? {};
+      const [set, kept] = [appOpsOf(ops), pageValuesOf(values)];
+      if (typeof id !== "string" || (set === null && kept === null)) return [];
+      return [
+        {
+          ...{ id, again: false, reply: () => {} },
+          order: typeof order === "number" ? order : 0,
+          stands: typeof refused === "string" ? "held" : "queued",
+          refused: typeof refused === "string" ? refused : null,
+          change: set ? { ops: set } : { values: kept! },
+        },
+      ];
+    })
+    .sort((a, b) => a.order - b.order);
 }
