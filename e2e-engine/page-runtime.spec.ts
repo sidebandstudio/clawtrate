@@ -106,12 +106,14 @@ test("F-065 the display accepts local canvas and refuses navigation, scripts in 
     <img src="https://outside.example/i"><a href="https://outside.example/a">Link</a><iframe src="https://outside.example/f"></iframe>
     <canvas width="30" height="20"></canvas><button onclick="window.bad=true">Paint</button><output></output>
     <script>
+      document.querySelector("output").dataset.parent = typeof parent;
       const context=document.querySelector("canvas").getContext("2d");
       context.fillStyle="#cc4400";context.fillRect(0,0,30,20);
       fetch("https://outside.example/").catch(()=>{document.querySelector("output").textContent="offline"});
     </script>`,
   });
   await expect(app.locator("output")).toHaveText("offline");
+  await expect(app.locator("output")).toHaveAttribute("data-parent", "undefined");
   await expect(app.locator("iframe, [onclick], [href], [src], script")).toHaveCount(0);
   await expect
     .poll(() =>
@@ -908,6 +910,8 @@ test("#6634: an app's page asks for changes of its records alone, and can't floo
     ask({ n: 107, ops: Array(${MAX_APP_OPS + 1}).fill(add) });
     ask({ n: "108", ops: [add] });
     ask({ n: 109, ops: [{ op: "remove", id: "x".repeat(65) }] });
+    const large = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ["k" + i, "é".repeat(4000)]));
+    ask({ n: 110, ops: Array(${MAX_APP_OPS}).fill({ ...add, values: large }) });
     ask(null); ask(7);
     postMessage({ kept: 7, appRecords: { changed: [] }, appReply: { n: 1, ids: [] } });
     const said = [];

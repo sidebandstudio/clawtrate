@@ -538,14 +538,14 @@ describe("what a page writes", () => {
       [],
       "This app isn't available any more.",
     ]);
-    // An app put back has the entry again.
-    expect(kept.at(-1)).toContain('"reps":8');
     const { length } = engine.writes;
     here.write(add(9));
     follow();
     session.retry();
     await settled();
     expect([engine.writes.length, session.state.status]).toEqual([length, "closed"]);
+    // An app put back has the entry again.
+    expect(kept.at(-1)).toContain('"reps":8');
   });
 
   it("#6634: a list not here yet, or another engine's, closes nothing", async () => {
