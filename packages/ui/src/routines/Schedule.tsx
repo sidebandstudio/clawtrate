@@ -93,7 +93,10 @@ function groupOf(routine: Routine, now: number): string {
   return dayHeading(routine.nextRunAt, now);
 }
 
-/** A finished daily or weekly report, at the time the engine recorded the run. */
+/**
+ * A daily or weekly report finished today, at the time its turn ended. Without that time, one that
+ * started today: it can't have finished on another day.
+ */
 function doneToday(routine: Routine, now: number): string | null {
   if (
     !routine.enabled ||
@@ -105,8 +108,9 @@ function doneToday(routine: Routine, now: number): string | null {
     scheduleWords(routine.schedule).written
   )
     return null;
-  const day = ownWhen(routine.lastRunAt, now, routine);
-  return day.startsWith("today ") ? `Done ${day}` : null;
+  const day = ownWhen(routine.lastEndedAt ?? routine.lastRunAt, now, routine);
+  if (!day.startsWith("today ")) return null;
+  return routine.lastEndedAt == null ? "Done today" : `Done ${day}`;
 }
 
 /** Its last run, for a screen reader: "Last today, done", "No runs yet". */

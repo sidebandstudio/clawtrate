@@ -29,6 +29,7 @@ describe("a missed run on its row", () => {
       id: "done",
       name: "Finished report",
       lastRunAt: missed.lastDueAt!,
+      lastEndedAt: missed.lastDueAt! + 20_000,
       lastStatus: "ok",
       lastTurn: "done",
     });
@@ -65,7 +66,8 @@ describe("a missed run on its row", () => {
     const { lastSkip: _, lastDueAt: __, ...rest } = missed;
     const ran = {
       ...rest,
-      lastRunAt: at("2026-11-16T13:47:00Z"),
+      lastRunAt: at("2026-11-16T13:46:00Z"),
+      lastEndedAt: at("2026-11-16T13:47:00Z"),
       lastStatus: "ok" as const,
       lastTurn: "done" as const,
       lastError: null,
@@ -82,7 +84,8 @@ describe("a missed run on its row", () => {
       { ...ran, lastTurn: "no-brief" as const },
       { ...ran, enabled: false, nextRunAt: null },
       { ...ran, waitingSessionKey: "task-1" },
-      { ...ran, lastRunAt: at("2026-11-15T13:15:00Z") },
+      { ...ran, lastRunAt: at("2026-11-15T13:15:00Z"), lastEndedAt: at("2026-11-15T13:16:00Z") },
+      { ...ran, lastRunAt: at("2026-11-15T13:15:00Z"), lastEndedAt: null },
       { ...rest, lastStatus: "ok" as const },
       { ...missed, lastSkip: "busy" as const },
     ]) {
@@ -95,7 +98,7 @@ describe("a missed run on its row", () => {
     const every = { ...daily().schedule, kind: "every", expr: null, tz: null, everyMs: 3_600_000 };
     const hourly = daily({
       schedule: every as Routine["schedule"],
-      ...{ lastRunAt: NOW - 60_000, lastStatus: "ok", lastTurn: "done" },
+      ...{ lastRunAt: NOW - 60_000, lastEndedAt: NOW, lastStatus: "ok", lastTurn: "done" },
     });
     expect(list([hourly]).text).not.toContain("Done today");
   });
@@ -105,7 +108,53 @@ describe("a missed run on its row", () => {
     const missed = inLondon({ ...due, lastStatus: "skipped", lastSkip: "missed" });
     expect(list([missed]).text).toContain("run today at 8:15 AM London time.");
     const { lastDueAt: _, ...ran } = due;
-    const done = inLondon({ ...ran, lastStatus: "ok", lastTurn: "done" });
-    expect(list([done]).text).toContain("Done today at 1:00 PM London time");
+    const lastEndedAt = at("2026-11-16T13:05:00Z");
+    const done = inLondon({ ...ran, lastEndedAt, lastStatus: "ok", lastTurn: "done" });
+    expect(list([done]).text).toContain("Done today at 1:05 PM London time");
+    // Away over the weekend: the zone once, after both times.
+    const days = { ...missed, lastDueAt: at("2026-11-14T08:15:00Z") };
+    expect(list([days]).text).toContain(
+      "run between Nov 14 at 8:15 AM and today at 1:00 PM London time.",
+    );
+  });
+
+  it("#6706: a finished run gives the time it ended, never the time it started", () => {
+    const four = at("2026-11-16T21:00:00Z");
+    const ran = daily({
+      ...{ lastRunAt: at("2026-11-16T13:15:00Z"), lastEndedAt: four },
+      ...{ lastStatus: "ok", lastTurn: "done" },
+    });
+    const later = four + 60_000;
+    expect(list([ran], later).text).toContain("Done today at 4:00 PM");
+    expect(rowLabel(ran, "Otto", later)).toMatch(/, done today at 4:00 PM$/u);
+    // Begun late yesterday and done today.
+    const overnight = {
+      ...ran,
+      ...{ lastRunAt: at("2026-11-16T04:50:00Z"), lastEndedAt: at("2026-11-16T05:20:00Z") },
+    };
+    expect(list([overnight], later).text).toContain("Done today at 12:20 AM");
+    // An engine that gives no end: no time is said.
+    const { lastEndedAt: _, ...unknown } = ran;
+    expect(list([unknown], later).text).toMatch(/Done today (?!at)/u);
+    expect(rowLabel(unknown, "Otto", later)).toMatch(/, done today$/u);
+  });
+
+  // What the engine gives: the first run due while it was away, and when it was back
+  // (packages/engine-client/test/routine-missed-recovery.test.ts).
+  it("#6706: a daily routine away from Friday evening to Monday at 9 says so up to today, not Saturday alone", () => {
+    const nine = at("2026-11-16T14:00:00Z");
+    const away = { ...missed, lastDueAt: at("2026-11-14T13:15:00Z"), lastRunAt: nine };
+    const words = "between Nov 14 at 8:15 AM and today at 9:00 AM";
+    expect(list([away], nine).text).toContain(`run ${words}.`);
+    expect(rowLabel(away, "Otto", nine)).toMatch(new RegExp(`, didn't run ${words}$`, "u"));
+    // One that names the last run due instead needs no more than that.
+    const today = { ...away, lastDueAt: at("2026-11-16T13:15:00Z") };
+    expect(rowLabel(today, "Otto", nine)).toMatch(/, didn't run today at 8:15 AM$/u);
+    // Due more than once a day, another could have been due the same morning.
+    const twice = { ...today, schedule: { ...away.schedule, expr: "15 8,9 * * *" } };
+    const ten = at("2026-11-16T15:00:00Z");
+    expect(rowLabel({ ...twice, lastRunAt: ten }, "Otto", ten)).toMatch(
+      /, didn't run between today at 8:15 AM and today at 10:00 AM$/u,
+    );
   });
 });

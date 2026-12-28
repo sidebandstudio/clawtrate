@@ -129,7 +129,10 @@ export type Routine = {
   deliveryChannel: string | null;
   nextRunAt: number | null;
   lastRunAt: number | null;
-  /** When the last run ended: its start plus its duration, when the gateway gives both. */
+  /**
+   * When the last run ended: its start plus its duration, when the gateway gives both. On the
+   * engine, when the turn it started ended; absent where the engine doesn't say.
+   */
   lastEndedAt?: number | null;
   lastStatus: "ok" | "error" | "skipped" | null;
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */

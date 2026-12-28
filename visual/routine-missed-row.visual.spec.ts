@@ -6,7 +6,7 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
 
-/** Morning digest's 8:00 AM run today: nothing ran it, or it was run by hand at 5:35 PM. */
+/** Morning digest's 8:00 AM run today: nothing ran it, or it was run by hand at 5:20 PM and done at 5:35 PM. */
 const setRun = (page: Page, how: "missed" | "ran") =>
   page.evaluate((how) => {
     const { clawtrateFixture } = window as unknown as {
@@ -26,7 +26,12 @@ const setRun = (page: Page, how: "missed" | "ran") =>
                 lastSkip: "missed",
                 lastDueAt: Date.parse("2026-11-16T13:00:00Z"),
               }
-            : { ...rest, lastStatus: "ok", lastRunAt: Date.parse("2026-11-16T22:35:00Z") };
+            : {
+                ...rest,
+                lastStatus: "ok",
+                lastRunAt: Date.parse("2026-11-16T22:20:00Z"),
+                lastEndedAt: Date.parse("2026-11-16T22:35:00Z"),
+              };
         }),
       },
     }));

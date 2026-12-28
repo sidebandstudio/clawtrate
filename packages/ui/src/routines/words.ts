@@ -81,14 +81,24 @@ export function ownWhen(ms: number, now: number, routine: Routine): string {
   return [whenAt(ms, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ");
 }
 
-/** A one-time routine turns off after a miss. Pausing a repeating one hides its old miss. */
+/** Two runs of a routine with one time of day are at least this far apart, as the clocks change. */
+const RUNS_APART_MS = 23 * 60 * 60_000;
+
+/**
+ * A one-time routine turns off after a miss. Pausing a repeating one hides its old miss.
+ * The engine names one time it was due and when it found nothing had run since. Where another run
+ * could have been due in between, both times are said, and no other time is made up.
+ */
 export function missedWords(routine: Routine, now: number): string | null {
   if (routine.lastSkip !== "missed" || !(routine.enabled || routine.schedule.kind === "at"))
     return null;
   // An engine from before it kept the time names none.
-  return routine.lastDueAt === undefined
-    ? "Missed its last run."
-    : `Didn't run ${ownWhen(routine.lastDueAt, now, routine)}.`;
+  const { lastDueAt: due, lastRunAt: found, schedule } = routine;
+  if (due === undefined) return "Missed its last run.";
+  const onceADay = schedule.kind !== "cron" || !scheduleWords(schedule).written;
+  if (found === null || found <= due || (onceADay && found - due < RUNS_APART_MS))
+    return `Didn't run ${ownWhen(due, now, routine)}.`;
+  return `Didn't run between ${whenAt(due, now, zoneOf(routine))} and ${ownWhen(found, now, routine)}.`;
 }
 
 /**
