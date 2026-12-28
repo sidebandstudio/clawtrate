@@ -46,7 +46,8 @@ const press = async (name) => {
     const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "checked").set;
     if (el.type === "radio" && el.name)
       for (const other of document.querySelectorAll("input[type=radio]"))
-        if (other !== el && other.name === el.name) set.call(other, false);
+        if (other !== el && other.name === el.name && other.closest("form") === el.closest("form"))
+          set.call(other, false);
     set.call(el, el.type === "radio" || !el.checked);
   }
   el.click();

@@ -280,7 +280,8 @@ it.skipIf(!browserPath())(
       "jsx",
       `import {useState} from "react";
       import {today} from "clawtrate/app";
-      export default React.memo(function App() {
+      export default React.memo(function App({day: own = new Date()}) {
+        own.getDay();
         const [text, set] = useState("");
         const [saved, save] = useState("");
         const day = today();
@@ -615,13 +616,14 @@ it.skipIf(!browserPath())(
     const result = await looked(
       "html",
       `<style>label{display:block;height:44px}</style><label><input type="radio" name="one" checked>First</label>
-    <label><input type="radio" name="one">Second</label><label><input type="radio" name="two" checked>Other</label>`,
+    <label><input type="radio" name="one">Second</label><label><input type="radio" name="two" checked>Other</label>
+    <form><label><input type="radio" name="one" checked>Elsewhere</label></form>`,
       {
         check: `const radios = [...document.querySelectorAll("input")];
     let state;
     radios[1].onclick=()=>state=radios.map(r=>r.checked).join();
     await press("Second");
-    if(state!=="false,true,true") throw Error("Selection: "+state);`,
+    if(state!=="false,true,true,true") throw Error("Selection: "+state);`,
       },
     );
     expect(result.problems).toEqual([]);
@@ -655,17 +657,30 @@ it.skipIf(!browserPath())(
 );
 
 it.skipIf(!browserPath())(
-  "#6634: Enter never clicks a disabled submit button",
+  "#6634: Enter never presses Save where it is disabled, or from another button",
   { timeout: 60000 },
   async () => {
     const result = await looked(
       "html",
-      `<style>input,button{font-size:16px;height:44px}</style><form><label>Name<input></label><button disabled>Save</button></form>`,
+      `<style>input,button{font-size:16px;height:44px}</style><form><label>Name<input></label><fieldset><button disabled>Save</button></fieldset></form>`,
       {
         check: `let clicked=false;
     document.querySelector("button").onclick=()=>clicked=true;
-    document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
-    if(clicked) throw Error("Clicked disabled button");`,
+    const enter=()=>document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
+    enter();
+    const save=document.querySelector("button");
+    save.removeAttribute("disabled");
+    const set=document.querySelector("fieldset");
+    set.setAttribute("disabled","");
+    enter();
+    if(clicked) throw Error("Clicked disabled button");
+    set.removeAttribute("disabled");
+    document.querySelector("input").type="button";
+    enter();
+    if(clicked) throw Error("Pressed Save from another button");
+    document.querySelector("input").type="text";
+    enter();
+    if(!clicked) throw Error("Enter pressed nothing");`,
       },
     );
     expect(result.problems).toEqual([]);

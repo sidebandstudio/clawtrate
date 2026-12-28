@@ -9,7 +9,8 @@ globalThis.ReactDOM = {
   mount(component, options) {
     const root = createRoot(document.getElementById("root"), options);
     let day = globalThis.pageApp && today();
-    const render = () => root.render(React.createElement(component, day && { day }));
+    // A changed prop draws a memoized page again. No page has one of this name.
+    const render = () => root.render(React.createElement(component, day && { "data-day": day }));
     render();
     if (!globalThis.pageApp) return;
     globalThis.pageApp.checkDay = () => {
