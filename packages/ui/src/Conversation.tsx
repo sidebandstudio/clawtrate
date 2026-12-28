@@ -269,6 +269,7 @@ import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 import { JUMP_OPENED, openedLine, openFoldsAround, runOfWorkingLine } from "./folds.ts";
 import { NewerContext, NewerNote, type Newer } from "./search/found.tsx";
+import { FIRST_RUN_WORDS } from "./setup/first-run-words.ts";
 import {
   awayFrom,
   chatOn,
@@ -2648,6 +2649,8 @@ export function Conversation({
   updatingWords = null,
   restarting = false,
   onFirstBot,
+  signInSlot,
+  signInWaits = false,
   firstConversation = false,
   setupAsk = null,
   unsentDraft = null,
@@ -2676,6 +2679,9 @@ export function Conversation({
   taskCount: number;
   discovery: DiscoveryState;
   onFirstBot?: (() => void) | null;
+  /** After Skip for now: where the first run shows its sign-ins, and whether one waits. */
+  signInSlot?: ((slot: HTMLElement | null) => void) | undefined;
+  signInWaits?: boolean;
   firstConversation?: boolean;
   /**
    * A bot made with New bot, in its main conversation: its first message to send once the
@@ -3389,8 +3395,9 @@ export function Conversation({
   if (firstRun) {
     body = (
       <EmptyState title="Set up your first bot" body={null}>
+        {signInSlot && <div ref={signInSlot} className="fr-home" />}
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
-          Get started
+          {signInWaits ? FIRST_RUN_WORDS.resume : "Get started"}
         </button>
         <BackgroundEngineCard wrap="empty-way-in" />
         {connection.engine && !connection.otherComputer?.current && (

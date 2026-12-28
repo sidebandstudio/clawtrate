@@ -1018,6 +1018,16 @@ export function Shell({
     !hereChosen &&
     info.kind === "desktop" &&
     state.connection.scopes.includes("owner");
+  // Skip for now closes the page, not a sign-in on this computer that waits: FirstRun stays, out of
+  // sight, with what it started, and home shows the wait. One by code ends with its step.
+  const skipped =
+    interactive &&
+    engineAgents.length > 0 &&
+    firstRunOn &&
+    agentsPage === false &&
+    state.connection.scopes.includes("owner");
+  const [signInSlot, setSignInSlot] = useState<HTMLElement | null>(null);
+  const [signInWaits, setSignInWaits] = useState(false);
   const ranOnMachine = addedMachine?.results.keepRunning;
   const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
   const deletingOpen = deleting !== null;
@@ -3163,9 +3173,15 @@ export function Shell({
                                   !firstRunOn
                                     ? null
                                     : engineAgents.length > 0
-                                      ? () => setAgentsPage({ open: null, first: true })
+                                      ? () => {
+                                          // One waits: its bots live here, so the page opens on it.
+                                          if (skipped && signInWaits) setHereChosen(true);
+                                          setAgentsPage({ open: null, first: true });
+                                        }
                                       : openNewBot
                                 }
+                                signInSlot={skipped ? setSignInSlot : undefined}
+                                signInWaits={skipped && signInWaits}
                                 firstConversation={
                                   firstConversation?.botId === bot?.id &&
                                   firstConversation?.target === firstTarget
@@ -3388,10 +3404,12 @@ export function Shell({
               }}
             />
           )}
-          {agentsPageOpen && !whereFirst && (
+          {((agentsPageOpen && !whereFirst) || skipped) && (
             <FirstRun
-              // What the page pressed for one computer says nothing of the next.
-              key={`${state.connection.target}:${agentsPage ? `open:${agentsPage.open}` : "first"}`}
+              // What the page pressed for one computer says nothing of the next. The first run is
+              // one page through Skip for now and Resume.
+              key={`${state.connection.target}:${agentsPage && !agentsPage.first ? `open:${agentsPage.open}` : "first"}`}
+              home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
               computer={state.connection.computer ?? "this computer"}

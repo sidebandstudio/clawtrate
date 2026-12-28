@@ -4,6 +4,7 @@
 // paired connection, Claude Code's sign-in by code is a stand-in that prints a made-up address and
 // takes what is written to it; Codex's device way answers a made-up page and code.
 import { chmodSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
   CLAUDE_SIGN_IN,
@@ -41,6 +42,11 @@ import {
   type EngineSocket,
 } from "../src/index.ts";
 import { connected, engine, manualClock, peer, SECRET, until } from "./engine.ts";
+
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
 
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
@@ -200,6 +206,59 @@ async function pairedApp(address: string, owner: Awaited<ReturnType<typeof peer>
   return { client, session: createEngineSession(client), frames };
 }
 
+type Drawn = {
+  props: Record<string, unknown>;
+  children: unknown[];
+  findAll(test: (node: Drawn & { type: unknown }) => boolean): Drawn[];
+};
+/** The first run over the client, on its page or, once skipped, on home. */
+async function skippable({
+  client,
+  apply,
+}: Pick<Awaited<ReturnType<typeof peer>>, "client" | "apply">) {
+  const { create, act } = createRequire(import.meta.url)(
+    "../../../apps/mobile/node_modules/react-test-renderer",
+  ) as {
+    create(element: unknown): { root: Drawn; update(element: unknown): void; unmount(): void };
+    act(work: () => Promise<void> | void): Promise<void>;
+  };
+  vi.stubGlobal("document", { activeElement: null, getElementById: () => ({}) });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  let skipped = false;
+  const bridge = {
+    ...{ invoke: apply, getState: () => client.state, subscribe: () => () => {} },
+  } as unknown as ClawtrateBridge;
+  const view = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(FirstRun, {
+        agents: client.state.engineAgents ?? [],
+        ...{ accounts: [], computer: "this Mac", hello: client.state.connection.hello },
+        ...(skipped && { home: { slot: {} as HTMLElement, onWaiting: () => {} } }),
+        ...{ onStart: () => {}, onClose: () => {} },
+      }),
+    });
+  let tree!: ReturnType<typeof create>;
+  await act(() => void (tree = create(view())));
+  onTestFinished(() => act(() => tree.unmount()));
+  const words = (node: Drawn): string =>
+    node.children.map((each) => (typeof each === "string" ? each : words(each as Drawn))).join("");
+  const button = (label: string) =>
+    tree.root.findAll((node) => node.type === "button" && words(node) === label)[0];
+  const draw = () => act(() => tree.update(view()));
+  return {
+    ...{ button, draw },
+    press: (label: string) => act(async () => (button(label)!.props.onClick as () => void)()),
+    skip: () => ((skipped = true), draw()),
+    resume: () => ((skipped = false), draw()),
+    says: () =>
+      tree.root
+        .findAll((node) => node.type === "span" && node.props.role === "status")
+        .map(words)
+        .join("; "),
+  };
+}
+
 const row = (state: ClawtrateState, agent: Agent): EngineAgent | undefined =>
   state.engineAgents?.find((each) => each.agent === agent);
 
@@ -327,6 +386,46 @@ describe("the first-run page on the engine", () => {
     expect(row(run.client.state, "codex")?.signingIn).toBe(true);
     expect(run.signIns("claude").map((each) => each.ends)).toEqual([1]);
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
+  });
+
+  it("#6650: skipped, resumed and cancelled from home, one sign-in program runs at a time, and a retry starts one more", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    const ends = () => run.signIns("claude").map((each) => each.ends);
+    const window = await skippable(run);
+    await window.press("Sign in");
+    await until(run.client, (state) => row(state, "claude")?.signingIn === true);
+    await window.skip();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    await window.resume();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    expect(window.button("Sign in")).toBeUndefined();
+    expect(ends()).toEqual([0]);
+
+    await window.skip();
+    await window.press("Cancel");
+    await until(run.client, (state) => row(state, "claude")?.lastSignIn === "not-finished");
+    await window.draw();
+    expect(ends()).toEqual([1]);
+    expect(window.says()).toBe("You cancelled Claude Code's sign-in.");
+
+    await window.resume();
+    await window.press("Sign in");
+    await until(run.client, (state) => row(state, "claude")?.signingIn === true);
+    await window.skip();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    expect(ends()).toEqual([1, 0]);
+    // Finished in the browser meanwhile: home waits for nothing.
+    run.signed.claude = true;
+    run.signIns("claude")[1]!.exit(0);
+    await until(run.client, (state) => row(state, "claude")?.state === "ready");
+    await window.draw();
+    expect(window.says()).toBe("");
+    expect(window.button("Cancel")).toBeUndefined();
+    expect(row(run.client.state, "claude")?.lastSignIn).toBe("finished");
+    expect(ends()).toHaveLength(2);
   });
 
   it("#4119: signs a named subscription in by its account, and Stop ends that one alone", async () => {
