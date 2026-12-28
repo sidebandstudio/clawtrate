@@ -567,7 +567,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const use = openCode.getByRole("button", { name: "Use free models" });
       await use.click();
       await expect(use).toBeDisabled();
-      expect(await calls(page)).toEqual([{ type: "useFreeModels" }]);
+      const stamp = await page.evaluate(() => {
+        const { gatewayId, target } = (
+          window as unknown as {
+            clawtrateFixture: { getState(): ClawtrateState };
+          }
+        ).clawtrateFixture.getState().connection;
+        return { gatewayId, target };
+      });
+      expect(await calls(page)).toEqual([{ type: "useFreeModels", stamp }]);
       await expect(start).toBeDisabled();
       await agents(page, rows({ freeModels: "chosen" }));
       await release(page, "useFreeModels", undefined);

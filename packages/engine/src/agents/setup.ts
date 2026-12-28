@@ -539,6 +539,11 @@ export interface AgentWork {
    */
   foundSignedIn(subscription: Subscription): boolean;
   /**
+   * Whether the last finished look found that subscription's program signed out, or not there; false
+   * while none has finished. Read while a write decides, as `foundSignedIn` is.
+   */
+  foundSignedOut(subscription: string): boolean;
+  /**
    * Whether the last finished look at the agent's own program found only its own free models;
    * undefined while none has finished since the engine started. Read while a write decides, as
    * `foundSignedIn` is.
@@ -1560,7 +1565,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     chosen: boolean,
   ): void => {
     try {
-      // Prices are read on their own and can be late: those known before stand until they come.
+      // Prices are read on their own and can be late: until they come, the list says which models
+      // were free and which cost something before.
       const unpriced = lacksPrices(models);
       const before = unpriced
         ? record.view((state) => state.subscriptionState(subscriptionId)?.models)
@@ -2628,6 +2634,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     foundSignedIn({ id, homeChanged, homeIdentity }) {
       const seen = named.get(id);
       return seen?.state === "ready" && !homeChanged && seen.identity === homeIdentity;
+    },
+    foundSignedOut: (id) => {
+      const seen = named.get(id) ?? defaults.get(id as BotAgent);
+      return seen?.state === "not-signed-in" || seen?.state === "not-found";
     },
     foundOnlyFree: (agent) => {
       const seen = defaults.get(agent as BotAgent);

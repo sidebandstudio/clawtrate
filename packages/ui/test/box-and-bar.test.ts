@@ -1,7 +1,12 @@
 // The message box and the bar in its place, drawn in turn as they are in a chat whose bot starts and
 // stops taking this person's messages (#3617): nothing they were writing is lost, and ⌘. and Escape
 // stop the run there as in the box. The real composer on a real engine.
-import type { BridgeCommand, BridgeResultFor, ClawtrateBridge } from "@clawtrate/core";
+import {
+  HostReplyLost,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -335,5 +340,56 @@ it("#5883: an open box shows two returned messages ahead of the draft and keeps 
   });
   await here.draw("box");
   expect(here.text()).toBe(words);
+  expect(here.waiting()).toBe(0);
+});
+
+it("#6649: with an answer to Stop and settle lost, the real engine's chat has both messages once, in order, on Reopen", async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return kept.size;
+    },
+    key: (at: number) => [...kept.keys()][at] ?? null,
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => void kept.set(name, value),
+    removeItem: (name: string) => void kept.delete(name),
+  });
+  const copies = () => [...kept.keys()].filter(isKeptSend);
+  const here = await chat();
+  const { real, me, key } = here;
+  await here.type("Half a thought");
+  const at = stamp(me.client);
+  await act(async () => {
+    await here.send("Then the path.");
+    await until(me.client, () => here.waiting() === 2);
+  });
+  await here.draw("bar");
+  // The engine takes the newest out, and its answer never comes.
+  let lost = false;
+  const losing = {
+    ...real,
+    invoke: async (command: BridgeCommand) => {
+      const answer = await real.invoke(command);
+      if (command.type !== "takeBackMessage" || command.look || lost) return answer;
+      lost = true;
+      throw new HostReplyLost();
+    },
+  } as ClawtrateBridge;
+  const settle = async () => {
+    const waiting = await real.invoke({ type: "waitingToSettle", key, stamp: at });
+    await takeBackBeforeSettling(losing, key, at, waiting);
+  };
+  await act(async () => {
+    await expect(settle()).rejects.toThrow(new HostReplyLost().message);
+    await settle();
+    await real.invoke({ type: "archiveTask", key, stop: true, stamp: at });
+  });
+  expect(copies()).toHaveLength(2);
+  await act(async () => {
+    await real.invoke({ type: "restoreTask", key, stamp: at });
+  });
+  await here.draw("box");
+  await waitUntil(() => copies().length === 0, "both back in the box");
+  expect(here.text()).toBe("Then the pots.\nThen the path.\nHalf a thought");
   expect(here.waiting()).toBe(0);
 });

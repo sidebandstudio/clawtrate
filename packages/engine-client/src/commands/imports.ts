@@ -118,6 +118,7 @@ interface Result {
     came: Counts;
     left: Counts;
     items?: ImportLeftItem[];
+    refused?: string;
   }[];
 }
 interface Listed {
@@ -285,7 +286,7 @@ export const IMPORT_COMMANDS = {
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, items, added }) => {
+      bots: result.bots.map(({ source, botId: given, came, left, items, added, refused }) => {
         const botId = notReady(left) ? null : given;
         const chats = Object.keys(added ?? {}).length;
         return {
@@ -299,6 +300,7 @@ export const IMPORT_COMMANDS = {
             ? {}
             : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
           ...(chats > 0 ? { added: chats } : {}),
+          ...(refused ? { refused } : {}),
         };
       }),
     };

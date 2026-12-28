@@ -142,7 +142,7 @@
     - text: Checked 5:36 PM
     - button "Refresh the file list"
     - heading "No files yet" [level=3]
-    - paragraph: Files Otto reads or writes in this task appear here.
+    - paragraph: Files Otto sends in chat, and files recorded as changed in this task, appear here. A file it only reads, or uses in a command, may not be listed.
     - list:
       - listitem:
         - button "Otto's workspace, all files, by folder": Workspace

@@ -29,6 +29,7 @@ import {
 } from "../src/schema.ts";
 import { usedSince } from "../src/turns/usage.ts";
 import { BUCKETS, bucketStarts, keepSubscriptionName, USAGE_ROWS_MAX } from "../src/turns/use.ts";
+import { MAX_ANSWER_BYTES, type UsageBuckets } from "../src/wire/frames.ts";
 import { readScope } from "../src/wire/scopes.ts";
 import {
   BEFORE_RUN_REPORT,
@@ -1127,6 +1128,58 @@ describe("what runs used, by hour or by day", () => {
     expect(value.rows[0]).not.toHaveProperty("costed");
   });
 
+  it("#6504: a run that gave a cost and no tokens isn't one that said it used none, and both keep their cost", async () => {
+    const rowsOf = async (...counts: UsageCount[]) => {
+      const e = engine(program());
+      for (const count of counts)
+        await e.run((turn) => {
+          turn.used({ of: "turn", count });
+          turn.end("finished");
+        });
+      return (e.buckets() as { value: { rows: Record<string, unknown>[] } }).value.rows;
+    };
+    const none = tokens(0, 0, 0);
+    const counted = { runs: 1, counted: 1, partly: 0, unreported: 0, tokens: none };
+    const costed = { usd: 0.37, tokens: none };
+    const [alone] = await rowsOf({ cost: usd(0.37) });
+    expect(alone).toMatchObject({ ...counted, costOnly: 1, costed });
+    const [zero] = await rowsOf({ tokens: none, cost: usd(0.37) });
+    expect(zero).toMatchObject({ ...counted, costed });
+    expect(zero).not.toHaveProperty("costOnly");
+    // A cost in no currency is in no dollar, and its run's tokens are as unknown.
+    const [credits] = await rowsOf({ cost: { amount: 3, unit: "credits" } });
+    expect(credits).toMatchObject({ ...counted, costOnly: 1 });
+    expect(credits).not.toHaveProperty("costed");
+  });
+
+  it("#6504: among runs that gave tokens and one that gave nothing, those with a cost alone are counted apart, also in a record from before", async () => {
+    const e = engine(program());
+    const say = (count: UsageCount) =>
+      e.run((turn) => {
+        turn.used({ of: "turn", count });
+        turn.end("finished");
+      });
+    await say({ tokens: tokens(29, 7, 5), cost: usd(0.37) });
+    await say({ cost: usd(0.37) });
+    await say({ tokens: tokens(0, 0, 0), cost: usd(0.01) });
+    await e.run((turn) => turn.end("finished"));
+    const rows = () => (e.buckets() as { value: { rows: Record<string, unknown>[] } }).value.rows;
+    const mixed = {
+      runs: 4,
+      counted: 3,
+      costOnly: 1,
+      partly: 0,
+      unreported: 1,
+      tokens: tokens(29, 7, 5),
+      costed: { usd: expect.any(Number), tokens: tokens(29, 7, 5) },
+    };
+    expect(rows()).toEqual([expect.objectContaining(mixed)]);
+    expect((rows()[0]?.costed as { usd: number }).usd).toBeCloseTo(0.75, 9);
+    // What each run gave was always kept as it was given, so nothing is written again to tell.
+    upToDate(e);
+    expect(rows()).toEqual([expect.objectContaining(mixed)]);
+  });
+
   it("#4655: is filled with the cost a program gave before the update", async () => {
     const e = engine(program());
     await e.run((turn) => {
@@ -1166,6 +1219,102 @@ describe("what runs used, by hour or by day", () => {
     const back = bucketStarts("24h", "America/New_York", Date.UTC(2026, 10, 1, 7, 10));
     expect(back.at(-2)).toBe(Date.UTC(2026, 10, 1, 7));
     expect(back.at(-3)).toBe(Date.UTC(2026, 10, 1, 6));
+  });
+
+  const frameBytes = (value: UsageBuckets, id = "\u0000".repeat(256)) =>
+    Buffer.byteLength(JSON.stringify({ t: "answer", id, ok: true, value }));
+
+  it("#6504: 9,990 cost-only groups keep the newest whole days that fit in one answer", () => {
+    const e = engine(program());
+    const now = Date.UTC(2026, 9, 29, 12);
+    const starts = bucketStarts("90d", "UTC", now);
+    const name = "s".repeat(60);
+    const subscription = "00000000-0000-4000-8000-000000000001";
+    // 90 days, 37 bots and three 30-character models each day on a removed subscription.
+    e.write(`UPDATE meta SET value = '${starts[0]}' WHERE key = 'usage_counted_from';
+      WITH RECURSIVE groups(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM groups WHERE n<9989)
+      INSERT INTO run_use (turn_id, ended_at, bot_id, agent, subscription_id, subscription_name,
+        model, reported, part, cost, cost_unit)
+      SELECT n, ${starts[0]} + (n / 111) * 86400000,
+        printf('00000000-0000-4000-8000-%012d', n / 3 % 37 + 1), 'opencode', '${subscription}',
+        '${name}', 'provider/${"a".repeat(20)}' || (n % 3), 1, 0, 0.37, 'USD' FROM groups`);
+    const { value } = e.buckets({ range: "90d", now }) as { value: UsageBuckets };
+    expect(value.starts).toEqual(starts);
+    expect(value.cut).toBe(starts[2]);
+    expect(value.rows).toHaveLength(88 * 111);
+    expect(frameBytes(value, subscription)).toBe(4_171_506);
+    expect(frameBytes(value)).toBe(4_173_006);
+    expect(
+      value.rows.every(
+        (row, i) =>
+          row.bucket === 89 - Math.floor(i / 111) &&
+          row.runs === 1 &&
+          row.counted === 1 &&
+          row.costOnly === 1 &&
+          row.costed?.usd === 0.37 &&
+          row.subscriptionId === subscription &&
+          row.subscriptionName === name,
+      ),
+    ).toBe(true);
+  });
+
+  it("#6504: an hour at the byte limit fits until one more byte or a cut is needed", () => {
+    const e = engine(program());
+    const read = () => (e.buckets({ zone: "Asia/Kolkata" }) as { value: UsageBuckets }).value;
+    const { starts } = read();
+    const name = "界".repeat(58) + '"\\';
+    const insert = (count: number, extra: number) =>
+      e.write(`WITH RECURSIVE groups(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM groups WHERE n<${count})
+        INSERT INTO run_use (turn_id, ended_at, bot_id, agent, subscription_id, subscription_name,
+          model, reported, part, cost, cost_unit)
+        SELECT n, ${starts[23]}, printf('bot-%05d', n), 'opencode', 'sub', '${name}',
+          CASE WHEN n <= ${extra} THEN 'provider/ab' ELSE 'provider/a' END, 1, 0, 0.37, 'USD'
+        FROM groups`);
+    insert(1, 0);
+    const sample = read();
+    const empty = frameBytes({ ...sample, rows: [] });
+    // Count one comma per row, then give the first row's comma back.
+    const each = frameBytes(sample) - empty + 1;
+    const room = MAX_ANSWER_BYTES - empty + 1;
+    const count = Math.floor(room / each);
+    expect(count).toBeLessThan(USAGE_ROWS_MAX);
+    e.write("DELETE FROM run_use");
+    insert(count, room % each);
+    const full = read();
+    expect(full.rows).toHaveLength(count);
+    expect(full.cut).toBeUndefined();
+    expect(frameBytes(full)).toBe(MAX_ANSWER_BYTES);
+
+    const expectOmitted = () => {
+      const answer = read();
+      expect(answer.rows.length).toBe(0);
+      expect(answer.ran).toBe(true);
+      expect(answer.cut).toBe(starts.at(-1));
+    };
+    e.write(`INSERT INTO run_use (turn_id, ended_at, agent, reported, part)
+      VALUES ('older', ${starts[22]}, 'opencode', 0, 0)`);
+    expectOmitted();
+    e.write(`DELETE FROM run_use WHERE turn_id = 'older';
+      UPDATE run_use SET model = model || 'a' WHERE turn_id = '1'`);
+    expectOmitted();
+  });
+
+  it("#6504: 10,000 small groups fit and the next group in that hour leaves it all out", () => {
+    const e = engine(program());
+    const read = () => (e.buckets() as { value: UsageBuckets }).value;
+    const { starts } = read();
+    e.write(`WITH RECURSIVE groups(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM groups WHERE n<10000)
+      INSERT INTO run_use (turn_id, ended_at, bot_id, agent, reported, part)
+      SELECT n, ${starts[23]}, 'bot-' || n, 'codex', 0, 0 FROM groups`);
+    const full = read();
+    expect(full.rows).toHaveLength(10_000);
+    expect(full.cut).toBeUndefined();
+    e.write(`INSERT INTO run_use (turn_id, ended_at, bot_id, agent, reported, part)
+      VALUES ('extra', ${starts[23]}, 'extra', 'codex', 0, 0)`);
+    const omitted = read();
+    expect(omitted.rows.length).toBe(0);
+    expect(omitted.ran).toBe(true);
+    expect(omitted.cut).toBe(starts[24]);
   });
 
   it("#4655: reads only its span, by its index, and past its rows leaves out the bucket it can't send whole", () => {

@@ -284,6 +284,7 @@ async function mount(
   mac: ReturnType<typeof macOf>,
   more: {
     openBot?: (botId: string) => void;
+    openTask?: (botId: string, key: string) => void;
     invoke?: ClawtrateBridge["invoke"];
     /** The bot whose chat is open under Settings. */
     covered?: string;
@@ -320,6 +321,7 @@ async function mount(
           children: createElement(ComputerUsePage, {
             announce: () => {},
             openBot: more.openBot ?? null,
+            openTask: more.openTask ?? null,
           }),
         }),
       }),
@@ -964,5 +966,128 @@ describe("#6463: Settings › Computer use says where a task still has access", 
     const html = draw(stateOf([JUNE], ["read", "operate"], { computer: "studio" }));
     expect(html).toContain(W.asksUntold);
     expect(html).not.toContain(W.asks);
+  });
+});
+
+describe("#6661: Settings › Computer use tells tasks of one title apart", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const FINCH = bot("finch", "Finch", { canUseMac: false });
+  const LARK = bot("lark", "Lark", { canUseMac: false });
+  const AT = new Date(2026, 11, 28, 2, 10, 4).getTime();
+  const task = (key: string, botId: string, more: Partial<Task> = {}) =>
+    ({ key, botId, title: "Check my screen", mayUseMac: true, createdAt: AT, ...more }) as Task;
+  type Row = { type: unknown; findAll(test: (node: Row) => boolean): Row[] } & Node;
+  async function rows(tasks: Task[], bots = [FINCH, LARK], more: Parameters<typeof mount>[2] = {}) {
+    const state = (next: Task[]): ClawtrateState => ({
+      ...stateOf(bots),
+      tasksByBot: Object.fromEntries(
+        bots.map(({ id }) => [id, next.filter((each) => each.botId === id)]),
+      ),
+    });
+    const page = await mount(state(tasks), macOf([{ recording: true, accessibility: true }]), {
+      openTask: () => {},
+      ...more,
+    });
+    const row = (key: string) => page.find(`computer-use-task-${key}`)[0] as unknown as Row;
+    const buttons = (key: string) => row(key).findAll((node) => node.type === "button");
+    return {
+      ...page,
+      buttons,
+      says: (key: string) => page.text(row(key)).replaceAll("\u202f", " "),
+      names: (key: string) =>
+        buttons(key).map((each) => String(each.props["aria-label"]).replaceAll("\u202f", " ")),
+      now: (next: Task[]) => page.set(state(next)),
+    };
+  }
+
+  it("#6661: the Main chats of two bots have Remove buttons that each name the bot, and nothing more", async () => {
+    const main = { isMain: true, title: "Hello" };
+    const page = await rows([task("f", "finch", main), task("l", "lark", main)]);
+    expect(page.names("f")).toEqual(["Remove access from Main, Finch"]);
+    expect(page.names("l")).toEqual(["Remove access from Main, Lark"]);
+    expect(page.says("f")).toBe("MainFinch may use this Mac in this task.Remove");
+  });
+
+  it("#6661: two tasks of one bot say when each started, in the row and in its buttons, whatever their order", async () => {
+    const early = task("a", "finch");
+    const late = task("b", "finch", { createdAt: AT + 3_600_000 });
+    const page = await rows([early, late, task("c", "finch", { title: "Water the plants" })]);
+    const check = () => {
+      expect(page.says("a")).toBe(
+        "Check my screenFinch may use this Mac in this task, started Dec 28, 2:10 AM.Open taskRemove",
+      );
+      expect(page.names("b")).toEqual([
+        "Open task Check my screen, Finch, started Dec 28, 3:10 AM",
+        "Remove access from Check my screen, Finch, started Dec 28, 3:10 AM",
+      ]);
+    };
+    check();
+    // One whose title is its own is as it was.
+    expect(page.says("c")).toBe("Water the plantsFinch may use this Mac in this task.Remove");
+    await page.now([late, early]);
+    check();
+    // Once one is gone the other's title says enough.
+    await page.now([late]);
+    expect(page.says("b")).toBe("Check my screenFinch may use this Mac in this task.Remove");
+  });
+
+  it("#6661: started in one minute they say the second, and in one second, or with no time, a number that their order doesn't change", async () => {
+    const page = await rows([
+      task("a", "finch"),
+      task("b", "finch", { createdAt: AT + 5_000 }),
+      task("c", "finch", { createdAt: AT + 5_001 }),
+    ]);
+    const apart = (key: string) => page.names(key)[1]!.split("Finch, ")[1];
+    const said = () => ["a", "b", "c"].map(apart);
+    const told = [
+      "started Dec 28, 2:10:04 AM",
+      "started Dec 28, 2:10:09 AM, 1 of 2",
+      "started Dec 28, 2:10:09 AM, 2 of 2",
+    ];
+    expect(said()).toEqual(told);
+    await page.now([
+      task("c", "finch", { createdAt: AT + 5_001 }),
+      task("b", "finch", { createdAt: AT + 5_000 }),
+      task("a", "finch"),
+    ]);
+    expect(said()).toEqual(told);
+    const untold = ["b", "a"].map((key) => {
+      const { createdAt: _, ...rest } = task(key, "finch");
+      return rest as Task;
+    });
+    await page.now(untold);
+    expect(["a", "b"].map(apart)).toEqual(["1 of 2", "2 of 2"]);
+  });
+
+  it("#6661: two bots of one name are told apart the same way", async () => {
+    const main = { isMain: true };
+    const page = await rows(
+      [task("f", "finch", main), task("l", "lark", { ...main, createdAt: AT + 60_000 })],
+      [FINCH, { ...LARK, name: "Finch" }],
+    );
+    expect(page.names("f")[1]).toBe("Remove access from Main, Finch, started Dec 28, 2:10 AM");
+    expect(page.names("l")[1]).toBe("Remove access from Main, Finch, started Dec 28, 2:11 AM");
+  });
+
+  it("#6661: Open task opens that chat and changes nothing, and a Remove that failed still says which", async () => {
+    const opened: string[][] = [];
+    const tasks = [task("a", "finch"), task("b", "finch", { createdAt: AT + 60_000 })];
+    const page = await rows(tasks, undefined, {
+      openTask: (botId, key) => opened.push([botId, key]),
+      invoke: (() => Promise.reject(new Error("refused"))) as ClawtrateBridge["invoke"],
+    });
+    const press = (at: number) =>
+      act(async () => {
+        (page.buttons("b")[at]!.props.onClick as () => void)();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await press(0);
+    expect(opened).toEqual([["finch", "b"]]);
+    expect(page.calls).toEqual([]);
+    await press(1);
+    expect(page.says("b")).toBe(
+      `Check my screen${W.failed} Started Dec 28, 2:11 AM.Open taskRemove`,
+    );
+    expect(page.says("a")).not.toContain(W.failed);
   });
 });

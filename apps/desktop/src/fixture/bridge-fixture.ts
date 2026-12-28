@@ -1244,15 +1244,19 @@ export function createFixtureBridge(
       command.type === "editMemoryItemSource" ||
       command.type === "removeMemoryItem" ||
       command.type === "putMemoryItemBack" ||
+      command.type === "readRememberedEntry" ||
       command.type === "addMemoryItem" ||
       command.type === "listProfileItems" ||
       command.type === "changeProfileItem" ||
       command.type === "addProfileItem"
     ) {
       sent.push(command);
-      const reads = ["listMemoryItems", "listProfileItems", "readMemoryItemSource"].includes(
-        command.type,
-      );
+      const reads = [
+        "listMemoryItems",
+        "listProfileItems",
+        "readMemoryItemSource",
+        "readRememberedEntry",
+      ].includes(command.type);
       if (!reads && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);

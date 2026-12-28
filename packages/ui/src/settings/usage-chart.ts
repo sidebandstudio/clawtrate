@@ -29,6 +29,10 @@ export const FIGURE_NAMES: Record<UsageFigureKind, string> = {
 export const countedFromLine = (at: number): string =>
   `Counted from ${new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}, when Clawtrate started keeping this.`;
 
+/** Of the runs shown, how many gave a cost and no tokens. */
+export const costOnlyLine = (n: number): string =>
+  `${fullCount(n)} ${n === 1 ? "run" : "runs"} reported a cost but no tokens, so ${n === 1 ? "it isn't" : "they aren't"} in the token figures.`;
+
 /** A count in a few characters: 25.2M, 840K, 912. */
 export function shortCount(n: number): string {
   const trim = (value: number, digits: number) => String(+value.toFixed(digits));
@@ -157,10 +161,11 @@ const pricedHistory = (history: UsageHistory): UsageHistory => ({
 });
 
 /** Why a value isn't known. */
-export type Missing = "uncounted" | "unreported" | "unpriced";
+export type Missing = "uncounted" | "omitted" | "unreported" | "unpriced";
 
 export const MISSING_WORDS: Record<Missing, string> = {
   uncounted: "Not counted yet",
+  omitted: "Not included",
   unreported: "Not reported",
   unpriced: "No published price",
 };
@@ -211,9 +216,11 @@ export function usageReport(
     const line = tallies.get(key) ?? [];
     tallies.set(key, line);
     const tally = (line[row.bucket] ??= { asked: 0, reported: 0, valued: 0 });
+    // One that gave a cost alone said nothing of its tokens.
+    const reported = row.counted - (figure === "cost" ? 0 : (row.costOnly ?? 0));
     tally.asked += row.counted + row.unreported;
-    tally.reported += row.counted;
-    tally.valued += valued ? row.counted : 0;
+    tally.reported += reported;
+    tally.valued += valued ? reported : 0;
   };
   const byAccount = grouping === "account" || bot !== undefined;
   for (const row of history.rows) {
@@ -226,10 +233,13 @@ export function usageReport(
   }
   const why = (tally: Tally): Missing | null =>
     tally.valued > 0 || tally.asked === 0 ? null : tally.reported > 0 ? "unpriced" : "unreported";
+  const gaps = view.starts.map<Missing>((start) =>
+    history.cut !== undefined && start < history.cut ? "omitted" : "uncounted",
+  );
   const known = (kind: "bot" | "line", line: UsageLine): ChartLine => {
     const tally = tallies.get(`${kind} ${line.key}`) ?? [];
     const missing = line.values.map((_, i) =>
-      view.known[i] ? (tally[i] ? why(tally[i]) : null) : "uncounted",
+      view.known[i] ? (tally[i] ? why(tally[i]) : null) : gaps[i]!,
     );
     const none = why(
       tally.reduce(
@@ -252,8 +262,13 @@ export function usageReport(
   // Those with no total last, whatever their place among the known ones.
   const ordered = (lines: ChartLine[]) => lines.sort((a, b) => (b.total ?? -1) - (a.total ?? -1));
   const cost = apiEquivalent(tokens.byModel);
-  const { runs, unreported } = tokens.totals;
-  const reported = runs === 0 || unreported < runs ? null : "unreported";
+  const { runs, unreported, costOnly = 0 } = tokens.totals;
+  // A selection with no rows may still have runs in the part the engine left out.
+  const silent = (missing: number): Missing | null => {
+    if (runs === 0) return view.more ? "omitted" : null;
+    return missing < runs ? null : "unreported";
+  };
+  const reported = silent(unreported + costOnly);
   return {
     view,
     tokens,
@@ -263,7 +278,7 @@ export function usageReport(
     none: {
       total: reported,
       cached: reported,
-      cost: reported ?? (cost === null && runs > 0 ? "unpriced" : null),
+      cost: silent(unreported) ?? (cost === null && runs > 0 ? "unpriced" : null),
     },
   };
 }

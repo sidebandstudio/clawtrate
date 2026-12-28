@@ -53,3 +53,22 @@ it("#6463: access ended on the engine shown before this one is never sent to it"
   ).rejects.toThrow();
   expect(calls(me)).toEqual([]);
 });
+
+it("#6661: a task with access says when it was made, and one without doesn't", async () => {
+  let yes: unknown = true;
+  let made: unknown;
+  const { me, botId, main } = await chat((frame) => {
+    delete frame.shellChanges;
+    for (const task of (frame.tasks ?? []) as Record<string, unknown>[]) {
+      task.mayUseMac = yes;
+      made = task.createdAt;
+    }
+  });
+  await until(me.client, () => main()?.mayUseMac === true);
+  expect(made).toEqual(expect.any(Number));
+  expect(main()?.createdAt).toBe(made);
+  yes = undefined;
+  await me.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(me.client) });
+  await until(me.client, () => main()?.mayUseMac !== true);
+  expect(main()).not.toHaveProperty("createdAt");
+});

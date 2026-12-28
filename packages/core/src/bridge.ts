@@ -27,6 +27,7 @@ import {
   type MemoryList,
   type TurnContext,
   type MemoryScope,
+  type RememberedEntry,
   type BotReferences,
   type ReferenceNow,
   type ReferenceOrigin,
@@ -191,6 +192,7 @@ import type {
   AgentSignInStart,
   AllowedAction,
   EngineAgentKind,
+  ReviewedStart,
   SignInAccount,
   ImportHome,
   ImportPreview,
@@ -865,6 +867,8 @@ export type BridgeCommand =
       botId: string | null;
       id: string;
       revision: string;
+      /** The item's lasting id, which the engine holds it to (#6687); missing from an older one. */
+      entryId?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: that source changed, only while its file is as it was listed. */
@@ -873,6 +877,8 @@ export type BridgeCommand =
       botId: string | null;
       id: string;
       revision: string;
+      /** The item's lasting id, which the engine holds it to (#6687); missing from an older one. */
+      entryId?: string;
       text: string;
       stamp: GatewayStamp;
     }
@@ -882,6 +888,8 @@ export type BridgeCommand =
       botId: string | null;
       id: string;
       revision: string;
+      /** The item's lasting id, which the engine holds it to (#6687); missing from an older one. */
+      entryId?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: its Undo, with what the removal answered. Refused when the file changed since. */
@@ -1153,7 +1161,9 @@ export type BridgeCommand =
   /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
   | { type: "updateAgent"; agent: EngineAgentKind }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
-  | { type: "useFreeModels" }
+  | { type: "useFreeModels"; stamp?: GatewayStamp }
+  /** Ask again for new bots on the computer this page showed. Existing bots stay as they were. */
+  | { type: "resetFreeModels"; stamp: GatewayStamp }
   /**
    * On the engine, its own update from its signed feed, as `engineUpdate` in the state shows it:
    * check for a newer version; update, at once with `now`, which stops the bots' running turns, or
@@ -1225,8 +1235,8 @@ export type BridgeCommand =
       home: string;
       path?: string;
       bots: string[];
-      /** One agent for all bots, or one per source. */
-      agent: EngineAgentKind | Record<string, EngineAgentKind>;
+      /** One agent for all bots, or one per source, with what the person saw each would run on. */
+      agent: EngineAgentKind | Record<string, EngineAgentKind | ReviewedStart>;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
       pictures?: Record<string, string>;
       stamp?: ReadStamp;
@@ -1384,6 +1394,8 @@ export type BridgeCommand =
       commandId?: string;
       /** The card of a bot's suggestion New bot was opened from: the engine keeps a receipt on it. */
       proposal?: BotTeamPress;
+      /** On the engine: what the person saw it would run on, which the engine holds it to. */
+      reviewed?: ReviewedStart;
     }
   /**
    * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
@@ -1423,6 +1435,8 @@ export type BridgeCommand =
       effort: string | null;
       /** The person's yes that the bot isn't held to asking first on this agent (`canAskFirst`). */
       withoutAsking?: string;
+      /** As `createBot`'s. */
+      reviewed?: ReviewedStart;
       stamp: GatewayStamp;
     }
   | {
@@ -1743,6 +1757,11 @@ export type BridgeCommand =
    * work item `itemId`, `text` being what it replaced it with, or its start, as its row has it.
    */
   | { type: "readMemoryChange"; botId: string; turnId: string; itemId: string; text: string }
+  /**
+   * On the engine: the item a bot saved in its turn `turnId` (`remember`) in the call of work item
+   * `itemId`, as it is now (#6687). Refused by an engine from before.
+   */
+  | { type: "readRememberedEntry"; botId: string; turnId: string; itemId: string }
   /**
    * On the engine: Undo of that replacement, which puts back what the item was only while the very
    * item the bot wrote is there. Refused, saying what it reads now, once it changed since.
@@ -2291,12 +2310,16 @@ export type BridgeResultByType = {
   deleteMessage: void;
   cancelQueued: void;
   sendQueuedNow: void;
-  /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
+  /**
+   * `links`: on the engine, the threads the message linked, by key, to put back as chips. `at`: with
+   * `settling`, when it was written, where the engine says so.
+   */
   takeBackMessage: {
     text: string;
     attachments: AttachmentInfo[];
     links?: string[];
     quotes?: ReplyQuote[];
+    at?: number;
   };
   /**
    * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came
@@ -2400,6 +2423,7 @@ export type BridgeResultByType = {
   installAgent: AgentInstallEnd;
   updateAgent: AgentInstallEnd;
   useFreeModels: void;
+  resetFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
   dismissEngineUpdate: void;
@@ -2496,6 +2520,7 @@ export type BridgeResultByType = {
   undoBotName: void;
   undoForgottenMemory: void;
   readMemoryChange: MemoryChange;
+  readRememberedEntry: RememberedEntry;
   undoMemoryChange: void;
   undoLearnedSkill: void;
   undoRunsOn: void;
@@ -3671,11 +3696,38 @@ function importPath(value: unknown): { path?: string } {
 /** The most bots one import may name, as the engine takes them. */
 export const MAX_IMPORT_BOTS = 500;
 
+/** An agent kind the engine knows. Whether a bot can start on it is the engine's to say. */
+const isEngineAgent = (value: unknown): value is EngineAgentKind =>
+  value === "claude" ||
+  value === "codex" ||
+  value === "opencode" ||
+  value === "kiro" ||
+  value === "copilot";
+
 /** Bots of a home by their sources: at least one, each a short line. */
 function importSources(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IMPORT_BOTS)
     throw new Error("invalid bots");
   return value.map((each) => shortText(each, 512, "bot"));
+}
+
+/** What the person saw a bot would run on, whole or not at all. */
+function reviewedStart(value: unknown): ReviewedStart {
+  const { engine, agent, subscription, model, effort, permissions, note, unlisted } = record(
+    value,
+    "agent",
+  );
+  if (!isEngineAgent(agent) || model === "") throw new Error("invalid agent");
+  return {
+    engine: id(engine, "agent"),
+    agent,
+    subscription: id(subscription, "agent"),
+    model: model === null ? null : shortText(model, 1024, "agent"),
+    effort: effort === null ? null : id(effort, "agent"),
+    permissions: oneOf(permissions, ["full", "ask"], "agent"),
+    ...(note === undefined ? {} : { note: shortText(note, 512, "agent") }),
+    ...(unlisted === true && { unlisted }),
+  };
 }
 
 /** The pictures a bringing over gives its bots, by source: short base64 texts. */
@@ -4559,6 +4611,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "claudeCodeMoves":
       return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
     // The stamp alone: nothing the page sends names a program, an argument or a variable.
+    case "resetFreeModels":
     case "signInClaudeCode":
     case "cancelClaudeCodeSignIn":
     case "setUpClaudeCode":
@@ -4585,8 +4638,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "findAccounts":
     case "recheckSignIn":
-    case "useFreeModels":
       return { type: command.type };
+    case "useFreeModels":
+      return {
+        type: command.type,
+        ...(command.stamp !== undefined && { stamp: gatewayStampOf(command.stamp) }),
+      };
     case "installAgent":
     case "updateAgent": {
       const { agent } = command;
@@ -4686,17 +4743,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
     case "importStart": {
       const bots = importSources(command.bots);
-      let agent: EngineAgentKind | Record<string, EngineAgentKind>;
-      if (command.agent === "claude" || command.agent === "codex") agent = command.agent;
+      let agent: Extract<BridgeCommand, { type: "importStart" }>["agent"];
+      if (isEngineAgent(command.agent)) agent = command.agent;
       else {
         const choices = record(command.agent, "agent");
         if (Object.keys(choices).length !== new Set(bots).size) throw new Error("invalid agent");
         agent = Object.fromEntries(
           bots.map((source) => {
             const choice = choices[source];
-            if (!Object.hasOwn(choices, source) || (choice !== "claude" && choice !== "codex"))
-              throw new Error("invalid agent");
-            return [source, choice];
+            if (!Object.hasOwn(choices, source)) throw new Error("invalid agent");
+            return [source, isEngineAgent(choice) ? choice : reviewedStart(choice)];
           }),
         );
       }
@@ -4917,6 +4973,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         turnId: id(command.turnId, "turn"),
         itemId: id(command.itemId, "item id"),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+      };
+    case "readRememberedEntry":
+      return {
+        type: "readRememberedEntry",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
       };
     case "undoMemoryChange":
       return {
@@ -5261,6 +5324,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { commandId: id(command.commandId, "create command") }),
         ...botTeamPress(command.proposal),
+        ...(command.reviewed === undefined ? {} : { reviewed: reviewedStart(command.reviewed) }),
       };
     case "sendSetupMessage":
       return {
@@ -5338,6 +5402,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.withoutAsking === undefined
           ? {}
           : { withoutAsking: providerId(command.withoutAsking) }),
+        ...(command.reviewed === undefined ? {} : { reviewed: reviewedStart(command.reviewed) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "moveBot":
@@ -6181,6 +6246,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId === null ? null : botId(command.botId),
         id: id(command.id, "memory id"),
         revision: id(command.revision, "memory revision"),
+        ...(command.entryId === undefined ? {} : { entryId: id(command.entryId, "memory entry") }),
         stamp: gatewayStampOf(command.stamp),
       };
       if (command.type !== "editMemoryItemSource") return { type: command.type, ...about };

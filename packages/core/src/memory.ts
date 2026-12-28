@@ -54,7 +54,20 @@ export type MemoryEntry = {
   text: string;
   source: MemorySource;
   updatedAt: number;
+  /**
+   * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
+   * edit and a removal hold it to. An older engine sends none.
+   */
+  entryId?: string;
 };
+/**
+ * On the engine: the item one call of `remember` saved, as it is now (#6687), `changed` when it reads
+ * otherwise than when it was saved; `gone` once it was removed; `unknown` where the engine can't tell
+ * which it is, as for a call from before it kept that. Never found by its words.
+ */
+export type RememberedEntry =
+  | { state: "here"; entry: MemoryEntry; changed?: true }
+  | { state: "gone" | "unknown" };
 /**
  * On the engine, what `bot.references` answers (#3857): what a bot has of the references a person gave it.
  * Each file the person gave and hasn't taken back, with `missing` once it is gone from its
@@ -66,8 +79,9 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
-    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    /** As listed with it (`MemoryEntry`): Remove takes this very item, and no other. */
     revision?: string;
+    entryId?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;

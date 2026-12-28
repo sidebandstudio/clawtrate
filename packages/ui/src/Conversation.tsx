@@ -218,6 +218,7 @@ import { HeldLines } from "./routines/HeldLine.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
+import { RoutineMadeLine } from "./routines/RoutineMade.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
 import { SettingChangeLine, SettingLine } from "./bots/SettingLine.tsx";
 import { HandedCard } from "./cards/HandedCard.tsx";
@@ -1607,6 +1608,8 @@ const TranscriptView = memo(function TranscriptView({
             <HandedCard item={item} handed={item.handedTo} />
           ) : item.missedRun ? (
             <MissedRunLine line={item.missedRun} announce={onAnnounce} />
+          ) : item.routineMade ? (
+            <RoutineMadeLine line={item.routineMade} itemId={item.id} />
           ) : item.runsUsed !== undefined ? (
             <RunsUsedLine
               botId={bot.id}
@@ -3802,6 +3805,7 @@ export function Conversation({
                 team
                   ? {
                       ...{ name: team.name, atWork: task.teamChat!.atWork },
+                      members: team.members.map((member) => member.botId),
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,

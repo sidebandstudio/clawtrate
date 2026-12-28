@@ -49,7 +49,7 @@ import {
   type From,
   type Speaker,
 } from "../src/turns/speaker.ts";
-import type { MemoryEntry, Scope, ShellWork } from "../src/wire/frames.ts";
+import type { MemoryEntry, Scope, ShellWork, UsageBuckets } from "../src/wire/frames.ts";
 import { CALL_SCOPES, callScope, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
 import {
   addDevice,
@@ -2228,6 +2228,54 @@ describe("#3617: what each role may ask for", () => {
     }
   });
 
+  it("#6504: usage from other agent kinds takes up neither bytes nor rows in an app's answer", async () => {
+    const e = engine();
+    const { port } = await serve(e.record);
+    const legacy = await owner(port, null);
+    const codex = await owner(port, ["codex"]);
+    const now = Date.UTC(2026, 9, 29, 12);
+    const read = async (peer: Peer) => {
+      const answer = await request(peer, "read", "usage.buckets", {
+        range: "24h",
+        zone: "UTC",
+        now,
+        kinds: ["opencode", "kiro"],
+      });
+      expect(answer.ok).toBe(true);
+      return answer.value as UsageBuckets;
+    };
+    const check = async () => {
+      const both = await read(legacy);
+      expect(both.rows.length).toBe(2);
+      expect(both.cut).toBeUndefined();
+      expect(both.rows.some((row) => row.agent === "claude")).toBe(true);
+      const one = await read(codex);
+      expect(one.rows.length).toBe(1);
+      expect(one.rows[0]?.agent).toBe("codex");
+      expect(one.rows[0]?.tokens.read).toBe(17);
+      expect(one.cut).toBeUndefined();
+    };
+    // Enough newer groups to exceed the byte limit alone, then the row limit alone.
+    e.db.exec(`INSERT INTO run_use (turn_id, ended_at, agent, reported, part, tokens_read)
+      VALUES ('old', ${now - 3600000}, 'codex', 1, 0, 17), ('other', ${now}, 'claude', 1, 0, 1);
+      WITH RECURSIVE groups(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM groups WHERE n<9990)
+      INSERT INTO run_use (turn_id, ended_at, agent, bot_id, subscription_id,
+        subscription_name, reported, part)
+      SELECT n, ${now}, CASE n%2 WHEN 0 THEN 'opencode' ELSE 'kiro' END,
+        printf('00000000-0000-4000-8000-%012d', n), '00000000-0000-4000-8000-000000000001',
+        '${"界".repeat(60)}', 0, 0 FROM groups`);
+    await check();
+    e.db.exec(`UPDATE run_use SET subscription_name = NULL;
+      WITH RECURSIVE groups(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM groups WHERE n<12)
+      INSERT INTO run_use (turn_id, ended_at, agent, bot_id, reported, part)
+      SELECT 'extra-' || n, ${now}, 'kiro', 'extra-' || n, 0, 0 FROM groups`);
+    await check();
+    const none = await read(await owner(port, []));
+    expect(none.rows.length).toBe(0);
+    expect(none.ran).toBe(true);
+    expect(none.cut).toBeUndefined();
+  });
+
   it("#3617: with a team, a Member who asks for the totals with what was used gets the counts alone", async () => {
     const e = engine();
     addPerson(e.db);
@@ -2441,6 +2489,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.file",
       "bot.memory",
       "bot.memory.change",
+      "bot.memory.remembered",
       // These answer everyone but the owner with nothing, and do nothing (`bot-changes.test.ts`).
       "bot.changes",
       "bots.changers",
@@ -4852,9 +4901,12 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     expect(await e.list(e.me)).toEqual({ items: [], unread: [] });
     const add = { text: "Likes green tea." };
     expect(await request(e.me, "call", "profile.memory.add", add)).toMatchObject({ ok: true });
-    expect((await e.list(e.me)).items).toMatchObject([
-      { id: green!.id, text: "Likes green tea.", source: { by: "person" } },
-    ]);
+    const { items } = await e.list(e.me);
+    expect(items).toMatchObject([{ text: "Likes green tea.", source: { by: "person" } }]);
+    // The same words again are another fact: nothing asked of the removed one changes it (#6687).
+    expect(items[0]!.id).not.toBe(green!.id);
+    expect(await change(green!.id, null)).toMatchObject({ ok: false });
+    expect((await e.list(e.me)).items).toEqual(items);
   });
 
   it("#4658: a profile that can't be read lists nothing and says why", async () => {

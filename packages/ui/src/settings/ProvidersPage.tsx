@@ -7,7 +7,9 @@
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
 import { useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { runsComputer } from "../access.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
 import { ChevronIcon, TrendIcon } from "../icons.tsx";
 import { LookAgain } from "../bots/AccountChoices.tsx";
 import { StateDot } from "../bots/parts.tsx";
@@ -50,6 +52,61 @@ export const PROVIDERS_WORDS = {
   /** More bots on a subscription than its faces show. */
   more: (count: number) => `+${count}`,
 } as const;
+
+/** A computer-wide choice, even when the person left setup without creating a bot. */
+export function FreeModelChoice({ announce }: { announce: (text: string) => void }) {
+  const { connection, freeModelChoice } = useClawtrateState();
+  const bridge = useBridge();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!freeModelChoice || !connection.engine || !connection.canManage || !runsComputer(connection))
+    return null;
+  const computer = connection.computer ?? "this computer";
+  const reset = async () => {
+    setSaving(true);
+    setFailed(false);
+    try {
+      const stamp = await screenStamp(bridge, shownStamp(connection));
+      await bridge.send({ type: "resetFreeModels", stamp });
+      announce(`Clawtrate will ask before another bot uses OpenCode's free models on ${computer}.`);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const update = freeModelChoice === "legacy";
+  return (
+    <SettingsGroup
+      foot={failed && <span role="alert">Couldn't change this choice. Try again.</span>}
+    >
+      <SettingsCard>
+        <SettingsRow
+          agent="opencode"
+          title="OpenCode's free models"
+          line={
+            update
+              ? `Update Clawtrate on ${computer} to change this choice.`
+              : `New bots on ${computer} can use these models. Existing bots keep their settings.`
+          }
+          testId="free-models-choice"
+          beside={
+            !update && (
+              <button
+                type="button"
+                className="button"
+                disabled={saving || connection.status !== "connected"}
+                onClick={() => void reset()}
+              >
+                Ask again for new bots
+              </button>
+            )
+          }
+        />
+      </SettingsCard>
+    </SettingsGroup>
+  );
+}
 
 /** The faces a subscription's row shows before it counts the rest. */
 const FACES = 3;
@@ -106,6 +163,7 @@ export function ProvidersList({
           ))}
         </ul>
       </SettingsGroup>
+      <FreeModelChoice key={connection.target} announce={announce} />
       {bots.length > 0 && (
         <BotRows bots={bots} accounts={accounts} connection={connection} announce={announce} />
       )}

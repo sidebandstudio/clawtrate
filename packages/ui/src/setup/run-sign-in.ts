@@ -28,6 +28,8 @@ export type RunCheck = {
   plan: RunPlan;
   phase: "checking" | "checked" | "failed";
   namedState?: string;
+  /** The plan's own look (`ownLookedAt`) known as this check began. */
+  lookedAt?: number | undefined;
   attempt?: string | undefined;
   closed?: true;
 };
@@ -117,7 +119,10 @@ export async function checkRunPlan(
 ) {
   if (!canCheck(current(), plan)) return;
   // A fresh object identifies this opening even if the same plan is checked twice.
-  const pending: RunCheck = { plan: { ...plan }, phase: "checking" };
+  const lookedAt = current().accounts.accounts.find(
+    (each) => each.id === plan.profileId,
+  )?.ownLookedAt;
+  const pending: RunCheck = { plan: { ...plan }, phase: "checking", lookedAt };
   set(() => pending);
   const { subscription, agent, gatewayId, target } = plan;
   const named = subscription !== agent;
@@ -135,6 +140,7 @@ export async function checkRunPlan(
       : {
           plan: pending.plan,
           phase: valid ? "checked" : "failed",
+          lookedAt,
           ...(named && answer && { namedState: answer.state }),
         },
   );
@@ -166,7 +172,8 @@ export function noteSignIn(
 
 /**
  * A named subscription has its own look and its own sign-in end. Never borrow either. With no check
- * from here, as for a person who may not start one, its own look after the run ended says it.
+ * from here, as for a person who may not start one, its own look after the run ended says it. One
+ * since the check began that found it signed in, as after a sign-in from Settings, outdates the check.
  */
 export function signInState(
   plan: RunPlan,
@@ -195,10 +202,11 @@ export function signInState(
       row.lookedAt > plan.endedAt
       ? row.state
       : "unchecked";
-  if (!check)
-    return account.ownLookedAt !== undefined && account.ownLookedAt > plan.endedAt
-      ? (account.ownSignIn ?? "unchecked")
-      : "unchecked";
+  const lookedSince =
+    account.ownLookedAt !== undefined &&
+    account.ownLookedAt > Math.max(plan.endedAt, check?.lookedAt ?? 0);
+  if (!check) return lookedSince ? (account.ownSignIn ?? "unchecked") : "unchecked";
+  if (lookedSince && account.ownSignIn === "ready") return "ready";
   if (
     check.attempt !== undefined &&
     account.ownLastSignInId === check.attempt &&

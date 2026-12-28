@@ -1754,6 +1754,27 @@ it("#5153: a bot with Full access saves a draft with no card", async () => {
   });
 });
 
+it("#6667: with Save drafts alone on, one approved draft is saved, mail isn't read, nothing is sent and another bot gets nothing", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  answer(await opened, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(s.fake.api).toEqual(["POST /gmail/v1/users/me/drafts"]);
+  expect(savedDraft(s.fake.drafts[0]!)).toMatchObject({ to: WHOLE.to, subject: WHOLE.subject });
+  // The same chat can't read or send, and is refused with no card.
+  expect((await call("read_gmail")).refused).toBe(true);
+  expect((await call("send_gmail", DRAFT)).refused).toBe(true);
+  expect(cards()).toHaveLength(1);
+  expect(s.fake.api).toHaveLength(1);
+  expect(s.fake.sent).toEqual([]);
+  expect(s.record.shell().connections!.find(({ address }) => address === DESK)!.grants).toEqual([
+    expect.objectContaining({ botId: BOT, capability: "draft", mode: "allow" }),
+  ]);
+});
+
 it.each([
   { what: "something that is no plain address", cc: ["Dock <dock@example.com>"] },
   {

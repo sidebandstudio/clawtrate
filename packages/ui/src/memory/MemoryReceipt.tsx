@@ -8,6 +8,7 @@ import { gatewayStamp, replacedItem, type MemoryChange, type Run } from "@clawtr
 import { useContext, useEffect, useState } from "react";
 import { ActionEnvContext } from "../actions/ActionCards.tsx";
 import { useBridgeIfAny } from "../bridge.tsx";
+import { noteMemoryChanged } from "./memory-changes.ts";
 import { differsLine, receiptLine, receiptTitle, savedLine } from "./receipt-words.ts";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -76,6 +77,7 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
         setBusy(false);
         // What it reads now, either way: a refusal names a newer edit, which then shows first.
         setRevision((value) => value + 1);
+        noteMemoryChanged();
       });
   };
   // A record of what the bot did: the old text struck through, with who saved it, then what it

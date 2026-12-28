@@ -5,6 +5,7 @@ import {
   type BotChangedPart,
   type BotChangesSaid,
   boundHistoryBriefs,
+  boundRoutineMade,
   type BriefRow,
   type BriefSource,
   type BriefSummary,
@@ -21,6 +22,7 @@ import {
   type MessageReaction,
   type LimitLowered,
   type MissedRun,
+  type RoutineMade,
   MAX_HISTORY_ITEMS,
   MAX_REACTION_NAMES,
   MAX_REACTIONS_PER_MESSAGE,
@@ -52,6 +54,7 @@ import type {
   WorkItem,
 } from "@clawtrate/engine/wire";
 import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
+import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
   answerWords,
@@ -716,6 +719,27 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
 }
 
 /**
+ * A routine its bot scheduled, whole, as it was saved then. One of a kind this app can't read is its
+ * text. An item keeps it within its bound (`boundRoutineMade`).
+ */
+export function madeRoutine({
+  role,
+  routineMade,
+}: Pick<Message, "role" | "routineMade">): RoutineMade | null {
+  if (role !== "system" || routineMade === undefined) return null;
+  const { checkInId, turnId, name, schedule, text, newTask, firstRunAt } = routineMade;
+  if (!isId(checkInId) || !isId(name) || typeof text !== "string") return null;
+  if (!["once", "every", "cron"].includes(schedule?.kind)) return null;
+  return {
+    routineId: checkInId,
+    ...(isId(turnId) && { runId: turnId }),
+    ...{ name, schedule: scheduleOf(schedule), text },
+    ...(newTask === true && { newTask }),
+    firstRunAt: isCount(firstRunAt) ? firstRunAt : null,
+  };
+}
+
+/**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`). `handedAnswer`: the answer
  * that came back to a message sent straight to another bot (`handedAnswers`).
@@ -740,6 +764,8 @@ function itemOf(
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
+  const made = madeRoutine(message);
+  const routineMade = made && boundRoutineMade(made);
   const sender = brief ? "bot" : senderOf(message);
   const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {
@@ -774,6 +800,7 @@ function itemOf(
     ...handedOf(message),
     ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
+    ...(routineMade === null ? {} : { routineMade }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
     ...(lowered === undefined ? {} : { limitLowered: loweredOf(lowered) }),
     ...(message.chatStopped && {

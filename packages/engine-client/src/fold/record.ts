@@ -455,8 +455,12 @@ function shownMessage(message: Message, hide: HideFn): ShownMessage {
     typeof message.brief === "object" && message.brief !== null
       ? shownBrief(message.brief, hide)
       : message.brief;
+  const routineMade = hiddenIn(message.routineMade, hide);
   const result =
-    text === message.text && quotes === message.quotes && brief === message.brief
+    text === message.text &&
+    quotes === message.quotes &&
+    brief === message.brief &&
+    routineMade === message.routineMade
       ? message
       : {
           ...message,
@@ -466,6 +470,7 @@ function shownMessage(message: Message, hide: HideFn): ShownMessage {
             text !== message.text && { unchangedUpTo: storedRunPrefix(message.text, text) }),
           ...(quotes !== undefined && { quotes }),
           ...(brief !== undefined && { brief }),
+          ...(routineMade !== undefined && { routineMade }),
         };
   cache.set(message, result);
   return result;

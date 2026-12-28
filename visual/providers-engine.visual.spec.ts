@@ -585,6 +585,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`What a bot runs on, on the engine, at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    test("#6461: Providers lets the owner ask again on this computer and retry a refused change", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      const choice = settings.getByTestId("free-models-choice");
+      const ask = choice.getByRole("button", { name: "Ask again for new bots" });
+      await expect(choice).toHaveCount(0);
+      const saved = (value: "chosen" | "legacy" | null) =>
+        page.evaluate((value) => {
+          (window as unknown as Removals).clawtrateFixture.setState((state) => {
+            const { freeModelChoice: _previous, ...rest } = state;
+            return { ...rest, ...(value && { freeModelChoice: value }) };
+          });
+        }, value);
+      await saved("legacy");
+      await expect(choice).toContainText("Update Clawtrate on this Mac");
+      await expect(ask).toHaveCount(0);
+      await saved("chosen");
+      await expect(ask).toBeEnabled();
+      await ask.scrollIntoViewIfNeeded();
+      await picture(page, `providers-free-models-dark-${size.name}.png`);
+      await holdCommands(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as Removals;
+        Object.assign(fixture, { send: fixture.invoke });
+      });
+      await ask.click();
+      await expect(ask).toBeDisabled();
+      await expect
+        .poll(() => commands(page))
+        .toMatchObject([{ type: "resetFreeModels", stamp: expect.any(Object) }]);
+      await refuseHeld(page, 0, "Disconnected");
+      await expect(settings.getByRole("alert")).toContainText("Try again");
+      await expect(ask).toBeEnabled();
+
+      await keepEveryCommand(page);
+      await ask.click();
+      await expect.poll(() => commands(page)).toMatchObject([{ type: "resetFreeModels" }]);
+      await saved(null);
+      await expect(choice).toHaveCount(0);
+      await expect(settings.getByTestId("providers")).toBeVisible();
+    });
+
     test("a bot's Runs on row: its agent, its subscription and the tightest limit", async ({
       page,
     }) => {

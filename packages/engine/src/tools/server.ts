@@ -1052,7 +1052,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
               heldToRules(grant, tool.name, input);
             });
           }
-          let approved: ToolContext["approved"];
+          let approved: Pick<ToolContext, "approved" | "approvedChat"> = {};
           let unasked = false;
           let unheld = true;
           // It only adds a question: every refusal came before it, and comes again after a yes. A
@@ -1084,7 +1084,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             : undefined;
           const result: ToolResult = await tool.run(input as never, {
             ...call,
-            ...(approved !== undefined && { approved }),
+            ...approved,
             ...(unasked && { unasked }),
             ...(unheld && { unheld }),
           });
