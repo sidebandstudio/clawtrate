@@ -2077,7 +2077,7 @@ export function Composer({
    * refuses it, the words and files come back, ahead of anything typed since. `pastWeek`: Send
    * once anyway, past its bot's weekly limit.
    */
-  const [removedApp, setRemovedApp] = useState<string | undefined>();
+  const [removedApp, setRemovedApp] = useState<string | null>(null);
   const app = appId !== removedApp && !handTo ? appId : undefined;
   const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
@@ -2616,6 +2616,7 @@ export function Composer({
       bot.name,
       newTasks,
       app,
+      setRemovedApp,
       taskKey,
       draftKey,
       setText,
