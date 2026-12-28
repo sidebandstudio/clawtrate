@@ -195,9 +195,12 @@ export const FIGURES_TEXT =
   `and the total. Show the lines with the answer. ${COPY_TEXT} When another bot gives you numbers ` +
   "from a file you have, run the calculation yourself before you pass them on, and say so if they " +
   "differ.";
-/** The same for a bot whose rules refuse it commands: it is never told to run one. */
-const figuresText = (runsCommands: boolean | undefined): string =>
-  runsCommands === false ? COPY_TEXT : FIGURES_TEXT;
+/** Claude Code and bots that cannot run commands get just the reminder about codes and names. */
+const figuresText = ({
+  agent,
+  runsCommands,
+}: Pick<SituationFacts, "agent" | "runsCommands">): string =>
+  agent === "claude" || runsCommands === false ? COPY_TEXT : FIGURES_TEXT;
 
 /** What a bot is told of saving what it learns as it works. Every turn pays for these words. */
 export const LEARN_TEXT =
@@ -393,7 +396,7 @@ export function buildSituation(facts: SituationFacts): string {
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
-  if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts.runsCommands));
+  if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts));
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
@@ -450,7 +453,7 @@ const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> 
  * the other bots and its bot team only where they differ from what the session was last told
  * (`told`), and all of them when it was told nothing. A session told nothing goes on with a
  * conversation from before, whose program may take no new start text: it is told `NAMED_FILE_TEXT`,
- * `TRASH_TEXT`, `FIGURES_TEXT` and `saying` too. Pure.
+ * `TRASH_TEXT`, its guidance on figures and `saying` too. Pure.
  */
 export function buildTurnNote(input: {
   readonly now: number;
@@ -463,6 +466,7 @@ export function buildTurnNote(input: {
   readonly changed?: ChangedText;
   /** As its start text has it (`SituationFacts.saying`). */
   readonly saying?: string;
+  readonly agent?: string;
   /** As its start text has it (`SituationFacts.runsCommands`). */
   readonly runsCommands?: boolean;
 }): string {
@@ -491,7 +495,7 @@ export function buildTurnNote(input: {
     const text = input.changed?.[kind as GivenKind];
     if (text !== undefined) lines.push(text === "" ? removed : `${now}\n${guardMark(text)}`);
   }
-  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(input.runsCommands));
+  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(input));
   if (told === undefined && input.saying !== undefined) lines.push(input.saying);
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
@@ -761,6 +765,7 @@ export function createSituation(options: {
           .untoldUnlinks(task.id)
           .filter((link) => machine === undefined || state.task(link.taskId)?.botId === task.botId),
       );
+      const bot = record.view((state) => state.bot(task.botId));
       const context = buildTurnNote({
         now: clock.now(),
         timeZone: zone,
@@ -768,7 +773,8 @@ export function createSituation(options: {
         told: last,
         unlinked: unlinked.map((link) => link.name),
         ...(changed !== undefined && { changed }),
-        runsCommands: mayRunCommands(record.view((state) => state.bot(task.botId)?.rules)),
+        ...(bot && { agent: bot.agent }),
+        runsCommands: mayRunCommands(bot?.rules),
         ...(last === undefined &&
           sayingFor(
             task,
