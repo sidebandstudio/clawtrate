@@ -163,14 +163,15 @@ it("#6501: edits from another window, before and during a press, start nothing u
   await page.shows(() => expect(page.labels()).toEqual(["Open chat"]));
   const [run, ...more] = ok(await page.runs());
   expect(more).toEqual([]);
+  const chat = run?.sessionKey;
+  if (!chat) throw new Error("The run names no chat.");
   await page.press("Open chat");
-  expect(page.opened).toEqual([run!.sessionKey]);
-  await page.there.apply({ type: "openSession", key: run!.sessionKey });
-  const words = await until(page.there.client, (state) =>
-    state.transcripts[run!.sessionKey!]?.items.length
-      ? JSON.stringify(state.transcripts[run!.sessionKey!]!.items)
-      : null,
-  );
+  expect(page.opened).toEqual([chat]);
+  await page.there.apply({ type: "openSession", key: chat });
+  const words = await until(page.there.client, (state) => {
+    const items = state.transcripts[chat]?.items;
+    return items?.length ? JSON.stringify(items) : null;
+  });
   expect(words).toContain(red);
   expect(words).not.toContain(green);
   // The other routine of that name has only its own missed run.
