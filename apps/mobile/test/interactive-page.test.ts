@@ -89,7 +89,7 @@ const store = createStore({
     target: 1,
   },
 });
-const client = { store } as Runtime["client"];
+const client = { store };
 const send = vi.fn(async (command: BridgeCommand) => {
   if (command.type === "readAppSource")
     return { source: "<p>Start</p>", n: command.n, collections: [] };

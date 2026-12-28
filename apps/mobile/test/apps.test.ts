@@ -301,7 +301,7 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   const keychain = memoryStorage();
   const state = withApps([app("sets")]);
   const store = createStore(state);
-  const client = { store } as Runtime["client"];
+  const client = { store };
   const write = vi.fn(async ({ type }: BridgeCommand) => {
     if (type === "readApp") return {};
     if (type === "readAppRecords") return { records: [], next: null, changed: 0 };

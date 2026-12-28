@@ -57,7 +57,7 @@ function keptOf(stored: string | null, listed: ReadonlySet<string>): Kept {
 
 export function createOpenApps(
   store: KeyValueStore,
-  client: Runtime["client"],
+  client: Pick<Runtime["client"], "store">,
   send: Runtime["send"],
   scope = "",
 ): OpenApps {
