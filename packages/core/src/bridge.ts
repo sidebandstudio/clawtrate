@@ -1413,6 +1413,13 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       /** An ask's own message id (#1750), the same for every press of that ask or offer. */
       id?: string;
+      /** As a message's (`sendMessage`): the page keeps its words on the disk until this is answered. */
+      kept?: true;
+      /**
+       * Pressed again under the `id` it had, as nobody could say whether it arrived: the engine takes
+       * it once. How this press ends says nothing of the one before.
+       */
+      again?: true;
       pastWeekLimit?: true;
     }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
@@ -2323,11 +2330,12 @@ export type BridgeResultByType = {
   };
   /**
    * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came
-   * back, when the host that sent it is still there: its page alone was loaded again.
+   * back, when the host that sent it is still there: its page alone was loaded again. `repeats`: the
+   * engine is known to go by a command's id, so the same message sent again under its own is there once.
    */
   findSent:
     | { found: "sent" }
-    | { found: "unsure" }
+    | { found: "unsure"; repeats?: true }
     | { found: "not-sent"; reason?: string }
     | { found: "taken-back"; reason: string };
   unlinkThread: void;
@@ -5333,6 +5341,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         stamp: gatewayStampOf(command.stamp),
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
+        ...(command.kept === true && { kept: true as const }),
+        ...(command.again === true && { again: true as const }),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "readBotJob":

@@ -31,9 +31,9 @@ import {
   JOB_EXAMPLE,
   jobGiven,
   notAskedWords,
-  sendSetup,
   setupAskFor,
 } from "../src/bots/setup-ask.ts";
+import { sendSetup } from "../src/bots/send-setup.ts";
 
 const JOB = "Keeps my reading list and tells me what to read next.";
 const STAMP = { gatewayId: "gateway-a", target: 3 };

@@ -438,6 +438,11 @@ export interface EngineClient extends HostClient {
    */
   holds(taskId: string, id: string, after?: string): Promise<boolean | null>;
   /**
+   * Whether this engine has shown that it goes by the ids of a person's messages: it named one's
+   * command, or answered a settle. False until then, as an engine from before either says nothing.
+   */
+  knowsIds(): boolean;
+  /**
    * Shows this client's computer by the name the app's own rule gives it beside `names`, the other
    * computers a screen shows, each in full: in the connection, and where the accounts and the
    * tasks say it.
@@ -822,6 +827,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const stopped = new Promise<null>((resolve) => (ended = () => resolve(null)));
   /** Whether each snapshot so far said which command sent a message (`holds`). */
   let namesCommands = true;
+  /** Whether it has shown that it goes by a message's id (`knowsIds`). */
+  let showedIds = false;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -1256,6 +1263,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // An engine before that field sends none; one that has it says null for a bot's message.
         if (frame.messages.some((message) => message.commandId === undefined))
           namesCommands = false;
+        else if (frame.messages.length > 0) showedIds = true;
         if (follows.has(frame.taskId))
           setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)), caughtUp);
         return;
@@ -1586,6 +1594,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** Another engine at the same address: nothing held of the old one stays, or is sent to it. */
   const forgetEngine = () => {
+    showedIds = false;
     updates.forget();
     requests.forget();
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
@@ -1698,6 +1707,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     try {
       const [payload, settleId] = [{ taskId, commandId: id }, messageSettleIdOf(id)];
       const { made } = await client.commandOnce("message.settle", payload, settleId, late.signal);
+      showedIds = true;
       return made[0] ?? false;
     } catch (error) {
       if (error instanceof OutcomeUnknownError || !client.sendsNow()) throw error;
@@ -2246,6 +2256,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ),
       }));
     },
+    knowsIds: () => showedIds && namesCommands,
     async holds(taskId, id, after) {
       const open = follows.has(taskId);
       // Never satisfy a send confirmation from a stale cached record.

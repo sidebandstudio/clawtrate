@@ -52,6 +52,19 @@ export type KeptSend = {
   left?: number;
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
+  /**
+   * A new bot's first request (#6638): when its engine made that bot. Its id may be another bot's
+   * by the next start, which is never given these words (`endSends`).
+   */
+  made?: number;
+  /**
+   * A new bot's first request (#6638). While nobody can say whether it arrived it stands in its chat,
+   * apart from the box, and is asked about until its engine can (`unsure`). `repeats`: that engine
+   * goes by its id, so the same one sent again is there once.
+   */
+  request?: true;
+  unsure?: true;
+  repeats?: true;
   /** The question it was to wait behind, and not to answer. */
   queueFor?: string;
   /** Why it is back, while it waits for the box to be free (`boxTaken`). */
@@ -196,11 +209,19 @@ export function keepSend(key: string, send: KeptSend) {
       lookAgain();
       return true;
     },
-    /** Its answer can't come any more: it stays kept, to be asked for. False with none kept. */
-    leaves() {
+    /**
+     * Its answer can't come any more: it stays kept, to be asked for. `unsure`: and its chat says so
+     * meanwhile. False with none kept.
+     */
+    leaves(unsure = false) {
       if (ended || !kept) return false;
+      if (unsure && !put(name, { ...now, unsure: true })) return false;
       left.add(send.id);
       end();
+      if (unsure) {
+        backs += 1;
+        changed();
+      }
       return true;
     },
   };
@@ -293,6 +314,21 @@ export function settleOver(key: string): void {
 const isBehind = (keys: readonly string[], { edit, at }: KeptSend): boolean =>
   edit !== undefined && keptFor(keys).some(({ send }) => send.edit !== undefined && send.at > at);
 
+/** Keeps one an earlier start left, for its chat to ask about: no window sends it. */
+export function keepLeft(key: string, send: KeptSend): boolean {
+  if (!put(`${START}${key}|${send.id}`, send)) return false;
+  left.add(send.id);
+  backs += 1;
+  changed();
+  return true;
+}
+
+/** Ends those of the drafts whose key starts with `start` that `gone` picks, by that key too. */
+export function endSends(start: string, gone: (send: KeptSend, key: string) => boolean): void {
+  for (const { name, send } of keptWhere((each) => each.startsWith(START + start)))
+    if (gone(send, name.slice(START.length, -(send.id.length + 1)))) remove(name);
+}
+
 /** Whether the browser keeps the message of the id `id`, whichever draft it was. */
 export function keepsSend(id: string): boolean {
   try {
@@ -311,11 +347,16 @@ export function keepsSend(id: string): boolean {
  * Those whose engine is to say what became of them, by id: how long it hasn't, how long of that
  * there was a connection, and what ends the wait for the answer that is out.
  */
-const unsaid = new Map<string, { since: number; connected: number; giveUp?: () => void }>();
+const unsaid = new Map<
+  string,
+  { since: number; connected: number; lasting?: true; giveUp?: () => void }
+>();
 /** An engine that hasn't said it after this long with a connection isn't waited for any more. */
 const UNSURE_MS = 120_000;
 /** Counted by ticks, as the clock on the wall runs on while the computer sleeps. */
 const TICK_MS = 1_000;
+/** What stands under a first request nobody can say of. */
+export const UNKNOWN: Why = { title: "We couldn't confirm this was sent.", reason: null };
 const CHECKING: Why = {
   title: "This message isn't confirmed yet.",
   reason: "Clawtrate is checking whether it arrived.",
@@ -324,14 +365,20 @@ const CHECKING: Why = {
 const unwritten = new Map<string, Why>();
 /**
  * One that is back and waits for its box to be free, and the name it is kept under. `asked`: not
- * back yet, as its engine is still to say whether it arrived.
+ * back yet, as its engine is still to say whether it arrived. `unsure`: that can't be said.
  */
-export type WaitingSend = { name: string; send: KeptSend & { said: Why }; asked?: true };
+export type WaitingSend = {
+  name: string;
+  send: KeptSend & { said: Why };
+  asked?: true;
+  unsure?: true;
+};
 /** Those of the drafts `keys`, in the order they were pressed. */
 export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
   keptFor(keys).flatMap(({ name, send }): WaitingSend[] => {
     const said = send.said ?? unwritten.get(send.id);
     if (said) return [{ name, send: { ...send, said } }];
+    if (send.unsure) return [{ name, send: { ...send, said: UNKNOWN }, unsure: true }];
     // One the box still holds is there to read.
     if (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS) return [];
     return [{ name, send: { ...send, said: CHECKING }, asked: true }];
@@ -341,14 +388,20 @@ export const askOf = (key: string, { id, edit }: KeptSend) =>
   ({ type: "findSent", key, sendId: id, ...(edit !== undefined && { edit }) }) as const;
 /** Asks for `send`, until its engine has said or was given long enough. */
 async function askFor(send: KeptSend, ask: Ask): Promise<Became> {
-  const wait = unsaid.get(send.id) ?? { since: 0, connected: 0 };
+  const wait = unsaid.get(send.id) ?? {
+    ...{ since: 0, connected: 0 },
+    // It is never given up on, as nothing else ends it.
+    ...(send.request && { lasting: true as const }),
+  };
   unsaid.set(send.id, wait);
   const over = new Promise<Became>((resolve) => {
     wait.giveUp = () => resolve({ found: "unsure" });
   });
   try {
     const became: Became =
-      wait.connected < UNSURE_MS ? await Promise.race([ask(send), over]) : { found: "unsure" };
+      wait.lasting || wait.connected < UNSURE_MS
+        ? await Promise.race([ask(send), over])
+        : { found: "unsure" };
     unsaid.delete(send.id);
     if (wait.since >= SLOW_MS) changed();
     return became;
@@ -367,6 +420,23 @@ export async function endWaiting(name: string, { id }: KeptSend): Promise<boolea
   again.delete(id);
   if (ended) unwritten.delete(id);
   return ended;
+}
+/**
+ * Sends one again that nobody can say of, as its row's button does, in this window alone: `go`
+ * answers whether its engine has it now. If not, it is asked about at once.
+ */
+export async function sendUnsure(
+  name: string,
+  { id }: KeptSend,
+  go: () => Promise<boolean>,
+): Promise<void> {
+  if (here.has(id)) return;
+  await alone(id, async () => {
+    if (read(name) !== null && (await go())) remove(name);
+  });
+  again.delete(id);
+  backs += 1;
+  changed();
 }
 /** Does `work` with the one of the id `id` in no window but this, and only once here. */
 async function alone(id: string, work: () => void | Promise<void>): Promise<void> {
@@ -427,7 +497,7 @@ export function recoverSends(
       wait.since += TICK_MS;
       if (connected) wait.connected += TICK_MS;
       if (wait.since === SLOW_MS) changed();
-      if (wait.connected < UNSURE_MS) continue;
+      if (wait.lasting || wait.connected < UNSURE_MS) continue;
       if (wait.giveUp) wait.giveUp();
       else if (timer !== undefined) {
         // Between two questions: said now, not with the next one.
@@ -452,23 +522,39 @@ async function recoverOnce(
   settle: Settle,
   stored: () => void,
 ): Promise<boolean> {
-  const over = async (name: string, kept: KeptSend) => {
+  /** False while nobody can say of a first request: it stays apart from the box. */
+  const over = async (name: string, kept: KeptSend): Promise<boolean> => {
     // One known already, with no room to say it: its engine isn't asked again.
     const known = kept.said ?? unwritten.get(kept.id);
     const send: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
     const became: Became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
     // Gone meanwhile: with its chat, or given back in another window.
-    if (read(name) === null) return;
+    if (read(name) === null) return true;
+    if (kept.request && became.found === "unsure") {
+      const repeats = became.repeats === true;
+      if (!kept.unsure || (repeats && !kept.repeats))
+        put(name, {
+          ...kept,
+          emptied: true,
+          unsure: true,
+          ...(repeats && { repeats: true as const }),
+        });
+      return false;
+    }
     const said = settle(send, became, isBehind(keys, send));
     unwritten.delete(send.id);
     if (said === null) {
       // Only now: the draft it is in is on the disk first. A full store has room for both after it.
       remove(name);
       stored();
-    } else if (!kept.said && !put(name, { ...send, emptied: true, said })) {
-      unwritten.set(send.id, said);
-      changed();
+    } else {
+      const { unsure: _unsure, repeats: _repeats, ...back } = send;
+      if (!kept.said && !put(name, { ...back, emptied: true, said })) {
+        unwritten.set(send.id, said);
+        changed();
+      }
     }
+    return true;
   };
   const recover = async (name: string, send: KeptSend): Promise<boolean> => {
     if (!send.said && !send.newTask) ids.add(send.id);
@@ -481,8 +567,7 @@ async function recoverOnce(
     let known = false;
     // Not connected, or no answer in time: asked again on the next connection, or after a pause.
     await alone(send.id, async () => {
-      await over(name, send);
-      known = true;
+      known = await over(name, send);
     }).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
