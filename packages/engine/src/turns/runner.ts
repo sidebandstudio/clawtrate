@@ -2389,20 +2389,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.rest?.(waits);
   };
 
-  /** The turns that only wait on a person, with no answer on its way to them. */
-  const blockedTurns = (): string[] =>
-    record.view((state) =>
-      [...active.values()]
-        .filter(
-          (turn) =>
-            !turn.ended &&
-            turn.waitingSince !== undefined &&
-            [...turn.asking.keys(), ...turn.waits.keys()].every(
-              (requestId) => state.request(turn.id, requestId)?.status === "open",
-            ),
-        )
-        .map((turn) => turn.id),
-    );
+  /** Only the helpers of this run that are idle with no answer on its way to them. */
+  const blockedTurns = (source: Running): string[] =>
+    record.view((state) => {
+      const blocked: string[] = [];
+      for (const handoff of state.handoffsOf(source.id)) {
+        const turn = active.get(handoff.taskId);
+        if (!turn || turn.id !== handoff.turnId || turn.ended || turn.waitingSince === undefined)
+          continue;
+        const requests = [...turn.asking.keys(), ...turn.waits.keys()];
+        if (requests.every((id) => state.request(turn.id, id)?.status === "open"))
+          blocked.push(turn.id);
+      }
+      return blocked;
+    });
 
   /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
@@ -2417,7 +2417,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
         turnId: turn.id,
-        blocked: blockedTurns(),
+        blocked: blockedTurns(turn),
       });
     }
   };

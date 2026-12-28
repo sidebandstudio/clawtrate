@@ -1278,7 +1278,16 @@ describe("the reply to a call whose wait ended before it came (#4259)", () => {
 
   it("#6493: an engine restarted while the limit stops a run and the one it waits on ends both, with the approval closed and nothing told twice", async () => {
     const e = retried();
-    const a = e.ada();
+    const made = e.ok("checkin.create", {
+      botId: "ada",
+      name: "Morning",
+      text: "Plan the day",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const { events } = e.ok("checkin.run", { checkInId: made.receipt.made[0] });
+    const sent = events.find(({ kind }) => kind === "message.sent")!;
+    const a = { taskId: String(sent.taskId), turnId: String(sent.payload.startsTurn) };
+    e.ok("turn.begin", { turnId: a.turnId, subscriptionId: "codex" });
     void e.call(a.taskId, a.turnId, messageBot, input).catch(() => undefined);
     const bo = e.started("bo")[0]!.id;
     const turnId = asking(e, bo);

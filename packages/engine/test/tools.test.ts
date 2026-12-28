@@ -5637,13 +5637,27 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     expect(e.commit("turn.stop", { turnId: second.turnId }).events).toEqual([]);
   });
 
+  async function morning(e: Engine) {
+    const routine = {
+      botId: "ada",
+      name: "Morning",
+      text: "Plan the day",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    };
+    const checkInId = String(e.commit("checkin.create", routine).receipt.made[0]);
+    const ran = e.commit("checkin.run", { checkInId });
+    const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+    const { call } = await e.client(await e.sessionOf(taskId));
+    return { taskId, call, turnId: firstTurn(e, taskId)!.id };
+  }
+
   /**
    * Ada's run a minute from its limit of 3, sending Bo a message, and Bo's run for it, held. `says`
    * reports for Bo's program; `over` moves the clock past Ada's limit, not Bo's.
    */
-  async function sentNearLimit(e: Awaited<ReturnType<typeof engine>>, wait = true) {
+  async function sentNearLimit(e: Engine, wait = true, routine = true) {
     e.commit("settings.set", { turnLimitMinutes: 3 });
-    const ada = await adaWorking(e);
+    const ada = routine ? await morning(e) : await adaWorking(e);
     e.clock.advance(2 * 60_000);
     const before = new Set(e.record.shell().tasks.map((task) => task.id));
     const said = ada.call("message_bot", { bot: "Bo", message: "Check the shelves", wait });
@@ -5821,9 +5835,19 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     expect((await at.said).text).toMatch(/did not come in time/);
   });
 
+  it("#6493: a timeout in an ordinary chat leaves its helper's approval open", async () => {
+    const e = await engine();
+    const at = await sentNearLimit(e, true, false);
+    at.asks("shelf");
+    at.over();
+    expect((await at.said).text).toMatch(/did not come in time/);
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(at.cards()).toEqual(["open"]);
+  });
+
   it("#6493: of what a run started, its limit stops only the exact first runs named as blocked that it still waits on", async () => {
     const e = await engine();
-    const ada = await adaWorking(e);
+    const ada = await morning(e);
     const startedBy = { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" };
     const start = async (more: Frame = {}) => {
       const made = e.commit("task.start", { botId: "bo", text: "Hi", startedBy, ...more });

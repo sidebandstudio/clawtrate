@@ -61,7 +61,6 @@ import { stillHere } from "../devices/writes.ts";
 import { senderOf } from "./sender.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
-import { answersReply } from "../tools/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
 import { mailFiles, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
@@ -1018,16 +1017,17 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
  * is asked to stop, and its approvals close in the same commit, so a late yes starts nothing. With
  * the wait over, nobody would come back to that approval. One at work, one a person spoke in, or
  * one asked with no wait goes on. So does one with only a question open, which can be answered after
- * its run. Nothing for a turn that answers a reply: the record can't tell which of its calls wait.
+ * its run. Only a routine's timeout can stop a helper.
  */
 function stopBlocked(state: StateView, source: Turn, blocked: ReadonlySet<unknown>): Decided {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
-  if (answersReply(state, source)) return { events, effects };
+  if ((state.message(source.messageId)?.checkInId ?? null) === null) return { events, effects };
   for (const handoff of state.handoffsOf(source.id)) {
     const { tool, taskId, turnId, stop, replyBack, replyLate } = handoff;
     if (tool !== "message_bot" || stop !== null || replyBack || replyLate) continue;
-    if (turnId === null || !blocked.has(turnId) || state.personSpokeIn(turnId)) continue;
+    if (handoff.sourceTaskId !== source.taskId || turnId === null || !blocked.has(turnId)) continue;
+    if (state.personSpokeIn(turnId)) continue;
     const turn = state.turn(turnId);
     if (turn?.taskId !== taskId || turn.status !== "running" || turn.stopRequested) continue;
     const approvals = state
