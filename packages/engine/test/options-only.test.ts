@@ -54,9 +54,7 @@ function start(agent: AgentAdapter, model?: string) {
   });
   const act = (kind: string, payload: Record<string, unknown>) =>
     record.commit({ id: randomUUID(), kind, payload, at: clock.now() });
-  const taskId = String(
-    act("task.create", { botId: "bot-1", title: "Trails" }).events[0]!.taskId,
-  );
+  const taskId = String(act("task.create", { botId: "bot-1", title: "Trails" }).events[0]!.taskId);
   act("message.send", { taskId, text: "Start" });
   const chat = () => record.snapshot(taskId);
   /** The question `id`, once its bot has asked it. */

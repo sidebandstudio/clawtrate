@@ -16,8 +16,8 @@ export const ASK_LABEL_MAX_CHARS = 80;
 /** The option every request the adapter cannot read offers. */
 export const DECLINE: RequestOption = { id: "decline", label: "Decline" };
 /**
- * The id shown for an agent's own choice it calls as `DECLINE` is called here, where that is no no:
- * closing its card sends `DECLINE`, and must never choose it.
+ * The id a card has for an agent's own choice whose id is that of `DECLINE`, when it isn't the no for
+ * this once: closing the card sends `DECLINE`, and must never pick that choice.
  */
 export const DECLINE_CHOICE = `${DECLINE.id}:choice`;
 /** What a permission's one-time options are on its card, by their kind, as every program's are. */
@@ -278,7 +278,7 @@ export class OpenAsks {
       const open = asked.events.filter(({ id }) => this.#byEvent.delete(id) && id !== requestId);
       return {
         event: { ...asked.events[index]!, status: "answered" },
-        dismissed: open.map((event) => ({ ...event, status: "dismissed" })),
+        dismissed: open.map((event): RequestEvent => ({ ...event, status: "dismissed" })),
         reply: { id: asked.rpcId, result: asked.ask.closed },
       };
     }
