@@ -326,6 +326,20 @@ describe("#6473: the note over a task's message box", () => {
     expect(task.says()).toBeNull();
   });
 
+  it("#6473: a week that passed while the app was away is never warned of, also before the new one is read", async () => {
+    const task = await mount();
+    await task.change({}, { status: "reconnecting" });
+    await task.pass(NEXT + 2 * 864e5 - NOON);
+    expect(task.says()).toBeNull();
+    task.answers(new Error("Not yet."));
+    await task.change({}, { status: "connected", connectedAt: 2 });
+    expect(task.says()).toBeNull();
+    // Nor is the new week, until the bot has reached its limit in it.
+    task.answers(week({ from: NEXT, resetsAt: NEXT + 7 * 864e5, used: 999 }));
+    await task.pass(TICK);
+    expect(task.says()).toBeNull();
+  });
+
   it("#6473: with no limit, nothing is read", async () => {
     const task = await mount({ weekLimit: null });
     await task.pass(TICK);
