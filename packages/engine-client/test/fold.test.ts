@@ -2968,6 +2968,27 @@ describe("a task a bot started with start_task", () => {
     ]);
   });
 
+  it("#6512: an answer sent back from a bot's own task can be saved without a local run", () => {
+    const answer = event("message.sent", {
+      messageId: "m1",
+      role: "bot",
+      text: "The beans have sprouted.",
+      status: "whole",
+      fromTask: "a1",
+      ordinal: 1,
+    });
+    const shown = transcriptOf(
+      "t1",
+      applyEvents(empty, [answer]),
+      5,
+      undefined,
+      bots,
+      state.tasksByBot,
+    );
+    expect(shown.runs).toEqual([]);
+    expect(shown.items).toMatchObject([{ messageId: "m1", answerToSave: true }]);
+  });
+
   it("F-587: the call is the Started a task card, with the task's state, and opens that task", () => {
     const record = applyEvents(empty, [
       event("message.sent", {

@@ -131,7 +131,7 @@ import { BotFiles } from "../components/BotFiles.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { Composer, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -245,7 +245,7 @@ import {
   type SyncPhase,
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { liveFlags, taskInSync } from "../../../../packages/ui/src/live-flags.ts";
 import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
 import { currentRun, goesUnsaid, STILL_SENDING_MS } from "../../../../packages/ui/src/live.ts";
 import { useNothingNew } from "../../../../packages/ui/src/nothing-new.ts";
@@ -1328,19 +1328,20 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
-  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
-  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
-  // way first, so the engine never sees it unfollowed.
+  // Under Task info, another screen or Control Center, the engine must leave replies unread.
+  // Follow the other way first so the engine never sees the task unfollowed.
+  const foreground = useInFront(true);
+  const unseen = obscured || !foreground;
   const { work } = runtime;
   useEffect(() => {
-    if (!work || !taskOpen || !obscured) return;
+    if (!work || !taskOpen || !unseen) return;
     work.follow(task.key, true);
     work.unfollow(task.key);
     return () => {
       work.follow(task.key);
       work.unfollow(task.key, true);
     };
-  }, [work, taskOpen, obscured, task.key]);
+  }, [work, taskOpen, unseen, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -1353,10 +1354,13 @@ export function Chat({
       setAtEnd(true);
     }
   }, [obscured, unseenAt, transcriptFits, keyboardInset]);
-  useEffect(() => {
-    if (ready && !obscured) onRead(task);
-  }, [ready, task, onRead, obscured]);
-  useGatewayRead(state.connection, task, ready && !obscured, send);
+  useGatewayRead(
+    state.connection,
+    task,
+    taskOpen && !obscured && taskInSync(state, task.key),
+    send,
+    onRead,
+  );
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.
   const quick = useQuickSteps(transcript?.runs ?? [], current);

@@ -326,6 +326,8 @@ export interface Message {
    * doesn't ask for it (`connection.understands` with `progress`).
    */
   progress?: true;
+  /** Imported bot messages have no original run outcome or progress marks. */
+  importedReply?: true;
   /**
    * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
    * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
@@ -2750,10 +2752,21 @@ export type MemorySource =
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
+/**
+ * What `bot.memory.remove` answers (#6390): the item as its file held it, and `undo`, with which
+ * `bot.memory.put-back` puts exactly that back.
+ */
+export interface MemoryCut {
+  undo: string;
+  text: string;
+}
+
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
   /** The same while its file and text stay the same: what `bot.memory.item` names. */
   id: string;
+  /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
+  revision?: string;
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
@@ -2761,6 +2774,8 @@ export interface MemoryEntry {
   cantChange?: true;
   /** The size limit cuts it, or leaves it out, when the bot's next turn starts (#5363). */
   leftOut?: true;
+  /** `bot.memory.remove` refuses it: it is too large to come back with Undo (#6390). */
+  tooLarge?: true;
   /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
   file: string;
   text: string;
@@ -2812,6 +2827,8 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
+    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    revision?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;
@@ -3536,6 +3553,7 @@ export interface T3CodeHere {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
+  replyInProgress?: true;
   /**
    * The last thing the person, the bot or another bot said, on one line and cut; empty when nobody
    * said anything. No line of Clawtrate's own, except a routine's missed run, which is whole.
@@ -4295,6 +4313,8 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
+  savedAnswers?: number;
   /**
    * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.

@@ -361,6 +361,7 @@ const toMessage = (
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
   ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
   ...(row.progress === 1 ? { progress: true as const } : {}),
+  ...(row.role === "bot" && row.source != null && { importedReply: true as const }),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
   ...(row.via == null ? {} : { via: row.via as ChatService }),
 });
@@ -808,6 +809,12 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    newsAfter: (taskId, sequence) =>
+      stmt(
+        db,
+        `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
+           AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
+      ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
     reactionsOn: (messageIds) =>
       new Map(

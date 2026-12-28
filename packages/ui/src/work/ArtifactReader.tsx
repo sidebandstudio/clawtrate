@@ -148,7 +148,7 @@ export type ArtifactPhase =
        * shown as its source, never rendered or laid out.
        */
       sourceOnly: boolean;
-      /** A table file's rows, read from the preview's text; null for any other body. */
+      /** A table file's rows, even when an empty file shows as code. */
       table: Table | null;
       /** JSON laid out from the preview's text, cut at the same bounds; null for any other body. */
       layout: Preview | null;
@@ -183,6 +183,12 @@ export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>)
   !content.sourceOnly &&
   content.markdown !== null;
 
+// The reader may show an empty table as code, or recognise text only after reading its bytes.
+export function comparisonOf(content: Extract<ArtifactPhase, { status: "content" }>) {
+  if (content.table) return "table";
+  return content.body === "markdown" || content.body === "code" ? "text" : null;
+}
+
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
   file: Pick<ChatFile, "name" | "mimeType">,
@@ -193,9 +199,11 @@ export function contentPhase(
   let body = bodyOf(file.name, type, data);
   const text = TEXT_BODIES.has(body) ? textOf(data) : null;
   const preview = text === null ? null : previewOf(text);
-  // Read from the preview's text alone: what was cut before is never parsed.
+  // Keep line endings inside quoted fields exact, without parsing past the preview limit.
   const table =
-    body === "table" && preview ? tableOf(preview.text, delimiterOf(file.name, type)) : null;
+    body === "table" && preview
+      ? tableOf(preview.cut ? preview.text : text!, delimiterOf(file.name, type))
+      : null;
   // An empty table has nothing to draw: its text shows.
   if (table?.rows.length === 0) body = "code";
   const json = body === "json" && preview ? formatJson(preview) : null;
@@ -212,7 +220,7 @@ export function contentPhase(
     sourceOnly:
       (body === "markdown" && preview !== null && nestingOf(preview.text) > MAX_MARKDOWN_NESTING) ||
       json?.status === "too-deep",
-    table: body === "table" ? table : null,
+    table,
     layout: json?.status === "formatted" ? json.preview : null,
     // An Office file whose bytes are no zip, or a damaged picture of a previewed
     // kind, says so in its own words instead of blaming its kind.
@@ -225,17 +233,11 @@ export function contentPhase(
 }
 
 /**
- * How many rows the table file `name` has, the heading one of them: none when it is empty, which
+ * How many rows the table file has, the heading one of them: none when it is empty, which
  * shows as its text. Null for any other file, and for one of which only the start was read.
  */
-export function rowsOf(
-  name: string,
-  content: Extract<ArtifactPhase, { status: "content" }>,
-): number | null {
-  if (!content.preview || content.preview.cut !== null) return null;
-  if (content.table) return content.table.totalRows;
-  const kind = kindOf(name, content.mimeType);
-  return (kind === "csv" || kind === "tsv") && content.text === "" ? 0 : null;
+export function rowsOf(content: Extract<ArtifactPhase, { status: "content" }>): number | null {
+  return content.preview?.cut === null ? (content.table?.totalRows ?? null) : null;
 }
 
 /** The sentence over a source that stands where its kind has a preview: a drawing or long JSON. */
@@ -349,7 +351,7 @@ export function ArtifactReader({
   wide,
   onWide,
   steps,
-  others = [],
+  others,
   creature = null,
   stepper = null,
   alone = false,
@@ -370,8 +372,8 @@ export function ArtifactReader({
   /** `asked` when a question about the file was just sent from the reading view. */
   onWide: (wide: boolean, asked?: boolean) => void;
   steps?: ReactNode;
-  /** The other text files handed over in this task, to compare this one with (F-638). */
-  others?: readonly Handed[];
+  /** The other files handed over in this task, to compare this one with (F-638). */
+  others?: (kind: "table" | "text") => readonly Handed[];
   /**
    * Opened away from the conversation it was handed over in: nothing here goes to that chat, asks
    * about the file or gives it the whole window.
@@ -481,11 +483,8 @@ export function ArtifactReader({
   const [comparing, setComparing] = useState(false);
   const compareRef = useRef<HTMLDivElement>(null);
   const readAt = useRef<number | null>(null);
-  const canCompare =
-    content !== null &&
-    (content.body === "markdown" || content.body === "code") &&
-    content.preview !== null &&
-    others.length > 0;
+  const kind = content?.preview && comparisonOf(content);
+  const choices = kind && others ? others(kind) : [];
   const startCompare = () => {
     const body = bodyRef.current;
     const scroller = body && paneScroller(body);
@@ -499,9 +498,9 @@ export function ArtifactReader({
     readBack(bodyRef.current, readAt.current);
     readAt.current = null;
   }, [comparing]);
-  // Find searches the comparison while it shows, the file's own text otherwise.
+  // Find can search a line comparison, but not a page of changed rows.
   const tools = useReaderTools({
-    scope: findScope(content, view, file.name),
+    scope: comparing && kind === "table" ? null : findScope(content, view, file.name),
     pdf: content?.body === "pdf",
     view,
     drawn: content,
@@ -672,7 +671,7 @@ export function ArtifactReader({
   // A row or a page the file doesn't have, said plainly; a row past the part of a table shown may
   // be in the file, and the reader already says only part is shown.
   const table = content?.body === "table" ? content.table : null;
-  const rowCount = content && rowsOf(file.name, content);
+  const rowCount = content && rowsOf(content);
   const noRow = openAt !== null && "row" in openAt && rowCount !== null && openAt.row > rowCount;
   // A row the table shows is in the table's view; one it doesn't leaves the view as it was.
   const rowShown =
@@ -774,14 +773,14 @@ export function ArtifactReader({
             steps={steps}
             reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
             composerSlot={whole.composerSlot}
-            {...(canCompare ? { onCompare: startCompare } : {})}
+            {...(choices.length ? { onCompare: startCompare } : {})}
             compare={
               comparing && content?.preview ? (
                 <ReaderCompare
                   bridge={bridge}
                   request={request}
-                  text={content.preview.cut ? null : content.preview.text}
-                  others={others}
+                  content={content}
+                  others={choices}
                   rootRef={compareRef}
                   onClose={closeCompare}
                 />

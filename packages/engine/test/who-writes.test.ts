@@ -406,7 +406,7 @@ const WRITES_NOT = [
   // The run, and what waits or is there: whose each is decides (`notTheirs`), and a card has its own
   // rule (`maySettle`).
   ...["turn.stop", "turn.retry.cancel", "queued.cancel", "message.delete", "message.unlink"],
-  ...["message.react", "request.answer", "request.skip", "botTeam.stop"],
+  ...["message.react", "message.save", "request.answer", "request.skip", "botTeam.stop"],
   // A chat's own name, place and model.
   ...["task.rename", "task.name.again", "task.pin", "task.mark", "task.unseen", "task.archive"],
   ...["tasks.archive", "tasks.restore"],
@@ -421,7 +421,8 @@ const WRITES_NOT = [
   ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
   ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
-  ...["bot.memory.item", "bot.memory.restore", "bot.memory.revert", "bot.memory.add"],
+  ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
+  ...["bot.memory.add", "bot.memory.write", "bot.memory.remove", "bot.memory.put-back"],
   // Bots, and what they have.
   ...["bot.create", "bot.duplicate", "bot.rename", "bot.rename.undo", "bot.runs-on.undo"],
   ...["bot.run-setting.undo", "bot.setting.undo", "bot.make.undo", "bot.update", "bot.relocate"],
@@ -430,7 +431,8 @@ const WRITES_NOT = [
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
-  ...["profile.memory.item", "profile.memory.add"],
+  ...["profile.memory.item", "profile.memory.edit", "profile.memory.add"],
+  ...["profile.memory.write", "profile.memory.remove", "profile.memory.put-back"],
   // Bringing bots over is the original owner's alone.
   ...["import.start", "import.stop", "import.settle", "import.undo.task"],
   // Agent programs, subscriptions and the question a bot's page asks one.

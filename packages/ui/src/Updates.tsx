@@ -484,6 +484,8 @@ export function EngineUpdate({
     result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
+  /** The card's height where the wait was chosen, kept until the update ends. */
+  const [held, setHeld] = useState(0);
   const placed = useCallback(
     (node: HTMLDivElement | null) => {
       row.current = node;
@@ -513,6 +515,11 @@ export function EngineUpdate({
       ref={placed}
       className="settings-card-row engine-update"
       data-scene={visible && scene ? scene : undefined}
+      // The warning goes with the choice. A shorter card would bring the next computer's row up
+      // under a second press.
+      style={{
+        minHeight: card.busy || card.actions[0]?.send === "now" ? held || undefined : undefined,
+      }}
       aria-busy={card.busy}
       tabIndex={-1}
       role="group"
@@ -536,12 +543,20 @@ export function EngineUpdate({
                 ref={focusResultOnRemoval}
                 key={label}
                 type="button"
+                data-send={send}
                 className="button"
                 data-variant={filled && !quiet ? "primary" : undefined}
                 onClick={(event) => {
-                  // A deferred update may wait a long time. Leave the panel up for an
-                  // immediate update so the person can follow it through the restart.
-                  if (send === "dismiss" || (send === "update" && workingBots(state)))
+                  // Keep the waiting card under a second click or tap. Closing the panel
+                  // would expose the sidebar. Keyboard presses and retries still close it.
+                  const pointerChoice =
+                    event.detail > 0 && card.actions.some((action) => action.send === "now");
+                  if (send === "update" && pointerChoice)
+                    setHeld(row.current?.getBoundingClientRect().height ?? 0);
+                  if (
+                    send === "dismiss" ||
+                    (send === "update" && !pointerChoice && workingBots(state))
+                  )
                     event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
                   void bridge
                     .invoke(

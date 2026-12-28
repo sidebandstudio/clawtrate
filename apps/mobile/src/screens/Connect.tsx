@@ -394,7 +394,16 @@ export function EngineConnection({
 }
 
 /** The engine ended this phone's session: it is not dialled again until a new code is read. */
-export function SessionEnded({ computer, onScan }: { computer: string; onScan: () => void }) {
+export function SessionEnded({
+  computer,
+  onScan,
+  onAnother,
+}: {
+  computer: string;
+  onScan: () => void;
+  /** With another computer saved: its bots, also while this one's session can't be deleted. */
+  onAnother?: (() => void) | undefined;
+}) {
   return (
     <Column testID="engine-session-ended">
       <Brand />
@@ -415,6 +424,7 @@ export function SessionEnded({ computer, onScan }: { computer: string; onScan: (
         {E.endedWhy}
       </Txt>
       <Button label={C.scan} variant="primary" large onPress={onScan} testID="engine-ended-scan" />
+      {onAnother && <UseAnotherMachine onPress={onAnother} />}
       <ForgetComputer computer={computer} />
     </Column>
   );

@@ -33,6 +33,8 @@ import {
   type DeletedSkill,
   type MemoryEntry,
   type MemoryItems,
+  type MemoryItemSource,
+  type MemoryCut,
   type MemoryUnread,
   type MemoryFile,
   type TurnContext,
@@ -48,6 +50,7 @@ import {
   type BotEdit,
   type ShellBot,
 } from "@clawtrate/engine/wire";
+import { memoryItems } from "@clawtrate/engine/memory-items";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -63,6 +66,31 @@ export const CHANGED_SINCE_READ = "This file changed since it was read.";
 const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
+/**
+ * For a new memory that an engine from before can't take as typed (#6451): `add`, which puts it on
+ * one line and takes one that reads like a note there as saved. So only for plain words on one line,
+ * which it keeps as they are, and never for a link or marks, whose loss it wouldn't tell.
+ */
+const asBefore =
+  (text: string, add: () => Promise<unknown>) =>
+  (error: unknown): Promise<unknown> => {
+    if (!(error instanceof NotAvailable)) throw error;
+    const lines = text.split(/\r\n?|\n/).filter((line) => line.trim() !== "");
+    const [line = ""] = lines;
+    const plain = line === line.replace(/\s+/g, " ") && memoryItems(`- ${line}`)[0]?.text === line;
+    if (lines.length > 1 || (line !== "" && !plain)) {
+      throw new Error(
+        "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
+      );
+    }
+    return add();
+  };
+/** Throws a memory's refusal again: one for a file that changed, in the words screens show. */
+const asChanged = (error: unknown): never => {
+  throw error instanceof EngineRefusal && error.reason === STALE
+    ? new Error(CHANGED_SINCE_READ)
+    : error;
+};
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
 const JOB = "SOUL.md";
 
@@ -482,14 +510,45 @@ export const BOT_COMMANDS = {
     const { botId, id, text } = command;
     await client.call("bot.memory.item", { botId, id, text });
   },
+  async readMemoryItemSource(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, revision } = command;
+    return (await (botId === null
+      ? client.read("profile.memory.source", { id, revision })
+      : client.read("bot.memory.source", { botId, id, revision }))) as MemoryItemSource;
+  },
+  async editMemoryItemSource(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, revision, text } = command;
+    // Calls of their own, which an engine from before refuses: it would ignore the revision.
+    await (
+      botId === null
+        ? client.call("profile.memory.edit", { id, revision, text })
+        : client.call("bot.memory.edit", { botId, id, revision, text })
+    ).catch(asChanged);
+  },
+  async removeMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, revision } = command;
+    const removal =
+      botId === null
+        ? client.call("profile.memory.remove", { id, revision })
+        : client.call("bot.memory.remove", { botId, id, revision });
+    return (await removal.catch(asChanged)) as MemoryCut;
+  },
+  async putMemoryItemBack(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, undo, text } = command;
+    await (
+      botId === null
+        ? client.call("profile.memory.put-back", { undo, text })
+        : client.call("bot.memory.put-back", { botId, undo, text })
+    ).catch(asChanged);
+  },
   async undoForgottenMemory(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, turnId, text } = command;
-    await client.call("bot.memory.restore", { botId, turnId, text }).catch((error: unknown) => {
-      throw error instanceof EngineRefusal && error.reason === STALE
-        ? new Error(CHANGED_SINCE_READ)
-        : error;
-    });
+    const { botId, turnId, itemId, text } = command;
+    await client.call("bot.memory.restore", { botId, turnId, itemId, text }).catch(asChanged);
   },
   async readMemoryChange(command, { client }) {
     const { botId, turnId, itemId, text } = command;
@@ -512,14 +571,11 @@ export const BOT_COMMANDS = {
   },
   async addMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, scope, taskId, text, from } = command;
-    await client.call("bot.memory.add", {
-      botId,
-      scope,
-      text,
-      ...(taskId === undefined ? {} : { taskId }),
-      ...(from === undefined ? {} : { from }),
-    });
+    const { botId, scope, taskId, text, from, typed } = command;
+    const item = { botId, scope, text, ...(taskId === undefined ? {} : { taskId }) };
+    const add = () =>
+      client.call("bot.memory.add", { ...item, ...(from === undefined ? {} : { from }) });
+    await (typed ? client.call("bot.memory.write", item).catch(asBefore(text, add)) : add());
   },
   async listProfileItems(_command, { client }) {
     return (await client.read("profile.memory", {})) as MemoryItems;
@@ -531,7 +587,11 @@ export const BOT_COMMANDS = {
   },
   async addProfileItem(command, { client }) {
     heldTo(client, command.stamp);
-    await client.call("profile.memory.add", { text: command.text });
+    const { text, typed } = command;
+    const add = () => client.call("profile.memory.add", { text });
+    await (typed
+      ? client.call("profile.memory.write", { text }).catch(asBefore(text, add))
+      : add());
   },
   // What a person gave the bot (#3857): its `references/` files, and what it remembers or follows
   // from one.

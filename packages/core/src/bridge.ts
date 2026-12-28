@@ -22,6 +22,8 @@ import {
   type MemoryChange,
   type MemoryDocument,
   type MemoryItems,
+  type MemoryItemSource,
+  type MemoryCut,
   type MemoryList,
   type TurnContext,
   type MemoryScope,
@@ -845,6 +847,42 @@ export type BridgeCommand =
       text: string | null;
       stamp: GatewayStamp;
     }
+  /**
+   * On the engine: one memory item as its file holds it, for an edit to start from (#6382), of a bot
+   * or, for null, of the person's profile alone. `revision` is the one it was listed with.
+   */
+  | {
+      type: "readMemoryItemSource";
+      botId: string | null;
+      id: string;
+      revision: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: that source changed, only while its file is as it was listed. */
+  | {
+      type: "editMemoryItemSource";
+      botId: string | null;
+      id: string;
+      revision: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: one item removed, only while its file is as it was listed (#6390). */
+  | {
+      type: "removeMemoryItem";
+      botId: string | null;
+      id: string;
+      revision: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: its Undo, with what the removal answered. Refused when the file changed since. */
+  | {
+      type: "putMemoryItemBack";
+      botId: string | null;
+      undo: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
   /** On the engine: one memory item added to a scope, a task's notes by `taskId`, saved as the person's. */
   | {
       type: "addMemoryItem";
@@ -854,14 +892,16 @@ export type BridgeCommand =
       text: string;
       /** The reference it was saved from (#3857). */
       from?: ReferenceOrigin;
+      /** Kept as the person typed it, line breaks and spacing too (#6451), or refused. */
+      typed?: true;
       stamp: GatewayStamp;
     }
   /** On the engine: the person's profile alone, no bot named: refused where it isn't theirs. */
   | { type: "listProfileItems" }
   /** On the engine: one item of the person's profile changed, or removed for null. */
   | { type: "changeProfileItem"; id: string; text: string | null; stamp: GatewayStamp }
-  /** On the engine: one item added to the person's profile. */
-  | { type: "addProfileItem"; text: string; stamp: GatewayStamp }
+  /** On the engine: one item added to the person's profile; `typed` as for a bot's. */
+  | { type: "addProfileItem"; text: string; typed?: true; stamp: GatewayStamp }
   /** On the engine: what the bot has of the references a person gave it (#3857). */
   | { type: "listBotReferences"; botId: string }
   /**
@@ -1661,13 +1701,14 @@ export type BridgeCommand =
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
-   * was and as whoever saved it. `text` is the item's text, or its start, as its row has it.
+   * was and as whoever saved it. `itemId` is the call's work item. Older apps send only its title.
    * Refused once the item is back, or its entry is gone from the archive.
    */
   | {
       type: "undoForgottenMemory";
       botId: string;
       turnId: string;
+      itemId?: string;
       text: string;
       stamp: GatewayStamp;
     }
@@ -1758,10 +1799,17 @@ export type BridgeCommand =
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
-   * writes, so it asks for no access and carries no stamp. The person's mark has `stamp` as for
-   * archiving.
+   * writes. It carries the unread marker the viewer saw, omitted for an unmarked reply.
+   * The person's mark has `stamp` as for archiving.
    */
-  | { type: "markTask"; key: string; unread: boolean; opened: true }
+  | {
+      type: "markTask";
+      key: string;
+      unread: boolean;
+      opened: true;
+      unreadMarker?: number;
+      readThrough?: number;
+    }
   | { type: "markTask"; key: string; unread: boolean; opened: false; stamp: GatewayStamp }
   /**
    * Archive; `stop` stops an active run first ("Stop and archive"). `stamp` is where the rail
@@ -1999,6 +2047,17 @@ export type BridgeCommand =
   | { type: "refreshUsage" }
   /** The routines a budget can be set for, read now. */
   | { type: "listRoutines" }
+  | ({ type: "saveAnswer"; messageId: string; stamp: HelloStamp } & (
+      | { saved: true }
+      | { saved: false; saveId: string }
+    ))
+  | {
+      type: "readSavedAnswers";
+      messageId?: string;
+      after?: SearchedTo;
+      offset?: number;
+      stamp: HelloStamp;
+    }
   // Search (search.md). Read now, never kept; the query is never logged.
   /**
    * `sessions.search` across bots, or one bot's with `botId`. On the engine, `stamp` is the
@@ -2259,6 +2318,10 @@ export type BridgeResultByType = {
   listMemoryItems: MemoryItems;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
+  readMemoryItemSource: MemoryItemSource;
+  editMemoryItemSource: void;
+  removeMemoryItem: MemoryCut;
+  putMemoryItemBack: void;
   addMemoryItem: void;
   listProfileItems: MemoryItems;
   changeProfileItem: void;
@@ -2510,6 +2573,20 @@ export type BridgeResultByType = {
   changeBudget: void;
   refreshUsage: void;
   listRoutines: BudgetRoutine[];
+  saveAnswer: void;
+  readSavedAnswers: {
+    answers: {
+      messageId: string;
+      taskId: string;
+      botId: string;
+      savedAt: number;
+      saveId: string;
+      archivedTitle?: string;
+      text: string;
+      nextOffset?: number;
+    }[];
+    next: SearchedTo | null;
+  };
   searchMessages: MessageSearch;
   searchRoutines: RoutineSearch;
   searchFiles: FileSearch;
@@ -4344,7 +4421,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         original: routineFields(record(command.original, "routine")),
         edit: routineFields(record(command.edit, "routine")),
-        expected: { ...routineFields(expected), updatedAt },
+        expected: {
+          ...routineFields(expected),
+          updatedAt,
+          ...(expected.change === undefined
+            ? {}
+            : { change: id(expected.change, "routine change") }),
+        },
         stamp: gatewayStampOf(command.stamp),
       };
     }
@@ -4771,6 +4854,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoForgottenMemory",
         botId: botId(command.botId),
         turnId: id(command.turnId, "turn"),
+        ...(command.itemId === undefined ? {} : { itemId: id(command.itemId, "item id") }),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -6017,11 +6101,43 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ? { type: command.type, ...change }
         : { type: command.type, botId: botId(command.botId), ...change };
     }
+    case "putMemoryItemBack": {
+      const { text } = command;
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return {
+        type: command.type,
+        botId: command.botId === null ? null : botId(command.botId),
+        undo: id(command.undo, "removal"),
+        text,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "removeMemoryItem":
+    case "readMemoryItemSource":
+    case "editMemoryItemSource": {
+      const about = {
+        botId: command.botId === null ? null : botId(command.botId),
+        id: id(command.id, "memory id"),
+        revision: id(command.revision, "memory revision"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+      if (command.type !== "editMemoryItemSource") return { type: command.type, ...about };
+      const { text } = command;
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return { type: command.type, ...about, text };
+    }
     case "addProfileItem": {
       const { text } = command;
       if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
         throw new Error("The memory exceeds the edit limit.");
-      return { type: command.type, text, stamp: gatewayStampOf(command.stamp) };
+      return {
+        type: command.type,
+        text,
+        ...(command.typed === true && { typed: true }),
+        stamp: gatewayStampOf(command.stamp),
+      };
     }
     case "addMemoryItem": {
       const { scope, text, taskId } = command;
@@ -6036,6 +6152,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(taskId === undefined ? {} : { taskId: id(taskId, "task id") }),
         text,
         ...originOf(command.from),
+        ...(command.typed === true && { typed: true }),
         stamp: gatewayStampOf(command.stamp),
       };
     }
@@ -6193,9 +6310,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "markTask": {
       const key = sessionKey(command.key);
       const unread = flag(command.unread);
-      return command.opened !== undefined && flag(command.opened)
-        ? { type: "markTask", key, unread, opened: true }
-        : { type: "markTask", key, unread, opened: false, stamp: gatewayStampOf(command.stamp) };
+      if (command.opened !== undefined && flag(command.opened)) {
+        const { unreadMarker, readThrough } = command;
+        return {
+          type: "markTask",
+          key,
+          unread,
+          opened: true,
+          ...(unreadMarker !== undefined && {
+            unreadMarker: count(unreadMarker, Number.MAX_SAFE_INTEGER, "unread marker"),
+          }),
+          ...(readThrough !== undefined && {
+            readThrough: count(readThrough, Number.MAX_SAFE_INTEGER, "read sequence"),
+          }),
+        };
+      }
+      return { type: "markTask", key, unread, opened: false, stamp: gatewayStampOf(command.stamp) };
     }
     case "archiveTask":
       return {
@@ -6515,6 +6645,27 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "refreshUsage":
     case "listRoutines":
       return { type: command.type };
+    case "saveAnswer":
+      return {
+        type: command.type,
+        messageId: id(command.messageId, "message id"),
+        ...(flag(command.saved)
+          ? { saved: true as const }
+          : { saved: false as const, saveId: id(command.saveId, "save id") }),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "readSavedAnswers":
+      return {
+        type: command.type,
+        ...(command.messageId === undefined
+          ? {}
+          : { messageId: id(command.messageId, "message id") }),
+        ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
+        ...(command.offset === undefined
+          ? {}
+          : { offset: count(command.offset, 0x7fffffff, "answer offset") }),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "searchMessages":
       return {
         type: "searchMessages",

@@ -456,7 +456,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("said")} AS last_said,
+    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+         ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
            THEN said.missed_run_json END AS missed_run_json,
@@ -486,6 +487,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+      ...(row.last_status === "streaming" && { replyInProgress: true as const }),
       ...(row.missed_id != null &&
         row.missed_run_json != null && {
           missedRun: {
