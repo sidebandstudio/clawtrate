@@ -296,6 +296,30 @@ for (const [size, theme] of [
       await expect(said(page, "Marlow")).toBeInViewport();
     });
 
+    if (theme === "dark")
+      test("#6681: an opened request says who asked it and whom it asked, above the asker's words", async ({
+        page,
+      }) => {
+        await open(page, "closing", { theme });
+        const asked = page.getByTestId("team-asked");
+        await asked.locator("summary").press("Enter");
+        const requests = asked.getByRole("listitem");
+        await expect(requests).toHaveCount(2);
+        for (const [i, bot, words] of [
+          [0, "Otto", "Is $620,000 a fair price for 14 Willow Lane?"],
+          [1, "Marlow", "When can 14 Willow Lane be toured this week?"],
+        ] as const) {
+          await expect(requests.nth(i).locator(".exchange-meta > b")).toHaveText("Pip");
+          await expect(requests.nth(i).getByText(`asked ${bot}`, { exact: true })).toBeVisible();
+          await expect(requests.nth(i)).toContainText(words);
+        }
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`bot-team-request-dark-${size.name}.png`);
+        await expect(said(page, "Otto")).toContainText("$608,000 to $624,000 is a fair range.");
+        await expect(said(page, "Marlow")).toContainText("Friday is taken all day.");
+      });
+
     test("#4322: a message that names a bot goes to that bot alone, and the box says so first", async ({
       page,
     }) => {

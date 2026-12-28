@@ -1,8 +1,10 @@
 // One task's own yes to the engine's Mac, ended from the app (#6463), against a real engine in this
 // process, and one from before that can't end it. The Mac is a stand-in.
 import type { ComputerHost } from "@clawtrate/engine";
+import type { AgentRequest } from "@clawtrate/engine/wire";
 import { expect, it } from "vitest";
 import { NotAvailable } from "../src/errors.ts";
+import { drawnAs, optionFor } from "../src/fold/cards.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const computerHost: ComputerHost = { perform: async () => ({ status: "ready" }), close() {} };
@@ -72,3 +74,21 @@ it("#6661: a task with access says when it was made, and one without doesn't", a
   await until(me.client, () => main()?.mayUseMac !== true);
   expect(main()).not.toHaveProperty("createdAt");
 });
+
+it.each(["check_again", "allow_once"])(
+  "#6631: one more look at a Mac is the card's own, sent as the %s its engine offers",
+  (check) => {
+    const request = {
+      ...{ kind: "approval", action: { kind: "access", macBlocked: "copies" } },
+      options: [
+        { id: check, label: "Check again" },
+        { id: "decline", label: "Not now" },
+      ],
+    } as AgentRequest;
+    expect(drawnAs(request)).toBe("approval");
+    expect(optionFor(request, "allow-once")).toBe(check);
+    expect(optionFor(request, "deny")).toBe("decline");
+    for (const lasting of ["allow-always", "allow-run"] as const)
+      expect(optionFor(request, lasting)).toBeUndefined();
+  },
+);

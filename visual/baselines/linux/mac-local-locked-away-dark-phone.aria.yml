@@ -1,0 +1,6 @@
+- region "This Mac is locked":
+  - heading "This Mac is locked" [level=2]
+  - button "About checking again"
+  - paragraph: Clawtrate isn't connected, so this shows the last it found on this Mac.
+  - button "Check again" [disabled]
+  - button "Not now" [disabled]

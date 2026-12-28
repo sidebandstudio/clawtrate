@@ -48,7 +48,7 @@ export function macBlockedWords(block: MacBlock, bot: string, mac: string, here:
   const at = here ? "" : `At ${mac} or over Screen Sharing, `;
   const does = `${at}${step}, then check again.`;
   const more = APP.has(block)
-    ? ` macOS may then ask there for Accessibility and Screen Recording, and ${bot} may need your OK.`
+    ? " macOS may then ask there for Accessibility and Screen Recording."
     : "";
   return {
     title: STATE[block](mac)[0],
@@ -59,9 +59,10 @@ export function macBlockedWords(block: MacBlock, bot: string, mac: string, here:
     /** Behind the "i": what the press does and doesn't do. */
     about:
       (block === "unopened"
-        ? `${bot}'s request waits here. Check again opens Clawtrate on ${mac} once more.`
+        ? `${bot}'s request waits here. Check again opens Clawtrate on ${mac} once more and allows nothing.`
         : `${bot}'s request waits here. Check again only looks at ${mac} and allows nothing.`) +
-      more,
+      more +
+      ` If ${bot} still needs your OK, it asks separately.`,
     settled: `${STATE[block](mac)[1]} when ${bot} asked to use it.`,
   };
 }
@@ -69,6 +70,10 @@ export function macBlockedWords(block: MacBlock, bot: string, mac: string, here:
 /** A Mac card while this device can't reach its engine. Nothing on it is checked meanwhile. */
 export const macAwayLine = (mac: string): string =>
   `Can't reach ${mac}, so this shows the last it said.`;
+
+/** The same on the Mac itself, whose own engine doesn't answer. */
+export const MAC_LAST_FOUND =
+  "Clawtrate isn't connected, so this shows the last it found on this Mac.";
 
 /** A block this app knows, on a card or in the list; an engine after it may name another. */
 export const macBlockOf = (action: { macBlocked?: string } | undefined): MacBlock | undefined =>
