@@ -438,6 +438,7 @@ test("#450: a settled row read before the host's target moved acts with the stam
 type Fixture = {
   setState: (change: (state: Record<string, unknown>) => Record<string, unknown>) => void;
   invoke: (command: Record<string, unknown>) => Promise<unknown>;
+  send: (command: Record<string, unknown>) => Promise<void>;
   refuse: (type: string) => void;
   raceArchive: () => void;
   badge: number | null;
@@ -885,8 +886,8 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
   // The engine never hears a read-only viewer's reads. The fixture would take them.
   await page.evaluate(() => {
     const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    const invoke = bridge.invoke.bind(bridge);
-    bridge.invoke = async (command) => (command.type === "markTask" ? undefined : invoke(command));
+    const send = bridge.send.bind(bridge);
+    bridge.send = async (command) => (command.type === "markTask" ? undefined : send(command));
   });
   const row = taskRow(page, "Weekly backup check");
   const open = async (title: string) => {
