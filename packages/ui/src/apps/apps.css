@@ -486,10 +486,8 @@
 }
 
 .a-facts {
-  overflow: hidden;
   font-size: var(--text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
 }
 
 .a-event > div > span {

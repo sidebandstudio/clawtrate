@@ -38,6 +38,7 @@ import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
 import { NewApp, type AppRequest, type SetAppRequest } from "./NewApp.tsx";
 import { APP_WORDS, APPS_EMPTY, deleteBody, deleteTitle, NEW_APP } from "./words.ts";
+import { pendingAppWrites } from "./open-apps.ts";
 import "./apps.css";
 
 /** With this many apps the library has a search. */
@@ -202,7 +203,11 @@ export function AppsView({
     });
     const show = (kind: "access" | "look" | "delete") => () =>
       setAction({ kind, app: each.id, trigger });
-    const past = (page: HistoryPage) => () => setAction({ kind: "history", app: each.id, page });
+    const past = (page: HistoryPage) => () => {
+      const engine = gatewayId ?? state.connection.saved?.engineId;
+      if (page === "Export" && engine) setUnsaved(pendingAppWrites(engine, each.id));
+      setAction({ kind: "history", app: each.id, page });
+    };
     const open = app !== null;
     return [
       ...(interactive && (!open || narrow)
@@ -269,7 +274,9 @@ export function AppsView({
           heading.current?.focus();
         setHasRemoved(removed.length > 0);
       },
-      () => {},
+      () => {
+        if (here) setHasRemoved(true);
+      },
     );
     return () => void (here = false);
   }, [bridge, gatewayId, target, nav.app, history, state.apps, state.connection.status]);

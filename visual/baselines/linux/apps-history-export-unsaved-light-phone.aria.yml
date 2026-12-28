@@ -13,7 +13,7 @@
   - dialog "Export":
     - heading "Export" [level=2]
     - button "Back"
-    - status: 1 change on this device isn’t saved yet, so it won’t be in the file.
+    - status: 1 change on this device isn’t saved yet, so it may be missing from the file.
     - strong: Workouts
     - text: Whole app and entries
     - button "Save JSON"

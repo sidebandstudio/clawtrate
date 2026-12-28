@@ -106,15 +106,17 @@ export interface KeptRecord {
   mixed: boolean;
 }
 
+type ChangeRecord = KeptRecord & { defaulted?: string[] };
+
 export interface KeptAppChange {
   change: number;
   at: number;
   by: KeptActor;
   op: AppOp["op"];
   /** The record before it; null for an add. */
-  before: KeptRecord | null;
+  before: ChangeRecord | null;
   /** And after; null for a remove. */
-  after: KeptRecord | null;
+  after: ChangeRecord | null;
 }
 
 export interface KeptApp extends AppSummary {
@@ -230,8 +232,8 @@ export const toChange = (row: Row): KeptAppChange => ({
   at: Number(row.at),
   by: json(row.by_json),
   op: row.op as AppOp["op"],
-  before: orNull(row.before_json, json<KeptRecord>),
-  after: orNull(row.after_json, json<KeptRecord>),
+  before: orNull(row.before_json, json<ChangeRecord>),
+  after: orNull(row.after_json, json<ChangeRecord>),
 });
 
 export const appView = (db: DatabaseSync): AppView => {
@@ -404,6 +406,13 @@ function titleOf(collections: AppCollection[], record: KeptRecord): string {
   const field = titleField(collection, values);
   const said = field ? String(values[field.key]).trim() : collection.one;
   return cutAtWord(said.replace(/\s+/g, " "), TITLE_CHARS);
+}
+
+// Defaults are immutable but can be added later. Keep their keys beside the raw values Undo needs.
+function changeRecord(collections: AppCollection[], record: KeptRecord) {
+  const shown = filled(collectionOf(collections, record), record.values);
+  const defaulted = Object.keys(shown).filter((key) => shown[key] !== (record.values[key] ?? null));
+  return JSON.stringify({ ...record, defaulted });
 }
 
 /** One change of a write, before it has its number. */
@@ -973,7 +982,8 @@ export const APP_PROJECTORS: Record<string, Projector> = {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         ...[appId, changed, now, JSON.stringify(by), op, id, titleOf(collections, record)],
-        ...[before && JSON.stringify(before), after && JSON.stringify(after)],
+        before && changeRecord(collections, before),
+        after && changeRecord(collections, after),
       );
     }
     stmt(db, "UPDATE apps SET changed = ?, record_count = ?, updated_at = ? WHERE id = ?").run(
