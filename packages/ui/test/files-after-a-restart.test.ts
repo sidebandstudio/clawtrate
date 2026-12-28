@@ -862,6 +862,47 @@ it("#6134 #6448: a file stays on disk when its draft reference is lost, even aft
   expect(inFolder(dir)).toEqual([copy]);
 });
 
+it("#6622: two chats' files of one name each stay whole while nothing names them, and go with their own message once it does again", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  const [beds, ferns] = [await first.chat("t1"), await first.chat("t2")];
+  await beds.type("Water the beds");
+  await beds.add("plan.txt", "Rows one to four");
+  await ferns.type("Mist the ferns");
+  await ferns.add("plan.txt", "By the window");
+  await first.quit();
+  const [was, copies] = [[...kept], inFolder(dir).toSorted()];
+  expect(copies).toHaveLength(2);
+
+  // Only another draft is left to read. A second copy of each and half of one more lie there too.
+  kept.clear();
+  kept.set("clawtrate.draft.engine:other|t1", "And the hedge");
+  const month = new Date(Date.now() - 31 * DAY_MS);
+  const put = (name: string, bytes: Buffer) => {
+    writeFileSync(join(dir, name), bytes);
+    utimesSync(join(dir, name), month, month);
+  };
+  for (const name of copies) put(`${name}.part`, readFileSync(join(dir, name)));
+  const half = "11111111-2222-4333-8444-555555555555";
+  const whole = readFileSync(join(dir, copies[0]!)).toString().replace(copies[0]!, half);
+  put(`${half}.part`, Buffer.from(whole).subarray(0, -1));
+  for (let restart = 0; restart < 3; restart += 1) {
+    await (await start(engine, dir)).quit();
+    expect(inFolder(dir).toSorted()).toEqual(copies);
+  }
+
+  kept.clear();
+  for (const [name, value] of was) kept.set(name, value);
+  const later = await start(engine, dir);
+  for (const key of ["t2", "t1"]) await (await later.chat(key)).press();
+  expect(later.sent).toEqual([
+    { text: "Mist the ferns", files: ["By the window"] },
+    { text: "Water the beds", files: ["Rows one to four"] },
+  ]);
+  expect(inFolder(dir)).toEqual([]);
+  await later.quit();
+});
+
 const CLOSES = "Won't be kept if Clawtrate closes.";
 /** From an app's start on, its look each minute comes when the test says so. */
 function minutes() {
