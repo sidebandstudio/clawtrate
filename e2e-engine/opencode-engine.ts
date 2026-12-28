@@ -247,7 +247,7 @@ export async function startAcpEngine(
         if (next === "ready") for (const end of signedIn.splice(0)) end();
         if (next !== "not-found") place(program);
       },
-      /** The desktop app on this engine, as its owner. */
+      /** The desktop app on this engine, as its owner; the host's startup link. */
       async open(page: Page) {
         const runtime = (await startHostRuntime({
           kind: "web",
@@ -272,7 +272,10 @@ export async function startAcpEngine(
         stops.unshift(() => host.close());
         await new Promise((listening) => host.server.once("listening", listening));
         const { port } = host.server.address() as AddressInfo;
+        // The page takes the link's token out of its address.
+        const opening = page.waitForRequest((request) => request.isNavigationRequest());
         await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+        return (await opening).url();
       },
       close,
     };

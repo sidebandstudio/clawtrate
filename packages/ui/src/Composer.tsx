@@ -1389,7 +1389,10 @@ export function Composer({
   const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
-  const dictatedAt = useRef({ start: 0, end: 0, answers: null as string | null });
+  const dictatedAt = useRef({
+    ...{ start: 0, end: 0, answers: null as string | null },
+    field: null as HTMLTextAreaElement | null,
+  });
   // A queued Edit or a refused send can come back after listening starts. Move the selection
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
@@ -1686,13 +1689,27 @@ export function Composer({
       week: { refused: unsent.refused, how: "send" },
     });
   }, [unsent, restoreMeant, onNotice]);
+  /** How the words that Dictate puts in the field now are written: its change says nothing of them. */
+  const placing = useRef<Written | null>(null);
   const putWords = useCallback(
     (words: string) => {
-      const { start, end, answers } = dictatedAt.current;
-      const placed = placeWords(readDraft(draftHome(draftNow.current)), start, end, words);
+      const { start, end, answers, field } = dictatedAt.current;
+      const home = draftHome(draftNow.current);
+      const draft = readDraft(home);
+      const placed = placeWords(draft, start, end, words);
       // Said as no answer, it holds a secret one in the box back.
-      setText(placed.text, { answers, ...(answers === null && { mixed: true }) });
+      const how: Written = { answers, ...(answers === null && { mixed: true }) };
+      placing.current = how;
+      // Before the edit, which may be drawn at once: left for a later drawing, it would move the caret
+      // back from what is typed next.
       caretAt.current = placed.caret;
+      if (field?.value === draft) {
+        const until = Math.min(end, draft.length);
+        const put = placed.text.slice(start, placed.text.length - (draft.length - until));
+        editField(field, start, until, put);
+      }
+      placing.current = null;
+      if (readDraft(home) !== placed.text) setText(placed.text, how);
     },
     [setText],
   );
@@ -1858,6 +1875,7 @@ export function Composer({
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
       answers,
+      field,
     };
   };
   const startDictation = () => {
@@ -4237,6 +4255,10 @@ export function Composer({
               readOnly={themeCommand.asking || undefined}
               onChange={(event) => {
                 const { value } = event.target;
+                if (placing.current) {
+                  selected.current = null;
+                  return setText(value, placing.current);
+                }
                 const caret = event.target.selectionStart ?? value.length;
                 const over = selected.current?.of === text ? selected.current.from : null;
                 selected.current = null;
@@ -4504,6 +4526,20 @@ export function reachable(element: Element | null): boolean {
   if (!element.checkVisibility()) return false;
   const modal = document.querySelector('[aria-modal="true"]');
   return !modal || modal.contains(element);
+}
+
+/**
+ * Puts `words` over `start` to `end` of `field` as an edit of its own, so ⌘Z and Edit › Undo take
+ * them back in one step (#6740). A value set from outside ends what a field can undo. Nothing happens
+ * where the person can't reach the field: it takes no edit there, and the focus isn't its to take.
+ */
+function editField(field: HTMLTextAreaElement, start: number, end: number, words: string): void {
+  // Dictate's bar still stands in for its row: the next drawing shows the row again.
+  if (field.parentElement) field.parentElement.hidden = false;
+  if (!reachable(field)) return;
+  field.focus();
+  field.setSelectionRange(start, end);
+  document.execCommand("insertText", false, words);
 }
 
 function isLive(run: Run): boolean {

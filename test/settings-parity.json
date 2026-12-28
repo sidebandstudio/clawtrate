@@ -139,6 +139,7 @@
     "deleteSharedSkill",
     "endTaskMac",
     "engineKeyRenew",
+    "findSent",
     "googleRemovalAnswer",
     "googleRemovalAsk",
     "googleSignIn",

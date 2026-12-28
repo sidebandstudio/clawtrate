@@ -8,6 +8,7 @@ import {
   NOT_OPEN_IN_VIEW,
   waitsForMark,
   type BridgeCommand,
+  type Bot,
   type ClawtrateState,
   type HostInfo,
   type NoticeTarget,
@@ -129,7 +130,9 @@ import {
   type AgentsPage,
 } from "./setup/agents-page.ts";
 import { useHeldCreates } from "./bots/held-creates.ts";
-import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
+import { setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
+import { sendSetup } from "./bots/send-setup.ts";
+import type { SuggestedBot } from "./bots/first-request.ts";
 import {
   askBecame,
   askTaken,
@@ -148,8 +151,9 @@ import {
   type HeldAsk,
   type HeldDraft,
   type NotMade,
-  type SuggestedBot,
-} from "./bots/first-request.ts";
+} from "./bots/first-request-window.ts";
+import { endForm } from "./bots/bot-forms.ts";
+import { endRequests, requestAgain, requestIsLeft, requestOver } from "./bots/request-kept.ts";
 import {
   askAnswered,
   askGoing,
@@ -314,9 +318,27 @@ export function Shell({
   const [routineUnsaved, setRoutineUnsaved] = useState(false);
   const cover = routines && routineUnsaved ? undefined : card;
   const covered = !!cover;
+  // A bot New bot just made, until the bots listed say so themselves (#6639): its chat opens at once,
+  // never "No bots" or another bot's chat in between. The host had it as it answered, so the first
+  // list since then (`before`: the one then) has it, or says that it's gone again.
+  const [arriving, setArriving] = useState<{
+    on: string | null;
+    before: readonly Bot[];
+    bot: Bot;
+  } | null>(null);
+  const listedSince =
+    arriving !== null &&
+    (read.bots !== arriving.before || read.connection.gatewayId !== arriving.on);
+  if (listedSince) setArriving(null);
+  const justMade = listedSince ? null : (arriving?.bot ?? null);
   const state = useMemo(
-    () => (covered ? { ...read, bots: [], tasksByBot: {} } : read),
-    [covered, read],
+    () =>
+      covered
+        ? { ...read, bots: [], tasksByBot: {} }
+        : justMade
+          ? { ...read, bots: [...read.bots, justMade] }
+          : read,
+    [covered, read, justMade],
   );
   const bridge = useBridge();
   const send = useCommand();
@@ -790,7 +812,7 @@ export function Shell({
     if (setupTaken.current === ask || ask.state === "sending") return;
     setupTaken.current = ask;
     // An offer already answered, here or in another window, sends nothing.
-    const going = askGoing(ask);
+    const going = askGoing(ask.request && ask.state === "unasked" ? requestAgain(ask) : ask);
     if (!going) return setSetupAsks((held) => askBecame(held, ask, null));
     const sending: SetupAsk = { ...going, state: "sending" };
     setSetupAsks((held) => askBecame(held, ask, sending));
@@ -808,6 +830,11 @@ export function Shell({
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
+      if (kept === null && going.request) {
+        requestOver(going.id);
+        // Nothing else of its form is left to keep, but where its chat is still to say.
+        if (!requestIsLeft(going.id ?? "")) endForm(bot.on, going.form);
+      }
       setSetupAsks((held) => askBecame(held, sending, kept));
       if (holds && shown.current !== key && stillOnSetupHome()) doneWith(key);
     });
@@ -859,6 +886,7 @@ export function Shell({
   useEffect(() => {
     if (allRead && allRead === gatewayId && read.bots.length < MAX_BOTS)
       endGone(allRead, read.bots);
+    if (allRead && allRead === gatewayId) endRequests(allRead, read.bots);
   }, [allRead, gatewayId, read.bots]);
   const offersOn = offerScope(state.connection);
   useEffect(() => {
@@ -2968,8 +2996,11 @@ export function Shell({
                               ? {
                                   state: setupAsk.state,
                                   ask: () => askSetup(task.key, heldAsk),
-                                  drop: () =>
-                                    setSetupAsks((held) => askBecame(held, setupAsk, null)),
+                                  drop: () => {
+                                    requestOver(setupAsk.id);
+                                    endForm(heldAsk.bot.on, setupAsk.form);
+                                    setSetupAsks((held) => askBecame(held, setupAsk, null));
+                                  },
                                   refused: setupAsk.refused,
                                   ...(setupAsk.week && {
                                     week: setupAsk.week,
@@ -2983,7 +3014,9 @@ export function Shell({
                                   ...(state.connection.engine && setupAsk.job !== undefined
                                     ? { job: setupAsk.job }
                                     : {}),
-                                  ...(setupAsk.request ? { request: setupAsk.text } : {}),
+                                  ...(setupAsk.request
+                                    ? { request: setupAsk.text, id: setupAsk.id }
+                                    : {}),
                                 }
                               : null
                           }
@@ -3119,10 +3152,19 @@ export function Shell({
               setNewBot(null);
               askDelete(each);
             }}
-            onCreated={(id, key, setup, unsent, made) => {
+            onCreated={(id, key, setup, unsent, made, look) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
               const on = setup?.stamp?.gatewayId ?? state.connection.gatewayId;
               const madeBot = { on, botId: id, made: made ?? madeBotOf(id, on, state).made };
+              const { bots: before, connection } = bridge.getState();
+              if (look && !before.some((each) => each.id === id))
+                setArriving({
+                  ...{ on: connection.gatewayId, before },
+                  bot: {
+                    ...{ id, emoji: null, theme: null, model: null, isDefault: false, ...look },
+                    ...(made !== undefined && { createdAt: made }),
+                  },
+                });
               setSetupAsks((held) => askTaken(held, setup ?? null, madeBot));
               if (unsent) setHeldDrafts((held) => draftTaken(held, unsent, madeBot));
               focusCreatedComposer.current = { botId: id, target: firstTarget };

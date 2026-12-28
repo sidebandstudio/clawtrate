@@ -6,17 +6,16 @@ import { initialState, type ClawtrateBridge, type ClawtrateState } from "@clawtr
 import { createElement, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { COST_CHANGED, createRefusedWords, firstDraft } from "../src/bots/first-request.ts";
 import {
   attemptDone,
-  COST_CHANGED,
   createFailed,
-  createRefusedWords,
-  firstDraft,
   keptAttempt,
   madeAway,
   type MadeAway,
   type NotMade,
-} from "../src/bots/first-request.ts";
+} from "../src/bots/first-request-window.ts";
+import { requestIdOf } from "../src/bots/request-kept.ts";
 import { useHeldCreates } from "../src/bots/held-creates.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
@@ -188,6 +187,15 @@ const WAS_MADE = { kind: "made", botId: MADE.id };
 const bots = [MADE] as unknown as ClawtrateState["bots"];
 const cases = [true, false].flatMap((first) => [false, true].map((yes) => ({ first, yes })));
 
+/** The request as it waits unsent, under the id made from its form's (#6638). */
+const UNSENT = {
+  ...{ botId: MADE.id, text: REQUEST, form: expect.any(String), id: expect.any(String) },
+};
+const ofItsForm = (unsent: unknown) => {
+  const { id, form } = unsent as { id: string; form: string };
+  expect(id).toBe(requestIdOf(form));
+};
+
 describe.each(cases)(
   "#6452: a lost Create on a model that is free by now (first setup: $first, free models allowed: $yes)",
   ({ first, yes }) => {
@@ -218,9 +226,9 @@ describe.each(cases)(
       await at.lose();
       await at.change({ ...at.look(10, true), bots });
       expect(at.creates()).toHaveLength(1);
-      expect(at.opened).toEqual([
-        [MADE.id, undefined, undefined, { botId: MADE.id, text: REQUEST }, MADE.createdAt],
-      ]);
+      const look = { name: "Juniper", avatarUrl: null, permissions: first ? "full" : "ask" };
+      expect(at.opened).toEqual([[MADE.id, undefined, undefined, UNSENT, MADE.createdAt, look]]);
+      ofItsForm(at.opened[0]![3]);
       expect(keptAttempt("gw", first)).toBeNull();
       at.end();
     });
@@ -254,9 +262,10 @@ describe.each(cases)(
         {
           bot: { on: "gw", botId: MADE.id, made: MADE.createdAt },
           ask: undefined,
-          draft: { botId: MADE.id, text: REQUEST },
+          draft: UNSENT,
         },
       ]);
+      ofItsForm(away[0]!.draft);
     });
 
     it("#6452: at the cost shown it still goes again by itself, under its id, with its request", async () => {
@@ -296,6 +305,7 @@ it("#6452: a bot answered once its model is free keeps its request unsent", asyn
   await at.change({ accounts: at.look(9, true).accounts, bots });
   await at.answer();
   expect(at.opened).toHaveLength(1);
-  expect(at.opened[0]!.slice(2, 4)).toEqual([undefined, { botId: MADE.id, text: REQUEST }]);
+  expect(at.opened[0]!.slice(2, 4)).toEqual([undefined, UNSENT]);
+  ofItsForm(at.opened[0]![3]);
   at.end();
 });
