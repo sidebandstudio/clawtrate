@@ -149,6 +149,7 @@ describe("apps on the wire", () => {
     expect(await writer.next()).toMatchObject({ t: "welcome" });
     for (const peer of [writer, await owner(s.port, ["claude"])]) {
       expect(await read(peer, "app.records", { appId })).toMatchObject({ ok: false });
+      expect(await read(peer, "app.activity", { appId })).toMatchObject({ ok: false });
       const ops = [{ op: "remove", id: "a", revision: 1 }];
       for (const result of [
         await command(peer, "app.write", { appId, ops }),
@@ -194,6 +195,10 @@ describe("apps on the wire", () => {
     expect(size()).toBe(MAX_APP_WRITE_BYTES);
     expect(await command(peer, "app.write", { appId, ops })).toMatchObject({ ok: true });
     expect(s.get(appId).changed).toBe(2 * MAX_APP_OPS);
+    const { changes, next } = s.activity(appId);
+    expect(changes.length).toBeLessThan(MAX_APP_OPS);
+    expect(next).toBe(changes.at(-1)!.change);
+    expect(s.activity(appId, { before: next }).changes[0]!.change).toBe(next! - 1);
   });
 
   it("#6634: no client makes or revises one, or writes as a bot or the engine", async () => {

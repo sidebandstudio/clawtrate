@@ -12,6 +12,7 @@ import {
   type AppAccess,
   type AppActivity,
   type AppActor,
+  type AppChange,
   type AppChangesRead,
   type AppDetail,
   type AppExport,
@@ -28,6 +29,7 @@ import {
   collectionOf,
   REMOVED,
   shapeWith,
+  titleField,
   toChange,
   toRecord,
   toSummary,
@@ -209,16 +211,36 @@ const READS: Record<string, AppReader> = {
            AND later.record_id = c.record_id AND later.change > c.change) AS last
        FROM app_changes c WHERE app_id = ? AND change < ? ORDER BY change DESC LIMIT ?`,
     ).all(app.id, before, ACTIVITY_PAGE + 1);
-    const changes = rows.slice(0, ACTIVITY_PAGE).map((row) => {
+    const changes: AppChange[] = [];
+    let bytes = 0;
+    for (const row of rows.slice(0, ACTIVITY_PAGE)) {
       const { change, at, by, op, before: was, after } = toChange(row);
       const record = (after ?? was)!;
-      return {
-        ...{ change, at, by: actorShown(state, by, who), op },
+      const collection = collectionOf(app.collections, record);
+      const prior = was && after && filled(collection, was.values);
+      const values = prior ? filled(collection, record.values) : record.values;
+      const title = titleField(collection, values);
+      const fields: AppChange["fields"] = [];
+      for (const field of collection.fields) {
+        const { key, label, type } = field;
+        const value = values[key] ?? null;
+        if (prior) {
+          if (prior[key] !== value) fields.push({ label, type, value, before: prior[key]! });
+        } else if (field !== title && value !== null && value !== "") {
+          fields.push({ label, type, value });
+          if (fields.length === 3) break;
+        }
+      }
+      const entry = {
+        ...{ change, at, by: actorShown(state, by, who), op, fields },
         ...{ recordId: record.id, collection: record.collection, title: String(row.title) },
         undoable: row.last === 1 && (op !== "remove" || app.recordCount < MAX_APP_RECORDS),
       };
-    });
-    const next = rows.length > ACTIVITY_PAGE ? changes.at(-1)!.change : null;
+      bytes += Buffer.byteLength(JSON.stringify(entry));
+      if (changes.length && bytes > PAGE_BYTES) break;
+      changes.push(entry);
+    }
+    const next = rows.length > changes.length ? changes.at(-1)!.change : null;
     return { value: { changes, next } satisfies AppActivity };
   },
 

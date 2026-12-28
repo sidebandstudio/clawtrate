@@ -387,14 +387,17 @@ export const collectionOf = (
 ): AppCollection => collections.find(({ key }) => key === collection)!;
 
 /** The record in a few words: its first text, or what one entry of its collection is called. */
+export const titleField = (collection: AppCollection, values: AppValues) =>
+  collection.fields.find(
+    ({ key, type }) => (type === "text" || type === "choice") && String(values[key] ?? "").trim(),
+  );
+
 function titleOf(collections: AppCollection[], record: KeptRecord): string {
   const collection = collectionOf(collections, record);
   const values = filled(collection, record.values);
-  const said = collection.fields
-    .filter(({ type }) => type === "text" || type === "choice")
-    .map(({ key }) => String(values[key] ?? "").trim())
-    .find((text) => text !== "");
-  return cutAtWord((said ?? collection.one).replace(/\s+/g, " "), TITLE_CHARS);
+  const field = titleField(collection, values);
+  const said = field ? String(values[field.key]).trim() : collection.one;
+  return cutAtWord(said.replace(/\s+/g, " "), TITLE_CHARS);
 }
 
 /** One change of a write, before it has its number. */

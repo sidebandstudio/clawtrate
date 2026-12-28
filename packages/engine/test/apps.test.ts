@@ -681,6 +681,40 @@ describe("undo", () => {
     expect(s.activity(appId).changes.map(({ title }) => title)).toEqual(["Rest", "set", "Squat"]);
   });
 
+  it("#6634: activity names the leading values and shows the reverse change after Undo", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a", { weight: 100, reps: 5, done: false, side: "Left" });
+    s.write(appId, set("a", { weight: 102.5, done: true }, { weight: 100, done: false }));
+    s.ok("app.undo", { appId, change: 2 });
+    expect(s.activity(appId).changes).toMatchObject([
+      {
+        op: "update",
+        undoable: true,
+        fields: [
+          { label: "Weight", before: 102.5, value: 100 },
+          { label: "Done", before: true, value: false },
+        ],
+      },
+      {
+        op: "update",
+        undoable: false,
+        fields: [
+          { label: "Weight", before: 100, value: 102.5 },
+          { label: "Done", before: false, value: true },
+        ],
+      },
+      {
+        title: "Squat",
+        fields: [
+          { label: "Weight", value: 100 },
+          { label: "Reps", value: 5 },
+          { type: "yesno", value: false },
+        ],
+      },
+    ]);
+  });
+
   it("#6634: is offered in the activity only for the last change of an entry", async () => {
     const s = await appSetUp();
     const appId = s.make();
