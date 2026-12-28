@@ -3161,6 +3161,13 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* The chat it was saved in, in the middle of its line: a long name wraps with it. */
+.memory-item .memory-chat {
+  display: inline;
+  font-size: inherit;
+  text-align: start;
+}
+
 .memory-item label {
   display: grid;
   gap: var(--space-2);
