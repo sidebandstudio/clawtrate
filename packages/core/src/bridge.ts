@@ -748,7 +748,7 @@ export type BridgeCommand =
     }
   /**
    * Allow once, deny, or a standing allow; `expiresInDays` only with
-   * `allow-always`. An approval whose text was cut is allowed only with the
+   * `allow-always`. `allow-run` is for this Mac's card alone. An approval whose text was cut is allowed only with the
    * `shownDigest` `readApprovalText` returned with its whole text.
    */
   | {
@@ -757,7 +757,7 @@ export type BridgeCommand =
       approvalId: string;
       /** Sent only by the Mac consent card that explains the installation. */
       installClawtrate?: true;
-      decision: "allow-once" | "allow-always" | "deny";
+      decision: "allow-run" | "allow-once" | "allow-always" | "deny";
       expiresInDays: number | null;
       shownDigest?: string | null;
     }
@@ -1453,6 +1453,8 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** Ends the yes one task has to the engine's Mac; its bot's own switch stays as it is. */
+  | { type: "endTaskMac"; key: string; stamp: GatewayStamp }
   /** What the bot may do on the engine's Mac (`Bot.macLevel`); refused by an engine without it. */
   | { type: "setBotMacLevel"; botId: string; level: MacLevel; stamp: GatewayStamp }
   /** On the engine: whether the person's profile goes into the bot's turns. */
@@ -2443,6 +2445,7 @@ export type BridgeResultByType = {
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
+  endTaskMac: void;
   setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
@@ -4715,6 +4718,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         shownEffort: command.shownEffort === null ? null : id(command.shownEffort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "endTaskMac":
+      return {
+        type: "endTaskMac",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotMacLevel":
       if (command.level !== "control" && command.level !== "view")
         throw new Error("invalid Mac level");
@@ -5882,7 +5891,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "resolveApproval": {
       const decision = command.decision;
-      if (decision !== "allow-once" && decision !== "allow-always" && decision !== "deny") {
+      if (
+        decision !== "allow-run" &&
+        decision !== "allow-once" &&
+        decision !== "allow-always" &&
+        decision !== "deny"
+      ) {
         throw new Error("invalid decision");
       }
       if (

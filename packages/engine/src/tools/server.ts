@@ -602,8 +602,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   // task, a purged bot, a cancelled message and a dropped file go.
   const unsubscribe = record.subscribe((event) => {
     if (SWEPT_AFTER.has(event.kind)) sweepFiles();
-    if (event.kind === "computer.changed" && event.payload.on === false)
-      computer?.revoke(event.payload.botId);
+    if (event.kind === "computer.changed" && event.payload.on === false) {
+      const { botId, taskId } = event.payload;
+      if (taskId === undefined) computer?.revoke(botId);
+      else computer?.revokeTask(taskId, record);
+    }
     // An Undo that takes the bot's own yes back ends its use of the Mac, as the switch does.
     if (event.kind === "computer.restored" && (event.payload.yes as MacYes).bot === 0)
       computer?.revoke(event.payload.botId);

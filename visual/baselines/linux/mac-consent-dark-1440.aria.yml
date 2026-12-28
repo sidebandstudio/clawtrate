@@ -69,8 +69,10 @@
       - button "More for your message"
     - region "Otto wants to use this Mac":
       - heading "Otto wants to use this Mac" [level=2]
+      - button "Allow for this run"
       - button "Allow for this task"
       - button "Always allow"
+      - button "Don't allow"
     - group "Otto, waiting for you.": Waiting for you
     - status
   - button "Attach files"

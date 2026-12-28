@@ -543,6 +543,8 @@ describe("#3617: what each role may ask for", () => {
     const look = { kind: "access", computer: "consent", macLevel: "view" };
     expect(who({ action: look })).toEqual(noManager);
     expect(who({ action: { kind: "access", macControl: "asked" } })).toEqual(noManager);
+    // And one more look at it, which the same people may have the bot take.
+    expect(who({ action: { kind: "access", macBlocked: "locked" } })).toEqual(noManager);
   });
 
   it("#3617: a Member can't delete a chat, and a Manager can", async () => {
@@ -1779,6 +1781,7 @@ describe("#3617: what each role may ask for", () => {
       ["call", "engine.update"],
       ["command", "bot.relocate"],
       ["call", "computer.set"],
+      ["call", "computer.task.end"],
       ["call", "computer.level"],
       ["call", "computer.level.undo"],
       ["call", "computer.settings"],
@@ -2163,6 +2166,8 @@ describe("#3617: what each role may ask for", () => {
     const installs = { installClawtrate: true };
     const requestId = put(once);
     expect(answer(requestId, "always_allow", installs)).toBe("refused");
+    // Nor the yes for one run that a card with no team has: this one is that already (#6463).
+    expect(answer(requestId, "allow_run", installs)).toBe("refused");
     expect(answer(requestId, "allow_once", installs)).toBe("accepted");
     const confirmed = (id: string) =>
       e

@@ -292,6 +292,8 @@ export async function startAccountsEngine(
       ...(chat && { chat }),
       ...(update && { update }),
       ...(mac && { computerHost: mac }),
+      // As a background engine on a Mac: a paired app may allow its use too.
+      ...(mac?.installation && { control: { platform: "darwin" as const } }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
         start: startHere,
@@ -468,9 +470,9 @@ export async function startAccountsEngine(
         const { code } = (await owner.call("device.code.create", {})) as { code: string };
         const joined = await computers.connect(engineLink(`127.0.0.1:${engine.port}`, code));
         if (joined.kind !== "connected") throw new Error(`pairing ended ${joined.kind}`);
-        await serve(page, computers);
+        const url = await serve(page, computers);
         const call = (kind: string) => computers.devicesOn()!.client.call(kind, {});
-        return { frames, call };
+        return { url, frames, call };
       },
 
       close,

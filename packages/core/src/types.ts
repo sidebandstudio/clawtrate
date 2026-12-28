@@ -17,7 +17,7 @@ import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
-import type { ApprovalCard } from "./approvals.ts";
+import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
@@ -143,6 +143,8 @@ export type ConnectionState = {
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
   macAccessOnly?: boolean;
+  /** The engine says which tasks have a yes of their own to its Mac, and can end one's. */
+  macTaskAccess?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
@@ -709,6 +711,8 @@ export type TaskAskingAction = {
   macLevel?: "view";
   /** The bot asks for control of the Mac it may only look at (`ApprovalAction.macControl`). */
   macControl?: "asked" | "given";
+  /** The bot waits for a Mac it couldn't start using (`ApprovalAction.macBlocked`). */
+  macBlocked?: NonNullable<ApprovalAction["macBlocked"]>;
   command?: string;
   paths?: string[];
   tool?: string;
@@ -3083,6 +3087,8 @@ export interface TaskServiceWait {
   service: ChatServiceName;
   /** What the place is called there; null when it has no name to say. */
   place: string | null;
+  /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
+  workspace?: string;
   /** When the message got here. */
   at: number;
 }

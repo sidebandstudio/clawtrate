@@ -294,6 +294,11 @@ export type EngineClientOptions = {
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
   showsServiceWaits?: boolean;
+  /**
+   * With `showsServiceWaits`: the app says which Slack workspace a channel is in. An app says so for
+   * itself: without it what waits names the channel alone.
+   */
+  showsWorkspaces?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -620,6 +625,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsDrafts = false,
     readsProgress = false,
     showsServiceWaits = false,
+    showsWorkspaces = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -1169,6 +1175,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   showsServiceWaits,
                   people,
                   modelsOn.of,
+                  showsWorkspaces,
                 ),
                 frame,
                 read,

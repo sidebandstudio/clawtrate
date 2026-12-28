@@ -134,6 +134,7 @@ import {
   TrailingCards,
   useServiceWaits,
 } from "./cards/index.ts";
+import { macBlockedWords, macBlockOf } from "./cards/mac-blocked-words.ts";
 import { waitTitle } from "./cards/service-card-words.ts";
 import type { ShownWait } from "./cards/service-waits.ts";
 import { approvalView, questionName } from "./cards/model.ts";
@@ -2358,6 +2359,12 @@ function needsYouOf(
       const title = card.plugin?.title ?? "";
       return { line: null, title: card.action.computer === "consent" ? macAsk(title, on) : title };
     }
+    const block = macBlockOf(card.action);
+    if (block)
+      return {
+        line: null,
+        title: macBlockedWords(block, bot.name, on ?? "this Mac", on === undefined).title,
+      };
     const plain = `${bot.name} needs your approval`;
     const text =
       card.kind === "plugin" && !card.action ? plain : approvalTitle(card, bots, bot, plain);

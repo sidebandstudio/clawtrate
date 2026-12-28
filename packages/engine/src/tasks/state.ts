@@ -222,6 +222,7 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(action.computer === undefined ? {} : { computer: action.computer }),
     ...(action.macLevel === undefined ? {} : { macLevel: action.macLevel }),
     ...(action.macControl === undefined ? {} : { macControl: action.macControl }),
+    ...(action.macBlocked === undefined ? {} : { macBlocked: action.macBlocked }),
     ...(action.command === undefined
       ? {}
       : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),
