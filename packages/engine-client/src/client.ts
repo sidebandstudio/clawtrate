@@ -1122,7 +1122,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
-        if (frame.id === KINDS_CALL_ID && frame.ok)
+        if (frame.t === "answer" && frame.id === KINDS_CALL_ID && frame.ok)
           sendsInTurn =
             (frame.value as { settledPrompts?: unknown } | null)?.settledPrompts === true;
         // A refusal can quote what it was sent, this device's own credential too.
