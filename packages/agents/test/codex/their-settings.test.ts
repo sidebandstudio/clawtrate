@@ -630,6 +630,39 @@ describe("a setting changed while a chat is open", () => {
     expect(sentTo(codex, "turn/start")).toEqual([]);
   });
 
+  it("#6112: after a stopped message, the next goes to a Codex started anew for a changed setting", async () => {
+    // The engine's Stop of a message ends the signal its session was opened with as well.
+    const opening = new AbortController();
+    const { codex, session, next } = await started({}, { signal: opening.signal });
+    opening.abort();
+    await session.interruptTurn();
+    const before = codex.launches.length;
+    codex.person = shelf();
+    await next();
+    expect(codex.launches.length).toBeGreaterThan(before);
+    expect(sentTo(codex, "turn/start")).toHaveLength(2);
+    expect(codex.events.of("session").map(({ status }) => status)).not.toContain("closed");
+  });
+
+  it("#6112: a Stop while Codex starts anew ends that message alone, and the next goes", async () => {
+    const { codex, session, next } = await started();
+    const before = codex.launches.length;
+    codex.person = { ...shelf(), silentAfter: before };
+    const going = next();
+    await expect.poll(() => codex.launches.length).toBe(before + 1);
+    await session.interruptTurn();
+    await going;
+    expect(codex.events.of("turn_ended").at(-1)).toMatchObject({
+      turnId: "turn-2",
+      outcome: "stopped",
+    });
+    expect(codex.stops).toBe(codex.launches.length);
+    codex.person = shelf();
+    await session.startTurn({ turnId: "turn-3", text: "Again", files: [] });
+    expect(sentTo(codex, "turn/start")).toHaveLength(2);
+    expect(codex.events.of("session").map(({ status }) => status)).not.toContain("closed");
+  });
+
   it("#5080: a chat closed while Codex starts anew leaves none running", async () => {
     const { codex, session, next } = await started();
     const before = codex.launches.length;

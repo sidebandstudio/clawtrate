@@ -59,6 +59,7 @@ import {
   askFirstLine,
   EFFORT_LABEL,
   levelWord,
+  unusedLine,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { botNotYet } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import {
@@ -603,6 +604,29 @@ export function BotProfile({
   const [skills, retrySkills] = useKeyedRead(scope, () =>
     ask("skills", () => client.readProfileSkills(bot.id, stamp)),
   );
+  const asksFirst = engine && bot.permissions === "ask";
+  const running = (state.tasksByBot[bot.id] ?? [])
+    .filter((task) => task.status === "running")
+    .map((task) => task.key)
+    .sort()
+    .join();
+  // As on the Mac, looked at again as a run starts or ends, as the agent lists its skills anew, and
+  // as a skill's page opens.
+  const unusedKey =
+    asksFirst && scope !== null
+      ? JSON.stringify([scope, own?.provider, bot.commandsRev, running, detail?.kind === "skill"])
+      : null;
+  const [unused, retryUnused] = useKeyedRead(unusedKey, () =>
+    ask("unused-skills", () => send({ type: "listUnusedSkills", botId: bot.id }), unusedKey!),
+  );
+  // The line stays while they are looked at again, and a look that fails says nothing.
+  const [unusedSeen, setUnusedSeen] = useState({ scope, read: unused });
+  if (unused.status !== "loading" && unusedSeen.read !== unused)
+    setUnusedSeen({ scope, read: unused });
+  const unusedNames =
+    asksFirst && unusedSeen.scope === scope && unusedSeen.read.status === "ready"
+      ? unusedSeen.read.value.names
+      : [];
   // Read again after each change made here, so the page shows the engine's items and sources.
   const [memorySaves, setMemorySaves] = useState(0);
   const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
@@ -678,6 +702,7 @@ export function BotProfile({
       retryMemory,
       retryRoots,
       retrySkills,
+      retryUnused,
       ...(engine ? [retryMemoryItems] : []),
     ])
       retry();
@@ -1296,11 +1321,16 @@ export function BotProfile({
                                 : row.enabled
                                   ? "On"
                                   : "Off";
+                            const unusedNote = unusedNames.includes(row.key)
+                              ? unusedLine(name)
+                              : null;
                             return (
                               <OpenRow
                                 key={row.key}
                                 name={title}
-                                detail={[status, description].filter(Boolean).join(" · ")}
+                                detail={[status, description, unusedNote]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                                 onPress={() => setDetail({ kind: "skill", key: row.key })}
                               />
                             );
@@ -1493,6 +1523,11 @@ export function BotProfile({
                         )}
                         {skill && (
                           <>
+                            {unusedNames.includes(skill.key) && (
+                              <Txt color="text-muted" testID="profile-skill-unused">
+                                {unusedLine(name)}
+                              </Txt>
+                            )}
                             {skill.description.text && (
                               <Section name="Use when…">
                                 <Txt>{cleanValue(skill.description)}</Txt>

@@ -9,6 +9,7 @@ import {
   type Bot,
   type BotChanger,
   type ChatServiceName,
+  type ClawtrateState,
   type GoogleAbility,
   type GoogleAccount,
   type GoogleOffer,
@@ -18,7 +19,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { BACKGROUND_WORDS } from "../background-engine.ts";
+import { BACKGROUND_WORDS, backgroundShown } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { HistoryIcon, PlusIcon } from "../icons.tsx";
@@ -29,6 +30,7 @@ import { addLinkWords } from "../link-words.ts";
 import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import { chatBotId } from "../selection.ts";
 import { BackTo, SettingsPage } from "../settings/parts.tsx";
+import { liveRead } from "../task-model.ts";
 import {
   AccountPage,
   AccountsDialog,
@@ -138,6 +140,30 @@ const forNoAccount = (over: Over) =>
 /** The accounts Settings shows: only to the owner, and only once there is one. */
 const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
   accounts && accounts.length > 0 ? accounts : null;
+
+/**
+ * Why Google's page has no account to show: no engine to ask, one that is still telling, one that
+ * has none, or one that shows them only on the computer it runs on. That one is named unless it is
+ * this one, whatever the person called it.
+ */
+export function noAccountWords({
+  connection,
+  connections,
+  discovery,
+  botHomes,
+}: Pick<ClawtrateState, "connection" | "connections" | "discovery" | "botHomes">): string {
+  const { computer, googleAccounts, scopes, status } = connection;
+  if (status !== "connected") return BACKGROUND_WORDS.notConnected;
+  if (connections) return BY_WORDS.noAccounts;
+  // The accounts come with the bots and their tasks.
+  if (googleAccounts && scopes.includes("owner") && !liveRead(discovery.tasksRead, connection))
+    return ACCESS_WORDS.loadingAccounts;
+  return computer === undefined ||
+    /^this (?:Mac|PC|computer)$/.test(computer) ||
+    backgroundShown(connection, botHomes)
+    ? ACCESS_WORDS.notShown
+    : ACCESS_WORDS.shownOn(computer);
+}
 
 /** The bot an account's page opens on: the first that holds access there, else the first. */
 const firstBot = (account: GoogleAccount | undefined, bots: readonly Bot[]) =>
@@ -465,7 +491,7 @@ export function useConnectionsSection({
 
   const toggle = (of: GoogleAccount, who: Bot, ability: GoogleAbility, on: boolean) => {
     if (busy) return;
-    const { id: connectionId } = of;
+    const { id: connectionId, address } = of;
     const { id: to, name } = who;
     // Off for drafts takes sending with it: ask first, on what the owner sees now.
     if (ability === "draft" && on && sendOf(of, to) === "ask") {
@@ -484,7 +510,7 @@ export function useConnectionsSection({
           reviewed,
           stamp,
         }),
-      `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
+      `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name} on ${address}.`,
       { accountId: connectionId, botId: to },
     ).then(() =>
       // A switch that can't come back on is disabled as it goes off, and lets the keyboard go. One
@@ -497,7 +523,7 @@ export function useConnectionsSection({
     );
   };
   const draftsOff = () => {
-    if (busy || !draftsAsked) return;
+    if (busy || !draftsAsked || !draftsAccount) return;
     const { accountId, botId: to, reviewed: seen } = draftsAsked;
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
     setOver(null);
@@ -512,13 +538,13 @@ export function useConnectionsSection({
           reviewed: seen,
           stamp,
         }),
-      `${ABILITY_WORDS.draft.name} and ${ACCESS_WORDS.send} off for ${name}`,
+      `${ABILITY_WORDS.draft.name} and ${ACCESS_WORDS.send} off for ${name} on ${draftsAccount.address}.`,
       { accountId, botId: to },
     );
   };
   const chooseSend = (of: GoogleAccount, who: Bot, mode: "off" | "ask", seen: number) => {
     if (busy) return;
-    const { id: connectionId } = of;
+    const { id: connectionId, address } = of;
     const { id: to, name } = who;
     void run(
       () =>
@@ -530,13 +556,14 @@ export function useConnectionsSection({
           reviewed: seen,
           stamp,
         }),
-      `${ACCESS_WORDS.send} ${mode === "ask" ? "set to Ask" : "off"} for ${name}`,
+      `${ACCESS_WORDS.send} ${mode === "ask" ? "set to Ask" : "off"} for ${name} on ${address}.`,
       { accountId: connectionId, botId: to },
     );
   };
   const remove = () => {
     if (busy || !removeAsked) return;
     const { accountId, botId: to } = removeAsked;
+    const address = accounts.find((each) => each.id === accountId)?.address ?? "";
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
     setOver(null);
     // The question gives the keyboard back to what opened it on the next frame; once that and the
@@ -551,7 +578,7 @@ export function useConnectionsSection({
           reviewed,
           stamp,
         }),
-      ACCESS_WORDS.removed(name),
+      BY_WORDS.removedFrom(name, [address]),
       { accountId, botId: to },
     );
   };
@@ -806,9 +833,12 @@ export function useConnectionsSection({
       body: (
         <ActivityPage
           bots={bots}
+          // Another connection's reads are its own: nothing of the last one's shows, nor its time.
+          key={JSON.stringify(stamp)}
           accounts={state.connections?.accounts}
           filter={of}
           shown={shown}
+          announce={announce}
         />
       ),
       foot: null,
@@ -820,7 +850,8 @@ export function useConnectionsSection({
     const signsIn = !!account && canSignIn(account, offer);
     const disconnects = !!account && canDisconnect(account, offer);
     // "…" only when it holds something: an account to choose or add, or something to do with this.
-    const more = accounts.length > 1 || canRemove || connects || signsIn || disconnects;
+    const more =
+      !!account && (accounts.length > 1 || canRemove || connects || signsIn || disconnects);
     // While a disconnect asked for here tells Google, the page stays as it was: only Google's answer
     // says what is left there.
     const before =
@@ -843,6 +874,7 @@ export function useConnectionsSection({
         <>
           <AccountPage
             account={shownAccount}
+            none={noAccountWords(state)}
             accounts={accounts}
             bots={bots}
             bot={bot}
@@ -915,6 +947,7 @@ export function useConnectionsSection({
           <BotPage
             bot={pageBot}
             accounts={listedAccounts}
+            none={noAccountWords(state)}
             busy={busy}
             answerOn={(of) => answerOn(of, pageBot)}
             notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
@@ -925,6 +958,11 @@ export function useConnectionsSection({
             onPlace={openService}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
             onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
+            onSignInAgain={(of) => {
+              // Back from there leads to the account's row, which the list by app has.
+              setBy("app");
+              showOn(of, pageBot);
+            }}
             onRemoveAll={(of) =>
               setOver({
                 removeAll: {
@@ -956,14 +994,15 @@ export function useConnectionsSection({
   const loadingAccounts =
     listedAccounts === undefined &&
     (status === "connecting" || status === "reconnecting" || status === "connected");
-  // Only once the engine has said there are none, and where one can be connected.
+  // Only once the engine has said there are none, or shows none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
   // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
   // nothing for Activity to read.
   const t3Alone = accounts.length === 0 && !adds && t3.row !== null;
-  // Other services can be linked, and no Google account can.
+  // Other services can be linked, and no Google account can, as the engine tells its owner. Someone
+  // it shows no accounts is told nothing of Google.
   const notHere =
-    offersServices && accounts.length === 0 && !connects
+    offersServices && state.connections?.accounts.length === 0 && offer?.groups.length === 0
       ? (state.connection.computer ?? "this computer")
       : undefined;
   // Its chat opens with the question begun, in a message box that holds nothing; nothing is sent.
@@ -1018,13 +1057,17 @@ export function useConnectionsSection({
     body: (
       <>
         {none ? (
-          <NoConnections notHere={notHere} onAdd={() => setOver("add-app")} />
+          <NoConnections
+            told={state.connections !== undefined}
+            notHere={notHere}
+            onAdd={() => setOver("add-app")}
+          />
         ) : (
           <div className="cx-by">
             {!t3Alone && <ByChoice by={by} onChoose={setBy} />}
             {by === "bot" && !t3Alone ? (
               <ByBot
-                accounts={listedAccounts}
+                accounts={state.connections?.accounts}
                 loading={loadingAccounts}
                 bots={bots}
                 offer={offer}

@@ -91,6 +91,7 @@ import { createModelsThere } from "./machine-models.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { PIN_PATTERN } from "./link.ts";
+import { finishSignInStops, forgetSignIns } from "./commands/agents.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import {
   canRepeat,
@@ -1087,6 +1088,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             transcripts,
           };
         });
+        finishSignInStops(client);
         // Ahead of anything the person sends on this connection.
         for (const [id, taskId] of [...takenBack]) void closeTaken(taskId, id).catch(() => {});
         pictures.restart();
@@ -1829,6 +1831,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (reconnect) close();
       else drop();
       if (token) {
+        if (token !== credential) forgetSignIns(client);
         credential = token;
         hideOwn = makeHide(credential);
       }
@@ -1893,6 +1896,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       openSocket();
     },
     disconnect() {
+      forgetSignIns(client);
       updates.forget();
       close();
       verified = false;

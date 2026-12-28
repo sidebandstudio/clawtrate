@@ -3,12 +3,71 @@
 // receive that address. Tests using the engine's own session instead need its own address and
 // record the messages for their assertions. Both modes accept WebSocket upgrades only.
 import { createServer, Socket, type Server } from "node:net";
+import { Transform, type Readable } from "node:stream";
+
+/** Where a WebSocket frame's payload starts and the frame ends, once `bytes` hold all of it. */
+function frameAt(bytes: Buffer): { start: number; end: number } | null {
+  if (bytes.length < 2) return null;
+  let length = bytes[1]! & 0x7f;
+  let start = 2;
+  if (length === 126) {
+    if (bytes.length < 4) return null;
+    length = bytes.readUInt16BE(2);
+    start = 4;
+  } else if (length === 127) {
+    if (bytes.length < 10) return null;
+    length = Number(bytes.readBigUInt64BE(2));
+    start = 10;
+  }
+  if (bytes[1]! & 0x80) start += 4;
+  return bytes.length < start + length ? null : { start, end: start + length };
+}
+
+/**
+ * What the engine sends the app, passed on in whole frames after the upgrade's answer, so a hold
+ * starts between two frames. While held, only the engine's pong goes on: the app lets a connection
+ * go that sends it nothing for 45 s (`SILENT_MS`), and a check can hold longer than that.
+ */
+function engineFrames() {
+  let pending = Buffer.alloc(0);
+  let upgraded = false;
+  let held: Buffer[] | null = null;
+  const frames = new Transform({
+    transform(chunk: Buffer, _, done) {
+      pending = Buffer.concat([pending, chunk]);
+      if (!upgraded) {
+        const end = pending.indexOf("\r\n\r\n");
+        if (end < 0) return done();
+        upgraded = true;
+        this.push(pending.subarray(0, end + 4));
+        pending = pending.subarray(end + 4);
+      }
+      for (let at = frameAt(pending); at; at = frameAt(pending)) {
+        const frame = pending.subarray(0, at.end);
+        pending = pending.subarray(at.end);
+        const pong =
+          (frame[0]! & 0x0f) === 1 && frame.subarray(at.start).toString() === '{"t":"pong"}';
+        if (held && !pong) held.push(frame);
+        else this.push(frame);
+      }
+      done();
+    },
+  });
+  const holdUntil = (until: Promise<void>) => {
+    held = [];
+    void until.then(() => {
+      for (const frame of held!) frames.push(frame);
+      held = null;
+    });
+  };
+  return Object.assign(frames, { holdUntil });
+}
 
 export class EngineProxy {
   #server: Server | null = null;
   readonly #sockets = new Set<Socket>();
   /** Each connection's way from the engine to the app. */
-  readonly #links = new Set<[Socket, Socket]>();
+  readonly #links = new Set<[Readable, Socket]>();
   #holding = false;
   /** The kind of the app's message that starts the hold, while one is asked for. */
   #holdAt: string | null = null;
@@ -82,34 +141,24 @@ export class EngineProxy {
    * Reads the app's WebSocket frames as they pass, into `sent`: each frame masked, as a client's
    * are, and none compressed, as the engine offers no compression.
    */
-  #messages(upstream: Socket): (chunk: Buffer) => void {
+  #messages(
+    upstream: Socket,
+    fromEngine: ReturnType<typeof engineFrames>,
+  ): (chunk: Buffer) => void {
     let pending = Buffer.alloc(0);
     let parts: Buffer[] = [];
     let text = false;
     return (chunk) => {
       pending = Buffer.concat([pending, chunk]);
       for (;;) {
-        if (pending.length < 2) return;
+        const at = frameAt(pending);
+        if (!at) return;
         const fin = (pending[0]! & 0x80) !== 0;
         const opcode = pending[0]! & 0x0f;
-        let length = pending[1]! & 0x7f;
-        let at = 2;
-        if (length === 126) {
-          if (pending.length < 4) return;
-          length = pending.readUInt16BE(2);
-          at = 4;
-        } else if (length === 127) {
-          if (pending.length < 10) return;
-          length = Number(pending.readBigUInt64BE(2));
-          at = 10;
-        }
         const masked = (pending[1]! & 0x80) !== 0;
-        if (masked && pending.length < at + 4) return;
-        const mask = pending.subarray(at, masked ? at + 4 : at);
-        at += mask.length;
-        if (pending.length < at + length) return;
-        const payload = Buffer.from(pending.subarray(at, at + length));
-        pending = pending.subarray(at + length);
+        const mask = pending.subarray(masked ? at.start - 4 : at.start, at.start);
+        const payload = Buffer.from(pending.subarray(at.start, at.end));
+        pending = pending.subarray(at.end);
         if (masked)
           for (let i = 0; i < payload.length; i += 1) payload[i] = payload[i]! ^ mask[i % 4]!;
         if (opcode === 1) text = true;
@@ -128,8 +177,7 @@ export class EngineProxy {
             for (const [engine, app] of this.#links) engine.unpipe(app);
           }
           if (this.holdHistory && JSON.parse(message).kind === "task.history") {
-            upstream.pause();
-            void this.holdHistory.then(() => upstream.resume());
+            fromEngine.holdUntil(this.holdHistory);
             this.holdHistory = null;
           }
         }
@@ -152,6 +200,8 @@ export class EngineProxy {
         });
       }
       upstream.connect(Number(this.#target.port), "127.0.0.1");
+      const frames = engineFrames();
+      const fromEngine = this.#record ? upstream.pipe(frames) : upstream;
       let held = Buffer.alloc(0);
       const upgrade = (chunk: Buffer) => {
         held = Buffer.concat([held, chunk]);
@@ -175,17 +225,17 @@ export class EngineProxy {
         const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target.port}`);
         upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
         if (end >= 0) {
-          const read = this.#messages(upstream);
+          const read = this.#messages(upstream, frames);
           read(held.subarray(at + 4));
           client.on("data", read);
         }
         client.pipe(upstream);
       };
       client.on("data", upgrade);
-      const link: [Socket, Socket] = [upstream, client];
+      const link: [Readable, Socket] = [fromEngine, client];
       this.#links.add(link);
       client.on("close", () => this.#links.delete(link));
-      if (!this.#holding) upstream.pipe(client);
+      if (!this.#holding) fromEngine.pipe(client);
     });
     this.#server = server;
     return new Promise<void>((resolve, reject) => {

@@ -343,6 +343,29 @@ describe("OpenCode, offered", () => {
     expect(brings("codex")).toMatchObject({ made: ["new"] });
   });
 
+  it("#6388: a copy made on another computer is judged by that computer's agents, never by this one's", () => {
+    const bot = { id: "otto-two", agent: "opencode" };
+    /** A new bot on OpenCode, which this computer found with only its free models, `worksOn` where it goes. */
+    const makes = (worksOn?: string | null) =>
+      onceChosen(
+        () => ({
+          events: [
+            { kind: "bot.reserved", payload: { bot } },
+            ...(worksOn === undefined
+              ? []
+              : [{ kind: "bot.relocated", payload: { botId: bot.id, worksOn } }]),
+          ],
+          effects: [],
+          made: [bot.id],
+        }),
+        (agent) => agent === "opencode",
+      )({ settings: () => ({}) } as never, {} as never, () => "new");
+    const waits = { refused: "OpenCode isn't set up yet." };
+    expect(makes("studio")).toMatchObject({ made: [bot.id] });
+    expect(makes()).toEqual(waits);
+    expect(makes(null)).toEqual(waits);
+  });
+
   it("#5467: signed in, or with another provider's models, nothing is said of its free ones", async () => {
     for (const look of [
       { found: true, signedIn: true, models: MODELS },

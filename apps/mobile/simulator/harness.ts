@@ -1941,7 +1941,9 @@ export async function withSetupCode(
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
-export function textSize(size: "large" | "accessibility-extra-extra-extra-large") {
+export function textSize(
+  size: "large" | "extra-extra-large" | "accessibility-extra-extra-extra-large",
+) {
   simctl("ui", env.device, "content_size", size);
 }
 
