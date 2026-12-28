@@ -223,7 +223,9 @@ export function showsRestart(state: StateView, turn: Turn): boolean {
 }
 
 /** What a start writes before anything runs, in this order. The first is decided once a record, at
- * its first start on a version that has it: its receipt, which is never pruned, says so. */
+ * its first start on a version that has it: its receipt, which is never pruned, says so. It is kept
+ * where nothing had to end too. Without it the next start would be the first, and would end a
+ * person's request whose source was deleted since, which this version knows as theirs. */
 export const atStart = () => [
   { id: `${REPORT_ID_PREFIX}orphaned`, kind: "turns.orphaned" },
   { id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`, kind: "turns.recover" },

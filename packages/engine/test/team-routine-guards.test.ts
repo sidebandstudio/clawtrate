@@ -867,7 +867,20 @@ it.each([
       for (const { id, kind } of atStart())
         e.record.commit({ id, kind, payload: {}, at: e.clock.now() });
     };
-    if (later) starts();
+    const kept = () =>
+      e.db
+        .prepare("SELECT accepted_at, made_json FROM receipts WHERE kind = 'turns.orphaned'")
+        .all();
+    const first = { accepted_at: e.clock.now(), made_json: "[]" };
+    // With nothing to end it still leaves its receipt, and that alone tells these two records apart.
+    if (later) {
+      const events = () => e.db.prepare("SELECT count(*) AS n FROM events").get();
+      const before = events();
+      starts();
+      expect(events()).toEqual(before);
+      e.clock.jump(1000);
+    }
+    expect(kept()).toEqual(later ? [first] : []);
     e.ok("message.send", { taskId: e.chat, text: "Ask Poppy to add it up." });
     const turnId = e.turn(e.chat).id;
     e.ok("turn.begin", { turnId, subscriptionId: "codex" });
@@ -880,5 +893,6 @@ it.each([
     expect(e.turn(helper).status).toBe(later ? "finished" : "failed");
     expect(seen.given).toBe(later ? 1 : 0);
     if (!later) expect(e.turn(helper).failureMessage).toMatch(/chat this came from was deleted/);
+    else expect(kept()).toEqual([first]);
   },
 );
