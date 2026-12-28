@@ -1,5 +1,5 @@
 import { hashText } from "../bots/files.ts";
-import { teamTargetRefusal, teamChatRefusal, teamHold } from "./team-target.ts";
+import { NO_TEAM_FILES, teamChatRefusal, teamHold, teamTargetRefusal } from "./team-target.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
@@ -104,17 +104,21 @@ function openTask(state: StateView, checkIn: CheckIn, taskId: string | null): Ta
   return state.chatService(task.id) === undefined ? task : undefined;
 }
 
-/** The routine, speaker and original chat a person reviews before keeping the team. */
+/**
+ * The routine, speaker and original chat a person reviews before keeping the team, with the exact
+ * bytes of its files and whether each is still there, which no change of the routine tells.
+ */
 function runGuard(state: StateView, checkIn: CheckIn): string | undefined {
   const { id, botId, name, text, schedule, target } = checkIn;
   const { purpose = null, reads = null, deliver = null } = checkIn;
   const { person, of = null, unproven = null } = state.checkInSpeaker(id);
   const kept = target === "one-task" ? checkIn.taskId : null;
   if (kept !== null && openTask(state, checkIn, kept) === undefined) return undefined;
+  const files = state.keptFiles(id).map((file) => [file.id, file.hash, file.lost === true]);
   return hashText(
     JSON.stringify([
       ...[id, botId, name, text, schedule, target, purpose, reads, deliver],
-      ...[person, of, unproven, kept],
+      ...[person, of, unproven, kept, files],
     ]),
   );
 }
@@ -715,6 +719,8 @@ export function createCheckIn(
       ? undefined
       : chosenFiles(state, botId, payload.files, newId, { from: command.from });
   if (files !== undefined && "refused" in files) return files;
+  if (files?.files.length && chat !== null && state.teamDestination(chat) !== undefined)
+    return { refused: NO_TEAM_FILES };
   const lostFiles = imported ? lostFilesOf(payload.lostFiles, newId) : [];
   const kept = {
     ...(files !== undefined && files.files.length > 0 && { files: files.files }),
@@ -857,6 +863,13 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
             current: checkIn.files,
           });
     if (chosen !== undefined && "refused" in chosen) return chosen;
+    // A team's routine takes no file: not in place of a missing one either. It can only let one go.
+    if (
+      target === "one-task" &&
+      chosen?.files.some(({ id }) => !checkIn.files?.some((file) => file.id === id)) &&
+      state.scheduledTeam(checkIn.id, checkIn.taskId ?? undefined) !== undefined
+    )
+      return { refused: NO_TEAM_FILES };
     const files = chosen && !sameFiles(checkIn.files, chosen.files) ? chosen : undefined;
     if (Object.keys(given).length === 0 && files === undefined) return NOTHING;
     const fields: Payload = { ...given, changeId };

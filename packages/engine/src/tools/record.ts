@@ -7,7 +7,7 @@ import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/comman
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
-import { teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
+import { NO_TEAM_FILES, teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
@@ -947,10 +947,13 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     // A name given is checked as every check-in's is; without one, it is made from the text.
     const name = ownCheckInName(command.payload.name, body);
     // The files of this chat its words name are kept with it. Of a name two files have, the bot
-    // asks the person which, and says it by its id.
-    const inChat = state.chatService(task.id) === undefined ? state.chatFiles(task.id) : [];
+    // asks the person which, and says it by its id. One whose runs come to a bot team's chat has none.
+    const ofTeam = target === "one-task" && state.teamDestination(task.id) !== undefined;
+    const inChat =
+      ofTeam || state.chatService(task.id) !== undefined ? [] : state.chatFiles(task.id);
     const said = command.payload.files;
     const ids = Array.isArray(said) ? said.map(String) : [];
+    if (ofTeam && ids.length > 0) return { refused: NO_TEAM_FILES };
     if (!ids.every((id) => inChat.some((file) => file.id === id)))
       return { refused: FILE_NOT_HERE };
     const named = namedFiles(body, inChat);

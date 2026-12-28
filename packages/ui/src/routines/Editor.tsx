@@ -46,6 +46,7 @@ import {
   type WhenKind,
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
+import { inTeamChat } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
@@ -249,7 +250,9 @@ export function Editor({
       ? openChat
       : state.tasksByBot[draft.botId]?.find((each) => each.isMain === true && !each.cantWrite);
   const canFile = admin && connection.routineFiles === true && !theirs;
-  const fileChat = canFile ? (chat?.key ?? null) : null;
+  // A bot team's routine takes none: one it has can only be removed.
+  const noFiles = kept !== undefined && inTeamChat(state, kept);
+  const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
   const named = useNamedFiles(
     // An instruction left as it was adds nothing to a routine that is already made.
     mode.mode === "new" || draft.text !== original?.text ? fileChat : null,

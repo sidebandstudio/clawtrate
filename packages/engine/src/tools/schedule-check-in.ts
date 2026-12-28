@@ -137,7 +137,8 @@ export const scheduleCheckIn = defineTool({
     "turn. Give exactly one of at (once), every_minutes (every so often, the first run that long " +
     "from now) or cron (with time_zone). Its runs come to this task unless new_task_each_time is " +
     "true. Each run is given its own copy of every file of this chat that text names in full, such as " +
-    "report.xlsx. This task shows a line saying what was scheduled. Returns the check-in's id and its " +
+    "report.xlsx, unless its runs come to a bot team's chat. This task shows a line saying what was " +
+    "scheduled. Returns the check-in's id and its " +
     `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
     `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes; one you schedule in a ` +
     "routine's run, or in work that run led to, first runs at least " +
