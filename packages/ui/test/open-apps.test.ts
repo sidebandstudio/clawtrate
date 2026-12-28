@@ -1,0 +1,138 @@
+// The apps open in a window (packages/ui/src/apps/open-apps.ts): which places share a session, when
+// one is made anew, and what lasts when the last place goes.
+import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import { beforeEach, describe, expect, it } from "vitest";
+import { drawApp, openAlready, openApp } from "../src/apps/open-apps.ts";
+
+const kept = new Map<string, string>();
+Object.assign(globalThis, {
+  localStorage: {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  },
+});
+
+let id = "";
+let apps = 0;
+let sent: BridgeCommand[] = [];
+let values: [string, string][] | undefined;
+const listeners = new Set<(state: ClawtrateState) => void>();
+const state = (connected = true) =>
+  ({
+    connection: { status: connected ? "connected" : "reconnecting", gatewayId: "eng", target: 1 },
+    apps: Array.from({ length: 20 }, (_, n) => ({ id: `app-${n}`, changed: 0 })),
+  }) as unknown as ClawtrateState;
+let now = state();
+const go = (connected: boolean) => {
+  now = state(connected);
+  for (const listener of listeners) listener(now);
+};
+const bridge = {
+  getState: () => now,
+  subscribe(listener: (state: ClawtrateState) => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  async invoke(command: BridgeCommand) {
+    sent.push(command);
+    switch (command.type) {
+      case "readAppSource":
+        return { n: command.n!, source: `v${command.n}`, collections: [] } satisfies AppSource;
+      case "readApp":
+        return { ...(values && { values }) };
+      case "readAppRecords":
+        return { records: [], next: null, changed: 0 };
+      case "readAppChanges":
+        return { records: [], removed: [], changed: 0 };
+      default:
+        return { outcome: "taken" };
+    }
+  },
+} as unknown as ClawtrateBridge;
+
+const open = (n = 1, trial = false) => openApp(bridge, "eng", id, n, trial);
+const settled = () => new Promise((resolve) => setTimeout(resolve));
+const add = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] };
+
+beforeEach(() => {
+  id = `app-${apps++}`;
+  sent = [];
+  values = undefined;
+  go(true);
+});
+
+describe("the apps open in a window", () => {
+  it("#6634: two places that open an app at once share its session, and a new version keeps it", async () => {
+    const [one, other] = await Promise.all([open(), open()]);
+    expect(other).toBe(one);
+    expect(sent.filter(({ type }) => type === "readAppSource")).toHaveLength(1);
+    expect(await open(2)).toBe(one);
+    expect([...one.sources.keys()]).toEqual([1, 2]);
+  });
+
+  it("#6634: a trial has a session of its own, which goes with its place", async () => {
+    const real = await open();
+    const trial = await open(1, true);
+    expect(trial).not.toBe(real);
+    trial.session.open(() => {}).receive({ appWrite: add });
+    const leave = drawApp(trial, "eng", id);
+    leave();
+    await settled();
+    expect(trial.session.state.status).toBe("closed");
+    expect(real.session.state.status).toBe("ready");
+    expect(sent.some(({ type }) => type === "writeApp")).toBe(false);
+  });
+
+  it("#6634: a place drawn anew at once keeps its session", async () => {
+    const trial = await open(1, true);
+    drawApp(trial, "eng", id)();
+    drawApp(trial, "eng", id);
+    await settled();
+    expect(trial.session.state.status).not.toBe("closed");
+  });
+
+  it("#6634: an entry that isn't in keeps its app open, and outlasts the window", async () => {
+    const app = await open();
+    await settled();
+    const leave = drawApp(app, "eng", id);
+    go(false);
+    app.session.open(() => {}).receive({ appWrite: add });
+    leave();
+    const mine = id;
+    go(true);
+    for (let n = 0; n < 8; n++) {
+      id = `app-${apps++}`;
+      drawApp(await open(), "eng", id)();
+      await settled();
+    }
+    expect(openAlready("eng", mine, 1)).toBe(app);
+    expect(app.session.state.unsaved).toBe(1);
+    expect(kept.has(`clawtrate.app-writes.eng.${mine}`)).toBe(true);
+    app.session.discard();
+    expect(kept.has(`clawtrate.app-writes.eng.${mine}`)).toBe(false);
+  });
+
+  it("#6634: only the apps drawn last stay open", async () => {
+    const mine = id;
+    const app = await open();
+    drawApp(app, "eng", id)();
+    for (let n = 0; n < 6; n++) {
+      id = `app-${apps++}`;
+      drawApp(await open(), "eng", id)();
+    }
+    await settled();
+    expect(openAlready("eng", mine, 1)).toBeNull();
+    expect(app.session.state.status).toBe("closed");
+  });
+
+  it("#6634: an app that was a page starts with what is set on it now, wherever it was set", async () => {
+    values = [["deposit", "off"]];
+    const app = await open();
+    drawApp(app, "eng", id)();
+    values = [["deposit", "on"]];
+    const again = await open();
+    expect(again.session.values()).toEqual([["deposit", "on"]]);
+    expect(app.session.state.status).toBe("closed");
+  });
+});
