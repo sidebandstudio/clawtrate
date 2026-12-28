@@ -809,15 +809,10 @@ function Screens({
   const editApp = (app: AppSummary) => {
     const { botId, taskId } = app;
     const made = taskId !== null && state.tasksByBot[botId]?.some((task) => task.key === taskId);
-    const starts = APPS_WORDS.editStart(app.name);
-    if (made) {
-      const { key } = drafts.place(state.connection, taskId);
-      if (drafts.get(key) === "") drafts.set(key, starts);
-    }
     push(
       made
-        ? conversationRoute(state, { botId, key: taskId }, "message")
-        : { name: "new", botId, key: null, starts },
+        ? { ...conversationRoute(state, { botId, key: taskId }, "message"), app: app.id }
+        : { name: "new", botId, key: null, app: app.id },
     );
   };
   const openProfile = (
@@ -1137,6 +1132,7 @@ function Screens({
     under: StackRoute | undefined,
     focused: boolean,
     goBack: () => void,
+    removeApp?: () => void,
   ) => {
     const at = route.name === "task" ? route.at : undefined;
     const arrive = route.name === "task" ? route.arrive : undefined;
@@ -1157,7 +1153,12 @@ function Screens({
           question={"question" in route ? route.question : undefined}
           onRead={onRead}
           covered={!focused}
-          autoFocus={route.name === "new"}
+          autoFocus={route.name === "new" || ("app" in route && !!route.app)}
+          edit={
+            "app" in route && route.app && removeApp
+              ? { id: route.app, remove: removeApp }
+              : undefined
+          }
           at={at?.key === task.key ? at : null}
           arrive={arrive?.key === task.key ? arrive : null}
           onOpenTask={(target: OpenTarget) => {
@@ -1622,6 +1623,7 @@ function Screens({
                         below(navigation.getState().routes, route.key),
                         focused,
                         () => navigation.goBack(),
+                        () => navigation.setParams({ app: undefined }),
                       )
                     ) : split ? (
                       <NoChat />
@@ -1677,11 +1679,19 @@ function Screens({
                                 : undefined
                           }
                           choices={
-                            workFirst && !(params.starts && state.bots.length === 1)
+                            workFirst && !params.app && !(params.starts && state.bots.length === 1)
                               ? newTaskBots(state, pinnedBots(), null).bots
                               : undefined
                           }
                           starts={params.starts}
+                          edit={
+                            params.app
+                              ? {
+                                  id: params.app,
+                                  remove: () => navigation.setParams({ app: undefined }),
+                                }
+                              : undefined
+                          }
                           onSwitch={(botId) => navigation.setParams({ botId })}
                           onOwnMark={() => openSettings(true)}
                           state={state}
@@ -1691,7 +1701,8 @@ function Screens({
                           // bot, even back again, opens nothing.
                           onCreated={(key) => {
                             const now = nav.getRootState()?.routes.find((r) => r.key === route.key);
-                            if (now?.params === params) navigation.setParams({ key });
+                            if (now?.params === params)
+                              navigation.setParams({ key, app: undefined });
                           }}
                         />
                       </ThreadLinksContext.Provider>

@@ -144,6 +144,7 @@ import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { useComposerSkill } from "./useComposerSkill.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
+import { AppTag } from "./AppTile.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
 import { ComposerQuotes } from "./ReplyQuotes.tsx";
 import { QUOTE_WORDS } from "../reply-quotes.ts";
@@ -287,7 +288,10 @@ export type ComposerNotice = {
   quiet?: true;
 };
 
+export type AppEdit = { id: string; remove: () => void };
+
 export function Composer({
+  edit,
   bot,
   firstMessage,
   taskKey,
@@ -351,6 +355,7 @@ export function Composer({
   wait: SendWait | null;
   /** The task its draft is kept for, or `new:<bot>`. */
   draft: string;
+  edit?: AppEdit | undefined;
   /** The chat draws a question this phone can answer: a held message says to answer it there. */
   answersHere?: boolean;
   answer?: QuestionCard | null;
@@ -780,6 +785,7 @@ export function Composer({
   // a reply, with files or behind a chip, it is a message.
   const stopNow =
     taskKey !== null &&
+    !edit &&
     !replyTo &&
     attach.count === 0 &&
     chip === null &&
@@ -1019,7 +1025,7 @@ export function Composer({
     if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
       madeFor.delete(madeAt);
     // With any chip, even one only gone, so the chips leave the box with the message.
-    const makeThenSend = !taskKey && (attach.chips.length > 0 || madeFor.has(madeAt));
+    const makeThenSend = !taskKey && (!!edit || attach.chips.length > 0 || madeFor.has(madeAt));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
@@ -1059,6 +1065,7 @@ export function Composer({
             text: body,
             mode: how.mode,
             attachmentIds,
+            ...(edit && { app: edit.id }),
             ...(replyTo ? { replyToId: replyTo } : {}),
             ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),
@@ -1080,12 +1087,12 @@ export function Composer({
           say(said);
           told.current!.set(messageId, said);
         }
+        edit?.remove();
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else if (makeThenSend) {
         say(first);
         await attached.send(where, async (attachmentIds) => {
-          // createTask takes no files: the task is made empty, then the message goes into it with
-          // them.
+          // createTask takes neither files nor an app.
           const key =
             madeFor.get(madeAt) ??
             (await send({ type: "newTask", botId: bot.id, label: null })).key;
@@ -1103,6 +1110,7 @@ export function Composer({
               text: body,
               mode: "auto",
               attachmentIds,
+              ...(edit && { app: edit.id }),
               ...linksOf(keys),
             });
           } finally {
@@ -1358,7 +1366,7 @@ export function Composer({
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
     !questionId && !sample && taskKey !== null && !bot?.needsSubscription
-      ? sendMenu(view, attach.count > 0, decided)
+      ? sendMenu(view, !!edit || attach.count > 0, decided)
       : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
@@ -1440,6 +1448,7 @@ export function Composer({
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
   // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
   const above =
+    !!edit ||
     (asked !== null && wait !== null) ||
     returned ||
     lost ||
@@ -1647,6 +1656,7 @@ export function Composer({
             />
           ))}
         />
+        {edit && <AppTag id={edit.id} remove={edit.remove} />}
         {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
         {commandRefusal && (
           <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">

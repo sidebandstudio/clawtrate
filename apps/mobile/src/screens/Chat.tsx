@@ -129,7 +129,8 @@ import {
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
-import { Composer, type ComposerNotice } from "../components/Composer.tsx";
+import { AppTag } from "../components/AppTile.tsx";
+import { Composer, type AppEdit, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
 import { useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
@@ -724,6 +725,7 @@ function RowView({
           ) : (
             row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
           )}
+          {row.app && <AppTag id={row.app} />}
           {row.quotes && <SentReplyQuotes messageKey={row.id} quotes={row.quotes} />}
           {row.named !== undefined && <SentBy name={row.named} />}
         </>
@@ -1071,6 +1073,7 @@ export function Chat({
   onBack,
   onRead,
   autoFocus = false,
+  edit,
   at = null,
   backLabel,
   backMenu,
@@ -1102,6 +1105,7 @@ export function Chat({
   onRead: (task: Task) => void;
   /** The composer has focus as the chat opens: a task just created. */
   autoFocus?: boolean;
+  edit?: AppEdit | undefined;
   /** A message opened from Search, and what VoiceOver hears once it is in view. */
   at?: MessageGoal | null;
   /** Where Back goes, in words, when not to the bot's tasks: Search, for a task it opened. */
@@ -3289,6 +3293,7 @@ export function Chat({
           <View style={actions.inlineQuote ? { display: "none" } : undefined}>
             <NeedsSubscriptionLine bot={bot} state={state} />
             <Composer
+              edit={edit}
               bot={bot}
               taskKey={task.key}
               transcript={transcript}

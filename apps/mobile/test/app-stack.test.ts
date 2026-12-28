@@ -318,6 +318,7 @@ vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
 vi.mock("../src/components/DeleteBotSheet.tsx", () => ({ DeleteBotSheet: "DeleteBotSheet" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
   Chat: ({
+    edit,
     task,
     at,
     covered = false,
@@ -341,6 +342,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     return createElement(
       "Chat",
       {
+        edit,
         name: task.key,
         engineId: current.store.get().connection.gatewayId,
         rail,
@@ -399,11 +401,11 @@ vi.mock("../src/screens/ConversationList.tsx", () => ({
     }),
 }));
 vi.mock("../src/screens/NewTask.tsx", () => ({
-  NewTask: ({ bot, starts, onBack, onCreated, onSwitch }: ComponentProps<typeof NewTask>) => {
+  NewTask: ({ bot, edit, starts, onBack, onCreated, onSwitch }: ComponentProps<typeof NewTask>) => {
     const links = useContext(ThreadLinksContext);
     return createElement(
       "NewTask",
-      { botId: bot.id, starts, onBack, onCreated, onSwitch, links },
+      { botId: bot.id, edit, starts, onBack, onCreated, onSwitch, links },
       createElement(NavBar, { title: "New task" }),
     );
   },
@@ -2045,12 +2047,12 @@ it("#6634: an engine that keeps no apps shows no way to them", async () => {
   expect(bar(root).map((item) => item.id)).toEqual(["section-bots", "section-routines"]);
 });
 
-it("#6634: Edit opens the chat an app was made in over it, or a new one that names it", async () => {
+it("#6634: Edit tags the original chat or a new task with the app", async () => {
   const { root } = await engineHome([workouts, books]);
   await press(shown(root, "Home"), "onPin");
   const { page } = shown(root, "AppPage").props;
   await press(shown(root, "AppPage"));
-  expect(shown(root, "Chat").props.name).toBe(second.key);
+  expect(shown(root, "Chat").props).toMatchObject({ name: second.key, edit: { id: "workouts" } });
   await back(root);
   expect(shown(root, "AppPage").props.page).toBe(page);
   await back(root);
@@ -2058,7 +2060,8 @@ it("#6634: Edit opens the chat an app was made in over it, or a new one that nam
   await press(shown(root, "AppPage"));
   expect(shown(root, "NewTask").props).toMatchObject({
     botId: "spruce",
-    starts: "Change the app “Books”: ",
+    edit: { id: "books" },
+    starts: undefined,
   });
 });
 

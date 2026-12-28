@@ -20,7 +20,7 @@ import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
-import { Composer } from "../components/Composer.tsx";
+import { Composer, type AppEdit } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
 import { OthersChat, useMarkOffered } from "../components/OthersChat.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
@@ -58,6 +58,7 @@ export function NewTask({
   onSwitch,
   onOwnMark,
   starts,
+  edit,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -69,7 +70,7 @@ export function NewTask({
   onSwitch?: (botId: string) => void;
   /** Opens this device's row in Settings, where it can be marked as the owner's. */
   onOwnMark?: (() => void) | undefined;
-  /** The words the first message starts with, where it asks for an app or for a change of one. */
+  edit?: AppEdit | undefined;
   starts?: string | undefined;
 }) {
   const { c } = useTheme();
@@ -92,10 +93,10 @@ export function NewTask({
   const { send, redact, drafts } = useRuntime();
   const [choosing, setChoosing] = useState(false);
   const draftOf = (botId: string) => `${starts === undefined ? "new" : "app"}:${botId}`;
-  const [draft, setDraft] = useState(() => draftOf(bot.id));
+  const [draft, setDraft] = useState(() => (edit ? `edit:${edit.id}` : draftOf(bot.id)));
   const field = drafts.place(state.connection, draft).key;
   useLayoutEffect(() => {
-    if (starts !== undefined && !drafts.get(field).startsWith(starts)) drafts.set(field, starts);
+    if (starts !== undefined && !drafts.get(field)) drafts.set(field, starts);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the screen opens
   }, []);
   useLayoutEffect(() => () => drafts.closeNew(field), [drafts, field]);
@@ -302,6 +303,7 @@ export function NewTask({
             opened={opened}
             wait={wait}
             draft={draft}
+            edit={edit}
             autoFocus={arrived}
             outside={outside}
             onCreated={onCreated}

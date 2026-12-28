@@ -43,6 +43,7 @@ type TaskConversationRoute = {
   key: string;
   from?: "search" | "message" | WorkList;
   question?: string | null;
+  app?: string | undefined;
   main?: true;
 };
 
@@ -65,7 +66,7 @@ export type Route =
       botId: string;
       key: string | null;
       from?: WorkList;
-      /** Opened to ask for an app, or for a change of one: the words its first message starts with. */
+      app?: string | undefined;
       starts?: string;
     };
 
@@ -230,7 +231,11 @@ export function settled(route: Route, state: ClawtrateState): Route {
  * created its task yet, the same screen, so a creation it is making still opens its task there.
  */
 export function newTask(now: Route, botId: string, from?: WorkList): Route {
-  return now.name === "new" && now.botId === botId && now.key === null && now.starts === undefined
+  return now.name === "new" &&
+    now.botId === botId &&
+    now.key === null &&
+    now.starts === undefined &&
+    !now.app
     ? now
     : { name: "new", botId, key: null, ...(from ? { from } : {}) };
 }

@@ -3,7 +3,7 @@
 
 import { gatewayStamp, type AppSummary, type ClawtrateState } from "@clawtrate/core";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import type { AppActions } from "../app-actions.ts";
 import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
@@ -17,7 +17,7 @@ import { appRights, APPS_WORDS as W } from "../presentation/apps.ts";
 import type { ChatMenu, ChatMenuChoice } from "../presentation/chat-menu.ts";
 import { barAction, barBack, type BarAction } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 // The page host is large, and evaluated only once an app opens.
 const AppFrame = lazy(() => import("../components/AppFrame.tsx"));
@@ -48,6 +48,7 @@ export function AppPage({
   onAccess: () => void;
 }) {
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const { client, send, redact } = useRuntime();
   const navBar = useNavBar();
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
@@ -222,7 +223,9 @@ export function AppPage({
           <Txt
             weight="medium"
             accessibilityLiveRegion="polite"
-            style={{ flexGrow: 1, flexShrink: 1, flexBasis: trying ? "100%" : 120 }}
+            style={
+              trying || stacked(fontScale) ? { width: "100%" } : { flexGrow: 1, flexBasis: 120 }
+            }
           >
             {trying ? W.tryingDesign : W.newDesign}
           </Txt>
