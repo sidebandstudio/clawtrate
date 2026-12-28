@@ -2546,6 +2546,7 @@ const routine = object<Routine>()({
   lastTurn: ENUM,
   waitsFor: ID,
   waitingSessionKey: ID,
+  waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,

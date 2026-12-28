@@ -160,8 +160,10 @@ export type Routine = {
   lastTurn?: "running" | "done" | "no-brief" | "stopped";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
-  /** The task of the turn waiting for an answer, even across later skipped runs. */
+  /** The chat waiting for an answer, including a helper's, even across later skipped runs. */
   waitingSessionKey?: string;
+  /** The chat belongs to a helper. Never open it as the routine's own bot. */
+  waitingOnHelper?: true;
   /** On the engine: its own bot made it, with its tool. */
   madeBy?: "bot";
   /**
@@ -264,6 +266,8 @@ export type RoutineRun = {
    */
   turn?: "running" | "done" | "no-brief" | "stopped";
   waiting?: true;
+  /** The helper's chat when it holds the decision. The run's own conversation stays in sessionKey. */
+  waitingSessionKey?: string;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
   /** On the engine, that turn's id, which its run in the task goes by. */

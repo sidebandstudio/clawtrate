@@ -281,7 +281,7 @@ jobs:
         timeout-minutes: 5
 
   # The same job for a pull request. It starts once lint, types and unit tests are green, and pull
-  # requests hold at most three Macs at a time: the last digit of the number picks one of three
+  # requests hold at most six Macs at a time: the last digit of the number picks one of six
   # lines, and a pull request's own Mac jobs stand in different ones. The merge queue and main
   # keep the other Macs and never wait here.
   macos-pr:
@@ -292,9 +292,12 @@ jobs:
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     concurrency:
       group: >-
-        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '1' ||
-        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '2' ||
-        '3' }}
+        mac-of-six-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '6')) && '1' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '7')) && '2' ||
+        (endsWith(github.event.number, '2') || endsWith(github.event.number, '8')) && '3' ||
+        (endsWith(github.event.number, '3') || endsWith(github.event.number, '9')) && '4' ||
+        endsWith(github.event.number, '4') && '5' ||
+        '6' }}
       queue: max
     runs-on: macos-15
     timeout-minutes: 45
@@ -339,9 +342,12 @@ jobs:
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     concurrency:
       group: >-
-        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '2' ||
-        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '3' ||
-        '1' }}
+        mac-of-six-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '6')) && '3' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '7')) && '4' ||
+        (endsWith(github.event.number, '2') || endsWith(github.event.number, '8')) && '5' ||
+        (endsWith(github.event.number, '3') || endsWith(github.event.number, '9')) && '6' ||
+        endsWith(github.event.number, '4') && '1' ||
+        '2' }}
       queue: max
     runs-on: macos-15
     timeout-minutes: 45
