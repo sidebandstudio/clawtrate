@@ -52,7 +52,7 @@ beforeEach(() => {
 
 const OWNERS: From = { allowed: "owner", owner: true };
 const SAMS: From = { allowed: "operate", owner: false, person: "sam" };
-const NOT_THERE = "There is no such app you can use. list_apps gives those there are.";
+const NOT_THERE = "This bot doesn't have access to that app, or it was deleted.";
 const bench = (more: Given = {}) => ({
   ...{ op: "add", collection: "sets" },
   values: { exercise: "Bench press", weight: 185, reps: 6, ...more },

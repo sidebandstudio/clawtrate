@@ -55,7 +55,7 @@ export const NOT_THEIR_WORDS =
   "Not everything said here is known to be from one person of this engine, so no app is read or changed here.";
 export const KEPT_FROM_APP =
   "This app may hold something read from a Google account, and you run on a model that can't use one.";
-const NOT_THERE = "There is no such app you can use. list_apps gives those there are.";
+const NOT_THERE = "This bot doesn't have access to that app, or it was deleted.";
 const PAGE = "application/vnd.clawtrate.page";
 /** What a bot's read is given as: it stands for no person, and is told of each by name. */
 const READER = { viewer: { owner: false, person: null } };
