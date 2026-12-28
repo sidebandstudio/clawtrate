@@ -11,6 +11,7 @@ import {
 import { createElement, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import type { SelectRow } from "../src/bots/parts.tsx";
 import { REVIEW_AGAIN } from "../src/bots/reviewed-start.ts";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
 import { UsedUp } from "../src/bots/UsedUp.tsx";
@@ -195,6 +196,46 @@ describe("#6462: Runs on shows the model where it isn't simply the bot's own", (
     )[0]!.props;
   const choose = (at: At, id: string) =>
     act(async () => (menu(at).onModel as (id: string, row: undefined) => void)(id, undefined));
+
+  it.each([
+    [FREE, "opencode", FREE, NOTE],
+    ["studio/standard", "opencode", "studio/standard", null],
+    [
+      "opencode/new",
+      "opencode",
+      "opencode/new",
+      "OpenCode didn't say what it costs. Its maker may use your chats.",
+    ],
+    ["codex/gpt-typed", "codex", "gpt-typed", null],
+  ] as const)(
+    "#6462: Use another model… carries %s through the field to Move",
+    async (typed, agent, model, note) => {
+      const bot = { agent, model: "missing", effort: null };
+      const listed = [{ id: "studio/standard" }, { id: FREE, note: NOTE }];
+      const at = await sheet(accountsWith(bot, listed, [{ id: "gpt-b" }]), false);
+      const account = agent === "opencode" ? "opencode:opencode" : "codex:work";
+      await at.press(at.find("data-account", account));
+      const select = at.root.findAllByProps({ testId: "model-select" })[0]!;
+      const rows = select.props.rows as SelectRow[];
+      await act(() => rows.find((row) => row.label === "Use another model…")!.onSelect());
+      const field = at.root.findAllByProps({ "data-testid": "model-id" })[0]!;
+      const change = field.props.onChange as (event: { target: { value: string } }) => void;
+      await act(() => change({ target: { value: typed } }));
+      await at.press(at.button("Use"));
+      expect(at.find("data-testid", "model-select").props["aria-label"]).toBe(`Model: ${model}`);
+      expect(at.moves()).toEqual([]);
+      if (note) {
+        expect(at.text()).toContain(note);
+        expect(at.button("Move").props.disabled).toBe(true);
+        await at.press(at.button("Enable free models"));
+      }
+      expect(at.button("Move").props.disabled).toBe(false);
+      await at.press(at.button("Move"));
+      expect(at.moves()).toMatchObject([
+        { account, model, reviewed: { model, ...(note && { note }) } },
+      ]);
+    },
+  );
 
   it("#6462: a bot back from a removed computer with no model gets none by itself: the person chooses, and a free one waits for the yes", async () => {
     const bot = { agent: "opencode", model: null, effort: null };
