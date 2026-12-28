@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { sendAgainPrefix } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
@@ -999,12 +1000,32 @@ const value = (event: StoredEvent, key: string): string => {
 
 const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
 
-/** Where a turn's `heldTo` is kept until it ends: `turns.subscription_id` is set anew as it begins. */
+/**
+ * Where a turn's `heldTo` is kept until its agent has its message or it finished:
+ * `turns.subscription_id` is set anew as it begins.
+ */
 const HELD_TURN = "held-turn:";
 export const heldTo = (db: DatabaseSync, turnId: string): string | undefined =>
   readMeta(db, HELD_TURN + turnId);
 const dropHeld = (db: DatabaseSync, turnId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(HELD_TURN + turnId);
+/** The ended turn of the task that is still held whose message `commandId` sends again. */
+export const heldRun = (
+  db: DatabaseSync,
+  taskId: string,
+  commandId: string,
+): string | undefined => {
+  const ended = db
+    .prepare(
+      `SELECT turns.id, turns.message_id FROM meta
+       JOIN turns ON turns.id = substr(meta.key, length(?1) + 1)
+       WHERE meta.key > ?1 AND meta.key < ?1 || '~' AND turns.task_id = ?2
+         AND turns.status IN ('failed', 'stopped')`,
+    )
+    .all(HELD_TURN, taskId)
+    .find((row) => commandId.startsWith(sendAgainPrefix(String(row.message_id))));
+  return ended && String(ended.id);
+};
 /** The same for every turn of a task that goes. */
 export const dropHeldIn = (db: DatabaseSync, taskId: string): void =>
   void db
@@ -1233,7 +1254,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
            AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
       ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
-    dropHeld(db, turnId);
+    // One whose agent never had its message stays held for when that is sent again (`heldRun`).
+    const had = db.prepare(`SELECT 1 FROM turns WHERE id = ? AND ${HANDED}`).get(turnId);
+    if (event.payload.status === "finished" || had) dropHeld(db, turnId);
     const { replyId, answeredRequest } = event.payload;
     if (typeof replyId === "string" && typeof answeredRequest === "string") {
       db.prepare(

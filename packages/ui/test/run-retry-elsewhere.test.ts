@@ -1,11 +1,12 @@
-// Try again on the card of a run that another computer couldn't start, its agent missing or signed
-// out there, pressed against a real engine in this process with two other computers joined to it
-// after the bot may have moved. Every person, agent, plan, computer, question and file is a stand-in.
+// Try again on the card of a run whose agent was missing or not signed in, pressed against a real
+// engine in this process with two other computers joined to it, after the bot may have moved: its
+// words and files go to the computer and plan it ran on, or nowhere. Every person, agent, plan,
+// computer, question and file is a stand-in.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent } from "@clawtrate/agents";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { AttachmentStore, validateAttachmentMeta } from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it } from "vitest";
@@ -19,12 +20,14 @@ import { act, bridgeFor, create, setUpRailWorld, type Instance } from "./rail-ha
 
 setUpRailWorld();
 
-const ANSWER = [{ type: "say" as const, pieces: ["Done."] }];
+const ANSWER: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
+const WAITS: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Go on?" }];
 const QUESTION = "Which bed is dry?";
 const NOTE = "Bed 3 is dry.\n";
 const CHANGED = "This bot's setup changed since that run, so it wasn't tried again.";
 const UPDATE = "Update the engine to try this again.";
-const WHYS = ["not_signed_in", "not_found"] as const;
+type Why = "not_signed_in" | "not_found" | "auth_required";
+type Place = "there" | "here";
 
 class HostStore extends AttachmentStore {
   constructor() {
@@ -49,25 +52,99 @@ async function withMember() {
   return { home: first.home, credential };
 }
 
+const scripted = (turns: ScriptStep[][]) =>
+  Object.assign(new ScriptedAgent({ turns, capabilities: { asksEveryTime: true } }), {
+    look: SIGNED_IN,
+  });
+
+/** An app with the chat `key` open, and the card of one of its runs. */
+async function appOf(address: string, botId: string, credential?: string, older = false) {
+  const me = await peer(address, {
+    ...(credential !== undefined && { credential }),
+    reshape(frame) {
+      if (older && frame.t === "welcome") delete frame.sendsAsRun;
+    },
+  });
+  await connected(me.client);
+  const store = new HostStore();
+  const session = createEngineSession(me.client, { attachments: store });
+  const invoke = (command: unknown) => session.apply(command as never);
+  const bridge = { ...bridgeFor(me), invoke } as ReturnType<typeof bridgeFor>;
+  type Drawn = Instance & { children: (Drawn | string)[] };
+  const textOf = (node: Drawn | string): string =>
+    typeof node === "string" ? node : node.children.map(textOf).join("");
+  let shown: ReturnType<typeof create> | undefined;
+  let key = "";
+  const turns = () => me.client.record(key)!.turns;
+  const text = () => textOf(shown!.root as Drawn);
+  const tries = () =>
+    (shown!.root.findAll((node) => node.type === "button") as Drawn[]).filter(
+      (node) => textOf(node) === "Try again",
+    );
+  return {
+    ...{ me, session, store, turns, text },
+    async open(chat: string) {
+      key = chat;
+      await session.apply({ type: "openSession", key });
+      await until(me.client, () => me.client.record(key)?.turns.length);
+    },
+    /** Draws the card of the chat's run `nth`. */
+    async card(nth: number) {
+      function Card() {
+        const { bots, connection, transcripts } = useClawtrateState();
+        const transcript = transcripts[key]!;
+        const on = { bot: bots.find((each) => each.id === botId)!, taskKey: key, connection };
+        return createElement(RunEnding, { run: transcript.runs[nth]!, transcript, ...on } as never);
+      }
+      await act(async () => {
+        shown?.unmount();
+        shown = create(createElement(BridgeProvider, { bridge, children: createElement(Card) }));
+      });
+    },
+    offered: () => tries().length > 0,
+    /** Presses Try again, then waits until the card says why not, or the new turn `came`. */
+    press: (came: (status: string) => boolean = (it) => it !== "queued" && it !== "running") =>
+      act(async () => {
+        // The run a copy replaces can go with it, so the count alone doesn't say that one came.
+        const before = turns().at(-1)!.id;
+        // A run refused as it started says so on its card before any press.
+        const refusals = () => text().split(CHANGED).length + text().split(UPDATE).length;
+        const already = refusals();
+        (tries()[0]!.props.onClick as (event: object) => void)({});
+        const over = () => turns().at(-1)!.id !== before && came(turns().at(-1)!.status);
+        await expect.poll(() => over() || refusals() > already, { timeout: 4_000 }).toBe(true);
+      }),
+    /** The person's messages and the turns the engine holds. */
+    counts: () => [
+      me.client.record(key)!.messages.filter(({ role }) => role === "person").length,
+      turns().length,
+    ],
+    sends: () =>
+      me.sockets.flatMap((socket) => socket.sent).filter(({ kind }) => kind === "message.send"),
+  };
+}
+
 /**
- * The card of a run whose question, with a note, the computer "Old mill" couldn't start for `why`.
- * The person at it is the owner or, with `member`, Sam. An `older` engine can't hold a retry.
+ * A chat whose question, with a note, failed for `why` where its bot worked: on the computer "Old
+ * mill" (`there`) or the engine's own (`here`), whose programs a fresh look then found ready. The
+ * failed agent's later turns are `then`. The person is the owner or, with `member`, Sam. An `older`
+ * engine can't hold a retry.
  */
-async function failedThere(
-  why: (typeof WHYS)[number],
-  { older = false, member = false }: { older?: boolean; member?: boolean } = {},
+async function failed(
+  why: Why,
+  place: Place,
+  { older = false, member = false, then = [ANSWER] as ScriptStep[][] } = {},
 ) {
   const sam = member ? await withMember() : undefined;
-  const capabilities = { asksEveryTime: true as const };
-  const here = Object.assign(new ScriptedAgent({ turns: [ANSWER], capabilities }), {
-    look: SIGNED_IN,
-  });
-  const kiro = Object.assign(new ScriptedAgent({ turns: [ANSWER], capabilities }), {
-    look: SIGNED_IN,
-  });
+  const fails: ScriptStep[][] = [
+    [{ type: "end", outcome: "failed", failure: { kind: why, message: "It didn't start." } }],
+    ...then,
+  ];
+  const codex = scripted(place === "here" ? fails : [ANSWER]);
+  const opencode = scripted([ANSWER]);
   const agents = new Map([
-    ["codex", here],
-    ["kiro", kiro],
+    ["codex", codex],
+    ["opencode", opencode],
   ]);
   const e = await engine([], { ...(sam && { home: sam.home }), remoteTurns: true, agents });
   const owner = await peer(e.address);
@@ -78,164 +155,213 @@ async function failedThere(
   const work = (await owner.client.command("subscription.add", plan)).made[0]!;
   // The engine moves a bot only onto a plan its own look found signed in.
   await owner.client.call("agents.look", { subscription: work });
-  const failure = { kind: why, message: "It didn't start." };
-  const mill = await otherComputer(e, owner, [
-    [{ type: "end", outcome: "failed", failure }],
-    ANSWER,
-  ]);
+  const mill = await otherComputer(e, owner, place === "there" ? fails : [ANSWER]);
   const barn = await otherComputer(e, owner, [ANSWER], "Barn");
-  await mill.move(botId);
-  const me = await peer(e.address, {
-    ...(sam && { credential: sam.credential }),
-    reshape(frame) {
-      if (older && frame.t === "welcome") delete frame.sendsAsRun;
-    },
-  });
-  await connected(me.client);
-  const store = new HostStore();
-  const session = createEngineSession(me.client, { attachments: store });
+  if (place === "there") await mill.move(botId);
+  const app = await appOf(e.address, botId, sam?.credential, older);
+  const { me, session } = app;
   const { key } = await session.apply({ type: "newTask", botId, label: "Beds" });
   await session.apply({ type: "openSession", key });
   const bytes = Buffer.from(NOTE);
   const meta = { fileName: "beds.txt", mimeType: "text/plain" };
-  const file = store.add(meta, bytes.byteLength, () => bytes.toString("base64")).id;
-  await session.apply({
-    ...{ type: "sendMessage", key, text: QUESTION, mode: "auto", attachmentIds: [file] },
-  } as never);
-  const run = await until(me.client, (state) => {
-    const first = state.transcripts[key]?.runs[0];
-    return first?.state === "failed" && first;
-  });
-  expect(run.error).toMatchObject({ kind: why.replaceAll("_", "-"), worksOn: mill.machineId });
-  expect(mill.agent.started).toHaveLength(1);
-
-  function Card() {
-    const { bots, connection, transcripts } = useClawtrateState();
-    const transcript = transcripts[key]!;
-    const on = { bot: bots.find((each) => each.id === botId)!, taskKey: key, connection };
-    return createElement(RunEnding, { run: transcript.runs[0]!, transcript, ...on } as never);
+  const file = app.store.add(meta, bytes.byteLength, () => bytes.toString("base64")).id;
+  const send = (text: string, attachmentIds: string[] = []) =>
+    session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds } as never);
+  await send(QUESTION, [file]);
+  await app.open(key);
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "failed");
+  const [turn] = app.turns();
+  expect(turn).toMatchObject({ status: "failed", failureKind: why.replaceAll("_", "-") });
+  expect(turn!.worksOn).toBe(place === "there" ? mill.machineId : undefined);
+  if (place === "here") {
+    e.clock.advance(60_000);
+    await owner.client.call("agents.look", { fresh: true });
+    const ended = turn!.endedAt!;
+    await until(me.client, (state) =>
+      state.engineAgents?.some((each) => each.agent === "codex" && each.lookedAt! > ended),
+    );
   }
-  const invoke = (command: unknown) => session.apply(command as never);
-  const bridge = { ...bridgeFor(me), invoke } as ReturnType<typeof bridgeFor>;
-  let shown!: ReturnType<typeof create>;
-  await act(async () => {
-    shown = create(createElement(BridgeProvider, { bridge, children: createElement(Card) }));
-  });
-  type Drawn = Instance & { children: (Drawn | string)[] };
-  const textOf = (node: Drawn | string): string =>
-    typeof node === "string" ? node : node.children.map(textOf).join("");
-  const text = () => textOf(shown.root as Drawn);
-  /** What each agent was given since the run that failed: the words, and each file as it reads it. */
+  await app.card(0);
+  /** What each computer's agents were given of the question since it failed: words and files. */
   const given = () => {
     const of = (agent: ScriptedAgent, skip = 0) =>
-      agent.started.slice(skip).map(({ text: words, files }) => ({
-        words,
-        files: files.map(({ name, path }) => [name, readFileSync(path, "utf8")]),
-      }));
-    return { mill: of(mill.agent, 1), here: [...of(here), ...of(kiro)], barn: of(barn.agent) };
+      agent.started
+        .filter(({ text }) => text.includes(QUESTION))
+        .slice(skip)
+        .map(({ files }) => files.map(({ name, path }) => [name, readFileSync(path, "utf8")]));
+    const [there, here] = place === "there" ? [1, 0] : [0, 1];
+    return {
+      mill: of(mill.agent, there),
+      here: [...of(codex, here), ...of(opencode)],
+      barn: of(barn.agent),
+    };
   };
-  return {
-    ...{ e, owner, me, botId, work, mill, barn, given, text },
-    /** The bot moved by its owner; this app is told of it, unless `late`. */
-    async move(how: () => Promise<unknown>, late = false) {
-      if (late) me.hold.when = (frame) => frame.t === "shell";
-      await act(async () => {
-        await how();
-        await owner.client.command("bot.rename", { botId, name: "Moved" });
-        if (!late) await until(me.client, ({ bots }) => bots.some((each) => each.name === "Moved"));
-      });
-    },
-    /** Presses Try again, then waits until the card says why not, or the new run ended. */
-    press: () =>
-      act(async () => {
-        const buttons = shown.root.findAll((node) => node.type === "button") as Drawn[];
-        const button = buttons.find((node) => textOf(node) === "Try again")!;
-        (button.props.onClick as (event: object) => void)({});
-        const ended = () => {
-          const turns = me.client.record(key)!.turns;
-          return (
-            turns.length === 2 && turns[1]!.status !== "queued" && turns[1]!.status !== "running"
-          );
-        };
-        await expect
-          .poll(() => ended() || text().includes(CHANGED) || text().includes(UPDATE), {
-            timeout: 4_000,
-          })
-          .toBe(true);
-      }),
-    /** The person's messages and the turns the engine holds. */
-    counts: () => {
-      const { messages, turns } = me.client.record(key)!;
-      return [messages.filter(({ role }) => role === "person").length, turns.length];
-    },
+  /** Moves the bot by its owner; the app is told of it, unless `late`. */
+  const move = async (to: Move, late = false) => {
+    if (late) me.hold.when = (frame) => frame.t === "shell";
+    await act(async () => {
+      await MOVES[to]({ owner, botId, work, mill, barn });
+      await owner.client.command("bot.rename", { botId, name: "Moved" });
+      if (!late) await until(me.client, ({ bots }) => bots.some((each) => each.name === "Moved"));
+    });
   };
+  return { ...{ e, app, owner, botId, key, codex, send, given, move } };
 }
-type At = Awaited<ReturnType<typeof failedThere>>;
+
+type Moved = {
+  owner: Awaited<ReturnType<typeof peer>>;
+  botId: string;
+  work: string;
+  mill: Awaited<ReturnType<typeof otherComputer>>;
+  barn: Awaited<ReturnType<typeof otherComputer>>;
+};
+const MOVES = {
+  "another plan on the engine's computer": ({ mill, botId, work }: Moved) => mill.back(botId, work),
+  "the engine's computer, on its default": ({ mill, botId }: Moved) => mill.back(botId, "codex"),
+  async "OpenCode on the engine's computer"({ owner, mill, botId }: Moved) {
+    await mill.back(botId, "opencode");
+    // It runs only on a model the person chose.
+    await owner.client.command("bot.update", { botId, model: "made-up/model" });
+  },
+  "another computer": ({ barn, botId }: Moved) => barn.move(botId),
+  "the first computer": ({ mill, botId }: Moved) => mill.move(botId),
+};
+type Move = keyof typeof MOVES;
+const HERE: Move[] = [
+  "another plan on the engine's computer",
+  "OpenCode on the engine's computer",
+  "another computer",
+];
+const THERE: Move[] = [...HERE, "the engine's computer, on its default"];
 
 const NOTHING = { mill: [], here: [], barn: [] };
-const ONCE = { words: expect.stringContaining(QUESTION), files: [["beds.txt", NOTE]] };
-const MOVES: [string, (at: At) => Promise<unknown>][] = [
-  ["the engine's computer, on another plan", (at) => at.mill.back(at.botId, at.work)],
-  ["the engine's computer, on its default", (at) => at.mill.back(at.botId, "codex")],
-  [
-    "the engine's computer, on another agent",
-    async (at) => {
-      await at.mill.back(at.botId, "kiro");
-      // This agent runs only on a model the person chose.
-      await at.owner.client.command("bot.update", { botId: at.botId, model: "made-up-model" });
-    },
-  ],
-  ["a third computer", (at) => at.barn.move(at.botId)],
+const NOTES = [["beds.txt", NOTE]];
+/** Of the run's own words: "a run" on that place that failed for `why`. */
+const RUNS: [Why, Place, string, Move[]][] = [
+  ["not_signed_in", "there", "a run signed out on another computer", THERE],
+  ["not_found", "there", "a run whose agent another computer didn't have", THERE],
+  ["auth_required", "there", "a run another computer's agent wanted a sign-in for", THERE],
+  // Moved to another plan or computer, its card offers no Try again (`run-sign-in-card.test.ts`).
+  ["not_signed_in", "here", "a run signed out here", ["OpenCode on the engine's computer"]],
+  ["not_found", "here", "a run whose agent wasn't here", HERE],
+  ["auth_required", "here", "a run its agent here wanted a sign-in for", HERE],
 ];
 
-for (const why of WHYS) {
-  const run = `a run ${why === "not_found" ? "whose agent wasn't found" : "that ended signed out"} on another computer`;
+for (const [why, place, run, moves] of RUNS) {
+  const ORIGINAL = { ...NOTHING, [place === "there" ? "mill" : "here"]: [NOTES] };
+  const members = place === "there" ? [false, true] : [false];
 
-  it.each([false, true])(
-    `#6697: Try again on ${run} goes once, with its file, to that computer while its bot works there (Member: %s)`,
+  it.each(members)(
+    `#6697: Try again on ${run} goes once, with its file, to where it ran while its bot is there (Member: %s)`,
     async (member) => {
-      const at = await failedThere(why, { member });
-      await at.press();
-      expect(at.given()).toEqual({ ...NOTHING, mill: [ONCE] });
+      const { app, given } = await failed(why, place, { member });
+      await app.press();
+      expect(given()).toEqual(ORIGINAL);
     },
   );
 
-  it.each(MOVES)(
+  it.each(moves)(
     `#6697: Try again on ${run} gives nothing to any agent once its bot moved to %s, and says why`,
-    async (_, move) => {
-      const at = await failedThere(why);
-      await at.move(() => move(at));
-      await at.press();
-      expect(at.given()).toEqual(NOTHING);
-      expect(at.counts()).toEqual([1, 1]);
-      expect(at.text()).toContain(CHANGED);
+    async (to) => {
+      const { app, given, move } = await failed(why, place);
+      await move(to);
+      await app.press();
+      expect(given()).toEqual(NOTHING);
+      expect(app.counts()).toEqual([1, 1]);
+      expect(app.text()).toContain(CHANGED);
     },
   );
 
-  it.each([false, true])(
+  it.each(members)(
     `#6697: Try again on ${run} gives nothing to any agent when pressed before the app hears of the move (Member: %s)`,
     async (member) => {
-      const at = await failedThere(why, { member });
-      await at.move(() => at.mill.back(at.botId, at.work), true);
-      expect(at.me.client.state.bots.find(({ id }) => id === at.botId)!.name).toBe("Ada");
-      await at.press();
-      expect(at.given()).toEqual(NOTHING);
-      expect(at.counts()).toEqual([1, 1]);
-      expect(at.text()).toContain(CHANGED);
+      const { app, given, move } = await failed(why, place, { member });
+      await move("another plan on the engine's computer", true);
+      expect(app.me.client.state.bots.some(({ name }) => name === "Moved")).toBe(false);
+      await app.press();
+      expect(given()).toEqual(NOTHING);
+      expect(app.counts()).toEqual([1, 1]);
+      expect(app.text()).toContain(CHANGED);
     },
   );
 
-  it.each([false, true])(
-    `#6697: Try again on ${run} sends nothing to an engine that can't hold it there, and asks for an update (moved: %s)`,
-    async (moved) => {
-      const at = await failedThere(why, { older: true });
-      if (moved) await at.move(() => at.mill.back(at.botId, at.work));
-      await at.press();
-      expect(at.given()).toEqual(NOTHING);
-      expect(at.counts()).toEqual([1, 1]);
-      const sent = at.me.sockets.flatMap((socket) => socket.sent);
-      expect(sent.filter(({ kind }) => kind === "message.send")).toHaveLength(1);
-      expect(at.text()).toContain(UPDATE);
+  it.each([undefined, moves[0]!])(
+    `#6697: Try again on ${run} sends nothing to an engine that can't hold it there, and asks for an update (moved to: %s)`,
+    async (to) => {
+      const { app, given, move } = await failed(why, place, { older: true });
+      if (to) await move(to);
+      await app.press();
+      expect(given()).toEqual(NOTHING);
+      expect(app.counts()).toEqual([1, 1]);
+      expect(app.sends()).toHaveLength(1);
+      expect(app.text()).toContain(UPDATE);
     },
   );
 }
+
+/** The bot moves while its retry waits behind another turn, so that the retry is refused as it starts. */
+async function refusedAtStart(place: Place, to: Move) {
+  const at = await failed("not_signed_in", place, { then: [WAITS, ANSWER] });
+  const { app, send, move } = at;
+  await send("Wait for me.");
+  await until(app.me.client, () => app.turns()[1]?.status === "running");
+  await until(app.me.client, (state) => state.transcripts[at.key]!.runs[1]?.pendingCards.length);
+  await app.press((status) => status === "queued");
+  await move(to);
+  await act(async () => {
+    await app.me.client.stopTurn(at.key, app.turns()[1]!.id);
+    await until(app.me.client, () => app.turns()[2]?.status === "failed");
+  });
+  expect(app.turns()[2]).toMatchObject({ failureKind: "other", handed: false });
+  expect(app.turns()[2]!.failureMessage).toContain(CHANGED);
+  expect(at.given()).toEqual(NOTHING);
+  return at;
+}
+
+it.each([
+  ["there", "another plan on the engine's computer"],
+  ["there", "OpenCode on the engine's computer"],
+  ["there", "another computer"],
+  ["here", "OpenCode on the engine's computer"],
+  ["here", "another computer"],
+] as const)(
+  "#6697: a retry of a run %s that was refused as it started, its bot by then on %s, gives nothing to any agent when tried again itself",
+  async (place, to) => {
+    const { app, given } = await refusedAtStart(place, to);
+    const refused = app.turns()[2]!.id;
+    await app.card(2);
+    await app.press();
+    expect(given()).toEqual(NOTHING);
+    expect(app.turns().at(-1)!.id).toBe(refused);
+    expect(app.counts()).toEqual([3, 3]);
+  },
+);
+
+it("#6697: the same after the engine restarted", async () => {
+  const to = "another plan on the engine's computer";
+  const { app, e, botId, key, given } = await refusedAtStart("there", to);
+  app.me.client.stop();
+  await e.close();
+  const codex = scripted([ANSWER]);
+  const agents = new Map([["codex", codex]]);
+  const next = await engine([], { home: e.home, remoteTurns: true, agents });
+  const again = await appOf(next.address, botId);
+  await again.open(key);
+  const refused = again.turns()[2]!.id;
+  await again.card(2);
+  await again.press();
+  expect(again.turns().at(-1)!.id).toBe(refused);
+  expect(codex.started).toEqual([]);
+  expect(given()).toEqual(NOTHING);
+  expect(again.counts()).toEqual([3, 3]);
+});
+
+it("#6697: once its bot is back where the run was, a retry refused as it started goes there once, with its file", async () => {
+  const { app, given, move } = await refusedAtStart("there", "another computer");
+  await move("the first computer");
+  await app.card(2);
+  await app.press();
+  expect(given()).toEqual({ ...NOTHING, mill: [NOTES] });
+  // The copy took the place of the one that never ran.
+  expect(app.counts()).toEqual([3, 3]);
+});

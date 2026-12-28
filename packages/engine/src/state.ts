@@ -49,6 +49,7 @@ import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
   givenLate,
+  heldRun,
   heldTo,
   isChatNote,
   latestAttempt,
@@ -912,6 +913,7 @@ export function stateView(
         .map((row) => String(row.task_id)),
     ...retryView(db),
     heldTo: (turnId) => heldTo(db, turnId),
+    heldRun: (taskId, commandId) => heldRun(db, taskId, commandId),
     ...runLimitView(db),
     ...weekLimitView(db),
     ...botView(db, botsRoot),
