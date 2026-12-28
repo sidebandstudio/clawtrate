@@ -5,7 +5,10 @@
 // (`open-chat-helpers.ts`). Wide and at phone width, dark and light.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, picture, settle, SIZES } from "./fixture.ts";
+import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
+import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
+import { contextFor, expect, NOW, picture, settle, SIZES } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import {
   openTeamChat,
@@ -109,6 +112,47 @@ const change = (page: Page, what: "other-route" | "older") =>
           },
     );
   }, what);
+
+/**
+ * The task Pip's request opened for a bot: the run of that request, with its `answer`, then a later
+ * run of the person's, so the end of the task is not the answer.
+ */
+function theirTask(botId: string, request: string, answer: string) {
+  const taskId = taskIdOf(botId);
+  const at = NOW.getTime() - 30 * 60_000;
+  const task: Task = {
+    ...{ id: taskId, botId, title: "Asked in Real estate", status: "idle", waitingFor: null },
+    ...{ agentSessionId: null, agentSubscription: null, titleSource: "person", pinned: false },
+    ...{ unread: false, archivedAt: null, isMain: false, model: null, effort: null, fast: null },
+    ...{ fastUnavailable: false, createdAt: at, updatedAt: at, lastSequence: 0 },
+    startedBy: { botId: "pip", taskId: TASK, depth: 1 },
+  };
+  const run = (turnId: string, ordinal: number, text: string, reply: string, from = {}) =>
+    [
+      [
+        "message.sent",
+        { messageId: `${turnId}:in`, role: "person", text, ordinal, startsTurn: turnId, ...from },
+      ],
+      ["turn.began", { turnId, canSteer: false }],
+      [
+        "bot.message",
+        { messageId: `${turnId}:out`, turnId, text: reply, status: "whole", ordinal: ordinal + 1 },
+      ],
+      ["turn.ended", { turnId, status: "finished" }],
+    ] as const;
+  const events = [
+    ...run(`${taskId}:turn`, 1, request, answer, { fromBot: "pip" }),
+    ...run(`${taskId}:later`, 3, "Thanks.", "Glad it helped."),
+  ].map(([kind, payload], n): StoredEvent => ({
+    ...{ sequence: n + 1, eventId: `${taskId}:${n}`, commandId: `${taskId}:${n}`, taskId, kind },
+    ...{ occurredAt: at + n * 1000, payload },
+  }));
+  const empty = fromSnapshot({
+    ...{ t: "task.snapshot", taskId, sequence: 0, task },
+    ...{ messages: [], turns: [], items: [], requests: [], earlier: false },
+  });
+  return transcriptOf(taskId, applyEvents(empty, events), NOW.getTime(), undefined, PLAY_BOTS, {});
+}
 
 for (const [size, theme] of [
   [WIDE, "dark"],
@@ -315,6 +359,79 @@ for (const [size, theme] of [
         .poll(() => sent(page, "openBotTeamChat"))
         .toMatchObject([{ teamId: "team-homes" }]);
     });
+
+    if (theme === "dark")
+      test("#6763: each folded reply opens its own bot's answer at its own run, though the answers came back in the other order", async ({
+        page,
+      }) => {
+        const ASKED = {
+          otto: "Is $620,000 a fair price for 14 Willow Lane? Compare it with homes sold nearby.",
+          marlow: "When can 14 Willow Lane be toured this week?",
+        };
+        const PRICES = "$608,000 to $624,000 is a fair range.";
+        const TIMES = "Thursday at 5:30 PM or Saturday at 10:00 AM.";
+        const DRAFT = "Can we see it after work?";
+        const scene = SCENES.closing().scene();
+        const theirs = Object.fromEntries(
+          (["otto", "marlow"] as const).map((botId) => {
+            const entry = scene.entries.find((each) => each.botId === botId)!;
+            if (entry.kind !== "answer") throw new Error(`${botId} has no answer`);
+            return [taskIdOf(botId), theirTask(botId, ASKED[botId], entry.text)];
+          }),
+        );
+        await openTeamChat(page, { ...scene, theirs }, { theme, route: "lead" });
+        await change(page, "other-route");
+        await expect(page.getByTestId("team-switched")).toBeVisible();
+        const lines = page.getByTestId("messaged-card");
+        const summaries = lines.locator(":scope > summary");
+        const received = page.getByTestId("received-card");
+        // Asked Otto, then Marlow; Marlow answered first.
+        const asked = [/^Messaged Otto: .* Replied\.$/, /^Messaged Marlow: .* Replied\.$/];
+        for (const [at, name] of asked.entries())
+          await expect(summaries.nth(at)).toHaveAccessibleName(name);
+        await expect(received.locator(".peer-line-who")).toHaveText(["Marlow", "Otto"]);
+        await box(page).fill(DRAFT);
+
+        for (const by of ["click", "Enter"] as const)
+          for (const [at, botId, name, answer, others] of [
+            [0, "otto", "Otto", PRICES, TIMES],
+            [1, "marlow", "Marlow", TIMES, PRICES],
+          ] as const) {
+            const line = lines.nth(at);
+            const open = page.getByRole("button", { name: `Open this message in ${name}'s task` });
+            await expect(line).not.toHaveAttribute("open", "");
+            await expect(open).toHaveCount(1);
+            if (by === "click") await open.click();
+            else {
+              await summaries.nth(at).focus();
+              await page.keyboard.press("Tab");
+              await expect(open).toBeFocused();
+              await page.keyboard.press("Enter");
+            }
+            // That bot's task, at the run of this request, with its answer and not the other's.
+            await expect(received).toHaveCount(1);
+            await expect(received).toHaveAttribute("data-run-id", `${taskIdOf(botId)}:turn`);
+            await expect(received).toHaveAttribute("open", "");
+            await expect(received).toContainText(ASKED[botId]);
+            await expect(received.locator(":scope > summary")).toBeFocused();
+            const replies = chat(page).locator('.msg[data-role="assistant"]');
+            await expect(replies).toHaveCount(2);
+            await expect(replies.first()).toContainText(answer);
+            await expect(chat(page)).not.toContainText(others);
+            await expect(box(page)).toHaveValue("");
+
+            if (by === "click")
+              await received
+                .getByRole("button", { name: "Open this message in Pip's task" })
+                .click();
+            else await page.keyboard.press("ControlOrMeta+BracketLeft");
+            await expect(box(page)).toHaveValue(DRAFT);
+            await expect(line).toHaveAttribute("open", "");
+            await expect(open).toHaveCount(1);
+            await expect(open).toBeFocused();
+            await summaries.nth(at).press("Space");
+          }
+      });
 
     test("#4322: six bots with long names are named whole, at work and in the closing answer", async ({
       page,

@@ -360,6 +360,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await shot(page, `hand-to-answered-dark-${size.name}.png`);
     });
 
+    test("#6763: Marlow's task, which has moved on, opens from the folded Replied line by click and by Enter, and what was being written is there on the way back", async ({
+      page,
+    }) => {
+      await onOtto(page, "answered");
+      const summary = card(page).locator(":scope > summary");
+      const open = page.getByRole("button", { name: "Open in Marlow", exact: true });
+      await expect(card(page)).not.toHaveAttribute("open", "");
+      await expect(summary).toContainText("Replied");
+      await expect(open).toHaveCount(1);
+      await expect(open).toBeInViewport({ ratio: 1 });
+      for (const part of [summary.locator(".peer-line-who"), summary.locator(".state"), open])
+        expect(await part.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(false);
+      // Marlow answered this message and works on something else there now.
+      expect(
+        await page.evaluate(
+          (key) =>
+            (window as unknown as Host).clawtrateFixture
+              .getState()
+              .tasksByBot.marlow!.find((task) => task.key === key)?.status,
+          MARLOW_TASK,
+        ),
+      ).toBe("running");
+      const draft = "Ask about the archive disk too.";
+      await field(page).fill(draft);
+      for (const by of ["click", "Enter"]) {
+        await expect(card(page)).not.toHaveAttribute("open", "");
+        if (by === "click") await open.click();
+        else {
+          await summary.focus();
+          await page.keyboard.press("Tab");
+          await expect(open).toBeFocused();
+          await page.keyboard.press("Enter");
+        }
+        await expect(page.getByRole("heading", { name: "Data disk room" })).toBeVisible();
+        await expect(card(page)).toHaveCount(0);
+        // Back, the card is open, with the one way there on its first row.
+        await page.keyboard.press("ControlOrMeta+BracketLeft");
+        await expect(field(page)).toHaveValue(draft);
+        await expect(card(page)).toHaveAttribute("open", "");
+        await expect(open).toHaveCount(1);
+        await expect(card(page).getByRole("button", { name: "Open in Marlow" })).toBeFocused();
+        await summary.press("Space");
+      }
+    });
+
     test("#4324: Marlow's question is answered in the card, in Marlow's task", async ({ page }) => {
       await onOtto(page, "question");
       // Open from the start: it opens by itself while Marlow waits.
