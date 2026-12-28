@@ -140,6 +140,7 @@ import {
   APP_NAME_MAX_CHARS,
   APP_TINTS,
   appOpsOf,
+  pageValuesOf,
   type AppAccess,
   type AppActivity,
   type AppChangesRead,
@@ -149,6 +150,9 @@ import {
   type AppRecordsPage,
   type AppSource,
   type AppTint,
+  type AppWriteOutcome,
+  type PageValues,
+  type RemovedApp,
 } from "./apps.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -2057,7 +2061,7 @@ export type BridgeCommand =
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
   /**
    * Makes a saved app of an interactive page a bot published in the task `key`, and answers with
-   * its id: the page as it is, with what a person sets on it kept in the engine (`APP_KEPT`).
+   * its id: the page as it is, with what a person sets on it kept in the engine (`AppDetail.values`).
    */
   | {
       type: "savePageAsApp";
@@ -2079,15 +2083,24 @@ export type BridgeCommand =
   | { type: "pinApp"; appId: string; pinned: boolean; stamp: GatewayStamp }
   /** A person opened it: the order of recent apps follows. */
   | { type: "openedApp"; appId: string; stamp: GatewayStamp }
-  /** Removes one with its records, kept a while for `restoreApp`; `purgeApp` deletes it for good. */
+  /** Removes one with its records, kept 30 days for `restoreApp`; `purgeApp` deletes it for good. */
   | { type: "removeApp"; appId: string; stamp: GatewayStamp }
   | { type: "restoreApp"; appId: string; stamp: GatewayStamp }
   | { type: "purgeApp"; appId: string; stamp: GatewayStamp }
+  | { type: "listRemovedApps"; stamp: GatewayStamp }
   /**
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
    * same one, with the same `ops`, it lands once.
    */
   | { type: "writeApp"; appId: string; writeId: string; ops: AppOp[]; stamp: GatewayStamp }
+  /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
+  | {
+      type: "setAppValues";
+      appId: string;
+      writeId: string;
+      values: PageValues;
+      stamp: GatewayStamp;
+    }
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
@@ -2640,7 +2653,9 @@ export type BridgeResultByType = {
   removeApp: void;
   restoreApp: void;
   purgeApp: void;
-  writeApp: void;
+  listRemovedApps: RemovedApp[];
+  writeApp: AppWriteOutcome;
+  setAppValues: AppWriteOutcome;
   undoAppChange: void;
   useAppVersion: void;
   setAsideAppVersion: void;
@@ -6595,6 +6610,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         appId: id(command.appId, "app"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "listRemovedApps":
+      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
     case "savePageAsApp":
       return {
         type: command.type,
@@ -6625,6 +6642,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
         ops,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "setAppValues": {
+      const values = pageValuesOf(command.values);
+      if (values === null) throw new Error("invalid app values");
+      return {
+        type: command.type,
+        appId: id(command.appId, "app"),
+        writeId: id(command.writeId, "write"),
+        values,
         stamp: gatewayStampOf(command.stamp),
       };
     }
