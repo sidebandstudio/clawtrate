@@ -61,6 +61,7 @@ import { stillHere } from "../devices/writes.ts";
 import { senderOf } from "./sender.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
+import { answersReply } from "../tools/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
 import { mailFiles, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
@@ -1007,6 +1008,46 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
       stop = "pending";
     } else stop = "finished";
     events.push(handoffStop(handoff, stop));
+  }
+  return { events, effects };
+}
+
+/**
+ * What the time limit's stop of `source` does to the runs its `message_bot` calls still wait on:
+ * each first turn that only waits on a person (`blocked`, the runner's word) with an approval open
+ * is asked to stop, and its approvals close in the same commit, so a late yes starts nothing. With
+ * the wait over, nobody would come back to that approval. One at work, one a person spoke in, or
+ * one asked with no wait goes on. So does one with only a question open, which can be answered after
+ * its run. Nothing for a turn that answers a reply: the record can't tell which of its calls wait.
+ */
+function stopBlocked(state: StateView, source: Turn, blocked: ReadonlySet<unknown>): Decided {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  if (answersReply(state, source)) return { events, effects };
+  for (const handoff of state.handoffsOf(source.id)) {
+    const { tool, taskId, turnId, stop, replyBack, replyLate } = handoff;
+    if (tool !== "message_bot" || stop !== null || replyBack || replyLate) continue;
+    if (turnId === null || !blocked.has(turnId) || state.personSpokeIn(turnId)) continue;
+    const turn = state.turn(turnId);
+    if (turn?.taskId !== taskId || turn.status !== "running" || turn.stopRequested) continue;
+    const approvals = state
+      .openRequests(taskId)
+      .filter((request) => request.turnId === turnId && request.kind === "approval");
+    if (approvals.length === 0) continue;
+    const asked = stopTurn(turn);
+    events.push(...asked.events.map((event) => fromStopOf(source, event)));
+    events.push(
+      ...approvals.map(
+        (request): NewEvent =>
+          closedUnanswered(request) ?? {
+            kind: "request.closed",
+            taskId,
+            payload: { turnId, requestId: request.id },
+          },
+      ),
+    );
+    events.push(handoffStop(handoff, "pending"));
+    effects.push(...asked.effects);
   }
   return { events, effects };
 }
@@ -2366,11 +2407,21 @@ const RUNNER: Record<string, Decider> = {
     return { events: [{ kind: "message.handed", taskId: message.taskId, payload }], effects: [] };
   },
 
-  /** The turn has run for the engine's limit: stopped as a person's Stop stops it, saying why. */
+  /**
+   * The turn has run for the engine's limit: stopped as a person's Stop stops it, saying why. Of
+   * the runs it started, only those it waits on that wait on an approval stop too (`stopBlocked`).
+   */
   "turn.limit"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
-    return stopTurn(turn, "limit");
+    const stopped = stopTurn(turn, "limit");
+    const { blocked } = command.payload;
+    if (stopped.events.length === 0 || !Array.isArray(blocked)) return stopped;
+    const reached = stopBlocked(state, turn, new Set(blocked));
+    return {
+      events: [...stopped.events, ...reached.events],
+      effects: [...stopped.effects, ...reached.effects],
+    };
   },
 
   "turn.end"(state, command, newId) {

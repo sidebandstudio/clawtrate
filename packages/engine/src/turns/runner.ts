@@ -2389,6 +2389,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.rest?.(waits);
   };
 
+  /** The turns that only wait on a person, with no answer on its way to them. */
+  const blockedTurns = (): string[] =>
+    record.view((state) =>
+      [...active.values()]
+        .filter(
+          (turn) =>
+            !turn.ended &&
+            turn.waitingSince !== undefined &&
+            [...turn.asking.keys(), ...turn.waits.keys()].every(
+              (requestId) => state.request(turn.id, requestId)?.status === "open",
+            ),
+        )
+        .map((turn) => turn.id),
+    );
+
   /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
    * whole run from when it began, time the computer slept included, but for the time it waited on
@@ -2400,7 +2415,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
       if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
       turn.limitReached = true;
-      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", { turnId: turn.id });
+      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
+        turnId: turn.id,
+        blocked: blockedTurns(),
+      });
     }
   };
   /**

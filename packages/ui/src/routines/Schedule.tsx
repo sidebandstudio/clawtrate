@@ -14,6 +14,7 @@ import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import { ENGINE_RUN, lastCutOff, lastFailed, scheduleWords, viewerZone, when } from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
+import { WaitingChat } from "./WaitingChat.tsx";
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
 import { folderWaitWords, ordered, TEAM_HOLD, teamHold, waitingSince, zoneOf } from "./words.ts";
 
@@ -400,15 +401,11 @@ export function ScheduleList({
                   {routine.waitingSessionKey && (
                     <div className="r-row-note r-run-status" role="status">
                       <strong>Waiting for you</strong>
-                      <button
-                        type="button"
-                        className="button"
-                        data-size="sm"
-                        data-variant="primary"
-                        onClick={() => onOpenTask(routine.botId, routine.waitingSessionKey!)}
-                      >
-                        Open chat
-                      </button>
+                      <WaitingChat
+                        botId={routine.waitingOnHelper ? null : routine.botId}
+                        taskKey={routine.waitingSessionKey}
+                        onOpenTask={onOpenTask}
+                      />
                     </div>
                   )}
                   {hold !== null && (
