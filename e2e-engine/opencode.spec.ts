@@ -503,14 +503,17 @@ test("#6452: OpenCode's own default from a paid provider is shown before Create,
       { ...HARBOR, isDefault: true },
     ];
     await dialog.getByTestId("model-select").click();
-    const refresh = page.getByRole("menu", { name: "Model" }).getByRole("menuitem", {
-      name: /^Refresh/,
-    });
-    // The engine answers a look of the last few seconds as it was.
+    const menu = page.getByRole("menu", { name: "Model" });
+    const refresh = menu.getByRole("menuitem", { name: /^Refresh/ });
+    // Each press's answer, in the menu alone: the announcer says the same words beside it.
+    const answer = menu.getByText(/^(New: |Nothing new\.)/);
+    // The engine answers a look of the last few seconds as it was, so it is pressed again until one
+    // finds the model. Only the press that finds it says so: its answer is read before another.
     await expect(async () => {
       await refresh.click();
       await expect(refresh).toBeEnabled();
-      await expect(page.getByText("New: harbor/small.")).toBeVisible({ timeout: 100 });
+      await expect(answer).toBeVisible();
+      expect(await answer.textContent()).toBe("New: harbor/small.");
     }).toPass({ timeout: 20_000 });
     await page.keyboard.press("Escape");
     await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(`Model: ${STUDIO.id}`);
