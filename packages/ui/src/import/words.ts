@@ -122,8 +122,12 @@ export const BRING_WORDS = {
   notBrought: "Not brought over yet",
   notUpdated: "Not updated yet",
   notConfirmed: (before: boolean) => `Couldn't confirm it ${before ? "was updated" : "came over"}`,
-  /** At a bot already here: nothing came of it, or only changes to its notes and work did. */
+  /**
+   * At a bot already here: nothing of it is new, nothing new came while something stayed behind, or
+   * only changes to its notes and work came.
+   */
   noneNew: "Nothing new",
+  noneNewCame: "Nothing new came over",
   updated: "Updated",
   /** Under those: what Finish does. */
   finish: "Finish",

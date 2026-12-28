@@ -615,9 +615,11 @@ export const endedPartway = (run: BringRun): boolean =>
 
 /**
  * What Finish brings of a run that ended partway: the bots not whole here, one it began marked as
- * already here. Null with none, or when the result doesn't say how each of them stands.
+ * already here. Null with none, or when the result doesn't say how each of them stands, and after a
+ * run that failed: another would fail the same way, and only a look at its source says why.
  */
 export function unfinishedOf(run: BringRun): BringRun["bots"] | null {
+  if (run.result?.status !== "stopped") return null;
   const rest: BringRun["bots"] = [];
   for (const bot of run.bots) {
     const end = endingOf(run, bot.source);
@@ -625,7 +627,7 @@ export function unfinishedOf(run: BringRun): BringRun["bots"] | null {
     if (end === "not-brought") rest.push(bot);
     if (end === "incomplete") rest.push({ ...bot, before: true });
   }
-  return endedPartway(run) && rest.length > 0 ? rest : null;
+  return rest.length > 0 ? rest : null;
 }
 
 /**

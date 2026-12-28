@@ -703,7 +703,9 @@ function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string 
     paused,
   );
   if (line !== "" || !bot.before || result.unfinished) return line;
-  return Object.values(came).some((n) => n > 0) ? W.updated : W.noneNew;
+  if (Object.values(came).some((n) => n > 0)) return W.updated;
+  // What stayed behind may be new: only the engine having read it all says that nothing is.
+  return leftGroups(result.left, run.product).total === 0 ? W.noneNew : W.noneNewCame;
 }
 
 /** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */
@@ -886,9 +888,11 @@ function Landed({
   // Ended partway, with no Undo pressed: every chosen bot is said, one that isn't here too.
   const partway = endedPartway(run) && !run.undoing && !owesUndo(run);
   const finishes = partway && unfinishedOf(run) !== null;
+  // So is one a finished run says nothing of: its source no longer had it.
   const missing = (bot: ImportBotPreview) => {
+    if (run.result === undefined || run.undoing || owesUndo(run)) return null;
     const end = endingOf(run, bot.source);
-    if (!partway || (end !== "not-brought" && end !== "unknown")) return null;
+    if (end !== "not-brought" && end !== "unknown") return null;
     if (end === "unknown") return W.notConfirmed(bot.before);
     return bot.before ? W.notUpdated : W.notBrought;
   };

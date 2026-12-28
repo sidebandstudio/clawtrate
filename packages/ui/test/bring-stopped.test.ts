@@ -320,6 +320,39 @@ describe("a run that ended before it finished every bot", () => {
   });
 });
 
+describe("Finish that can't bring the rest", () => {
+  it("#6444: after a run that failed, the source is checked again for the reason, and Finish isn't offered", async () => {
+    const sheet = await open(
+      ended([landed(CORAL), under(DAHLIA)], {
+        result: { id: "i2", status: "failed", bots: [landed(CORAL), under(DAHLIA)] },
+      }),
+    );
+    expect(sheet.buttons()).not.toContain("Finish");
+    expect(sheet.primary()).toEqual(["Check again"]);
+    await sheet.press("Check again");
+    // Nothing starts: the source is looked at, which says why it can't be read.
+    expect(sheet.calls).toEqual(["clear", "look again"]);
+  });
+
+  it("#6444: a bot its source no longer has keeps its row, whether it was here already or not", async () => {
+    const begun = { ...DAHLIA, before: true, botId: "dahlia-1" };
+    const results = [landed(CORAL)];
+    const sheet = await open(
+      ended(results, {
+        bots: [CORAL, begun, FERN],
+        result: { id: "i2", status: "done", bots: results },
+      }),
+    );
+    expect(sheet.title()).toBe("1 bot is here");
+    expect(sheet.rows().map(([name, line]) => [name, line])).toEqual([
+      ["Coral", "1 chat · 1 routine, paused · 1 skill"],
+      ["Dahlia", "Not updated yet"],
+      ["Fern", "Not brought over yet"],
+    ]);
+    expect(sheet.buttons()).not.toContain("Finish");
+  });
+});
+
 describe("what came of a bot already here", () => {
   const before = (name: string) =>
     listed(name, { before: true, botId: `${name.toLowerCase()}-1`, chats: 9 });
@@ -346,6 +379,24 @@ describe("what came of a bot already here", () => {
       "Nothing new",
       "Nothing new",
     ]);
+  });
+
+  it.each<[string, Record<string, number>]>([
+    ["a note that couldn't be read", { filesUnreadable: 1 }],
+    ["an old chat cut short", { chatsCutShort: 1 }],
+    ["messages not read this time", { messagesNotReadYet: 4 }],
+  ])("#6444: with %s it says that nothing new came, never that nothing is new", async (_, left) => {
+    const bot = before("Coral");
+    const of = async (stayed: Record<string, number>) => {
+      const results = [landed(bot, { came: {}, left: stayed, paused: 0 })];
+      const sheet = await open(
+        ended(results, { bots: [bot], result: { id: "i1", status: "done", bots: results } }),
+      );
+      return sheet.rows()[0]![1];
+    };
+    expect(await of(left)).toMatch(/^Nothing new came over/);
+    // What the person changed here is kept, which isn't something left behind.
+    expect(await of({ filesKept: 2 })).toBe("Nothing new");
   });
 
   it("#6444: never says Nothing new when only its notes changed", async () => {

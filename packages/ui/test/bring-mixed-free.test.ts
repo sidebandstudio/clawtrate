@@ -34,7 +34,7 @@ type Renderer = { root: Instance; update(element: unknown): void; unmount(): voi
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(element: unknown, options?: { createNodeMock: () => unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 vi.stubGlobal("document", { getElementById: () => ({}) });
