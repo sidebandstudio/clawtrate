@@ -3,6 +3,7 @@
 // was asked in, to what the bot may do with the app now and to what was read of a Google account,
 // so an app is no way round any of these.
 import { createHash } from "node:crypto";
+import { sendAgainPrefix } from "@clawtrate/core";
 import { z } from "zod";
 import {
   APP_ENTRY_REMOVED,
@@ -126,6 +127,20 @@ function repeated(context: ToolContext, tool: string, same: unknown) {
   return record.view((state) => {
     const turn = turnId === undefined ? undefined : state.turn(turnId);
     const turns = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
+    // Try again resends the message with a new turn. Typing the same words is a new request.
+    // shortcut: follow consecutive resends only, until messages link directly to their originals.
+    if (turn && tool === "change_app_records") {
+      let sent = turn;
+      for (;;) {
+        const previous = state.turnBefore(turns[0]!);
+        if (!previous || (previous.status !== "stopped" && previous.status !== "failed")) break;
+        const id = state.message(sent.messageId)?.commandId;
+        if (!id?.startsWith(sendAgainPrefix(previous.messageId))) break;
+        if (turnPerson(state, previous.id) !== turnPerson(state, turn.id)) break;
+        turns.unshift(...retriedTurns(state, previous), previous.id);
+        sent = previous;
+      }
+    }
     for (const [at, id] of turns.entries())
       for (let n = 1; ; n += 1) {
         const receipt = state.receipt(askId(tool, id, same, n));
