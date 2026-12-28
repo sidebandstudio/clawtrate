@@ -117,7 +117,9 @@ export function AppsView({
   useEffect(() => {
     setAction(null);
     setPreview(null);
-    if (nav.app && !app) heading.current?.focus();
+    // Gone while the person writes in the chat beside it: they go on typing there.
+    const writing = document.getElementById("app-chat")?.contains(document.activeElement);
+    if (nav.app && !app && !writing) heading.current?.focus();
   }, [nav.app, app?.id]);
 
   const pin = (each: AppSummary) =>
