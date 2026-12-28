@@ -361,12 +361,13 @@ async function readOne(client: EngineClient, id: string): Promise<CheckIn | null
  * Every check-in, or one bot's, as the list gives it: each text cut to a preview. One whose bot was
  * removed is not a routine anyone can have.
  */
-export async function listAll(client: EngineClient, botId?: string) {
+export async function listAll(client: EngineClient, botId?: string, forDelete = false) {
   const listed: CheckIn[] = [];
   let after: Cursor | null = null;
   do {
     const page = (await client.read("checkins.list", {
       ...(botId === undefined ? {} : { botId }),
+      ...(forDelete && { forDelete }),
       limit: 200,
       ...(after === null ? {} : { after }),
     })) as Page<"checkIns", CheckIn>;

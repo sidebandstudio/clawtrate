@@ -470,6 +470,41 @@ test.describe("A bot's questions on the engine at 1440, light", () => {
   });
 });
 
+for (const theme of ["dark", "light"] as const)
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+    test.describe(`Words in the box as a question comes at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test.beforeEach(async ({ page }) => enableExtended(page));
+
+      test("#6328: a line says that they go as a message, and its button sends them as the answer", async ({
+        page,
+      }) => {
+        await onScene(page, "working", theme);
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            connection: { ...state.connection, queueSends: true },
+          }));
+        });
+        const input = page.getByTestId("composer-input");
+        const line = page.getByTestId("as-message");
+        const send = page.getByTestId("send");
+        await input.fill("Send the plan");
+        await expect(line).toHaveCount(0);
+        await show(page, "asking");
+        await expect(line).toContainText("This goes as a message, not as the answer.");
+        await expect(send).toHaveAccessibleName("Send when it's done");
+        const text = line.locator(".shelf-text");
+        expect(await text.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await shoot(page, `engine-question-as-message-${theme}-${size.name}.png`);
+        await line.getByRole("button", { name: "Send as the answer" }).click();
+        await expect(line).toHaveCount(0);
+        await expect(input).toHaveValue("");
+        await expect(input).toBeFocused();
+      });
+    });
+
 test("Colors only keeps replies on the plain column on both sides of a question", async ({
   page,
 }) => {

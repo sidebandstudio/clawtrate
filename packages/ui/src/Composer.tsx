@@ -184,6 +184,19 @@ import {
 import { DictationBar, DictationNote, setDictatingNow, useSpeechOn } from "./Dictation.tsx";
 import { useSpeechServices } from "./speech-services.ts";
 import {
+  boxBegun,
+  boxEmptied,
+  boxLeft,
+  draftAnswers,
+  keptAnswers,
+  MEANT_WORDS,
+  moveDraftAnswers,
+  setDraftAnswers,
+  storeDraftAnswers,
+  useDraftAnswers,
+} from "./draft-answers.ts";
+import {
+  boxQuestion,
   composerFor,
   couldNotStart,
   folderExplains,
@@ -310,7 +323,12 @@ const listedAs = new Map<string, string>();
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
  */
-let keptRecording: { home: string; line: KeptLine; answers: string | null } | null = null;
+let keptRecording: {
+  home: string;
+  line: KeptLine;
+  answers: string | null;
+  begun: string | null;
+} | null = null;
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
 function onDraftWritten(key: string, read: () => void): () => void {
@@ -407,9 +425,15 @@ export function followDraft(
   movePrivate(was, now);
   listedAs.set(was, now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
+  /** What the words that go in with the stand-in's are for. */
+  const theirs: (string | null)[] = [];
   // With what another window keeps there, unless storage didn't take this one's own.
   if (secretAnswerTo(now) !== null) putAside(now, othersWords(now));
-  else if (!unkeptDrafts().has(now)) there.text = joined(there.text, othersWords(now));
+  else if (!unkeptDrafts().has(now)) {
+    const others = othersWords(now);
+    there.text = joined(there.text, others);
+    if (others.trim() !== "") theirs.push(keptAnswers(now));
+  }
   // Another window may have taken what is held here to the conversation already, and then left
   // nothing kept at the stand-in.
   if (
@@ -419,6 +443,7 @@ export function followDraft(
     takeEarlier(was);
     letGoTyped(was);
     arrivedAt.set(was, now);
+    setDraftAnswers(was, null);
     moveQuotes(gatewayId, from, to);
     // With nothing at either, the box stays too: a file picker may be open over it (#6789).
     const empty = !holds(box) && !holds(there) && there.names.length === 0;
@@ -430,6 +455,7 @@ export function followDraft(
   const others = othersWords(was);
   if (answers !== null) putAside(was, others);
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
+  const othersMeant = others.trim() === "" ? draftAnswers(was) : keptAnswers(was);
   if (holds(there)) {
     markArrived(was);
   } else if (!moveKept(was, now)) {
@@ -438,6 +464,7 @@ export function followDraft(
     movePrivate(now, was);
     // As one draft there, and in this window whatever storage does.
     writeWords(was, mine.text, { answers, ...mixed });
+    if (othersMeant !== draftAnswers(was)) setDraftAnswers(was, null);
     writeDraftHandTo(was, box.handTo);
     writeDraftChips(was, box.chips);
     writeDraftTasks(was, box.tasks);
@@ -473,6 +500,8 @@ export function followDraft(
     text = there.text;
   }
   writeWords(now, text, { answers, ...mixed, at });
+  if (holds(there)) theirs.push(draftAnswers(now));
+  moveDraftAnswers(was, now, [...theirs, othersMeant]);
   writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
   const added = box.chips.filter(
     (chip) => !there.chips.some((each) => each.insert === chip.insert),
@@ -570,6 +599,7 @@ export function keepTakenBack(
     ...{ answers: null, message: true },
     at: { from: 0, to: front.length },
   });
+  setDraftAnswers(home, null);
   writeDraftHandTo(home, kept.handTo);
   if (back.app) writeDraftApp(home, back.app);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
@@ -595,6 +625,7 @@ export function storeAgain(home: string, place: QuotePlace): void {
   writeDraftChips(home, readDraftChips(home));
   writeDraftTasks(home, readDraftTasks(home));
   storeFilesAgain(home);
+  storeDraftAnswers(home);
   storeQuotes(place);
 }
 
@@ -1098,6 +1129,7 @@ export function Composer({
       const home = homeToWrite();
       writeWords(home, next, how);
       if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
+      storeDraftAnswers(home);
       draftWritten(home);
     },
     [homeToWrite],
@@ -1450,8 +1482,9 @@ export function Composer({
   const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
+  // `begun`: the question the box was for as it began, which words that find the box empty answer.
   const dictatedAt = useRef({
-    ...{ start: 0, end: 0, answers: null as string | null },
+    ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
     field: null as HTMLTextAreaElement | null,
   });
   // A queued Edit or a refused send can come back after listening starts. Move the selection
@@ -1480,6 +1513,9 @@ export function Composer({
         dictatedAt.current = { ...at, start: start + prefix.length, end: end + prefix.length };
         put(prefix + current, 0, prefix.length);
       }
+      // What came back was no answer, so what it is in the box with now isn't one either.
+      if (answers === null && from !== "gone chip")
+        setDraftAnswers(draftHome(draftNow.current), null);
     },
     [setText],
   );
@@ -1614,8 +1650,10 @@ export function Composer({
   );
   const queueAgain = useCallback((question: string) => {
     // A secret answer there is for its question still.
-    if (secretAnswerTo(draftHome(draftNow.current)) !== null) return;
+    const home = draftHome(draftNow.current);
+    if (secretAnswerTo(home) !== null) return;
     setQueueFor(question);
+    setDraftAnswers(home, null);
     asksNow.current = null;
   }, []);
   /** Writes the draft once more, as the storage has room again since it was. */
@@ -1633,6 +1671,7 @@ export function Composer({
       dictatedAt.current = { ...dictatedAt.current, start: moved(start), end: moved(end) };
       const to = back.from + back.text.length - box.length;
       setText(back.text, { answers: null, message: true, at: { from: back.from, to } });
+      setDraftAnswers(home, null);
     },
     [setText],
   );
@@ -1759,7 +1798,7 @@ export function Composer({
   const placing = useRef<Written | null>(null);
   const putWords = useCallback(
     (words: string) => {
-      const { start, end, answers, field } = dictatedAt.current;
+      const { start, end, answers, begun, field } = dictatedAt.current;
       const home = draftHome(draftNow.current);
       const draft = readDraft(home);
       const placed = placeWords(draft, start, end, words);
@@ -1776,6 +1815,7 @@ export function Composer({
       }
       placing.current = null;
       if (readDraft(home) !== placed.text) setText(placed.text, how);
+      if (draft.trim() === "") setDraftAnswers(home, begun);
     },
     [setText],
   );
@@ -1793,7 +1833,8 @@ export function Composer({
     const now = draftNow;
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
-      at.current = { ...at.current, answers: keptRecording.answers };
+      const { answers, begun } = keptRecording;
+      at.current = { ...at.current, answers, begun };
       keptRecording = null;
     }
     return () => {
@@ -1806,19 +1847,24 @@ export function Composer({
           home: listedAs.get(now.current) ?? now.current,
           line: left.kept,
           answers: at.current.answers,
+          begun: at.current.begun,
         };
       if (!words) return;
       const home = draftHome(now.current);
       // The box's own words may stand under others there now (`followDraft`): so do these.
       const [draft, own] = [readDraft(home), boxNow.current];
       const under = own !== "" && draft.endsWith(own) ? draft.length - own.length : 0;
-      const text =
-        draft === "" || under > 0 || draft === own
-          ? placeWords(draft, under + at.current.start, under + at.current.end, words).text
-          : joined(draft, words);
+      const placed = draft === "" || under > 0 || draft === own;
+      const text = placed
+        ? placeWords(draft, under + at.current.start, under + at.current.end, words).text
+        : joined(draft, words);
       draftAnew(home);
-      const { answers } = at.current;
+      const { answers, begun } = at.current;
+      const there = draftAnswers(home);
       writeWords(home, text, { answers, ...(answers === null && { mixed: true }) });
+      // Beside words that aren't this box's, they are an answer only where both are, to one question.
+      const meant = placed || there === begun ? there : null;
+      setDraftAnswers(home, draft.trim() === "" ? begun : meant);
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
@@ -1938,6 +1984,7 @@ export function Composer({
   const markCaret = (answers = secretNow.current) => {
     const field = focusRef.current;
     dictatedAt.current = {
+      ...dictatedAt.current,
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
       answers,
@@ -1955,6 +2002,7 @@ export function Composer({
     }
     setKeptElsewhere(false);
     markCaret();
+    dictatedAt.current.begun = draftAnswers(draftHome(draftNow.current));
     dictation.clearLine();
     dictation.start();
   };
@@ -1993,12 +2041,74 @@ export function Composer({
   const secret = secretAsked(transcript, viewOf);
   // A message begun before a secret was asked for is no answer: it goes as one with a file does.
   const begun = secret !== null && text.trim() !== "" && secretAnswerTo(draftKey) === null;
-  const view: ComposerView = composerFor(
-    transcript,
-    begun ? { ...viewOf, wordsOnly: false } : viewOf,
-  );
   /** A secret was asked for since the file picker was last opened: what it brings may be part of that. */
   const secretSincePick = useRef(false);
+  // Nor do words answer any other question they weren't begun for.
+  const boxAsks = boxQuestion(transcript, viewOf);
+  const meantFor = useDraftAnswers(draftKey);
+  const boxEmpty = !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
+  const asMessage =
+    boxAsks !== null &&
+    meantFor !== boxAsks &&
+    !boxEmpty &&
+    viewOf.wordsOnly === true &&
+    secretAnswerTo(draftKey) === null;
+  // They wait behind it as a message queued there does, or as one with a file does where the engine
+  // or the gateway can't queue it.
+  const behind = asMessage ? composerFor(transcript, { ...viewOf, queueFor: boxAsks }) : null;
+  const view: ComposerView =
+    behind === null
+      ? composerFor(transcript, begun ? { ...viewOf, wordsOnly: false } : viewOf)
+      : behind.mode !== "hold"
+        ? behind
+        : {
+            ...composerFor(transcript, { ...viewOf, wordsOnly: false }),
+            placeholder: `Message ${bot.name}`,
+          };
+  // Said with the way back, while the words could be the answer from here.
+  const saysMessage = !!behind?.answers && handTo === null && holding === null;
+  const boxOf = useRef(draftKey);
+  useLayoutEffect(() => {
+    // As a stand-in's conversation arrives, the box is drawn once without the words kept there.
+    const unread = boxOf.current !== draftKey && readDraft(draftKey) !== "";
+    boxOf.current = draftKey;
+    if (boxEmpty && !unread) {
+      boxEmptied(draftKey, boxAsks);
+      // The menu's choice was for the words that are gone. One in place of a secret stays.
+      if (boxAsks !== null) setQueueFor((current) => (current === boxAsks ? null : current));
+    } else boxBegun(draftKey);
+  }, [boxEmpty, boxAsks, meantFor, draftKey]);
+  useLayoutEffect(() => () => boxLeft(draftKey), [draftKey]);
+  // What the words the box was emptied of were for: Undo brings that back with them.
+  const stood = useRef<{ text: string; meant: string | null } | null>(null);
+  const emptied = useRef(new Map<string, string | null>());
+  useLayoutEffect(() => {
+    if (!boxEmpty) stood.current = { text, meant: meantFor };
+    else if (stood.current !== null) {
+      emptied.current.set(stood.current.text, stood.current.meant);
+      stood.current = null;
+    }
+  }, [boxEmpty, text, meantFor]);
+  const undoEmptied = (words: string) => {
+    const all = emptied.current;
+    if (all.size === 0) return;
+    // Emptied letter by letter, all of them are back at once, and nothing names them.
+    const [first = null, ...others] = all.values();
+    const shared = others.every((each) => each === first) ? first : null;
+    setDraftAnswers(homeToWrite(), all.get(words) ?? (all.has(words) ? null : shared));
+  };
+  /** The person says that the words in the box are the answer after all. */
+  const makeAnswer = () => {
+    setQueueFor(null);
+    // With these words, as another window may keep its own there by now.
+    setText(text, { answers: null });
+    setDraftAnswers(homeToWrite(), boxAsks);
+  };
+  /** And sends them as that. What can't go stays in the box, as the answer. */
+  const sendAnswer = () => {
+    makeAnswer();
+    return sendAs("hold", false, false, true);
+  };
   useLayoutEffect(() => {
     secretNow.current = secret;
     if (secret !== null) secretSincePick.current = true;
@@ -2267,13 +2377,15 @@ export function Composer({
    * takes the draft and its files at once, so the field is free for the next
    * words while it goes out and nothing later clears them. If the host
    * refuses it, the words and files come back, ahead of anything typed since. `pastWeek`: Send
-   * once anyway, past its bot's weekly limit.
+   * once anyway, past its bot's weekly limit. `asAnswer`: words that would go as a message answer the
+   * question after all.
    */
   const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
-    async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
+    async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false, asAnswer = false) => {
+      const question = (asAnswer ? behind : view)?.answers ?? null;
       const home = draftHome(draftNow.current);
-      if (!mayGo(home, quoteOnly ? "send" : how, handTo === null ? view.answers : null)) {
+      if (!mayGo(home, quoteOnly ? "send" : how, handTo === null ? question : null)) {
         // Said above the box already, unless another key or the menu asked for this.
         if (!secretStays && !view.offline && holding === null)
           onNotice({ title: SECRET_WORDS.open.title, reason: SECRET_WORDS.open.text });
@@ -2349,7 +2461,6 @@ export function Composer({
       // Words alone, while a question that takes typed text is open, answer it as its own
       // "Type your own answer" does: no message waits behind the question to run after it. A quote
       // sent from its own box is a message, whatever `view` said before it was added.
-      const question = view.answers;
       if (how === "hold" && !quoteOnly && question !== null && handTo === null) {
         takeDraft();
         const words = text;
@@ -2374,7 +2485,11 @@ export function Composer({
         else {
           // Back in the box a secret is still one, also with its question gone by now.
           const answers = question.questions.some((each) => each.secret) ? question.id : null;
+          const now = draftHome(draftNow.current);
+          const alone = readDraft(now).trim() === "" || draftAnswers(now) === question.id;
           restoreMeant({ text: words, handTo: null }, "failed send", answers);
+          // Any other is its answer still, unless words for something else are in the box by now.
+          if (answers === null && alone) setDraftAnswers(now, question.id);
           onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         }
         return;
@@ -2843,6 +2958,7 @@ export function Composer({
       takeDraft,
       handedOff,
       view,
+      behind,
       mayStop,
       teamName,
       stop,
@@ -3763,6 +3879,18 @@ export function Composer({
       </div>,
     );
   }
+  if (saysMessage) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="as-message" data-testid="as-message">
+        <span className="shelf-text" role="status">
+          {MEANT_WORDS.line}
+        </span>
+        <button type="button" className="button" data-size="sm" onClick={() => act(sendAnswer)}>
+          {MEANT_WORDS.answer}
+        </button>
+      </div>,
+    );
+  }
   if (handTo) {
     rows.push(
       <div
@@ -4007,6 +4135,8 @@ export function Composer({
     else if (how === "send") void sendAs("send");
     else if (view.queueQuestion && (how === "hold" || how === "queue")) {
       setQueueFor(how === "queue" ? view.queueQuestion : null);
+      if (how === "queue") setDraftAnswers(homeToWrite(), null);
+      else if (saysMessage) makeAnswer();
       focusRef.current?.focus();
     } else if ((how === "steer" || how === "queue") && runId) {
       setChosen({ run: runId, mode: how });
@@ -4404,6 +4534,7 @@ export function Composer({
                   ...(how?.startsWith("history") && wereSecret.current.get(value)),
                   at: over !== null && over <= caret ? { from: over, to: caret } : undefined,
                 });
+                if (boxEmpty && how?.startsWith("history")) undoEmptied(value);
                 watchCaret(value, caret);
               }}
               onSelect={(event) => {

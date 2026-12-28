@@ -23,15 +23,15 @@
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
   - heading "What your bots run on" [level=3]
-  - button "Set up both"
+  - button "Set up Claude Code and Codex"
   - list:
+    - listitem:
+      - paragraph: OpenCode
+      - paragraph: Free models, no account needed.
+      - button "Set up"
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
-    - listitem:
-      - paragraph: OpenCode
-      - paragraph: Installed
       - button "Set up"
     - listitem:
       - paragraph: Codex
