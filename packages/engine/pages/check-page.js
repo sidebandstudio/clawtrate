@@ -6,13 +6,22 @@ const calledOf = (el) => {
   const own = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? "" : el.textContent;
   return el.getAttribute("aria-label") ?? (own || label?.textContent || "");
 };
-const called = (name, selector) => {
-  const all = Array.from(document.querySelectorAll(selector));
+const after = () => new Promise((resolve) => setTimeout(resolve, 60));
+const called = async (name, selector) => {
   const wanted = compact(name);
-  const found =
-    all.find((el) => compact(calledOf(el)) === wanted) ??
-    all.find((el) => compact(calledOf(el)).includes(wanted));
-  if (found) return found;
+  let all;
+  for (let tries = 0; ; tries += 1) {
+    all = Array.from(document.querySelectorAll(selector));
+    const found =
+      all.find((el) => compact(calledOf(el)) === wanted) ??
+      all.find((el) => compact(calledOf(el)).includes(wanted));
+    if (found) {
+      if (found.matches(":disabled")) throw new Error(`check: "${name}" is disabled.`);
+      return found;
+    }
+    if (tries === 15) break;
+    await after();
+  }
   const there = all
     .map(calledOf)
     .filter(Boolean)
@@ -22,13 +31,11 @@ const called = (name, selector) => {
     .toLowerCase();
   throw new Error(`check: nothing is called "${name}". There is: ${there || "nothing"}.`);
 };
-const after = () => new Promise((resolve) => setTimeout(resolve, 60));
 const press = async (name) => {
-  const el = called(
+  const el = await called(
     name,
     "button,summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]",
   );
-  if (el.hasAttribute("disabled")) throw new Error(`check: "${name}" is disabled.`);
   // The worker's click doesn't toggle an input as the browser does before sending the event.
   const toggle = el.matches("input[type=checkbox],input[type=radio]");
   if (toggle)
@@ -42,26 +49,35 @@ const press = async (name) => {
   await after();
 };
 const fill = async (name, value) => {
-  const el = called(name, "input,select,textarea");
+  const el = await called(name, "input,select,textarea");
+  if (el.hasAttribute("readonly")) throw new Error(`check: "${name}" is read-only.`);
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, String(value));
   for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   await after();
 };
 const wrote = () => console.log("app-check-wrote");
-const shows = (text) => {
-  const body = document.body.cloneNode(true);
-  for (const el of body.querySelectorAll("input,textarea,select,script,style")) el.remove();
-  return compact(body.textContent).includes(compact(text));
-};
+// Only the display knows what the browser drew after applying the page's styles.
+const shows = (text) =>
+  new Promise((resolve) => {
+    const read = ({ data }) => {
+      if (typeof data.checkText !== "string") return;
+      globalThis.removeEventListener("message", read);
+      resolve(compact(data.checkText).includes(compact(text)));
+    };
+    globalThis.addEventListener("message", read);
+    globalThis.postMessage({ checkText: true });
+  });
 const see = async (text) => {
-  for (let tries = 0; !shows(text); tries += 1) {
+  for (let tries = 0; !(await shows(text)); tries += 1) {
     if (tries === 15) throw new Error(`check: "${text}" isn't on the page.`);
     await after();
   }
 };
 const gone = async (text) => {
-  for (let tries = 0; shows(text); tries += 1) {
+  for (let tries = 0; await shows(text); tries += 1) {
     if (tries === 15) throw new Error(`check: "${text}" is still on the page.`);
     await after();
   }
 };
+
+while (globalThis.pageApp.view().loading) await after();
