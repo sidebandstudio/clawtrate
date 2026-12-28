@@ -70,7 +70,7 @@ export const TEAM_ROUTINE_MIGRATION = 126;
 /** Look up an original team chat after its chat row has gone. */
 export const TEAM_CHAT_RECEIPT_MIGRATION = 127;
 /** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
-export const ROUTINE_FILES_MIGRATION = 128;
+export const ROUTINE_FILES_MIGRATION = 131;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [

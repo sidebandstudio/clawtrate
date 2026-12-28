@@ -16,7 +16,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { namedFiles } from "../src/checkins/files.ts";
-import { startEngine, type CheckIn, type CheckInRun } from "../src/index.ts";
+import type { ListedRun } from "../src/checkins/state.ts";
+import { startEngine, type CheckIn } from "../src/index.ts";
 import { ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
 import type { FilesForRoutine } from "../src/wire/frames.ts";
 import { BEFORE_ROUTINE_FILES } from "./helpers.ts";
@@ -53,6 +54,8 @@ const read = async <T>(peer: Peer, kind: string, payload: Frame): Promise<T> =>
 function agent(hold = false) {
   const turns: TurnInput[] = [];
   const opened: OpenSessionInput[] = [];
+  /** The session each turn was given in. */
+  const sessions = new Map<TurnInput, OpenSessionInput>();
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
@@ -67,7 +70,11 @@ function agent(hold = false) {
       }).openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
-        startTurn: (turn) => (turns.push(turn), session.startTurn(turn)),
+        startTurn(turn) {
+          turns.push(turn);
+          sessions.set(turn, input);
+          return session.startTurn(turn);
+        },
         steerTurn: (steer) => session.steerTurn(steer),
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
@@ -75,7 +82,7 @@ function agent(hold = false) {
       };
     },
   };
-  return { adapter, turns, opened };
+  return { adapter, turns, opened, sessions };
 }
 
 /** Nova with two chats that each hold a different file of one name, and Fern, on one engine. */
@@ -108,6 +115,8 @@ async function twoChats() {
       ]),
       env: {},
       clock,
+      // A start that migrates stays closed for a while on this clock, which only a test moves.
+      closedMs: 0,
     });
     onTestFinished(() => started.close());
     return { started, peer: await owner(started.port), nova, fern };
@@ -167,7 +176,7 @@ const create = async (peer: Peer, payload: Frame) =>
 const routine = (peer: Peer, checkInId: string) =>
   read<CheckIn>(peer, "checkin.get", { checkInId });
 const runs = async (peer: Peer, checkInId: string) =>
-  (await read<{ runs: CheckInRun[] }>(peer, "checkin.runs", { checkInId })).runs;
+  (await read<{ runs: ListedRun[] }>(peer, "checkin.runs", { checkInId })).runs;
 const given = (turn: TurnInput) =>
   (turn.files ?? []).map((file) => [file.name, readFileSync(file.path, "utf8")]);
 
@@ -255,6 +264,92 @@ describe("a routine's own files", () => {
     await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
     expect(given(nova.turns.at(-1)!)).toEqual([[NAME, "third sheet"]]);
     e.untouched();
+  });
+
+  it("#6571: a namesake the other bot was sent before is not what the routine's run hands on", async () => {
+    const e = await twoChats();
+    const id = await create(e.first.peer, {
+      ...{ botId: e.novaId, target: "one-task", files: [e.a.fileId] },
+    });
+    await e.first.started.close();
+    const { peer, nova, fern } = await e.start(true);
+    // Fern's answers start turns of Nova's too, without a file.
+    const withFile = (to: typeof nova) => to.turns.filter((turn) => given(turn).length > 0);
+    const handOn = async (count: number) => {
+      await vi.waitFor(() => expect(withFile(nova)).toHaveLength(count));
+      const turn = withFile(nova).at(-1)!;
+      const mcp = await toolsOf(nova.sessions.get(turn)!);
+      const sent = await mcp.callTool({
+        name: "message_bot",
+        arguments: { bot: "Fern", message: "Count these.", files: [turn.files![0]!.path] },
+      });
+      expect(sent.isError, JSON.stringify(sent)).not.toBe(true);
+      await vi.waitFor(() => expect(withFile(fern)).toHaveLength(count));
+    };
+    const { taskId } = e.b;
+    const again = await e.put(taskId, SECOND, peer);
+    await done(peer, "command", "message.send", { taskId, text: "This one.", files: [again] });
+    await handOn(1);
+    e.clock.advance(HOUR);
+    await handOn(2);
+    for (const bot of [nova, fern])
+      expect(withFile(bot).map(given)).toEqual([[[NAME, SECOND]], [[NAME, FIRST]]]);
+    expect((await runs(peer, id)).map(({ status }) => status)).toEqual(["sent"]);
+    e.untouched();
+  });
+
+  it("#6571: with both files of a name in one chat, each run gets the chosen one, or doesn't start", async () => {
+    const e = await twoChats();
+    const { taskId, fileId } = e.a;
+    const newer = await e.put(taskId, SECOND);
+    await done(e.first.peer, "command", "message.send", { taskId, text: "Too.", files: [newer] });
+    const id = await create(e.first.peer, {
+      ...{ botId: e.novaId, target: "one-task", files: [fileId] },
+    });
+    await vi.waitFor(() => expect(e.first.nova.turns).toHaveLength(3));
+    await e.first.started.close();
+
+    const { peer, nova } = await e.start();
+    for (const run of [1, 2]) {
+      e.clock.advance(HOUR);
+      await vi.waitFor(() => expect(nova.turns).toHaveLength(run));
+      expect(given(nova.turns.at(-1)!)).toEqual([[NAME, FIRST]]);
+      await vi.waitFor(async () =>
+        expect((await runs(peer, id)).map(({ turn }) => turn?.state)).toEqual(
+          Array.from({ length: run }, () => "done"),
+        ),
+      );
+    }
+    rmSync(e.stored(FIRST));
+    for (const at of [4, 5]) {
+      e.clock.advance(HOUR);
+      await vi.waitFor(async () => expect((await routine(peer, id)).nextRunAt).toBe(at * HOUR));
+    }
+    const failed = (await runs(peer, id)).filter(({ status }) => status === "failed");
+    expect(failed).toMatchObject([{ reason: MISSING, turnId: null }]);
+    expect(nova.turns).toHaveLength(2);
+  });
+
+  it("#6571: a file chosen again leaves a routine the person paused as it is, and runs no time that passed", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const id = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    const turns = nova.turns.length;
+    rmSync(e.stored(FIRST));
+    e.clock.advance(HOUR);
+    await vi.waitFor(async () => expect(await runs(peer, id)).toHaveLength(1));
+    await done(peer, "command", "checkin.disable", { checkInId: id });
+    await done(peer, "command", "checkin.update", { checkInId: id, files: [e.b.fileId] });
+    const paused = await routine(peer, id);
+    expect(paused).toMatchObject({ enabled: false, pausedReason: "person" });
+    expect(paused.files![0]).not.toHaveProperty("lost");
+    e.clock.advance(3 * HOUR);
+    await done(peer, "command", "checkin.enable", { checkInId: id });
+    expect(await runs(peer, id)).toHaveLength(1);
+    expect(nova.turns).toHaveLength(turns);
+    e.clock.advance(HOUR);
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
+    expect(given(nova.turns.at(-1)!)).toEqual([[NAME, SECOND]]);
   });
 
   it("#6571: Run now finds a file gone and names it, and the next time says nothing more", async () => {
