@@ -33,6 +33,7 @@ export const ENGINE_HELP_STATES = [
   "elsewhere",
   "space",
   "well",
+  "failed",
   "unknown",
   "two",
   "older",
@@ -121,6 +122,13 @@ function botAnswer(subject: HelpSubject, state: EngineHelpState | null): HelpAns
       return { agents: [ready], bot, lowOnSpace: true };
     case "well":
       return { agents: [ready], bot, lowOnSpace: false };
+    case "failed":
+      return {
+        agents: [ready],
+        bot,
+        lowOnSpace: false,
+        ...(turn && { turn: { ...turn.turn, failureKind: "other" as const } }),
+      };
     case "unknown":
       return { agents: [{ ...CLAUDE, state: "unknown" }], bot, lowOnSpace: false };
     case "two":
