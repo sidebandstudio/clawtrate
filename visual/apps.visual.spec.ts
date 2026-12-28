@@ -1,0 +1,144 @@
+// An app running on the desktop (#6634): alone, in the chat it was made in, and with entries that
+// aren't in. The fixture's apps are in apps/desktop/src/fixture/apps.ts, their pages in
+// tools/sample-apps.ts.
+import { type Page, test } from "@playwright/test";
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
+import { BUDGET } from "../tools/budget-page.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const ALONE = (scene: string, app = "app-workouts") => `sheet=app&apps=${scene}&app=${app}`;
+const CHAT = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
+
+const surface = (page: Page) => page.getByTestId("app-surface");
+const inside = (page: Page) => surface(page).frameLocator("iframe");
+const sent = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: ClawtrateBridge & { sent: BridgeCommand[] } }
+    ).clawtrateFixture.sent.filter(({ type }) => /App/.test(type) && !/^read/.test(type)),
+  );
+const connected = (page: Page, up: boolean) =>
+  page.evaluate(
+    (on) => (window as unknown as { clawtrateConnected(on: boolean): void }).clawtrateConnected(on),
+    up,
+  );
+
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe(`Apps ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const scene of ["filled", "empty", "unsaved"])
+      test(`#6634: Workouts, ${scene}`, async ({ page }) => {
+        await openFixture(page, ALONE(scene));
+        await expect(inside(page).getByRole("button", { name: "Log set" })).toBeEnabled();
+        if (scene === "empty")
+          await expect(inside(page).getByText("Your squat strength over time")).toBeVisible();
+        else await expect(inside(page).getByRole("img", { name: /^Squat, one-rep/ })).toBeVisible();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`app-${scene}-dark-${size.name}.png`);
+      });
+
+    test("#6634: a set's weight and reps are typed, and its form lines up with the page", async ({
+      page,
+    }) => {
+      await openFixture(page, ALONE("filled"));
+      const weight = inside(page).getByLabel("Weight, kg", { exact: true });
+      const reps = inside(page).getByLabel("Reps", { exact: true });
+      await expect(weight).toHaveValue("102.5");
+      await expect(weight).toHaveAttribute("inputmode", "decimal");
+      await expect(reps).toHaveAttribute("inputmode", "numeric");
+      await weight.fill("87,5");
+      await reps.fill("8");
+      await reps.press("Enter");
+      await expect(
+        inside(page).getByRole("button", { name: "Remove Squat 87.5 kg × 8" }),
+      ).toBeVisible();
+      const left = async (selector: string) =>
+        (await inside(page).locator(selector).boundingBox())!.x;
+      expect(await left("#pick [aria-pressed=true]")).toBe(
+        await left(size.phone ? "#form" : "#best"),
+      );
+    });
+
+    test("#6634: an app in its chat runs there and is saved to Apps", async ({ page }) => {
+      await openFixture(page, `${CHAT}&apps=chat`);
+      const card = page.getByTestId("app-card");
+      await inside(page).getByRole("button", { name: "Log set" }).click();
+      await expect(
+        inside(page).getByRole("button", { name: "Remove Squat 60 kg × 5" }),
+      ).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`app-chat-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Save to Apps" }).click();
+      await expect(card.getByRole("button", { name: "Save to Apps" })).toHaveCount(0);
+      await expect(card.getByRole("status").first()).toHaveText("In Apps");
+      expect((await sent(page)).map(({ type }) => type)).toEqual(["writeApp", "saveApp"]);
+    });
+  });
+
+test.describe("Apps, what isn't in", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("#6634: a set logged with no connection is held, and goes in once on Try again", async ({
+    page,
+  }) => {
+    await openFixture(page, ALONE("filled"));
+    const reps = inside(page).getByLabel("Reps", { exact: true });
+    await expect(reps).toHaveValue("4");
+    await reps.fill("3");
+    await connected(page, false);
+    await expect(surface(page).getByText("Not connected")).toBeVisible();
+    await expect(reps).toHaveValue("3");
+    await inside(page).getByRole("button", { name: "Log set" }).click();
+    const bar = page.getByRole("group", { name: "1 entry not saved" });
+    await expect(bar.getByRole("button", { name: "Try again" })).toBeDisabled();
+    await expect(inside(page).getByRole("button", { name: "Not saved yet" })).toBeDisabled();
+    await expect(page).toHaveScreenshot("app-held-dark-1440.png");
+    expect(await sent(page)).toEqual([]);
+
+    await connected(page, true);
+    await bar.getByRole("button", { name: "Try again" }).click();
+    await expect(bar).toHaveCount(0);
+    await expect(
+      inside(page).getByRole("button", { name: "Remove Squat 102.5 kg × 3" }),
+    ).toHaveCount(1);
+    await expect(inside(page).getByRole("button", { name: "Log set" })).toBeEnabled();
+    expect((await sent(page)).map(({ type }) => type)).toEqual(["writeApp"]);
+  });
+
+  test("#6634: an entry from before a restart waits for the person, who can let it go", async ({
+    page,
+  }) => {
+    await openFixture(page, ALONE("unsaved"));
+    const bar = page.getByRole("group", { name: "1 entry not saved" });
+    await bar.getByRole("button", { name: "Discard" }).click();
+    await expect(bar).toHaveCount(0);
+    expect(await sent(page)).toEqual([]);
+    expect(
+      await page.evaluate(() => Object.keys(localStorage).filter((key) => /app-writes/.test(key))),
+    ).toEqual([]);
+  });
+
+  test("#6634: a page with a control is saved as an app with what is set on it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${CHAT}&scene=page-budget&apps=none`.replace("scene=main&", ""));
+    const sheet = page.getByTestId("interactive-page");
+    await sheet.frameLocator("iframe").getByRole("switch", { name: BUDGET.toggle }).check();
+    await expect(sheet.frameLocator("iframe").locator("#left")).toHaveText(BUDGET.left.on);
+    await expect(page).toHaveScreenshot("app-from-page-dark-1440.png");
+    await sheet.getByRole("button", { name: "Save as app" }).click();
+    const card = page.getByTestId("app-card");
+    await expect(card.getByText("In Apps")).toBeVisible();
+    await expect(sheet).toHaveCount(0);
+    await expect(inside(page).getByRole("switch", { name: BUDGET.toggle })).toBeChecked();
+    await expect(inside(page).locator("#left")).toHaveText(BUDGET.left.on);
+    await inside(page).getByRole("switch", { name: BUDGET.toggle }).uncheck();
+    await expect
+      .poll(() => sent(page))
+      .toMatchObject([
+        { type: "savePageAsApp", values: [["deposit", "on"]] },
+        { type: "setAppValues", values: [["deposit", "off"]] },
+      ]);
+  });
+});

@@ -1,0 +1,221 @@
+// Apps on the wire (`server.ts`): who is sent them, what a refused write is answered with, a page
+// kept as an app from its own file, a source compiled as it is read, and what clears old ones.
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { APP_GONE, APP_NO_PAGE, PAGE_TYPE } from "../src/apps/apps.ts";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { HAS_APPS } from "../src/move.ts";
+import { createFileStore, taskFileReader } from "../src/tools/files.ts";
+import { createUploads } from "../src/tools/uploads.ts";
+import { commandScope, readScope } from "../src/wire/scopes.ts";
+import { appSetUp, JSX, type AppSetUp } from "./app-record.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+/** Asks and gives the answer, with every frame before it left out. */
+async function ask(peer: Peer, frame: Frame): Promise<Frame> {
+  const id = randomUUID();
+  peer.send({ ...frame, id });
+  for (;;) {
+    const given = await peer.next();
+    if (given.id === id) return given;
+  }
+}
+const command = (peer: Peer, kind: string, payload: Frame) =>
+  ask(peer, { t: "command", kind, payload });
+const read = (peer: Peer, kind: string, payload: Frame) => ask(peer, { t: "read", kind, payload });
+async function nextOf(peer: Peer, t: string): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === t) return frame;
+  }
+}
+
+async function served(before: (s: AppSetUp) => void = () => {}) {
+  const s = await appSetUp();
+  before(s);
+  const files = createFileStore(tempDir("app-files-"));
+  const readers = { "task.file": taskFileReader(s.record(), files) };
+  const { port } = await serve(s.record(), { readers });
+  /** A page of Pip's in its chat, with its bytes in the store. */
+  const page = (text: string, name = "Budget.html") => {
+    const hash = files.hold(Buffer.from(text));
+    const payload = { taskId: s.taskId, name, type: PAGE_TYPE, size: Buffer.byteLength(text) };
+    const { events } = s.record().commit({
+      ...{ id: randomUUID(), kind: "file.send", payload: { ...payload, hash, caption: "" } },
+      at: ++s.clock.now,
+    });
+    return (events[0]!.payload.file as { id: string }).id;
+  };
+  return { ...s, port, page };
+}
+
+describe("apps on the wire", () => {
+  it("#6634: go only to a client that asks for them, and again after each change", async () => {
+    const s = await served();
+    const appId = s.make();
+    const older = await owner(s.port);
+    older.send({ t: "follow", stream: "shell" });
+    expect(await nextOf(older, "shell")).not.toHaveProperty("apps");
+
+    const peer = await owner(s.port);
+    peer.send({ t: "follow", stream: "shell", apps: true });
+    expect(await nextOf(peer, "shell")).toMatchObject({ apps: [{ id: appId, changed: 0 }] });
+    s.add(appId, "a");
+    expect(await nextOf(peer, "shell")).toMatchObject({ apps: [{ id: appId, changed: 1 }] });
+
+    // One that reads only another kind of bot has neither the bot nor its app.
+    const other = await owner(s.port, ["claude"]);
+    other.send({ t: "follow", stream: "shell", apps: true });
+    expect(await nextOf(other, "shell")).toMatchObject({ bots: [], apps: [] });
+    expect(await read(other, "app.get", { appId })).toMatchObject({ ok: false, reason: APP_GONE });
+  });
+
+  it("#6634: the welcome says this engine keeps them", async () => {
+    const s = await served();
+    const peer = await connect(s.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", apps: true });
+  });
+
+  it("#6634: a refused write is answered with the entry as it is now, or that it is gone", async () => {
+    const s = await served();
+    const appId = s.make();
+    s.add(appId, "a", { weight: 80 });
+    const [phone, mac] = [await owner(s.port), await owner(s.port)];
+    const set = (weight: number, was: number) => ({
+      appId,
+      ops: [{ op: "update", id: "a", set: { weight }, was: { weight: was } }],
+    });
+    expect(await command(phone, "app.write", set(85, 80))).toMatchObject({ ok: true });
+    const refused = await command(mac, "app.write", set(90, 80));
+    expect(refused).toMatchObject({
+      ...{ ok: false, kind: "app-record-changed", recordId: "a" },
+      record: { id: "a", revision: 2, values: { weight: 85 } },
+    });
+    expect(refused).not.toHaveProperty("taskId");
+    await command(phone, "app.write", { appId, ops: [{ op: "remove", id: "a", revision: 2 }] });
+    expect(await command(mac, "app.write", set(90, 80))).toMatchObject({
+      ...{ ok: false, recordId: "a", record: null },
+    });
+  });
+
+  it("#6634: no client makes or revises one, or writes as a bot or the engine", async () => {
+    const s = await served();
+    const peer = await owner(s.port);
+    for (const kind of ["app.make", "app.revise", "app.write.bot", "apps.expire"]) {
+      expect(commandScope(kind), kind).toBeUndefined();
+      expect(await command(peer, kind, {})).toMatchObject({ ok: false, reason: "unknown command" });
+    }
+    expect(readScope("app.record")).toBeUndefined();
+    expect(await read(peer, "app.record", {})).toMatchObject({ ok: false, reason: "unknown read" });
+    expect(await read(peer, "apps.removed", {})).toMatchObject({ value: { apps: [] } });
+  });
+
+  it("#6634: a device writes entries with operate, and keeps or deletes an app only with manage", async () => {
+    let credential = "";
+    const s = await served(({ db, record }) => {
+      addPerson(db, "sam");
+      credential = addDevice(record(), db, "sam", ["read", "operate", "manage"]);
+    });
+    const appId = s.make();
+    const peer = await connect(s.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    const ops = [{ op: "add", id: "a", collection: "sets", values: { exercise: "Row" } }];
+    expect(await command(peer, "app.write", { appId, ops })).toMatchObject({ ok: true });
+    expect(await command(peer, "app.remove", { appId })).toMatchObject({ ok: false });
+    expect(await read(peer, "app.records", { appId })).toMatchObject({
+      value: { records: [{ createdBy: { kind: "person", name: "sam", you: true } }] },
+    });
+    // Theirs, and so the owner is told whose it is.
+    expect(await read(await owner(s.port), "app.records", { appId })).toMatchObject({
+      value: { records: [{ createdBy: { kind: "person", name: "sam" } }] },
+    });
+  });
+
+  it("#6634: a page is kept from its own file, whatever source is sent, and its open chat is told", async () => {
+    const s = await served();
+    const text = `<!doctype html><html><body>${"Rent ".repeat(30_000)}</body></html>`;
+    const fileId = s.page(text);
+    const other = await owner(s.port);
+    other.send({ t: "follow", stream: "task", taskId: s.taskId });
+    await nextOf(other, "task.snapshot");
+    const peer = await owner(s.port);
+    const save = { taskId: s.taskId, fileId, source: "<p>Mine</p>", values: [["rent", "900"]] };
+    const saved = await command(peer, "app.save-page", save);
+    expect(saved).toMatchObject({ ok: true });
+    const appId = (saved.made as string[])[0]!;
+    expect(await read(peer, "app.source", { appId })).toEqual({
+      ...{ t: "answer", id: expect.any(String), ok: true },
+      value: { n: 1, source: text, collections: [] },
+    });
+    const { messages } = (await nextOf(other, "task.snapshot")) as { messages?: Frame[] };
+    expect(messages!.at(-1)).toMatchObject({ file: { id: fileId, app: appId } });
+    expect(await command(peer, "app.save-page", { ...save, fileId: "none" })).toMatchObject({
+      ...{ ok: false, reason: APP_NO_PAGE },
+    });
+  });
+
+  it("#6634: a source is compiled as it is read, and one that can't be says why", async () => {
+    const s = await served();
+    const appId = s.make();
+    const peer = await owner(s.port);
+    const { value } = (await read(peer, "app.source", { appId })) as { value: Frame };
+    expect(value).toMatchObject({ n: 1, collections: [{ key: "sets" }] });
+    expect(value).not.toHaveProperty("kind");
+    expect(value.source).toContain("<!doctype html>");
+    expect(value.source).not.toContain(JSX);
+    expect(await read(peer, "app.source", { appId })).toMatchObject({ value });
+    const bad = { botId: "pip", appId, kind: "jsx", source: "export default (", note: "Broken." };
+    s.ok("app.version.use", { appId, n: 1 });
+    expect(s.send("app.revise", bad).error).toBeNull();
+    expect(await read(peer, "app.source", { appId, n: 2 })).toMatchObject({
+      ...{ ok: false, reason: expect.stringContaining("Fix the JSX") },
+    });
+    expect(await read(peer, "app.source", { appId, n: 1 })).toMatchObject({ ok: true });
+  });
+});
+
+it("#6634: a removed app goes for good after 30 days, and so does an older change, with no command", async () => {
+  const s = await appSetUp();
+  const clock = manualClock();
+  const day = 24 * 60 * 60 * 1000;
+  const kept = s.make();
+  s.add(kept, "a");
+  const removed = s.make();
+  s.ok("app.remove", { appId: removed });
+  const uploads = createUploads({
+    ...{ record: s.record(), files: createFileStore(tempDir("app-files-")), sweep: () => {} },
+    ...{ home: tempDir("app-home-"), clock },
+  });
+  onTestFinished(() => uploads.close());
+  clock.advance(29 * day);
+  expect(s.read("apps.removed", {})).toMatchObject({ apps: [{ id: removed }] });
+  expect(s.activity(kept).changes).toHaveLength(1);
+  clock.advance(day + 60_000);
+  expect(s.read("apps.removed", {})).toEqual({ apps: [] });
+  expect(s.activity(kept).changes).toEqual([]);
+  expect(s.records(kept).records).toHaveLength(1);
+});
+
+it("#6634: a bot with an app stays where it is, and moves once its apps are deleted", async () => {
+  const from = await otherComputer();
+  const { receipt } = from.commit("app.make", {
+    ...{ botId: from.botId, taskId: from.chat("Lifts"), name: "Lifts", icon: "box" },
+    ...{ tint: "blue", kind: "html", source: "<p>" },
+  });
+  const home = { record: testRecord(recordPath()), botsRoot: tempDir("moved-home-") };
+  await expect(moveTo(home, from)).rejects.toThrow(HAS_APPS);
+  const drop = () =>
+    from.record.commit({
+      ...{ id: randomUUID(), kind: "move.dropped", at: 5_000 },
+      payload: { botId: from.botId },
+    }).receipt.error;
+  expect(drop()).toBe(HAS_APPS);
+  expect(from.record.view((state) => state.bot(from.botId)?.status)).toBe("ready");
+  from.commit("app.remove", { appId: receipt.made[0] });
+  expect((await moveTo({ ...home, working: true }, from)).botId).toBeTruthy();
+});

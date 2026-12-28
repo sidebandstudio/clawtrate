@@ -212,7 +212,9 @@
       lastWide = wide;
       lastHeight = height;
       ready = true;
-      tell({ height, wide });
+      // Whether a person can do something on it, so whether it can be saved as an app.
+      const controls = body.querySelector("button,input,select,textarea") !== null;
+      tell({ height, wide, controls });
     }
     // Every element's box, so the page can ask where anything is, whether it takes the pointer,
     // and the z-index of each layer it sits in. Sent only when one changed. Nodes come parent

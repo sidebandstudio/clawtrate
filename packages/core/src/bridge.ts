@@ -767,7 +767,7 @@ export type BridgeCommand =
     }
   /**
    * Allow once, deny, or a standing allow; `expiresInDays` only with
-   * `allow-always`. An approval whose text was cut is allowed only with the
+   * `allow-always`. `allow-run` is for this Mac's card alone. An approval whose text was cut is allowed only with the
    * `shownDigest` `readApprovalText` returned with its whole text.
    */
   | {
@@ -776,7 +776,7 @@ export type BridgeCommand =
       approvalId: string;
       /** Sent only by the Mac consent card that explains the installation. */
       installClawtrate?: true;
-      decision: "allow-once" | "allow-always" | "deny";
+      decision: "allow-run" | "allow-once" | "allow-always" | "deny";
       expiresInDays: number | null;
       shownDigest?: string | null;
     }
@@ -1472,6 +1472,8 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** Ends the yes one task has to the engine's Mac; its bot's own switch stays as it is. */
+  | { type: "endTaskMac"; key: string; stamp: GatewayStamp }
   /** What the bot may do on the engine's Mac (`Bot.macLevel`); refused by an engine without it. */
   | { type: "setBotMacLevel"; botId: string; level: MacLevel; stamp: GatewayStamp }
   /** On the engine: whether the person's profile goes into the bot's turns. */
@@ -2061,15 +2063,14 @@ export type BridgeCommand =
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
   /**
    * Makes a saved app of an interactive page a bot published in the task `key`, and answers with
-   * its id: the page as it is, with what a person sets on it kept in the engine (`AppDetail.values`).
+   * its id: the page as it is, under its file's name, with what is set on it kept in the engine
+   * (`AppDetail.values`), `values` first. Its file names the app from then on (`ChatFile.app`).
    */
   | {
       type: "savePageAsApp";
       key: string;
       artifactId: string;
-      name: string;
-      icon: AppIcon;
-      tint: AppTint;
+      values: PageValues;
       stamp: GatewayStamp;
     }
   | {
@@ -2528,6 +2529,7 @@ export type BridgeResultByType = {
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
+  endTaskMac: void;
   setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
@@ -3681,6 +3683,12 @@ function botTeamSettings(value: unknown): BotTeamSettings {
 }
 
 /** An app's name and look. What a name may be is the engine's to refuse. */
+function givenValues(value: unknown): PageValues {
+  const values = pageValuesOf(value);
+  if (values === null) throw new Error("invalid app values");
+  return values;
+}
+
 const appLook = ({ name, icon, tint }: Record<string, unknown>) => ({
   name: shortText(name, APP_NAME_MAX_CHARS * 2, "app name"),
   icon: oneOf(icon, APP_ICONS, "app icon"),
@@ -4825,6 +4833,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         model: configuredModel(providerId(command.provider), command.model),
         effort: id(command.effort, "effort"),
         shownEffort: command.shownEffort === null ? null : id(command.shownEffort, "effort"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "endTaskMac":
+      return {
+        type: "endTaskMac",
+        key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotMacLevel":
@@ -5994,7 +6008,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "resolveApproval": {
       const decision = command.decision;
-      if (decision !== "allow-once" && decision !== "allow-always" && decision !== "deny") {
+      if (
+        decision !== "allow-run" &&
+        decision !== "allow-once" &&
+        decision !== "allow-always" &&
+        decision !== "deny"
+      ) {
         throw new Error("invalid decision");
       }
       if (
@@ -6617,7 +6636,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "page"),
-        ...appLook(command),
+        values: givenValues(command.values),
         stamp: gatewayStampOf(command.stamp),
       };
     case "renameApp":
@@ -6645,17 +6664,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
-    case "setAppValues": {
-      const values = pageValuesOf(command.values);
-      if (values === null) throw new Error("invalid app values");
+    case "setAppValues":
       return {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
-        values,
+        values: givenValues(command.values),
         stamp: gatewayStampOf(command.stamp),
       };
-    }
     case "undoAppChange":
       return {
         type: command.type,
