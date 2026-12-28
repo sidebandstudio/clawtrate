@@ -171,6 +171,25 @@ it("#6447: a private answer typed on its card is never in this device's storage,
   await plain.close();
 });
 
+it("#5890: own words the engine refuses stay in the card's field with the reason, and a question that takes only its choices has no field", async () => {
+  const reason = "This question takes only the answers it offers. Pick one of them.";
+  const here = await app();
+  // As an app from before the mark draws it.
+  const at = await here.card(chat([asks(false)]));
+  await at.type("Coast path");
+  await at.enter();
+  await here.fails("Error", reason);
+  expect([at.fields(), at.says(reason), here.sent.length]).toEqual([["Coast path"], true, 1]);
+  expect(kept()).toContain("Coast path");
+  await at.close();
+
+  const options = [{ id: "lake", label: "Lake loop" }];
+  const request = { ...Q, ...QUESTION, options, optionsOnly: true };
+  const closed = await here.card(chat([["request.changed", request]], "t2"), { task: "t2" });
+  expect([closed.fields(), closed.says("Lake loop")]).toEqual([[], true]);
+  await closed.close();
+});
+
 it("#6447: an app opened again finds a private question open and its field empty, and says the answer never arrived only where the engine does", async () => {
   const before = await app();
   const typed = await before.card(chat([asks()]));
