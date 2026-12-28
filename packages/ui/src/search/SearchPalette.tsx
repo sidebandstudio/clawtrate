@@ -204,7 +204,7 @@ type Row = {
   /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
   drag?: { key: string; link: string };
   /** The key of the chat it is, or is in: it can be settled or deleted elsewhere. */
-  chat?: string;
+  chat?: string | undefined;
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
   exact?: true;
   /** A bot or task named by the query itself: first of all. */
