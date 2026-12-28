@@ -739,6 +739,11 @@ export type Run = {
    * otherwise.
    */
   gaveBack?: true;
+  /**
+   * On the engine, the run finished on a no to what its agent asked to do: it did nothing and said
+   * nothing after it. `you`: this person's no; `other`: someone else's of the team.
+   */
+  endedOnNo?: "you" | "other";
   /** On the engine, the engine stopped the run because it restarted while the run was working. */
   restarted?: true;
   /**

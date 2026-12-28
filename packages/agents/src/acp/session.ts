@@ -106,6 +106,11 @@ export interface StartedProgram {
    * once it was refused there, with the bot told why.
    */
   readonly openQuestion?: (id: string, callId: string) => Promise<string | undefined>;
+  /**
+   * Tells it that the person said no to the call `callId`, with the reason that lets it go on
+   * (`AcpAgent.saysNo`). It never fails: the ordinary no follows either way.
+   */
+  readonly refuse?: (id: string, callId: string) => Promise<void>;
 }
 
 /**
@@ -210,6 +215,7 @@ export class AcpSession implements AgentSession {
   #freeLimit: StartedProgram["freeLimit"];
   #rulesInForce: StartedProgram["rulesInForce"];
   #openQuestion: StartedProgram["openQuestion"];
+  #refuse: StartedProgram["refuse"];
   /** What the bot does without while it asks first, as its program said last. */
   #without: readonly AskPart[] = [];
   /** Asked once, as the first program takes up the conversation. */
@@ -284,6 +290,7 @@ export class AcpSession implements AgentSession {
     this.#freeLimit = started.freeLimit;
     this.#rulesInForce = started.rulesInForce;
     this.#openQuestion = started.openQuestion;
+    this.#refuse = started.refuse;
     this.#otherFolder = started.otherFolder;
     this.#gone = started.gone;
     this.#secrets = this.#secretsWith(started.secret);
@@ -457,6 +464,7 @@ export class AcpSession implements AgentSession {
       this.#freeLimit = freeLimit;
       this.#rulesInForce = rulesInForce;
       this.#openQuestion = openQuestion;
+      this.#refuse = started.refuse;
       this.#secrets = this.#secretsWith(secret);
       this.#rpc = this.#connect(this.#process);
       await this.#handshake();
@@ -840,9 +848,32 @@ export class AcpSession implements AgentSession {
     readonly answer: RequestAnswer;
   }): Promise<void> {
     this.#input.beforeActing?.();
-    const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    const { event, reply, refused } = this.#asks.answer(input.requestId, input.answer);
+    const turn = this.#turn;
+    const callId = refused?.toolCallId;
+    if (reply && refused && turn && callId !== undefined && this.#refuse) {
+      // Taken for good from here: it shows at once, and nothing below makes it another answer.
+      this.#emit(event);
+      return this.#sayNo(turn, reply, refused, callId, this.#refuse);
+    }
     if (reply) this.#rpc.respond(reply.id, reply.result);
     this.#emit(event);
+  }
+
+  /** The person's no: with its reason over the program's own port first, then the ordinary one. */
+  async #sayNo(
+    turn: Turn,
+    reply: { readonly id: RpcId; readonly result: unknown },
+    ask: AcpAsk,
+    callId: string,
+    refuse: NonNullable<StartedProgram["refuse"]>,
+  ): Promise<void> {
+    const rpc = this.#rpc;
+    // Until the program has it, its call may no more run than while the question was open.
+    turn.lookingUp.add(callId);
+    await refuse(this.#sessionId!, callId);
+    turn.lookingUp.delete(callId);
+    rpc.respond(reply.id, turn.stopping ? ask.cancelled : reply.result);
   }
 
   /**

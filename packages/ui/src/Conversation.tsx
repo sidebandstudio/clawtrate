@@ -43,6 +43,7 @@ import {
   saidErrorRows,
   serviceWaitId,
   starterAsk,
+  stoppedOnNoWords,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
@@ -2072,6 +2073,15 @@ function NoReplyLine({ bot }: { bot: Bot }) {
   );
 }
 
+/** In its place under a run that ended on a no to what it asked to do: what to do next. */
+function StoppedOnNoLine({ bot, by }: { bot: Bot; by: NonNullable<Run["endedOnNo"]> }) {
+  return (
+    <div className="event-line" data-testid="stopped-on-no">
+      {stoppedOnNoWords(bot.name, by)}
+    </div>
+  );
+}
+
 /** What the engine holds beyond history, laid out for the transcript. */
 type LiveParts = {
   bot: Bot;
@@ -2237,9 +2247,14 @@ export function buildLive(
           taskKey={task.key}
         />
       ),
-      ...(!quiet && unansweredMessage(run, transcript) !== null
-        ? [<NoReplyLine key={`no-reply-${run.id}`} bot={bot} />]
-        : []),
+      !quiet &&
+        (run.endedOnNo !== undefined ? (
+          <StoppedOnNoLine key={`stopped-on-no-${run.id}`} bot={bot} by={run.endedOnNo} />
+        ) : (
+          unansweredMessage(run, transcript) !== null && (
+            <NoReplyLine key={`no-reply-${run.id}`} bot={bot} />
+          )
+        )),
       <RunLine
         key={`line-${run.id}`}
         run={run}

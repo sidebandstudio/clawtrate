@@ -60,6 +60,7 @@ import {
   answerWords,
   approvalCard,
   cardId,
+  chosen,
   drawnAs,
   questionCard,
   sentFilesOf,
@@ -1238,6 +1239,38 @@ function gaveBack(
 }
 
 /**
+ * Whose no the turn finished on (`Run.endedOnNo`): its last answer declined an approval for a step
+ * of its agent's own, and no message, and no step but thinking, came after. A card its end closed
+ * was nobody's answer. None on one of the engine's own cards, whose call hears the no itself.
+ */
+function endedOnNo(
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+  messages: readonly Message[],
+): Run["endedOnNo"] {
+  if (turn.status !== "finished" || turn.stepsLeftOut === true) return undefined;
+  let no: AgentRequest | undefined;
+  for (const request of requests)
+    if (request.status === "answered" && (request.answeredAt ?? 0) >= (no?.answeredAt ?? 0))
+      no = request;
+  const at = no?.answeredAt;
+  if (no?.itemId === undefined || at === undefined) return undefined;
+  if (drawnAs(no) !== "approval" || chosen(no) !== "deny") return undefined;
+  const step = work.find((item) => item.id === no.itemId);
+  const wentOn =
+    messages.some((message) => message.turnId === turn.id && message.createdAt >= at) ||
+    work.some(
+      (item) =>
+        item.kind !== "thinking" &&
+        item.status === "completed" &&
+        item.ordinal > (step?.ordinal ?? -1),
+    );
+  if (wentOn) return undefined;
+  return no.answeredBy && !no.answeredBy.you ? "other" : "you";
+}
+
+/**
  * With a team, everyone's reactions on a message, counted, with the first others by name. Of more
  * than the state keeps, one's own stay and then the newest.
  */
@@ -1389,8 +1422,9 @@ function foldTurn(
   messaged: (item: WorkItem) => Messaged | null,
   started: (item: WorkItem) => string | null,
   sentAgain = false,
+  onNo?: Run["endedOnNo"],
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain];
+  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1399,6 +1433,7 @@ function foldTurn(
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
   return run;
@@ -1579,6 +1614,7 @@ function staticFoldOf(
           messaged,
           started,
           sentAgain,
+          endedOnNo(turn, work, reqs, record.messages),
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],
