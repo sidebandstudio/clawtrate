@@ -16,7 +16,7 @@ export const APP_WORDS = {
   openChat: "Open its chat",
   rename: "Rename",
   access: "Who can use it",
-  accessLine: "Off, a bot can't see what you keep in this app.",
+  accessLine: "A bot set to Off can't see what you keep in this app.",
   own: "Reads and changes",
   none: "Off",
   read: "Can read",
@@ -47,9 +47,6 @@ export const NEW_APP = {
 
 /** The first message of an app's task: what the person wrote, asked for as an app. */
 export const newAppRequest = (what: string) => `Make me an app: ${what.trim()}`;
-
-/** What Edit with bot starts the message box with, for the person to finish. */
-export const editWords = (name: string) => `Change the app “${name}”: `;
 
 export const deleteTitle = (name: string) => `Delete “${name}”?`;
 /** `records`: null when their number couldn't be read. */

@@ -263,9 +263,7 @@
   padding: 0 12px 8px;
 }
 
-/* The chat with an open app: beside it at the Work pane's width and edge where both fit, else over
-   it from the right (DOCK_FROM and ONE_PANE_BELOW in layout.ts are the same widths). What the chat
-   does in a narrow pane, it does by its own width here. */
+/* Below 400px for the app and 340px for the chat, the chat covers the app (layout.ts). */
 .main-pane[data-app-chat] > .conversation {
   --panel-width-live: inherit;
   container: main / inline-size;
@@ -278,7 +276,7 @@
   box-shadow: var(--shadow-pop);
 }
 
-.main-pane[data-app-chat] > .drawer-scrim {
+.main-pane[data-app-chat] > .app-chat-scrim {
   display: block;
 }
 
@@ -286,43 +284,20 @@
   display: none;
 }
 
-.app-chat-edge {
-  display: none;
-}
-
-@container main (min-width: 960px) {
+@container main (min-width: 740px) {
   .main-pane[data-app-chat] > .conversation {
     position: relative;
     inset: auto;
     flex: none;
-    width: min(
-      var(--panel-width-live, var(--panel-width)),
-      max(392px, calc(100% - var(--conversation-min)))
-    );
+    width: clamp(340px, var(--panel-width-live, var(--app-chat-width, 392px)), calc(100% - 400px));
     border-left: 1px solid var(--border);
     border-radius: 0;
     box-shadow: none;
   }
 
-  .main-pane[data-app-chat] > .drawer-scrim {
-    display: none;
-  }
-
   .app-chat-edge {
-    --panel-width-live: inherit;
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: calc(
-      min(
-          var(--panel-width-live, var(--panel-width)),
-          max(392px, calc(100% - var(--conversation-min)))
-        ) -
-        8px
-    );
+    position: relative;
     z-index: 12;
-    display: block;
-    width: 8px;
   }
 }
 
@@ -353,13 +328,13 @@
 
 .a-look-icons {
   display: grid;
-  grid-template-columns: repeat(auto-fit, 40px);
+  grid-template-columns: repeat(8, minmax(0, 40px));
   justify-content: center;
   gap: 4px;
 }
 
 .a-look-icons > .b-shape {
-  width: 40px;
+  width: 100%;
   height: 40px;
 }
 
@@ -368,17 +343,40 @@
   height: 20px;
 }
 
+.a-look .b-body {
+  container-type: inline-size;
+}
+
 [data-input="touch"] .a-look-icons {
-  grid-template-columns: repeat(auto-fit, var(--tap-min));
+  grid-template-columns: repeat(8, var(--tap-min));
+  column-gap: 0;
+}
+
+@container (width < 352px) {
+  .a-look-icons,
+  [data-input="touch"] .a-look-icons {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
 
 [data-input="touch"] .a-look-icons > .b-shape {
-  width: var(--tap-min);
   height: var(--tap-min);
 }
 
 /* A new app, and who can use one. */
-:is(.a-new, .a-access) .avatar {
+.a-new .b-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 10px;
+}
+
+.a-new .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.a-access .avatar {
   width: 34px;
   height: 34px;
 }
@@ -426,4 +424,24 @@
 
 [data-input="touch"] .a-offer .button {
   min-height: var(--tap-min);
+}
+
+.chip[data-kind="app"],
+.a-message-app {
+  --app-tile: 18px;
+}
+
+.a-message-app.button {
+  display: flex;
+  width: fit-content;
+  margin-left: auto;
+  max-width: 100%;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.a-message-app > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

@@ -1,3 +1,4 @@
+import { AppTag } from "./apps/AppChat.tsx";
 import {
   atMenuRows,
   computerOn,
@@ -867,6 +868,7 @@ export function onComposerSent(listener: (taskKey: string) => void): () => void 
 }
 
 export function Composer({
+  appId,
   bot,
   gateway,
   gatewayId,
@@ -892,6 +894,7 @@ export function Composer({
   canAnswer,
   team = null,
 }: {
+  appId?: string | undefined;
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
   gateway: string | null;
@@ -2074,7 +2077,9 @@ export function Composer({
    * refuses it, the words and files come back, ahead of anything typed since. `pastWeek`: Send
    * once anyway, past its bot's weekly limit.
    */
-  const newTasks = takesChats(bot);
+  const [removedApp, setRemovedApp] = useState<string | undefined>();
+  const app = appId !== removedApp && !handTo ? appId : undefined;
+  const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
       const home = draftHome(draftNow.current);
@@ -2517,11 +2522,13 @@ export function Composer({
             mode: how === "queue" ? "queue" : "auto",
             attachmentIds,
             ...(engine && { sendId }),
+            ...(app && { app }),
             ...engineFiles,
             ...(replies.length && { quotes: replies }),
             ...links,
           }),
         );
+        if (app) setRemovedApp(app);
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that
         // file is still the one open. A step to another file meanwhile keeps that one.
@@ -2608,6 +2615,7 @@ export function Composer({
       bot.id,
       bot.name,
       newTasks,
+      app,
       taskKey,
       draftKey,
       setText,
@@ -3843,6 +3851,15 @@ export function Composer({
                 </p>
               )}
             </div>
+          )}
+          {app && (
+            <AppTag
+              id={app}
+              onRemove={() => {
+                setRemovedApp(app);
+                focusRef.current?.focus();
+              }}
+            />
           )}
           <QuoteChips
             quotes={quotes}

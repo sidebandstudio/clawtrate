@@ -81,12 +81,16 @@ export function NewApp({
         </header>
         <div className="b-body">
           {bots.length > 1 && (
-            <SettingsRow icon={<Avatar bot={bot} />} title={NEW_APP.bot}>
+            <SettingsRow title={NEW_APP.bot}>
               <Select
                 label={NEW_APP.bot}
                 labelShown={false}
                 value={bot.id}
-                choices={bots.map((each) => ({ value: each.id, label: each.name }))}
+                choices={bots.map((each) => ({
+                  value: each.id,
+                  label: each.name,
+                  icon: <Avatar bot={each} />,
+                }))}
                 onChoose={setChosen}
               />
             </SettingsRow>

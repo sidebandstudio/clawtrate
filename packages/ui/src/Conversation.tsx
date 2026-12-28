@@ -1,3 +1,4 @@
+import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
 import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
@@ -342,6 +343,7 @@ const Turn = memo(function Turn({
       }
       data-testid={live ? "live-turn" : "transcript-turn"}
     >
+      {item.app && <AppTag id={item.app} />}
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
       {(named || item.via) && by !== null && (
@@ -2451,7 +2453,7 @@ export function Conversation({
   onTogglePanel,
   onOpenPanel,
   onBack,
-  onCloseBeside,
+  beside,
   onReload,
   onDeleteBot,
   onNewChat,
@@ -2524,7 +2526,7 @@ export function Conversation({
   onOpenPanel: () => void;
   onBack: () => void;
   /** The chat is with an open app, not a place of its own: its bar closes it. */
-  onCloseBeside?: (() => void) | undefined;
+  beside?: { id: string; close: () => void } | undefined;
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
@@ -3530,7 +3532,7 @@ export function Conversation({
     <section
       ref={sectionRef}
       className="conversation"
-      id={onCloseBeside && "app-chat"}
+      id={beside && "app-chat"}
       aria-label="Conversation"
       inert={inert}
       data-strip={strip ? "true" : undefined}
@@ -3597,13 +3599,13 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
-          {onCloseBeside ? (
+          {beside ? (
             <button
               type="button"
               className="icon-button"
               aria-label="Close chat"
               title="Close chat"
-              onClick={onCloseBeside}
+              onClick={beside.close}
             >
               <CloseIcon />
             </button>
@@ -3664,6 +3666,7 @@ export function Conversation({
             <Composer
               key={`composer:${draftScope ?? ""}:${drawn.composer}`}
               bot={bot}
+              appId={beside?.id}
               notesHost={notesHost}
               quoteWrap={connection.replyQuotes ? transcriptWrap : null}
               gateway={draftScope}

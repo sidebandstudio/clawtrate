@@ -473,7 +473,6 @@ export function PanelEdge({
   kept,
   shellRef,
   controls,
-  label = "Work pane width",
   onChange,
 }: {
   mainRef: RefObject<HTMLElement | null>;
@@ -481,7 +480,6 @@ export function PanelEdge({
   kept: { panel: number | null; reading: number | null };
   shellRef: RefObject<HTMLElement | null>;
   controls: string;
-  label?: string;
   onChange: (width: number | null) => void;
 }) {
   const mainWidth = useElementWidth(mainRef);
@@ -500,7 +498,7 @@ export function PanelEdge({
       afterKey={(now, key, shift) => panelWidthAfterKey(now, key, shift, widest)}
       shellRef={shellRef}
       controls={controls}
-      label={label}
+      label="Work pane width"
       className="panel-edge"
       testId="panel-edge"
       onChange={onChange}

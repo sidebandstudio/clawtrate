@@ -175,10 +175,10 @@ import "./bots/bots.css";
 import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
+import { AppChatEdge } from "./apps/AppChat.tsx";
 import { AppsView } from "./apps/AppsView.tsx";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
-import { editWords } from "./apps/words.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
 import { botListStamp, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
@@ -493,7 +493,7 @@ export function Shell({
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
   const drawerOpen = panelOpen && overlay && !paged && !settingsShown;
-  const appChatOver = appChat && overlay && !settingsShown;
+  const appChatOver = appChat && layout !== "split" && layout !== "docked" && !settingsShown;
   // The same once a file gives the whole window back: over all of it, the pane measures as docked.
   const drawerBack = drawerOpen || (panelOpen && workWide && drawerAfter);
   // Settings takes the keyboard from the chat it covers as it opens: a key pressed before its own
@@ -1870,46 +1870,16 @@ export function Shell({
     if (key) selection.selectTask(app.botId, key);
     else selection.selectBot(app.botId);
     if (!beside) return openDetail({ composer: true });
-    addLinkWords({
-      gatewayId: state.connection.gatewayId!,
-      taskKey: key ?? botMainConversation(app.botId, state.tasksByBot[app.botId]).key,
-      text: editWords(app.name),
-      onlyEmpty: true,
-      over: (state.apps ?? []).map((each) => editWords(each.name)),
-    });
     focusCreatedComposer.current = { botId: app.botId, target: firstTarget };
     setComposerAsks((n) => n + 1);
     setApps({ app: app.id, chat: true });
   };
   const closeAppChat = () => {
-    const app = state.apps?.find((each) => each.id === apps?.app);
-    // Left as it was put there, the start of a sentence goes with the chat.
-    if (app && taskKey && state.connection.gatewayId !== null)
-      addLinkWords({
-        gatewayId: state.connection.gatewayId,
-        taskKey,
-        text: "",
-        onlyEmpty: true,
-        over: [editWords(app.name)],
-      });
     setApps(apps && { ...apps, chat: false });
     requestAnimationFrame(() =>
       mainRef.current?.querySelector<HTMLElement>('[data-testid="app-edit"]')?.focus(),
     );
   };
-  // Over the app, the chat closes as the Work drawer does.
-  const appChatKeys = useRef(closeAppChat);
-  useLayoutEffect(() => {
-    appChatKeys.current = closeAppChat;
-  });
-  useEffect(() => {
-    if (!appChatOver || inert) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) appChatKeys.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [appChatOver, inert]);
   // A brief's routine source opens that routine; one past those the app keeps, by its bot's list.
   // A quote's hold on a task leaves it open once the chat shows it.
   const openRoutineFromBrief = (routine: { id: string; botId: string }) => {
@@ -3026,26 +2996,12 @@ export function Shell({
                   </div>
                 </PanelBoundary>
               )}
-              {appChat && docked && (
-                <div className="app-chat-edge">
-                  <PanelEdge
-                    mainRef={mainRef}
-                    reading={false}
-                    kept={{ panel: panelKept, reading: readingKept }}
-                    shellRef={shellRef}
-                    controls="app-chat"
-                    label="Chat width"
-                    onChange={keepPanelWidth}
-                  />
-                </div>
-              )}
-              {appChatOver && (
-                <button
-                  type="button"
-                  className="drawer-scrim"
-                  aria-label="Close chat"
-                  tabIndex={-1}
-                  onClick={closeAppChat}
+              {appChat && (
+                <AppChatEdge
+                  mainRef={mainRef}
+                  shellRef={shellRef}
+                  over={appChatOver}
+                  onClose={closeAppChat}
                 />
               )}
               {!paneCovered && (
@@ -3087,7 +3043,11 @@ export function Shell({
                                 onTogglePanel={togglePanel}
                                 onOpenPanel={() => setPanel(true)}
                                 onBack={backToList}
-                                onCloseBeside={appChat ? closeAppChat : undefined}
+                                beside={
+                                  apps?.chat && apps.app
+                                    ? { id: apps.app, close: closeAppChat }
+                                    : undefined
+                                }
                                 onReload={reload}
                                 onDeleteBot={askDelete}
                                 onNewChat={newChat}
