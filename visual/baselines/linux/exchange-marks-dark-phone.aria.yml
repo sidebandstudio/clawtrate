@@ -15,6 +15,8 @@
       - button "More for your message"
     - group:
       - text: Messaged Marlow · The nightly backup failed twice this week. How much room is left on the build server's disks? Replied
+      - button "Open this message in Marlow's task": Open in Marlow
+      - button "Open full exchange"
       - list:
         - listitem:
           - text: Otto sent
@@ -59,8 +61,6 @@
           - paragraph:
             - strong: 59 GB
             - text: free.
-      - button "Open this message in Marlow's task": Open in Marlow
-      - button "Open full exchange"
     - group: Messaged Marlow · Can you clear the build caches older than two weeks? Tell me how much that frees. Replied
     - group: Messaged Marlow · Thanks. Please list anything else over 10 GB that nobody has opened this year. Sent
     - button "Open this message in Marlow's task": Open in Marlow

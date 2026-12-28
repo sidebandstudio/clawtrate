@@ -69,6 +69,7 @@
       - button "More for your message"
     - group:
       - text: Messaged Marlow · Check these figures against last quarter's before I send them on. Sent
+      - button "Open this message in Marlow's task": Open in Marlow
       - list:
         - listitem:
           - text: Otto sent
@@ -85,7 +86,6 @@
         - listitem:
           - text: Marlow
           - paragraph: The conversation is in Marlow's task.
-      - button "Open this message in Marlow's task": Open in Marlow
     - group "Otto":
       - paragraph: Marlow has the report, the figures by region and the board notes.
     - toolbar "Actions for Otto's message":

@@ -70,6 +70,7 @@
       - button "More for your message"
     - group:
       - text: Messaged Marlow · Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales. Waiting for you
+      - button "Open this message in Marlow's task": Open in Marlow
       - list:
         - listitem:
           - text: Otto sent
@@ -85,7 +86,6 @@
                 - radio "Count older ones too"
             - textbox "Type your own answer"
             - button "Send this answer" [disabled]
-      - button "Open this message in Marlow's task": Open in Marlow
     - group: Messaged Pip · When can 14 Willow Lane be toured this week? Sent
     - button "Open this message in Pip's task": Open in Pip
     - group "Otto":

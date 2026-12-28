@@ -21,13 +21,13 @@
       - button "More for Otto's message"
     - group:
       - text: You messaged Marlow · How much room is left on the build server's data disk? Check before tonight's backup. Working
+      - button "Open in Marlow"
       - list:
         - listitem:
           - text: You sent
           - time: 5:13 PM
           - text: How much room is left on the build server's data disk? Check before tonight's backup.
         - listitem: Marlow · Working
-      - button "Open in Marlow"
     - status
   - button "Attach files"
   - textbox "Message Otto"

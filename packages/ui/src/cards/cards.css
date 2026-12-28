@@ -837,10 +837,20 @@
   list-style-type: disc;
 }
 
+/* What it offers, over the exchange: in reach under the line, however long the messages are. */
 .peer-line-body > .card-actions {
   row-gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.peer-line-body > .raw-panel {
+  margin: 0 0 10px;
+}
+
+.peer-line-body > .card-actions ~ .exchange:last-child > .exchange-item:last-child {
+  padding-bottom: 0;
 }
 
 /* A message no card accounts for: a line that opens. */
@@ -861,6 +871,15 @@
 
 .event-details .event-body .card-actions {
   margin-top: 10px;
+}
+
+/* A bot's own message, with what it offers over its words. */
+.event-details[data-received] .event-body .card-actions {
+  margin: 0 0 10px;
+}
+
+.event-details[data-received] .event-body .raw-panel {
+  margin: 0 0 10px;
 }
 
 /* A task a bot started (F-587): the Messaged frame, always open, so its title, brief and Open

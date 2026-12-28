@@ -179,6 +179,18 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
         onLanded={landed.end}
       />
       <div className="card peer-line-body">
+        {canOpen && (
+          <div className="card-actions">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={(event) => openTheirs(event.currentTarget)}
+            >
+              {HANDED_WORDS.open(to.name)}
+            </button>
+          </div>
+        )}
         <ol className="exchange">
           <li className="exchange-item">
             <span className="exchange-you" aria-hidden="true" />
@@ -209,18 +221,6 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
           </li>
           {cameBack}
         </ol>
-        {canOpen && (
-          <div className="card-actions">
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={(event) => openTheirs(event.currentTarget)}
-            >
-              {HANDED_WORDS.open(to.name)}
-            </button>
-          </div>
-        )}
       </div>
     </details>
   );
