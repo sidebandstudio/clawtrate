@@ -187,6 +187,20 @@ it("#6743: two files of one folder are compared from Workspace and from Changed 
     await pane.press(/^beds\.md.*Sent/);
     expect(pane.sides()).toEqual([`− beds.md, sent ${stampTime(at(5))}`, `+ ${IN("beds.md", 10)}`]);
     expect(pane.lines()).toEqual(["del Early peas", "add Peas"]);
+    await pane.press(/^Close comparison$/);
+
+    // The other way round: from the other file, the same two versions on the same sides.
+    await pane.press(/^Back/);
+    await pane.press(/^paths\.md, .*changed/);
+    await pane.press(/^Compare paths\.md with another file$/);
+    await pane.press(/^beds\.md.*In the workspace/);
+    expect(pane.sides()).toEqual([`− ${IN("beds.md", 10)}`, `+ ${IN("paths.md", 30)}`]);
+    expect(pane.lines()).toEqual(["del Peas", "add Brick"]);
+    // Back from there is the list it was opened from, with both files.
+    await pane.press(/^Close comparison$/);
+    await pane.press(/^Back/);
+    expect(pane.find(/^beds\.md, .*changed/)).toBeDefined();
+    expect(pane.find(/^paths\.md, .*changed/)).toBeDefined();
   }
 });
 

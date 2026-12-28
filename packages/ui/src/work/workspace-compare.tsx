@@ -121,8 +121,8 @@ export function useWorkspaceCompare({
     readAt.current ??= (body && paneScroller(body)?.scrollTop) ?? 0;
     setStage({ kind: "finding" });
     const content = textPhase(name, shown);
-    const kind = content && comparisonOf(content);
-    if (!content || !kind)
+    const drawnAs = content && comparisonOf(content);
+    if (!content || !drawnAs)
       return setStage({ kind: "none", words: COMPARE_WORDS.notText(name), retry: false });
     const stamp = shownStamp(bridge.getState().connection);
     const request: ArtifactRequest = {
@@ -149,9 +149,9 @@ export function useWorkspaceCompare({
     }
     if (mine !== generation.current) return;
     const others: CompareChoice[] = [
-      ...sent(request, kind),
+      ...sent(request, drawnAs),
       ...found.files
-        .filter((entry) => entry.path !== path && comparisonKind(entry.name, null) === kind)
+        .filter((entry) => entry.path !== path && comparisonKind(entry.name, null) === drawnAs)
         .map((entry) => ({
           file: {
             artifactId: null,
