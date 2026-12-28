@@ -428,6 +428,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
         await act(() => (button!.props as unknown as { onClick(): void }).onClick());
         await settled();
       },
+      /** Adds `file`, and waits for nothing but its chip. */
+      async addHeld(file: File) {
+        await act(() => attachFiles.current!([file] as unknown as FileList));
+        await settled();
+      },
       async close() {
         open.delete(tree);
         await act(() => tree.unmount());
@@ -973,6 +978,93 @@ function refusing(why: "full" | "other") {
   onTestFinished(() => spy.mockRestore());
   return { takes: (how: typeof store = store) => void spy.mockImplementation(how) };
 }
+
+describe("#6574: a new file that is still being saved", () => {
+  const { store } = WindowFiles.prototype;
+  /** A file whose bytes come once the test says so, and a disk that takes it once told. */
+  function held(name = "plan.txt", words = "Rows one to four") {
+    const [read, write] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const file = new File([words], name, { type: "text/plain" });
+    const { arrayBuffer } = file;
+    file.arrayBuffer = () => read.promise.then(() => arrayBuffer.call(file));
+    const spy = vi.spyOn(WindowFiles.prototype, "store").mockImplementation(async function (
+      this: WindowFiles,
+      ids,
+    ) {
+      await write.promise;
+      return store.call(this, ids);
+    });
+    onTestFinished(() => spy.mockRestore());
+    return { file, read, write, writing: () => spy.mock.calls.length > 0 };
+  }
+
+  it("#6574: says so while it is read and while it is written, and no more once a restart has it", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const first = await start(engine, dir);
+    const at = await first.chat();
+    const { file, read, write, writing } = held();
+    await at.addHeld(file);
+    expect(at.chips()).toEqual(["plan.txtSaving…"]);
+    expect([at.busy(), at.loses(), first.files()[0]!.info]).toEqual([1, 1, null]);
+
+    read.resolve();
+    await waitUntil(writing, "the disk write started");
+    // The app holds it now, and it could be sent. The disk has nothing yet.
+    expect(first.files()[0]!.info).not.toBe(null);
+    expect(inFolder(dir)).toEqual([]);
+    expect(at.chips()).toEqual(["plan.txtSaving…"]);
+    expect([at.busy(), at.loses()]).toEqual([1, 1]);
+
+    write.resolve();
+    await waitUntil(() => at.busy() === 0, "it saved");
+    expect(at.chips()).toEqual(["plan.txt16 B"]);
+    expect([inFolder(dir).length, at.loses()]).toEqual([1, 0]);
+    await first.quit();
+
+    const next = await start(engine, dir);
+    const back = await next.chat();
+    expect(back.chips()).toEqual(["plan.txt16 B"]);
+    await back.press();
+    expect(next.sent).toEqual([{ text: "", files: ["Rows one to four"] }]);
+    await next.quit();
+  });
+
+  it("#6574: gives way to what went wrong, when its bytes can't be read or the disk is full", async () => {
+    const app = await start(engineId(), folder(), "MacIntel");
+    const at = await app.chat();
+    const lost = held("lost.txt");
+    await at.addHeld(lost.file);
+    expect(at.chips()).toEqual(["lost.txtSaving…"]);
+    lost.read.reject(new Error("It could not be read."));
+    await waitUntil(() => at.busy() === 0, "the read refused");
+    expect(at.chips()).toEqual(["lost.txtIt could not be read."]);
+
+    const full = held("full.txt");
+    await at.addHeld(full.file);
+    full.read.resolve();
+    await waitUntil(full.writing, "the disk write started");
+    expect(at.chips()[1]).toBe("full.txtSaving…");
+    disk.full = true;
+    full.write.resolve();
+    await waitUntil(() => at.busy() === 0, "the disk full");
+    expect(at.chips()[1]).toBe(`full.txt${CLOSES} This Mac is full.`);
+    await app.quit();
+  });
+
+  it("#6574: is never said of one added beside a secret, which isn't saved", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat("t1", asking(true));
+    const { file, read } = held("key.txt", "made-up-gate-key");
+    await at.addHeld(file);
+    expect([at.chips(), at.busy()]).toEqual([["key.txt16 B"], 1]);
+    read.resolve();
+    await waitUntil(() => at.chips()[0]!.includes(CLOSES), "that it won't be kept");
+    expect(at.chips()[0]).not.toContain("Saving…");
+    expect(inFolder(dir)).toEqual([]);
+    await app.quit();
+  });
+});
 
 for (const [why, platform, note] of [
   ["full", "MacIntel", `${CLOSES} This Mac is full.`],

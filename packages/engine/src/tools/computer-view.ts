@@ -5,7 +5,6 @@ import {
   macTime,
   type ComputerHost,
   type ComputerPreview,
-  type ComputerResult,
   type ComputerSession,
 } from "../computer.ts";
 import type { DirectCall } from "../server.ts";
@@ -52,10 +51,13 @@ export const VIEW_UNAVAILABLE_CALLERS: Readonly<Record<string, DirectCall>> = {
 /** One pause for the entire Mac. Only the paired socket and view that took it may send input. */
 export function computerView(
   host: Pick<ComputerHost, "preview" | "controller" | "installation"> | null,
-  pause: () => Promise<ComputerResult> | undefined,
+  /** Resolves once nothing more of the bot's can reach the Mac. */
+  pause: () => Promise<unknown> | undefined,
   activity?: ReturnType<typeof computerActivity>,
   /** What a sentence calls the engine's computer now. */
   name?: () => string | undefined,
+  /** Told each time `paused` may answer otherwise. */
+  changed?: () => void,
 ) {
   let held: Hold | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,6 +68,8 @@ export function computerView(
   });
   let session: ReturnType<typeof views> | undefined = views();
   const stoppedTurns = new Map<string, string>();
+  /** What the view, the bot's task and the menu bar all say: someone has control now. */
+  const paused = () => !!held && (held.ready || held.transferring);
 
   function retire(remote: Remote) {
     remote.socket.removeEventListener("abort", release);
@@ -81,6 +85,7 @@ export function computerView(
     if (last.remote) retire(last.remote);
     activity?.control(undefined);
     last.stop.abort();
+    changed?.();
   }
   function renew() {
     clearTimeout(timer);
@@ -118,7 +123,8 @@ export function computerView(
       const hold: Hold = {
         stop: held?.stop ?? new AbortController(),
         ready: false,
-        transferring: !!held,
+        // From someone who has it. One still waiting for the bot to stop has nothing to pass on.
+        transferring: paused(),
       };
       if (paired) {
         const last = live.get(socket);
@@ -154,8 +160,8 @@ export function computerView(
       }
       held = hold;
       try {
-        // Stop new bot input before waiting for the one atomic action already sent to the Mac.
-        await pause()?.catch(() => undefined);
+        // `held` stops new bot input. This ends what is on its way, and waits until the Mac has.
+        await pause();
         if (held !== hold) return refused;
         if (hold.remote) {
           // Bind this driver's pixel coordinates once. Keep only the size. Subsequent frames
@@ -172,6 +178,7 @@ export function computerView(
         hold.ready = true;
         activity?.control(hold.remote?.socket);
         if (held !== hold) return refused;
+        changed?.();
         return { value: true };
       } finally {
         if (held === hold && !hold.ready) release();
@@ -230,7 +237,7 @@ export function computerView(
       if (before?.remote && before === held && frame.status !== "frame") release();
       const remote = held?.remote;
       const mine = remote?.socket === socket && matches(remote, payload);
-      const paused = !!held && (held.ready || held.transferring);
+      const control = paused();
       const lost = displaced.get(socket);
       let frameId: string | undefined;
       if (
@@ -257,8 +264,8 @@ export function computerView(
         value: {
           ...frame,
           working: working(taskId),
-          control: paused,
-          ...(paused && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
+          control,
+          ...(control && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
           ...(lost && full && matches(lost, payload) && { taken: true }),
           // The viewer counts from its own request, which can be later than capture start.
           ...(frameId && { frameId, validForMs: Math.floor(until - requested) }),
@@ -328,6 +335,7 @@ export function computerView(
       session ??= views();
     },
     held: () => held?.stop.signal,
+    paused,
     end(taskId: string | null, turnId: unknown) {
       if (!taskId) return;
       if (turnId === undefined && held?.remote?.taskId === taskId) release();

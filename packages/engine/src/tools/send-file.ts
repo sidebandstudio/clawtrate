@@ -217,7 +217,7 @@ export function deliver(
           each.name === name &&
           each.hash === same &&
           each.type === type &&
-          (!page || each.updates === revises),
+          (!page || (each.updates === revises && each.app === app)),
       );
   });
   // Its row names no file: the file stays shown once, where the earlier attempt sent it.

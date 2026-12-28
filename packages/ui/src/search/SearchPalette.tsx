@@ -107,6 +107,8 @@ import {
   wholeReply,
   searchPlace,
 } from "./rules.ts";
+import { AppTile } from "../apps/AppTile.tsx";
+import { keptApps } from "../apps/nav.ts";
 import { useChangedChats } from "./changed-chats.ts";
 import "./search.css";
 
@@ -115,6 +117,7 @@ export type SearchTarget =
   /** The list of keyboard shortcuts, at the keys that zoom. */
   | { kind: "zoom-shortcuts" }
   | { kind: "bot"; botId: string }
+  | { kind: "app"; id: string }
   | { kind: "task"; botId: string; key: string; latest?: true }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
@@ -185,6 +188,7 @@ type Row = {
   key: string;
   kind:
     | "bot"
+    | "app"
     | "task"
     | "message"
     | "file"
@@ -1377,6 +1381,29 @@ export function SearchPalette({
       searching: false,
     });
 
+    const appRows: Row[] = keptApps(state.apps ?? [])
+      .filter((app) => findIn(app.name, query))
+      .map((app) => ({
+        key: `app:${app.id}`,
+        kind: "app",
+        name: `App ${app.name}, ${botName(app.botId)}`,
+        lead: <AppTile icon={app.icon} tint={app.tint} />,
+        first: <Marked text={app.name} query={query} />,
+        second: botName(app.botId),
+        hint: "Open",
+        ...nameRank(app.name, query),
+        open: () => onOpen({ kind: "app", id: app.id }),
+      }));
+    out.push({
+      id: "apps",
+      name: "Apps",
+      count: appRows.length,
+      lines: [],
+      sections: [{ line: null, rows: rankRows(appRows) }],
+      actions: [],
+      searching: false,
+    });
+
     const taskRows: Row[] = tasks
       .filter((task) => findIn(task.title, query))
       .map((task: Task) => {
@@ -1941,6 +1968,7 @@ export function SearchPalette({
     side,
     shortcut,
     listedBotsNow,
+    state.apps,
     state.discovery,
     state.connection.engine,
     state.people,
@@ -2379,7 +2407,9 @@ export function SearchPalette({
                 ? "Filter themes"
                 : routinesAsked
                   ? SEARCH_WORDS.placeholder
-                  : SEARCH_WORDS.placeholderOnEngine
+                  : state.connection.apps
+                    ? SEARCH_WORDS.placeholderWithApps
+                    : SEARCH_WORDS.placeholderOnEngine
             }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"

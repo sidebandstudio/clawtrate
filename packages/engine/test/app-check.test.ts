@@ -273,20 +273,21 @@ it.skipIf(!browserPath())(
 );
 
 it.skipIf(!browserPath())(
-  "#6634: a daily app left open repaints on the new local day without losing the draft",
+  "#6634: a memoized daily app left open repaints on the new local day without losing the draft",
   { timeout: 60_000 },
   async () => {
     const result = await looked(
       "jsx",
       `import {useState} from "react";
       import {today} from "clawtrate/app";
-      export default function App() {
+      export default React.memo(function App({day: own = new Date()}) {
+        own.getDay();
         const [text, set] = useState("");
         const [saved, save] = useState("");
         const day = today();
         return <main><p>{day}</p><label>Drink name<input value={text} onChange={e => set(e.target.value)} /></label>
           <button onClick={() => save(text + " on " + day)}>Log</button><p>{saved}</p></main>
-      }`,
+      });`,
       {
         check: `await fill("DrinkName", "Water");
         globalThis.Date = class extends Date {
@@ -537,14 +538,14 @@ it.skipIf(!browserPath())(
     const look = { width: 360, height: 780, dark: false };
     const frame = `<script>
       const tell = data => parent.postMessage({clawtratePage:true,...data},"*");
-      const change = (n, weight) => tell({height:80,appWrite:{n,ops:[
+      const change = (n, weight) => tell({appWrite:{n,ops:[
         {op:"update",id:"row",set:{weight},seen:{weight:null}}
       ]}});
       onmessage = ({data:{appReply,inspectPage}}) => {
         if (inspectPage) tell({inspected:[]});
         if (!appReply) return;
         if (appReply.n === 1 && !appReply.error) change(2,200);
-        else if (appReply.n === 2 && appReply.error) tell({log:"app-check-completed"});
+        else if (appReply.n === 2 && appReply.error) tell({height:80});
         else tell({error:"The host rejected the first write or accepted the stale edit."});
       };
       change(1,185);
@@ -554,7 +555,7 @@ it.skipIf(!browserPath())(
         check.host,
         {
           frame,
-          views: [{ ...look, x: 0, y: 0, probed: true }],
+          views: [{ ...look, x: 0, y: 0 }],
           collections: SETS,
           canvas: { light: "#ffffff" },
           records: [{ id: "row", collection: "sets", values: { exercise: "Row" } }],
@@ -564,5 +565,124 @@ it.skipIf(!browserPath())(
     );
     expect(result.errors).toEqual([]);
     expect(result.writes).toHaveLength(1);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: an app log cannot finish a probe that is still running",
+  { timeout: 60000 },
+  async () => {
+    const result = await looked(
+      "html",
+      '<p>Ready</p><script>console.log("app-check-completed")</script>',
+      {
+        check: 'await new Promise(resolve=>setTimeout(resolve,800)); throw Error("Probe failed");',
+      },
+    );
+    expect(result.problems.join()).toContain("Probe failed");
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: an input button has its value as its name",
+  { timeout: 60000 },
+  async () => {
+    const result = await looked(
+      "html",
+      '<input type="button" value="Save" style="height:44px;font-size:16px">',
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: the check names and presses native input buttons by value",
+  { timeout: 60000 },
+  async () => {
+    const result = await looked(
+      "html",
+      `<input type="button" value="Save" style="height:44px;font-size:16px"><p>Ready</p>
+    <script>document.querySelector("input").onclick = () => document.querySelector("p").textContent = "Done"</script>`,
+      { check: 'await press("Save"); await see("Done");' },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: pressing a radio in a check clears only its group before the click",
+  { timeout: 60000 },
+  async () => {
+    const result = await looked(
+      "html",
+      `<style>label{display:block;height:44px}</style><label><input type="radio" name="one" checked>First</label>
+    <label><input type="radio" name="one">Second</label><label><input type="radio" name="two" checked>Other</label>
+    <form><label><input type="radio" name="one" checked>Elsewhere</label></form>`,
+      {
+        check: `const radios = [...document.querySelectorAll("input")];
+    let state;
+    radios[1].onclick=()=>state=radios.map(r=>r.checked).join();
+    await press("Second");
+    if(state!=="false,true,true,true") throw Error("Selection: "+state);`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: submit defaults follow cancellation, even when propagation stops",
+  { timeout: 60000 },
+  async () => {
+    const result = await looked(
+      "html",
+      `<style>input,button{font-size:16px;height:44px}</style><form><label>Name<input></label><button>Save</button></form>`,
+      {
+        check: `let sent=0;
+    const button=document.querySelector("button");
+    document.addEventListener("submit",()=>sent++);
+    document.addEventListener("click",e=>e.preventDefault(),{once:true});
+    await press("Save");
+    if(sent) throw Error("Submitted before cancellation");
+    button.addEventListener("click",e=>e.stopPropagation());
+    await press("Save");
+    if(sent!==1) throw Error("Stopping propagation cancelled submit");
+    document.addEventListener("keydown",e=>e.preventDefault());
+    document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+    if(sent!==1) throw Error("Cancelled Enter submitted");`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: Enter never presses Save where it is disabled, or from another button",
+  { timeout: 60000 },
+  async () => {
+    const result = await looked(
+      "html",
+      `<style>input,button{font-size:16px;height:44px}</style><form><label>Name<input></label><fieldset><button disabled>Save</button></fieldset></form>`,
+      {
+        check: `let clicked=false;
+    document.querySelector("button").onclick=()=>clicked=true;
+    const enter=()=>document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
+    enter();
+    const save=document.querySelector("button");
+    save.removeAttribute("disabled");
+    const set=document.querySelector("fieldset");
+    set.setAttribute("disabled","");
+    enter();
+    if(clicked) throw Error("Clicked disabled button");
+    set.removeAttribute("disabled");
+    document.querySelector("input").type="button";
+    enter();
+    if(clicked) throw Error("Pressed Save from another button");
+    document.querySelector("input").type="text";
+    enter();
+    if(!clicked) throw Error("Enter pressed nothing");`,
+      },
+    );
+    expect(result.problems).toEqual([]);
   },
 );

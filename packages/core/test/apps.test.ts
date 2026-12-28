@@ -55,6 +55,8 @@ describe("apps", () => {
   });
 
   it("#6634: the bridge refuses an icon, a colour and a level that there are none of", () => {
+    const tint = { type: "renameApp", appId: "a", tint: "green", stamp };
+    expect(parseBridgeCommand(tint)).toEqual(tint);
     const rename = { type: "renameApp", appId: "a", name: "Gym", icon: "dumbbell", tint: "blue" };
     expect(parseBridgeCommand({ ...rename, stamp })).toEqual({ ...rename, stamp });
     expect(() => parseBridgeCommand({ ...rename, icon: "skull", stamp })).toThrow();

@@ -140,12 +140,11 @@ export function withoutSent(key: string, words: string): string {
   return rest.replace(/^\s+/, "");
 }
 
+/** Whether the browser keeps this page's own words for `key`: not another window's, nor older ones. */
+export const keepsOwn = (key: string): boolean =>
+  keptDraft(key) === both(earlierWords(key), isSecretDraft(key) ? "" : readDraft(key));
 /** What the browser keeps for `key` that isn't this page's own: another window's words. */
-export function othersWords(key: string): string {
-  const kept = keptDraft(key);
-  const own = isSecretDraft(key) ? "" : readDraft(key);
-  return kept === both(earlierWords(key), own) ? "" : kept;
-}
+export const othersWords = (key: string): string => (keepsOwn(key) ? "" : keptDraft(key));
 /** Whether the secret answer in the box of `key` stands beside something else. */
 export const isMixed = (key: string): boolean => secretAt(key)?.stood.includes(true) === true;
 /** `words` are never put in with the secret answer of `key`: they are set aside for its box. */

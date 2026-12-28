@@ -26,6 +26,7 @@ import {
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
+  hasAskRule,
   askHolds,
   type AskOffer,
   askRows,
@@ -345,7 +346,9 @@ export function BotRules({
       {bot.allowed !== undefined && (
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
-          <p className="b-hint">{allowedLead(name, bot.permissions !== "full", decides)}</p>
+          <p className="b-hint">
+            {allowedLead(name, bot.permissions !== "full", decides, hasAskRule(bot))}
+          </p>
           <AllowedList
             bot={bot}
             label={ALLOWED_LABEL}

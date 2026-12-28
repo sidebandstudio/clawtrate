@@ -882,9 +882,9 @@ export const TASK_READERS: Record<string, Reader> = {
     const last = waiting[0] ?? null;
     const summary = { count: waiting.length, last };
     if (last === null || last !== messageId) return { value: summary };
-    const { id, text, files, links, quotes, createdAt, commandId } = state.message(last)!;
-    const message = { id, text, files, links, quotes, createdAt, commandId };
-    return { value: { ...summary, message } };
+    const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
+    const said = { id, text, files, links, quotes, createdAt, commandId };
+    return { value: { ...summary, message: { ...said, ...(app && { app }) } } };
   },
 
   "task.history"(db, payload) {

@@ -292,20 +292,26 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const allowedLead = (name: string, asks = true, decides?: string) =>
-  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name)}`;
-/** Said once one is removed. */
-export const allowedRemoved = (name: string, asks: boolean, decides?: string) =>
+export const allowedLead = (name: string, asks = true, decides?: string, ruled = false) =>
+  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
+/** Said once one is removed. `ruled`: the bot has a rule to ask (`hasAskRule`). */
+export const allowedRemoved = (name: string, asks: boolean, decides?: string, ruled = false) =>
   decides !== undefined
     ? "Removed"
     : asks
       ? `${name} asks again next time`
-      : `Removed. ${neverAsks(name)}`;
+      : `Removed. ${neverAsks(name, ruled)}`;
 /** For a bot on `agent`, which decides by itself when it asks: what is allowed here doesn't count there. */
 export const allowedDecides = (agent: string) =>
   `${programOf(agent)} decides by itself when it asks, whatever is on this list.`;
-/** A bot with Ask before changes off, whatever is on its list. */
-const neverAsks = (name: string) => `${name} never asks: Ask before changes is off.`;
+/** A bot with Ask before changes off, whatever is on its list. With a rule to ask, it may still ask. */
+const neverAsks = (name: string, ruled: boolean) =>
+  ruled
+    ? `Ask before changes is off for ${name}. A rule can still make it ask.`
+    : `${name} never asks: Ask before changes is off.`;
+/** Whether the bot asks before each use of something, also with Ask before changes off. */
+export const hasAskRule = ({ askFirst }: Pick<Bot, "askFirst">): boolean =>
+  askFirst !== undefined && askFirst.length > 0;
 
 /** Characters of a command a sentence names; Details and Rules show the whole. */
 const SAID_COMMAND_CHARS = 60;
@@ -358,13 +364,18 @@ export const allowedOnlyOn = (computer: string | undefined): string =>
 /**
  * Settings › Allowed without asking, over every bot's: with several computers, of which one, and
  * what Remove does where a row has it. With `kept`, the page also lists what a program kept, where
- * another rule may still allow the same, so it says which ones it is about.
+ * another rule may still allow the same, so it says which ones it is about. `ruled`: a bot listed has
+ * Ask before changes off and a rule to ask, so whether it asks again isn't said.
  */
 export const allowedPageLead = (
   computer: string | undefined,
-  { kept = false, removes = true }: { kept?: boolean; removes?: boolean } = {},
+  {
+    kept = false,
+    removes = true,
+    ruled = false,
+  }: { kept?: boolean; removes?: boolean; ruled?: boolean } = {},
 ): string =>
-  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}.${removes ? " Remove one and that bot asks again." : ""}`;
+  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}.${removes ? (ruled ? " Remove one to take back that answer." : " Remove one and that bot asks again.") : ""}`;
 export const ALLOWED_NONE = "Nothing yet. When you answer Always allow, it shows here.";
 
 /** Under a bot's rows, for an agent program that may keep an "always" of its own from before. */
@@ -409,14 +420,18 @@ export const macRowTitle = (computer: string, level?: "control" | "view"): strin
 /**
  * The line for bots with Ask before changes off, whose names a screen draws as links: how many are
  * named, what stands before each, and what follows the last. "Pip and Otto never ask: Ask before
- * changes is off for them."
+ * changes is off for them." `ruled`: they have a rule to ask, which is never said away.
  */
-export function neverAskWords(names: readonly string[]): {
+export function neverAskWords(
+  names: readonly string[],
+  ruled = false,
+): {
   named: number;
   between: string[];
   after: string;
 } {
-  if (names.length === 1)
+  const one = names.length === 1;
+  if (one && !ruled)
     return { named: 1, between: [""], after: " never asks: Ask before changes is off." };
   const named = names.length > 3 ? 2 : names.length;
   const more = names.length - named;
@@ -424,8 +439,16 @@ export function neverAskWords(names: readonly string[]): {
     named,
     between: names
       .slice(0, named)
-      .map((_, at) => (at === 0 ? "" : at === names.length - 1 ? " and " : ", ")),
-    after: `${more > 0 ? ` and ${more} more` : ""} never ask: Ask before changes is off for them.`,
+      .map((_, at) =>
+        at === 0
+          ? ruled
+            ? "Ask before changes is off for "
+            : ""
+          : at === names.length - 1
+            ? " and "
+            : ", ",
+      ),
+    after: `${more > 0 ? ` and ${more} more` : ""}${ruled ? `. A rule can still make ${one ? "it" : "them"} ask.` : " never ask: Ask before changes is off for them."}`,
   };
 }
 

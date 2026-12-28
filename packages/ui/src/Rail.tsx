@@ -1175,6 +1175,8 @@ export const Rail = memo(function Rail({
   routinesOpen = false,
   onOpenRoutines,
   onOpenRoutineRun,
+  apps,
+  appsOpen = false,
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
@@ -1253,6 +1255,10 @@ export const Rail = memo(function Rail({
   /** List every routine's latest run under its bot, not only a failed one: with "Show sessions from other tools" on (F-563). */
   showRoutineRuns?: boolean;
   routinesOpen?: boolean;
+  /** Its Apps rows, above Routines, on an engine that keeps apps. */
+  apps?: ReactNode;
+  /** Apps covers the conversation, as Routines does. */
+  appsOpen?: boolean;
   onOpenRoutines?: () => void;
   /** Open a routine's run that started at `runAt`, or the routine itself (`null`) while it runs. */
   onOpenRoutineRun?: (id: string, runAt: number | null) => void;
@@ -1432,7 +1438,7 @@ export const Rail = memo(function Rail({
     dot !== "connected" && dot !== "busy",
   );
   const footQuiet = settings && engineAt !== null && !news;
-  const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
+  const onScreenKey = routinesOpen || appsOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
 
@@ -2206,8 +2212,8 @@ export const Rail = memo(function Rail({
   // move to the previous or next bot. The drawer, while open, keeps them out.
   useEffect(() => {
     const open = (bot: Bot) => {
-      // Routines covers the conversation: the selected bot's is not on screen yet.
-      if (bot === selection.bot && !routinesOpen) return;
+      // Routines or Apps covers the conversation: the selected bot's is not on screen yet.
+      if (bot === selection.bot && !routinesOpen && !appsOpen) return;
       if (homes.get(bot)?.connected === false) return;
       const inList = listRef.current?.contains(document.activeElement) ?? false;
       resume(bot, true);
@@ -2263,7 +2269,7 @@ export const Rail = memo(function Rail({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- newTask reads the latest render's state
-  }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen]);
+  }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
@@ -3845,6 +3851,7 @@ export const Rail = memo(function Rail({
         : // Beside a sidebar of pictures there is one place: a notice that goes by itself is first.
           !(pictures && runner.notice) && linkLine}
       {notice}
+      {!settings && apps}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">
           {connection.engine === true && connection.botTeams === true && (

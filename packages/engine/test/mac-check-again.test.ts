@@ -120,6 +120,17 @@ async function studio(
     begin: (of = taskId) =>
       made(me, "message.send", { taskId: of, text: "Write a note in TextEdit" }),
     another: () => made(me, "task.create", { botId, title: "List" }),
+    /** Someone takes control of the Mac or gives it back, on a connection of their own. */
+    control: async (take: boolean) =>
+      send(await owner(engine.port), "call", "computer.control", { take }),
+    /** What a device that connects now is told of the task's use of the Mac. */
+    row: async (of = taskId) => {
+      const peer = await owner(engine.port);
+      peer.send({ t: "follow", stream: "shell" });
+      const { tasks } = await until(peer, (frame) => frame.t === "shell");
+      const { usesMac, macPaused, macWaits } = (tasks as Frame[]).find(({ id }) => id === of)!;
+      return { usesMac, macPaused, macWaits };
+    },
   };
 }
 
@@ -589,12 +600,107 @@ it("#6630: after Not now the rest of that run stays off the Mac, though another 
   expect(did("screenshot")).toHaveLength(1);
 });
 
+const preview = async () => ({ status: "frame", jpeg: "example" }) as const;
+const OFF_THE_MAC = { usesMac: undefined, macPaused: undefined, macWaits: undefined };
+const PAUSED = { usesMac: true, macPaused: true, macWaits: true };
+
+it("#6630: a task that takes the Mac back while someone has control is paused, and looks only once control is back", async () => {
+  const { mac, host, did } = lockedMac("picture");
+  const s = await studio({ ...host, preview }, true);
+  await s.begin();
+  const first = await s.waiting(1);
+  mac.locked = false;
+  expect(await s.control(true)).toMatchObject({ value: true });
+  // It waits for a person at its request, not for control.
+  expect(await s.row()).toEqual(OFF_THE_MAC);
+  const pictures = did("screenshot").length;
+  expect(await s.press(s.me, first, lookAgain(first))).toMatchObject({ ok: true });
+  await vi.waitFor(async () => expect(await s.row()).toEqual(PAUSED));
+  expect(did("screenshot")).toHaveLength(pictures);
+  await s.control(false);
+  expect(await s.said()).toBe(SAW);
+  expect(did("screenshot")).toHaveLength(pictures + 1);
+  expect(await s.row()).toEqual(OFF_THE_MAC);
+});
+
+it.each(["Stop", "access turned off"] as const)(
+  "#6630: %s once a task has the Mac back and is paused ends it with no picture, and control stays taken",
+  async (how) => {
+    const { mac, host, did } = lockedMac("picture");
+    const s = await studio({ ...host, preview }, true);
+    const other = await s.another();
+    await s.begin();
+    const first = await s.waiting(1);
+    mac.locked = false;
+    await s.control(true);
+    await s.press(s.me, first, lookAgain(first));
+    await vi.waitFor(async () => expect(await s.row()).toEqual(PAUSED));
+    const pictures = did("screenshot").length;
+    const access = (on: boolean) => send(s.me, "call", "computer.set", { botId: s.botId, on });
+    if (how === "Stop") await send(s.me, "command", "turn.stop", { turnId: first.turnId });
+    else await access(false);
+    await s.said();
+    expect(await s.row()).toEqual(OFF_THE_MAC);
+    if (how === "access turned off") await access(true);
+    // Whoever is next waits for the same control.
+    await s.begin(other);
+    await vi.waitFor(async () => expect(await s.row(other)).toEqual(PAUSED));
+    expect(did("screenshot")).toHaveLength(pictures);
+    await s.control(false);
+    expect(await s.said(other)).toBe(SAW);
+    expect(did("screenshot")).toHaveLength(pictures + 1);
+  },
+);
+
+it.each(["Stop", "Not now"] as const)(
+  "#6630: %s in a waiting task leaves Take control to wait until another task's typing has ended",
+  async (how) => {
+    const { mac, host, perform, did } = lockedMac("picture");
+    const s = await studio({ ...host, preview }, true, [
+      { action: "screenshot" },
+      { action: "type", text: "Some words" },
+    ]);
+    const other = await s.another();
+    await s.begin();
+    const first = await s.waiting(1);
+    mac.locked = false;
+    const act = perform.getMockImplementation()!;
+    const stopped = Promise.withResolvers<ComputerResult>();
+    perform.mockImplementation((action, signal) => {
+      if (action.action === "check") return stopped.promise;
+      if (action.action !== "type") return act(action, signal);
+      return new Promise((resolve) =>
+        signal.addEventListener("abort", () => resolve({ status: "failed" }), { once: true }),
+      );
+    });
+    await s.begin(other);
+    await vi.waitFor(() => expect(did("type")).toHaveLength(1));
+    const closed = vi.mocked(host.close).mock.calls.length;
+    let answer: Frame | undefined;
+    const taking = s.control(true).then((frame) => (answer = frame));
+    await vi.waitFor(() => expect(did("check")).toHaveLength(1));
+    // The typing was told to end and the Mac hasn't said so. The waiting task changes none of it.
+    expect(await s.press(s.me, first, lookAgain(first))).toMatchObject(IN_USE);
+    if (how === "Stop") await send(s.me, "command", "turn.stop", { turnId: first.turnId });
+    else expect(await s.press(s.me, first, NOT_NOW)).toMatchObject({ ok: true });
+    await s.said();
+    expect(host.close).toHaveBeenCalledTimes(closed);
+    expect(perform.mock.lastCall![1].aborted).toBe(false);
+    expect(answer).toBeUndefined();
+    expect((await s.row(other)).macPaused).toBeUndefined();
+    stopped.resolve({ status: "ready" });
+    expect(await taking).toMatchObject({ value: true });
+    expect(await s.row(other)).toEqual(PAUSED);
+    expect(await s.row()).toEqual(OFF_THE_MAC);
+    await s.control(false);
+    expect(await s.said(other)).toContain("Control returned.");
+    expect(did("type")).toHaveLength(1);
+  },
+);
+
 it("#6630: Stop from a viewer of the waiting task ends its request", async () => {
   const { host, activity } = lockedMac("picture");
-  const s = await studio(
-    { ...host, preview: async () => ({ status: "frame", jpeg: "example" }) },
-    true,
-  );
+  const s = await studio({ ...host, preview }, true);
   await s.begin();
   const first = await s.waiting(1);
   await send(s.me, "call", "computer.view", { taskId: s.taskId, view: "own", full: false });

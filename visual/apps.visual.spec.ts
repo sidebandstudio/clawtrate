@@ -72,8 +72,11 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
       await expect(page).toHaveScreenshot(`app-chat-dark-${size.name}.png`);
       await card.getByRole("button", { name: "Save to Apps" }).click();
       await expect(card.getByRole("button", { name: "Save to Apps" })).toHaveCount(0);
-      await expect(card.getByRole("status").first()).toHaveText("In Apps");
       expect((await sent(page)).map(({ type }) => type)).toEqual(["writeApp", "saveApp"]);
+      await card.getByRole("button", { name: "Open in Apps" }).click();
+      await expect(
+        page.getByTestId("apps-view").getByRole("heading", { name: "Workouts" }),
+      ).toBeVisible();
     });
   });
 

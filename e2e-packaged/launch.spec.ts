@@ -1321,7 +1321,7 @@ test("#5901: a long start shows the small window first, then a chat with every r
   );
 });
 
-test("#6134: files added to a message are there after a quit and after a forced end, and go with it", async () => {
+test("#6134: a message's words and files are there after a quit and after a forced end, and go with it", async () => {
   test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
   test.setTimeout(240_000);
   const dir = realpathSync.native(
@@ -1344,16 +1344,37 @@ test("#6134: files added to a message are there after a quit and after a forced 
       .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
       .click({ timeout: 30_000 });
   };
-  /** Opens the bot's chat, whose box holds the words and both files, none said to be lost. */
-  const whole = async (shown: Page) => {
+  const chips = (shown: Page) => shown.locator(".composer .attachments .chip");
+  /**
+   * What the page keeps, for a failure to say (#6853): how many entries there are, the name and
+   * length of each of a draft, and the file chips. Never the words.
+   */
+  const kept = async (shown: Page) => ({
+    ...(await shown.evaluate(() => {
+      const names = Array.from(
+        { length: localStorage.length },
+        (_, at) => localStorage.key(at) ?? "",
+      );
+      const drafts = names.filter((name) => name.startsWith("clawtrate.draft"));
+      const lengths = drafts.map((name) => [name, localStorage.getItem(name)?.length ?? null]);
+      return { entries: names.length, drafts: Object.fromEntries(lengths) as object };
+    })),
+    chips: await chips(shown).allTextContents(),
+  });
+  let before: object | undefined;
+  /** Opens the bot's chat, whose box holds `words` and both files, none said to be lost. */
+  const whole = async (shown: Page, words: string) => {
     await open(shown);
-    await expect(shown.getByTestId("composer-input")).toHaveValue("Both of these");
-    await expect(shown.locator(".composer .attachments .chip")).toHaveText([
-      /image\.png/,
-      /plan\.txt/,
-    ]);
-    await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
-    expect(onDisk()).toBe(2);
+    try {
+      await expect(shown.getByTestId("composer-input")).toHaveValue(words);
+      await expect(chips(shown)).toHaveText([/image\.png/, /plan\.txt/]);
+      await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+      expect(onDisk()).toBe(2);
+    } catch (error) {
+      const now = await kept(shown).catch(String);
+      console.log(`#6853 kept: ${JSON.stringify({ before, now, filesOnDisk: onDisk() })}`);
+      throw error;
+    }
   };
   await withCopy(
     dir,
@@ -1368,7 +1389,8 @@ test("#6134: files added to a message are there after a quit and after a forced 
       await shown.getByTestId("composer-input").fill("Both of these");
       await shown.locator('.composer input[type="file"]').setInputFiles(files);
       await expect.poll(onDisk).toBe(2);
-      await whole(shown);
+      await whole(shown, "Both of these");
+      before = await kept(shown);
     },
   );
   await withCopy(
@@ -1376,7 +1398,9 @@ test("#6134: files added to a message are there after a quit and after a forced 
     [],
     () => {},
     async (shown) => {
-      await whole(shown);
+      await whole(shown, "Both of these");
+      await shown.getByTestId("composer-input").fill("Both of these, today");
+      before = await kept(shown);
       // What the page keeps is on the disk within seconds, with no quit to say so.
       await sleep(5_000);
     },
@@ -1388,12 +1412,12 @@ test("#6134: files added to a message are there after a quit and after a forced 
     [],
     () => {},
     async (shown) => {
-      await whole(shown);
+      await whole(shown, "Both of these, today");
       await shown.getByTestId("composer-input").press("Enter");
       const transcript = shown.getByTestId("transcript");
-      await expect(transcript.getByText("Both of these", { exact: true })).toHaveCount(1);
+      await expect(transcript.getByText("Both of these, today", { exact: true })).toHaveCount(1);
       await expect(transcript.getByText("plan.txt").first()).toBeVisible();
-      await expect(shown.locator(".composer .attachments .chip")).toHaveCount(0);
+      await expect(chips(shown)).toHaveCount(0);
       await expect.poll(onDisk).toBe(0);
     },
   );
