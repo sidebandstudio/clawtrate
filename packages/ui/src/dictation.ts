@@ -368,9 +368,17 @@ export function createDictation(
   };
 }
 
+/** One number, time or code, or a part of one, as it is said: "95", ".95", "5:45", "A-38". */
+const FIGURE = /^[.,:/_-]?[\p{Lu}\p{N}]+(?:[.,:/_-][\p{Lu}\p{N}]+)*$/u;
+/** What the words after it go straight on from: an open bracket or quote, a price's sign, a code's dash. */
+const OPENS = /(?:[([{“‘$€£#]|[\p{L}\p{N}][/_-])$/u;
+const ENDS_IN_WORD = /[\p{L}\p{N}]$/u;
+const STARTS_WITH_WORD = /^[\p{L}\p{N}]/u;
+
 /**
- * The draft with `words` put where the caret was (`start` to `end`, a selection replaced), a space
- * kept on each side where words meet, and where the caret goes after them.
+ * The draft with `words` put where the caret was (`start` to `end`, a selection replaced), and where
+ * the caret goes after them. At a caret a space is kept on each side where words meet. Over a
+ * selection the spaces stay as they were. A number, a time or a code is never split (#6739).
  */
 export function placeWords(
   text: string,
@@ -382,11 +390,30 @@ export function placeWords(
   const to = Math.max(from, Math.min(end, text.length));
   if (!words) return { text, caret: to };
   const before = text.slice(0, from);
+  const over = text.slice(from, to);
   const after = text.slice(to);
-  const lead = before && !/\s$/.test(before) ? " " : "";
-  const trail = after && /^[\p{L}\p{N}]/u.test(after) ? " " : "";
-  const placed = before + lead + words;
-  return { text: placed + trail + after, caret: placed.length };
+  // Inside a figure: it goes on after the caret, and what was said is a part of one.
+  const run = /\S*$/.exec(before)![0] + over + /^\S*/.exec(after)![0];
+  const figure = FIGURE.test(words) && /\p{N}/u.test(run);
+  let lead: boolean;
+  let trail: boolean;
+  if (over) {
+    // A space that was selected with the words, or punctuation that kept two words apart.
+    lead =
+      /^\s/.test(over) || (!figure && ENDS_IN_WORD.test(before) && !STARTS_WITH_WORD.test(over));
+    trail =
+      /\s$/.test(over) || (!figure && STARTS_WITH_WORD.test(after) && !ENDS_IN_WORD.test(over));
+  } else {
+    const inside = figure && /\S$/.test(before) && /^[.,:/_-]?[\p{L}\p{N}]/u.test(after);
+    const goesOn = OPENS.test(before) || (/\p{N}[.,:]$/u.test(before) && /^\p{N}+$/u.test(words));
+    lead = !inside && !goesOn;
+    trail = !inside && STARTS_WITH_WORD.test(after);
+  }
+  const placed = before + (lead && before && !/\s$/.test(before) ? " " : "") + words;
+  return {
+    text: placed + (trail && after && !/^\s/.test(after) ? " " : "") + after,
+    caret: placed.length,
+  };
 }
 
 /** Minutes and seconds since the microphone came on: "0:02". */

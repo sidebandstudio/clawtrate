@@ -663,6 +663,63 @@ describe("where the words go", () => {
     });
   });
 
+  // `[` and `]` stand around what is selected, `|` where the caret is.
+  it.each([
+    ["the cents", "It costs 12.[75] each", "95", "It costs 12.95 each"],
+    ["the minutes", "Meet at 5:[30]", "45", "Meet at 5:45"],
+    ["the hour", "Meet at [5]:30", "6", "Meet at 6:30"],
+    ["the end of a code", "Order A-[12].", "38", "Order A-38."],
+    ["the start of a code", "Order [A]-12.", "B", "Order B-12."],
+    ["digits inside a number", "Room 1[2]3", "4", "Room 143"],
+    ["the cents with their dot", "Pay 12[.75] now", ".95", "Pay 12.95 now"],
+    ["thousands", "Pay 1,[250] now", "400", "Pay 1,400 now"],
+    [
+      "a word in parentheses",
+      "Pots (blue) and ([grey]) lids",
+      "green",
+      "Pots (blue) and (green) lids",
+    ],
+    ["a quoted word", "Say “[grey]” here", "blue", "Say “blue” here"],
+    ["a word between two others", "Keep the [old] copy", "previous", "Keep the previous copy"],
+    ["a word with the space after it", "Keep the [old ]copy", "previous", "Keep the previous copy"],
+    [
+      "a word with the space before it",
+      "Keep the[ old] copy",
+      "previous",
+      "Keep the previous copy",
+    ],
+    ["a number with the space before it", "Room[ 12] now", "38", "Room 38 now"],
+    ["punctuation between two words", "Wait[,] please", "and", "Wait and please"],
+  ])("#6739: over %s, with the spaces there were", (_, marked, words, expected) => {
+    const [start, end] = [marked.indexOf("["), marked.indexOf("]") - 1];
+    const placed = placeWords(marked.replace(/[[\]]/g, ""), start, end, words);
+    expect(placed.text).toBe(expected);
+    expect(placed.text.slice(0, placed.caret)).toMatch(new RegExp(`${words}$`));
+  });
+
+  it.each([
+    ["cents after the dot", "It costs 12.|", "95", "It costs 12.95"],
+    ["minutes after the colon", "Meet at 5:|", "45", "Meet at 5:45"],
+    ["the rest of a code", "Order A-|", "38", "Order A-38"],
+    ["a digit inside a number", "Room 1|3", "2", "Room 123"],
+    ["an hour before the colon", "Meet at |:30", "5", "Meet at 5:30"],
+    ["the middle of a code", "Order A-|-7", "38", "Order A-38-7"],
+    ["a price after its sign", "Pay $|", "40", "Pay $40"],
+    ["a word in empty parentheses", "Pots (|)", "blue", "Pots (blue)"],
+    // Not inside one: the words are their own.
+    ["a number after a number", "Rows 12|", "95", "Rows 12 95"],
+    ["what a number counts", "Put 7|", "jars", "Put 7 jars"],
+    ["a number after a label", "Total:|", "95", "Total: 95"],
+    ["a sentence after one that ends in a number", "Put 12.|", "Then wait", "Put 12. Then wait"],
+    ["a word before a number", "Put |12", "about", "Put about 12"],
+  ])("#6739: at the caret, %s", (_, marked, words, expected) => {
+    const at = marked.indexOf("|");
+    expect(placeWords(marked.replace("|", ""), at, at, words)).toEqual({
+      text: expected,
+      caret: expected.indexOf(words) + words.length,
+    });
+  });
+
   it("#3471: nowhere when there are none", () => {
     expect(placeWords("Draft", 2, 2, "")).toEqual({ text: "Draft", caret: 2 });
   });
