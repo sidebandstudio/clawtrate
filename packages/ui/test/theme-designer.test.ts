@@ -2983,7 +2983,7 @@ describe("Studio waits for artwork", () => {
   });
 
   it("#5714: signed out before the artwork, it says that this takes a paid ChatGPT plan", async () => {
-    for (const kind of ["signed-out", "no-subscription"]) {
+    for (const kind of ["signed-out", "no-subscription"] as const) {
       const { host, answer, sent, session } = start();
       const job = session.ask(host, withImages);
       answer({ answer: source });
