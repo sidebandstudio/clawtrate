@@ -124,7 +124,14 @@ import {
   type Attached,
   storeFilesAgain,
 } from "./kept-files.ts";
-import { addLateFiles, attachedOf, lateChat, withAdded, type LateFiles } from "./late-files.ts";
+import {
+  addLateFiles,
+  attachedOf,
+  lateChat,
+  maySecretAsk,
+  withAdded,
+  type LateFiles,
+} from "./late-files.ts";
 import {
   askOf,
   keepSend,
@@ -1937,8 +1944,11 @@ export function Composer({
     transcript,
     begun ? { ...viewOf, wordsOnly: false } : viewOf,
   );
+  /** A secret was asked for since the file picker was last opened: what it brings may be part of that. */
+  const secretSincePick = useRef(false);
   useLayoutEffect(() => {
     secretNow.current = secret;
+    if (secret !== null) secretSincePick.current = true;
   }, [secret]);
   // Said from the moment its question goes, until the box is empty. While one still asks, whatever
   // keeps every message back is why Send waits.
@@ -3330,9 +3340,10 @@ export function Composer({
     setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
   const addFiles = useCallback(
-    (list: FileList | File[]) => {
-      // Added while a secret is asked for, or typed: it may be part of that.
-      const beside = secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
+    (list: FileList | File[], asked = false) => {
+      // Added while a secret is asked for (`asked`: since the picker opened), or typed: it may be part of that.
+      const beside =
+        asked || secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
       // Take the files while the event still owns them. Never copy an oversized list.
       const added = list.length > fileLimit ? null : attachedOf(list, beside);
       // Check against the latest draft, even for two pastes before a render.
@@ -3348,7 +3359,7 @@ export function Composer({
     },
     [fileLimit, gateway, draftTask],
   );
-  useImperativeHandle(attachFiles, () => addFiles, [addFiles]);
+  useImperativeHandle(attachFiles, () => (list) => addFiles(list), [addFiles]);
   // A picker still open as this box goes answers the input it was opened from, which React no longer
   // hears (#6789): that input keeps this listener of its own.
   const addLate = useRef<(list: FileList) => void>(() => {});
@@ -3356,14 +3367,22 @@ export function Composer({
     addLate.current = (list) => {
       const home = draftHome(draftNow.current);
       const task = home.slice(home.indexOf("|") + 1);
-      const chat = lateChat(bridge.getState(), gatewayId, bot, task);
-      const beside = isSecretDraft(home) || secretAnswerTo(home) !== null;
-      onLateFiles?.(addLateFiles(home, list, { bot: bot.name, limit: fileLimit, beside, chat }));
+      const state = bridge.getState();
+      const chat = lateChat(state, gatewayId, bot, task);
+      const row = state.tasksByBot[bot.id]?.find((each) => each.key === task);
+      const secret =
+        secretSincePick.current ||
+        isSecretDraft(home) ||
+        secretAnswerTo(home) !== null ||
+        maySecretAsk(row, [transcript, state.transcripts[task]]);
+      onLateFiles?.(addLateFiles(home, list, { bot: bot.name, limit: fileLimit, secret, chat }));
     };
   });
   const picked = useRef((event: Event) => {
-    const { files } = event.currentTarget as HTMLInputElement;
-    if (!here.current && files?.length) addLate.current(files);
+    const input = event.currentTarget as HTMLInputElement;
+    if (here.current || !input.files?.length) return;
+    addLate.current(input.files);
+    input.value = "";
   });
   useEffect(() => fileInput.current?.addEventListener("change", picked.current), []);
 
@@ -4222,7 +4241,10 @@ export function Composer({
               className="icon-button"
               aria-label="Attach files"
               title="Attach files"
-              onClick={() => fileInput.current?.click()}
+              onClick={() => {
+                secretSincePick.current = secretNow.current !== null;
+                fileInput.current?.click();
+              }}
             >
               <PlusIcon />
             </button>
@@ -4232,7 +4254,7 @@ export function Composer({
               multiple
               hidden
               onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                if (event.target.files) addFiles(event.target.files);
+                if (event.target.files) addFiles(event.target.files, secretSincePick.current);
                 event.target.value = "";
               }}
             />

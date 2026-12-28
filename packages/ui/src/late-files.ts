@@ -2,7 +2,13 @@
 // (#6789). The system's picker answers its own box alone, which the page no longer has once another
 // chat, Settings or Routines is shown. What is picked then goes to the chat it was opened from, or a
 // notice says that it wasn't added: never to the chat shown now.
-import { mainTaskKey, type Bot, type ClawtrateState } from "@clawtrate/core";
+import {
+  mainTaskKey,
+  type Bot,
+  type ClawtrateState,
+  type Task,
+  type Transcript,
+} from "@clawtrate/core";
 import { changeKept, keepsFilesAway, keptFilesOf, limitPreviews } from "./kept-files.ts";
 import type { Attached } from "./kept-files.ts";
 import { drawable } from "./picture-preview.ts";
@@ -67,30 +73,54 @@ export function lateChat(
   return listed ? { title: listed.isMain === true ? null : listed.title } : null;
 }
 
+/**
+ * Whether the chat of `task` may ask for a secret now: a question of it that `seen` has says so, or it
+ * waits on one that none of `seen` has, which could be.
+ */
+export function maySecretAsk(
+  task: Pick<Task, "asking"> | undefined,
+  seen: readonly (Transcript | undefined)[],
+): boolean {
+  const cards = seen.flatMap((chat) => chat?.questions ?? []);
+  const open = cards.filter(({ status }) => status === "pending");
+  if (open.some(({ questions }) => questions.some(({ secret }) => secret))) return true;
+  const asking = task?.asking;
+  return asking?.kind === "question" && !cards.some(({ id }) => id === asking.requestId);
+}
+
 export type LateFiles = { text: string; tone: "info" | "danger" };
 
 /**
  * Adds `list` to the draft kept at `key`, of the chat with `bot` that `chat` found now (`lateChat`),
- * and says what became of it.
+ * and says what became of it. `secret`: the chat asks for a secret, or did since the picker was opened.
+ * The files may be part of that, and a draft that isn't on screen can't show that they won't be kept:
+ * none is, and what is said names neither.
  */
 export function addLateFiles(
   key: string,
   list: ArrayLike<File> & Iterable<File>,
-  to: { bot: string; limit: number; beside: boolean; chat: ReturnType<typeof lateChat> },
+  to: { bot: string; limit: number; secret: boolean; chat: ReturnType<typeof lateChat> },
 ): LateFiles {
-  const { bot, limit, chat } = to;
+  const { bot, limit } = to;
   const at = key.indexOf("|");
   const [scope, task] = [key.slice(0, at), key.slice(at + 1)];
   const one = list.length === 1;
+  const them = one ? "it" : "them";
+  const chat = keepsFilesAway(scope) && reachable(key) ? to.chat : null;
+  const gone = `The chat you chose ${them} for isn't listed any more.`;
+  if (to.secret) {
+    const what = one ? "The file wasn't" : "The files weren't";
+    const why = chat === null ? gone : `Choose ${them} again in the chat with ${bot}.`;
+    return { text: `${what} added. ${why}`, tone: "danger" };
+  }
   const which = one ? list[0]!.name : `${list.length} files`;
   const notAdded = (why: string): LateFiles => ({
     text: `${which} ${one ? "wasn't" : "weren't"} added. ${why}`,
     tone: "danger",
   });
-  if (chat === null || !keepsFilesAway(scope) || !reachable(key))
-    return notAdded(`The chat you chose ${one ? "it" : "them"} for isn't listed any more.`);
+  if (chat === null) return notAdded(gone);
   // Never a copy of an oversized list.
-  const added = list.length > limit ? null : attachedOf(list, to.beside);
+  const added = list.length > limit ? null : attachedOf(list, false);
   if (added === null || withAdded(keptFilesOf(scope, task), added, limit) === null)
     return notAdded(`One message to ${bot} takes up to ${limit} files.`);
   changeKept(key, (files) => limitPreviews(scope, task, withAdded(files, added, limit) ?? files));

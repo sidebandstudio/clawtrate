@@ -2,14 +2,14 @@
 // from, or what is said tells why they weren't added.
 import { describe, expect, it } from "vitest";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
-import { addLateFiles, lateChat } from "../src/late-files.ts";
+import { addLateFiles, lateChat, maySecretAsk } from "../src/late-files.ts";
 import { taskDeleted } from "../src/unsent-here.ts";
 
 const TASK = "9b0c4f8e-2d61-4a57-9a31-5c0f3e7d2b10";
 let engines = 0;
 const engine = () => `late-${++engines}`;
 const file = (name: string) => new File(["x"], name, { type: "text/plain" });
-const TO = { bot: "Tansy", limit: 2, beside: false, chat: { title: null } };
+const TO = { bot: "Tansy", limit: 2, secret: false, chat: { title: null } };
 const names = (id: string) => keptFilesOf(`engine:${id}`, TASK).map((each) => each.name);
 
 describe("#6789: files picked once their box is gone", () => {
@@ -50,6 +50,33 @@ describe("#6789: files picked once their box is gone", () => {
     const later = { ...TO, chat: null };
     expect(addLateFiles(`engine:${other}|${TASK}`, [file("beds.txt")], later)).toEqual(gone);
     expect([names(id), names(other)]).toEqual([[], []]);
+  });
+
+  it("are never added beside a secret, and what is said names neither", () => {
+    const id = engine();
+    const say = (list: File[]) =>
+      addLateFiles(`engine:${id}|${TASK}`, list, { ...TO, secret: true });
+    expect(say([file("gate-key.txt")])).toEqual({
+      text: "The file wasn't added. Choose it again in the chat with Tansy.",
+      tone: "danger",
+    });
+    expect(say([file("gate-key.txt"), file("b.txt")]).text).toBe(
+      "The files weren't added. Choose them again in the chat with Tansy.",
+    );
+    expect(names(id)).toEqual([]);
+  });
+
+  it("know a question for a secret by what it says, or one never seen here", () => {
+    const card = (id: string, secret: boolean, status = "pending") =>
+      ({ questions: [{ id, status, questions: [{ secret }] }] }) as never;
+    const waits = { asking: { requestId: "q1", kind: "question" } } as never;
+    expect(maySecretAsk(undefined, [undefined])).toBe(false);
+    expect(maySecretAsk(waits, [card("q1", false)])).toBe(false);
+    expect(maySecretAsk(waits, [card("q1", true)])).toBe(true);
+    expect(maySecretAsk(waits, [card("q0", false, "answered")])).toBe(true);
+    expect(maySecretAsk(undefined, [card("q1", true, "answered")])).toBe(false);
+    const approval = { asking: { requestId: "a1", kind: "approval" } } as never;
+    expect(maySecretAsk(approval, [])).toBe(false);
   });
 
   it("find their chat by its own key and its own bot: never one deleted elsewhere, nor a later bot of the same id", () => {

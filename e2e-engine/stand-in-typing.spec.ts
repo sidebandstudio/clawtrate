@@ -222,10 +222,10 @@ async function openPicker(page: Page) {
 test("#6789: a file picked from a picker opened over an empty stand-in is added as its conversation arrives meanwhile, and sent once, there", async ({
   page,
 }) => {
-  const { bridge, standIn } = await openStandIn(page, "Sorrel");
+  const { bridge, standIn } = await openStandIn(page, "Calamint");
   const choose = await openPicker(page);
-  await expect.poll(() => bridge.listed("Sorrel")).toBeTruthy();
-  const listed = bridge.listed("Sorrel");
+  await expect.poll(() => bridge.listed("Calamint")).toBeTruthy();
+  const listed = bridge.listed("Calamint");
 
   bridge.arrive();
   await arrived(bridge, standIn);
@@ -259,24 +259,24 @@ test("#6789: an empty stand-in's box is the same one, its focus kept, as its con
 test("#6789: a file picked once another bot's chat is open goes to the chat its picker was opened from, says so, and never to the one shown", async ({
   page,
 }) => {
-  await seedBot(URL, "Yarrow");
-  const { bridge, standIn } = await openStandIn(page, "Tansy");
+  await seedBot(URL, "Bugloss");
+  const { bridge, standIn } = await openStandIn(page, "Sneezewort");
   const choose = await openPicker(page);
-  await botRow(page, "Yarrow").click();
+  await botRow(page, "Bugloss").click();
   await expect.poll(() => bridge.opened().at(-1)).not.toBe(standIn);
-  await expect(field(page)).toHaveAccessibleName("Message Yarrow");
+  await expect(field(page)).toHaveAccessibleName("Message Bugloss");
   await choose();
-  await expect(page.getByText("beds.txt is in your message to Tansy.").first()).toBeVisible();
+  await expect(page.getByText("beds.txt is in your message to Sneezewort.").first()).toBeVisible();
   bridge.arrive();
-  await expect(field(page)).toHaveAccessibleName("Message Yarrow");
+  await expect(field(page)).toHaveAccessibleName("Message Bugloss");
   await expect(page.locator(".attachments .chip")).toHaveCount(0);
-  await botRow(page, "Tansy").click();
-  await expect(field(page)).toHaveAccessibleName("Message Tansy");
+  await botRow(page, "Sneezewort").click();
+  await expect(field(page)).toHaveAccessibleName("Message Sneezewort");
   await expect(chips(page)).toHaveCount(1);
   await field(page).press("Enter");
   await expect.poll(() => bridge.sendAnswers).toEqual([true]);
   const sends = bridge.sent.filter((each) => each.type.startsWith("send"));
-  expect(sends.map((each) => each.key)).toEqual([bridge.listed("Tansy")]);
+  expect(sends.map((each) => each.key)).toEqual([bridge.listed("Sneezewort")]);
 });
 
 test("#3784: words and a file typed in a new bot's stand-in chat stay across a lost connection while it waits", async ({
