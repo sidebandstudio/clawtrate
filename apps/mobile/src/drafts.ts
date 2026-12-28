@@ -148,6 +148,8 @@ type Answering = { answer: string; secret?: true; aside?: string };
 type DraftQuestion = string | Answering | { separateFor: string } | null;
 const answerOf = (saved: DraftQuestion | undefined): Answering | null =>
   typeof saved === "string" ? { answer: saved } : saved && "answer" in saved ? saved : null;
+/** Words set aside together, each on lines of its own. */
+const lines = (...parts: (string | undefined)[]) => parts.filter((part) => part?.trim()).join("\n");
 export type DraftPreview = { text: string; at: number };
 
 export type Drafts = {
@@ -535,10 +537,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
 
   // Whoever waits for the next write to land: true once the store has it, false when it failed.
   let waiting: Array<(stored: boolean) => void> = [];
-  /** Write what is kept now, once any write on its way has landed; whether the store took it. */
-  const write = () =>
+  /**
+   * Write what is kept now, once any write on its way has landed; whether the store took it.
+   * `landed` hears it before the next write is made, which starts at once.
+   */
+  const write = (landed?: (stored: boolean) => void) =>
     new Promise<boolean>((settle) => {
-      waiting.push(settle);
+      waiting.push((stored) => {
+        landed?.(stored);
+        settle(stored);
+      });
       if (!read) void reload().catch(() => {});
       if (!read || writing) again = true;
       else flush();
@@ -776,6 +784,17 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           early.set(key, { text: both.text, question: typed?.question ?? question });
           earlyChips.set(key, both.chip);
         }
+        const now = early.get(key);
+        const aside = answerOf(question)?.aside;
+        if (now && aside && now.question !== question) {
+          const answering = answerOf(now.question);
+          early.set(
+            key,
+            answering
+              ? { ...now, question: { ...answering, aside: lines(aside, answering.aside) } }
+              : { ...now, text: lines(aside, now.text) },
+          );
+        }
         earlyTasks.set(key, [
           ...new Set([...(keptTasks.get(key) ?? []), ...(earlyTasks.get(key) ?? [])]),
         ]);
@@ -827,9 +846,18 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           back.set(key, [...(back.get(key) ?? []), { words: text, chip, taskKeys }]);
       }
       for (const [key, sends] of back) {
-        const draft = returnedDraft({ text: get(key), chip: chips.get(key) ?? null }, sends);
-        put(key, draft.text);
-        putChip(key, draft.chip);
+        const answering = answerOf(answers.get(key));
+        if (answering?.secret || answering?.aside) {
+          const aside = lines(
+            ...sends.map((each) => bodyOf(each.chip, each.words)),
+            answering.aside,
+          );
+          put(key, get(key), { ...answering, aside });
+        } else {
+          const draft = returnedDraft({ text: get(key), chip: chips.get(key) ?? null }, sends);
+          put(key, draft.text, answering ? null : separate(key));
+          putChip(key, draft.chip);
+        }
         putTasks(key, [
           ...new Set([...sends.flatMap((each) => each.taskKeys), ...getTaskKeys(key)]),
         ]);
@@ -856,17 +884,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
 
   /**
    * Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). Over
-   * words typed for a secret they go first in what the answer set aside instead (#5923).
+   * words typed for a secret, or for an answer that set words aside, they go first in what it set
+   * aside instead (#5923).
    */
   const bringBack = (
     each: Pick<Holding, "text" | "chip" | "taskKeys" | "drafted">,
     key: string,
   ) => {
     const answering = answerOf(answers.get(key));
-    if (answering?.secret) {
-      const aside = [bodyOf(each.chip, each.text), answering.aside ?? ""]
-        .filter((part) => part.trim() !== "")
-        .join("\n");
+    if (answering?.secret || (answering?.aside && get(key))) {
+      const aside = lines(bodyOf(each.chip, each.text), answering.aside);
       assign(key, get(key), { ...answering, aside });
     } else {
       const now = { text: get(key), chip: chips.get(key) ?? null };
@@ -908,7 +935,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (!key.startsWith(mine)) continue;
       const named = draftKey(connection, taskOf(key));
       const now = get(named);
-      assign(named, now.trim() ? `${now}\n${text}` : text);
+      const answering = answerOf(answers.get(named));
+      if (answering?.secret || answering?.aside)
+        assign(named, now, { ...answering, aside: lines(answering.aside, text) });
+      else assign(named, lines(now, text), separate(named));
     }
     for (const each of held) {
       if (!each.key.startsWith(mine) || connection.gatewayId === null) continue;
@@ -1187,13 +1217,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         tracked: () => (each.recorded && held.includes(each)) || each.ended,
       };
     },
-    keepEdit: async (key, edit) => {
+    keepEdit: (key, edit) => {
       edits.set(edit.id, { key, edit, lost: false });
-      if (await write()) return true;
-      // Also from a write already on its way with it.
-      edits.delete(edit.id);
-      void write();
-      return false;
+      return write((stored) => {
+        if (stored) return;
+        edits.delete(edit.id);
+        // What else that write held is written without it.
+        again = true;
+      });
     },
     editLost: (id) => {
       const each = edits.get(id);
