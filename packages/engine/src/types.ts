@@ -224,11 +224,12 @@ export interface StateView
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   /**
-   * Whether the message is a person's own and a later one of its task has begun a turn, or gone
-   * into one: as its own begins, it takes the task's next place (`turn.begin`). Never when another
-   * message would then stand first that says something else of what the task is, such as a routine's.
+   * Whether the message is a person's own and something below it in its task is part of a turn
+   * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
+   * as it is told to the running one, it takes the task's next place. Never when another message
+   * would then stand first that says something else of what the task is, such as a routine's.
    */
-  passedOver(messageId: string): boolean;
+  overtaken(messageId: string): boolean;
   /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
    * after the last line saying so.

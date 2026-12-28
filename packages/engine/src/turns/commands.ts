@@ -309,6 +309,10 @@ const text = (command: Command, key: string): string | undefined => {
 export const nextOrdinal = (state: StateView, taskId: string): number =>
   state.lastOrdinal(taskId) + 1;
 
+/** The place a waiting message takes as it goes to its bot, below all that ran before it (#6307). */
+const placeNow = (state: StateView, { id, taskId }: Message): { ordinal?: number } =>
+  state.overtaken(id) ? { ordinal: nextOrdinal(state, taskId) } : {};
+
 /** What starts a queued turn, in its task's lane. A turn runs inside the agent process, so it cannot outlive it. */
 const startOf = (taskId: string, turnId: string, messageId: string): NewEffect => ({
   kind: "turn.start",
@@ -1885,6 +1889,7 @@ const PERSON: Record<string, Decider> = {
         queuedTurnId: turn.id,
         turnId: running.id,
         callsBefore: state.callCount(running.id),
+        ...placeNow(state, message),
       };
       // The steer clears the message's handover mark: it is set again when the program is given
       // this steer. Given before (in a turn of its own, or a steer the program refused), it stays
@@ -2283,14 +2288,13 @@ const RUNNER: Record<string, Decider> = {
     const model = text(command, "model");
     const folder = text(command, "folder");
     const on = state.startsOn(turn.id, command.payload);
-    // A message a later one was told ahead of stands where it runs, below that one's answer. A
-    // retry's stays: the answer of the try before stands below it.
-    const passed = turn.retryOf === undefined && state.passedOver(turn.messageId);
-    const ordinal = passed ? nextOrdinal(state, turn.taskId) : undefined;
+    // A retry's message stays: the answer of the try before stands below it.
+    const message = turn.retryOf === undefined ? state.message(turn.messageId) : undefined;
+    const place = message ? placeNow(state, message) : {};
     const payload = {
       turnId: turn.id,
       ...(on && { runsOn: runsOnOf(turn.taskId, on) }),
-      ...(ordinal !== undefined && { ordinal }),
+      ...place,
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
       ...(subscriptionId === undefined ? {} : { subscriptionId }),
@@ -2302,7 +2306,7 @@ const RUNNER: Record<string, Decider> = {
         state.workOf(turn.messageId) === undefined && { apart: true }),
     };
     const began = { kind: "turn.began", taskId: turn.taskId, payload };
-    const told = ownerTold(state, turn, command.at, newId, ordinal);
+    const told = ownerTold(state, turn, command.at, newId, place.ordinal);
     return { events: [began, ...told], effects: [] };
   },
 

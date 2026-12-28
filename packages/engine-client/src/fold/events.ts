@@ -322,6 +322,17 @@ function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId
   };
 }
 
+/** The messages with `id` at the place it took as it went to its bot, if it took one (#6307). */
+function placed(messages: TaskRecord["messages"], id: string | undefined, ordinal: unknown) {
+  if (typeof ordinal !== "number") return messages;
+  const moved = change(
+    messages,
+    (message) => message.id === id,
+    (message) => ({ ...message, ordinal }),
+  );
+  return [...moved].sort(byOrdinal);
+}
+
 const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): TaskRecord => ({
   ...record,
   turns: change(record.turns, (turn) => turn.id === id, edit),
@@ -776,7 +787,6 @@ export const PROJECT: Record<string, Projector> = {
   "turns.woken": (record, event) =>
     (event.payload.turnIds as string[]).reduce((now, id) => editTurn(now, id, asksNoMore), record),
   "turn.began"(record, event) {
-    const { ordinal } = event.payload;
     const turnId = text(event.payload, "turnId");
     const began = editTurn(record, turnId, ({ subscriptionId: _subscription, ...turn }) => ({
       ...attempt(asksNoMore(turn), event.payload),
@@ -787,15 +797,8 @@ export const PROJECT: Record<string, Projector> = {
       ...ranOn(event.payload, turn),
       handed: handedBy(event.payload, turn),
     }));
-    if (typeof ordinal !== "number") return began;
-    // A later message was told ahead of this one: it stands where it runs, below that answer.
     const own = record.turns.find((turn) => turn.id === turnId)?.messageId;
-    const messages = change(
-      record.messages,
-      (message) => message.id === own,
-      (message) => ({ ...message, ordinal }),
-    );
-    return { ...began, messages: [...messages].sort(byOrdinal) };
+    return { ...began, messages: placed(record.messages, own, event.payload.ordinal) };
   },
   // Begun on a machine whose link went before its message was given: it waits for that machine
   // again, as a message sent while it was away does, and nothing of it ran.
@@ -1000,7 +1003,7 @@ export const PROJECT: Record<string, Projector> = {
       ...record,
       turns: record.turns.filter((turn) => turn.id !== text(payload, "queuedTurnId")),
       messages: change(
-        record.messages,
+        placed(record.messages, messageId, payload.ordinal),
         (message) => message.id === messageId,
         (message) => ({
           ...message,

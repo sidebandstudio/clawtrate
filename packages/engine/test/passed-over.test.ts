@@ -1,5 +1,5 @@
-// Where a message stands once a later one was told ahead of it (#6307): the place it takes as its
-// turn begins, and the messages that keep theirs. No agent runs: the turns are begun and ended here.
+// Where a message that waited stands (#6307): the place it takes as it goes to its bot, and the
+// messages that keep theirs. No agent runs: the turns are begun and ended here.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -9,6 +9,10 @@ import { recordPath, testRecord } from "./helpers.ts";
 
 const texts = (record: EngineRecord, taskId: string) =>
   record.snapshot(taskId).messages.map(({ text }) => text);
+const lastAt = (record: EngineRecord, taskId: string) => {
+  const task = record.shell().tasks.find(({ id }) => id === taskId)!;
+  return [task.lastMessageAt, task.activityAt];
+};
 
 /** A chat whose messages wait, and what begins, ends and tells them. */
 function chat() {
@@ -16,8 +20,10 @@ function chat() {
   const record = testRecord(path, { newId: randomUUID });
   const db = new DatabaseSync(path);
   onTestFinished(() => db.close());
+  let at = 5000;
   const commit = (kind: string, payload: Record<string, unknown>) => {
-    const result = record.commit({ id: randomUUID(), kind, payload, at: 5000 });
+    at += 1;
+    const result = record.commit({ id: randomUUID(), kind, payload, at });
     expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
     return result.events;
   };
@@ -32,13 +38,39 @@ function chat() {
     commit("turn.end", { turnId, status: "finished" });
     return began!.payload.ordinal;
   };
+  const begins = ({ turnId }: { turnId: string }) =>
+    commit("turn.begin", { turnId, canSteer: true });
+  const says = ({ turnId }: { turnId: string }, text: string) =>
+    commit("turn.message", { turnId, messageId: randomUUID(), text, whole: true });
+  const ends = ({ turnId }: { turnId: string }) =>
+    commit("turn.end", { turnId, status: "finished" });
   const tellNow = ({ messageId }: { messageId: string }) =>
     commit("queued.send-now", { messageId });
-  return { record, db, taskId, send, runs, tellNow };
+  return { record, db, taskId, send, runs, begins, says, ends, tellNow, now: () => at };
 }
 
-describe("#6307: a message a later one was told ahead of", () => {
-  it("#6307: takes the next place as its turn begins, and an ordinary queue keeps its places", () => {
+describe("#6307: a message that waited", () => {
+  it("#6307: stands below what the run before it said, begun or told to that run, and the chat keeps its time", () => {
+    const { record, taskId, send, begins, says, ends, tellNow, now } = chat();
+    const [start, one, two] = [send("Start"), send("One"), send("Two")];
+    begins(start);
+    says(start, "Looking");
+    expect(texts(record, taskId)).toEqual(["Start", "One", "Two", "Looking"]);
+    const said = now();
+
+    expect(tellNow(two)[0]).toMatchObject({ kind: "message.steered", payload: { ordinal: 5 } });
+    expect(texts(record, taskId)).toEqual(["Start", "One", "Looking", "Two"]);
+    // The last message there is older than the reply above it.
+    expect(lastAt(record, taskId)).toEqual([said, said]);
+    says(start, "Told two");
+    ends(start);
+    const told = now() - 1;
+    begins(one);
+    expect(texts(record, taskId)).toEqual(["Start", "Looking", "Two", "Told two", "One"]);
+    expect(lastAt(record, taskId)).toEqual([told, told]);
+  });
+
+  it("#6307: takes the next place once a later one was told ahead of it, and keeps its own while nothing ran below it", () => {
     const { record, taskId, send, runs, tellNow } = chat();
     const [one, two, three] = [send("One"), send("Two"), send("Three")];
     tellNow(two);
