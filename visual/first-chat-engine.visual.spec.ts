@@ -2,7 +2,7 @@
 // the bot does by itself and when it asks, with Ask before changes on and off, and beside that
 // switch what the bot goes without. The bot's record is made up, as the engine's client folds it.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
+import type { ClawtrateState, EngineAgent, GatewayAccount } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const WITHOUT =
@@ -20,11 +20,25 @@ const OPENCODE: EngineAgent = {
   lastSignIn: null,
 };
 
+const PLAN = {
+  id: "opencode:opencode",
+  provider: "opencode",
+  label: "Default",
+  type: null,
+  status: "ok",
+  expiresAt: null,
+  kind: "subscription",
+  made: null,
+  keptBy: null,
+  logoutSupported: false,
+  title: "OpenCode",
+} satisfies GatewayAccount;
+
 /** Otto on OpenCode as it is just made: its main chat open with nothing in it, and no other task. */
 async function firstChat(page: Page, permissions: "ask" | "full") {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
   await page.evaluate(
-    ({ permissions, without, agent }) => {
+    ({ permissions, without, agent, plan }) => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
       };
@@ -47,13 +61,45 @@ async function firstChat(page: Page, permissions: "ask" | "full") {
         transcripts: { ...state.transcripts, [key]: { ...state.transcripts[key]!, items: [] } },
         accounts: {
           ...state.accounts,
+          status: "ready",
+          modelsStatus: "ready",
+          error: null,
+          defaultModel: null,
+          accounts: [plan],
+          models: [
+            {
+              provider: plan.provider,
+              id: "default",
+              name: "OpenCode picks",
+              available: true,
+              levels: [],
+              defaultLevel: null,
+              supportsFast: false,
+            },
+          ],
           bindings: state.accounts.bindings.map((each) =>
-            each.botId === "otto" ? { ...each, provider: "opencode" } : each,
+            each.botId === "otto"
+              ? {
+                  ...each,
+                  primary: `opencode/default@${plan.id}`,
+                  provider: plan.provider,
+                  model: "default",
+                  account: plan.id,
+                  mode: "account" as const,
+                  fallbacks: null,
+                  suffixLost: false,
+                  accountMissing: false,
+                  effort: null,
+                  order: null,
+                  evidence: { ...each.evidence, status: "none" as const, lostAt: null },
+                  fallbacksUnwritten: false,
+                }
+              : each,
           ),
         },
       }));
     },
-    { permissions, without: WITHOUT, agent: OPENCODE },
+    { permissions, without: WITHOUT, agent: OPENCODE, plan: PLAN },
   );
 }
 
