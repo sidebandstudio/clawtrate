@@ -181,8 +181,22 @@
   overflow: hidden;
 }
 
-.a-head > h1 {
+.a-view[data-app-open] > .r-head.r-head {
+  width: 100%;
+  min-height: var(--header-height);
+  padding: 0 12px;
+  gap: var(--space-2);
+}
+
+.a-view[data-app-open] > .r-head.r-head > h1 {
   min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  letter-spacing: normal;
+}
+
+.a-view[data-app-open] > .r-head.r-head > .r-back {
+  margin-left: 0;
 }
 
 .a-head > .r-back + .app-tile {
@@ -198,6 +212,10 @@
   box-shadow: none;
 }
 
+.a-head > .icon-button[aria-pressed="true"] .icon path {
+  fill: currentColor;
+}
+
 .a-offer {
   display: flex;
   flex: none;
@@ -210,8 +228,14 @@
   background: var(--bg-bubble);
 }
 
+.a-offer > div {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
 .a-offer > p {
-  flex: 1 1 180px;
+  flex: 1 1 auto;
   margin: 0;
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
@@ -354,4 +378,8 @@
 [data-input="touch"] .a-head > .icon-button {
   width: var(--tap-min);
   height: var(--tap-min);
+}
+
+[data-input="touch"] .a-offer .button {
+  min-height: var(--tap-min);
 }

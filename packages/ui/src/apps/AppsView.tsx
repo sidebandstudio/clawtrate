@@ -14,7 +14,7 @@ import { UNDO } from "../bots/line-words.ts";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { rowTime } from "../format.ts";
 import {
-  AppsIcon,
+  ShapesIcon,
   BackIcon,
   ChatIcon,
   EditIcon,
@@ -298,7 +298,7 @@ export function AppsView({
               ) : (
                 <>
                   <span className="empty-mark">
-                    <AppsIcon />
+                    <ShapesIcon />
                   </span>
                   <h2>{APPS_EMPTY.title}</h2>
                   <p>{APPS_EMPTY.body}</p>

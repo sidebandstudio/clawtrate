@@ -125,36 +125,38 @@ export function AppPage({
       {app.proposed !== null && (
         <div className="a-offer" data-trial={trial !== undefined || undefined}>
           <p role="status">{trial === undefined ? APP_WORDS.proposed : APP_WORDS.previewing}</p>
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => setTrying(trial === undefined ? app.proposed : null)}
-          >
-            {trial === undefined ? APP_WORDS.preview : APP_WORDS.stopPreview}
-          </button>
-          {manages && (
-            <>
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                data-variant="primary"
-                onClick={() => settle(true)}
-              >
-                {APP_WORDS.use}
-              </button>
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                data-variant="quiet"
-                onClick={() => settle(false)}
-              >
-                {APP_WORDS.discard}
-              </button>
-            </>
-          )}
+          <div>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => setTrying(trial === undefined ? app.proposed : null)}
+            >
+              {trial === undefined ? APP_WORDS.preview : APP_WORDS.stopPreview}
+            </button>
+            {manages && (
+              <>
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  data-variant="primary"
+                  onClick={() => settle(true)}
+                >
+                  {APP_WORDS.use}
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  data-variant="quiet"
+                  onClick={() => settle(false)}
+                >
+                  {APP_WORDS.discard}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
       {/* The app stays as it is under a design being tried, for going back to it. */}

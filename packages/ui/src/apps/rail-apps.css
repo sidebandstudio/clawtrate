@@ -5,6 +5,8 @@
 
 .rail > .rail-apps > .rail-app {
   --app-tile: 20px;
+  /* Its name lines up with "Apps", whose icon is smaller. */
+  gap: 9px;
   min-height: 34px;
   font-weight: var(--weight-regular);
 }

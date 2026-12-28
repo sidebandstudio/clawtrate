@@ -93,9 +93,11 @@ import {
   engineRestart,
   liveFlags,
   refreshNoteShown,
+  SHOWING_SAVED,
   StatusStrip,
   stripFor,
   useSyncPhase,
+  type Strip,
 } from "./StatusStrip.tsx";
 import { useMachineChange } from "./machine-change.ts";
 import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
@@ -2791,21 +2793,22 @@ export function Shell({
     else behind.current = now;
   }, [settingsShown, behindGateway, behindChat, routinesOpen, botsListed, openedHere]);
 
-  const statusStrip = strip && (
-    <StatusStrip
-      strip={strip}
-      retryAt={state.connection.retryAt}
-      figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
-      onRetry={
-        strip.action === "tryAgain" || strip.action === "restart"
-          ? wait.tryNow
-          : () => void send({ type: "retry" })
-      }
-      onReload={reload}
-      onOpenComputer={onOpenComputer}
-      start={startHere}
-    />
-  );
+  const statusStrip = (strip: Strip | null) =>
+    strip && (
+      <StatusStrip
+        strip={strip}
+        retryAt={state.connection.retryAt}
+        figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
+        onRetry={
+          strip.action === "tryAgain" || strip.action === "restart"
+            ? wait.tryNow
+            : () => void send({ type: "retry" })
+        }
+        onReload={reload}
+        onOpenComputer={onOpenComputer}
+        start={startHere}
+      />
+    );
 
   return (
     <>
@@ -3005,7 +3008,13 @@ export function Shell({
                       narrow={onePane || layout === "narrow"}
                       phone={onePane}
                       openBot={bot?.id ?? null}
-                      strip={state.connection.status === "connected" ? null : statusStrip}
+                      strip={
+                        state.connection.status === "connected"
+                          ? null
+                          : statusStrip(
+                              strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
+                            )
+                      }
                     />
                   </div>
                 </PanelBoundary>
@@ -3074,7 +3083,7 @@ export function Shell({
                               onReload={reload}
                               onDeleteBot={askDelete}
                               onNewChat={newChat}
-                              strip={statusStrip}
+                              strip={statusStrip(strip)}
                               refreshNote={refreshNoteShown(state, phase, transcript)}
                               interactive={interactive}
                               connection={state.connection}

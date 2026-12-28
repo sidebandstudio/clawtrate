@@ -1,5 +1,5 @@
 import type { AppSummary } from "@clawtrate/core";
-import { AppsIcon } from "../icons.tsx";
+import { ShapesIcon } from "../icons.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, railApps, type AppsNav } from "./nav.ts";
 import "./rail-apps.css";
@@ -35,7 +35,7 @@ export function RailApps({
         }
         onClick={() => onOpen(APPS_HOME)}
       >
-        <AppsIcon />
+        <ShapesIcon />
         {!pictures && <span aria-hidden="true">Apps</span>}
       </button>
       {listed.map((app) => (
