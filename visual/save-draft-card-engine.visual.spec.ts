@@ -194,23 +194,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(answered.getByRole("article", { name: "The draft" })).toBeVisible();
       await picture(answered, `save-draft-card-answered-dark-${size.name}.png`);
     });
+
+    test("#6664: once access ended the card can't be pressed, keeps the keyboard, and says this request saved nothing", async ({
+      page,
+    }) => {
+      const card = await show(page, DRAFT);
+      await card.getByRole("button", { name: "Save draft" }).focus();
+      await fold(page, record(DRAFT, false, true));
+      await expect(card).toHaveCount(0);
+      const closed = page.getByTestId("transcript").getByTestId("approval-card");
+      await expect(closed.locator("> summary")).toBeFocused();
+      await expect(closed.locator("> summary")).toContainText("Not saved");
+      await page.keyboard.press("Enter");
+      await expect(closed).toContainText(
+        "Otto's access to save drafts on desk@example.com ended before this was answered. This request saved nothing.",
+      );
+      await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+      await expect(closed).not.toContainText("Allowed");
+      await picture(closed, `save-draft-card-closed-dark-${size.name}.png`);
+    });
   });
 }
-
-test("#6664: once access ended the card can't be pressed, keeps the keyboard, and says this request saved nothing", async ({
-  page,
-}) => {
-  const card = await show(page, DRAFT);
-  await card.getByRole("button", { name: "Save draft" }).focus();
-  await fold(page, record(DRAFT, false, true));
-  await expect(card).toHaveCount(0);
-  const closed = page.getByTestId("transcript").getByTestId("approval-card");
-  await expect(closed.locator("> summary")).toBeFocused();
-  await expect(closed.locator("> summary")).toContainText("Not saved");
-  await page.keyboard.press("Enter");
-  await expect(closed).toContainText(
-    "Otto's access to save drafts on desk@example.com ended before this was answered. This request saved nothing.",
-  );
-  await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
-  await expect(closed).not.toContainText("Allowed");
-});
