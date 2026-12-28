@@ -1779,6 +1779,8 @@ export const Rail = memo(function Rail({
           // The task that was open opens again.
           onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }, wasOpen),
         },
+        // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
+        still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
       });
       await afterRemoval(bot, task, remaining, next);
     };
@@ -3815,7 +3817,7 @@ export const Rail = memo(function Rail({
       </OnscreenContext.Provider>
       {settingsSlot && <div className="rail-settings" ref={settingsSlot} />}
       {!linkFloats && announcer}
-      {runner.notice && (
+      {runner.notice && runner.notice.still?.() !== false && (
         <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
       )}
       {linkFloats

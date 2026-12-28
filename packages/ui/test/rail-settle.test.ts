@@ -9,6 +9,7 @@ import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keptFilesOf } from "../src/kept-files.ts";
 import { quotesAt } from "../src/quotes.ts";
 import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
+import { undoOnOffer } from "../src/undo-shortcut.ts";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import {
@@ -234,6 +235,82 @@ describe("F-769: Settle in the rail's task block", () => {
       "the reopened task to be open",
     );
     expect(me.client.state.bots.find((b) => b.id === ottoId)?.archivedTasks).toBeUndefined();
+
+    await act(async () => {
+      tree.unmount();
+    });
+  });
+  it("#6744: a settled task reopened from Search takes its notice and its Undo with it, and no other task's", async () => {
+    storage.clear();
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Checked."] }],
+      [{ type: "say", pieces: ["Read."] }],
+      [{ type: "say", pieces: ["Watered."] }],
+    ]);
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const keys: string[] = [];
+    for (const label of ["Check the logs", "Read the report", "Water the beans"]) {
+      const { key } = await me.apply({ type: "createTask", botId: ottoId, text: label, label });
+      keys.push(key);
+      await until(
+        me.client,
+        (state) =>
+          state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === "done") ?? false,
+      );
+    }
+    const [logs, report, beans] = keys as [string, string, string];
+    const restores = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.t === "command" && frame.kind === "task.restore");
+    /** What Search sends as a result in a settled chat is pressed (`reopen`). */
+    const reopenFromSearch = async (key: string) => {
+      const { gatewayId, target, hello } = me.client.state.connection;
+      const stamp = { gatewayId, target, hello };
+      await act(async () => {
+        await me.apply({ type: "restoreTask", key, stamp });
+      });
+      await waitUntil(() => rowOf(tree, key).length === 1, "the reopened row");
+    };
+
+    // The notice is in sight, as Cmd/Ctrl+Z asks before it runs its Undo.
+    const inSight = { getClientRects: () => [{}], closest: () => null, contains: () => false };
+    const createNodeMock = ({ props }: Instance) =>
+      props["data-testid"] === "rail-notice" ? inSight : null;
+    const tree = await drawRail(me, {}, { createNodeMock });
+    await pressBot(tree, ottoId);
+    const other = "engine:garden|report";
+    writeDraft(other, "Half a thought");
+    for (const [key, title] of [
+      [report, "Read the report"],
+      [logs, "Check the logs"],
+    ] as const) {
+      await press(circleOf(tree, title)[0]!, { currentTarget: ROW });
+      await waitUntil(() => rowOf(tree, key).length === 0, `${title} to leave`);
+    }
+    expect(textOf(notice(tree)!)).toContain("Settled “Check the logs”");
+    expect(undoOnOffer()).toBeDefined();
+
+    // Another chat reopened leaves this one's Undo as it is.
+    await reopenFromSearch(report);
+    expect(textOf(notice(tree)!)).toContain("Settled “Check the logs”");
+    expect(undoOnOffer()).toBeDefined();
+
+    // This one reopened: it isn't settled any more, and there is nothing to put back.
+    await reopenFromSearch(logs);
+    expect(notice(tree)).toBeUndefined();
+    expect(undoOnOffer()).toBeUndefined();
+    expect(restores()).toHaveLength(2);
+    expect(readDraft(other)).toBe("Half a thought");
+
+    // The next one settled has its own, which puts that one back.
+    await press(circleOf(tree, "Water the beans")[0]!, { currentTarget: ROW });
+    await waitUntil(() => rowOf(tree, beans).length === 0, "the last row to leave");
+    expect(textOf(notice(tree)!)).toContain("Settled “Water the beans”");
+    await act(async () => undoOnOffer()!());
+    await waitUntil(() => rowOf(tree, beans).length === 1, "Undo to put it back");
+    expect(restores()).toHaveLength(3);
 
     await act(async () => {
       tree.unmount();
