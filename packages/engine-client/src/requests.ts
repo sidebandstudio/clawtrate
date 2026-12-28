@@ -123,6 +123,12 @@ export type Committed = {
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
+/**
+ * A command or call longer than this can take a slow connection seconds to carry, a piece of a file
+ * above all. What is sent behind it, and its answer, wait for it.
+ */
+export const LARGE_FRAME_CHARS = 64 * 1024;
+
 /** Said when a run can't be tried again only as it ran, on an engine that would run it anywhere. */
 export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
 
@@ -362,6 +368,15 @@ export function createRequests(prefix: string, support: () => Support = () => ({
      * read that went once may go once more.
      */
     silenced: () => fail((entry) => entry.frame.t === "read" && entry.went.sends < 2),
+    /** Whether a large command or call went out and has no answer yet: the connection may be slow. */
+    carriesLarge: () =>
+      [...pending.values()].some(
+        ({ frame, went }) =>
+          went.sends > 0 && frame.t !== "read" && JSON.stringify(frame).length > LARGE_FRAME_CHARS,
+      ),
+    /** Whether a read went out and has no answer yet. */
+    reads: () =>
+      [...pending.values()].some(({ frame, went }) => went.sends > 0 && frame.t === "read"),
     /** The connection ended for good. */
     fail: () => fail(),
     /** Another engine answers: nothing meant for the old one is sent, whether it went or not. */

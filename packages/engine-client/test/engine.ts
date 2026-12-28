@@ -244,7 +244,7 @@ export async function peer(
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
     holdsQueued?: boolean;
-    liveness?: boolean;
+    liveness?: boolean | "pieces";
     /** Its host opens a second connection to ask by (`askNow`); each is among `sockets` too. */
     beside?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */

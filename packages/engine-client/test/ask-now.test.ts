@@ -2,11 +2,13 @@
 // and with each message), and with no answer opens a second connection beside the first. Only an
 // engine that answers there, while the first stays silent, says that the first is gone. On a real
 // engine; what is dead, stuck or refused is made so on this side. Every name is made up.
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { type AddressInfo, createServer, type Socket } from "node:net";
+import { AttachmentStore, validateAttachmentMeta } from "@clawtrate/core";
 import { WebSocket } from "ws";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { ASK_MS, BESIDE_MS, RETRY_FIRST_MS, SILENT_MS } from "../src/index.ts";
+import { ASK_MS, BESIDE_MS, createEngineSession, RETRY_FIRST_MS, SILENT_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 type Frame = Record<string, unknown>;
@@ -248,6 +250,169 @@ describe("an engine that is there", () => {
     expect(me.sockets).toHaveLength(1);
     me.clock.advance(1);
     expect(me.sockets).toHaveLength(2);
+  });
+});
+
+describe("a connection that is slow, not dead", () => {
+  /** Two chats of a new bot, their first turns ended. */
+  async function chats(me: Peer) {
+    const botId = await bot(me);
+    const keys: string[] = [];
+    for (const text of ["Hi", "Hello"]) {
+      const { key } = await me.apply({ type: "createTask", botId, text, label: null });
+      await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+      keys.push(key);
+    }
+    await settle();
+    return keys as [string, string];
+  }
+  const TURNS = Array.from({ length: 4 }, () => [{ type: "say" as const, pieces: ["Yes."] }]);
+  /** A message with a file of `bytes`, sent in the chat: its last piece is on its way once `gone`. */
+  async function upload(me: Peer, key: string, bytes: number) {
+    const store = new (class extends AttachmentStore {
+      override check(meta: { fileName: unknown; mimeType: unknown }) {
+        return validateAttachmentMeta(meta.fileName, meta.mimeType);
+      }
+    })({ newId: randomUUID, maxTotalBytes: 2 * bytes });
+    const session = createEngineSession(me.client, { attachments: store });
+    await session.apply({ type: "openSession", key });
+    const { id } = store.add({ fileName: "plan.txt", mimeType: "text/plain" }, bytes, () =>
+      Buffer.alloc(bytes, "a").toString("base64"),
+    );
+    // Its answers wait from the first piece on.
+    me.hold.when = () => pieces(me).length > 0;
+    const sent = session.apply({
+      type: "sendMessage",
+      key,
+      text: "Here is the plan",
+      mode: "auto",
+      attachmentIds: [id],
+    });
+    sent.catch(() => {});
+    await expect.poll(() => pieces(me).length, { interval: 5 }).toBe(1);
+    // Not the promise itself: it would be waited for.
+    return { sent };
+  }
+  const pieces = (me: Peer) =>
+    me.sockets.flatMap(({ sent }) => sent.filter((frame) => frame.kind === "file.put.piece"));
+  const send = (me: Peer, key: string, text: string) => {
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    sending.catch(() => {});
+    return sending;
+  };
+  const texts = (me: Peer, key: string) =>
+    me.client.state.transcripts[key]!.items.flatMap((item) =>
+      item.role === "user" && item.blocks[0]?.kind === "text" ? [item.blocks[0].text] : [],
+    );
+
+  it("#5870: while a piece of a file has no answer it is kept, and the file and a message sent meanwhile arrive once", async () => {
+    const { address } = await engine(TURNS);
+    const me = await peerOn(address);
+    const [first, second] = await chats(me);
+    const { sent: uploading } = await upload(me, first, 100_000);
+    const sending = send(me, second, "Water the roses");
+    // Well past both waits, and short of the 45 seconds.
+    await pass(me, SILENT_MS - 10_000);
+    expect(status(me)).toBe("connected");
+    expect(me.sockets).toHaveLength(1);
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+    await Promise.all([uploading, sending]);
+    await until(me.client, () => texts(me, first).length === 2 && texts(me, second).length === 2);
+    expect(texts(me, first)).toEqual(["Hi", "Here is the plan"]);
+    expect(texts(me, second)).toEqual(["Hello", "Water the roses"]);
+    expect(pieces(me)).toHaveLength(1);
+    expect(me.sockets).toHaveLength(1);
+  });
+
+  it("#5870: something large sent after the second connection opened keeps the first too", async () => {
+    const { address } = await engine([]);
+    const me = await peerOn(address);
+    die(me);
+    me.client.askNow();
+    me.clock.advance(ASK_MS);
+    await opened(me, 1);
+    await settle();
+    me.client.call("file.put.piece", { bytes: "a".repeat(70_000) }).catch(() => {});
+    me.clock.advance(BESIDE_MS);
+    expect(status(me)).toBe("connected");
+    await me.sockets[1]!.closed;
+  });
+
+  it("#5870: one that died during an upload is still let go 45 seconds after the engine's last frame", async () => {
+    const { address } = await engine(TURNS);
+    const me = await peerOn(address);
+    const [first, second] = await chats(me);
+    const { sent: uploading } = await upload(me, first, 100_000);
+    void send(me, second, "Water the roses");
+    await pass(me, SILENT_MS - 5_000);
+    expect(status(me)).toBe("connected");
+    await pass(me, 5_000);
+    expect(status(me)).toBe("reconnecting");
+    await expect(uploading).rejects.toThrow("stopped part way");
+  });
+
+  /** A client of an engine from before the pieces: it reads nothing of what it doesn't know. */
+  const older = {
+    rewrite(frame: Frame) {
+      if (frame.kind === "connection.understands") delete (frame.payload as { parts?: true }).parts;
+    },
+  };
+
+  it("#5870: while a chat comes whole from an older engine it is kept", async () => {
+    const { address } = await engine(TURNS);
+    const [first] = await chats(await peerOn(address));
+    const me = await peerOn(address, older);
+    me.hold.when = () => true;
+    await me.apply({ type: "openSession", key: first });
+    me.client.askNow();
+    await pass(me, SILENT_MS - 10_000);
+    expect(status(me)).toBe("connected");
+    expect(me.sockets).toHaveLength(1);
+  });
+
+  it("#5870: where only an engine that sends pieces is let go for its silence, a chat of an older one has all the time it takes", async () => {
+    const { address } = await engine(TURNS);
+    const [first] = await chats(await peerOn(address));
+    const me = await peerOn(address, { ...older, liveness: "pieces" });
+    me.hold.when = () => true;
+    await me.apply({ type: "openSession", key: first });
+    await pass(me, 3 * SILENT_MS);
+    expect(status(me)).toBe("connected");
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+    await until(me.client, (state) => state.transcripts[first]?.status === "ready");
+    expect(me.sockets).toHaveLength(1);
+  });
+
+  it("#5870: there, a dead connection to an older engine is still noticed by a small message, in seconds", async () => {
+    const { address } = await engine(TURNS);
+    const me = await peerOn(address, { ...older, liveness: "pieces" });
+    const [first] = await chats(me);
+    die(me);
+    void send(me, first, "Water the roses");
+    await settle();
+    me.clock.advance(ASK_MS);
+    await opened(me, 1);
+    await settle();
+    me.clock.advance(BESIDE_MS);
+    expect(status(me)).toBe("reconnecting");
+  });
+
+  it("#5870: there, an engine that sends pieces is let go after 45 seconds of silence", async () => {
+    const { address } = await engine([]);
+    const me = await peerOn(address, { liveness: "pieces" });
+    die(me);
+    await pass(me, SILENT_MS - 5_000);
+    expect(status(me)).toBe("connected");
+    await pass(me, 5_000);
+    expect(status(me)).toBe("reconnecting");
   });
 });
 

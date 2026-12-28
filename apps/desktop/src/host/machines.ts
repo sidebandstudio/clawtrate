@@ -1643,7 +1643,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    */
   const asks = new WeakMap<EngineClient, { beside(url: string): EngineSocket; silent(): void }>();
   const watched = (client: () => EngineClient) => ({
-    liveness: true,
+    // An engine from before the pieces was never let go for its silence over SSH, and isn't now.
+    liveness: "pieces" as const,
     beside: (url: string) => (asks.get(client())?.beside ?? dials.get(client())!)(url),
     wentSilent: () => asks.get(client())?.silent(),
   });

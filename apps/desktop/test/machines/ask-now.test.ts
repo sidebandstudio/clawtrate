@@ -1,12 +1,14 @@
 // A computer reached over SSH whose connection died and still looks open (#5870): the app asks its
 // engine, and with no answer looks over an SSH connection of its own, as the forward in use may be
 // what died. A real host and a real engine in this process, over a made-up transport. No `ssh` runs.
-import { ASK_MS, BESIDE_MS } from "@clawtrate/engine-client";
+import { botMainConversation } from "@clawtrate/core";
+import { ASK_MS, BESIDE_MS, PING_AFTER_MS, SILENT_MS } from "@clawtrate/engine-client";
 import { once } from "node:events";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
-import { chat, heldWaits } from "./engine-box.ts";
+import { throughSocket } from "../../src/host/machine-socket.ts";
+import { chat, heldWaits, showingNoKey } from "./engine-box.ts";
 import { added } from "./stream-pc.ts";
 
 /** The wire to an engine: `die` keeps what is open on it open and carries nothing more there. */
@@ -141,4 +143,68 @@ it("#5870: over SSH, a quit while it asks leaves no SSH connection behind", asyn
   on.line.free();
   await on.runtime.close();
   expect(on.held()).toBe(0);
+});
+
+it.each([
+  ["from before the pieces keeps its connection while a chat takes longer than 45 seconds", true],
+  ["that sends pieces is let go after 45 seconds of silence", false],
+] as const)("#5870: over SSH, an engine %s", async (_, older) => {
+  const made = await added(
+    // An engine that shows no key: what the app says to it can be read here.
+    { streams: false, key: undefined },
+    {
+      open: showingNoKey((socketPath, url) => {
+        const socket = throughSocket(socketPath, url);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          const frame = JSON.parse(data) as { kind?: string; payload?: { parts?: true } };
+          // An older engine reads nothing of what it doesn't know.
+          if (older && frame.kind === "connection.understands") delete frame.payload!.parts;
+          send(JSON.stringify(frame));
+        };
+        return socket;
+      }),
+    },
+  );
+  const { box, fake, runtime, shows, connected } = made;
+  const line = await wire(
+    new URL(box.owner.state.connection.gatewayUrl!).hostname,
+    () => box.engine.port,
+  );
+  fake.say.leadsTo = line.port;
+  // The time that passes is the test's from the next connection on, in whole milliseconds.
+  let now = Math.ceil(performance.now());
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  onTestFinished(() => clock.mockRestore());
+  const waits = heldWaits(PING_AFTER_MS, SILENT_MS % PING_AFTER_MS);
+  await fake.drop();
+  await shows((state) => state.connection.status !== "connected");
+  await connected();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const forwards = () => fake.calls.filter((call) => call === "forward").length;
+  const before = forwards();
+  const { id } = runtime.client.state.bots[0]!;
+  const { key } = botMainConversation(id, runtime.client.state.tasksByBot[id] ?? []);
+  const window = runtime.session({});
+  onTestFinished(() => window.dispose());
+  line.stick();
+  await window.apply({ type: "openSession", key });
+  /** Up to a look at the connection, `wait` after the last one. */
+  const passes = (ms: number, wait = ms) => {
+    now += ms;
+    waits.pass(wait);
+  };
+  for (let times = 0; times < 4; times++) passes(PING_AFTER_MS);
+  expect(runtime.client.state.connection.status).toBe("connected");
+  // The 45 seconds are over: where they count, a look is due now, else with the next ping.
+  const rest = SILENT_MS % PING_AFTER_MS;
+  passes(rest);
+  expect(runtime.client.state.connection.status).toBe(older ? "connected" : "reconnecting");
+  if (!older) return line.free();
+  passes(PING_AFTER_MS - rest, PING_AFTER_MS);
+  for (let times = 0; times < 4; times++) passes(PING_AFTER_MS);
+  expect(runtime.client.state.connection.status).toBe("connected");
+  line.free();
+  await shows((state) => state.transcripts[key]?.status === "ready");
+  expect(forwards()).toBe(before);
 });

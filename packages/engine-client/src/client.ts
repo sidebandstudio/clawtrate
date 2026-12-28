@@ -321,9 +321,11 @@ export type EngineClientOptions = {
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
    * welcome within it, is let go as a drop is, except that no command or call that went is sent
-   * again (`silenced`). Off, nothing is watched, as before.
+   * again (`silenced`). Off, nothing is watched, as before. `pieces`: only an engine that says it
+   * sends a long frame in pieces (its answer to `connection.understands`) is let go for its silence.
+   * One from before that sends it whole, and nothing of it shows while a slow connection carries it.
    */
-  liveness?: boolean;
+  liveness?: boolean | "pieces";
   /**
    * With `liveness`: opens a second connection to the engine at `url`, only to learn whether it
    * answers there (`askNow`). Nothing is ever said on it, and it is closed at once. Without it
@@ -390,7 +392,8 @@ export interface EngineClient extends HostClient {
    * its network, and with each message sent. With no answer in `ASK_MS` a second connection is
    * opened beside the first (`beside`). Only when the engine answers there, and still not on the
    * first within `BESIDE_MS`, is the first gone and made again. One that answers on neither may be
-   * busy, or there is no network: the first is kept, for as long as `liveness` keeps it. One
+   * busy, or there is no network: the first is kept, for as long as `liveness` keeps it. So is one
+   * that may only be slow: nothing is judged while something large sent on it has no answer. One
    * question at a time: asked again before the second connection is opened it changes nothing, and
    * after that it starts anew. Nothing without a welcomed connection.
    */
@@ -795,6 +798,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let arriving: (() => void) | null = null;
   /** Has it ask the engine now (`askNow`). */
   let ask: ((anew: boolean) => void) | null = null;
+  /** Tells it that the engine sends long frames in pieces on this connection. */
+  let sendsPieces: (() => void) | null = null;
   /**
    * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
    * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
@@ -1182,6 +1187,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
           return;
         }
+        if (frame.t === "answer" && frame.id === KINDS_CALL_ID && frame.ok) {
+          if ((frame.value as { parts?: unknown } | null)?.parts === true) sendsPieces?.();
+          return;
+        }
         // A refusal can quote what it was sent, this device's own credential too.
         return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
@@ -1452,13 +1461,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * than the time left. A look that comes strictly more than `STALL_MS` late means this process
    * stalled: the engine is asked once (once welcomed) and has until `RESUME_MS` from then, when that
    * is later than its deadline, once in a silence. A frame that arrives once a look is due has that
-   * look taken first (`stillWatched`), so the order of the two never changes the outcome.
+   * look taken first (`stillWatched`), so the order of the two never changes the outcome. With
+   * `liveness` as `pieces` there is no deadline until the engine says that it sends pieces.
    */
   function watch(on: EngineSocket) {
     stopWatching();
     if (!liveness) return;
     const elapsed = clock.elapsed ?? monotonic;
-    let deadline = elapsed() + SILENT_MS;
+    let pieces = false;
+    const deadlineFrom = (at: number) =>
+      liveness === "pieces" && !pieces ? Infinity : at + SILENT_MS;
+    let deadline = deadlineFrom(elapsed());
     let nextPing = elapsed() + PING_AFTER_MS;
     let extended = false;
     let cancel = () => {};
@@ -1505,12 +1518,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let endAsk: (() => void) | null = null;
     /** The second connection is being opened, or is open. */
     let looking = false;
+    sendsPieces = () => {
+      pieces = true;
+      deadline = deadlineFrom(elapsed());
+    };
+    /**
+     * Whether the answer may only be behind something long on a slow connection: what this app sent,
+     * or, from an engine that sends no pieces, a chat or a read that comes whole.
+     */
+    const mayBeSlow = () =>
+      requests.carriesLarge() || (!pieces && (unanswered.size > 0 || requests.reads()));
     /** Waits for the answer from now, and with none looks whether the engine answers `beside`. */
-    const awaitAnswer = () => {
+    const awaitAnswer = (): void => {
       endAsk?.();
       const cancelWait = clock.after(ASK_MS, () => {
         endAsk = null;
         if (on !== socket || address === null) return;
+        if (mayBeSlow()) return awaitAnswer();
         const other = beside!(address);
         looking = true;
         let cancelLast = () => {};
@@ -1525,7 +1549,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         other.onerror = () => {};
         other.onopen = () => {
           cancelLast = clock.after(BESIDE_MS, () => {
-            if (on === socket) dropped(on, "silent");
+            if (on !== socket) return;
+            if (mayBeSlow()) awaitAnswer();
+            else dropped(on, "silent");
           });
         };
         // It says nothing of the first one: with no network, neither gets anywhere.
@@ -1545,7 +1571,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     heard = (kind) => {
       const at = elapsed();
-      deadline = at + SILENT_MS;
+      deadline = deadlineFrom(at);
       nextPing = at + PING_AFTER_MS;
       extended = false;
       // Anything else may have been on its way before the connection died: its time runs again.
@@ -1554,7 +1580,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
     arriving = () => {
-      deadline = elapsed() + SILENT_MS;
+      deadline = deadlineFrom(elapsed());
       extended = false;
       if (endAsk !== null) awaitAnswer();
     };
@@ -1569,6 +1595,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     heard = null;
     arriving = null;
     ask = null;
+    sendsPieces = null;
     stillWatched = null;
   }
 
