@@ -1004,14 +1004,17 @@ for (const theme of ["dark", "light"] as const) {
         test("#6690: brought over again, the row names the bot of the two it goes to", async ({
           page,
         }) => {
-          const opened = await choose(page, theme, [{ ...AGAIN[0]!, botId: "otto-2" }]);
+          // Wren is new: with nothing new found, the first run offers nothing to bring over.
+          const again = [{ ...AGAIN[0]!, botId: "otto-2" }, AGAIN[2]!];
+          const opened = await choose(page, theme, again);
           await named(page, [
             { id: "otto", name: "Otto", theme: null },
             { id: "otto-2", name: "Otto", theme: "From OpenClaw" },
           ]);
-          await expect(opened.getByTestId("bring-bot")).toContainText(
-            "Already here as Otto · From OpenClaw · 6 new chats",
-          );
+          await expect(opened.getByTestId("bring-bot")).toHaveText([
+            /Already here as Otto · From OpenClaw · 6 new chats/,
+            /New · 3 chats · 1 skill/,
+          ]);
           await expect(opened.getByTestId("bring-separate")).toHaveCount(0);
         });
       }
