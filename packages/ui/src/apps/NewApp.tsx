@@ -11,14 +11,16 @@ import { NEW_APP, newAppRequest } from "./words.ts";
 /** A new app: which bot makes it and what it should do, sent as the first message of its own task. */
 export function NewApp({
   bots,
-  first,
+  chosen,
+  onChoose,
   asked,
   onAsked,
   onClose,
   onMade,
 }: {
   bots: readonly Bot[];
-  first: string | null;
+  chosen: string;
+  onChoose: (id: string) => void;
   asked: string;
   onAsked: (asked: string) => void;
   onClose: () => void;
@@ -26,23 +28,21 @@ export function NewApp({
 }) {
   const bridge = useBridge();
   const field = useRef<HTMLTextAreaElement>(null);
-  const [chosen, setChosen] = useState(first);
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const bot =
-    bots.find((each) => each.id === chosen) ?? bots.find((each) => each.isDefault) ?? bots[0]!;
+  const available = bots.some((bot) => bot.id === chosen);
   const start = async () => {
-    if (sending || asked.trim() === "") return field.current?.focus();
+    if (!available || sending || asked.trim() === "") return field.current?.focus();
     setSending(true);
     setRefused(null);
     try {
       const { key } = await bridge.invoke({
         type: "createTask",
-        botId: bot.id,
+        botId: chosen,
         text: newAppRequest(asked),
         label: null,
       });
-      onMade(bot.id, key);
+      onMade(chosen, key);
     } catch (failure) {
       setSending(false);
       setRefused(failure instanceof Error ? failure.message : String(failure));
@@ -81,20 +81,27 @@ export function NewApp({
           </button>
         </header>
         <div className="b-body">
-          {bots.length > 1 && (
+          {(bots.length > 1 || !available) && (
             <SettingsRow title={NEW_APP.bot}>
               <Select
                 label={NEW_APP.bot}
                 labelShown={false}
-                value={bot.id}
+                value={chosen}
+                none={NEW_APP.choose}
+                disabled={sending}
                 choices={bots.map((each) => ({
                   value: each.id,
                   label: each.name,
                   icon: <Avatar bot={each} />,
                 }))}
-                onChoose={setChosen}
+                onChoose={onChoose}
               />
             </SettingsRow>
+          )}
+          {!available && (
+            <p className="form-error" role="alert">
+              {NEW_APP.unavailable}
+            </p>
           )}
           <label className="b-field">
             <span>{NEW_APP.field}</span>
@@ -144,7 +151,7 @@ export function NewApp({
             className="button"
             data-variant="primary"
             data-size="lg"
-            disabled={sending || asked.trim() === ""}
+            disabled={!available || sending || asked.trim() === ""}
           >
             {sending ? "Starting…" : NEW_APP.start}
           </button>

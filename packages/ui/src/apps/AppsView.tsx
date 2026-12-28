@@ -83,7 +83,8 @@ export function AppsView({
   const [access, setAccess] = useState<string | null>(null);
   const [look, setLook] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
-  // What was typed for a new app stays when its sheet is closed.
+  // Closing the sheet keeps the draft with the bot it was meant for.
+  const [chosen, setChosen] = useState<string | null>(null);
   const [asked, setAsked] = useState("");
   const [query, setQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -217,7 +218,15 @@ export function AppsView({
       className="button"
       data-variant="primary"
       data-testid="new-app"
-      onClick={() => setMaking(true)}
+      onClick={() => {
+        setChosen(
+          chosen ??
+            makers.find((bot) => bot.id === openBot)?.id ??
+            makers.find((bot) => bot.isDefault)?.id ??
+            makers[0]!.id,
+        );
+        setMaking(true);
+      }}
     >
       <PlusIcon />
       {NEW_APP.title}
@@ -365,16 +374,18 @@ export function AppsView({
           onClose={() => setLook(null)}
         />
       )}
-      {making && makers.length > 0 && (
+      {making && chosen !== null && (
         <NewApp
           bots={makers}
-          first={openBot}
+          chosen={chosen}
+          onChoose={setChosen}
           asked={asked}
           onAsked={setAsked}
           onClose={() => setMaking(false)}
           onMade={(botId, key) => {
             setMaking(false);
             setAsked("");
+            setChosen(null);
             onMade(botId, key);
           }}
         />

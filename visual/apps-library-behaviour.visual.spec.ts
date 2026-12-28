@@ -386,6 +386,38 @@ test.describe("apps, desktop", () => {
     ]);
   });
 
+  test("#6634: New app waits for a new choice when its bot becomes unavailable", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Apps").click();
+    await page.getByTestId("new-app").click();
+    const sheet = page.getByTestId("new-app-sheet");
+    const picker = sheet.getByRole("button", { name: /^Bot:/ });
+    await pickFrom(picker, "Pip");
+    await sheet.getByRole("textbox").fill("My lifts");
+    await setState(page, (state) => ({
+      ...state,
+      bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, cantChat: true } : bot)),
+    }));
+    await expect(sheet.getByRole("alert")).toContainText("Choose another bot");
+    const start = sheet.getByRole("button", { name: "Start" });
+    await expect(start).toBeDisabled();
+    await sheet.getByRole("textbox").press("Control+Enter");
+    expect(await sent(page, "createTask")).toHaveLength(0);
+    await page.keyboard.press("Escape");
+    await setState(page, (state) => ({
+      ...state,
+      bots: state.bots.filter((bot) => bot.id === "otto"),
+    }));
+    await page.getByTestId("new-app").click();
+    await expect(start).toBeDisabled();
+    await pickFrom(picker, "Otto");
+    await expect(sheet.getByRole("textbox")).toHaveValue("My lifts");
+    await start.click();
+    expect(await sent(page, "createTask")).toMatchObject([{ botId: "otto" }]);
+  });
+
   test("#6634: with one bot, a new app asks for no bot", async ({ page }) => {
     await openFixture(page, "scene=main&apps=one-bot");
     await row(page, "Apps").click();

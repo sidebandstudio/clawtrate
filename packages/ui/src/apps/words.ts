@@ -26,6 +26,8 @@ export const APP_WORDS = {
 export const NEW_APP = {
   title: "New app",
   bot: "Bot",
+  choose: "Choose a bot",
+  unavailable: "That bot isn’t available. Choose another bot.",
   field: "What should it do?",
   hint: "Keep track of…",
   start: "Start",
