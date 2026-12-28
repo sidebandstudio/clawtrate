@@ -767,9 +767,19 @@ function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string)
 
 /**
  * The grey detail at a "/" or "@" row's end: whose a row is, in words. On the engine, a bot's own
- * skill is "<Bot>'s own" and the agent's rows have none.
+ * skill is "<Bot>'s own" and the agent's rows have none. In a bot team's chat, a bot `outside` the
+ * team says so.
  */
-export function MenuRowTag({ row, bot }: { row: MenuRow; bot: string }) {
+export function MenuRowTag({
+  row,
+  bot,
+  outside = false,
+}: {
+  row: MenuRow;
+  bot: string;
+  outside?: boolean;
+}) {
+  if (outside) return <span className="composer-menu-tag">{TEAM_BOX_WORDS.outside}</span>;
   if (row.source === undefined) return <span className="composer-menu-tag">{TAG[row.kind]}</span>;
   if (row.source === "agent") return null;
   return (
@@ -929,8 +939,16 @@ export function Composer({
   away?: string | null;
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
-  /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
-  team?: { name: string; atWork: boolean; open?: OpenChatBox | null } | null;
+  /**
+   * The bot team whose chat this is, the bots on it now, and whether any of its bots is at work: Stop
+   * ends them all.
+   */
+  team?: {
+    name: string;
+    atWork: boolean;
+    members: readonly string[];
+    open?: OpenChatBox | null;
+  } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
@@ -2833,7 +2851,7 @@ export function Composer({
     menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
       ? withThemeRow(menuRows.rows)
       : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
-        ? teamAtRows(menuRows.rows, openChat.botIds, bots, picker.query)
+        ? teamAtRows(menuRows.rows, openChat.botIds, team!.members, bots, picker.query)
         : menuRows?.rows;
   const matchedRows =
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
@@ -2901,6 +2919,14 @@ export function Composer({
       readMenu(trigger, query, true);
     }
   };
+  /** Whether a bot isn't on the team whose chat this is; never in any other chat. */
+  const outsideTeam = (botId: string | undefined) =>
+    team !== null && botId !== undefined && !team.members.includes(botId);
+  /** Where a message to the bot chosen with "@" goes, and that it isn't on the team. */
+  const goesToLine = ({ botId, name }: HandTo) => {
+    const line = openChat ? TEAM_BOX_WORDS.goesTo(name) : HAND_TO_WORDS.line(name, bot.name);
+    return outsideTeam(botId) ? `${TEAM_BOX_WORDS.outsideLine(name)} ${line}` : line;
+  };
   const choose = (row: MenuRow) => {
     if (!picker) return;
     // `/theme` is words in the box, not a chip: the description is typed after it.
@@ -2925,11 +2951,10 @@ export function Composer({
     if (picksBot && row.kind === "bot") {
       setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
       caretAt.current = picker.start;
-      setHandTo(row.botId === bot.id ? null : { ...row, botId: row.botId! });
+      const to = row.botId === bot.id ? null : { ...row, botId: row.botId! };
+      setHandTo(to);
       setPicker(null);
-      onAnnounce(
-        row.botId === bot.id ? TEAM_BOX_WORDS.answers(bot.name) : TEAM_BOX_WORDS.goesTo(row.name),
-      );
+      onAnnounce(to === null ? TEAM_BOX_WORDS.answers(bot.name) : goesToLine(to));
       focusRef.current?.focus();
       return;
     }
@@ -2943,7 +2968,7 @@ export function Composer({
       caretAt.current = 0;
       setHandTo(goesTo);
       setPicker(null);
-      onAnnounce(HAND_TO_WORDS.line(goesTo.name, bot.name));
+      onAnnounce(goesToLine(goesTo));
       focusRef.current?.focus();
       return;
     }
@@ -3523,11 +3548,7 @@ export function Composer({
         data-testid="hand-to"
       >
         <span className="shelf-text" role="status">
-          {handCarries
-            ? HAND_TO_WORDS.carriesOnly
-            : openChat
-              ? TEAM_BOX_WORDS.goesTo(handTo.name)
-              : HAND_TO_WORDS.line(handTo.name, bot.name)}
+          {handCarries ? HAND_TO_WORDS.carriesOnly : goesToLine(handTo)}
         </span>
         {/* In a team's open chat the bot's own chip is the way back. */}
         {!openChat && (
@@ -3839,7 +3860,12 @@ export function Composer({
                       {row.description && (
                         <span className="composer-menu-description">{row.description}</span>
                       )}
-                      <MenuRowTag row={row} bot={bot.name} />
+                      <MenuRowTag
+                        row={row}
+                        bot={bot.name}
+                        // A Team chat's own rows say it in their description.
+                        outside={!picksBot && row.kind === "bot" && outsideTeam(row.botId)}
+                      />
                     </li>
                   ))}
                 </ul>

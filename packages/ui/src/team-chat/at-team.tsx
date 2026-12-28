@@ -16,13 +16,19 @@ export const TEAM_BOX_WORDS = {
   answers: (bot: string) => `${bot} answers.`,
   message: (bot: string) => `Message ${bot}`,
   sendTo: (bot: string) => `Send to ${bot}`,
+  outside: "Not in this team",
+  outsideLine: (bot: string) => `${bot} isn't in this team.`,
   stopAll: "Stop all",
 } as const;
 
-/** "@" there: the chat's own bots, whatever the bot at hand may message; then, once typed, tasks. */
+/**
+ * "@" there: the chat's own bots, whatever the bot at hand may message; then, once typed, tasks. A
+ * helper no longer on the team (`members`) still answers in this chat, and is marked.
+ */
 export function teamAtRows(
   rows: readonly MenuRow[],
   botIds: readonly string[],
+  members: readonly string[],
   bots: readonly Bot[],
   query: string,
 ): MenuRow[] {
@@ -30,7 +36,9 @@ export function teamAtRows(
     const bot = bots.find((each) => each.id === botId);
     if (!bot) return [];
     const { name } = bot;
-    const description = at === 0 ? TEAM_BOX_WORDS.leads : TEAM_BOX_WORDS.only(name);
+    const only = TEAM_BOX_WORDS.only(name);
+    const helps = members.includes(botId) ? only : `${TEAM_BOX_WORDS.outside}. ${only}`;
+    const description = at === 0 ? TEAM_BOX_WORDS.leads : helps;
     return [{ kind: "bot", name, description, insert: `@${name}`, botId }];
   });
   return [...team, ...(query === "" ? [] : rows.filter((row) => row.kind !== "bot"))];

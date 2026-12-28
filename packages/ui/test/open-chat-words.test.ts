@@ -38,7 +38,7 @@ describe("the words of a bot team's open chat", () => {
       { kind: "task", name: "Seed order", insert: "@Seed order" },
     ] as unknown as Parameters<typeof teamAtRows>[0];
     const listed = (query: string) =>
-      teamAtRows(rows, ["pip", "june", "gone"], bots, query).map((row) => [
+      teamAtRows(rows, ["pip", "june", "gone"], ["pip", "june"], bots, query).map((row) => [
         row.name,
         row.description,
       ]);

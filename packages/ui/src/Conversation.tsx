@@ -3802,6 +3802,7 @@ export function Conversation({
                 team
                   ? {
                       ...{ name: team.name, atWork: task.teamChat!.atWork },
+                      members: team.members.map((member) => member.botId),
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,
