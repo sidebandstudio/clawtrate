@@ -636,6 +636,26 @@ describe("#4654: what has moved is found by its old words", () => {
       )
       .map(([section]) => [section, settingRow(engine, section, query) ?? null]);
 
+  it.each(["help", "docs", "documentation", "guide", "Clawtrate Help", "Read the guide"])(
+    "#4654: searching %s targets the guide link in Advanced",
+    (query) => {
+      expect(found(true, query)).toEqual([["advanced", "clawtrate-help"]]);
+    },
+  );
+
+  it("#4654: searching for Advanced or About Clawtrate still lands on the page heading", () => {
+    for (const query of ["Ad", "Advanced", "Clawtrate", "About Clawtrate"])
+      expect(found(true, query)).toContainEqual(["advanced", null]);
+  });
+
+  it("#4654: Clawtrate Help offers the guide as a separate link in About Clawtrate", () => {
+    const html = draw("advanced", true);
+    expect(html).toContain(">Clawtrate Help<");
+    expect(html).toMatch(
+      /<a [^>]*data-testid="clawtrate-help"[^>]*href="https:\/\/clawtrate\.dev\/docs\/"[^>]*>Read the guide<\/a>/,
+    );
+  });
+
   it.each([
     ["quiet hours", "notifications", "quiet-hours-switch"],
     ["dictate", "voice", "dictate-switch"],
@@ -957,6 +977,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
     expect([...opened].sort()).toEqual([
       "access",
       "accounts",
+      "advanced",
       "appearance",
       "gateway",
       "teams",
