@@ -1630,6 +1630,7 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  signInAttempts: FLAG,
   pushKinds: FLAG,
   pushBotCode: FLAG,
   botTeams: FLAG,

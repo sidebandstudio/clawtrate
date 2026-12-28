@@ -34,6 +34,7 @@ import {
 } from "./handler.ts";
 import { LISTENER_PATH, PING, PONG } from "./listener/protocol.ts";
 import type { CallAnswer } from "./slack.ts";
+import { SlackRoom } from "./slack-room.ts";
 
 /** The host's settings, by name. Only the host holds a value. */
 export interface Env {
@@ -379,6 +380,7 @@ export class InstallationObject extends RoomObject<ReturnType<typeof createInsta
   }
   async fetch(request: Request): Promise<Response> {
     const room = this.room(request.headers.get(ROOM))!;
+    if (room instanceof SlackRoom) room.expire();
     const answer = await this.awake.during(() => answerCall(room, INSTALLATION_CALLS, request));
     this.tally(0);
     return answer;
@@ -417,12 +419,17 @@ export default {
 };
 
 async function answered(request: Request, env: Env): Promise<Response> {
+  sockets.expire();
   const { origin, pathname } = new URL(request.url);
   // The page in front has addresses of its own as well, one for each time it was put up.
-  if (origin !== new URL(env.CHAT_ORIGIN).origin) return new Response(null, { status: 404 });
+  if (origin !== new URL(env.CHAT_ORIGIN).origin) {
+    handler?.expire();
+    return new Response(null, { status: 404 });
+  }
   const listens = pathname === LISTENER_PATH && Boolean(env.DISCORD_LISTENER_KEY);
   const id = listens ? LISTENER : engineIdOf(pathname);
   if (id !== null) {
+    handler?.expire();
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       return new Response(null, { status: 426 });
     const network = networkOf(request.headers.get("cf-connecting-ip") ?? "");
