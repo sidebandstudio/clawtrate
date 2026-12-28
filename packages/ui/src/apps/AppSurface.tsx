@@ -6,32 +6,24 @@ import { pageResult } from "../work/page-values.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
 import "./surface.css";
 
+interface SurfaceProps {
+  app: AppSummary;
+  trial?: number | undefined;
+  height?: number;
+  onHeight?: (height: number) => void;
+}
+
 /**
  * An app running, with its records. It fills its parent and draws its own states: loading, not
  * loaded, not connected, and entries that aren't saved. `trial` runs that version on a copy of the
  * records, where nothing is kept. Given `height`, the page takes its natural height instead, which
  * `onHeight` tells: a card in the chat.
  */
-export function AppSurface(props: {
-  app: AppSummary;
-  trial?: number | undefined;
-  height?: number;
-  onHeight?: (height: number) => void;
-}) {
+export function AppSurface(props: SurfaceProps) {
   return <Surface key={`${props.app.id}:${props.trial ?? ""}`} {...props} />;
 }
 
-function Surface({
-  app,
-  trial,
-  height,
-  onHeight,
-}: {
-  app: AppSummary;
-  trial?: number | undefined;
-  height?: number;
-  onHeight?: (height: number) => void;
-}) {
+function Surface({ app, trial, height, onHeight }: SurfaceProps) {
   const bridge = useBridge();
   const { connected, engine } = useClawtrateSelector(
     ({ connection }) => ({
@@ -132,6 +124,7 @@ function Running({
     () => session.state,
   );
   const { status, connected, unsaved, why } = state;
+  const line = unsaved === 1 ? "1 entry not saved" : `${unsaved} entries not saved`;
   if (status === "closed")
     return (
       <div className="app-surface-wait">
@@ -152,9 +145,9 @@ function Running({
         />
       </div>
       {unsaved > 0 ? (
-        <div className="app-surface-bar" role="group" aria-label={unsavedLine(unsaved)}>
+        <div className="app-surface-bar" role="group" aria-label={line}>
           <p role="status">
-            <b>{unsavedLine(unsaved)}</b>
+            <b>{line}</b>
             {(why ?? !connected) && <span>{why ?? NOT_CONNECTED}</span>}
           </p>
           <button
@@ -196,6 +189,3 @@ function Running({
     </>
   );
 }
-
-export const unsavedLine = (count: number) =>
-  count === 1 ? "1 entry not saved" : `${count} entries not saved`;
