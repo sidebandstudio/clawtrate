@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { Cron } from "croner";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   botEffectHandlers,
   BOT_MIN_EVERY_MS,
@@ -19,6 +20,7 @@ import {
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
+import { lastRun, nextRun } from "../src/checkins/schedule.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { moveTo } from "./moved.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
@@ -2108,6 +2110,29 @@ describe("skipping one run of a repeating routine", () => {
     await e.worker.drain();
     expect(e.agent.started).toHaveLength(2);
   });
+
+  it("#6513: the last run months back is found without walking a month of runs", () => {
+    const asked = vi.spyOn(Cron.prototype, "nextRun");
+    onTestFinished(() => asked.mockRestore());
+    const january = { kind: "cron", expression: "* * * 1 *", timeZone: "UTC" } as const;
+    expect(lastRun(january, Date.UTC(2026, 5, 15))).toBe(Date.UTC(2026, 0, 31, 23, 59));
+    expect(asked.mock.calls.length).toBeLessThan(100);
+  });
+
+  it.each(["30 1 * * *", "30 2 * * *", "*/15 * * * *"])(
+    "#6513: the last run of %s is the one before the next, across both clock changes",
+    (expression) => {
+      const schedule = { kind: "cron", expression, timeZone: "America/New_York" } as const;
+      for (const day of [Date.UTC(2026, 2, 8), Date.UTC(2026, 10, 1)]) {
+        let last = nextRun(schedule, day - 2 * 24 * HOUR)!;
+        for (let at = last; at < day + 12 * HOUR; at += 5 * MINUTE) {
+          for (let next = nextRun(schedule, last)!; next <= at; next = nextRun(schedule, last)!)
+            last = next;
+          expect(lastRun(schedule, at)).toBe(last);
+        }
+      }
+    },
+  );
 
   it.each([
     { count: 0, after: "run", first: 0 },
