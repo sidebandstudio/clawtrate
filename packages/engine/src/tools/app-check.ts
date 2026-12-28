@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { writeRecords } from "../apps/apps.ts";
 import { filled, fitting, whole } from "../apps/shape.ts";
 import type { AppCollection, AppValues } from "../wire/frames.ts";
-import { inTab, pageBrowser, previewsRunning } from "./page-preview.ts";
+import { inTab, pageBrowser, previewsRunning, type Tab } from "./page-preview.ts";
 import { runtime } from "./page.ts";
 import { refuse } from "./tool.ts";
 
@@ -137,6 +137,7 @@ export async function checkApp(
     check,
   }: { page: string; collections: AppCollection[]; sample: AppSample; check?: string },
   signal: AbortSignal,
+  log?: (line: string) => void,
 ): Promise<AppCheck> {
   const records = sampleRecords(collections, sample);
   const browser = pageBrowser();
@@ -151,7 +152,7 @@ export async function checkApp(
   // Turned away, its bot would write the whole app again.
   while (previewsRunning() >= 2 && !signal.aborted) await sleep(100);
   if (signal.aborted) return refuse("Cancelled.");
-  return inTab(browser.path, look, signal, async ({ call, run }) => {
+  const work = async ({ call, run }: Tab): Promise<AppCheck> => {
     const { errors, logs, found, writes } = await run<Said>(with_.host, input, "errors");
     if (errors.length > 0)
       return { problems: [...new Set([...errors, ...logs.map((log) => `Log: ${log}`)])] };
@@ -162,5 +163,6 @@ export async function checkApp(
       problems: [...problems.slice(0, MAX_PROBLEMS), ...(left > 0 ? [`And ${left} more.`] : [])],
       png: data,
     };
-  });
+  };
+  return inTab(browser.path, look, signal, work, log);
 }

@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { refuse, ToolRefusal, type ToolResult } from "./tool.ts";
 
 interface PageInput {
@@ -43,13 +45,17 @@ interface Reply {
   targetId: string;
   sessionId: string;
   result: { objectId: string; value?: unknown };
-  exceptionDetails?: object;
+  exceptionDetails?: {
+    lineNumber?: number;
+    columnNumber?: number;
+    exception?: { className?: string };
+  };
   data: string;
   frameTree: { frame: { url: string } };
 }
 
 /** A blank tab in the temporary browser, set to one size and look. */
-interface Tab {
+export interface Tab {
   call(method: string, params: object): Promise<Reply>;
   /** Runs a fixed function in the tab. What it returns has a `key`, or the tab lost it. */
   run<T>(source: string, input: object, key: keyof T & string): Promise<T>;
@@ -75,13 +81,15 @@ export async function previewInChrome(
   preview: string,
   input: PageInput,
   signal: AbortSignal,
+  log?: (line: string) => void,
 ): Promise<ToolResult> {
   const browser = pageBrowser();
   if ("none" in browser) return refuse(browser.none + " No page was sent.");
   if (signal.aborted) return refuse("Cancelled.");
   if (active >= 2) return refuse("Two page previews are running. Try again shortly.");
   const { width, dark } = input;
-  return inTab(browser.path, { width, height: 960, dark }, signal, async ({ call, run }) => {
+  const look = { width, height: 960, dark };
+  const work = async ({ call, run }: Tab): Promise<ToolResult> => {
     const report = await run<{ height: number; errors: string[] }>(preview, input, "height");
     const offset = Math.min(input.offset ?? 0, Math.max(0, report.height - 1));
     const height = Math.min(report.height - offset, 1800);
@@ -101,7 +109,8 @@ export async function previewInChrome(
     if (data.length > 4 * 1024 * 1024)
       return { text: text + "\nImage too large. Preview at a narrower width." };
     return { text, png: data };
-  });
+  };
+  return inTab(browser.path, look, signal, work, log);
 }
 
 export interface TabLook {
@@ -110,12 +119,16 @@ export interface TabLook {
   dark: boolean;
 }
 
-/** Does `work` in a tab of a browser started for it alone, and once more in a fresh one after a crash. */
+/**
+ * Does `work` in a tab of a browser started for it alone, and once more in a fresh one after a
+ * crash. `log` is told how each browser that failed ended, with nothing of the page.
+ */
 export async function inTab<T>(
   path: string,
   look: TabLook,
   signal: AbortSignal,
   work: (tab: Tab) => Promise<T>,
+  log?: (line: string) => void,
 ): Promise<T> {
   active++;
   // One time limit for the whole preview, a second browser included: a start, then the page.
@@ -123,7 +136,7 @@ export async function inTab<T>(
   const attempt = async () => {
     const folder = await mkdtemp(join(tmpdir(), "clawtrate-preview-"));
     try {
-      return await capture(path, folder, look, work, signal, deadline);
+      return await capture(path, folder, look, work, signal, deadline, log);
     } finally {
       await rm(folder, { force: true, recursive: true, maxRetries: 3 });
     }
@@ -162,7 +175,49 @@ export async function inTab<T>(
 
 // The browser's process ended, its tab crashed or it lost the page, without the preview
 // stopping it. A time limit, a cancel or an oversized answer is not a crash.
-class Crashed extends Error {}
+class Crashed extends Error {
+  /** More on it for the engine's log, never a word of the page's or of the browser's own. */
+  readonly detail: string | undefined;
+  constructor(message: string, detail?: string) {
+    super(message);
+    this.detail = detail;
+  }
+}
+
+// The browser's output can repeat what a page logs, so the engine's log gets only what is matched
+// here: where in Chrome's own source an error was, the signal it died of, and its fixed refusals.
+const SOURCE_LINE =
+  /^\[\d+:\d+:[\d/.]+:(ERROR|FATAL):(?:[\w./-]*\/)?([a-z0-9_]{1,60}\.(?:cc|mm|h))(?::(\d+)|\((\d+)\))\]/;
+const DIED_OF = /^Received signal (\d{1,2})\b/;
+const REFUSALS = [
+  "Cannot find context with specified id",
+  "Cannot find default execution context",
+  "Could not find object with given id",
+  "Inspected target navigated or closed",
+  "Internal error",
+  "Not attached to an active page",
+  "Session with given id not found.",
+  "Target crashed",
+  "Unable to capture screenshot",
+];
+/** How many of the browser's last lines are told, and how long its end may take to give them. */
+const LAST_LINES = 5;
+const LAST_LINES_MS = 250;
+
+function refusalOf({ code, message }: { code?: unknown; message?: unknown }): string {
+  const known = REFUSALS.find((each) => each === message) ?? "another reason";
+  return Number.isInteger(code) ? `${code}, ${known}` : known;
+}
+
+/** Where the preview's own function failed, and with what kind of error. */
+function thrownAt(details: NonNullable<Reply["exceptionDetails"]>): string {
+  const name = details.exception?.className ?? "";
+  const { lineNumber: line, columnNumber: column } = details;
+  return (
+    (/^(?:Type|Reference|Range|Syntax)?Error$/.test(name) ? name : "another error") +
+    (Number.isInteger(line) && Number.isInteger(column) ? ` at ${line! + 1}:${column! + 1}` : "")
+  );
+}
 
 // A private Chromium DevTools pipe, with no listening port and a disposable
 // profile. One command at a time. The browser never sees a real task or token.
@@ -173,7 +228,9 @@ async function capture<T>(
   work: (tab: Tab) => Promise<T>,
   signal: AbortSignal,
   deadline: number,
+  log?: (line: string) => void,
 ): Promise<T> {
+  const began = performance.now();
   // Helpers can keep the pipes open on Mac or write to the profile on Linux
   // after Chrome exits. Stop the preview's own group before removing its folder.
   const privateGroup = process.platform === "darwin" || process.platform === "linux";
@@ -209,7 +266,7 @@ async function capture<T>(
           ? { SystemRoot: process.env.SystemRoot, TEMP: folder, TMP: folder }
           : {}),
       },
-      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
       detached: privateGroup,
       windowsHide: true,
     },
@@ -223,6 +280,24 @@ async function capture<T>(
     params?: { targetId?: string; sessionId?: string };
   }
   const pipe = write;
+  // Read to its end whatever it says, so a full pipe never holds the browser up.
+  const stderr = child.stderr;
+  const last: string[] = [];
+  let unread = "";
+  stderr?.setEncoding("utf8");
+  stderr?.on("error", () => {});
+  stderr?.on("data", (chunk: string) => {
+    const lines = (unread + chunk).split("\n");
+    // A line that never ends is none of Chrome's.
+    unread = lines.pop()!.slice(0, 4096);
+    for (const line of lines) {
+      const [, level, file, at, inBrackets] = SOURCE_LINE.exec(line) ?? [];
+      const died = DIED_OF.exec(line)?.[1];
+      if (level) last.push(`${level} ${file}:${at ?? inBrackets}`);
+      else if (died) last.push(`signal ${died}`);
+    }
+    last.splice(0, last.length - LAST_LINES);
+  });
   let seq = 0;
   let pending: PromiseWithResolvers<Reply> | undefined;
   // The first reason the capture ended is the one it reports.
@@ -247,7 +322,7 @@ async function capture<T>(
     pending?.reject(ended);
   };
   let command = "Startup";
-  const crash = (reason: string) => new Crashed(command + ": " + reason);
+  const crash = (reason: string, detail?: string) => new Crashed(command + ": " + reason, detail);
   const later = (ms: number) => setTimeout(stop, Math.min(ms, deadline - Date.now()));
   // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
   // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
@@ -284,7 +359,7 @@ async function capture<T>(
         else if (message.id === seq && pending) {
           // An error answer is the browser losing its page ("Cannot find context with specified
           // id"). A page's own errors arrive inside the report, never as one.
-          if (message.error) pending.reject(crash("command rejected"));
+          if (message.error) pending.reject(crash("command rejected", refusalOf(message.error)));
           else if (!message.result) pending.reject(Error("Preview failed."));
           else pending.resolve(message.result);
         }
@@ -301,6 +376,7 @@ async function capture<T>(
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
   }
+  let failed: Crashed | undefined;
   try {
     // Chrome's own word on the tab: a crash or its end, as the browser sees it.
     await call("Target.setDiscoverTargets", { discover: true });
@@ -340,16 +416,37 @@ async function capture<T>(
         });
         // The fixed function catches every error of the page, which runs in its own frame. If it
         // fails itself, the browser lost its document, and its empty answer is no report.
-        if (report.exceptionDetails) throw crash("preview threw");
+        if (report.exceptionDetails)
+          throw crash("preview threw", thrownAt(report.exceptionDetails));
         const value = report.result.value as R | undefined;
         if (value?.[key] === undefined) throw crash("missing report");
         return value;
       },
     });
+  } catch (error) {
+    if (error instanceof Crashed) failed = error;
+    throw error;
   } finally {
+    const after = Math.round(performance.now() - began);
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);
     stop();
+    // Its last words can still be on their way once it has gone, and a helper can hold them open.
+    if (failed && stderr)
+      await Promise.race([finished(stderr).catch(() => {}), sleep(LAST_LINES_MS)]);
+    stderr?.destroy();
     await closed;
+    if (failed) {
+      const how = child.signalCode ?? child.exitCode ?? "unknown";
+      const detail = failed.detail ? ` (${failed.detail})` : "";
+      const stopped = child.killed ? ", after the engine stopped it" : "";
+      try {
+        log?.(
+          `A page's temporary browser failed after ${after} ms. ${failed.message}${detail}. Its exit: ${how}${stopped}. Its last errors: ${last.join(", ") || "none"}.`,
+        );
+      } catch {
+        // A log that can't take the line changes nothing for the page.
+      }
+    }
   }
 }

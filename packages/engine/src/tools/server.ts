@@ -353,6 +353,8 @@ export interface ToolEndpointOptions {
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
+  /** The engine's log, told why a page's temporary browser failed. */
+  log?: (line: string) => void;
 }
 
 /** A task that the engine's Mac is held for now, and each change of it. */
@@ -711,6 +713,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.help === undefined ? {} : { help: options.help }),
     checks,
     now: () => clock.now(),
+    ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),

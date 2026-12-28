@@ -288,7 +288,8 @@ export interface StartEngineOptions {
   pushUrl?: string;
   /**
    * Told a fixed line when something the engine does on its own fails, such as a notification.
-   * Without it those lines go nowhere, but `FILE_NOT_REMOVED_LINE` goes to standard error.
+   * Without it those lines go nowhere, but `FILE_NOT_REMOVED_LINE` and why a page's temporary
+   * browser failed go to standard error.
    */
   log?: (line: string) => void;
   /** `CLAWTRATE_ENGINE_PUSH_URL` was set but can't be used: `log` is told so once, at the start. */
@@ -936,6 +937,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       home: folder,
       files,
       clock,
+      log: questionLog,
       ...(accounts.use && { google: accounts.use }),
       ...(options.computerHost
         ? { computerHost: options.computerHost }

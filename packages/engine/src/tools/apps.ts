@@ -580,7 +580,7 @@ async function looked(
     collections.map((each) => [each.key, sample[each.key] ?? standIns(each)]),
   );
   const given = { page, collections, sample: { ...sample, ...filled }, ...(check && { check }) };
-  const { problems, png, unchecked } = await checkApp(given, context.signal);
+  const { problems, png, unchecked } = await checkApp(given, context.signal, context.log);
   if (context.signal.aborted) return refuse("Cancelled.");
   if (problems.length > 0)
     return refuse(
