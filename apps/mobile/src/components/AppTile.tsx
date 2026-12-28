@@ -57,7 +57,7 @@ export function AppTag({ id, remove }: { id: string; remove?: () => void }) {
       accessibilityRole="button"
       accessibilityLabel={`Remove ${name} from message`}
       hitSlop={6}
-      onPress={remove}
+      onPress={() => remove()}
       style={style}
     >
       {content}
