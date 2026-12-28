@@ -1011,6 +1011,79 @@ it("#6134: a file added beside a secret says that it isn't kept", async () => {
   await app.quit();
 });
 
+it.each([
+  ["with nothing typed", "read", false],
+  ["with nothing typed", "moved before it was read", true],
+  ["with its answer typed", "read", false],
+  ["with its answer typed", "moved before it was read", true],
+] as const)(
+  "#6804: the name of a file added beside a secret %s, and %s, is never kept, and ordinary files around it are",
+  async (typed, _, moved) => {
+    const [engine, dir] = [engineId(), folder()];
+    const ANSWER = "made-up-answer";
+    const PRIVATE = /made-up/;
+    // All that is ever kept, not only what is there at the end.
+    const ever: string[] = [];
+    const look = () => {
+      ever.push(JSON.stringify([...kept]));
+      for (const name of inFolder(dir))
+        try {
+          ever.push(name, readFileSync(join(dir, name)).toString());
+        } catch {
+          // Renamed since it was listed: the next look reads it.
+        }
+    };
+    disk.wrote = look;
+    const app = await start(engine, dir);
+    const at = await app.chat();
+    await at.add("beds.txt", "Rows five to nine");
+    await at.ask(asking(true));
+    if (typed === "with its answer typed") await at.type(ANSWER);
+    const read = vi.spyOn(File.prototype, "arrayBuffer");
+    if (moved) read.mockRejectedValueOnce(new Error("moved"));
+    await at.add("made-up-door.txt", "made-up-gate-key", "text/plain", false);
+    read.mockRestore();
+    const order = ["beds.txt", "made-up-door.txt", "plan.txt"];
+    const named = (chips: string[]) =>
+      chips.map((chip) => order.find((name) => chip.includes(name)));
+    expect(named(at.chips())).toEqual(order.slice(0, 2));
+    // Answered from another device. What was typed for it is cleared, and an ordinary message begun.
+    await at.ask(QUIET);
+    await at.type("");
+    await at.type("Water the beds");
+    await at.close();
+    const again = await app.chat();
+    expect(named(again.chips())).toEqual(order.slice(0, 2));
+    expect(inFolder(dir)).toHaveLength(1);
+    // One added now is written and named, by the same writer.
+    await again.add("plan.txt", "Rows one to four", "text/plain", false);
+    await waitUntil(() => inFolder(dir).length === 2, "the ordinary files on the disk");
+    await settled();
+    expect(named(again.chips())).toEqual(order);
+    look();
+    expect(ever.join()).toContain("Water the beds");
+    expect(ever.join()).toContain("plan.txt");
+    expect(ever.join()).toContain("Rows one to four");
+    expect(ever.join()).not.toMatch(PRIVATE);
+    expect(app.sent).toEqual([]);
+    await app.quit();
+
+    const later = await start(engine, dir);
+    const back = await later.chat();
+    expect(back.words()).toBe("Water the beds");
+    // In the order they were added, the one between them gone.
+    expect(named(back.chips())).toEqual(["beds.txt", "plan.txt"]);
+    expect(back.has("made-up")).toBe(false);
+    await back.press();
+    expect(later.sent).toEqual([
+      { text: "Water the beds", files: ["Rows five to nine", "Rows one to four"] },
+    ]);
+    look();
+    expect(ever.join()).not.toMatch(PRIVATE);
+    await later.quit();
+  },
+);
+
 it("#6134: a file on the disk that nothing can name for the next start says that it isn't kept", async () => {
   const minute = minutes();
   const app = await start(engineId(), folder());

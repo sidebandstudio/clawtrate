@@ -1326,7 +1326,9 @@ export function Composer({
   });
   if (missingFiles.length && (files.some(isOnlyHere) || !hasDraft)) setMissingFiles([]);
   useEffect(() => {
-    const names = [...files.map((file) => file.name), ...missingFiles];
+    // The name of one added beside a secret may be part of that: nothing keeps it.
+    const lasting = files.filter((file) => !file.besideSecret);
+    const names = [...lasting.map((file) => file.name), ...missingFiles];
     writeDraftList(namesKey, hasDraft ? names : []);
   }, [namesKey, hasDraft, files, missingFiles]);
   const putDraft = useCallback(
