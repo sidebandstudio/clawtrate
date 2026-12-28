@@ -733,6 +733,8 @@ export const RUN: Bound = flagged<Run>()({
   phase: NAME,
   model: NAME,
   reportedEffort: text(9), // The longest level, "minimal", with its quotes.
+  // At most 100 characters, none of them escaped (`askedOf` in the engine's client), and its quotes.
+  asked: object<NonNullable<Run["asked"]>>()({ model: text(102), unrecorded: FLAG }),
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,
