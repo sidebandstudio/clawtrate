@@ -918,6 +918,17 @@ export function RoutinesView({
       : store.routines.filter((each) => nav.bot === null || each.botId === nav.bot);
   const count = listed.length;
   const refresh = () => void bridge.invoke({ type: "refreshRoutines" });
+  const stale = store.status === "error" && store.routines.length > 0 && (
+    <Note tone="warn" testId="routines-stale">
+      <p>
+        <strong>Couldn&apos;t refresh routines.</strong> {store.error} What is shown may be out of
+        date.
+      </p>
+      <button type="button" className="button" data-size="sm" onClick={refresh}>
+        Try again
+      </button>
+    </Note>
+  );
   const botOptions = owners(bots, [...store.routines, ...fromBot]);
   // A filtered bot that leaves the gateway's list and has no remaining routines clears the filter.
   // Over a capped list, only the bot's own read can say it has none.
@@ -1106,10 +1117,10 @@ export function RoutinesView({
   const { connection } = state;
   const skipping = routine?.skipAction === "undo";
   const slot = skipping ? routine.skipAt : routine?.nextRunAt;
-  // Only the engine's clock can retire Undo, and it can be behind this one: ask at the boundary,
-  // then each time `now` moves (every 30 seconds) until the engine has passed it too.
+  // Only the engine's clock can retire Skip and Undo, and it can be ahead of this one or behind:
+  // ask each time `now` moves, every 30 seconds. After a failed read, Try again or a reconnect does.
   const recheck =
-    connection.status === "connected" && routine?.skipAction && slot != null && slot <= now
+    connection.status === "connected" && store.status === "loaded" && routine?.skipAction
       ? now
       : null;
   useEffect(() => {
@@ -1383,6 +1394,7 @@ export function RoutinesView({
             )
           ) : (
             <>
+              {stale}
               {live && <SwitchNoteLine note={actions.notes[live.id]} />}
               {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
@@ -1485,17 +1497,7 @@ export function RoutinesView({
                 </p>
               </Note>
             )}
-            {store.status === "error" && store.routines.length > 0 && (
-              <Note tone="warn" testId="routines-stale">
-                <p>
-                  <strong>Couldn&apos;t refresh routines.</strong> {store.error} What is shown may
-                  be out of date.
-                </p>
-                <button type="button" className="button" data-size="sm" onClick={refresh}>
-                  Try again
-                </button>
-              </Note>
-            )}
+            {stale}
             {store.status === "error" && store.routines.length === 0 ? (
               <div className="work-empty r-empty" data-testid="routines-error">
                 <p className="work-empty-title">Couldn&apos;t load routines.</p>
