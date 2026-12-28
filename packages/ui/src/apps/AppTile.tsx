@@ -215,6 +215,22 @@ const ICONS: Record<AppIcon, ReactNode> = {
   ),
 };
 
+export function AppGlyph({ icon }: { icon: AppIcon }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {ICONS[icon]}
+    </svg>
+  );
+}
+
 /** An app's picture: its icon on its colour. `--app-tile` is its size. */
 export function AppTile({ icon, tint }: { icon: AppIcon; tint: AppTint }) {
   return (
@@ -223,16 +239,7 @@ export function AppTile({ icon, tint }: { icon: AppIcon; tint: AppTint }) {
       style={{ "--tint": AVATAR_COLORS[tint] } as CSSProperties}
       aria-hidden="true"
     >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {ICONS[icon]}
-      </svg>
+      <AppGlyph icon={icon} />
     </span>
   );
 }

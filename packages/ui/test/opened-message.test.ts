@@ -259,6 +259,35 @@ describe("a bot's message a reply would leave something out of", () => {
       expect(all(await received(text), "strong")).toHaveLength(1);
     });
 
+  // A reply would start these at the edge, and run the second one's lines together.
+  for (const [name, text] of [
+    ["code", "    if ready:\n        run()\n"],
+    ["settings", "\n  gate:\n    open: 06:00\n\nKeep the **spaces**.\n"],
+    ["a tab", "\trun()\n"],
+  ] as const)
+    it(`#6593: a request that begins with an indented line of ${name} keeps its spaces and last line break, opened and in the full exchange`, async () => {
+      const card = await drawn(
+        createElement(BotMessageCardView, {
+          card: { ...(sentCard as object), text } as never,
+          read,
+        }),
+      );
+      await toggle(card, true);
+      const [asked, reply] = boxes(card);
+      expect([words(asked!), markdown(asked!)]).toEqual([text, []]);
+      // Its reply is still under it, drawn as a reply.
+      expect(markdown(reply!)).toHaveLength(1);
+      const both = boxes(await exchange(text), "exchange-words");
+      expect(both.map(words)).toEqual([text, text]);
+      expect(both.flatMap(markdown)).toEqual([]);
+    });
+
+  it("#6593: a message indented only further down is still drawn as a reply", async () => {
+    const [box] = boxes(await received("**Fix** these:\n\n- the gate\n  and its lock\n"));
+    expect(markdown(box!)).toHaveLength(1);
+    expect(words(box!)).not.toContain("**");
+  });
+
   it("#4887: Raw gives a message to the letter, in the card of one sent, one to T3 Code and one received", async () => {
     const text = "Use `C:\\_build\\*.log`\nand __init__, 3) then 5)";
     const readAs = (call: object) => ({ ...read, raw: { call, result: null } }) as never;

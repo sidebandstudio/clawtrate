@@ -951,6 +951,97 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("undoing"));
       });
 
+      if (theme === "dark") {
+        test("#6691: a note that couldn't be read shows at its bot, until trying again brings it", async ({
+          page,
+        }) => {
+          const juniper = FOUR[1]!;
+          const nothing = { files: 0, skills: 0, chats: 0, schedules: 0 };
+          const looked = (unread: number, files: number) => ({
+            [OC]: {
+              product: "openclaw",
+              bots: FOUR.map((each) => ({
+                ...each,
+                ...{ before: true, botId: each.name.toLowerCase(), new: nothing },
+                ...(each === juniper && {
+                  left: { filesUnreadable: unread },
+                  new: { ...nothing, files },
+                }),
+              })),
+            },
+          });
+          const opened = await landed(page, theme, {
+            ...DONE,
+            bots: DONE.bots.map((each) =>
+              each.botId === "juniper"
+                ? { ...each, left: { ...each.left, filesUnreadable: 1 } }
+                : each,
+            ),
+          });
+          const row = opened.getByTestId("bring-here").nth(1);
+          await expect(row).toContainText(
+            "1 file couldn't be read. Check that your user can open it, then press Try again.",
+          );
+          await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(1);
+          const again = row.getByRole("button", { name: "Try again, Juniper" });
+          // Beside the sentence, and under it on a phone.
+          const line = (await row.locator(".fr-line").last().boundingBox())!;
+          expect((await again.boundingBox())!.y >= line.y + line.height - 1).toBe(
+            size.name === "phone",
+          );
+          await picture(page, name("unread"));
+
+          // Still unreadable: that bot alone is ticked, and its row says why.
+          await answers(page, { importPreview: looked(1, 0) });
+          await again.click();
+          await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+          await expect(opened.getByTestId("bring-bot").nth(0)).toContainText(
+            "Already here · nothing new",
+          );
+          await expect(opened.getByTestId("bring-bot").nth(1)).toContainText(
+            "Already here · 1 file can't be read",
+          );
+          await expect(opened.getByRole("checkbox", { checked: true })).toHaveCount(1);
+          await expect(opened.getByRole("checkbox", { name: "Juniper" })).toBeChecked();
+          await picture(page, name("unread-again"));
+
+          // Readable by now: it comes, and nothing at the bot says it is missing.
+          const retry: EngineImport = {
+            ...RUNNING,
+            id: "i2",
+            bots: { done: 0, total: 1 },
+            chats: { done: 0, total: 0 },
+            messages: { done: 0 },
+          };
+          await answers(page, {
+            importStart: { importId: retry.id },
+            importResult: { id: retry.id, status: "running", bots: [] },
+          });
+          await opened.getByRole("button", { name: "Bring over what's new" }).click();
+          await running(page, retry);
+          await expect(opened.getByRole("heading", { name: "Bringing 1 bot over" })).toBeVisible();
+          await answers(page, {
+            importResult: {
+              ...DONE,
+              id: retry.id,
+              bots: [
+                {
+                  source: juniper.source,
+                  botId: "juniper",
+                  came: { files: 1 },
+                  left: {},
+                  paused: 0,
+                },
+              ],
+            },
+          });
+          await running(page, null);
+          await expect(opened.getByRole("heading", { name: "1 bot is here" })).toBeVisible();
+          await expect(opened.getByTestId("bring-here")).not.toContainText("read");
+          await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(0);
+        });
+      }
+
       test("6: what stayed behind, in plain groups", async ({ page }) => {
         const opened = await landed(page, theme);
         await opened.getByRole("button", { name: "174 things stayed behind" }).click();

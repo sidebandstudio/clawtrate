@@ -33,6 +33,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/app-session.ts:createAppSession>recent":
     "at most MOST_WRITES times in the last WRITES_WITHIN_MS",
   "packages/core/src/apps.ts:APP_ICONS": "static, the icons an app may have",
+  "packages/core/src/apps.ts:pageValueChanges>before":
+    "one frame's last snapshot, at most MAX_PAGE_VALUE_KEYS and MAX_PAGE_VALUE_BYTES until it closes",
   "packages/core/src/apps.ts:TAKEN": "static, the field names reserved for the record",
   // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
   "apps/desktop/src/host/computer-requests.ts:carryOn>kept":

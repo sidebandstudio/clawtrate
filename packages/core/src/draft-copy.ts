@@ -26,7 +26,7 @@ export type DraftCopyHost = {
 };
 
 const COPIED =
-  /^clawtrate\.draft(?:-(?:entry|hand-to|chips|tasks|files|file-order|engine-files|held-files|private-files|arrived|sending|writing|answers|why|quotes))?\.(.*)$/s;
+  /^clawtrate\.draft(?:-(?:entry|app|hand-to|chips|tasks|files|file-order|engine-files|held-files|private-files|arrived|sending|writing|answers|why|quotes))?\.(.*)$/s;
 /** A draft of one engine, by its verified id: a chat's or a bot page's, or a reply in a thread. */
 const OF_ENGINE = /^(?:engine:[^|]+\||\["engine:)/;
 

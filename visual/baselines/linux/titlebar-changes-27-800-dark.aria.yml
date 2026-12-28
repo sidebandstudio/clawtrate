@@ -1,0 +1,10 @@
+- dialog "Clawtrate 0.2.0-beta.20261116.1":
+  - heading "Clawtrate 0.2.0-beta.20261116.1" [level=2]
+  - list:
+    - listitem: "If it says “Couldn't install”: quit Clawtrate, drag it to Applications and open it again"
+    - listitem: Settings shows what an update adds
+    - listitem: The download page lists what each beta added
+    - listitem: Conversations hide a bot's thinking unless you turn it on
+  - button "24 more changes"
+  - paragraph: 1 run on this Mac stops when Clawtrate restarts.
+  - button "Restart"

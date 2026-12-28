@@ -1,6 +1,6 @@
 // The app's second copy of unsent messages (#6853), from the page's storage to the file and back.
 // Each start here is a page and a main process of its own, over the storage and folder it is given.
-import { writeDraft, forgetWords } from "../src/kept-drafts.ts";
+import { forgetWords, readDraftApp, writeDraft, writeDraftApp } from "../src/kept-drafts.ts";
 import { draftCopy, OLDER_COPY } from "../src/draft-copy.ts";
 import { endWhy, whyBack } from "../src/draft-why.ts";
 import {
@@ -208,6 +208,32 @@ it("#6853: an old storage that comes back has all of the later drafts, whole, an
   expect(again.getItem(handTo)).toBe('{"botId":"wren"}');
   expect(again.getItem(gone)).toBeNull();
 });
+
+for (const [app, what] of [
+  ["gym", "the app chosen for them"],
+  ["", "the app taken out on purpose"],
+  [null, "no app said"],
+] as const)
+  it(`#6853: words come back with ${what}, from a lost storage and to an old one`, async () => {
+    const [chat, dir] = [`engine:e1|app-${app}`, tempDir("unsent-words-")];
+    const APP = `clawtrate.draft-app.${chat}`;
+    const { store } = await start(dir);
+    store.setItem(`clawtrate.draft.${chat}`, "Add a timer");
+    writeDraftApp(chat, "older");
+    await quiet();
+    const old = storageOf(store.items);
+    writeDraftApp(chat, app);
+    await quiet();
+    const lost = await start(dir);
+    expect(lost.store.getItem(`clawtrate.draft.${chat}`)).toBe("Add a timer");
+    expect(lost.store.getItem(APP)).toBe(app);
+    expect(readDraftApp(chat)).toBe(app);
+    // The one the old storage had for them doesn't stay beside them.
+    const again = await backAgain(dir, old, () => {});
+    expect(again.getItem(`clawtrate.draft.${chat}`)).toBe("Add a timer");
+    expect(again.getItem(APP)).toBe(app);
+    expect(readDraftApp(chat)).toBe(app);
+  });
 
 it("#6853: the same storage is right, whatever the copy says", async () => {
   const dir = tempDir("unsent-words-");

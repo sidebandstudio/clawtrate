@@ -384,6 +384,7 @@ export class EngineRecord {
                 })),
               ),
             ),
+            computer,
           ),
         ),
         botTeams: shellBotTeams(this.#db),

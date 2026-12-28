@@ -358,9 +358,9 @@ export const TASK_COMMANDS = {
     if (waits && (command.look || client.endWait(key, command.messageId, new Withdrawn()))) {
       const links = [...(going.links ?? [])];
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
-      return { text, attachments: [], links };
+      return { text, attachments: [], links, ...(going.app && { app: going.app }) };
     }
-    type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes">;
+    type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes" | "app">;
     // An engine from before it said when, or what sent it, leaves those out.
     type Said = Partial<Pick<Message, "createdAt" | "commandId">>;
     let message: (Waits & Said) | undefined;
@@ -375,6 +375,7 @@ export const TASK_COMMANDS = {
     const sendId = message.commandId === undefined ? inChat()?.commandId : message.commandId;
     const back = {
       text: wordsOf(message),
+      ...(message.app && { app: message.app }),
       attachments: message.files.map((file) => ({
         id: file.id,
         fileName: file.name,

@@ -82,11 +82,10 @@ export const isOnlyHere = (file: Attached) =>
   !file.onEngine && (!file.onDisk || file.unkept !== undefined);
 /** One that waits on this device, and is still there. */
 export const isHere = (file: Attached) => !file.onEngine && !file.missing;
-/** The host can send this file, but hasn't confirmed a local copy for the next start. */
+/** Still being read or written: the host hasn't confirmed a local copy for the next start. */
 export const savingFile = (file: Attached, from: Pick<ClawtrateBridge, "info"> | null) =>
   from?.info.kind === "desktop" &&
   isHere(file) &&
-  file.info !== null &&
   !file.onDisk &&
   !file.besideSecret &&
   !file.unkept;

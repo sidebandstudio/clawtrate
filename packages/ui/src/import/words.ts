@@ -127,6 +127,11 @@ export const BRING_WORDS = {
   notListed: (n: number) => (n === 1 ? "1 more isn't listed." : `${n} more aren't listed.`),
   alreadyHere: "Already here",
   nothingNew: "nothing new",
+  /** In the list, while a bot's note or file is there and can't be opened. */
+  cantBeRead: (n: number) => `${many(n, "file")} can't be read`,
+  /** At a bot that is here without them, beside Try again. */
+  notRead: (n: number) =>
+    `${many(n, "file")} couldn't be read. Check that your user can open ${n === 1 ? "it" : "them"}, then press Try again.`,
   newChats: (n: number) => many(n, "new chat"),
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",
@@ -428,6 +433,13 @@ const unreadGroup = (product: ImportProduct) => ({
 
 /** Codes that are changes made here, kept, a correction among them: never counted as left behind. */
 const KEPT = new Set(["filesKept", "schedulesRemoved", "memoryCorrected"]);
+
+/** A bot's own notes and files that were there and didn't come: trying again may bring them. */
+export const notReadOf = (left: Readonly<Record<string, number>>): number =>
+  ["filesUnreadable", "filesVanished", "filesChanged"].reduce(
+    (total, code) => total + (left[code] ?? 0),
+    0,
+  );
 
 /** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
