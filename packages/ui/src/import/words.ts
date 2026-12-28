@@ -126,7 +126,15 @@ export const BRING_WORDS = {
   /** Past what the engine lists in one run: counted, not listed. */
   notListed: (n: number) => (n === 1 ? "1 more isn't listed." : `${n} more aren't listed.`),
   alreadyHere: "Already here",
+  /** The same while another bot here has its name: by the name and label it has here. */
+  alreadyHereAs: (name: string) => `Already here as ${name}`,
   nothingNew: "nothing new",
+  /** Before the press, at a bot whose name another bot here has: `label` is the one it gets. */
+  willBeSeparate: (name: string, label: string) =>
+    `You already have a bot named ${name}. This one stays separate, labeled ${label}.`,
+  /** The same once it is here, with the label it has now, if any. */
+  isSeparate: (name: string, label: string | null) =>
+    `Separate from your other ${name}${label === null ? "" : `, labeled ${label}`}.`,
   newChats: (n: number) => many(n, "new chat"),
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",

@@ -53,13 +53,30 @@ import { BRING_WORDS as W, countsWords, homeName, leftGroups } from "./words.ts"
 import "../setup/first-run.css";
 import "./bring.css";
 
-/** A bot's line in the list: what it holds, or, brought over before, what is new since. */
-export function chooseLine(bot: ImportBotPreview, anyBefore: boolean): string {
+/** Whether a bot of `bots` other than `own` has `name`, in any case, so a name alone doesn't tell. */
+const hasNamesake = (own: Bot, name: string, bots: readonly Bot[]) =>
+  bots.some((each) => each.id !== own.id && each.name.toLowerCase() === name.toLowerCase());
+
+/** While another bot has a listed one's name: how the bot it was brought over to is known here. */
+function hereAs(bot: ImportBotPreview, bots: readonly Bot[]): string | undefined {
+  const own = bot.before ? bots.find((each) => each.id === bot.botId) : undefined;
+  const name = bot.name.trim();
+  if (own === undefined || !hasNamesake(own, name, bots)) return undefined;
+  if (own.theme) return `${own.name} · ${own.theme}`;
+  return own.name === name ? undefined : own.name;
+}
+
+/**
+ * A bot's line in the list: what it holds, or, brought over before, what is new since. `as`: how the
+ * bot it was brought over to is known.
+ */
+export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: string): string {
   const counts = countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   if (!bot.before) return anyBefore ? [W.isNew, counts].filter(Boolean).join(" · ") : counts;
   const since = bot.new;
-  if (since === undefined || !tickedAtFirst(bot)) return `${W.alreadyHere} · ${W.nothingNew}`;
-  return since.chats > 0 ? `${W.alreadyHere} · ${W.newChats(since.chats)}` : W.alreadyHere;
+  const here = as === undefined ? W.alreadyHere : W.alreadyHereAs(as);
+  if (since === undefined || !tickedAtFirst(bot)) return `${here} · ${W.nothingNew}`;
+  return since.chats > 0 ? `${here} · ${W.newChats(since.chats)}` : here;
 }
 
 /** The press: how many bots go over, or only what is new when one was brought before. */
@@ -489,12 +506,13 @@ function Choose({
                   className="bring-tick"
                   checked={on}
                   aria-label={bot.name}
+                  aria-describedby={bot.namesakeLabel && `${bot.source}-separate`}
                   onChange={() => toggle(bot.source)}
                 />
                 <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
                 <span className="fr-grow">
                   <span className="fr-name">{bot.name}</span>
-                  <span className="fr-line">{chooseLine(bot, anyBefore)}</span>
+                  <span className="fr-line">{chooseLine(bot, anyBefore, hereAs(bot, bots))}</span>
                 </span>
                 {on && picks ? (
                   <span className="bring-pick" onClick={(event) => event.preventDefault()}>
@@ -532,6 +550,15 @@ function Choose({
                           : W.freeOff}
                   </span>
                 ) : null}
+                {bot.namesakeLabel && (
+                  <span
+                    id={`${bot.source}-separate`}
+                    className="fr-line bring-separate"
+                    data-testid="bring-separate"
+                  >
+                    {W.willBeSeparate(bot.name, bot.namesakeLabel)}
+                  </span>
+                )}
               </label>
             </li>
           );
@@ -848,9 +875,10 @@ function Landed({
             const botId = ids.get(bot.source)!;
             const unconfirmed = unsure.includes(bot.source);
             const openable = !unconfirmed;
+            const own = bots.find((each) => each.id === botId);
             return (
               <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
-                <Face listed={bot} bot={bots.find((each) => each.id === botId)} landed />
+                <Face listed={bot} bot={own} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
                   <p className="fr-line">
@@ -860,6 +888,11 @@ function Landed({
                         : W.removalUnconfirmed
                       : cameLine(run, bot.source, bot)}
                   </p>
+                  {own && !unconfirmed && hasNamesake(own, own.name, bots) && (
+                    <p className="fr-line" data-testid="bring-separate">
+                      {W.isSeparate(own.name, own.theme)}
+                    </p>
+                  )}
                 </div>
                 {!run.undoing && openable && (
                   <button

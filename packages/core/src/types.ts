@@ -1778,6 +1778,11 @@ export type ImportCounts = Record<string, number>;
 export type ImportBotPreview = {
   source: string;
   name: string;
+  /**
+   * For one not here yet, while another bot here has its name: the label it comes over with, which
+   * tells them apart. Absent from an older engine, which gives it none.
+   */
+  namesakeLabel?: string;
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;

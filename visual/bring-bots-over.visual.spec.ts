@@ -257,6 +257,17 @@ async function listed(page: Page, names: string[]) {
   }, names);
 }
 
+/** The bot list with these bots too, each with its label. */
+async function named(page: Page, bots: { id: string; name: string; theme: string | null }[]) {
+  await page.evaluate((bots) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [...state.bots, ...bots.map((bot) => ({ ...state.bots[0]!, ...bot }))],
+    }));
+  }, bots);
+}
+
 const OC_CLAWTRATE = "openclaw-1123456789abcdef";
 
 const homes = (hermes: boolean, readable = true, two = false, why?: "folder" | "settings") => [
@@ -950,6 +961,60 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("button", { name: "Undo" })).toBeDisabled();
         await picture(page, name("undoing"));
       });
+
+      if (theme === "dark") {
+        test("#6690: a bot whose name is taken stays separate, by its label before and after", async ({
+          page,
+        }) => {
+          const label = "From OpenClaw";
+          const opened = await choose(page, theme, [
+            { ...FOUR[0]!, namesakeLabel: label },
+            ...FOUR.slice(1),
+          ]);
+          await named(page, [{ id: "otto", name: "Otto", theme: null }]);
+          await expect(opened.getByTestId("bring-separate")).toHaveText([
+            "You already have a bot named Otto. This one stays separate, labeled From OpenClaw.",
+          ]);
+          await expect(opened.getByRole("checkbox", { name: "Otto" })).toHaveAccessibleDescription(
+            /This one stays separate/,
+          );
+          await picture(page, name("same-name"));
+
+          await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+          await running(page, RUNNING);
+          await expect(opened.getByRole("heading", { name: "Bringing 4 bots over" })).toBeVisible();
+          await named(page, [{ id: "otto-2", name: "Otto", theme: label }]);
+          await answers(page, {
+            importResult: {
+              ...DONE,
+              bots: DONE.bots.map((each, at) => (at === 0 ? { ...each, botId: "otto-2" } : each)),
+            },
+          });
+          await running(page, null);
+          await expect(opened.getByRole("heading", { name: "4 bots are here" })).toBeVisible();
+          await expect(opened.getByTestId("bring-separate")).toHaveText([
+            "Separate from your other Otto, labeled From OpenClaw.",
+          ]);
+          await picture(page, name("same-name-here"));
+          // The bots list keeps telling them apart.
+          if (size.name === "1440")
+            await expect(page.locator(".bot-label", { hasText: label })).toHaveCount(1);
+        });
+
+        test("#6690: brought over again, the row names the bot of the two it goes to", async ({
+          page,
+        }) => {
+          const opened = await choose(page, theme, [{ ...AGAIN[0]!, botId: "otto-2" }]);
+          await named(page, [
+            { id: "otto", name: "Otto", theme: null },
+            { id: "otto-2", name: "Otto", theme: "From OpenClaw" },
+          ]);
+          await expect(opened.getByTestId("bring-bot")).toContainText(
+            "Already here as Otto · From OpenClaw · 6 new chats",
+          );
+          await expect(opened.getByTestId("bring-separate")).toHaveCount(0);
+        });
+      }
 
       test("6: what stayed behind, in plain groups", async ({ page }) => {
         const opened = await landed(page, theme);
