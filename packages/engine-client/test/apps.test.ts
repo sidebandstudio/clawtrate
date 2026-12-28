@@ -10,6 +10,7 @@ import {
   type PageRecord,
 } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { RETRY_FIRST_MS } from "../src/index.ts";
 import { openRecord } from "../../engine/src/record.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -159,6 +160,45 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "undoAppChange", ...on(me, appId), change: changes[0]!.change });
     const { records } = await me.apply({ type: "readAppRecords", ...on(me, appId) });
     expect(records).toMatchObject([{ id: "a", values: { done: false } }]);
+  });
+
+  it("#6634: a connection cut as an edit goes out sends it again under its id and edits once", async () => {
+    const { me, appId } = await setUp();
+    await me.apply({ type: "writeApp", ...on(me, appId), writeId: "start", ops: [add("a")] });
+    const page = open(me, appId);
+    await vi.waitFor(() => expect(page.reps()).toEqual([5]));
+    me.cut.after = ({ kind }) => kind === "app.write";
+    page.say({ op: "update", id: "a", set: { reps: 8 } });
+    await vi.waitFor(() =>
+      expect(page.session.state).toMatchObject({ connected: false, unsaved: 1 }),
+    );
+    me.clock.advance(RETRY_FIRST_MS);
+    await vi.waitFor(() => expect(page.replies).toEqual([{ appReply: { n: 1, ids: [] } }]));
+    const writes = me.sockets.flatMap(({ sent }) =>
+      sent.filter(({ kind, id }) => kind === "app.write" && id !== "start"),
+    );
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toEqual(writes[0]);
+    expect(page.reps()).toEqual([8]);
+    expect(app(me, appId)?.changed).toBe(2);
+  });
+
+  it("#6634: a refusal without the current record says nothing about whether it was removed", async () => {
+    const { me, address, appId } = await setUp();
+    await me.apply({ type: "writeApp", ...on(me, appId), writeId: "start", ops: [add("a")] });
+    const other = await peer(address, {
+      reshape(frame) {
+        if (frame.kind === "app-record-changed") delete frame.record;
+      },
+    });
+    await until(other.client, ({ apps }) => apps);
+    const result = await other.apply({
+      type: "writeApp",
+      ...on(other, appId),
+      writeId: "late",
+      ops: [{ op: "update", id: "a", set: { reps: 7 }, was: { reps: 4 } }],
+    });
+    expect(result).toEqual({ outcome: "refused", why: expect.any(String) });
   });
 
   it("#6634: a page saved as an app has what was set on it, and its file names the app", async () => {

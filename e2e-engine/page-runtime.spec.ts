@@ -106,12 +106,14 @@ test("F-065 the display accepts local canvas and refuses navigation, scripts in 
     <img src="https://outside.example/i"><a href="https://outside.example/a">Link</a><iframe src="https://outside.example/f"></iframe>
     <canvas width="30" height="20"></canvas><button onclick="window.bad=true">Paint</button><output></output>
     <script>
+      document.querySelector("output").dataset.parent = typeof parent;
       const context=document.querySelector("canvas").getContext("2d");
       context.fillStyle="#cc4400";context.fillRect(0,0,30,20);
       fetch("https://outside.example/").catch(()=>{document.querySelector("output").textContent="offline"});
     </script>`,
   });
   await expect(app.locator("output")).toHaveText("offline");
+  await expect(app.locator("output")).toHaveAttribute("data-parent", "undefined");
   await expect(app.locator("iframe, [onclick], [href], [src], script")).toHaveCount(0);
   await expect
     .poll(() =>
