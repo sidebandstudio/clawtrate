@@ -273,6 +273,14 @@
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
+    // On iPhone the keyboard can cover the field before the frame resizes.
+    const field = document.activeElement;
+    if (
+      fills &&
+      field?.matches("input,textarea") &&
+      field.getBoundingClientRect().bottom > innerHeight
+    )
+      field.scrollIntoView({ block: "center" });
     worker?.postMessage({ width: innerWidth, height: innerHeight });
     measure();
   });
