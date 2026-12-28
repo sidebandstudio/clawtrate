@@ -10,7 +10,10 @@ import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
-const BEFORE_SAVED_ANSWERS = "DROP TABLE saved_answers;";
+const BEFORE_SKIP = `ALTER TABLE check_ins DROP COLUMN skip_at;
+  ALTER TABLE check_ins DROP COLUMN skip_through;
+  ALTER TABLE check_ins DROP COLUMN moved_through;`;
+const BEFORE_SAVED_ANSWERS = `${BEFORE_SKIP} DROP TABLE saved_answers;`;
 /** A search went through every message for each page before `SEARCH_ORDER_MIGRATION`. */
 export const BEFORE_SEARCH_ORDER = `${BEFORE_SAVED_ANSWERS} DROP INDEX messages_by_time;`;
 /** No record kept who made the code a device joined with before `MADE_BY_MIGRATION`. */
@@ -253,7 +256,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_SAVED_ANSWERS;
+export const BEFORE_LAST_MIGRATION = BEFORE_SKIP;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

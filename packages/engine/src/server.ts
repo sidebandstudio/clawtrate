@@ -2036,11 +2036,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (owner || (role !== undefined && role !== "member" && role !== "unassigned"));
     return record.view((state) => {
       const team = state.team();
-      if (!team && !named) return answer;
-      const shown = <T extends ShownCheckIn | ListedCheckIn>(routine: T): T => ({
-        ...(team ? routineFor(state, routine, viewer) : routine),
-        ...(named && whoseRoutine(state, routine, viewer)),
-      });
+      const now = clock.now();
+      const shown = <T extends ShownCheckIn | ListedCheckIn>(routine: T): T => {
+        // The clock on the device can be ahead of the one that decides Skip and Undo.
+        const { schedule, skipAt, nextRunAt } = routine;
+        const skipAction =
+          skipAt !== undefined && skipAt > now
+            ? "undo"
+            : routine.purpose !== "brief" &&
+                schedule.kind !== "once" &&
+                nextRunAt !== null &&
+                nextRunAt > now
+              ? "skip"
+              : undefined;
+        return {
+          ...(team ? routineFor(state, routine, viewer) : routine),
+          ...(named && whoseRoutine(state, routine, viewer)),
+          ...(skipAction && { skipAction }),
+        };
+      };
       if (kind === "checkin.get") return { ...answer, value: shown(answer.value as ShownCheckIn) };
       const page = answer.value as { checkIns: ListedCheckIn[] };
       return { ...answer, value: { ...page, checkIns: page.checkIns.map(shown) } };
@@ -3653,6 +3667,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      routineSkip: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,
@@ -3668,7 +3683,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(machines && {
           moves: true as const,
           movesWeekLimit: true as const,
-          movesLimits: MOVED_LIMITS,
+          movesLimits: [...MOVED_LIMITS, "routineSkip"],
           // Only what its disk holds is said.
           ...Object.fromEntries(Object.entries(options.diskNames?.() ?? {}).filter(([, is]) => is)),
         }),

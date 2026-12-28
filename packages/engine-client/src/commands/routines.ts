@@ -16,6 +16,7 @@ import {
   onlyOthers,
   randomId,
   ROUTINE_FAILURES,
+  sameSchedule,
   sameStamp,
   savedAs,
   type BriefDelivery,
@@ -76,6 +77,8 @@ export interface CheckIn {
   enabled: boolean;
   pausedReason: "person" | "imported" | "bot-removed" | null;
   nextRunAt: number | null;
+  skipAt?: number;
+  skipAction?: Routine["skipAction"];
   lastRunAt: number | null;
   lastStatus: string | null;
   lastError: string | null;
@@ -244,6 +247,8 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     delivery: "none",
     deliveryChannel: null,
     nextRunAt: checkIn.nextRunAt,
+    ...(checkIn.skipAt === undefined ? {} : { skipAt: checkIn.skipAt }),
+    ...(checkIn.skipAction && { skipAction: checkIn.skipAction }),
     lastRunAt: checkIn.lastRunAt,
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
     ...(failed ? {} : skipOf(checkIn.lastStatus, checkIn.lastError)),
@@ -866,11 +871,23 @@ export const ROUTINE_COMMANDS = {
       const current = await readOne(client, command.id);
       if (current === null) return { status: "deleted" };
       const routine = routineOf(current);
-      if (!sameFields(fieldsOf(routine), command.expected))
+      // The same interval saved elsewhere already has an anchor. Sending it again resets the clock.
+      const changed = changedFields(command.original, command.edit).filter(
+        (key) => key !== "schedule" || !sameSchedule(routine.schedule, command.edit.schedule),
+      );
+      const ifChange = changed.includes("schedule") ? command.ifChange : undefined;
+      if (
+        !sameFields(fieldsOf(routine), command.expected) ||
+        (ifChange !== undefined && ifChange !== routine.change)
+      )
         return { status: "conflict", current: routine };
-      const payload = checkInFields(command.edit, changedFields(command.original, command.edit));
+      const payload = checkInFields(command.edit, changed);
       if (Object.keys(payload).length > 0)
-        await client.command("checkin.update", { checkInId: command.id, ...payload });
+        await client.command("checkin.update", {
+          checkInId: command.id,
+          ...payload,
+          ...(ifChange === undefined ? {} : { ifChange }),
+        });
     } catch (error) {
       return failed(error);
     }
@@ -898,6 +915,21 @@ export const ROUTINE_COMMANDS = {
     // The engine that keeps deleted routines marks each change, for an Undo of it.
     if (back.status !== "saved" || client.state.connection.routineRestore !== true) return back;
     return { ...back, change: made[0] ?? null };
+  },
+  async setRoutineSkip(command, { client }) {
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
+    if (held !== null) return held;
+    if (client.state.connection.routineSkip !== true) throw new NotAvailable();
+    const { routines } = client.state;
+    if (routines.status !== "loaded" || routines.listedOn !== command.listedOn)
+      return { status: "not-sent", reason: "changed" };
+    const { id, slot, skip, ifChange } = command;
+    try {
+      await client.command("checkin.skip", { checkInId: id, slot, skip, ifChange });
+    } catch (error) {
+      return failed(error);
+    }
+    return readBack(client, id);
   },
   async keepRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage", command.listedOn);

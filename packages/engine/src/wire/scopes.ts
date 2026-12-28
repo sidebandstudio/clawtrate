@@ -77,6 +77,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.update": "manage",
   "checkin.enable": "manage",
   "checkin.disable": "manage",
+  "checkin.skip": "manage",
   "checkin.keep": "manage",
   "checkin.remove": "manage",
   "checkin.restore": "manage",

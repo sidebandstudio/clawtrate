@@ -2396,6 +2396,13 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX saved_by_person ON saved_answers (person_id, saved_at, message_id);
     `,
   },
+  {
+    version: 125,
+    // The time a person chose to skip must survive a restart, even after the event is pruned.
+    sql: `ALTER TABLE check_ins ADD COLUMN skip_at INTEGER;
+          ALTER TABLE check_ins ADD COLUMN skip_through INTEGER;
+          ALTER TABLE check_ins ADD COLUMN moved_through INTEGER;`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

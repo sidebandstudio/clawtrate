@@ -7,6 +7,7 @@ import {
 } from "../connections/google-models.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
+import { fireCommandId } from "./scheduler.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { countFrom, forgetCount } from "./unread.ts";
 import { chainFrom, chainText } from "../tasks/chain.ts";
@@ -69,6 +70,12 @@ export interface CheckIn {
   pausedReason: PauseReason | null;
   /** Null while it is off or has no run left. */
   nextRunAt: number | null;
+  /** The time left out of this schedule. Undo is available only until then. */
+  skipAt?: number;
+  /** Scheduled decisions since a skip elapsed, carried on a move without the local receipts. */
+  skipThrough?: number;
+  /** The last decision on a previous computer, whose receipts aren't here. */
+  movedThrough?: number;
   lastRunAt: number | null;
   lastStatus: RunStatus | null;
   lastError: string | null;
@@ -183,6 +190,9 @@ export const toCheckIn = (row: Row): CheckIn => ({
   enabled: row.enabled === 1,
   pausedReason: orNull(row.paused_reason, String) as PauseReason | null,
   nextRunAt: orNull(row.next_run_at, Number),
+  ...(row.skip_at == null ? {} : { skipAt: Number(row.skip_at) }),
+  ...(row.skip_through == null ? {} : { skipThrough: Number(row.skip_through) }),
+  ...(row.moved_through == null ? {} : { movedThrough: Number(row.moved_through) }),
   lastRunAt: orNull(row.last_run_at, Number),
   lastStatus: orNull(row.last_status, String) as RunStatus | null,
   lastError: orNull(row.last_error, String),
@@ -212,6 +222,8 @@ export const routineMark = (routine: CheckIn): string => {
     JSON.stringify([
       ...[botId, name, text, schedule, target, taskId, enabled],
       ...[purpose, reads, deliver],
+      ...(routine.skipAt === undefined ? [] : [routine.skipAt]),
+      ...(routine.movedThrough === undefined ? [] : [{ movedThrough: routine.movedThrough }]),
     ]),
   );
 };
@@ -227,8 +239,11 @@ export const toRun = (row: Row): CheckInRun => ({
   reason: orNull(row.reason, String),
 });
 
+type Scheduled = Pick<CheckIn, "id" | "schedule" | "skipAt" | "movedThrough">;
+
 export interface CheckInView {
   checkIn(id: string): CheckIn | undefined;
+  nextCheckInRun(checkIn: Scheduled, after: number): number | null;
   /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
   checkInSpeaker(id: string): Speaker;
   /**
@@ -284,6 +299,30 @@ export interface KeptUndo {
 /** Whose a routine is (`checkInFrom`), for SQL. */
 const ROUTINE_FROM = `iif(check_ins.person_id = '${SEVERAL}', check_ins.kept_for, check_ins.person_id)`;
 
+export function skippedThrough({ skipAt, skipThrough, movedThrough }: CheckIn): number | undefined {
+  if (skipAt === undefined && skipThrough === undefined && movedThrough === undefined) return;
+  return Math.max(skipAt ?? 0, skipThrough ?? 0, movedThrough ?? 0);
+}
+
+function nextCheckInRun(db: DatabaseSync, checkIn: Scheduled, after: number): number | null {
+  const { schedule, skipAt, movedThrough } = checkIn;
+  let next = nextRun(schedule, Math.max(after, movedThrough ?? after));
+  // Undo clears the pending skip, but a clock change can still bring back a decided slot.
+  const receipt = db.prepare("SELECT kind, accepted_at FROM receipts WHERE command_id = ?");
+  while (next !== null) {
+    if (next === skipAt) {
+      next = nextRun(schedule, next);
+      continue;
+    }
+    const decided = receipt.get(fireCommandId(checkIn.id, next));
+    if (!decided) break;
+    // A tick covers the time it caught up through. A skip covers only its own slot.
+    const through = decided.kind === "checkin.fire" ? Number(decided.accepted_at) : next;
+    next = nextRun(schedule, Math.max(next, through));
+  }
+  return next;
+}
+
 export function checkInView(db: DatabaseSync): CheckInView {
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
     const row = db.prepare(sql).get(value);
@@ -310,6 +349,7 @@ export function checkInView(db: DatabaseSync): CheckInView {
   };
   return {
     checkInSpeaker: speaker,
+    nextCheckInRun: (checkIn, after) => nextCheckInRun(db, checkIn, after),
     checkInFrom(id) {
       const { person, of } = speaker(id);
       return person === SEVERAL ? (of ?? null) : person;
@@ -441,7 +481,7 @@ export function botChanged(
       .all(botId)
       .map(toCheckIn);
     for (const checkIn of paused) {
-      const next = nextRun(checkIn.schedule, at);
+      const next = nextCheckInRun(db, checkIn, at);
       db.prepare(
         "UPDATE check_ins SET enabled = ?, paused_reason = NULL, next_run_at = ? WHERE id = ?",
       ).run(next === null ? 0 : 1, next, checkIn.id);
@@ -468,6 +508,9 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   enabled: { column: "enabled", flag: true },
   pausedReason: { column: "paused_reason" },
   nextRunAt: { column: "next_run_at" },
+  skipAt: { column: "skip_at" },
+  skipThrough: { column: "skip_through" },
+  movedThrough: { column: "moved_through" },
   lastRunAt: { column: "last_run_at" },
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
@@ -480,7 +523,31 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   askedFor: { column: "asked_for", flag: true },
 };
 
-function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
+function decideSlot(
+  db: DatabaseSync,
+  event: StoredEvent,
+  slot: number,
+  kind: "checkin.skip" | "checkin.fire",
+): void {
+  const id = fireCommandId(idOf(event), slot);
+  if (id === event.commandId) return;
+  db.prepare(
+    `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status)
+     VALUES (?, ?, ?, ?, 'accepted') ON CONFLICT (command_id) DO NOTHING`,
+  ).run(id, kind, event.occurredAt, event.sequence);
+}
+
+function setFields(db: DatabaseSync, event: StoredEvent, fields: Payload): void {
+  const checkInId = idOf(event);
+  if ("skipAt" in fields) {
+    // When the exception leaves the schedule, a clock rollback must still find its slot decided.
+    // Undo and rescheduling before the slot leave it available.
+    const skipped = db
+      .prepare("SELECT skip_at FROM check_ins WHERE id = ?")
+      .get(checkInId)?.skip_at;
+    if (typeof skipped === "number" && skipped <= event.occurredAt)
+      decideSlot(db, event, skipped, "checkin.skip");
+  }
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   for (const [key, value] of Object.entries(fields)) {
@@ -517,8 +584,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
          chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed,
-         unproven, asked_for, kept_for)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         unproven, asked_for, kept_for, moved_through)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -548,12 +615,13 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       ...speakerColumns(db, event.payload.speaker),
       made.askedFor === false ? 0 : 1,
       keptFor(event.payload.speaker),
+      made.movedThrough ?? null,
     );
     passGoogleRead(db, made.startedByTask, made.id);
   },
   "checkin.changed"(db, event) {
     const fields = event.payload.fields as Payload;
-    setFields(db, idOf(event), fields);
+    setFields(db, event, fields);
     // Turned on again, or with something else to do or another time, it is to be judged anew.
     if (fields.enabled === true || "text" in fields || "schedule" in fields)
       countFrom(db, idOf(event), event.occurredAt);
@@ -620,7 +688,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     if (typeof sourceId === "string")
       db.prepare("DELETE FROM removed_check_in_sources WHERE source_id = ?").run(sourceId);
     db.prepare("UPDATE check_ins SET removed_at = NULL WHERE id = ?").run(id);
-    setFields(db, id, event.payload.fields as Payload);
+    setFields(db, event, event.payload.fields as Payload);
   },
   /** Gone for good, with its runs: deleted more than an hour before. */
   "checkin.purged"(db, event) {
@@ -646,6 +714,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       run.reason,
     );
     const last = { lastRunAt: event.occurredAt, lastStatus: run.status, lastError: run.reason };
-    setFields(db, run.checkInId, { ...last, ...(event.payload.fields as Payload) });
+    const fields = event.payload.fields as Payload;
+    // A late cron tick has a receipt for the original due time, even when it ran a later slot.
+    if ("nextRunAt" in fields) decideSlot(db, event, run.slot, "checkin.fire");
+    setFields(db, event, { ...last, ...fields });
   },
 };
