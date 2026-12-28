@@ -245,29 +245,36 @@ export function Editor({
   const botName = bot?.name ?? draft.botId;
   // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
   // Never one of someone else's, whose files the engine gives no routine but theirs.
+  const main = state.tasksByBot[draft.botId]?.find((each) => each.isMain === true);
   const chat =
     openChat?.botId === draft.botId && !openChat.channel && !openChat.cantWrite
       ? openChat
-      : state.tasksByBot[draft.botId]?.find((each) => each.isMain === true && !each.cantWrite);
+      : main?.cantWrite
+        ? undefined
+        : main;
   const canFile = admin && connection.routineFiles === true && !theirs;
   // A bot team's routine takes none: one it has can only be removed.
   const noFiles = kept !== undefined && inTeamChat(state, kept);
   const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
+  // The one chat its runs go to can have a model of its own.
+  const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
   const named = useNamedFiles(
-    fileChat,
+    // With no chat to name files from, those it was given are asked about all the same.
+    canFile && !noFiles ? (fileChat ?? main?.key ?? null) : null,
     // An instruction left as it was adds nothing to a routine that is already made.
-    mode.mode === "new" || draft.text !== original?.text ? draft.text : "",
+    fileChat !== null && (mode.mode === "new" || draft.text !== original?.text) ? draft.text : "",
     stamp,
     {
       chosen: (draft.files ?? [])
         .map((file) => file.id)
         .filter((each) => !original?.files?.some((file) => file.id === each)),
       routineId: id,
-      on: JSON.stringify([bot?.model, bot?.google]),
+      on: JSON.stringify([bot?.model, bot?.google, runsIn?.modelOverride]),
     },
   );
   const files = draftFiles(draft, named.found);
-  const filesShown = JSON.stringify([files, named.failed]);
+  const { held, ...filesSeen } = files;
+  const filesShown = JSON.stringify([filesSeen, named.failed]);
   // Save pressed before the chat was looked at: with nothing new found it goes on, else the person
   // sees the files first. It stands for this very draft, here and now (`endsPress`).
   const [pressed, setPressed] = useState<Pressed | "look" | null>(null);
@@ -281,10 +288,10 @@ export function Editor({
   // Why its bot can't run with a file is said with the files as it is chosen, and only there.
   const filesError =
     errors.files === undefined
-      ? pressed === "look" && files.held === undefined
+      ? pressed === "look" && held === undefined
         ? ROUTINE_FILES.look
         : undefined
-      : errors.files === files.held
+      : errors.files === held
         ? undefined
         : errors.files;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -1039,7 +1046,7 @@ export function Editor({
               <Files
                 draft={draft}
                 found={named.found}
-                failed={named.failed}
+                failed={named.failed && fileChat !== null}
                 chat={fileChat}
                 chatName={chat?.isMain === true ? null : (chat?.title ?? null)}
                 botName={botName}
@@ -1117,11 +1124,12 @@ export function Editor({
                   className="button r-primary"
                   data-variant="primary"
                   disabled={saving || adding}
-                  onClick={() =>
-                    named.settled
-                      ? submit()
-                      : setPressed({ shown: filesShown, draft, on: pressedOn })
-                  }
+                  onClick={() => {
+                    if (named.settled && held === undefined) return submit();
+                    // What stopped it may be over by now: that is asked once more.
+                    if (named.settled) named.again();
+                    setPressed({ shown: filesShown, draft, on: pressedOn });
+                  }}
                 >
                   {saving ? "Saving…" : mode.mode === "new" ? "Create routine" : "Save changes"}
                 </button>

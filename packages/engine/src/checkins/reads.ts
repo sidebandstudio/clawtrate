@@ -3,7 +3,7 @@ import { headSequence, prunedThrough } from "../log.ts";
 import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
-import { chatPerson, routinePerson } from "../devices/writes.ts";
+import { chatPerson, isTheirs, routinePerson, type Writer } from "../devices/writes.ts";
 import type { Payload, Reader, StateView } from "../types.ts";
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
@@ -132,15 +132,34 @@ function withTurns<T extends CheckInRun>(
   }));
 }
 
-/** Whether the file is of the same bot and person as the chat, which is the asker's own. */
-function givenAlike(state: StateView, fileId: string, taskId: string): boolean {
+/** Whether the file is one of the bot's that is `writer`'s own. */
+function isOwnFile(state: StateView, fileId: string, botId: string, writer: Writer): boolean {
   const from = state.storedFile(fileId)?.taskId;
   const routine = state.keptFile(fileId)?.checkInId ?? "";
   const made = state.checkIn(routine) ?? state.removedCheckIn(routine);
   const of = from === undefined ? made : state.task(from);
-  if (of === undefined || of.botId !== state.task(taskId)?.botId) return false;
+  if (of?.botId !== botId) return false;
   const person = from === undefined ? routinePerson(state, of) : chatPerson(state, from);
-  return !state.team() || person === chatPerson(state, taskId);
+  return !state.team() || isTheirs(writer, person);
+}
+
+/**
+ * `held` of a `checkin.files` read by `writer`: of the files `shown` it and those of `files` that are
+ * the writer's own, in whoever's chat it asks.
+ */
+export function heldOfRead(
+  state: StateView,
+  payload: Payload,
+  writer: Writer,
+  shown: readonly ChatFile[] = [],
+): FilesForRoutine["held"] {
+  const botId = state.task(text(payload, "taskId") ?? "")?.botId;
+  if (botId === undefined) return undefined;
+  const asked = Array.isArray(payload.files) ? payload.files.slice(0, MAX_MESSAGE_FILES) : [];
+  const given = asked.map(String).filter((id) => isOwnFile(state, id, botId, writer));
+  const routine = state.checkIn(text(payload, "checkInId") ?? "");
+  const runsIn = routine?.target === "one-task" ? routine.taskId : null;
+  return heldFiles(state, botId, [...new Set([...shown.map(({ id }) => id), ...given])], runsIn);
 }
 
 const inChat = ({ hash: _, ...file }: KnownFile): ChatFile => file;
@@ -174,13 +193,10 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     }
     const more = uses.length + choose.length - value.uses.length - value.choose.length;
     if (more > 0) value.more = more;
-    const asked = Array.isArray(payload.files) ? payload.files.slice(0, MAX_MESSAGE_FILES) : [];
-    const given = asked.map(String).filter((id) => givenAlike(state, id, taskId));
+    // The chat is the asker's own (`server.ts` answers for any other).
+    const person = chatPerson(state, taskId);
     const shown = [...value.uses, ...value.choose.flatMap((each) => each.files)];
-    const ids = new Set([...shown.map(({ id }) => id), ...given]);
-    const routine = state.checkIn(text(payload, "checkInId") ?? "");
-    const runsIn = routine?.target === "one-task" ? routine.taskId : null;
-    const held = heldFiles(state, state.task(taskId)!.botId, [...ids], runsIn);
+    const held = heldOfRead(state, payload, { owner: person === null, person }, shown);
     if (held !== undefined) value.held = held;
     return { value };
   },

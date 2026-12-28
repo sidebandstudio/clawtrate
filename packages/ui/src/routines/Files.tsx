@@ -79,7 +79,8 @@ export function useNamedFiles(
       live = false;
       clearTimeout(timer);
     };
-    // `asked` holds what is read. `stamp` is made each render; the editor closes when what it names changes.
+    // `asked` holds what is read. `stamp` is made each render; the editor closes when what it names
+    // changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat, asked, look, bridge]);
   const current = asked !== null && answer?.chat === chat ? answer : null;
@@ -93,8 +94,8 @@ export function useNamedFiles(
 
 /**
  * The files a save of the draft would keep, `files`, and what it can't yet: names in the chat only
- * the person can tell apart, and `held`, why its bot can't run with one of them. A name the draft has a file of already, or was told to leave out, is
- * not looked at again.
+ * the person can tell apart, and `held`, why its bot can't run with one of them. A name the draft has
+ * a file of already, or was told to leave out, is not looked at again.
  */
 export function draftFiles(draft: Pick<Draft, "files" | "without">, found: RoutineFilesNamed) {
   const own = draft.files ?? [];

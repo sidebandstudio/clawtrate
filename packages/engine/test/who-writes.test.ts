@@ -1246,6 +1246,26 @@ describe("#3617: a routine is the person's its words are from", () => {
       if (who === "kit") expect(copy).toMatchObject({ ok: true });
       else expect(copy.ok, who).toBe(false);
     }
+
+    // Whether the bot can run with a file is told in any chat, but only of one that is the asker's.
+    const mark = e.db.prepare("INSERT INTO meta (key, value) VALUES (?, 'mail')");
+    for (const key of ["-in:" + chats.kit.taskId, "-in:" + checkInId, ":ada"])
+      mark.run("google-read" + key);
+    e.db.exec("UPDATE bots SET agent = 'opencode', model = NULL WHERE id = 'ada'");
+    const [{ id: keptId }] = (await request(e.peers.kit, "checkin.get", { checkInId }, "read").then(
+      ({ value }) => (value as { files: { id: string }[] }).files,
+    )) as [{ id: string }];
+    for (const [who, peer] of Object.entries(e.peers)) {
+      for (const { taskId } of [chats.me, chats.kit]) {
+        const asked = { taskId, text: "", files: [keptId, chats.kit.id] };
+        const { value } = await request(peer, "checkin.files", asked, "read");
+        const held = (value as { held?: { why: string; files: string[] } } | undefined)?.held;
+        if (who !== "kit") expect(held, who).toBeUndefined();
+        else expect(held?.files.sort()).toEqual([keptId, chats.kit.id].sort());
+        if (who === "kit")
+          expect(held?.why).toMatch(/^\S+ can't run on OpenCode\. Choose another /);
+      }
+    }
   });
 
   it("#3617: its runs go on in the chat it keeps while both are one person's, else in a new chat of its person's", async () => {

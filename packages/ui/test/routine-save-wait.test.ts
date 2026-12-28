@@ -5,6 +5,7 @@ import {
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
+  type Routine,
   type RoutineFile,
   type RoutineFilesNamed,
   type Task,
@@ -79,12 +80,13 @@ function stateOf(over: Partial<ClawtrateState["connection"]> = {}): ClawtrateSta
 /** The editor with a draft the person edited, whose files are looked at until `answer`. */
 async function opened(
   saved?: object,
-  chats: { open?: Task; main?: Task; files?: RoutineFile[] } = {},
+  chats: { open?: Task; main?: Task; files?: RoutineFile[]; edit?: Routine } = {},
 ) {
   const looks: ((found: RoutineFilesNamed) => void)[] = [];
   const looked: string[] = [];
   const asked: unknown[] = [];
   const created = vi.fn();
+  const updated = vi.fn();
   const closed = vi.fn();
   const invoke = (command: { type: string; input?: unknown; key?: string }) => {
     if (command.type === "readRoutineFiles") {
@@ -96,9 +98,12 @@ async function opened(
       created(command.input);
       if (saved !== undefined) return Promise.resolve(saved);
     }
+    if (command.type === "updateRoutine") updated(command);
     return new Promise(() => {});
   };
   let state = stateOf();
+  const { edit } = chats;
+  if (edit) state = { ...state, routines: { ...state.routines, routines: [edit] } };
   if (chats.main) state = { ...state, tasksByBot: { otto: [chats.main] } };
   const bridge = {
     info: { platform: "darwin" },
@@ -115,7 +120,8 @@ async function opened(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Editor, {
-        ...{ state, target: { mode: "new", botId: "otto", from }, onClose: closed },
+        ...{ state, onClose: closed },
+        target: edit ? { mode: "edit", routine: edit } : { mode: "new", botId: "otto", from },
         openChat: chats.open ?? null,
         onSaved: () => {},
       }),
@@ -148,13 +154,19 @@ async function opened(
     });
   await type("e-name", "Daily stock");
   await pause();
-  if (chats.main === undefined) expect(looks).toHaveLength(1);
+  if (chats.main === undefined && !edit) expect(looks).toHaveLength(1);
   const files = () => made.root.findAll((each) => each.props["data-testid"] === "files").length;
   return {
-    ...{ press, type, pause, answer, created, closed, looks, looked, asked, files },
+    ...{ press, type, pause, answer, created, updated, closed, looks, looked, asked, files },
     /** How often the sentence is drawn. */
     times: (said: string) =>
       made.root.findAll((each) => each.type === "p" && words(each) === said).length,
+    /** The bot's chats are these from now. */
+    chats: (...tasks: Task[]) =>
+      act(() => {
+        state = { ...state, tasksByBot: { otto: tasks } };
+        made.update(element());
+      }),
     runsOn: (model: string) =>
       act(() => {
         state = { ...state, bots: [{ ...bot, model }] };
@@ -250,8 +262,11 @@ it("#6571: a file the bot can't run with is said once as it is chosen, and no sa
   const found = { uses: [{ ...chosen, at: 1, by: "person" as const }], choose: [] };
   await e.answer({ ...found, held: { why: HELD, files: ["f-1"] } });
   expect(e.times(HELD)).toBe(1);
+  // Save asks once more, and is told the same.
   await e.press("Create routine");
-  expect([e.created.mock.calls.length, e.times(HELD)]).toEqual([0, 1]);
+  await e.pause();
+  await e.answer({ ...found, held: { why: HELD, files: ["f-1"] } });
+  expect([e.created.mock.calls.length, e.times(HELD), e.looks.length]).toEqual([0, 1, 2]);
   await e.press("Remove");
   expect(e.times(HELD)).toBe(0);
   await e.press("Create routine");
@@ -271,6 +286,57 @@ it("#6571: a duplicate's file is asked about too, and again once its bot runs on
   expect(e.times(HELD)).toBe(0);
   await e.press("Create routine");
   expect(e.created.mock.calls[0]![0]).toMatchObject({ files: [{ id: "f-1" }] });
+});
+
+it("#6571: a sentence that no longer holds never stops a save, whatever changed since", async () => {
+  const e = await opened(undefined, { files: [chosen] });
+  await e.answer({ ...NOTHING, held: { why: HELD, files: ["f-1"] } });
+  await e.press("Create routine");
+  await e.pause();
+  await e.answer();
+  expect(e.created).toHaveBeenCalledTimes(1);
+  expect(e.created.mock.calls[0]![0]).toMatchObject({ files: [{ id: "f-1" }] });
+});
+
+it("#6571: a routine that keeps one chat goes by that chat's own model, as it changes", async () => {
+  const stock = { ...{ key: "stock", botId: "otto", title: "Stock" }, modelOverride: "free" };
+  const edit = {
+    ...{ id: "r-1", botId: "otto", name: "Stock", text: "Count the delivery.", enabled: true },
+    ...{ schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null } },
+    ...{ target: "other", sharedSessionKey: "stock", delivery: "none", payload: "agentTurn" },
+  } as unknown as Routine;
+  const e = await opened(undefined, { edit });
+  await e.chats(main, stock as unknown as Task);
+  await e.type("e-text", "Count Delivery.xlsx.");
+  await e.pause();
+  const looks = e.looks.length;
+  expect(e.asked.at(-1)).toMatchObject({ routineId: "r-1" });
+  const found = { uses: [{ ...chosen, at: 1, by: "person" as const }], choose: [] };
+  await e.answer({ ...found, held: { why: HELD, files: ["f-1"] } });
+  expect(e.times(HELD)).toBe(1);
+  await e.chats(main, { ...stock, modelOverride: "paid" } as unknown as Task);
+  await e.pause();
+  expect(e.looks).toHaveLength(looks + 1);
+  await e.answer(found);
+  expect(e.times(HELD)).toBe(0);
+  await e.press("Save changes");
+  expect(e.updated).toHaveBeenCalledTimes(1);
+});
+
+it("#6571: with no chat of the person's own, a duplicate's file is still asked about, and none is offered", async () => {
+  const theirMain = { ...main, cantWrite: true } as Task;
+  const e = await opened(undefined, { main: theirMain, files: [chosen] });
+  expect(e.asked).toMatchObject([{ key: "chat-1", text: "", files: ["f-1"] }]);
+  await e.answer({ ...NOTHING, held: { why: HELD, files: ["f-1"] } });
+  expect(e.times(HELD)).toBe(1);
+  await e.press("Create routine");
+  await e.pause();
+  await e.answer({ ...NOTHING, held: { why: HELD, files: ["f-1"] } });
+  expect([e.created.mock.calls.length, e.times(HELD)]).toEqual([0, 1]);
+  await e.press("Remove");
+  expect(e.times(HELD)).toBe(0);
+  await e.press("Create routine");
+  expect(e.created).toHaveBeenCalledTimes(1);
 });
 
 it("#6571: files come from a chat the person may write in, never one that is someone else's", async () => {

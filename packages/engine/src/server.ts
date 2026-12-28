@@ -89,6 +89,7 @@ import {
 } from "./devices/writes.ts";
 import { tells } from "./devices/waits.ts";
 import type { ListedRun } from "./checkins/state.ts";
+import { heldOfRead } from "./checkins/reads.ts";
 import { teamCheck } from "./checkins/team-check.ts";
 import type { UnreadRoutine } from "./checkins/unread.ts";
 import {
@@ -2789,13 +2790,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
     if (frame.t === "read" && kind === "task.waiting" && caller.cantWrite?.(String(payload.taskId)))
       return { t: "answer", id, ok: true, value: { count: 0, last: null } };
-    // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered elsewhere.
+    // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered
+    // elsewhere, and it is told only whether its bot can run with those of theirs it was given.
     if (
       frame.t === "read" &&
       kind === "checkin.files" &&
       caller.cantWrite?.(String(payload.taskId))
-    )
-      return { t: "answer", id, ok: true, value: { uses: [], choose: [] } };
+    ) {
+      const viewer = viewerOf(connection);
+      const held = record.view((state) => heldOfRead(state, payload, viewer));
+      return { t: "answer", id, ok: true, value: { uses: [], choose: [], ...(held && { held }) } };
+    }
     // A copy kept for an email's card opens only for its person, in an app that is sent the email
     // whole.
     if (
