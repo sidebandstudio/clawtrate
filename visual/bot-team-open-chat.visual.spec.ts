@@ -249,6 +249,39 @@ for (const size of [WIDE, PHONE]) {
       await expect(prompt).toHaveCount(0);
       expect(await sent(page, "sendMessage")).toEqual([]);
     });
+
+    test("#6677: a populated Team chat still names the helpers who may see the draft after a switch to Through the lead", async ({
+      page,
+    }) => {
+      await open(page, "closing");
+      await box(page).fill("Ask about Saturday.");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          botTeams: state.botTeams!.map((team) => ({
+            ...team,
+            revision: team.revision + 1,
+            route: "lead" as const,
+            chatKey: null,
+          })),
+        }));
+      });
+      const notice = page.getByTestId("team-switched");
+      await expect(notice).toContainText("Any bot in this chat may still see messages here.");
+      await expect(page.getByTestId("team-receives")).toContainText(
+        "Otto and Marlow may still see them.",
+      );
+      await expect(box(page)).toHaveValue("Ask about Saturday.");
+      const go = notice.getByRole("button", { name: "Open current chat" });
+      await go.scrollIntoViewIfNeeded();
+      await pictureOnly(page).toHaveScreenshot(`bot-team-shares-dark-${size.name}.png`);
+      await go.click();
+      await expect
+        .poll(() => sent(page, "openBotTeamChat"))
+        .toMatchObject([{ teamId: "team-homes" }]);
+      expect(await sent(page, "sendMessage")).toEqual([]);
+    });
   });
 }
 
