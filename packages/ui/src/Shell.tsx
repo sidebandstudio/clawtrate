@@ -2142,7 +2142,7 @@ export function Shell({
     ...[state.connection.target, state.connection.gatewayId],
   ]);
   const shownLast = useRef(shownNow);
-  const chatAskedFrom = useRef(() => false);
+  const chatAskedFrom = useRef<() => boolean>(() => false);
   useLayoutEffect(() => {
     shownLast.current = shownNow;
     chatOpener.current = {
