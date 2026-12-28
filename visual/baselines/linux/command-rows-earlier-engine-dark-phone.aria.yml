@@ -17,8 +17,8 @@
   - group:
     - text: Worked for 9s 5 actions
     - group:
-      - text: Ran 5 commands unzip, cat
-      - list "Ran 5 commands":
+      - text: Commands · 5 calls unzip, cat
+      - list "Commands · 5 calls":
         - listitem:
           - group: Ran unzip
         - listitem:

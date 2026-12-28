@@ -9,8 +9,8 @@
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
+import { commandDoes } from "../packages/core/src/command-title.ts";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
-import { withCommands } from "../packages/engine/src/turns/command-does.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
@@ -246,22 +246,21 @@ const COMMANDS: readonly (readonly [command: string, description?: string])[] = 
 /** Otto's turn with `COMMANDS`, as an engine that says what each does sends it, or one before it. */
 function commandRows(says: boolean): TaskRecord {
   const held = record(true);
-  const items = COMMANDS.map(([title], at) => ({
-    ...held.items[0]!,
-    ...{ id: `command-${at}`, title, detail: "ok", ordinal: at + 1 },
-  }));
-  const kept = COMMANDS.map(
-    ([command, description], at) => [`turn-1\0command-${at}`, { command, description }] as const,
-  );
-  const engine = {
-    task: () => ({ botId: "otto" }),
-    botFolder: () => FOLDER,
-    commandInputs: () => new Map<string, unknown>(kept),
-  };
+  const items = COMMANDS.map(([title, said], at) => {
+    const does = says && commandDoes(title, { folder: FOLDER, ...(said && { said }) });
+    return {
+      ...held.items[0]!,
+      id: `command-${at}`,
+      title,
+      detail: "ok",
+      ordinal: at + 1,
+      ...(does && { does }),
+    };
+  });
   const [asked, replied] = held.messages;
   return {
     ...held,
-    items: says ? withCommands(engine as never, TASK, items) : items,
+    items,
     messages: [asked!, { ...replied!, callsBefore: 5, ordinal: 6 }],
   };
 }
