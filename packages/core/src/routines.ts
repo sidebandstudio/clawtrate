@@ -105,6 +105,12 @@ export type RoutineSchedule = {
   name: string | null;
 };
 
+export const isRoutineRunGuard = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+
+/** Only an explicit review can return a guard. It never belongs to a listed routine. */
+export type RoutineDetail = Routine & { runGuard?: string };
+
 export type Routine = {
   /** Last change recorded by the engine, for Undo. */
   change?: string;

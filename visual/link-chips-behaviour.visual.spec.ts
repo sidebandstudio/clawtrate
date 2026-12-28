@@ -43,6 +43,7 @@ test("a send while the engine is away links nothing it doesn't show, and keeps i
 }) => {
   const other = await withKeptChip(page, "other");
   await onEngine(page, "reconnecting");
+  await expect(page.getByText(/^Remove the unavailable link/)).toHaveCount(0);
   const field = page.getByTestId("composer-input");
   await expect(chipOf(page)).toHaveCount(1);
   await field.fill("Compare it with this one");
@@ -129,6 +130,9 @@ test.describe("at phone width", () => {
     await expect(chipOf(page)).toHaveAttribute("data-state", "gone");
     await expect(chipOf(page).locator("b")).toHaveText(title);
     await expect(chipOf(page).getByRole("button", { name: `Remove ${title}` })).toBeVisible();
+    // Marked before any send, with the line that says how to go on (#6482).
+    await expect(chipOf(page)).toHaveAttribute("data-tone", "danger");
+    await expect(page.getByText(`Remove the unavailable link “${title}” to send.`)).toBeVisible();
   });
 
   test("a composer chip stopped for a thread no longer there says so, uncut", async ({ page }) => {
