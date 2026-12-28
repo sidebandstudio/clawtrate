@@ -118,7 +118,6 @@ vi.mock("../src/runtime.ts", async () => {
     }),
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 20 }) }));
 vi.mock("react-native-keyboard-controller", () => ({ useKeyboardState: () => false }));
 vi.mock("../src/presentation/document-previews.ts", () => ({ samePreviewConnection: () => true }));
 vi.mock("../src/theme/index.ts", () => ({
@@ -130,6 +129,7 @@ vi.mock("../src/theme/index.ts", () => ({
 }));
 vi.mock("../src/components/AppCard.tsx", () => ({ AppCard: "AppCard" }));
 vi.mock("../src/components/ScreenFrame.tsx", () => ({
+  useScreenInsets: () => ({ bottom: 20 }),
   ScreenFrame: "ScreenFrame",
   ClockRow: "ClockRow",
 }));
@@ -610,7 +610,7 @@ it("#6634: Save as app takes the current values from the displayed page", async 
   await say({ ready: true });
   await say({ started: true });
   await say({ height: 200, controls: true });
-  await act(async () => button("interactive-page-save-app").props.onPress());
+  await act(async () => button("interactive-page-save-app").props.onPress({ nativeEvent: {} }));
   expect(web.injected.at(-1)).toBe("window.page?.keep(); true;");
   expect(send).not.toHaveBeenCalled();
   await say({ kept: [["count", "2"]] });
@@ -653,7 +653,7 @@ it("#6634: a stopped app starts again with its draft and ignores the old page", 
   expect(lastOpened()).toBe("2.0");
   await say({ kept: [["name", "Gro"]] });
   await say({ error: true });
-  await act(async () => button("app-page-retry").props.onPress());
+  await act(async () => button("app-page-retry").props.onPress({ nativeEvent: {} }));
   expect(lastOpened()).toBe("2.1");
   expect(opens().at(-1)).toContain('"kept":[["name","Gro"]]');
   await say({ started: true });
@@ -695,7 +695,7 @@ it("#6634: discarding a saved page edit reopens the last saved values and ignore
     await say({ kept: [["name", "Pearl"]] });
     expect(opens()).toHaveLength(1);
     const version = lastOpened();
-    await act(async () => button("app-unsaved-discard").props.onPress());
+    await act(async () => button("app-unsaved-discard").props.onPress({ nativeEvent: {} }));
     expect(lastOpened()).not.toBe(version);
     expect(opens().at(-1)).toContain('"kept":[["name","Pear"]]');
     await say({ version, kept: [["name", "Pearl"]] });
@@ -706,3 +706,106 @@ it("#6634: discarding a saved page edit reopens the last saved values and ignore
   }
   expect(send.mock.calls.some(([command]) => command.type === "setAppValues")).toBe(false);
 });
+
+it("#6634: a failed start retries empty without erasing the stored draft", async () => {
+  const hold = runtime.openApps.hold("counter");
+  const app = await hold.opened;
+  app.keep([["name", "Squ"]]);
+  try {
+    await act(async () => {
+      renders.push(
+        create(createElement(AppFrame, { appId: "counter", version: 2, title: "Counter" })),
+      );
+    });
+    const { say, button } = controls(renders[0]!);
+    await say({ ready: true });
+    await say({ opened: true });
+    await say({ kept: [["name", "Broken"]] });
+    await say({ error: true });
+    await act(async () => button("app-page-retry").props.onPress({ nativeEvent: {} }));
+    expect.soft(opens().at(-1)).toContain('"kept":[]');
+    await say({ opened: true });
+    await say({ kept: [["name", "Broken"]] });
+    await say({ error: true });
+    expect(app.values()).toEqual([["name", "Squ"]]);
+  } finally {
+    hold.release();
+  }
+});
+
+it("#6634: two open frames keep each other's edits and deliberate removals", async () => {
+  const hold = runtime.openApps.hold("counter");
+  const app = await hold.opened;
+  app.keep([
+    ["a", "1"],
+    ["b", "1"],
+  ]);
+  try {
+    const first = await mountApp();
+    await act(async () => {
+      renders.push(
+        create(createElement(AppFrame, { appId: "counter", version: 2, title: "Counter" })),
+      );
+    });
+    const second = controls(renders[1]!);
+    await second.say({ ready: true });
+    await second.say({ opened: true });
+    await second.say({ started: true });
+    await first.say({
+      kept: [
+        ["a", "2"],
+        ["b", "1"],
+      ],
+    });
+    await second.say({
+      kept: [
+        ["a", "1"],
+        ["b", "3"],
+      ],
+    });
+    expect.soft(app.values()).toEqual([
+      ["a", "2"],
+      ["b", "3"],
+    ]);
+    await first.say({ kept: [["b", "1"]] });
+    expect(app.values()).toEqual([["b", "3"]]);
+  } finally {
+    hold.release();
+  }
+});
+
+it("#6634: a failed version read leaves the old page running and offers another try", async () => {
+  const { drawn, button } = await mountApp();
+  send.mockRejectedValueOnce(new Error("Unavailable"));
+  await act(async () =>
+    drawn.update(createElement(AppFrame, { appId: "counter", version: 3, title: "Counter" })),
+  );
+  expect(lastOpened()).toBe("2.0");
+  await act(async () => button("app-frame-retry").props.onPress({ nativeEvent: {} }));
+  expect(lastOpened()).toBe("3.0");
+  expect(web.mounts).toBe(1);
+});
+
+it.each(["revision", "termination"])(
+  "#6634: Save as app can try again after %s while waiting for values",
+  async (what) => {
+    const first = version("saving-1");
+    chat.set(items(first));
+    const { say, button, view } = await mount(first);
+    await say({ ready: true });
+    await say({ started: true });
+    await say({ height: 200, controls: true });
+    const save = () => button("interactive-page-save-app");
+    await act(async () => save().props.onPress({ nativeEvent: {} }));
+    expect(save().props.busy).toBe(true);
+    if (what === "termination") {
+      await act(async () => view().props.onContentProcessDidTerminate());
+      await say({ ready: true });
+    } else {
+      await act(async () => chat.set(items(first, version("saving-2", "saving-1"))));
+    }
+    await say({ started: true });
+    await say({ height: 200, controls: true });
+    expect(save().props.busy).toBe(false);
+  },
+);

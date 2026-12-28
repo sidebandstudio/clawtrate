@@ -258,6 +258,22 @@ export function pageValuesOf(pairs: unknown): PageValues | null {
   return values;
 }
 
+/** A frame reports its whole storage. Only its edits belong on top of another frame's changes. */
+export function pageValueChanges(initial: PageValues) {
+  let before = new Map(initial);
+  return (current: PageValues, pairs: unknown): PageValues | null => {
+    const checked = pageValuesOf(pairs);
+    if (!checked) return null;
+    const next = new Map(checked);
+    const merged = new Map(current);
+    for (const key of before.keys()) if (!next.has(key)) merged.delete(key);
+    for (const [key, value] of next) if (before.get(key) !== value) merged.set(key, value);
+    const values = pageValuesOf([...merged]);
+    if (values) before = next;
+    return values;
+  };
+}
+
 const KEY = /^[a-z][a-zA-Z0-9]{0,39}$/;
 /** What a page reads on every record beside its values. */
 const TAKEN = new Set(["id", "createdAt", "updatedAt", "by"]);

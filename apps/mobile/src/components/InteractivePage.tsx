@@ -250,6 +250,7 @@ function PageSheet({
     setFailure(null);
     setSlow(false);
     setStarted(false);
+    setToApps({ busy: false, failed: null });
     web.current?.injectJavaScript(
       `window.page?.open(${JSON.stringify({ source: shown, title, version })}); true;`,
     );
@@ -315,7 +316,7 @@ function PageSheet({
     } else if (data.error === true) {
       if (unproven === null) setFailure(PAGE_WORDS.stopped);
       else failVersion(unproven);
-    } else if (data.kept !== undefined) {
+    } else if (data.kept !== undefined && toApps.busy && ready && !failure) {
       const { gatewayId, target } = client.store.get().connection;
       // Its row is that app from then on (`AppCard.tsx`).
       send({

@@ -3,11 +3,16 @@
 // (`packages/core/src/app-session.ts`), which every place that draws the app shares. So a page
 // that starts again, or in another place, has its records and what was half typed in it.
 
-import { toBase64, utf8Bytes, type AppFrame as Frame, type AppSource } from "@clawtrate/core";
+import {
+  pageValueChanges,
+  toBase64,
+  utf8Bytes,
+  type AppFrame as Frame,
+  type AppSource,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, ActivityIndicator, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
 import type { OpenApp } from "../open-apps.ts";
@@ -15,6 +20,7 @@ import { APPS_WORDS as W } from "../presentation/apps.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { pageColours, PageWebView } from "./PageWebView.tsx";
+import { useScreenInsets } from "./ScreenFrame.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 const SLOW_MS = 10_000;
@@ -35,9 +41,11 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
   const [opened, setOpened] = useState<OpenApp | null>(null);
   const [failed, setFailed] = useState(false);
   const [asks, setAsks] = useState(0);
+  const [reopens, setReopens] = useState(0);
   // The version before it stays drawn until this one is read.
   useEffect(() => {
     let shown = true;
+    setFailed(false);
     openApps
       .whenConnected(() => {
         const { gatewayId, target } = client.store.get().connection;
@@ -66,22 +74,25 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
       setOpened(null);
       app.release();
     };
-  }, [appId, waits, trialOf, asks, openApps]);
-  if (source && opened) return <Page {...props} app={opened} source={source} />;
-  return !failed ? (
-    <Loading />
-  ) : (
-    <Line text={W.notLoaded}>
-      <Button
-        small
-        label={W.tryAgain}
-        testID="app-frame-retry"
-        onPress={() => {
-          setFailed(false);
-          setAsks(asks + 1);
-        }}
-      />
-    </Line>
+  }, [appId, waits, trialOf, reopens, openApps]);
+  const running = source && opened;
+  return (
+    <>
+      {failed && (
+        <Line text={running ? W.versionFailed : W.notLoaded}>
+          <Button
+            small
+            label={W.tryAgain}
+            testID="app-frame-retry"
+            onPress={() => {
+              if (!opened) setReopens(reopens + 1);
+              setAsks(asks + 1);
+            }}
+          />
+        </Line>
+      )}
+      {source && opened ? <Page {...props} app={opened} source={source} /> : !failed && <Loading />}
+    </>
   );
 }
 
@@ -147,8 +158,9 @@ function Page({
   const [starts, setStarts] = useState(0);
   const web = useRef<WebView>(null);
   const frame = useRef<Frame | null>(null);
-  /** The times in a row the page stopped before it drew anything. */
-  const misses = useRef(0);
+  const tryEmpty = useRef(false);
+  const pending = useRef<unknown>(undefined);
+  const changes = useRef<ReturnType<typeof pageValueChanges> | null>(null);
   const lostAt = useRef(0);
   const run = (code: string) => web.current?.injectJavaScript(`window.page?.${code}; true;`);
   // Each start of the page is a version of its own to the host: what one before it says is dropped.
@@ -158,9 +170,12 @@ function Page({
     if (!ready) return;
     setStarted(false);
     setTrouble(null);
+    const kept = tryEmpty.current ? [] : app.values();
+    changes.current = pageValueChanges(kept);
+    pending.current = undefined;
     const input = {
       ...{ source: toBase64(utf8Bytes(source.source)), title, version, fills: !inline },
-      ...{ app: { connected: session.state.connected }, kept: app.values() },
+      ...{ app: { connected: session.state.connected }, kept },
     };
     run(`open(${JSON.stringify(input)})`);
     return () => {
@@ -169,7 +184,7 @@ function Page({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new name isn't a new start
   }, [ready, source, version, app, inline]);
-  const { bottom } = useSafeAreaInsets();
+  const { bottom } = useScreenInsets();
   const typing = useKeyboardState((keyboard) => keyboard.isVisible);
   const below = inline || typing ? 0 : bottom;
   const look = `${pageColours(theme)},${fontScale},${below}`;
@@ -188,6 +203,12 @@ function Page({
     if (said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said]);
 
+  const keep = (pairs: unknown) => {
+    const kept = changes.current?.(app.values(), pairs);
+    if (!kept) return;
+    app.keep(kept);
+    frame.current?.receive({ kept });
+  };
   // Only this shape comes back from the host document; the session checks what the page wrote.
   const message = ({ nativeEvent }: WebViewMessageEvent) => {
     if (nativeEvent.url === "about:srcdoc") return;
@@ -206,15 +227,16 @@ function Page({
       );
     } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (data.kept !== undefined) {
-      app.keep(data.kept);
-      frame.current?.receive({ kept: data.kept });
+      if (started) keep(data.kept);
+      else pending.current = data.kept;
     } else if (data.started === true) {
-      misses.current = 0;
+      if (pending.current !== undefined) keep(pending.current);
+      tryEmpty.current = false;
       setStarted(true);
       setTrouble(null);
     } else if (data.error === true) {
-      // What was half typed can be why it never draws: the third start goes without it.
-      if (!started && (misses.current += 1) > 1) app.keep([]);
+      // The draft may be why it never drew. Leave it intact for the next opening.
+      if (!started) tryEmpty.current = true;
       setTrouble(W.stopped);
     } else if (typeof data.height === "number" && Number.isFinite(data.height))
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));

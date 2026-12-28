@@ -88,7 +88,8 @@ export const APPS_WORDS = {
     `${count} ${count === 1 ? "entry" : "entries"} ${waiting ? "waiting" : "not saved"}`,
   notLoaded: "The app didn’t load.",
   closed: "This app isn’t available any more.",
-  notRead: "The records didn’t load",
+  versionFailed: "The new version didn’t load. You’re using the previous version.",
+  notRead: "The entries didn’t load",
   notYet: "This app hasn’t started yet.",
   stopped: "This app stopped working.",
   newHint: (bot: string) =>
@@ -104,10 +105,10 @@ export const APPS_WORDS = {
   levels: { none: "Off", read: "Can read", change: "Can change" },
   deleted: (name: string) => `Deleted ${name}`,
   deleteTitle: (name: string) => `Delete ${name}?`,
-  deleteBody: (records: number) =>
-    records === 0
+  deleteBody: (entries: number) =>
+    entries === 0
       ? "It is kept for 30 days, then goes for good."
-      : `It and its ${records.toLocaleString("en-US")} ${records === 1 ? "record" : "records"} are kept for 30 days, then go for good.`,
+      : `It and its ${entries.toLocaleString("en-US")} ${entries === 1 ? "entry" : "entries"} are kept for 30 days, then go for good.`,
   couldNot: (what: string, name: string, why: string) => `Couldn't ${what} ${name}. ${why}`,
 } as const;
 
