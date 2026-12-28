@@ -533,7 +533,9 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
 
 /** The reason code for a file of `what` that `read` refused. */
 const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
-  read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
+  read === "missing" || (read === "unreadable" && what !== "files")
+    ? `${what}Vanished`
+    : `${what}${upper(read)}`;
 
 /** A reader's message as what it brings to a task; pictures and files in it are left. */
 function entriesOf(
