@@ -1,6 +1,6 @@
-- region "Otto wants to run a command. Needs approval.":
-  - heading "Otto wants to run a command" [level=2]
-  - paragraph: Packs the season's photos into one file.
+- region "Delete 3 items, and run more commands? Needs your answer.":
+  - heading "Delete 3 items, and run more commands?" [level=2]
+  - paragraph: "Otto's explanation: Packs the season's photos into one file."
   - paragraph:
     - code: for bed in north south east; do sort -u "$bed.csv" > "$bed.sorted" done…
   - group: Details

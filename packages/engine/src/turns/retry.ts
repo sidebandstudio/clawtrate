@@ -23,6 +23,7 @@ import type {
 } from "../types.ts";
 import type { EffectHandler } from "../worker.ts";
 import { MISSED_GRACE_MS } from "../checkins/schedule.ts";
+import { teamRunRefusal } from "../checkins/team-target.ts";
 import type { Message, RetryWhy, TurnRetry } from "../wire/frames.ts";
 import {
   ALREADY_READ,
@@ -125,6 +126,8 @@ function whyNotRetried(state: StateView, turn: Turn, subscriptionId: string): st
   if (bot.status !== "ready") return `That bot is ${bot.status}.`;
   const unrunnable = whyTaskNotRunnable(state, turn);
   if (unrunnable !== undefined) return unrunnable;
+  const stale = teamRunRefusal(state, turn.id);
+  if (stale !== undefined) return stale;
   const subscription = state.subscription(subscriptionId);
   if (subscription === undefined || subscription.agent !== bot.agent) {
     return "That subscription can't run this bot.";

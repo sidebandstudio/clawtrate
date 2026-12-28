@@ -907,6 +907,9 @@ export function routineCommands(
       case "keepRoutine":
         unreadRuns = 0;
         return Promise.resolve({ status: "kept" });
+      // The sample data has none held for its bot team's chat.
+      case "readRoutineTeam":
+        return Promise.resolve({ status: "not-held" });
       case "readOldRuns":
         return answer(command.id, () =>
           Array.from({ length: params.old ?? 0 }, (_, n) => `${command.id}:old-${n}`).filter(

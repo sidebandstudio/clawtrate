@@ -276,6 +276,15 @@ describe("accounts' words on the engine", () => {
       expect(seen({})).not.toHaveProperty(none);
   });
 
+  it("#6602: an install's step, its download's size and that it goes on reach the row only when the engine gives them", () => {
+    const seen = (more: Partial<ShellAgent>) =>
+      foldShell(welcomedOn(MAC), shellOf([subscription("codex")], [agentRow("codex", more)]), READ)
+        .engineAgents?.[0];
+    const steps = { installStep: "download", installSize: "187 MB", installSlow: true } as const;
+    expect(seen(steps)).toMatchObject(steps);
+    for (const none of Object.keys(steps)) expect(seen({})).not.toHaveProperty(none);
+  });
+
   it("places a program on the computer only once a look has found it there", () => {
     const defaults = [subscription("codex"), subscription("claude")];
     const lines = (state: ClawtrateState) =>

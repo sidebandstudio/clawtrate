@@ -3,9 +3,11 @@
 import { type Bot, type BotTeam, teamChatRows, type TeamChat } from "@clawtrate/core";
 import { useContext, useId, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { OpenTaskContext } from "../cards/context.tsx";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { ChatCovered } from "../settings-close.ts";
+import { startsChats } from "../whose.ts";
+import { useOpenTeamChat } from "./useOpenTeamChat.ts";
 import "./open-chat.css";
 
 export const SWITCHED_WORDS = {
@@ -13,8 +15,9 @@ export const SWITCHED_WORDS = {
   /** `empty`: there is none yet, so the one opened from here has nothing in it. */
   body: (lead: string, empty: boolean) =>
     [
-      `This chat goes on as before: the others get only what ${lead} sends them.`,
-      "In the Team chat everyone reads along.",
+      `In this chat, your messages still go to ${lead} by default.`,
+      "Start a message with @ to send just that message to another bot.",
+      "Any bot on the team may see messages in the Team chat.",
       empty && "It starts empty.",
     ]
       .filter(Boolean)
@@ -41,36 +44,38 @@ export function TeamStart({ team, chat }: { team: BotTeam; chat: TeamChat }) {
 
 export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
   const id = useId();
-  const bridge = useBridge();
   const openTask = useContext(OpenTaskContext);
-  const team = useClawtrateSelector((state) =>
-    state.botTeams?.find((each) => each.id === chat.teamId),
+  const state = useClawtrateSelector(
+    ({ bots, botHomeId, connection, botTeams }) => ({
+      bots,
+      botHomeId,
+      connection,
+      team: botTeams?.find((each) => each.id === chat.teamId),
+    }),
+    shallowEqual,
   );
-  const mayOpen = useClawtrateSelector(
-    ({ connection }) =>
-      connection.status === "connected" && connection.canOperate && !connection.onlyReads,
-  );
-  const [busy, setBusy] = useState(false);
+  const { team, connection } = state;
+  const shown =
+    team?.route === "open" && chat.route !== "open" && !chat.atWork && team.leadBotId !== null;
+  // Settings opened meanwhile cancels the open: its answer would close Settings and lose its words.
+  const covered = useContext(ChatCovered);
+  const { opening, open } = useOpenTeamChat(state, shown && !covered ? team : null, openTask);
   const [error, setError] = useState<string | null>(null);
-  if (team?.route !== "open" || chat.route === "open" || chat.atWork || openTask === null)
-    return null;
-  const { chatKey, leadBotId } = team;
-  if (leadBotId === null) return null;
-  const open = async () => {
-    if (chatKey !== null) return openTask(leadBotId, chatKey);
-    if (busy) return;
-    setBusy(true);
+  if (!shown || openTask === null) return null;
+  const { chatKey } = team;
+  const currentLead = state.bots.find((bot) => bot.id === team.leadBotId);
+  const mayOpen =
+    connection.status === "connected" &&
+    connection.canOperate &&
+    currentLead &&
+    (chatKey !== null || startsChats(connection, currentLead));
+  const switchChat = async () => {
+    if (!mayOpen || opening) return;
     setError(null);
     try {
-      const made = await bridge.invoke({
-        ...{ type: "openBotTeamChat", teamId: team.id },
-        stamp: await screenStamp(bridge, shownStamp(bridge.getState().connection)),
-      });
-      openTask(made.botId, made.key);
+      await open(chatKey === null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(false);
     }
   };
   return (
@@ -83,8 +88,8 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
         className="button"
         data-variant="primary"
         data-size="sm"
-        disabled={busy || (chatKey === null && !mayOpen)}
-        onClick={() => void open()}
+        disabled={opening || !mayOpen}
+        onClick={() => void switchChat()}
       >
         {SWITCHED_WORDS.open}
       </button>

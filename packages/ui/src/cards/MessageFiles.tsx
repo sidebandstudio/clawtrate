@@ -5,23 +5,27 @@
 
 import type { MessageFile } from "@clawtrate/core";
 import { BotFiles } from "../BotFiles.tsx";
+import type { FileSender } from "../work/file-sender.ts";
 import { formatSize } from "../work/files-format.ts";
 import { FileIcon } from "./parts.tsx";
 
 export function MessageFiles({
   taskKey,
   files,
+  sender,
   sentAt = null,
 }: {
   /** The task the files are read in: the one the card is in, or, in the exchange, the message's. */
   taskKey: string;
   files: readonly MessageFile[] | undefined;
+  /** The bot whose message carried them, for their facts; null when the record names none. */
+  sender: FileSender | null;
   /** When the message that carried them was sent, when the card knows. */
   sentAt?: number | null;
 }) {
   if (files === undefined || files.length === 0) return null;
   if (files.every((file) => file.artifactId !== null))
-    return <BotFiles taskKey={taskKey} files={files} sentAt={sentAt} />;
+    return <BotFiles taskKey={taskKey} files={files} sender={sender} sentAt={sentAt} />;
   return (
     <ul className="message-files" aria-label="Files">
       {files.map((file, index) => (

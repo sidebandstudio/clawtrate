@@ -80,7 +80,7 @@ export interface AppSessionOptions {
   store?: {
     read(): string | null;
     write(kept: string | null): void;
-    current?(id: string): boolean;
+    current?(id: string): boolean | { refused: string };
   };
 }
 
@@ -249,7 +249,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       if (news.changed <= changed) break;
       changed = news.changed;
     } while (reload || changed < newest || (loaded && active?.taken && active.missing.size));
-    if (loaded && active?.taken && active.missing.size) throw new Error(NO_RECORD);
+    // The removal of an accepted entry can predate the cursor after a restart.
+    if (loaded && active?.taken && active.missing.size) {
+      reload = asked = true;
+      return;
+    }
     if (!loaded) {
       for (const write of writes) {
         if (write !== active?.write && !current(write)) continue;
@@ -278,8 +282,14 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   };
 
   function current(write: Write) {
-    if (store?.current?.(write.id) !== false) return true;
-    settle(write, DISCARDED);
+    const stored = store?.current?.(write.id) ?? true;
+    if (stored === true) return true;
+    if (stored === false) settle(write, DISCARDED);
+    else {
+      write.stands = "held";
+      write.refused = stored.refused;
+      keepWrites();
+    }
     return false;
   }
 

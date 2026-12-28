@@ -250,7 +250,9 @@ test("#4322: a team that changes to a Team chat keeps its old chat as it was, wh
     stamp: stampOf(viewer),
   });
   const switched = page.getByTestId("team-switched");
-  await expect(switched).toContainText("In the Team chat everyone reads along. It starts empty.");
+  await expect(switched).toContainText(
+    "Any bot on the team may see messages in the Team chat. It starts empty.",
+  );
   await switched.getByRole("button", { name: "Open Team chat" }).click();
   await expect(page.getByTestId("team-first")).toContainText("Pip answers, or the bot you name");
   await expect(switched).toHaveCount(0);

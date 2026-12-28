@@ -164,6 +164,20 @@ export class DiagramBoundary extends Component<
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
+// Chromium can put a table's scroll container in the tab order. Name it when it overflows,
+// whether the window narrows or the table grows as a reply arrives.
+function nameTableScroller(box: HTMLDivElement | null) {
+  if (!box) return;
+  const watch = new ResizeObserver(() => {
+    const scrolls = box.scrollWidth > box.clientWidth;
+    box.role = scrolls ? "group" : null;
+    box.ariaLabel = scrolls ? "Scrollable table" : null;
+  });
+  watch.observe(box);
+  if (box.firstElementChild) watch.observe(box.firstElementChild);
+  return () => watch.disconnect();
+}
+
 const componentsFor = (reply: boolean): Components => ({
   // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
   // in the system browser.
@@ -206,7 +220,7 @@ const componentsFor = (reply: boolean): Components => ({
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
   table: ({ children }) => (
-    <div className="table-wrap">
+    <div className="table-wrap" ref={nameTableScroller}>
       <table>{children}</table>
     </div>
   ),

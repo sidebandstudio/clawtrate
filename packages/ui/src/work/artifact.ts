@@ -324,6 +324,9 @@ export const ARTIFACT_WORDS = {
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
   pictureNotDrawn: "This picture couldn't be drawn.",
+  /** A PDF that couldn't be opened, whatever the reason: it may be cut off, locked or not a PDF. */
+  pdfNotShown:
+    "This PDF can't be shown here. Save it to try in another app, or ask for another copy.",
   /**
    * Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. `saves`:
    * the host saves it by its ids, so Save is offered beside the line.

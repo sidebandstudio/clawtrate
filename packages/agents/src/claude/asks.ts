@@ -89,7 +89,7 @@ import {
   type EngineServer,
 } from "../engine-tools.ts";
 import { cronDateWords, cronWords } from "../schedule-words.ts";
-import { cleanText, fromHome, offerWords, oneLine, plainly, shownPath } from "../text.ts";
+import { cleanText, fromHome, offerWords, oneLine, plainly, shownPath, startsIn } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
@@ -1413,11 +1413,12 @@ export class Asks {
   ): Promise<"once" | "always" | "no" | { readonly refused: string }> {
     const ruleAsked = this.#ruleAsks(toolName, input);
     const engineTool = this.#engineTool(toolName, mcpServer && { mcpServer });
-    const { exact, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
+    const { exact, botReason, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
     const cwd = from ?? this.#given.get(toolUseID)?.cwd;
     const there = other.length > 0;
     // The bot's own words for a command could take back what this says.
     const reason = otherComputerWords(other, sure);
+    const said = reason !== undefined ? { reason } : botReason && { botReason };
     const always =
       !this.#kept &&
       !there &&
@@ -1443,7 +1444,8 @@ export class Asks {
               // the app either. Nor can what a server offers, as its tools can't.
               action: {
                 ...does,
-                ...(reason !== undefined && { reason }),
+                ...said,
+                ...startsIn({ ...does, ...said }, this.#folder, cwd),
                 ...(server !== undefined && { tool: server }),
                 ...(exact &&
                   !this.#kept &&
@@ -1930,7 +1932,7 @@ function approvalAction(
     return {
       kind: "command",
       command: input.command,
-      ...(reason !== "" && { reason }),
+      ...(reason !== "" && { reason, botReason: true as const }),
       ...(unchecked ? {} : exact),
     };
   }
