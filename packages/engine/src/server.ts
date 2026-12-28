@@ -1824,12 +1824,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return record.view((state) => accountsClosedTo(state, viewer));
   };
   /** A snapshot or a page of history as the connection is sent it. */
-  const heldFor = <T extends Parameters<typeof callsFor>[0]>(given: T, to: Connection): T => {
+  const heldFor = <T extends Parameters<typeof callsFor>[0] & { items?: WorkItem[] }>(
+    given: T,
+    to: Connection,
+  ): T => {
     const viewer = viewerOf(to);
     const open = record.view((state) => {
       const taskId = given.items?.[0]?.taskId;
       const items = given.items && taskId && withCommands(state, taskId, given.items);
-      const held = items ? { ...given, items } : given;
+      const held: T = items ? { ...given, items } : given;
       return accountsClosedTo(state, viewer) ? closedHeld(held, state) : held;
     });
     const called = callsFor(open, to);
