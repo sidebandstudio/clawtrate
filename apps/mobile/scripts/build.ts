@@ -4,10 +4,11 @@
 // installs the native modules, and xcodebuild builds for the Simulator, which
 // signs the app ad hoc. The JavaScript is bundled into the app, so it runs
 // without Metro. `pnpm mobile:dev` makes a Debug build the same way, which
-// loads its JavaScript from Metro instead.
+// loads its JavaScript from Metro instead. `build.ts archive` makes the device
+// archive .github/workflows/testflight.yml signs and uploads.
 
-import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { arch } from "node:os";
 import { delimiter, join } from "node:path";
 import { findDeveloperDir } from "./xcode.ts";
@@ -19,6 +20,7 @@ export const appPath = (configuration: Configuration) =>
   join(BUILD_DIR, `DerivedData/Build/Products/${configuration}-iphonesimulator/Clawtrate.app`);
 export const APP_PATH = appPath("Release");
 export const BUNDLE_ID = "dev.clawtrate.mobile";
+const ARCHIVE_PATH = join(BUILD_DIR, "Clawtrate.xcarchive");
 
 // Expo can recover from a scan timeout when every module is declared. Retry only when
 // the missing classes stopped the build and Xcode reported no other error.
@@ -87,7 +89,7 @@ export function podEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   };
 }
 
-export function build(configuration: Configuration = "Release"): string {
+function xcodebuild(args: string[]): void {
   const developerDir = findDeveloperDir();
   mkdirSync(BUILD_DIR, { recursive: true });
   const env = {
@@ -118,36 +120,59 @@ export function build(configuration: Configuration = "Release"): string {
   run(
     "xcodebuild (several minutes)",
     "xcodebuild",
-    [
-      "-workspace",
-      "Clawtrate.xcworkspace",
-      "-scheme",
-      "Clawtrate",
-      "-configuration",
-      configuration,
-      "-sdk",
-      "iphonesimulator",
-      "-destination",
-      "generic/platform=iOS Simulator",
-      "-derivedDataPath",
-      join(BUILD_DIR, "DerivedData"),
-      `ARCHS=${arch() === "arm64" ? "arm64" : "x86_64"}`,
-      "ONLY_ACTIVE_ARCH=YES",
-      "build",
-    ],
+    ["-workspace", "Clawtrate.xcworkspace", "-scheme", "Clawtrate", ...args],
     join(APP_DIR, "ios"),
     env,
     join(BUILD_DIR, "xcodebuild.log"),
     join(BUILD_DIR, "xcodebuild-retry.log"),
   );
+}
+
+export function build(configuration: Configuration = "Release"): string {
+  xcodebuild([
+    "-configuration",
+    configuration,
+    "-sdk",
+    "iphonesimulator",
+    "-destination",
+    "generic/platform=iOS Simulator",
+    "-derivedDataPath",
+    join(BUILD_DIR, "DerivedData"),
+    `ARCHS=${arch() === "arm64" ? "arm64" : "x86_64"}`,
+    "ONLY_ACTIVE_ARCH=YES",
+    "build",
+  ]);
   const built = appPath(configuration);
   console.log(`Built ${built}`);
   return built;
 }
 
+// Xcode archives for a device only with a provisioning profile, or unsigned. The export copies the
+// app's entitlements, such as push, from its signature, so the app is then signed ad hoc with them.
+function archive(): void {
+  xcodebuild([
+    "-configuration",
+    "Release",
+    "-destination",
+    "generic/platform=iOS",
+    "-archivePath",
+    ARCHIVE_PATH,
+    "CODE_SIGNING_ALLOWED=NO",
+    "archive",
+  ]);
+  const app = join(ARCHIVE_PATH, "Products/Applications/Clawtrate.app");
+  const frameworks = join(app, "Frameworks");
+  const sign = (...args: string[]) =>
+    execFileSync("codesign", ["--force", "--sign", "-", ...args], { stdio: "inherit" });
+  sign(...readdirSync(frameworks).map((name) => join(frameworks, name)));
+  sign("--entitlements", join(APP_DIR, "ios/Clawtrate/Clawtrate.entitlements"), app);
+  console.log(`Archived ${ARCHIVE_PATH}`);
+}
+
 if (process.argv[1] === import.meta.filename) {
   try {
-    build();
+    if (process.argv[2] === "archive") archive();
+    else build();
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
