@@ -111,7 +111,7 @@ function sendCopy(
       text: message.text,
       attachments,
       files,
-      app: message.app,
+      ...(message.app && { app: message.app }),
       quotes: message.quotes,
       ...(answered && { replyToId: answered }),
     },
