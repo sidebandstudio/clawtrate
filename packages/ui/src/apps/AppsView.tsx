@@ -37,8 +37,8 @@ import { AppPage, type AppPreview } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
 import { NewApp } from "./NewApp.tsx";
-import { pendingAppWrites } from "./open-apps.ts";
 import { APP_WORDS, APPS_EMPTY, deleteBody, deleteTitle, NEW_APP } from "./words.ts";
+import { pendingAppWrites } from "./open-apps.ts";
 import "./apps.css";
 
 /** With this many apps the library has a search. */
