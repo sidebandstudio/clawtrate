@@ -41,6 +41,7 @@ import {
   refusalWords,
   sendWait,
 } from "../presentation/composer.ts";
+import { APPS_WORDS } from "../presentation/apps.ts";
 import { creationRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -56,6 +57,7 @@ export function NewTask({
   choices,
   onSwitch,
   onOwnMark,
+  starts,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -67,6 +69,8 @@ export function NewTask({
   onSwitch?: (botId: string) => void;
   /** Opens this device's row in Settings, where it can be marked as the owner's. */
   onOwnMark?: (() => void) | undefined;
+  /** The words the first message starts with, where it asks for an app or for a change of one. */
+  starts?: string | undefined;
 }) {
   const { c } = useTheme();
   const bar = useContext(NavBarScreen);
@@ -87,9 +91,16 @@ export function NewTask({
   const vertical = rail && !navBar;
   const { send, redact, drafts } = useRuntime();
   const [choosing, setChoosing] = useState(false);
-  const [draft, setDraft] = useState(`new:${bot.id}`);
+  const draftOf = (botId: string) => `${starts === undefined ? "new" : "app"}:${botId}`;
+  const [draft, setDraft] = useState(() => draftOf(bot.id));
   const field = drafts.place(state.connection, draft).key;
+  useLayoutEffect(() => {
+    if (starts !== undefined && !drafts.get(field).startsWith(starts)) drafts.set(field, starts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the screen opens
+  }, []);
   useLayoutEffect(() => () => drafts.closeNew(field), [drafts, field]);
+  const newApp = starts === APPS_WORDS.newStart;
+  const title = newApp ? APPS_WORDS.newApp : COMPOSER_WORDS.newTask;
   const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const writes = canOperate(state.connection);
   const marks = useMarkOffered(state.connection.onlyReads === true, state.connection);
@@ -112,7 +123,7 @@ export function NewTask({
     <ScreenFrame top={!navBar} rail={rail} style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         {vertical && <VerticalBar actions={[barBack(back, onBack, "back", backMenu)]} />}
-        {navBar && <NavBar title={COMPOSER_WORDS.newTask} />}
+        {navBar && <NavBar title={title} />}
         {choices ? (
           <>
             <View
@@ -145,7 +156,7 @@ export function NewTask({
               )}
               {!navBar && (
                 <Txt weight="strong" accessibilityRole="header">
-                  {COMPOSER_WORDS.newTask}
+                  {title}
                 </Txt>
               )}
               <Pressable
@@ -209,7 +220,7 @@ export function NewTask({
                 color="text-faint"
                 style={{ textAlign: "center" }}
               >
-                {redact(newTaskBody(bot.name))}
+                {redact((newApp ? APPS_WORDS.newHint : newTaskBody)(bot.name))}
               </Txt>
             )}
           </View>
@@ -326,7 +337,7 @@ export function NewTask({
                 onPress={() => {
                   setChoosing(false);
                   if (other.id === bot.id) return;
-                  const destination = drafts.place(state.connection, `new:${other.id}`).key;
+                  const destination = drafts.place(state.connection, draftOf(other.id)).key;
                   setDraft(drafts.moveNew(field, destination));
                   onSwitch?.(other.id);
                 }}

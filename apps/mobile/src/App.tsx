@@ -6,7 +6,14 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
-import type { Bot, ClawtrateState, ConnectionError, Task, ThreadLink } from "@clawtrate/core";
+import type {
+  AppSummary,
+  Bot,
+  ClawtrateState,
+  ConnectionError,
+  Task,
+  ThreadLink,
+} from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import {
@@ -60,6 +67,11 @@ import { TaskInfo } from "./screens/TaskInfo.tsx";
 import { createProfileReader } from "./profile-read.ts";
 import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
+import { Apps } from "./screens/Apps.tsx";
+import { AppAccess } from "./screens/AppAccess.tsx";
+import { AppPage } from "./screens/AppPage.tsx";
+import { useAppActions } from "./app-actions.ts";
+import { APPS_WORDS, keptApps } from "./presentation/apps.ts";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import type { SetUpBot } from "./components/BotProposal.tsx";
@@ -115,6 +127,7 @@ import {
   settled,
   statusPane,
   tappedRoute,
+  type AppsRoute,
   type LeftPage,
   type ProfileRoute,
   type RoutinesRoute,
@@ -185,6 +198,8 @@ type StackParams = {
   new: NewRoute;
   profile: ProfileRoute;
   routines: RoutinesRoute;
+  apps: AppsRoute;
+  appAccess: { appId: string };
   settings: undefined;
   newBot: undefined;
   import: { file?: PickedFile } | undefined;
@@ -208,7 +223,7 @@ const FULL_SCREEN: NativeStackNavigationOptions = {
 
 const INSTANT: NativeStackNavigationOptions = { animation: "none" };
 const FILL: ViewStyle = { flex: 1 };
-const SHEETS = ["settings", "newBot", "import", "deleteBot"];
+const SHEETS = ["settings", "newBot", "import", "deleteBot", "appAccess"];
 
 /**
  * The same screens in the other posture, keyed as they were so the chat stays mounted. Folded,
@@ -253,7 +268,11 @@ function below(routes: readonly { key: string }[], key: string): StackRoute | un
 
 /** A screen whose bot, task or machine is gone from the engine's lists. */
 function screenGone(route: StackRoute, state: ClawtrateState): boolean {
-  if (!["bot", "task", "new", "profile", "routines"].includes(route.name)) return false;
+  if (route.name === "appAccess") {
+    const { appId } = route.params as StackParams["appAccess"];
+    return !!state.apps && !state.apps.some((app) => app.id === appId);
+  }
+  if (!["bot", "task", "new", "profile", "routines", "apps"].includes(route.name)) return false;
   const params = route.params as Route;
   if (params.name === "new") return !state.bots.some((bot) => bot.id === params.botId);
   const found = current(params, state);
@@ -400,6 +419,10 @@ function Screens({
       nav.resetRoot({ ...now!, routes, index: routes.length - 1 });
   };
   const goTo = (route: Route) => jump(nav, route, split, client.store.get());
+  const appActions = useAppActions(() => {
+    const { target, gatewayId } = client.store.get().connection;
+    goTo({ name: "apps", id: null, target, gatewayId });
+  });
   const openFromSettings = (computer: Runtime, route: Route) => {
     if (computer === runtime) goTo(route);
     else visitMachine(computer, route);
@@ -759,6 +782,31 @@ function Screens({
   }
   if (codeSource) setCodeSource(null);
 
+  const keepsApps = connection.apps === true;
+  const here = { target: connection.target, gatewayId: connection.gatewayId };
+  const allApps: AppsRoute = { name: "apps", id: null, ...here };
+  const openApp = (id: string) => open({ ...allApps, id });
+  const pinnedBots = () =>
+    (arrangements.get(state.connection.gatewayId) ?? state.sidebar?.prefs)?.pins.flatMap(
+      (id) => state.bots.find((each) => each.id === id) ?? [],
+    ) ?? [];
+  const appBot =
+    keepsApps && canOperate(state.connection)
+      ? newTaskBots(state, pinnedBots(), drafts.lastBot(state.connection.gatewayId)).preset
+      : undefined;
+  const newApp =
+    appBot &&
+    (() => open({ name: "new", botId: appBot.id, key: null, starts: APPS_WORDS.newStart }));
+  // Where it was made, over the app, so Back returns to it as it was; that chat gone, a new one.
+  const editApp = (app: AppSummary) => {
+    const { botId, taskId } = app;
+    const made = taskId !== null && state.tasksByBot[botId]?.some((task) => task.key === taskId);
+    push(
+      made
+        ? conversationRoute(state, { botId, key: taskId }, "message")
+        : { name: "new", botId, key: null, starts: APPS_WORDS.editStart(app.name) },
+    );
+  };
   const openProfile = (
     botId: string,
     fromHome?: true,
@@ -840,45 +888,57 @@ function Screens({
   const sections = duo && verticalBar;
   const show = panesFor(shown, split, searching, workFirst ? left : undefined);
   const inRoutines = sections && show.list === "routines";
-  const allRoutines: RoutinesRoute = {
-    name: "routines",
-    botId: null,
-    id: null,
-    target: connection.target,
-    gatewayId: connection.gatewayId,
-  };
-  const chooseSection = (routines: boolean) => {
-    if (routines === inRoutines) return;
+  const inApps = sections && show.list === "apps";
+  const ownList = inRoutines || inApps;
+  const allRoutines: RoutinesRoute = { name: "routines", botId: null, id: null, ...here };
+  // An engine that keeps no apps has Routines beside Bots; with apps, Routines is on Home.
+  const tab = keepsApps ? allApps : allRoutines;
+  const inTab = keepsApps ? inApps : inRoutines;
+  const chooseSection = (to: "bots" | "tab") => {
+    if (to === "tab" ? inTab : !ownList) return;
     void Haptics.selectionAsync().catch(() => {});
     setListHidden(false);
     setPaneSearching(false);
     navigateLeft("home");
-    goTo(routines ? allRoutines : HOME);
+    goTo(to === "tab" ? tab : HOME);
   };
   const sectionActions =
     sections && !settingsInline
       ? [
-          barAction("section-bots", "person.2", "Bots", "bottom", () => chooseSection(false), {
-            selected: !inRoutines,
+          barAction("section-bots", "person.2", "Bots", "bottom", () => chooseSection("bots"), {
+            selected: !inTab,
           }),
-          barAction("section-routines", "clock", "Routines", "bottom", () => chooseSection(true), {
-            selected: inRoutines,
-          }),
+          keepsApps
+            ? barAction(
+                "section-apps",
+                "square.grid.2x2",
+                "Apps",
+                "bottom",
+                () => chooseSection("tab"),
+                { selected: inTab },
+              )
+            : barAction(
+                "section-routines",
+                "clock",
+                "Routines",
+                "bottom",
+                () => chooseSection("tab"),
+                { selected: inTab },
+              ),
         ]
       : [];
   const beside = duo && (show.chat === "task" || shown.name === "home") && !searching;
   const statusInList = statusPane(show) === "list";
   const splitChat = split && show.chat === "task";
-  const hidden =
-    ((splitChat && !!shownTask) || (inRoutines && show.chat === "routines")) && listHidden;
+  const hidden = ((splitChat && !!shownTask) || (ownList && show.chat === show.list)) && listHidden;
   // While the list owns the vertical bar, the chat pane's screens leave it alone. A routine's
-  // page holds it for its own actions.
+  // page, or an app's, holds it for its own actions.
   const listBarActive =
     split &&
     (!beside || !left.length) &&
     !settingsOpen &&
     show.chat !== "task" &&
-    !(inRoutines && show.chat === "routines") &&
+    !(ownList && show.chat === show.list) &&
     !(shown.name === "profile" && shown.page === "files");
   const profileUsesRail = verticalBar && listBarActive;
   const openBeside =
@@ -971,7 +1031,14 @@ function Screens({
             }
           : undefined
       }
-      onRoutines={workFirst && !sections && !all ? () => push(allRoutines) : undefined}
+      onRoutines={
+        workFirst && !all && !(sections && !keepsApps) ? () => open(allRoutines) : undefined
+      }
+      apps={
+        keepsApps && !all
+          ? { onAll: sections ? undefined : () => open(allApps), onOpen: openApp }
+          : undefined
+      }
       onOpenBot={openBot}
       onDuplicate={setDuplicating}
       onOpenChat={(target) => selectTask(target, "home")}
@@ -1019,6 +1086,8 @@ function Screens({
         return SEARCH_SCREEN_WORDS.back;
       case "all":
         return "Back to All tasks";
+      case "apps":
+        return APPS_WORDS.back;
       case "home":
         return TASK_WORDS.back;
       case "profile":
@@ -1161,13 +1230,15 @@ function Screens({
   const followShown = () => {
     const route = nav.getCurrentRoute();
     setStackName(route?.name ?? "home");
+    // Undo waits only while the apps are in front.
+    if (route && route.name !== "apps") appActions.forget();
     if (duo && route?.name === "all") {
       navigateLeft({ name: "all" });
       setShown(HOME);
     } else if (route?.name === "all") setShown({ name: "all" });
     else if (route?.name === "home" || route?.name === "search" || route?.name === "none")
       setShown(HOME);
-    else if (route && ["bot", "task", "new", "profile", "routines"].includes(route.name))
+    else if (route && ["bot", "task", "new", "profile", "routines", "apps"].includes(route.name))
       setShown(route.params as Route);
   };
   // From the list, a chat takes the chat pane's place at once, as a list's selection does.
@@ -1213,14 +1284,30 @@ function Screens({
       primary: theme.c.accent,
     },
   };
-  const listContent = inRoutines ? (
+  const listContent = inApps ? (
+    <Apps
+      state={state}
+      now={now}
+      pane="list"
+      openId={shown.name === "apps" ? shown.id : null}
+      actions={appActions}
+      onBack={() => chooseSection("bots")}
+      onOpen={(id) => {
+        setListHidden(false);
+        if (shown.name !== "apps" || shown.id === null) push({ ...allApps, id });
+        else if (shown.id !== id) nav.dispatch(StackActions.replace("apps", { ...allApps, id }));
+      }}
+      onNew={newApp}
+    />
+  ) : inRoutines ? (
     <Routines
       state={state}
       bot={null}
       id={null}
       pane="list"
       now={now}
-      onBack={() => chooseSection(false)}
+      onBack={() => chooseSection("bots")}
+      {...(keepsApps && { listBackLabel: TASK_WORDS.back })}
       onRoutine={(id) => {
         setListHidden(false);
         if (shown.name === "routines" && shown.id !== null)
@@ -1403,7 +1490,7 @@ function Screens({
   };
   const screens = (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
-      {inRoutines && !settingsInline && show.chat !== "routines" && <VerticalBar actions={[]} />}
+      {ownList && !settingsInline && show.chat !== show.list && <VerticalBar actions={[]} />}
       {listPane}
       {/* The navigator keeps its place in either posture, so its screens stay mounted. */}
       {split && stackName === "search" && (
@@ -1577,19 +1664,11 @@ function Screens({
                                 : undefined
                           }
                           choices={
-                            workFirst
-                              ? newTaskBots(
-                                  state,
-                                  (
-                                    arrangements.get(state.connection.gatewayId) ??
-                                    state.sidebar?.prefs
-                                  )?.pins.flatMap(
-                                    (id) => state.bots.find((each) => each.id === id) ?? [],
-                                  ) ?? [],
-                                  null,
-                                ).bots
+                            workFirst && !(params.starts && state.bots.length === 1)
+                              ? newTaskBots(state, pinnedBots(), null).bots
                               : undefined
                           }
+                          starts={params.starts}
                           onSwitch={(botId) => navigation.setParams({ botId })}
                           onOwnMark={() => openSettings(true)}
                           state={state}
@@ -1732,6 +1811,63 @@ function Screens({
                   true,
                 );
               }}
+            </Stack.Screen>
+            <Stack.Screen
+              name="apps"
+              options={(props) => ({ ...barOptions(props), ...(split && INSTANT) })}
+            >
+              {({ navigation, route }) => {
+                const app = state.apps?.find((each) => each.id === route.params.id);
+                const overList = below(navigation.getState().routes, route.key)?.name === "apps";
+                return screen(
+                  (focused) =>
+                    app ? (
+                      <AppPage
+                        state={state}
+                        app={app}
+                        pane={sections ? "detail" : undefined}
+                        actions={appActions}
+                        covered={!focused}
+                        onBack={inApps && overList ? undefined : () => navigation.goBack()}
+                        backLabel={overList ? APPS_WORDS.back : "Back"}
+                        barActions={
+                          inApps ? [barListToggle({ hidden, toggle: toggleList })] : undefined
+                        }
+                        onEdit={() => editApp(app)}
+                        onAccess={() =>
+                          nav.dispatch(StackActions.push("appAccess", { appId: app.id }))
+                        }
+                      />
+                    ) : sections ? (
+                      <EmptyPane
+                        testID="no-app"
+                        body={keptApps(state).length > 0 ? APPS_WORDS.pick : APPS_WORDS.none}
+                      />
+                    ) : (
+                      <Apps
+                        state={state}
+                        now={now}
+                        actions={appActions}
+                        covered={!focused}
+                        onBack={() => navigation.goBack()}
+                        onOpen={openApp}
+                        onNew={newApp}
+                      />
+                    ),
+                  navigation,
+                  true,
+                );
+              }}
+            </Stack.Screen>
+            <Stack.Screen name="appAccess" options={FORM_SHEET}>
+              {({ navigation, route }) =>
+                screen(() => {
+                  const app = state.apps?.find((each) => each.id === route.params.appId);
+                  return (
+                    app && <AppAccess state={state} app={app} onClose={() => navigation.goBack()} />
+                  );
+                }, navigation)
+              }
             </Stack.Screen>
             <Stack.Screen
               name="settings"
@@ -1976,6 +2112,14 @@ function OtherHome({
       onNewTask={start}
       onNewBot={onNewBot}
       onRoutines={() => open({ name: "routines", botId: null, id: null, target, gatewayId })}
+      apps={
+        state.connection.apps
+          ? {
+              onAll: () => open({ name: "apps", id: null, target, gatewayId }),
+              onOpen: (id) => open({ name: "apps", id, target, gatewayId }),
+            }
+          : undefined
+      }
       onSettings={() => open(HOME)}
       onSearch={() => open(HOME)}
     />
