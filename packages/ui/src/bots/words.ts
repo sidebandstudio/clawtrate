@@ -221,6 +221,45 @@ export function engineState(account: GatewayAccount, computer: string): string |
   return null;
 }
 
+/**
+ * What an added subscription's own last look has against a new bot on it, whatever its agent's own
+ * sign-in is; null for nothing, and for an agent's own.
+ */
+function ownProblem({
+  ownSignIn: own,
+  ownSignedOutBecause: because,
+  neverSignedIn,
+}: GatewayAccount) {
+  if (own === "not-found") return "not-found";
+  if (own === "not-signed-in") return because === "unreachable" ? "unreachable" : "signed-out";
+  if (own === "unchecked") return neverSignedIn ? "signed-out" : "unchecked";
+  return null;
+}
+
+/**
+ * Why New bot can't make a bot on it now: `engineState`, then an added subscription's own sign-in.
+ * One not looked at yet waits for its look: it may be signed out.
+ */
+export function newBotState(account: GatewayAccount, computer: string): string | null {
+  const why = engineState(account, computer);
+  if (why !== null) return why;
+  const own = ownProblem(account);
+  if (own === "not-found") return `Not on ${computer}`;
+  if (own === "signed-out") return "Not signed in";
+  if (own === "unreachable") return PROVIDER_ROW_WORDS.unreachable;
+  return own === "unchecked" ? PROVIDER_ROW_WORDS.notCheckedYet : null;
+}
+
+/** Only its own look, still to come, holds New bot up: nothing is known against it. */
+export const awaitsLook = (account: GatewayAccount | undefined, computer: string): boolean =>
+  account !== undefined &&
+  ownProblem(account) === "unchecked" &&
+  engineState({ ...account, ownSignIn: "ready" }, computer) === null;
+
+/** Whether New bot can make a bot on it, or may once its own look has ended. */
+export const mayAnswer = (account: GatewayAccount, computer: string): boolean =>
+  newBotState(account, computer) === null || awaitsLook(account, computer);
+
 /** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
 export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   codex: "Codex",
@@ -234,12 +273,14 @@ export { PLAN_SERVICES };
 
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:
- * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise.
+ * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise. `named`: what
+ * that account is called, where its own sign-in is the reason; else its agent.
  */
 export function engineCreateLine(
   chosen: GatewayAccount | null,
   anyReady: boolean,
   computer: string,
+  named?: string,
 ): string | null {
   if (chosen === null)
     return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
@@ -248,13 +289,18 @@ export function engineCreateLine(
     return `${agent} on ${computer} needs an update, so it can't run this bot.`;
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
     return `${agent} ${chosen.programUntried} can't run this bot yet.`;
-  if (needsSignIn(chosen))
-    return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
-  if (chosen.status === "not-found")
+  const signedOut = `${named ?? agent} isn't signed in on ${computer}, so it can't run this bot.`;
+  if (needsSignIn(chosen)) return signedOut;
+  const own = ownProblem(chosen);
+  if (chosen.status === "not-found" || own === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
   if (chosen.status === "unchecked") return uncheckedLine(chosen);
   if (chosen.freeModels === "offered")
     return `${agent} isn't set up on ${computer}, so it can't run this bot.`;
+  if (own === "signed-out") return signedOut;
+  if (own === "unreachable") return PROVIDER_ROW_WORDS.unreachable;
+  if (own === "unchecked")
+    return `${named ?? agent} hasn't been checked yet, so it can't run this bot.`;
   return null;
 }
 
@@ -369,7 +415,7 @@ export function accountGroups(list: readonly GatewayAccount[], keptToo: boolean)
 }
 
 const readyPlan = (account: GatewayAccount, computer: string) =>
-  Object.hasOwn(PLAN_SERVICES, account.provider) && engineState(account, computer) === null;
+  Object.hasOwn(PLAN_SERVICES, account.provider) && mayAnswer(account, computer);
 
 /**
  * On the engine, New bot's blocks: the Claude and ChatGPT plans that can answer, then "Other": a
@@ -394,12 +440,12 @@ export const ownSignedOut = (account: GatewayAccount): boolean =>
   account.ownSignIn === "not-found" ||
   (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
 
-/** Whether a new bot can start on it unasked: signed in where it signs in, and never moved. */
+/**
+ * Whether a new bot can start on it unasked: signed in where it signs in, and never moved. One
+ * whose own look is still to come is suggested too, and Create waits for that look.
+ */
 export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
-  engineState(account, computer) === null &&
-  !ownSignedOut(account) &&
-  !account.neverSignedIn &&
-  !account.homeChanged;
+  mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
 
 /**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
@@ -568,6 +614,7 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       account.freeModels !== "offered" &&
       account.programNeeds !== "runs" &&
       account.programUntried === undefined &&
+      ownProblem(account) === null &&
       (account.status === "ok" ||
         (account.status === "missing" && !needsSignIn(account)) ||
         // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.

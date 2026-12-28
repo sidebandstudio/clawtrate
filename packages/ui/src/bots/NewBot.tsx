@@ -11,6 +11,7 @@ import type {
   CreatedBot,
   CatalogModel,
   EngineAgentKind,
+  GatewayAccount,
   HostInfo,
   ReadStamp,
 } from "@clawtrate/core";
@@ -56,8 +57,11 @@ import { systemName } from "../help-prompt.ts";
 import { ModelPair, modelMenu, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
+import { requestProvidersPage } from "./providers-page.ts";
+import { isAgentsOwn, providerName } from "./runs-on-words.ts";
 import { makesBots } from "../whose.ts";
 import { requestAgentsPage } from "../setup/agents-page.ts";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import {
   createFirstAndStarters,
@@ -130,11 +134,10 @@ import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
 import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import {
-  canAnswer,
+  awaitsLook,
   cantAskLine,
   effortFor,
   engineCreateLine,
-  engineState,
   engineWaitLine,
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
@@ -142,8 +145,10 @@ import {
   firstBotModel,
   openCodeGoesTo,
   firstModel,
+  mayAnswer,
   modelsOf,
   NEW_BOT_ASKS,
+  newBotState,
   startingPlan,
   worksFreeLine,
 } from "./words.ts";
@@ -603,7 +608,7 @@ export function NewBot({
     // A Create held goes again by itself, or, where it can't, ends as its note said (#3931): New
     // bot opens again with what was typed. One whose model's cost changed is still asked about.
     if (own?.unconfirmed && !createGoing(own)) {
-      if (ready && !heldUsable && !costs) {
+      if (heldLost && !costs) {
         attemptDone(own, first);
         // Its note said to look for the bot: what was typed is New bot's again, also after a restart.
         keepFor(draft, openedOn);
@@ -649,16 +654,18 @@ export function NewBot({
     setStep("account");
   };
 
-  // The accounts are read when the dialog opens.
-  const refresh = () => void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+  // The accounts are read when the dialog opens, each added subscription in its own folder too:
+  // what its agent's own sign-in is says nothing of it.
+  const refresh = () => void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   const choosingMachine = !!botHomes || homeId !== botHomeId || focus !== null;
   const noHomes = !homeId && !choosingMachine;
   const readAccounts = noHomes || (canSubmitHere && admin && !connection.saved);
-  const readConnection = first || homeId ? connection.connectedAt : null;
-  const readGateway = first || homeId ? connection.gatewayId : null;
+  const readAgain = first || homeId || connection.engine;
+  const readConnection = readAgain ? connection.connectedAt : null;
+  const readGateway = readAgain ? connection.gatewayId : null;
   useEffect(() => {
     if (readAccounts && bridge.getState().botHomeId === homeId)
-      void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+      void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [bridge, readAccounts, readConnection, readGateway, homeId]);
   // First setup opens on its account step: the agents are looked for as it opens.
   useFindAccounts(connection, first);
@@ -674,15 +681,23 @@ export function NewBot({
   const heldChoices = held ? own.choices : null;
   // Whether it can be finished as it was sent: when it can't, none goes.
   const heldUsable = !held || canFinish(own, accounts, computer);
+  // Not known to be lost while its subscription's own look is still to come.
+  const heldLost =
+    held &&
+    ready &&
+    !heldUsable &&
+    !awaitsLook(
+      accounts.accounts.find((each) => each.id === own.choices.account),
+      computer,
+    );
   // One that can't go at all: a subscription picked in its place ends it, and the next press is a
   // new Create (#3931). Never while it is on its way: its answer may still be the bot it made.
-  const stuck =
-    held && own.unconfirmed && !createGoing(own) && !preparing && ready && !heldUsable ? own : null;
+  const stuck = held && own.unconfirmed && !createGoing(own) && !preparing && heldLost ? own : null;
   // Its own subscription still answers when only its model is gone: shown to be picked again.
   const pickAgain =
     stuck !== null &&
     accounts.accounts.some(
-      (each) => each.id === stuck.choices.account && engineState(each, computer) === null,
+      (each) => each.id === stuck.choices.account && newBotState(each, computer) === null,
     );
   // One this dialog didn't send, as it opens or once it stands on that engine: shown as it was
   // left, with what its press chose, before a switch can clear the plan.
@@ -790,10 +805,20 @@ export function NewBot({
     (!showAccounts ||
       (connection.gatewayId === openedOn &&
         accounts.accounts.some((row) => row.id === draft.account)));
+  // Any other subscription the person chose, or one shown beside their words, stays on the same
+  // computer's engine whatever its sign-in is since: none takes its place, and Create waits for it.
+  const keepChosen =
+    draft.account !== null &&
+    draft.account !== "opencode:opencode" &&
+    !onlySuggested(draft) &&
+    homeId === opening.homeId &&
+    openedOn !== null &&
+    draft.chosenOn?.gatewayId === openedOn;
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
     !keepOpenCode &&
+    !keepChosen &&
     !held &&
     !preparing &&
     (!showAccounts ||
@@ -809,17 +834,28 @@ export function NewBot({
   // several usable accounts and none of them a signed-in plan, the person chooses: Create never
   // sends through an account picked for them unseen. One goes straight on.
   // Derived on each read, so a plan that stops answering is no longer chosen.
-  // With something typed, the one shown stays while it can answer.
+  // With something typed, the one shown stays while it is there: signed out, it holds Create.
   const suggestion =
     connection.engine && first && ready && signedIn === null
       ? startingPlan(accounts, computer, clock)
       : null;
   const keepsShown =
+    connection.engine === true &&
+    first &&
+    ready &&
+    signedIn === null &&
     !isBlank(draft) &&
-    accounts.accounts.some((each) => each.id === startShown && canAnswer(each, computer));
-  const starting = suggestion !== null && keepsShown ? startShown : suggestion;
+    accounts.accounts.some((each) => each.id === startShown);
+  const starting = keepsShown ? startShown : suggestion;
   if (starting !== null && starting !== startShown) setStartShown(starting);
-  const firstPick = signedIn ?? (candidates.some((each) => each.id === starting) ? starting : null);
+  const startsOn =
+    keepsShown ||
+    candidates.some((each) => each.id === starting) ||
+    awaitsLook(
+      accounts.accounts.find((each) => each.id === starting),
+      computer,
+    );
+  const firstPick = signedIn ?? (startsOn ? starting : null);
   const firstChoice =
     first && ready && (firstPick !== null || candidates.length <= 1)
       ? firstBotModel(accounts, firstPick)
@@ -1032,7 +1068,7 @@ export function NewBot({
   const listedChoice =
     showAccounts &&
     accounts.status === "ready" &&
-    accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
+    accounts.accounts.some((a) => a.id === draft.account && newBotState(a, computer) === null);
   /** Why this bot can't ask before changes, while it is to: Create waits for it. */
   const cantAsk =
     canAskFirst && permitted === "ask"
@@ -1232,7 +1268,7 @@ export function NewBot({
           (each) =>
             each.id === choices.account &&
             each.provider === choices.provider &&
-            engineState(each, computer) === null,
+            newBotState(each, computer) === null,
         )
       )
         return null;
@@ -1515,7 +1551,7 @@ export function NewBot({
   const elsewhere = connection.gatewayId !== null && connection.gatewayId !== openedOn;
   const unconfirmed = held && !preparing && !finishing && !elsewhere;
   const cannotGo = costs ? costChangedWords(name) : choiceGoneWords(name);
-  const unconfirmedLine = heldUsable || !ready ? unconfirmedWords(name) : cannotGo;
+  const unconfirmedLine = heldLost ? cannotGo : unconfirmedWords(name);
 
   const notCreated = createRefused && !preparing && (
     <Note tone="danger" testId="create-not-sent">
@@ -1593,6 +1629,31 @@ export function NewBot({
         if (requestAgentsPage(agent, "new-bot")) onClose();
       }
     : undefined;
+  // The one chosen is signed out: its own page signs it in, and what was typed is kept meanwhile.
+  const nameOf = (chosen: GatewayAccount | null) =>
+    chosen === null ? undefined : providerName(chosen, accounts.accounts);
+  const signInTo = (chosen: GatewayAccount | null, anyReady: boolean) =>
+    canSetUp &&
+    !held &&
+    chosen !== null &&
+    newBotState(chosen, computer) === "Not signed in" &&
+    !awaitsLook(chosen, computer) &&
+    // With none ready, an agent's own is signed in from the list of agents.
+    (anyReady || !isAgentsOwn(chosen)) && (
+      <button
+        type="button"
+        className="button"
+        data-size="lg"
+        onClick={() => {
+          const opened = isAgentsOwn(chosen)
+            ? requestAgentsPage(chosen.provider as EngineAgentKind, "new-bot")
+            : requestProvidersPage(chosen.id);
+          if (opened) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.signIn}
+      </button>
+    );
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -1784,7 +1845,7 @@ export function NewBot({
     const firstAccount =
       firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
     const line = offered
-      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ??
+      ? (engineCreateLine(firstAccount, candidates.length > 0, computer, nameOf(firstAccount)) ??
         (firstOpenCode && firstModelId === null && !held
           ? firstShown
             ? "OpenCode no longer lists that model at that cost. Choose a model again."
@@ -1836,7 +1897,12 @@ export function NewBot({
             {line}
           </p>
         )}
-        {offered && candidates.length === 0 && !preparing && setUpAgents}
+        {offered &&
+          !preparing &&
+          (signInTo(firstAccount, candidates.length > 0) ||
+            (candidates.length === 0 &&
+              !accounts.accounts.some((each) => awaitsLook(each, computer)) &&
+              setUpAgents))}
       </>
     );
   } else if (step === "look") {
@@ -1924,12 +1990,12 @@ export function NewBot({
     const loading = accounts.status === "loading" || accounts.status === "idle";
     // Why Create is off for want of an account that can answer.
     const chosenAccount = accounts.accounts.find((each) => each.id === draft.account) ?? null;
-    const anyReady = accounts.accounts.some((each) => engineState(each, computer) === null);
+    const anyReady = accounts.accounts.some((each) => mayAnswer(each, computer));
     const line =
       !loading &&
       accounts.accounts.length > 0 &&
-      (chosenAccount !== null || (draft.account === null && !anyReady))
-        ? engineCreateLine(chosenAccount, anyReady, computer)
+      (chosenAccount !== null || draft.account !== null || !anyReady)
+        ? engineCreateLine(chosenAccount, anyReady, computer, nameOf(chosenAccount))
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
     const listed = provider !== null && modelsOf(offered, provider).length > 1;
@@ -2239,7 +2305,9 @@ export function NewBot({
             {line}
           </p>
         )}
-        {!loading && accounts.accounts.length > 0 && !anyReady && setUpAgents}
+        {!loading &&
+          accounts.accounts.length > 0 &&
+          (signInTo(chosenAccount, anyReady) || (!anyReady && setUpAgents))}
         {!canSubmitHere && engineWait("reconnecting")}
       </>
     );
