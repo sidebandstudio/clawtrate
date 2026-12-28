@@ -29,6 +29,8 @@ import {
   type RoutineFailure,
   type RoutineSkip,
   type RoutineSchedule,
+  type RoutineTeamChange,
+  type RoutineTeamCheck,
   type RoutineWrite,
 } from "@clawtrate/core";
 import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
@@ -76,7 +78,7 @@ export interface CheckIn {
   target: Target;
   taskId: string | null;
   enabled: boolean;
-  pausedReason: "person" | "imported" | "bot-removed" | null;
+  pausedReason: "person" | "imported" | "bot-removed" | "team" | "team-lost" | null;
   nextRunAt: number | null;
   lastRunAt: number | null;
   lastStatus: string | null;
@@ -230,6 +232,53 @@ function briefFieldsOf(checkIn: CheckIn): Pick<Routine, "purpose" | "reads" | "d
   return { purpose, reads: kinds, deliver: { chat: true, phone: deliver.phone === true } };
 }
 
+const TEAM_CHANGES: ReadonlySet<string> = new Set<RoutineTeamChange["kind"]>([
+  ...(["removed", "goal", "route", "lead", "joined", "left", "job"] as const),
+]);
+
+/** `checkin.teamRecovery`, as the engine answers it: null for a routine that isn't held. */
+interface TeamCheck {
+  hold: "team" | "team-lost" | null;
+  reason: string | null;
+  changes: RoutineTeamChange[];
+  confirmation?: { proof: string; chat: string; lead: string };
+  chat: { taskId: string; botId: string; settled?: true; mayReopen?: true } | null;
+  resume: { at: number } | { refused: string };
+  run: { refused?: string };
+}
+
+/** The answer for the screens; undefined is an engine from before it. A change of a kind this app doesn't know is left out. */
+export function teamCheckOf(answer: unknown): RoutineTeamCheck {
+  if (answer === undefined) return { status: "unsupported" };
+  if (answer === null) return { status: "not-held" };
+  const { hold, reason, changes, chat, resume, run, confirmation } = answer as TeamCheck;
+  return {
+    status: "read",
+    hold: hold && { kind: hold, reason: reason ?? "" },
+    changes: changes.filter(({ kind }) => TEAM_CHANGES.has(kind)),
+    ...(hold === "team-lost" &&
+      confirmation &&
+      typeof confirmation.proof === "string" &&
+      confirmation.proof.length > 0 &&
+      typeof confirmation.chat === "string" &&
+      confirmation.chat.trim() &&
+      typeof confirmation.lead === "string" &&
+      confirmation.lead.trim() && { confirmation }),
+    chat: chat && {
+      ...{ key: chat.taskId, botId: chat.botId },
+      ...{ settled: chat.settled === true, mayReopen: chat.mayReopen === true },
+    },
+    resume,
+    mayRun: run.refused === undefined,
+  };
+}
+
+/** Why it is paused, for a reason the app says; none for any other, or one it doesn't know. */
+const pauseOf = ({ pausedReason }: CheckIn): Pick<Routine, "pausedReason"> =>
+  pausedReason === "imported" || pausedReason === "team" || pausedReason === "team-lost"
+    ? { pausedReason }
+    : {};
+
 /** A check-in as a routine, with the turn its last run started. */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
@@ -261,7 +310,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(state === undefined ? {} : { lastTurn: state }),
     ...waitOf(last),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
-    ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
+    ...pauseOf(checkIn),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     ...briefFieldsOf(checkIn),
     ...(checkIn.cantReword === true && { cantReword: true as const }),
@@ -641,6 +690,16 @@ export const ROUTINE_COMMANDS = {
     const old = await client.read("checkin.runs.old", { checkInId: command.id });
     return (old as { taskIds: string[] }).taskIds;
   },
+  async readRoutineTeam(command, { client }) {
+    return teamCheckOf(
+      await client
+        .read("checkin.teamRecovery", { checkInId: command.id })
+        .catch((error: unknown) => {
+          if (error instanceof EngineRefusal && error.reason === "unknown read") return undefined;
+          throw error;
+        }),
+    );
+  },
   async readUnreadRoutines(_command, { client }) {
     const unread = (await client.read("checkins.unread", {})) as {
       routines: { checkInId: string; changeId?: string; runs: number }[];
@@ -942,6 +1001,16 @@ export const ROUTINE_COMMANDS = {
     // The engine that keeps deleted routines marks each change, for an Undo of it.
     if (back.status !== "saved" || client.state.connection.routineRestore !== true) return back;
     return { ...back, change: made[0] ?? null };
+  },
+  async confirmRoutineTeam(command, { client }) {
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
+    if (held !== null) return held;
+    try {
+      await client.command("checkin.confirmTeam", { checkInId: command.id, proof: command.proof });
+    } catch (error) {
+      return failed(error);
+    }
+    return readBack(client, command.id);
   },
   async keepRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage", command.listedOn);

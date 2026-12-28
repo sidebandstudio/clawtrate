@@ -223,6 +223,11 @@ export type ConnectionState = {
    */
   queueSends?: boolean;
   /**
+   * The engine can hold a message sent again to the plan and computer its failed run had (its
+   * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
+   */
+  sendsAsRun?: boolean;
+  /**
    * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
    * connection that may operate. False on a gateway and on an engine from before: "@" only names a
    * bot in the message.
@@ -336,6 +341,8 @@ export type ConnectionState = {
    * changes nothing else. `canManage` is false with it.
    */
   onlyReads?: true;
+  /** An older engine counts a chat held out of sight as read. The window marks new replies there. */
+  needsUnreadMark?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -742,6 +749,8 @@ export type TaskAsking = {
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */
   inWords?: true;
+  /** What a command changes or only reads (`commandTitle`), read from all of it. */
+  title?: string;
 };
 
 export type Task = {
@@ -1536,6 +1545,12 @@ export type EngineAgent = {
    */
   signInCommand?: string;
   installing: boolean;
+  /** What an install does now, while the engine knows it. */
+  installStep?: InstallStep;
+  /** The size of its download, in the installer's own words, when it gives one. */
+  installSize?: string;
+  /** It has gone on for half a minute. */
+  installSlow?: true;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
@@ -1737,6 +1752,12 @@ export type ImportResult = {
 /** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
 export type ImportLeftItem = { code: string; where: string; count?: number };
 
+/**
+ * A step of an install: the engine fetches its maker's installer, that downloads the program and
+ * puts it in place, and the engine looks whether it is there.
+ */
+export type InstallStep = "fetch" | "download" | "place" | "check";
+
 /** How `installAgent` or `updateAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
   | { result: "already" | "installed" }
@@ -1751,6 +1772,8 @@ export type AgentInstallEnd =
         | "not-supported"
         | "download-failed"
         | "cannot-start";
+      /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
+      during?: InstallStep;
     };
 
 /** The longest question `askAgent` takes, as the engine bounds it. */

@@ -1151,9 +1151,9 @@ describe("#4168: the whole text of a card", () => {
     expect(cardText("change_routine_message", { routine_id: 1, message: long })).toEqual({
       text: long,
     });
-    // A line break the words fold into a space is kept. A message goes without the spaces at its
-    // ends, so its card shows none.
-    expect(cardText("message_bot", { bot: "Ada", message: " Hi\nthere " })).toEqual({
+    // A line break the words fold into a space is kept. A message to a task goes without the spaces
+    // at its ends, so its card shows none.
+    expect(cardText("message_task", { task_id: "t", message: " Hi\nthere " })).toEqual({
       text: "Hi\nthere",
     });
     // A character the words leave out is kept, however short the text.
@@ -1169,6 +1169,12 @@ describe("#4168: the whole text of a card", () => {
     expect(cardText("set_bot_model", { bot: "Ada", model: long })).toBeUndefined();
     expect(cardText("set_effort", { effort: long })).toBeUndefined();
     expect(cardText("start_task", { message: long })).toEqual({ text: long });
+  });
+
+  it("#6522: is a message to another bot exactly as it is sent, with its first line's indentation", () => {
+    for (const message of ["    run: build\n    then: test\n", "    Hi", "Hi\n"])
+      expect(cardText("message_bot", { bot: "Ada", message })).toEqual({ text: message });
+    expect(cardText("message_bot", { bot: "Ada", message: " \n " })).toBeUndefined();
   });
 
   it("#4168: is a task's title and then its whole message, each as given, as the words show the title alone", () => {

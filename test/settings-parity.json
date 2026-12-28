@@ -153,6 +153,7 @@
     "moveAllow",
     "moveBot",
     "moveBots",
+    "newTask",
     "openBotTeamChat",
     "otherComputerConnect",
     "otherComputerLocalNetwork",

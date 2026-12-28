@@ -1,3 +1,5 @@
+import type { Caret } from "./hold-place.ts";
+
 /**
  * The blocks of text a reader's place is held by (`useHoldPlace` in
  * hold-place.ts): the first one drawn at or below the reading line, just
@@ -42,6 +44,9 @@ export function scrollToMessage(target: Element, block: ScrollLogicalPosition): 
   keepShown(target);
 }
 
+/** The character held through reflows and the fraction lost in rounding the scroll. */
+export type HeldCaret = Caret & { remainder: number };
+
 /** What a scroller that keeps a place (`useHoldPlace`) is told of where the reader was taken in it. */
 interface PlaceHolder {
   /** What to keep in place, the closest to the words looked for first, or nothing. */
@@ -49,7 +54,9 @@ interface PlaceHolder {
   /** Find opened a fold and has put the view at its match. */
   revealed(): void;
   /** The app has put the view where this shows. */
-  shown(node: Node): void;
+  shown(node: Node, caret?: HeldCaret | null): void;
+  /** The character the reader is still on, even when its line now starts further back. */
+  reading(): HeldCaret | null;
   /** A pointer went down in this page's frame, or came up. */
   pressedIn(frame: Element, down: boolean): void;
 }
@@ -86,8 +93,12 @@ export function leaveLanding(scroller: Element): void {
  * something, a file that loads after it grows down, away from it, and one before it moves it no more
  * (#4266).
  */
-export function keepShown(node: Node): void {
-  holderOf(node)?.shown(node);
+export function keepShown(node: Node, caret?: HeldCaret | null): void {
+  holderOf(node)?.shown(node, caret);
+}
+
+export function heldCaret(scroller: Element): HeldCaret | null {
+  return holders.get(scroller)?.reading() ?? null;
 }
 
 /** The view stays at the match Find opened a fold for, even in a chat that was following its end. */

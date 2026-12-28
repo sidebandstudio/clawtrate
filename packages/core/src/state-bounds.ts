@@ -1662,6 +1662,7 @@ const connection = object<ConnectionState>()({
   botEdits: FLAG,
   askFirst: json(2_048),
   queueSends: FLAG,
+  sendsAsRun: FLAG,
   handTo: FLAG,
   library: FLAG,
   libraryOwn: FLAG,
@@ -1756,6 +1757,7 @@ const connection = object<ConnectionState>()({
   cantRunComputer: FLAG,
   ownersAlone: FLAG,
   onlyReads: FLAG,
+  needsUnreadMark: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
   wait: object<MachineWait>()({
@@ -1955,6 +1957,31 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
   listedOn: NUMBER,
   approvals: NUMBER,
 });
+const askedCall = text(MAX_ASKING_CALL_CHARS);
+const askedOf = {
+  kind: ENUM,
+  computer: ENUM,
+  macLevel: ENUM,
+  macControl: ENUM,
+  macBlocked: ENUM,
+};
+/**
+ * What an approval asks to do carries the one call of its kind, or none (`askingOf` in the engine's
+ * client), so a task has room for the longest of them and not for all.
+ */
+const askedAction = union<TaskAskingAction, "kind">("kind")({
+  command: object<Omit<TaskAskingAction, "paths" | "tool">>()({ ...askedOf, command: askedCall }),
+  file_change: object<Omit<TaskAskingAction, "command" | "tool">>()({
+    ...askedOf,
+    paths: list(4, askedCall),
+  }),
+  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({ ...askedOf, tool: askedCall }),
+  // Access to places: Codex names those it would write in.
+  access: object<Omit<TaskAskingAction, "command" | "tool">>()({
+    ...askedOf,
+    paths: list(4, askedCall),
+  }),
+});
 const task = flagged<Task>()({
   key: ID,
   botId: ID,
@@ -1978,22 +2005,14 @@ const task = flagged<Task>()({
     kind: ENUM,
     prompt: text(MAX_ASKING_PROMPT_CHARS),
     createdAt: NUMBER,
-    action: object<TaskAskingAction>()({
-      kind: ENUM,
-      computer: ENUM,
-      macLevel: ENUM,
-      macControl: ENUM,
-      macBlocked: ENUM,
-      command: text(MAX_ASKING_CALL_CHARS),
-      paths: list(4, text(MAX_ASKING_CALL_CHARS)),
-      tool: text(MAX_ASKING_CALL_CHARS),
-    }),
+    action: askedAction,
     ownerOnly: FLAG,
     byOwner: FLAG,
     setting: ENUM,
     live: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
+    title: text(MAX_ASKING_CALL_CHARS),
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
@@ -2192,6 +2211,7 @@ const account = object<GatewayAccount>()({
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
+  ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
   noGoogle: FLAG,
@@ -2558,6 +2578,9 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installCommand: text(512),
       signInCommand: text(512),
       installing: FLAG,
+      installStep: ENUM,
+      installSize: text(20),
+      installSlow: FLAG,
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
       version: text(100),

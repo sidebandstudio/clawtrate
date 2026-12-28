@@ -83,6 +83,7 @@ import {
 import {
   BOT_CONTENT_TOO_LARGE,
   BOT_EFFORT_CHANGED,
+  BOT_REPLACED,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
   missingFolderWords,
@@ -128,6 +129,7 @@ import {
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
+import { dropHeldIn } from "../turns/state.ts";
 import {
   countsTokens,
   isWeekLimitAsked,
@@ -1702,6 +1704,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      // `madeAt`, when the bot the person chose for was made: one remade under its id is another.
+      if ("madeAt" in payload && payload.madeAt !== row.createdAt) return { refused: BOT_REPLACED };
       // Only Remove: an action gets on the list by a person's "Always allow" alone (`putOnAllowed`).
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
@@ -2562,6 +2566,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(event.payload.botId);
     botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
+    for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {
+      dropHeldIn(db, String(task.id));
+    }
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(
         `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id IN (${TASKS}))`,

@@ -988,6 +988,61 @@ describe("a page kept as an app", () => {
   });
 });
 
+it("#6634: an entry with several writers stays marked when its author edits it again", async () => {
+  const s = await appSetUp();
+  const appId = s.make();
+  addPerson(s.db, "alice");
+  addPerson(s.db, "sam");
+  const write = (person: string, op: object) => {
+    const at = ++s.clock.now;
+    const { receipt } = s.record().commit({
+      id: `write-${at}`,
+      kind: "app.write",
+      at,
+      payload: { appId, ops: [op] },
+      from: { allowed: "operate", owner: false, person },
+    });
+    expect(receipt.error).toBeNull();
+  };
+  const entry = () => s.record().view((state) => state.appRecord(appId, "a"));
+  write("alice", add("a", { weight: 80 }));
+  write("sam", set("a", { exercise: "Press" }, { exercise: "Squat" }));
+  write("alice", set("a", { weight: 85 }, { weight: 80 }));
+  expect(entry()).toMatchObject({
+    mixed: true,
+    createdBy: { person: "alice" },
+    updatedBy: { person: "alice" },
+  });
+  expect(s.records(appId).records[0]).not.toHaveProperty("mixed");
+});
+
+it("#6634: undoing the first edit by someone else keeps the entry marked", async () => {
+  const s = await appSetUp();
+  const appId = s.make();
+  addPerson(s.db, "sam");
+  s.add(appId, "a", { weight: 80 });
+  const ops = [set("a", { weight: 85 }, { weight: 80 })];
+  s.ok("app.write.bot", { botId: "pip", appId, asked: "sam", ops });
+  const entry = () => s.record().view((state) => state.appRecord(appId, "a"));
+  expect(entry()).toMatchObject({ mixed: true, updatedBy: { asked: "sam" } });
+  s.ok("app.undo", { appId, change: 2 });
+  expect(entry()).toMatchObject({ mixed: true, values: { weight: 80 } });
+  s.ok("app.write", { appId, ops: [{ op: "remove", id: "a", revision: 3 }] });
+  s.ok("app.undo", { appId, change: 4 });
+  expect(entry()?.mixed).toBe(true);
+});
+
+it("#6634: the owner and a bot working for them count as one writer with or without a team", async () => {
+  const s = await appSetUp();
+  const appId = s.make();
+  for (const id of ["solo", "team"]) {
+    if (id === "team") addPerson(s.db, "sam");
+    s.ok("app.write.bot", { botId: "pip", appId, asked: null, ops: [add(id, { weight: 80 })] });
+    s.ok("app.write", { appId, ops: [set(id, { weight: 85 }, { weight: 80 })] });
+    expect(s.record().view((state) => state.appRecord(appId, id)?.mixed)).toBe(false);
+  }
+});
+
 it("#6634: with a team, each person is named to the others, and told what is theirs", async () => {
   const s = await appSetUp();
   const appId = s.make();
@@ -1056,7 +1111,7 @@ it("#6634: a write and a page stay quick in an app with every entry it can hold"
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_APP_RECORDS - 1})
      INSERT INTO app_records SELECT '${appId}', printf('r%06d', i), 'sets',
        '{"exercise":"Squat","weight":80,"reps":5,"done":true,"day":"2024-01-01","at":0,"side":"Left"}',
-       1, 1, '{"person":null}', 1, '{"person":null}' FROM n`,
+       1, 1, '{"person":null}', 1, '{"person":null}', 0 FROM n`,
   );
   s.db.exec(`UPDATE apps SET record_count = ${MAX_APP_RECORDS - 1}`);
   const median = (run: (i: number) => void) => {

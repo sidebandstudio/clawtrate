@@ -31,6 +31,7 @@
             - button "Don't allow"
       - button "Open this message in Marlow's task": Open in Marlow
     - group: Messaged Pip · When can 14 Willow Lane be toured this week? Sent
+    - button "Open this message in Pip's task": Open in Pip
     - group "Otto":
       - paragraph: Marlow is checking the price and Pip is finding a time. I'll put it together when both are back.
     - toolbar "Actions for Otto's message":

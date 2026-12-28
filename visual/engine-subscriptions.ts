@@ -1,7 +1,12 @@
 // Subscriptions as an engine gives them: each by its agent's name, with its logo. The fixture's own
 // sample is an OpenClaw gateway's. The names and plans are made up.
 import type { Page } from "@playwright/test";
-import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import type {
+  BotBinding,
+  ClawtrateState,
+  EngineAgent,
+  GatewayAccount,
+} from "../packages/core/src/index.ts";
 
 /**
  * Otto on Claude Code's own (Max, where new bots start), Marlow on an added Claude Code "Work"
@@ -98,4 +103,71 @@ export async function engineSubscriptions(page: Page, signedOut = false) {
       };
     });
   }, signedOut);
+}
+
+/** The failed turn names its own subscription. Its program has since confirmed it is signed out. */
+export async function signedOutRun(
+  page: Page,
+  rows: EngineAgent[],
+  kind: "not-signed-in" | "auth-required",
+) {
+  await page.evaluate(
+    ({ rows, kind }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      const provider = rows[0]!.agent;
+      const account = `${provider}:${provider}`;
+      clawtrateFixture.setState((state) => {
+        const ended = Object.values(state.transcripts)
+          .flatMap((t) => t.runs)
+          .find((run) => run.error)!.endedAt!;
+        return {
+          ...state,
+          connection: {
+            ...state.connection,
+            engine: true,
+            computer: "this Mac",
+            scopes: ["read", "operate", "manage", "owner"],
+          },
+          engineAgents: rows.map((row) => ({ ...row, lookedAt: ended + 1_000 })),
+          accounts: {
+            ...state.accounts,
+            accounts: [
+              {
+                id: account,
+                provider,
+                subscription: provider,
+                label: "Default",
+                type: null,
+                status: "missing",
+                expiresAt: null,
+                kind: "subscription",
+                made: null,
+                keptBy: null,
+                logoutSupported: false,
+              },
+            ],
+            bindings: state.accounts.bindings.map((each) =>
+              each.botId === "otto" ? { ...each, provider, account } : each,
+            ),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error
+                    ? { ...run, error: { message: "", kind, subscription: provider } }
+                    : run,
+                ),
+              },
+            ]),
+          ),
+        };
+      });
+    },
+    { rows, kind },
+  );
 }

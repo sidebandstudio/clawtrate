@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -998,9 +999,22 @@ const value = (event: StoredEvent, key: string): string => {
 
 const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
 
+/** Where a turn's `heldTo` is kept until it ends: `turns.subscription_id` is set anew as it begins. */
+const HELD_TURN = "held-turn:";
+export const heldTo = (db: DatabaseSync, turnId: string): string | undefined =>
+  readMeta(db, HELD_TURN + turnId);
+const dropHeld = (db: DatabaseSync, turnId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(HELD_TURN + turnId);
+/** The same for every turn of a task that goes. */
+export const dropHeldIn = (db: DatabaseSync, taskId: string): void =>
+  void db
+    .prepare("DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)")
+    .run(HELD_TURN, taskId);
+
 /**
  * A turn for the message, waiting in its task's lane. Sent for a machine bots work on, it is bound
- * to that machine and to the subscription its bot runs on now.
+ * to that machine and to the subscription its bot runs on now. One sent `held` starts only while
+ * its bot still works there, on that subscription.
  */
 export function queueTurn(
   db: DatabaseSync,
@@ -1026,6 +1040,7 @@ export function queueTurn(
     worksOn,
     worksOn === null ? null : (bot?.subscription ?? null),
   );
+  if (event.payload.held === true) writeMeta(db, HELD_TURN + turnId, String(bot?.subscription));
   // A message that could not steer the turn it was sent to gets a turn of its own.
   db.prepare(
     `UPDATE messages SET status = 'sent', turn_id = NULL, calls_before = NULL
@@ -1218,6 +1233,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
            AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
       ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
+    dropHeld(db, turnId);
     const { replyId, answeredRequest } = event.payload;
     if (typeof replyId === "string" && typeof answeredRequest === "string") {
       db.prepare(
@@ -1254,6 +1270,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (typeof turnId === "string") {
       db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(turnId);
       db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+      dropHeld(db, turnId);
     }
     // An answer an archive set aside stays, its question answered, for the task's next turn.
     if (event.payload.answerKept === true) return;

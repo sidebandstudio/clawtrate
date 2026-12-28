@@ -42,7 +42,7 @@
       - text: Through the lead Otto answers you. The others' answers are one press away.
       - radio "Team chat" [checked]
       - text: Team chat Otto answers you, and everyone's answers stand in the chat. Uses more of your plans.
-      - paragraph: Everyone on the team reads what is said here, including what a bot found in your accounts.
+      - paragraph: Any bot on the team may see messages here, including details from your accounts. Helpers may get only part of the chat.
     - text: Otto
     - textbox "Otto":
       - /placeholder: Give Otto a job

@@ -668,7 +668,7 @@ it("#3617: a run its agent couldn't start says why to everyone, with Sign in for
       "r1",
       {
         ...{ state: "failed", origin: "user", endedAt: 5 },
-        error: { kind: "not-signed-in", message: "Signed out." } as never,
+        error: { kind: "not-signed-in", message: "Signed out.", subscription: "codex" } as never,
       } as never,
       5,
     );

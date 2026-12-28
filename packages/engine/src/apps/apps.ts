@@ -86,8 +86,10 @@ const TITLE_CHARS = 80;
  */
 export type KeptActor =
   | { person?: string | null }
-  /** `made`: when it was, as a later bot can have its id. */
-  | { bot: string; name: string; made: number };
+  /** `made`: when it was, as a later bot can have its id. `asked`: who it wrote an entry for. */
+  | { bot: string; name: string; made: number; asked?: string | null };
+
+const writer = (by: KeptActor) => ("bot" in by ? by.asked : by.person);
 
 export interface KeptRecord {
   id: string;
@@ -99,6 +101,8 @@ export interface KeptRecord {
   createdBy: KeptActor;
   updatedAt: number;
   updatedBy: KeptActor;
+  /** Someone else may have written part of it even when its first and last writers match. */
+  mixed: boolean;
 }
 
 export interface KeptAppChange {
@@ -210,6 +214,7 @@ export const toRecord = (row: Row): KeptRecord => ({
   createdBy: json(row.created_by),
   updatedAt: Number(row.updated_at),
   updatedBy: json(row.updated_by),
+  mixed: row.mixed === 1,
 });
 
 export const toChange = (row: Row): KeptAppChange => ({
@@ -442,7 +447,7 @@ function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: 
       count += 1;
       if (count > MAX_APP_RECORDS) return { refused: APP_RECORDS_FULL };
       put("add", {
-        ...{ id, collection: collection.key, values: made.values, revision: 1 },
+        ...{ id, collection: collection.key, values: made.values, revision: 1, mixed: false },
         ...{ createdAt: at, createdBy: by, updatedAt: at, updatedBy: by },
       });
     } else if (op.op === "update") {
@@ -692,14 +697,15 @@ export const APP_DECIDERS: Record<string, Decider> = {
     return write(state, app, command.payload.ops, personOf(state, command), command.at);
   },
 
-  /** `{ botId, appId, ops }`, for the bot its tool's token stands for: no client sends it. */
+  /** `{ botId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
   "app.write.bot"(state, { payload, at }) {
     const app = state.app(payload.appId);
     const by = botOf(state, payload.botId);
     const level = app && by ? state.appLevel(app, String(payload.botId)) : "none";
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
-    return write(state, app, payload.ops, by, at);
+    const asked = state.team() ? (payload.asked as string | null) : null;
+    return write(state, app, payload.ops, { ...by, asked }, at);
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */
@@ -906,17 +912,18 @@ export const APP_PROJECTORS: Record<string, Projector> = {
           id,
         );
       } else {
+        after.mixed ||= before?.mixed === true || writer(after.createdBy) !== writer(by);
         stmt(
           db,
           `INSERT INTO app_records (app_id, id, collection, values_json, revision, created_at,
-             created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_by, updated_at, updated_by, mixed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (app_id, id) DO UPDATE SET values_json = excluded.values_json,
              revision = excluded.revision, updated_at = excluded.updated_at,
-             updated_by = excluded.updated_by`,
+             updated_by = excluded.updated_by, mixed = excluded.mixed`,
         ).run(
           ...[appId, id, after.collection, JSON.stringify(after.values), after.revision],
           ...[after.createdAt, JSON.stringify(after.createdBy)],
-          ...[after.updatedAt, JSON.stringify(after.updatedBy)],
+          ...[after.updatedAt, JSON.stringify(after.updatedBy), Number(after.mixed)],
         );
       }
       stmt(
