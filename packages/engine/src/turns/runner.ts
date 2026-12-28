@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -4340,12 +4340,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (held !== undefined) void closeSession(taskId, held);
   });
 
-  record.commit({
-    id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
-    kind: "turns.recover",
-    payload: {},
-    at: clock.now(),
-  });
+  for (const { id, kind } of atStart()) record.commit({ id, kind, payload: {}, at: clock.now() });
 
   return {
     handlers,

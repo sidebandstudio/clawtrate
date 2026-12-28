@@ -11,6 +11,7 @@ import { teamRunRefusal } from "../src/checkins/team-target.ts";
 import { createTurnRunner, Live, type EngineRecord } from "../src/index.ts";
 import { scheduleCheckIn } from "../src/tools/schedule-check-in.ts";
 import { askId, type ToolContext } from "../src/tools/tool.ts";
+import { atStart } from "../src/turns/recovery.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, type Frame } from "./socket.ts";
@@ -258,42 +259,6 @@ function followUp() {
   const follow = write(root);
   return { ...e, begin, finish, root, child, write, follow };
 }
-
-it.each(["kept", "purged and pruned", "unmatched receipt"])(
-  "#6496: only proven written messages stay held after a legacy team chat deletion (%s)",
-  (history) => {
-    const e = followUp();
-    const second = e.write(e.root, 2);
-    e.finish(e.root);
-    e.ok("message.send", { taskId: e.chat, text: "Another question." });
-    const personal = e.turn(e.chat).id;
-    e.begin(personal);
-    const later = e.write(personal);
-    e.finish(personal);
-    e.ok("botTeam.remove", { teamId: e.teamId });
-    e.ok("task.delete", { taskId: e.chat });
-    // An older engine removed the sender without keeping the writes.
-    e.db.prepare("DELETE FROM meta WHERE key LIKE 'detached-write:%'").run();
-    if (history === "purged and pruned") {
-      e.ok("checkin.remove", { checkInId: e.checkInId });
-      e.clock.advance(HOUR + 1);
-      e.ok("checkin.purge", { checkInId: e.checkInId });
-      e.clock.advance(48 * HOUR);
-      e.record.prune(e.clock.now());
-    }
-    if (history === "unmatched receipt")
-      e.db
-        .prepare("UPDATE receipts SET made_json = '[]' WHERE command_id = ?")
-        .run(askId("message_task", e.root, { taskId: e.child }, 2));
-    expect(e.begin(e.follow.id).events[0]?.kind).toBe("turn.ended");
-    const start = e.begin(second.id);
-    expect(start.events[0]?.kind).toBe(
-      history === "unmatched receipt" ? "turn.began" : "turn.ended",
-    );
-    if (history === "unmatched receipt") e.finish(second.id);
-    expect(e.begin(later.id).events[0]?.kind).toBe("turn.began");
-  },
-);
 
 it("#6496: deleting the team chat blocks only the routine's written follow-ups", () => {
   const e = followUp();
@@ -667,37 +632,6 @@ it.each(["routine kept", "routine purged", "personal message"])(
   },
 );
 
-it.each(["events", "pruned", "personal", "personal pruned"])(
-  "#6496: a helper whose chat was deleted before upgrade retries only personal work (%s)",
-  (kind) => {
-    const personal = kind.startsWith("personal");
-    const e = limited(personal);
-    e.ok("turn.end", { turnId: e.turn(e.chat).id, status: "finished" });
-    e.ok("turn.retry.schedule", { turnId: e.id });
-    e.clock.advance(HOUR);
-    e.ok("turn.retry", { turnId: e.id });
-    const retry = e.turn(e.helper);
-    expect(retry.status).toBe("queued");
-    e.ok("checkin.remove", { checkInId: e.checkInId });
-    e.clock.advance(HOUR + 1);
-    e.ok("checkin.purge", { checkInId: e.checkInId });
-    e.ok("task.delete", { taskId: e.chat });
-    // Older records did not keep the binding when the chat was deleted.
-    e.db.prepare("DELETE FROM meta WHERE key = ?").run("detached-team:" + e.helper);
-    if (kind.endsWith("pruned")) {
-      e.clock.advance(48 * HOUR);
-      e.record.prune(e.clock.now());
-    }
-    e.record.close();
-
-    const record = testRecord(e.path, { newId: randomUUID });
-    const { turn, ok } = driven(record, e.clock);
-    expect(refusal(record, retry.id) !== undefined).toBe(!personal);
-    ok("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
-    expect(turn(e.helper).status).toBe(personal ? "running" : "failed");
-  },
-);
-
 it.each(["first run", "after a fresh run"])(
   "#6496: a bot routine changed to one task keeps its own destination (%s)",
   (when) => {
@@ -921,3 +855,30 @@ it("#6496: words steered into a run that never got its message have a run of the
     "turn.began",
   );
 });
+
+it.each([
+  ["the first start of an update", false],
+  ["a later start", true],
+])(
+  "#6496: a helper's waiting work whose source task was deleted ends at %s only",
+  async (_when, later) => {
+    const e = world();
+    const starts = () => {
+      for (const { id, kind } of atStart())
+        e.record.commit({ id, kind, payload: {}, at: e.clock.now() });
+    };
+    if (later) starts();
+    e.ok("message.send", { taskId: e.chat, text: "Ask Poppy to add it up." });
+    const turnId = e.turn(e.chat).id;
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    const helper = e.asks(turnId);
+    e.ok("turn.end", { turnId, status: "finished" });
+    e.ok("task.delete", { taskId: e.chat });
+    const { seen, worker } = running(e, [[{ type: "say", pieces: ["Done."] }]], {});
+    await worker.drain();
+    // Deleted on this version, a person's request is known as theirs and goes on.
+    expect(e.turn(helper).status).toBe(later ? "finished" : "failed");
+    expect(seen.given).toBe(later ? 1 : 0);
+    if (!later) expect(e.turn(helper).failureMessage).toMatch(/chat this came from was deleted/);
+  },
+);

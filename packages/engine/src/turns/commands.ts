@@ -105,6 +105,7 @@ import {
   inputWaits,
   mayGoAgain,
   movedReasons,
+  orphaned,
   recoverable,
   restartReasons,
   restartSummary,
@@ -2028,10 +2029,10 @@ const ranOn = (turn: Turn): { subscriptionId?: string } =>
   turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
 
 /**
- * A turn of a routine's run that may not go on (`teamRunRefusal`), ended failed with that reason, or
- * as stopped once a Stop was asked.
+ * A turn that may not go on, as a routine's run (`teamRunRefusal`), ended failed with that reason,
+ * or as stopped once a Stop was asked.
  */
-const failedForTeam = (
+const failedWith = (
   state: StateView,
   command: Command,
   turn: Turn,
@@ -2058,26 +2059,23 @@ function placing(): (event: NewEvent) => NewEvent {
 }
 
 /**
- * What a routine held for its team still has waiting, in its chat and its helpers' tasks, ended in
- * the write that records the hold: each run whose input its agent wasn't given (`inputWaits`), and
- * each retry whose time hasn't come. Its team can be confirmed or put back before a restart, their
- * computer or that time is, and none of these then starts them. A run given its input goes on, held
- * to the team as it is (`teamRunRefusal`).
+ * Every run that waits and `why` says a reason for, ended with it in this write: each whose input its
+ * agent wasn't given (`inputWaits`), and each retry whose time hasn't come, so neither a restart,
+ * their computer nor that time starts them later.
  */
-export function endWaitingRuns(
+function endWaiting(
   state: StateView,
   command: Command,
-  checkInId: string,
-  why: string,
+  why: (turn: Turn) => string | undefined,
   newId: () => string,
 ): Decided {
   const all: Decided = { events: [], effects: [] };
   const placed = placing();
-  const its = (turnId: string) => scheduledTeamOf(state, turnId)?.id === checkInId;
   for (const taskId of state.tasksAtWork()) {
     for (const turn of state.activeTurns(taskId)) {
-      if (!inputWaits(state, turn) || !its(turn.id)) continue;
-      const ended = failedForTeam(state, command, turn, why, newId);
+      const reason = inputWaits(state, turn) ? why(turn) : undefined;
+      if (reason === undefined) continue;
+      const ended = failedWith(state, command, turn, reason, newId);
       if ("refused" in ended) continue;
       all.events.push(...ended.events.map(placed));
       all.effects.push(...ended.effects);
@@ -2085,12 +2083,32 @@ export function endWaitingRuns(
       if (turn.status === "running")
         all.effects.push({ kind: "turn.interrupt", payload: { taskId, turnId: turn.id } });
     }
-    for (const retry of state.pendingRetries({ taskId }))
-      if (retry.state === "scheduled" && its(retry.turnId))
-        all.events.push(cancelled(retry, "not-runnable"));
+    for (const retry of state.pendingRetries({ taskId })) {
+      const failed = retry.state === "scheduled" ? state.turn(retry.turnId) : undefined;
+      if (failed && why(failed) !== undefined) all.events.push(cancelled(retry, "not-runnable"));
+    }
   }
   return all;
 }
+
+/**
+ * What a routine held for its team still has waiting, in its chat and its helpers' tasks, ended in
+ * the write that records the hold: its team can be confirmed or put back later, and none of it then
+ * starts. A run given its input goes on, held to the team as it is (`teamRunRefusal`).
+ */
+export const endWaitingRuns = (
+  state: StateView,
+  command: Command,
+  checkInId: string,
+  why: string,
+  newId: () => string,
+): Decided =>
+  endWaiting(
+    state,
+    command,
+    ({ id }) => (scheduledTeamOf(state, id)?.id === checkInId ? why : undefined),
+    newId,
+  );
 
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
@@ -2098,7 +2116,7 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
     const stale = teamRunRefusal(state, turn.id);
-    if (stale !== undefined) return failedForTeam(state, command, turn, stale, newId);
+    if (stale !== undefined) return failedWith(state, command, turn, stale, newId);
     const subscriptionId = text(command, "subscriptionId");
     // A retry runs on the subscription it was asked for, never one its bot was moved to since, and
     // only in the folder it may run in.
@@ -2148,7 +2166,7 @@ const RUNNER: Record<string, Decider> = {
     const attempt = state.attempt(turn.id);
     if (attempt?.phase !== "queued" || attempt.recoveredAt === null) return NOTHING;
     const stale = turn.stopRequested ? undefined : teamRunRefusal(state, turn.id);
-    if (stale !== undefined) return failedForTeam(state, command, turn, stale, newId);
+    if (stale !== undefined) return failedWith(state, command, turn, stale, newId);
     const on = {
       subscriptionId: text(command, "subscriptionId") ?? "",
       model: text(command, "model") ?? null,
@@ -2842,6 +2860,10 @@ const RUNNER: Record<string, Decider> = {
     const reasons = RECOVERY_REASONS.filter((each) => given.includes(each));
     return endedByRestart(state, turn, command.at, newId, reasons);
   },
+
+  /** At the first start of an update: what waits for a bot or task that is gone ends (`orphaned`). */
+  "turns.orphaned": (state, command, newId) =>
+    endWaiting(state, command, (turn) => orphaned(state, turn), newId),
 
   /**
    * At start: a turn the last process left with its input never given to its agent goes again,

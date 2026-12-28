@@ -4,8 +4,10 @@
 // turn whose input may have gone, or did, ends stopped as before: nothing it may have done is done
 // again. What says which is its attempt's phase (`turn_attempts`), never whether its message was
 // handed over: that mark is also set by a steer, and a turn's items and requests count for it too.
+import { randomUUID } from "node:crypto";
 import type { StateView, Turn } from "../types.ts";
 import type { RecoveryReason, TurnRecovery } from "../wire/frames.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 
 /**
  * How long a task's next run waits after one whose agent program ended by itself. A computer that
@@ -218,4 +220,35 @@ export function showsRestart(state: StateView, turn: Turn): boolean {
   if (turn.stopRequested) return false;
   const task = state.task(turn.taskId);
   return task !== undefined && task.archivedAt === null;
+}
+
+/** What a start writes before anything runs, in this order. The first is decided once a record, at
+ * its first start on a version that has it: its receipt, which is never pruned, says so. */
+export const atStart = () => [
+  { id: `${REPORT_ID_PREFIX}orphaned`, kind: "turns.orphaned" },
+  { id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`, kind: "turns.recover" },
+];
+
+const RESEND = "Send it again if you still want it.";
+
+/**
+ * Why what a bot asked for in `turn` ends unstarted at an update: the task it was asked from, or the
+ * bot that asked, was deleted, and an engine from before kept nothing to say whose work it was. That
+ * is a task's first message from a tool, what a bot writes to a task of its own, or an answer that
+ * comes back. Never what a person wrote or handed on, nor a routine's run. An archived task is there.
+ */
+export function orphaned(state: StateView, turn: Pick<Turn, "messageId">): string | undefined {
+  const message = state.message(turn.messageId);
+  if (message === undefined || message.checkInId !== null || state.sentByClient(message.id))
+    return undefined;
+  const opened = message.ordinal === 1 ? state.task(message.taskId)?.startedBy : undefined;
+  const taskId = message.fromTask ?? opened?.taskId;
+  if (taskId === undefined) return undefined;
+  if (state.task(taskId) === undefined)
+    return `The chat this came from was deleted before it started. ${RESEND}`;
+  const botId = message.fromBot ?? opened?.botId;
+  const bot = botId === undefined ? undefined : state.bot(botId);
+  return bot === undefined || bot.status === "removed"
+    ? `The bot that asked for this was deleted before it started. ${RESEND}`
+    : undefined;
 }

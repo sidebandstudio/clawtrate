@@ -8,6 +8,7 @@ import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { openRecord } from "../src/record.ts";
 import { RETRY_WEEK_MIGRATION } from "../src/schema.ts";
 import { askId } from "../src/tools/tool.ts";
+import { atStart } from "../src/turns/recovery.ts";
 import type { Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, BEFORE_RETRY_WEEK, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -46,7 +47,7 @@ function team(
   let at = from;
   const db = new DatabaseSync(path);
   onTestFinished(() => db.close());
-  for (const id of ["checker", "other"])
+  for (const id of ["checker", "other", "clerk"])
     db.prepare(
       "INSERT INTO bots(id,name,picture_json,agent,permissions,created_at,status) VALUES (?,?,'null','codex','full',0,'ready')",
     ).run(id, id);
@@ -94,6 +95,11 @@ function team(
         ).run(String(RETRY_WEEK_MIGRATION - 1));
       }
       record = openRecord(path);
+    },
+    /** The same as a whole engine does it: what its runner writes first comes before anything runs. */
+    start(legacy = false) {
+      this.restart(legacy);
+      for (const { id, kind } of atStart()) record.commit({ id, kind, payload: {}, at: ++at });
     },
     /** What the engine answers of it, on the original owner's app or the device `who` has. */
     check: async (
@@ -457,76 +463,202 @@ it.each([
   },
 );
 
-it.each(["a person steered the helper", "no first message was kept"])(
-  "#6496: a deleted helper's written follow-up that can't be placed never starts after its team is kept (%s)",
-  async (why) => {
-    const p = team(undefined, undefined, true);
-    const on = { subscriptionId: "codex", folder: "folder", canSteer: true };
-    const last = (taskId: string) =>
-      p.db
-        .prepare("SELECT id, status, started_at FROM turns WHERE task_id = ? ORDER BY rowid DESC")
-        .get(taskId)! as { id: string; status: string; started_at: number | null };
-    const begin = (taskId: string) => {
-      p.ok("turn.begin", { turnId: last(taskId).id, ...on });
-      return last(taskId);
-    };
-    const give = (taskId: string) => p.ok("turn.hand", { turnId: begin(taskId).id });
-    const end = (taskId: string) =>
-      p.ok("turn.end", { turnId: last(taskId).id, status: "finished" });
-    const starts = (from: string, by: string, tool: string) =>
-      p.ok("task.start", {
-        ...{ botId: checker.botId, text: "Sort it.", title: "Sorting" },
-        startedBy: { taskId: from, botId: by, turnId: last(from).id, tool },
-      });
-    p.due(1);
-    const { worksOn: machineId } = p.turns()[0]!;
-    give(p.taskId);
-    const helper = starts(p.taskId, lead.botId, "message_bot");
-    give(helper);
-    const own = starts(helper, checker.botId, "start_task");
-    give(own);
-    end(own);
-    if (why.startsWith("a person")) {
-      const messageId = p.ok("message.send", { taskId: helper, text: "By date, please." });
-      p.ok("message.hand", { messageId });
-    }
-    const from = { taskId: helper, turnId: last(helper).id };
-    const written = p.ok(
-      "task.write",
-      { botId: checker.botId, taskId: own, text: "Now sort the rest.", from },
-      askId("message_task", from.turnId, { taskId: own }, 1),
-    );
-    if (why.startsWith("no first"))
-      p.db.prepare("UPDATE messages SET first_message_id = NULL WHERE id = ?").run(written);
-    end(helper);
-    end(p.taskId);
-    p.db.exec("UPDATE effects SET status = 'succeeded' WHERE kind = 'turn.start'");
-    p.ok("task.delete", { taskId: helper });
-    // Older engines kept nothing of it when the helper's task was deleted.
-    p.db.exec("DELETE FROM meta WHERE key LIKE 'detached-write:%'");
+/** How what a bot asked for reaches the task that waits for its computer. */
+type Asked = "message" | "new task" | "follow-up" | "answer" | "retry" | "begun";
+/** What becomes of the task it was asked from, or its bot, before the update. */
+type Then = "task deleted" | "bot deleted" | "task archived" | "kept";
 
-    p.update({ members: [lead, { ...checker, role: "Draft" }] });
-    p.restart(true);
-    p.ok("turns.recover", {});
+/**
+ * A bot outside the routine's team asks for something, or a person does, and what they wrote waits;
+ * then the engine is updated, the held routine's team is kept, the engine starts again and the
+ * computer is back. `after`: how what waited stands then, and its words.
+ */
+async function updated(
+  asked: Asked | "typed" | "handed on" | "delivered",
+  then: Then,
+  team_ = false,
+) {
+  // Only what is put back by a restart is this computer's own: the others wait for another one.
+  const p = team(undefined, undefined, asked !== "begun");
+  p.db.exec("UPDATE bots SET subscription = 'codex'");
+  const on = { subscriptionId: "codex", folder: "folder", canSteer: true };
+  const last = (taskId: string) =>
+    p.db
+      .prepare(
+        "SELECT id, status, failure_message, message_id FROM turns WHERE task_id = ? ORDER BY rowid DESC",
+      )
+      .get(taskId)! as { id: string; status: string; failure_message: string; message_id: string };
+  const begin = (taskId: string) => p.ok("turn.begin", { turnId: last(taskId).id, ...on });
+  const give = (taskId: string) => {
+    begin(taskId);
+    p.ok("turn.hand", { turnId: last(taskId).id });
+  };
+  const end = (taskId: string, more: Frame = { status: "finished" }) =>
+    p.ok("turn.end", { turnId: last(taskId).id, ...more });
+  p.due(1);
+  give(p.taskId);
+  // Late enough that its time limit hasn't passed when it could start again.
+  if (asked === "begun") p.pass(0.9 * HOUR);
+  // Asked from the team's own chat, or from a task of a bot with no team.
+  const from = team_ ? p.taskId : p.ok("task.create", { botId: other.botId });
+  const asker = team_ ? lead.botId : other.botId;
+  const helper = team_ ? checker.botId : "clerk";
+  if (!team_) {
+    p.ok("message.send", { taskId: from, text: "Look into it." });
+    give(from);
+  }
+  const ask = (botId: string, tool: string, more: Frame = {}) =>
+    p.ok("task.start", {
+      ...{ botId, text: "Add it up.", title: "Totals", ...more },
+      startedBy: { taskId: from, botId: asker, turnId: last(from).id, tool },
+    });
+  let task: string;
+  let gone = from;
+  if (asked === "new task") task = ask(asker, "start_task");
+  else if (asked === "follow-up") {
+    task = ask(asker, "start_task");
+    give(task);
+    end(task);
+    const sent = { taskId: from, turnId: last(from).id };
+    p.ok(
+      "task.write",
+      { botId: asker, taskId: task, text: "Add it up.", from: sent },
+      askId("message_task", sent.turnId, { taskId: task }, 1),
+    );
+  } else if (asked === "answer") {
+    // It comes back to the task that asked: the one it was asked in is what goes.
+    gone = ask(helper, "message_bot", { replyBack: true });
+    end(from);
+    give(gone);
+    const turnId = last(gone).id;
+    p.ok("turn.message", { turnId, messageId: "sum", text: "Add it up.", whole: true });
+    end(gone);
+    task = from;
+  } else if (asked === "typed" || asked === "handed on") {
+    if (asked === "typed") {
+      task = ask(helper, "message_bot");
+      give(task);
+      end(task);
+      p.ok("message.send", { taskId: task, text: "Add it up." });
+    } else {
+      p.ok("task.handTo", { taskId: from, botId: helper, text: "Add it up." });
+      task = String(p.db.prepare("SELECT id FROM tasks WHERE bot_id = ?").get(helper)!.id);
+    }
+  } else {
+    task = ask(helper, "message_bot");
+    if (asked === "begun") begin(task);
+    if (asked === "delivered") {
+      give(task);
+      end(task);
+    }
+    if (asked === "retry") {
+      give(task);
+      const limit = { failureKind: "usage-limit", resetsAt: p.pass(0) + HOUR / 2 };
+      end(task, { status: "failed", ...limit });
+      // A person's request in the chat of a team is what can be tried again at the reset.
+      p.ok("turn.retry.schedule", { turnId: last(task).id });
+    }
+  }
+  if (last(from).status === "running") end(from);
+  if (last(p.taskId).status === "running") end(p.taskId);
+  const old = last(task);
+  p.db
+    .prepare("UPDATE effects SET status = ? WHERE kind = 'turn.start'")
+    .run(asked === "begun" ? "running" : "succeeded");
+  if (then === "task deleted") p.ok("task.delete", { taskId: gone });
+  if (then === "task archived") p.ok("task.archive", { taskId: gone });
+  if (then === "bot deleted")
+    p.db
+      .prepare("UPDATE bots SET status = 'removed' WHERE id = ?")
+      .run(gone === from ? asker : helper);
+  // The engine before kept nothing of it, and never looked for it.
+  p.db.exec(`PRAGMA foreign_keys = OFF; DELETE FROM meta WHERE key LIKE 'detached-%';
+    DELETE FROM receipts WHERE kind = 'turns.orphaned'; PRAGMA foreign_keys = ON`);
+
+  if (!team_) p.update({ members: [lead, { ...checker, role: "Draft" }] });
+  p.start(true);
+  const retry = () => p.db.prepare("SELECT state FROM retries").get()?.state;
+  const retryThen = retry();
+  if (!team_) {
     p.due();
     const proof = await review(p);
     expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
-    const next = p.routine().nextRunAt!;
-    p.restart();
-    p.ok("turns.recover", {});
-    p.ok("machine.back", { machineId });
-    const old = last(own);
-    expect(old.status).toBe("queued");
-    expect(begin(own)).toMatchObject({ id: old.id, status: "failed", started_at: null });
-    // Its words stay there to read, and the person can send them, or anything, again.
-    expect(
-      p.db.prepare("SELECT text, handed_at FROM messages WHERE id = ?").get(written),
-    ).toMatchObject({ text: "Now sort the rest.", handed_at: null });
-    p.ok("message.send", { taskId: own, text: "Now sort the rest." });
-    expect(begin(own).status).toBe("running");
-    expect(p.due(1)).toBe(next);
+  }
+  p.start();
+  p.pass(HOUR / 2);
+  if (asked !== "begun")
+    p.ok("machine.back", { machineId: p.db.prepare("SELECT id FROM devices").get()!.id });
+  if (asked === "retry") p.ok("turn.retry", { turnId: old.id });
+  return { ...p, retryThen, old, task, last, begin, on };
+}
+
+const DELETED: Then[] = ["task deleted", "bot deleted"];
+it.each(
+  (["message", "new task", "follow-up", "answer", "begun"] as const).flatMap((asked) =>
+    DELETED.map((then) => [asked, then] as const),
+  ),
+)(
+  "#6496: a bot's %s that waits ends at the update once its %s, and stays there to read",
+  async (asked, then) => {
+    const e = await updated(asked, then);
+    const now = e.last(e.task);
+    expect(now).toMatchObject({ id: e.old.id, status: "failed" });
+    expect(now.failure_message).toMatch(/was deleted.*Send it again/);
+    for (const kind of ["turn.begin", "turn.resume", "turn.hand"])
+      e.ok(kind, { turnId: e.old.id, ...e.on });
+    expect(e.last(e.task)).toMatchObject({ id: e.old.id, status: "failed" });
+    const message = e.db.prepare("SELECT text FROM messages WHERE id = ?");
+    expect(message.get(e.old.message_id)).toEqual({ text: "Add it up." });
+    // Nothing else is left to run, and the routine that was kept runs once at its next time.
+    const waits = e.db.prepare("SELECT id FROM turns WHERE status IN ('queued', 'running')");
+    expect(waits.all()).toEqual([]);
+    const next = e.routine().nextRunAt!;
+    expect(e.due(1)).toBe(next);
+    expect(waits.all()).toHaveLength(1);
+    // The person can send the words again themselves, where the bot of that task is still there.
+    if (then === "bot deleted" && asked !== "message" && asked !== "begun") return;
+    e.ok("message.send", { taskId: e.task, text: "Add it up." });
+    e.begin(e.task);
+    expect(e.last(e.task).status).toBe("running");
   },
 );
+
+it.each<[Parameters<typeof updated>[0], Then]>([
+  ["message", "kept"],
+  ["message", "task archived"],
+  ["new task", "task archived"],
+  ["follow-up", "task archived"],
+  ["answer", "task archived"],
+  ["begun", "task archived"],
+  ["typed", "task deleted"],
+  ["typed", "bot deleted"],
+  ["handed on", "task deleted"],
+  ["handed on", "bot deleted"],
+])("#6496: a %s that waits goes on after the update with its source %s", async (asked, then) => {
+  const e = await updated(asked, then);
+  expect(e.last(e.task)).toMatchObject({ id: e.old.id });
+  if (asked === "begun") e.ok("turn.resume", { turnId: e.old.id, ...e.on });
+  else e.begin(e.task);
+  e.ok("turn.hand", { turnId: e.old.id });
+  expect(e.last(e.task)).toMatchObject({ id: e.old.id, status: "running" });
+});
+
+it.each(DELETED)(
+  "#6496: what a bot was already given stays as it ended after the update with its source %s",
+  async (then) => {
+    const e = await updated("delivered", then);
+    expect(e.last(e.task)).toMatchObject({ id: e.old.id, status: "finished" });
+  },
+);
+
+it("#6496: a team helper's try again at a limit is over at the update once its source task is deleted", async () => {
+  const gone = await updated("retry", "task deleted", true);
+  expect(gone.retryThen).toBe("cancelled");
+  expect(gone.last(gone.task)).toMatchObject({ id: gone.old.id, status: "failed" });
+  const kept = await updated("retry", "kept", true);
+  expect(kept.retryThen).toBe("scheduled");
+  expect(kept.last(kept.task).id).not.toBe(kept.old.id);
+});
 
 it.each(["role", "member", "lead", "access", "deleted", "archived"])(
   "#6496: a changed %s invalidates a reviewed team and never starts work",
