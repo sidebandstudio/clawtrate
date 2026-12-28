@@ -81,6 +81,10 @@ import {
   choicesUsable,
   choiceGoneWords,
   comesDue,
+  COST_CHANGED,
+  costChanged,
+  costChangedWords,
+  createBecame,
   connectionKey,
   createCommand,
   createGoing,
@@ -100,12 +104,14 @@ import {
   createRefusedWords,
   firstRequestAsk,
   keptAttempt,
+  listedSince,
   madeAlready,
   madeAway,
   onCreates,
   openedDraft,
   requestGiven,
   unconfirmedWords,
+  shownCost,
   unsentDraft,
   type SuggestedBot,
   type UnsentDraft,
@@ -286,6 +292,13 @@ export function NewBot({
   // `loaded`: the one whose choices the dialog shows, from its press or as it was found.
   useSyncExternalStore(onCreates, createsVersion, createsVersion);
   const [loaded, setLoaded] = useState<string | null>(null);
+  // First setup's model on OpenCode, as it was shown: for which account, and at what cost.
+  const [shownFirst, setShownFirst] = useState<{
+    on: string;
+    model: string;
+    effort: string | null;
+    note: string | undefined;
+  } | null>(null);
   // This opening of the dialog: whether it still stands, the connection it was opened on, the
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
@@ -362,6 +375,8 @@ export function NewBot({
   const startersRef = useRef<HTMLDivElement>(null);
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
   const starterUse = useRef<StarterUse | null>(null);
+  /** What Create sent, which each starter is made on too. */
+  const starterSent = useRef<CreateChoices | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
   useLayoutEffect(() => {
@@ -481,9 +496,9 @@ export function NewBot({
     )
       void bridge.invoke({ type: "useBotHome", homeId: original }).catch(() => {});
     // A Create held goes again by itself, or, where it can't, ends as its note said (#3931): New
-    // bot opens again with what was typed.
+    // bot opens again with what was typed. One whose model's cost changed is still asked about.
     if (own?.unconfirmed && !createGoing(own)) {
-      if (ready && !heldUsable) attemptDone(own, first);
+      if (ready && !heldUsable && !costs) attemptDone(own, first);
       else attemptHeld(own, first);
     }
     // One opened from a card leaves nothing behind but a Create that waits, which has its draft.
@@ -579,9 +594,37 @@ export function NewBot({
       suggested: typed?.draft?.suggested,
       chosenOn: homeId ? accounts.readOn : null,
     }));
-    if (first) setTicked(starters ?? []);
-    else setStepState("account");
+    if (first) {
+      setTicked(starters ?? []);
+      // The model its press showed, at that cost: should the Create end, no other stands in for it.
+      setShownFirst({ on: `${openedOn} ${account}`, model, effort, note: own.choices.note });
+    } else setStepState("account");
   }
+  // Its model costs other than its press showed: it never goes again. The engine is asked, by its
+  // id, whether it made the bot: then that one opens, its request unsent in the message field.
+  // Otherwise the Create ends, and the person chooses and presses again.
+  const costs = stuck !== null && costChanged(stuck.choices, accounts);
+  // Asked once a connection, and again once a bot is listed that wasn't.
+  const asks =
+    costs && canSubmitHere && admin
+      ? [stuck.id, connectionKey(connection), listedSince(stuck, bots)].join("\n")
+      : null;
+  useEffect(() => {
+    const asked = keptAttempt(openedOn, first);
+    if (asks === null || asked === null) return;
+    let wanted = true;
+    void createBecame(bridge, asked).then((became) => {
+      const now = keptAttempt(openedOn, first);
+      if (!wanted || now?.id !== asked.id || became === "later" || became === "never") return;
+      if (became !== "not-made") return void attemptHeld(now, first, became.made);
+      attemptDone(now, first);
+      if (!first) setCreateRefused(COST_CHANGED);
+      announce(createRefusedWords(now.choices.name, COST_CHANGED));
+    });
+    return () => {
+      wanted = false;
+    };
+  }, [asks, bridge, openedOn, first, announce]);
   // Held by this dialog while it is open, and let go as it closes, with its draft.
   const holds = own !== null && createWaits(own) ? own.id : null;
   useLayoutEffect(() => {
@@ -676,12 +719,6 @@ export function NewBot({
   // Once shown, it stands only while OpenCode lists it at the same cost: when that changes, the
   // person chooses again, and no other takes its place unseen.
   const firstOn = `${connection.gatewayId} ${firstChoice?.account.id}`;
-  const [shownFirst, setShownFirst] = useState<{
-    on: string;
-    model: string;
-    effort: string | null;
-    note: string | undefined;
-  } | null>(null);
   const showFirst = (model: string, effort: string | null) => {
     const { note } = rowFor(offered, provider, model) ?? {};
     setShownFirst({ on: firstOn, model, effort, note });
@@ -849,6 +886,7 @@ export function NewBot({
             account: sent.account,
             provider,
             model: sent.model,
+            ...shownCost(rowFor(offered, provider, sent.model)),
             effort: sent.effort,
             ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
             permissions: canAskFirst ? (sent.permissions ?? "ask") : "full",
@@ -960,7 +998,8 @@ export function NewBot({
         // Finished already: New bot opened again since sent it once more, and was answered first.
         if (!attemptStands(tried, first)) return null;
         if (!open.current) {
-          answeredAway(tried, first, { made }, bridge.getState().connection);
+          const { connection: at, accounts: listed } = bridge.getState();
+          answeredAway(tried, first, { made }, at, false, costChanged(choices, listed));
           return null;
         }
         // Answered where the dialog can't finish it, as on another engine or across a reconnect:
@@ -975,17 +1014,17 @@ export function NewBot({
       remember(first ? firstDraft(openedOn) : KEPT, null);
       if (!draft.suggested) keepTyped(null, openedOn);
       announce(`Created ${name}`);
+      // The request was written for the model as its press showed it. At another cost it isn't
+      // sent: it waits in the message field, for the person to send.
+      const changed = costChanged(choices, bridge.getState().accounts);
+      const request = changed ? "" : (sent.request ?? "");
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
       // too: the job is the bot's own instructions already. Words in the request that no press
       // sent (a Create's, or an edit since the press) wait, unsent, in the bot's message field.
-      madeSetup.current = firstRequestAsk(
-        botId,
-        sent.request ?? "",
-        { gatewayId: openedOn, target },
-        tried,
-      );
-      madeUnsent.current = unsentDraft(botId, sent.request ?? "", draft.request ?? "");
+      madeSetup.current = firstRequestAsk(botId, request, { gatewayId: openedOn, target }, tried);
+      const field = draft.request ?? "";
+      madeUnsent.current = unsentDraft(botId, request, field || (sent.request ?? ""));
       madeAt.current = made.createdAt;
       if (opens) onCreated(botId, undefined, madeSetup.current, madeUnsent.current, madeAt.current);
       return made;
@@ -1058,6 +1097,7 @@ export function NewBot({
       ...(sent.permissions === "full" && { permissions: "full" as const }),
       stamp: { gatewayId: openedOn, target },
     };
+    starterSent.current = sent;
     flushSync(() => setMadeFirst({ botId: made.botId, name: botName }));
     setStartersBusy(true);
     announce(`Created ${botName}. Adding the starter bots`);
@@ -1065,6 +1105,9 @@ export function NewBot({
   const makeOne = async (starter: StarterBot): Promise<StarterRow> => {
     const use = starterUse.current;
     if (!use) return { at: "failed", reason: "Nothing was sent." };
+    const pressed = starterSent.current;
+    if (pressed && costChanged(pressed, bridge.getState().accounts))
+      return { at: "failed", reason: COST_CHANGED };
     let avatar = starterPictures.current[starter.id] ?? null;
     if (avatar === null) {
       avatar = await pictureFor(
@@ -1169,6 +1212,8 @@ export function NewBot({
   // Its note is for its own engine: with the window on another one, nothing is told of it there.
   const elsewhere = connection.gatewayId !== null && connection.gatewayId !== openedOn;
   const unconfirmed = held && !preparing && !finishing && !elsewhere;
+  const cannotGo = costs ? costChangedWords(name) : choiceGoneWords(name);
+  const unconfirmedLine = heldUsable || !ready ? unconfirmedWords(name) : cannotGo;
 
   let head: ReactNode;
   let body: ReactNode;
@@ -1435,7 +1480,7 @@ export function NewBot({
         )}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
-            <p>{heldUsable || !ready ? unconfirmedWords(name) : choiceGoneWords(name)}</p>
+            <p>{unconfirmedLine}</p>
           </Note>
         )}
         {(firstChoice || offered) && (
@@ -1824,7 +1869,7 @@ export function NewBot({
         )}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
-            <p>{heldUsable || !ready ? unconfirmedWords(name) : choiceGoneWords(name)}</p>
+            <p>{unconfirmedLine}</p>
           </Note>
         )}
         {/* One row, so a typed request moves nothing above it: Create beside Create and ask. */}
