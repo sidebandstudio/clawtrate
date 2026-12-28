@@ -15,7 +15,14 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { couldnt } from "../task-menu.ts";
 import type { RoutineActions, RunNote } from "./Actions.tsx";
 import { useKeyedRead } from "./read.ts";
-import { changeWords, datedWhen, RECOVERY, stoppedRun } from "./recovery-words.ts";
+import {
+  changeWords,
+  datedWhen,
+  lostWords,
+  RECOVERY,
+  stoppedRun,
+  teamPlace,
+} from "./recovery-words.ts";
 import { switchNote } from "./refusals.ts";
 import { canManage } from "./runnable.ts";
 import { TEAM_HOLD, teamHold } from "./words.ts";
@@ -32,15 +39,22 @@ const reachOf = (bot: Bot) => [
  * The engine's check of a held routine, read again as its team, its bots, its chat or what this
  * person may do changes, once the time Resume would run it has passed, and after `again`. Meanwhile
  * the last answer stays. `owns`: the section says it and has its buttons, or waits for that answer.
- * `failed`: why the last read got none.
+ * `failed`: why the last read got none. With `next`, one that isn't held is checked too, for
+ * whether its next run would be; `clear` is the engine's word that it won't.
  */
-export function useTeamCheck(state: ClawtrateState, routine: Routine | null, now: number) {
+export function useTeamCheck(
+  state: ClawtrateState,
+  routine: Routine | null,
+  now: number,
+  next = false,
+) {
   const bridge = useBridge();
   const { gatewayId, target, connectedAt, canOperate } = state.connection;
   const held = routine !== null && (routine.unconfirmedTeam === true || teamHold(routine) !== null);
+  const asks = held || (next && routine !== null);
   const chat =
-    held && state.tasksByBot[routine.botId]?.find(({ key }) => key === routine.sharedSessionKey);
-  const place = held ? `${gatewayId}:${target}:${routine.id}:${routine.lastRunAt}` : null;
+    asks && state.tasksByBot[routine.botId]?.find(({ key }) => key === routine.sharedSessionKey);
+  const place = asks ? `${gatewayId}:${target}:${routine.id}:${routine.lastRunAt}` : null;
   const [read, again] = useKeyedRead(
     place &&
       [
@@ -50,7 +64,7 @@ export function useTeamCheck(state: ClawtrateState, routine: Routine | null, now
         // The agent, subscription and model its own bot runs on.
         state.accounts.bindings.find(({ botId }) => botId === routine!.botId)?.primary,
       ].join("\n"),
-    () => bridge.invoke({ type: "readRoutineTeam", id: routine!.id }),
+    () => bridge.invoke({ type: "readRoutineTeam", id: routine!.id, ...(!held && { next: true }) }),
   );
   const [last, setLast] = useState<{ place: string; value: RoutineTeamCheck } | null>(null);
   if (place !== null && read.status === "ready" && last?.value !== read.value)
@@ -74,6 +88,7 @@ export function useTeamCheck(state: ClawtrateState, routine: Routine | null, now
     ...{ check, again, chat: chat || undefined },
     checking: read.status === "loading",
     failed: read.status === "error" ? read.error : null,
+    clear: read.status === "ready" && read.value.status === "not-held",
     owns: held && (check !== null || (read.status === "loading" && answer === null)),
   };
 }
@@ -149,23 +164,22 @@ export function TeamRecovery({
 
   const confirmation =
     admin && lost && routine.cantReword !== true ? check?.confirmation : undefined;
-  const { why: unknown, next } = TEAM_HOLD["team-lost"];
-  const reason = hold?.reason || unknown;
   const why = confirmation
     ? personal
       ? "Keeping this team leaves the routine paused."
-      : "Check the team before this runs again."
+      : RECOVERY.check
     : lost
-      ? check && !reason.endsWith(next)
-        ? `${reason} ${next}`
-        : reason
+      ? check
+        ? lostWords(hold?.reason)
+        : TEAM_HOLD["team-lost"].why
       : back
         ? RECOVERY.changed
         : TEAM_HOLD.team.why;
   const changes = hold?.kind === "team" ? changeWords(check!.changes, nameOf) : [];
+  const place = confirmation && chat?.title === confirmation.chat && teamPlace(state, chat);
   const soFar = confirmation
     ? [
-        `It posts in ${confirmation.chat}, and ${confirmation.lead} leads. The team may have changed since you scheduled it.`,
+        `It posts in ${place || confirmation.chat}, and ${confirmation.lead} leads. The team may have changed since you scheduled it.`,
       ]
     : !check
       ? []
@@ -251,7 +265,7 @@ export function TeamRecovery({
           {confirmation &&
             !checking &&
             button(
-              resuming ? (personal ? "Confirming…" : RECOVERY.resuming) : "Keep using this team",
+              resuming ? (personal ? "Confirming…" : RECOVERY.resuming) : RECOVERY.keep,
               () =>
                 void press(() =>
                   actions.setEnabled(routine, !personal, false, undefined, confirmation.proof),

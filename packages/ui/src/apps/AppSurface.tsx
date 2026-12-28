@@ -11,6 +11,7 @@ interface SurfaceProps {
   trial?: number | undefined;
   height?: number;
   onHeight?: (height: number) => void;
+  onUnsaved?: ((count: number) => void) | undefined;
 }
 
 /**
@@ -23,7 +24,7 @@ export function AppSurface(props: SurfaceProps) {
   return <Surface key={`${props.app.id}:${props.trial ?? ""}`} {...props} />;
 }
 
-function Surface({ app, trial, height, onHeight }: SurfaceProps) {
+function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
   const bridge = useBridge();
   const { connected, engine } = useClawtrateSelector(
     ({ connection }) => ({
@@ -84,6 +85,7 @@ function Surface({ app, trial, height, onHeight }: SurfaceProps) {
           name={app.name}
           source={running.sources.get(shown.n)!.source}
           session={running.session}
+          onUnsaved={onUnsaved}
           {...(trial === undefined &&
             !running.keepsValues && { result: pageResult("app", app.id) })}
           {...(height !== undefined && { height })}
@@ -123,6 +125,7 @@ function Running({
   result,
   height,
   onHeight,
+  onUnsaved,
 }: {
   name: string;
   source: string;
@@ -130,6 +133,7 @@ function Running({
   result?: string;
   height?: number;
   onHeight?: (height: number) => void;
+  onUnsaved?: ((count: number) => void) | undefined;
 }) {
   const state = useSyncExternalStore(
     session.subscribe,
@@ -137,6 +141,10 @@ function Running({
     () => session.state,
   );
   const { status, connected, unsaved, why } = state;
+  useEffect(() => {
+    onUnsaved?.(unsaved);
+    return () => onUnsaved?.(0);
+  }, [onUnsaved, unsaved]);
   const waiting = !connected && why === null;
   const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
   const line = waiting ? `${count} waiting` : `${count} not saved`;

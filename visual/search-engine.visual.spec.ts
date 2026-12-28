@@ -495,6 +495,105 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
     });
 
+    test("#6599: Enter reopens no other chat while the selected message's chat is checked, then reopens its own", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      // A settled chat's message, then an older one in a chat still open. What is settled is
+      // answered when the test says so.
+      const chosen = await page.evaluate(
+        async ({ at }) => {
+          type Chat = { key: string; title: string };
+          type Command = { type: string; key?: string; query?: string; botId?: string | null };
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: Command): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const original = fixture.invoke.bind(fixture);
+          const { tasks } = (await original({ type: "listArchived", botId: "otto" })) as {
+            tasks: Chat[];
+          };
+          const settled = tasks[0]!;
+          const open: Chat[] = [];
+          fixture.setState((state) => {
+            open.push(...state.tasksByBot.otto!);
+            return state;
+          });
+          const chosen = open.find(({ title }) => title === "Weekly backup check")!;
+          const reopened: string[] = [];
+          const hit = (chat: Chat, timestamp: number) => ({
+            sessionKey: chat.key,
+            sessionId: null,
+            messageId: `m-${chat.key}`,
+            botId: "otto",
+            role: "assistant",
+            timestamp,
+            snippet: "The kayak is on the roof.",
+            plain: true,
+            ...(chat === settled && { settled: true }),
+          });
+          fixture.invoke = async (command) => {
+            if (command.type === "restoreTask") {
+              reopened.push(command.key!);
+              return new Promise(() => {});
+            }
+            if (command.type === "listArchived")
+              return new Promise((resolve) => {
+                const task = { ...chosen, archivedAt: at, preview: null };
+                Object.assign(window, { answer: () => resolve({ tasks: [task], more: false }) });
+              });
+            if (command.type !== "searchMessages") return original(command);
+            return {
+              ...((await original(command)) as object),
+              hits: [hit(settled, at), hit(chosen, at - 86_400_000)],
+              titles: { [settled.key]: settled.title, [chosen.key]: chosen.title },
+            };
+          };
+          const settle = () =>
+            fixture.setState((state) => ({
+              ...state,
+              tasksByBot: {
+                ...state.tasksByBot,
+                otto: state.tasksByBot.otto!.filter(({ key }) => key !== chosen.key),
+              },
+            }));
+          Object.assign(window, { reopened, settleElsewhere: settle });
+          return chosen.key;
+        },
+        { at: NOW.getTime() - 9 * 86_400_000 },
+      );
+      const run = (name: "answer" | "settleElsewhere") =>
+        page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), name);
+      const reopened = () =>
+        page.evaluate(() => (window as unknown as { reopened: string[] }).reopened);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type("kayak");
+      const rows = palette.getByTestId("search-group-messages").getByRole("option");
+      const selected = palette.getByRole("option", { selected: true });
+      await expect(rows).toHaveCount(2);
+      await page.keyboard.press("ArrowDown");
+      await expect(selected).toHaveAccessibleName(/^Message in Weekly backup check, from/);
+      await run("settleElsewhere");
+      await expect(rows).toHaveCount(1);
+      await expect(selected).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      expect(await reopened()).toEqual([]);
+      await expect(palette.getByRole("combobox", { name: "Search" })).toBeFocused();
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-chat-checked-dark-${size.name}.png`);
+      await run("answer");
+      await expect(rows).toHaveCount(2);
+      await expect(selected).toHaveAccessibleName(/^Message in Weekly backup check, settled, from/);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-chat-kept-dark-${size.name}.png`);
+      await page.keyboard.press("Enter");
+      await expect.poll(reopened).toEqual([chosen]);
+    });
+
     test("#1601: Back from search focuses the file row only if it is already in the Library", async ({
       page,
     }) => {
