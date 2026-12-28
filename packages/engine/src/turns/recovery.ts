@@ -41,6 +41,17 @@ export const MAX_RECOVERIES = 3;
 export const RECOVERY_WINDOW_MS = 5 * 60_000;
 
 /**
+ * Whether the input of `turn` is still to be given to its agent: it waits to begin, or its attempt
+ * did, or was put back, and got no further. A turn an engine from before attempts began has none,
+ * so nothing proves that of it.
+ */
+export function inputWaits(state: StateView, turn: Turn): boolean {
+  if (turn.status !== "running") return turn.status === "queued";
+  const phase = state.attempt(turn.id)?.phase;
+  return phase === "claimed" || phase === "queued";
+}
+
+/**
  * Whether a restart at `at` puts `turn` back to go again: left by a process that ended with its
  * input never given, a turn of this engine's own, not asked to stop, its task there and not
  * archived, within its time limit, and put back fewer than `MAX_RECOVERIES` times in
@@ -48,16 +59,11 @@ export const RECOVERY_WINDOW_MS = 5 * 60_000;
  */
 export function recoverable(state: StateView, turn: Turn, at: number): boolean {
   if (turn.worksOn !== undefined || !mayGoAgain(state, turn, at)) return false;
+  if (!inputWaits(state, turn)) return false;
   const start = state.turnStart(turn.id);
-  if (turn.status === "queued") {
-    // Taken by the process that ended, and never begun.
-    if (start !== "running") return false;
-  } else {
-    // Begun, its input never given: still its start's to run, taken or put back at a close.
-    const attempt = state.attempt(turn.id);
-    if (attempt?.phase !== "claimed" && attempt?.phase !== "queued") return false;
-    if (start === undefined) return false;
-  }
+  // Never begun, it was taken by the process that ended. Begun, it is still its start's to run,
+  // taken or put back at a close.
+  if (turn.status === "queued" ? start !== "running" : start === undefined) return false;
   return state.recoveriesSince(turn.id, at - RECOVERY_WINDOW_MS) < MAX_RECOVERIES;
 }
 

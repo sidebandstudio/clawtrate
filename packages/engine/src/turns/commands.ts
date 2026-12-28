@@ -102,6 +102,7 @@ import {
 import { missingFolderLine, type BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import {
+  inputWaits,
   mayGoAgain,
   movedReasons,
   recoverable,
@@ -2026,7 +2027,10 @@ export const whyTaskNotRunnable = (
 const ranOn = (turn: Turn): { subscriptionId?: string } =>
   turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
 
-/** A turn of a routine's run that may not go on (`teamRunRefusal`), ended failed with that reason. */
+/**
+ * A turn of a routine's run that may not go on (`teamRunRefusal`), ended failed with that reason, or
+ * as stopped once a Stop was asked.
+ */
 const failedForTeam = (
   state: StateView,
   command: Command,
@@ -2034,7 +2038,9 @@ const failedForTeam = (
   failureMessage: string,
   newId: () => string,
 ): ReturnType<Decider> => {
-  const payload = { turnId: turn.id, status: "failed", failureKind: "other", failureMessage };
+  const payload = turn.stopRequested
+    ? { turnId: turn.id, status: "stopped" }
+    : { turnId: turn.id, status: "failed", failureKind: "other", failureMessage };
   return RUNNER["turn.end"]!(state, { ...command, payload }, newId);
 };
 
@@ -2053,9 +2059,10 @@ function placing(): (event: NewEvent) => NewEvent {
 
 /**
  * What a routine held for its team still has waiting, in its chat and its helpers' tasks, ended in
- * the write that records the hold: each run not begun, and each retry whose time hasn't come. Its
- * team can be confirmed or put back before their computer or that time is, and neither then starts
- * them. A run already begun goes on, held to the team as it is (`teamRunRefusal`).
+ * the write that records the hold: each run whose input its agent wasn't given (`inputWaits`), and
+ * each retry whose time hasn't come. Its team can be confirmed or put back before a restart, their
+ * computer or that time is, and none of these then starts them. A run given its input goes on, held
+ * to the team as it is (`teamRunRefusal`).
  */
 export function endWaitingRuns(
   state: StateView,
@@ -2069,11 +2076,14 @@ export function endWaitingRuns(
   const its = (turnId: string) => scheduledTeamOf(state, turnId)?.id === checkInId;
   for (const taskId of state.tasksAtWork()) {
     for (const turn of state.activeTurns(taskId)) {
-      if (turn.status !== "queued" || !its(turn.id)) continue;
+      if (!inputWaits(state, turn) || !its(turn.id)) continue;
       const ended = failedForTeam(state, command, turn, why, newId);
       if ("refused" in ended) continue;
       all.events.push(...ended.events.map(placed));
       all.effects.push(...ended.effects);
+      // What opens its session now is told, so the task's next run doesn't wait for that.
+      if (turn.status === "running")
+        all.effects.push({ kind: "turn.interrupt", payload: { taskId, turnId: turn.id } });
     }
     for (const retry of state.pendingRetries({ taskId }))
       if (retry.state === "scheduled" && its(retry.turnId))

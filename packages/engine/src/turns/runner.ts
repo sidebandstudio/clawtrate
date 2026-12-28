@@ -1980,11 +1980,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /**
    * Whether `turn` is of a routine's run that may not go on in its team chat as that is now
    * (`teamRunRefusal`): ended then, failed with that reason, or as stopped once a Stop was asked.
+   * One the routine's hold ended in the record is over here too, whatever its team is by now.
    */
   const endedForTeam = (turn: Running): boolean => {
-    const stale = record.view((state) => teamRunRefusal(state, turn.id));
-    if (stale === undefined) return false;
-    if (calledOff(turn, turn.taskId)) finish(turn, "stopped");
+    const { stale, status } = record.view((state) => ({
+      stale: teamRunRefusal(state, turn.id),
+      status: state.turn(turn.id)?.status,
+    }));
+    const over = status !== undefined && status !== "running";
+    if (stale === undefined && !over) return false;
+    if (over || calledOff(turn, turn.taskId)) finish(turn, "stopped");
     else finish(turn, "failed", { kind: "other" }, stale);
     return true;
   };

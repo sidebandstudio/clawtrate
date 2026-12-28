@@ -364,45 +364,97 @@ it("#6496: only the person can bind the reviewed team and resume at a future slo
   expect(p.send("checkin.run", command).error).toBe(CHANGED);
 });
 
-it("#6496: a run left waiting for a computer ends at the hold, and keeping the team starts one run at the next planned time", async () => {
-  const p = team(undefined, undefined, true);
-  p.due(1);
-  const [old] = p.turns();
-  const machineId = old!.worksOn;
-  expect(old).toMatchObject({ status: "queued", worksOn: expect.any(String) });
-  // Its start found the computer gone, so only that computer's return starts it.
-  p.db.exec("UPDATE effects SET status = 'succeeded' WHERE kind = 'turn.start'");
-  const starts = () =>
-    p.db
-      .prepare("SELECT payload_json FROM effects WHERE kind = 'turn.start' AND status = 'pending'")
-      .all()
-      .map((row) => JSON.parse(String(row.payload_json)).turnId as string);
+it.each([
+  "queued",
+  "begun but not yet given its message",
+  "waiting for its computer",
+  "waiting for a limit to try again",
+])(
+  "#6496: work %s ends at the hold, and keeping the team starts one run at the next planned time",
+  async (what) => {
+    const away = what === "waiting for its computer";
+    const p = team(undefined, undefined, away);
+    p.db.exec("UPDATE bots SET subscription = 'codex'");
+    /** The engine starts again, as an update from before or as it was. */
+    const again = (legacy = false) => {
+      p.restart(legacy);
+      p.ok("turns.recover", {});
+    };
+    const start = (status: string) =>
+      p.db.prepare("UPDATE effects SET status = ? WHERE kind = 'turn.start'").run(status);
+    const on = { subscriptionId: "codex", folder: "folder" };
+    p.due(1);
+    const old = p.turns()[0]!;
+    let work = old.id;
+    // Its start found the computer gone, so only that computer's return starts it.
+    if (away) start("succeeded");
+    if (what.startsWith("begun")) {
+      start("running");
+      // Late enough that its time limit hasn't passed when the team is kept.
+      p.pass(0.9 * HOUR);
+      p.ok("turn.begin", { turnId: work, ...on });
+    }
+    if (what.endsWith("try again")) {
+      p.ok("turn.begin", { turnId: old.id, ...on });
+      p.ok("turn.hand", { turnId: old.id });
+      const startedBy = { ...{ botId: lead.botId, taskId: p.taskId }, turnId: old.id };
+      p.ok("task.start", {
+        ...{ botId: checker.botId, text: "Add it up" },
+        startedBy: { ...startedBy, tool: "message_bot" },
+      });
+      work = String(p.db.prepare("SELECT id FROM turns WHERE task_id <> ?").get(p.taskId)!.id);
+      p.ok("turn.begin", { turnId: work, ...on });
+      p.ok("turn.hand", { turnId: work });
+      const limit = { failureKind: "usage-limit", resetsAt: p.pass(0) + 1.4 * HOUR };
+      p.ok("turn.end", { turnId: work, status: "failed", ...limit });
+      p.ok("turn.retry.schedule", { turnId: work });
+      p.ok("turn.end", { turnId: old.id, status: "finished" });
+      start("succeeded");
+    }
 
-  p.update({ members: [lead, { ...checker, role: "Draft" }] });
-  p.restart(true);
-  p.due();
-  const { hold, reason } = (await p.check()).value as { hold: string; reason: string };
-  expect(hold).toBe("team-lost");
-  const proof = await review(p);
-  expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
-  const next = p.routine().nextRunAt!;
+    p.update({ members: [lead, { ...checker, role: "Draft" }] });
+    again(true);
+    const slot = p.due();
+    const { hold, reason } = (await p.check()).value as { hold: string; reason: string };
+    expect(hold).toBe("team-lost");
+    const proof = await review(p);
+    expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
+    const next = p.routine().nextRunAt!;
 
-  // The computer is back before that time: the old run is not started, and can't begin.
-  p.pass(HOUR / 2);
-  expect(p.send("machine.back", { machineId }).status).toBe("accepted");
-  expect(starts()).toEqual([]);
-  p.send("turn.begin", { turnId: old!.id, subscriptionId: "codex" });
-  expect(p.turns()).toMatchObject([
-    { id: old!.id, status: "failed", failureMessage: reason, startedAt: null },
-  ]);
+    // Everything that could start it comes before that time, and none of it does.
+    const begun = () =>
+      p.db
+        .prepare(
+          `SELECT kind FROM events WHERE kind IN
+             ('turn.began', 'turn.resumed', 'turn.requeued', 'turn.handed', 'turn.retry.queued')`,
+        )
+        .all().length;
+    const before = begun();
+    again();
+    p.pass(HOUR / 2);
+    if (away) p.ok("machine.back", { machineId: old.worksOn });
+    const goes = { turnId: work, ...on };
+    for (const kind of ["turn.begin", "turn.resume", "turn.requeue", "turn.hand", "turn.retry"])
+      expect(p.send(kind, goes).status, kind).toBe("accepted");
+    // The slot of the hold was decided once.
+    p.ok("checkin.fire", { checkInId: p.checkInId, slot });
+    expect(begun()).toBe(before);
+    const waits = () =>
+      p.db.prepare("SELECT id FROM turns WHERE status IN ('queued', 'running')").all();
+    expect(waits()).toEqual([]);
+    const told = p.db.prepare("SELECT status, failure_message FROM turns WHERE id = ?").get(work);
+    expect(told).toMatchObject({ status: "failed" });
+    if (work === old.id) expect(told).toMatchObject({ failure_message: reason });
+    else expect(p.db.prepare("SELECT state FROM retries").all()).toEqual([{ state: "cancelled" }]);
 
-  expect(p.due(1)).toBe(next);
-  const run = p.turns().at(-1)!;
-  expect(p.turns().map(({ id }) => id)).toEqual([old!.id, run.id]);
-  expect(starts()).toEqual([run.id]);
-  p.send("turn.begin", { turnId: run.id, subscriptionId: "codex" });
-  expect(p.turns().at(-1)).toMatchObject({ id: run.id, status: "running" });
-});
+    expect(p.due(1)).toBe(next);
+    const run = p.turns().at(-1)!;
+    expect(p.turns().map(({ id }) => id)).toEqual([old.id, run.id]);
+    expect(waits()).toEqual([{ id: run.id }]);
+    p.ok("turn.begin", { turnId: run.id, ...on });
+    expect(p.turns().at(-1)).toMatchObject({ id: run.id, status: "running" });
+  },
+);
 
 it.each(["role", "member", "lead", "access", "deleted", "archived"])(
   "#6496: a changed %s invalidates a reviewed team and never starts work",

@@ -121,6 +121,7 @@ function running(
   { record, clock }: { record: EngineRecord; clock: ReturnType<typeof manualClock> },
   turns: ScriptStep[][],
   waits: { resolve?: () => Promise<void>; open?: () => Promise<void>; set?: () => Promise<void> },
+  folder = tempDir("team-guards-"),
 ) {
   const agent = new ScriptedAgent({ turns, clock: { sleep: () => new Promise(() => {}) } });
   const seen = { opened: 0, closed: 0, given: 0, answered: [] as unknown[] };
@@ -148,7 +149,6 @@ function running(
       };
     },
   };
-  const folder = tempDir("team-guards-");
   const runner = createTurnRunner({
     ...{ record, clock, live: new Live(), agents: new Map([["codex", adapter]]) },
     resolveBot: async () => {
@@ -782,11 +782,33 @@ it.each(["archive", "delete"])(
   },
 );
 
+/** The routine's next slot comes and is held; then its team is put back and it is turned on again. */
+function heldThenBack(e: ReturnType<typeof world>, record = e.record) {
+  const { ok } = driven(record, e.clock);
+  const { checkInId, teamId } = e;
+  const next = () => record.view((state) => state.checkIn(checkInId)!.nextRunAt!);
+  const fire = () => {
+    const slot = next();
+    e.clock.jump(slot - e.clock.now());
+    return ok("checkin.fire", { checkInId, slot });
+  };
+  fire();
+  expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({ enabled: false });
+  return {
+    fire,
+    back: () => {
+      const members = [member("finch", "Collect"), member("poppy", "Check totals")];
+      ok("botTeam.update", { teamId, revision: 2, leadBotId: "finch", members });
+      ok("checkin.enable", { checkInId });
+    },
+  };
+}
+
 it("#6496: a hold ends its helpers' waiting runs and retries for good, and leaves the person's message", () => {
   const e = world();
   const turnId = e.due();
   e.ok("turn.begin", { turnId, subscriptionId: "codex" });
-  const [first, second, timed] = [1, 2, 3].map(() => e.asks(turnId, { replyBack: true }));
+  const [first, second, timed, given] = [1, 2, 3, 4].map(() => e.asks(turnId, { replyBack: true }));
   const limit = e.turn(timed!).id;
   e.ok("turn.begin", { turnId: limit, subscriptionId: "codex" });
   const resetsAt = e.clock.now() + 3 * HOUR;
@@ -795,30 +817,107 @@ it("#6496: a hold ends its helpers' waiting runs and retries for good, and leave
   e.ok("turn.end", { turnId, status: "finished" });
   e.ok("message.send", { taskId: e.chat, text: "And the totals?" });
   const mine = e.turn(e.chat);
+  // One of them begun, its message not yet given, and one that has its own.
+  for (const taskId of [second!, given!])
+    e.ok("turn.begin", { turnId: e.turn(taskId).id, subscriptionId: "codex" });
+  e.ok("turn.hand", { turnId: e.turn(given!).id });
   const waiting = [first!, second!].map((taskId) => e.turn(taskId));
-  expect(waiting.map(({ status }) => status)).toEqual(["queued", "queued"]);
+  expect(waiting.map(({ status }) => status)).toEqual(["queued", "running"]);
 
   const why = e.change(waiting[0]!.id);
-  const slot = e.record.view((state) => state.checkIn(e.checkInId)!.nextRunAt!);
-  e.clock.jump(slot);
-  e.ok("checkin.fire", { checkInId: e.checkInId, slot });
+  const { back } = heldThenBack(e);
   for (const { id, taskId } of waiting)
     expect(e.turn(taskId)).toMatchObject({ id, ...failedWith(why) });
   expect(e.record.view((state) => state.retryOf(limit))).toMatchObject({
     ...{ state: "cancelled", why: "not-runnable" },
   });
   expect(e.turn(e.chat)).toMatchObject({ id: mine.id, status: "queued" });
+  expect(e.turn(given!).status).toBe("running");
   // Both ends are told in the chat, each in a place of its own.
   const places = e.record.snapshot(e.chat).messages.map(({ ordinal }) => ordinal);
   expect(new Set(places).size).toBe(places.length);
 
   // The team put back as it was, and the routine turned on again: none of them goes.
-  const members = [member("finch", "Collect"), member("poppy", "Check totals")];
-  e.ok("botTeam.update", { teamId: e.teamId, revision: 2, leadBotId: "finch", members });
-  e.ok("checkin.enable", { checkInId: e.checkInId });
+  back();
   for (const { id } of waiting)
-    expect(kinds(e.ok("turn.begin", { turnId: id, subscriptionId: "codex" }))).toEqual([]);
+    for (const kind of ["turn.begin", "turn.hand"])
+      expect(kinds(e.ok(kind, { turnId: id, subscriptionId: "codex" }))).toEqual([]);
   e.clock.jump(resetsAt);
   expect(kinds(e.ok("turn.retry", { turnId: limit }))).toEqual([]);
   expect(e.turn(timed!).id).toBe(limit);
+});
+
+it("#6496: a run a restart puts back is over at the hold, and what the person sent into it still goes", async () => {
+  const e = world();
+  const opening = gate();
+  // Shortly before its next slot, so its time limit hasn't passed when the team is back.
+  e.clock.jump(0.9 * HOUR);
+  const turnId = e.due();
+  const folder = tempDir("team-guards-");
+  const first = running(e, [[]], { open: opening.wait }, folder);
+  await vi.waitFor(() => expect(opening.waiting).toBe(true));
+  const said = e.make("message.send", { taskId: e.chat, text: "And the totals?" });
+  const closed = first.runner.close();
+  opening.open();
+  await closed;
+  e.record.close();
+  const record = testRecord(e.path, { newId: randomUUID });
+  const { ok } = driven(record, e.clock);
+  ok("turns.recover", {});
+  expect(
+    record.view((state) => [state.turn(turnId)?.status, state.attempt(turnId)?.phase]),
+  ).toEqual(["running", "queued"]);
+  const why = e.change(turnId, record);
+  const { fire, back } = heldThenBack(e, record);
+  back();
+  const done: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
+  const { seen, worker } = running({ record, clock: e.clock }, [done, done], {}, folder);
+  await worker.drain();
+  const turns = () => record.snapshot(e.chat).turns;
+  expect(turns().find(({ id }) => id === turnId)).toMatchObject(failedWith(why));
+  // Only the person's own words were given.
+  expect(seen.given).toBe(1);
+  expect(turns().at(-1)).toMatchObject({ messageId: said, status: "finished" });
+  fire();
+  await worker.drain();
+  expect(seen.given).toBe(2);
+});
+
+it("#6496: a run whose session still opens at the hold is given nothing once the team is back", async () => {
+  const e = world();
+  const opening = gate();
+  const turnId = e.due();
+  const done: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
+  const { seen, worker } = running(e, [done], { open: opening.wait });
+  await vi.waitFor(() => expect(opening.waiting).toBe(true));
+  const why = e.change(turnId);
+  const { fire, back } = heldThenBack(e);
+  back();
+  opening.open();
+  await worker.drain();
+  expect(e.turn(e.chat)).toMatchObject({ id: turnId, ...failedWith(why) });
+  expect(seen.given).toBe(0);
+  fire();
+  await worker.drain();
+  expect(seen.given).toBe(1);
+  expect(e.turn(e.chat).status).toBe("finished");
+});
+
+it("#6496: words steered into a run that never got its message have a run of their own after the hold", () => {
+  const e = world();
+  const turnId = e.due();
+  e.ok("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+  const messageId = e.make("message.send", { taskId: e.chat, text: "And the totals?" });
+  const message = () => e.record.view((state) => state.message(messageId));
+  expect(message()).toMatchObject({ status: "steered", turnId });
+  const why = e.change(turnId);
+  heldThenBack(e).back();
+  expect(e.record.view((state) => state.turn(turnId))).toMatchObject(failedWith(why));
+  // As the steer's own effect does once it finds the run over.
+  e.ok("message.requeue", { messageId });
+  const mine = e.turn(e.chat);
+  expect(mine).toMatchObject({ messageId, status: "queued" });
+  expect(kinds(e.ok("turn.begin", { turnId: mine.id, subscriptionId: "codex" }))).toContain(
+    "turn.began",
+  );
 });
