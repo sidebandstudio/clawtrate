@@ -69,7 +69,7 @@ it.each([
     await me.apply({ type: "openSession", key });
     await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "waiting");
     // Both at the same time, as the test engine's clock stands still.
-  for (const text of ["Count north", "Count south"]) {
+    for (const text of ["Count north", "Count south"]) {
       await me.apply({ type: "sendMessage", key, mode: "queue", attachmentIds: [], text });
     }
     const home = `engine:${me.client.state.connection.gatewayId}|${key}`;
