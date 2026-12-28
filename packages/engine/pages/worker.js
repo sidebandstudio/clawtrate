@@ -1103,6 +1103,23 @@ env.addEventListener("message", ({ data }) => {
     if (data.value !== undefined || data.type === "click") invalidate();
   }
 });
+// The frame may send no form, and its browser then fires no submit event either. What a press of
+// the form's button or Enter in a field does is done here instead, so a page's own handler runs.
+const submits = 'button:not([type]),button[type="submit"],input[type="submit"]';
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.(submits);
+  const form = button?.closest("form");
+  if (form && !event.defaultPrevented && !button.hasAttribute("disabled"))
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+});
+document.addEventListener("keydown", (event) => {
+  const field = event.target;
+  const form = field.localName === "input" && field.closest("form");
+  if (!form || event.key !== "Enter" || event.defaultPrevented) return;
+  const button = form.querySelector(submits);
+  if (button) button.click();
+  else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+});
 env.pageMounted = () => {
   document.dispatchEvent(new Event("DOMContentLoaded"));
   env.dispatchEvent(new HostEvent("load"));

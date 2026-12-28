@@ -1177,6 +1177,7 @@ export type TranscriptItem = {
    */
   replyTo?: ReplyReference;
   quotes?: ReplyQuote[];
+  app?: string;
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).

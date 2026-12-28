@@ -347,6 +347,18 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it("#6634: says what a call did in an app as the engine worded it, and names one made or changed", () => {
+    const said = "Added Bench press, 185 lb, to Workout tracker";
+    expect(row("change_app_records", said)).toMatchObject({
+      ...{ running: "Changing an app's entries", done: said, title: said },
+    });
+    expect(row("make_app", "Workout tracker")?.done).toBe("Made “Workout tracker”");
+    expect(row("revise_app", "Workout tracker")?.done).toBe("New design for Workout tracker");
+    expect(row("revise_app", "Workout tracker", { existed: true })?.done).toBe(
+      "Already changed an app's design",
+    );
+  });
+
   it("#5686: says a make_bot that made nothing suggested a bot", () => {
     expect(row("make_bot")?.done).toBe("Created a bot");
     expect(row("make_bot", undefined, { existed: true })?.done).toBe("Suggested a bot");
