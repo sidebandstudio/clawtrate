@@ -8,6 +8,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -1397,6 +1398,74 @@ test("#6134: files added to a message are there after a quit and after a forced 
       await expect.poll(onDisk).toBe(0);
     },
   );
+});
+
+test("#6853: a message's words and file outlive the browser's storage, and a sent one doesn't return with it", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  test.setTimeout(240_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "words-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const before = join(dir, "storage-before");
+  const name = `Tansy ${randomBytes(4).toString("hex")}`;
+  const words = "Water the beds";
+  const plan = {
+    name: "plan.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Rows one to four"),
+  };
+  const open = async (shown: Page) => {
+    await shown
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+      .click({ timeout: 30_000 });
+  };
+  const chips = (shown: Page) => shown.locator(".composer .attachments .chip");
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    cpSync(storage, before, { recursive: true });
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await expect
+        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+        .not.toBeNull();
+      await createBot(name, shown);
+      await open(shown);
+      await shown.locator('.composer input[type="file"]').setInputFiles([plan]);
+      await expect(chips(shown)).toHaveText([/plan\.txt/]);
+      await shown.getByTestId("composer-input").fill(words);
+    },
+  );
+  // As Chromium does with a storage it can't open.
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await open(shown);
+    await expect(shown.getByTestId("composer-input")).toHaveValue(words);
+    await expect(chips(shown)).toHaveText([/plan\.txt/]);
+    await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+    await shown.getByTestId("composer-input").press("Enter");
+    const transcript = shown.getByTestId("transcript");
+    await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
+    await expect(shown.getByTestId("composer-input")).toHaveValue("");
+    await expect(chips(shown)).toHaveCount(0);
+  });
+  // The old storage is back, with the message still in its box.
+  const broughtBack = () => {
+    rmSync(storage, { recursive: true });
+    cpSync(before, storage, { recursive: true });
+  };
+  await withCopy(dir, [], broughtBack, async (shown) => {
+    await open(shown);
+    const transcript = shown.getByTestId("transcript");
+    await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
+    await expect(shown.getByTestId("composer-input")).toHaveValue("");
+    await expect(chips(shown)).toHaveCount(0);
+  });
 });
 
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {

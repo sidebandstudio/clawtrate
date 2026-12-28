@@ -350,6 +350,8 @@ vi.mock("electron", () => {
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
             "clawtrate:storage-written",
+            "clawtrate:draft-changed",
+            "clawtrate:drafts-are",
           ].includes(channel)
         )
           recorded.handlers.set(channel, handler);
@@ -1003,6 +1005,37 @@ it.each([
     if (event === "before-quit") quit();
     else emit(event);
     expect(recorded.flush).toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ["darwin", "before-quit"],
+  ["darwin", "before-quit-for-update"],
+  ["darwin", "shutdown"],
+  ["win32", "before-quit"],
+] as const)(
+  "#6853: the second copy of an unsent message has the last words before the app ends, on %s at %s",
+  async (os, event) => {
+    const { webContents } = await startWith(os, []);
+    const own = { sender: webContents, senderFrame: webContents.mainFrame };
+    const change = (value: string, by: object = own) =>
+      recorded.handlers.get("clawtrate:draft-changed")!(
+        by,
+        { name: "clawtrate.draft.engine:e1|t1", value, count: 1 },
+        false,
+      );
+    change("Water the beds");
+    // Another page has no say in it, and isn't told what is there.
+    const other = { ...own, senderFrame: { ...own.senderFrame } };
+    change("Not the app's", other);
+    const ask = recorded.handlers.get("clawtrate:draft-copy")!;
+    await expect(ask(other)).rejects.toThrow();
+    if (event === "before-quit") quit();
+    else emit(event);
+    const text = readFileSync(join(dataDir, "unsent-words", "words"), "utf8");
+    expect(text).toContain("Water the beds");
+    expect(text).not.toContain("Not the app's");
+    expect(await ask(own)).toMatchObject({ copy: { count: 1 }, full: false });
   },
 );
 

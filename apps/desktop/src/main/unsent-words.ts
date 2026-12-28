@@ -1,0 +1,207 @@
+// A second copy of what is typed and not sent, in a small file of the app's own (#6853). Chromium
+// deletes a page's storage when it can't open it at a start, and begins an empty one: the words in
+// it would be gone for good. The page says each change it makes there (`draft-copy.ts` in
+// packages/ui), and the next start gives them back where its storage is empty or older.
+import { isCopiedDraft, type DraftChange, type DraftCopy } from "@clawtrate/core";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { KEPT_FILE_MS } from "../host/waiting-files.ts";
+import { typedOnDisk } from "./typed-on-disk.ts";
+
+const NAME = "words";
+/** One that couldn't be read: put by under this name and its time, for as long as a file is kept. */
+const ASIDE = "words.aside-";
+/** As much as a page's storage holds, in characters. */
+const MAX_CHARS = 5 * 1024 * 1024;
+/** How soon a write that failed is tried again. */
+const AGAIN_MS = 5_000;
+/** How often, and how many times, a start looks again at a file another program holds. */
+const LOOK_MS = 200;
+const LOOKS = 5;
+
+const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? "";
+const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+
+/** A change as the page says it; null for anything else. */
+export function draftChangeOf(raw: unknown): DraftChange | null {
+  const { name, value, count } = (raw ?? {}) as Partial<Record<keyof DraftChange, unknown>>;
+  if (typeof name !== "string" || !isCopiedDraft(name) || !isCount(count)) return null;
+  return value === null || typeof value === "string" ? { name, value, count } : null;
+}
+/** All of them at once, as a page says them as it starts; null for anything else. */
+export function draftCopyOf(raw: unknown): DraftCopy | null {
+  const { drafts, count } = (raw ?? {}) as Partial<Record<keyof DraftCopy, unknown>>;
+  if (!Array.isArray(drafts) || !isCount(count)) return null;
+  const all = drafts.map((each: unknown) => (Array.isArray(each) ? each : []));
+  const fits = ([name, value]: unknown[]) =>
+    typeof name === "string" && isCopiedDraft(name) && typeof value === "string";
+  return all.every(fits) ? { drafts: all as [string, string][], count } : null;
+}
+
+/** What the file says; null for one that isn't whole. */
+function parsed(text: string): DraftCopy | null {
+  const end = text.indexOf("\n");
+  try {
+    const { sha256 } = JSON.parse(text.slice(0, end)) as { sha256?: unknown };
+    const body = text.slice(end + 1);
+    return sha256 === digestOf(body) ? draftCopyOf(JSON.parse(body)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type UnsentWords = ReturnType<typeof unsentWords>;
+
+/**
+ * The copy in the folder `dir`. `full` is told whether the disk has no room for it, as that changes.
+ * Every write is made in one step of the main process, so the last one before the app ends is the
+ * latest: the file is only words, written once a second at most but for what was sent or deleted.
+ */
+export function unsentWords(dir: string, full: (is: boolean) => void) {
+  const path = join(dir, NAME);
+  const drafts = new Map<string, string>();
+  let count = -1;
+  let chars = 0;
+  let dirty = false;
+  let isFull = false;
+  /** The file there wasn't read: it is put by before another takes its place. */
+  let unread = false;
+  /** It is held by another program, such as a virus scanner, and may be read in a moment. */
+  let isHeld = false;
+  let again: ReturnType<typeof setTimeout> | undefined;
+  /** More than a page can keep: nothing is written until it says them all again. */
+  let over = false;
+
+  const set = (name: string, value: string | null) => {
+    chars -= drafts.has(name) ? name.length + drafts.get(name)!.length : 0;
+    drafts.delete(name);
+    if (value === null) return;
+    drafts.set(name, value);
+    chars += name.length + value.length;
+  };
+  const putBy = () => {
+    try {
+      renameSync(path, join(dir, `${ASIDE}${Date.now()}`));
+    } catch (error) {
+      // Still held by another program: nothing is written over it.
+      if (codeOf(error) !== "ENOENT") throw error;
+    }
+    unread = false;
+  };
+  const read = () => {
+    let text: string;
+    try {
+      text = readFileSync(path, "utf8");
+    } catch (error) {
+      unread = isHeld = codeOf(error) !== "ENOENT";
+      return;
+    }
+    isHeld = false;
+    const copy = parsed(text);
+    unread = copy === null;
+    if (copy === null) return;
+    for (const [name, value] of copy.drafts) set(name, value);
+    ({ count } = copy);
+  };
+  const write = () => {
+    clearTimeout(again);
+    if (!dirty) return;
+    const next = `${path}.next`;
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (unread) putBy();
+      const body = JSON.stringify({ drafts: [...drafts], count });
+      rmSync(next, { force: true });
+      const file = openSync(next, "wx", 0o600);
+      try {
+        writeFileSync(file, `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`);
+        fsyncSync(file);
+      } finally {
+        closeSync(file);
+      }
+      renameSync(next, path);
+      dirty = false;
+      if (isFull) full((isFull = false));
+    } catch (error) {
+      // The file from before is whole still.
+      try {
+        rmSync(next, { force: true });
+      } catch {
+        // It goes before the next write.
+      }
+      const now = ["ENOSPC", "EDQUOT"].includes(codeOf(error));
+      if (now !== isFull) full((isFull = now));
+      again = setTimeout(write, AGAIN_MS);
+      again.unref?.();
+    }
+  };
+  const later = typedOnDisk(write);
+
+  read();
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(ASIDE)) continue;
+      const at = join(dir, name);
+      if (lstatSync(at).mtimeMs < Date.now() - KEPT_FILE_MS) rmSync(at, { force: true });
+    }
+  } catch {
+    // No folder yet, or none that can be listed: the next start looks again.
+  }
+
+  return {
+    /** What a page that starts may take; null when nothing was ever kept, or it can't be read. */
+    async copy(): Promise<DraftCopy | null> {
+      for (let left = LOOKS; isHeld && count < 0 && left > 0; left -= 1) {
+        await new Promise((done) => setTimeout(done, LOOK_MS));
+        if (count < 0) read();
+      }
+      return count < 0 ? null : { drafts: [...drafts], count };
+    },
+    /** The page has all of these now, and no others. */
+    replace(all: DraftCopy): void {
+      const size = all.drafts.reduce((sum, [name, value]) => sum + name.length + value.length, 0);
+      over = size > MAX_CHARS;
+      if (over) return;
+      const same = (name: string, value: string) => drafts.get(name) === value;
+      if (
+        all.count === count &&
+        all.drafts.length === drafts.size &&
+        all.drafts.every(([name, value]) => same(name, value))
+      )
+        return;
+      for (const name of [...drafts.keys()]) set(name, null);
+      for (const [name, value] of all.drafts) set(name, value);
+      ({ count } = all);
+      dirty = true;
+      later.now();
+    },
+    /** The page changed one. What it sent, emptied or deleted, or is sending, is written at once. */
+    change({ name, value, count: at }: DraftChange, atOnce: boolean): void {
+      if (over) return;
+      set(name, value);
+      over = chars > MAX_CHARS;
+      if (over) return;
+      count = Math.max(count, at);
+      dirty = true;
+      if (atOnce || value === null) later.now();
+      else later.written();
+    },
+    /** The app is about to end. */
+    now: () => later.now(),
+    full: () => isFull,
+  };
+}
