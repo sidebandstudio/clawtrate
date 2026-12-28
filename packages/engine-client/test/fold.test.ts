@@ -99,6 +99,109 @@ const event = (kind: string, payload: Record<string, unknown>): StoredEvent => (
 });
 
 describe("the task record", () => {
+  it("#6491: folds only the report of the run that ended and ignores a later change of settings", () => {
+    const done = (n: number, report: Record<string, unknown>) => {
+      const turnId = "u" + n;
+      return [
+        event("message.sent", {
+          messageId: "m" + n,
+          role: "person",
+          ordinal: n,
+          text: "Go",
+          startsTurn: turnId,
+        }),
+        event("turn.began", { turnId, canSteer: false, ...(n === 2 && { model: "alias" }) }),
+        event("turn.ended", { turnId, status: "finished", ...report }),
+      ];
+    };
+    const record = applyEvents(empty, [
+      ...done(1, { ranModel: "gpt-5.4-2026-03-05", ranEffort: "high", tier: "private" }),
+      ...done(2, { ranModel: "next" }),
+      ...done(3, { ranEffort: "low" }),
+      ...done(4, { ranModel: "https://private.invalid/path", ranEffort: "private/level" }),
+      ...done(5, {}),
+      ...done(6, { ranModel: "folder/name" }),
+      ...done(7, { ranModel: "/folder/name" }),
+      ...done(8, { ranModel: "folder/inner/name" }),
+    ]);
+    const changed = { ...record, task: { ...task, model: "later", effort: "medium" } };
+    expect(
+      transcriptOf("t1", changed, 5).runs.map(({ model, reportedEffort }) => [
+        model,
+        reportedEffort,
+      ]),
+    ).toEqual([
+      ["gpt-5.4-2026-03-05", "high"],
+      ["next", null],
+      [null, "low"],
+      [null, null],
+      [null, null],
+      [null, null],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it("#6491: a refused request and an effort-only report never supply a model to the run", () => {
+    const turnId = "u1";
+    const began = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        ordinal: 1,
+        text: "Go",
+        startsTurn: turnId,
+      }),
+      event("turn.began", { turnId, model: "alias", subscriptionId: "first" }),
+    ]);
+    const refused = applyEvents(began, [
+      event("turn.ended", {
+        turnId,
+        status: "failed",
+        failureKind: "model-refused",
+        failureChoice: "alias",
+        handed: false,
+      }),
+    ]);
+    expect(refused.turns[0]).toMatchObject({ model: "alias", failureChoice: "alias" });
+    expect(transcriptOf("t1", refused, 1).runs[0]).toMatchObject({
+      model: null,
+      reportedEffort: null,
+    });
+    const partial = applyEvents(began, [
+      event("turn.ended", { turnId, status: "finished", handed: true, ranEffort: "low" }),
+    ]);
+    expect(transcriptOf("t1", partial, 1).runs[0]).toMatchObject({
+      model: null,
+      reportedEffort: "low",
+    });
+  });
+
+  it("#6491: a new attempt replaces its request and an end replaces the whole report", () => {
+    const turnId = "u1";
+    const again = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        ordinal: 1,
+        text: "Go",
+        startsTurn: turnId,
+      }),
+      event("turn.began", { turnId, model: "alias", subscriptionId: "first" }),
+      event("turn.requeued", { turnId }),
+      event("turn.began", { turnId }),
+    ]);
+    expect(again.turns[0]).not.toHaveProperty("model");
+    expect(again.turns[0]).not.toHaveProperty("subscriptionId");
+    const resumed = applyEvents(again, [
+      event("turn.resumed", { turnId, generation: 3, model: "last" }),
+      event("turn.ended", { turnId, status: "finished", ranEffort: "low" }),
+      event("turn.ended", { turnId, status: "finished", ranModel: "actual" }),
+    ]);
+    expect(resumed.turns[0]).toMatchObject({ model: "last", ranModel: "actual" });
+    expect(resumed.turns[0]).not.toHaveProperty("ranEffort");
+  });
+
   it("F-778 masks the device credential in waiting and sent quotes without changing the record", () => {
     const own = "example-device-credential";
     const quote = { messageId: "reply", at: 0, text: own, comment: own, from: own, cut: false };

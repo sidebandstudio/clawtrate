@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import {
   recoveryOf,
+  runReport,
   FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type AgentRequest,
@@ -368,6 +369,7 @@ export function runOf(
   messaged: (item: WorkItem) => Messaged | null = () => null,
   startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
+  const report = runReport(turn.ranModel, turn.ranEffort);
   const open = requests.filter((request) => request.status === "open");
   const approvals = new Map(
     requests.flatMap((r) => (r.itemId === undefined ? [] : [[r.itemId, r] as const])),
@@ -376,12 +378,14 @@ export function runOf(
     id: turn.id,
     bound: true,
     state: runState(turn, open.length > 0),
+    ...(turn.status === "finished" && turn.noBrief === true && { noBrief: true as const }),
     origin: "gateway",
     messageId: null,
     anchorItemId: turn.messageId,
     anchorKeyed: true,
     phase: null,
-    model: turn.model ?? null,
+    model: report.ranModel ?? null,
+    reportedEffort: report.ranEffort ?? null,
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,

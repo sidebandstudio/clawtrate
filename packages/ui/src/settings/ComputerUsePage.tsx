@@ -51,6 +51,7 @@ import { addLinkWords } from "../link-words.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
 import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
+import { liveRead } from "../task-model.ts";
 import mark from "../assets/logo-mark.png";
 import type { OpenTask } from "./BotTeams.tsx";
 import { InfoSheet } from "./InfoSheet.tsx";
@@ -165,8 +166,15 @@ export const computerUseWords = {
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
   // The session that is running, above the rest: whose it is, in which chat, and what to do.
-  using: (bot: string, looks: boolean) => `${bot} is ${looks ? "viewing" : "using"} this Mac`,
-  waits: "Waiting while you use the Mac",
+  using: (bot: string, looks: boolean, mac: string) =>
+    `${bot} is ${looks ? "viewing" : "using"} ${mac}`,
+  // Before its first picture: what is known then is only what it may do.
+  mayUse: (bot: string, looks: boolean, mac: string) =>
+    `${bot} may ${looks ? "see" : "use"} ${mac}`,
+  needs: (bot: string, permission: string, mac: string) =>
+    `${bot} is waiting for ${permission} on ${mac}`,
+  waits: (mac: string) =>
+    mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`,
   watchIt: "Watch",
   stopIt: "Stop",
   stopped: "Computer use stopped.",
@@ -690,11 +698,12 @@ function SetUpMac({
 
 /** The chat whose bot has this Mac now, as the engine says it to who may watch; none otherwise. */
 export function macSession(
-  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot">,
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">,
 ): { bot: Bot; task: Task } | null {
-  const { connection, bots, tasksByBot } = state;
-  // What is running is known only while the engine answers. An added Mac's is never shown here.
-  if (connection.status !== "connected" || connection.otherComputer?.current) return null;
+  const { connection, discovery, bots, tasksByBot } = state;
+  // What is running is known only once the engine has given its chats on this very connection: after
+  // a reconnect those from before stay in the list. An added Mac's is never shown here.
+  if (!liveRead(discovery.tasksRead, connection) || connection.otherComputer?.current) return null;
   for (const bot of bots) {
     const task = tasksByBot[bot.id]?.find((each) => each.usesMac);
     if (task) return { bot, task };
@@ -783,6 +792,15 @@ function TaskAccessRow({
   );
 }
 
+/**
+ * What the running session is called: the permission it waits for, and that the bot is at the Mac only
+ * once the engine says a picture reached it.
+ */
+const sessionTitle = (bot: Bot, task: Task, mac: string): string =>
+  task.macNeeds
+    ? W.needs(bot.name, W[task.macNeeds], mac)
+    : (task.sawMac ? W.using : W.mayUse)(bot.name, bot.macLevel === "view", mac);
+
 /** The session that is running: whose, in which chat, and Watch and Stop. */
 function RunningRow({
   bot,
@@ -801,6 +819,7 @@ function RunningRow({
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
+  const mac = macOf(connection);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const id = useId();
@@ -832,8 +851,8 @@ function RunningRow({
   return (
     <SettingsRow
       icon={<Avatar bot={bot} />}
-      title={<span id={id}>{W.using(bot.name, bot.macLevel === "view")}</span>}
-      line={failed ? W.stopFailed : task.personAtMac ? W.waits : railTaskTitle(task)}
+      title={<span id={id}>{sessionTitle(bot, task, mac)}</span>}
+      line={failed ? W.stopFailed : task.personAtMac ? W.waits(mac) : railTaskTitle(task)}
       testId="computer-use-running"
     >
       <span className="cu-running" ref={row}>

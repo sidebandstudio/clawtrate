@@ -105,6 +105,8 @@ type Turn = {
   waiting?: true;
   /** Not begun yet, and sent for this other computer; absent from an engine before it said so. */
   waitsFor?: string;
+  /** It finished with no brief posted, in a brief routine's run; absent where that isn't known. */
+  noBrief?: true;
   /** The opening of the bot's last reply in the turn; absent from an engine before it kept one. */
   reply?: string;
 } | null;
@@ -219,7 +221,9 @@ export function withDue(routine: Routine, status: string, run: CheckInRun | unde
 
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
 const turnOf = (turn: Turn) =>
-  turn === null || turn.state === "failed" ? {} : { state: turn.state };
+  turn === null || turn.state === "failed"
+    ? {}
+    : { state: turn.noBrief ? ("no-brief" as const) : turn.state };
 /** The computer a run that hasn't begun waits for, as a routine or a run says it. */
 const waitOf = (turn: Turn): { waitsFor?: string } =>
   turn?.waitsFor === undefined ? {} : { waitsFor: turn.waitsFor };

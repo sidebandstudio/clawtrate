@@ -549,9 +549,19 @@ describe("#4657: the line of a bot's own change to View only", () => {
 
 describe("#4657: the session that runs, on Settings › Computer use", () => {
   const task = (more: Partial<Task> = {}): Task =>
-    ({ key: "t1", title: "Garden plan", usesMac: true, ...more }) as Task;
+    ({ key: "t1", title: "Garden plan", usesMac: true, sawMac: true, ...more }) as Task;
   const NONE = { tasksByBot: {} };
+  /** The bots and chats were read on the connection `show` stands on. */
+  const READ = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+  const read = (tasksRead: ClawtrateState["discovery"]["tasksRead"]) => ({
+    discovery: { ...initialState.discovery, tasksRead },
+  });
   const by = (id: string, more: Partial<Task> = {}) => ({ tasksByBot: { [id]: [task(more)] } });
+  /** Pip has this Mac, and no picture of it has come yet. */
+  const unseen = (more: Partial<Task> = {}) => {
+    const { sawMac: _, ...rest } = task(more);
+    return { tasksByBot: { pip: [rest] } };
+  };
   /** The page as `more` says of the session, and what Watch was pressed for. */
   async function session(
     more: Partial<ClawtrateState>,
@@ -568,7 +578,7 @@ describe("#4657: the session that runs, on Settings › Computer use", () => {
         }),
       options,
     );
-    await shown.now(bots, more);
+    await shown.now(bots, { ...read(READ), ...more });
     const running = () =>
       shown.find((node) => node.props["data-testid"] === "computer-use-running")[0];
     return {
@@ -591,6 +601,98 @@ describe("#4657: the session that runs, on Settings › Computer use", () => {
       .find((node) => /^computer-use-(running|session)$/u.test(String(node.props["data-testid"])))
       .map((node) => node.props["data-testid"]);
     expect(rows).toEqual(["computer-use-running", "computer-use-session"]);
+  });
+
+  it.each([
+    ["view", "see", "viewing"],
+    ["control", "use", "using"],
+  ] as const)(
+    "#6666: on %s, says what macOS still has to allow, and that the bot is at the Mac only once it had a picture",
+    async (macLevel, may, doing) => {
+      const bots = [{ ...PIP, macLevel }, JUNE];
+      const shown = await session(unseen({ macNeeds: "recording" }), {}, bots);
+      expect(shown.words()).toBe(
+        "Pip is waiting for Screen Recording on this MacGarden planWatchStop",
+      );
+      await shown.now(bots, unseen({ macNeeds: "accessibility" }));
+      expect(shown.words()).toBe(
+        "Pip is waiting for Accessibility on this MacGarden planWatchStop",
+      );
+      // Given, but no picture yet. An engine from before this says no more than that either.
+      await shown.now(bots, unseen());
+      expect(shown.words()).toBe(`Pip may ${may} this MacGarden planWatchStop`);
+      await shown.now(bots, by("pip"));
+      expect(shown.words()).toBe(`Pip is ${doing} this MacGarden planWatchStop`);
+      // Taken away again after a picture: the wait is what is true now.
+      await shown.now(bots, by("pip", { macNeeds: "recording" }));
+      expect(shown.words()).toBe(
+        "Pip is waiting for Screen Recording on this MacGarden planWatchStop",
+      );
+    },
+  );
+
+  it("#6666: a paired manager is told the Mac by its name in every state, and nothing of its own", async () => {
+    const bots = [{ ...PIP, macLevel: "view" as const }, JUNE];
+    const shown = await session(unseen(), { scopes: ["read", "operate", "manage"] }, bots);
+    const says = async (more: Partial<ClawtrateState>, words: string, each = bots) => {
+      await shown.now(each, more);
+      expect(shown.words()).toBe(`${words}Watch`);
+    };
+    await says(unseen(), "Pip may see studioGarden plan");
+    await says(unseen(), "Pip may use studioGarden plan", [PIP, JUNE]);
+    for (const [macNeeds, name] of [
+      ["recording", "Screen Recording"],
+      ["accessibility", "Accessibility"],
+    ] as const)
+      await says(unseen({ macNeeds }), `Pip is waiting for ${name} on studioGarden plan`);
+    await says(by("pip"), "Pip is viewing studioGarden plan");
+    await says(by("pip"), "Pip is using studioGarden plan", [PIP, JUNE]);
+    await says(
+      by("pip", { personAtMac: true }),
+      "Pip is viewing studioWaiting while someone uses studio",
+    );
+  });
+
+  it("#6666: after a reconnect the row waits for the chats to be read again, whatever it last said", async () => {
+    const waits = unseen({ macNeeds: "recording" });
+    const shown = await session(waits);
+    const on = (connectedAt: number, status = "connected") => ({
+      connection: {
+        ...initialState.connection,
+        ...{ status, engine: true, ...READ, connectedAt, computer: "this Mac", scopes: OWNER },
+      } as ClawtrateState["connection"],
+    });
+    const bots = [PIP, JUNE];
+    await shown.now(bots, on(1, "reconnecting"));
+    expect(shown.running()).toBeUndefined();
+    // Welcomed again: the chats are still those of the connection before.
+    for (const stale of [
+      null,
+      READ,
+      { ...READ, connectedAt: 2, gatewayId: "engine-2" },
+      { ...READ, connectedAt: 2, target: 2 },
+    ]) {
+      await shown.now(bots, { ...on(2), ...read(stale) });
+      expect(shown.running()).toBeUndefined();
+      expect(shown.text()).not.toContain("is waiting for");
+    }
+    const fresh = read({ ...READ, connectedAt: 2 });
+    await shown.now(bots, fresh);
+    expect(shown.words()).toBe(
+      "Pip is waiting for Screen Recording on this MacGarden planWatchStop",
+    );
+    await shown.now(bots, NONE);
+    expect(shown.running()).toBeUndefined();
+  });
+
+  it("#6666: Stop is there while the bot waits for a permission, and the row goes with the session", async () => {
+    const shown = await session(unseen({ macNeeds: "recording" }));
+    await shown.press(shown.button("Stop"));
+    expect(shown.sent).toMatchObject([{ type: "stopMac", key: "t1" }]);
+    expect(shown.said).toEqual(["Computer use stopped."]);
+    await shown.now([PIP, JUNE], NONE);
+    expect(shown.running()).toBeUndefined();
+    expect(shown.text()).not.toContain("is waiting for");
   });
 
   it("#4657: while the bot waits for the person at the Mac, the line says so instead", async () => {

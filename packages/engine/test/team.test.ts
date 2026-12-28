@@ -1907,7 +1907,7 @@ describe("#3617: what each role may ask for", () => {
   it("#3617: only an app that may watch this Mac is told which chat's bot has it, and a Manager's isn't", async () => {
     const e = engine();
     const taskId = e.chat(e.ada);
-    const macSession = { task: () => taskId, subscribe: () => () => {} };
+    const macSession = { task: () => taskId, seen: () => ({}), subscribe: () => () => {} };
     const tools = { listening: () => {}, macSession };
     const manager = deviceOf(e, "kit", DEVICES);
     const second = deviceOf(e, "noor", DEVICES);

@@ -414,6 +414,8 @@ function fitsEvent(event: Members): boolean {
       );
     case "turn_started":
       return isText(turnId);
+    case "turn_settings":
+      return isText(turnId) && isName(event.model) && maybe(event.effort, isName);
     case "message":
       return (
         isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"
@@ -592,6 +594,7 @@ const FIELDS: Record<string, readonly string[]> = {
   message: ["id", "text", "streaming", "responseId"],
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
+  turn_settings: ["model", "effort"],
   turn_ended: ["outcome"],
   failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],

@@ -331,12 +331,16 @@ const mayUse = (
 function keptTask() {
   let now: string | undefined;
   const listeners = new Set<() => void>();
+  const tell = () => {
+    for (const listener of [...listeners]) listener();
+  };
   return {
     task: () => now,
+    tell,
     set(taskId: string | undefined) {
       if (now === taskId) return;
       now = taskId;
-      for (const listener of [...listeners]) listener();
+      tell();
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -352,6 +356,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         botId: string;
         taskId: string;
         turnId: string;
+        record: ToolContext["record"];
         /** The bot's own message started it, and the owner has said no yes in it yet (`mayUse`). */
         asks: boolean;
         /** Set once a word it was given isn't the owner's: whether they have said yes to it. */
@@ -364,6 +369,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         /** While its card for a yes is open: aborted once the level it asks about changes. */
         card?: AbortController | undefined;
         needsPicture: "control" | "setup" | "person" | undefined;
+        /** Its bot has been given a picture of the Mac. */
+        saw?: true;
+        /** While its call waits for macOS to give this. */
+        needs?: Permission | undefined;
         stopReason?: string;
       }
     | undefined;
@@ -373,6 +382,24 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   const person = keptTask();
   /** The task whose bot has the Mac: from its first use a run may make until that is stopped. */
   const session = keptTask();
+  /**
+   * The run that has the Mac, while it may use it or waits for macOS: never while it has to ask the
+   * person again, as once its level went up. Stop goes by `session`, which it keeps meanwhile.
+   */
+  const having = () => {
+    const run = owner;
+    return run && run.taskId === session.task() && (run.needs || mayUse(run, run))
+      ? run
+      : undefined;
+  };
+  /** What that run was given, and waits for. */
+  const seen = () => {
+    const run = having();
+    return {
+      ...(run?.saw && { sawMac: run.saw }),
+      ...(run?.needs && { macNeeds: run.needs }),
+    };
+  };
   const stopUse = () => {
     // Cancel the bot before releasing the pause. A local Stop is never a handback.
     owner?.stop.abort();
@@ -394,10 +421,11 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
   async function waitForGrant(
     context: ToolContext,
-    turnId: string,
+    run: Run,
     permission: Permission,
     signal: AbortSignal,
   ): Promise<ComputerResult> {
+    const { turnId } = run;
     const requestId = `computer-settings-${randomUUID()}`;
     const request = {
       turnId,
@@ -416,6 +444,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     let state: ComputerResult = { status: permission };
     try {
       if (!card.open()) return refuse(stopped);
+      run.needs = permission;
+      session.tell();
       while (state.status === permission) {
         await sleep(750, undefined, { signal }).catch(() => undefined);
         if (signal.aborted || !host) return refuse(stopped);
@@ -428,6 +458,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       return state;
     } finally {
       if (waiting === pending) waiting = undefined;
+      run.needs = undefined;
+      session.tell();
       const granted =
         state.status === "ready" ||
         (permission === "accessibility" && state.status === "recording");
@@ -472,7 +504,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   };
   type Run = NonNullable<typeof owner>;
   const begin = (
-    of: Pick<Run, "botId" | "taskId" | "turnId" | "asks" | "yes" | "thisRun">,
+    of: Pick<Run, "botId" | "taskId" | "turnId" | "record" | "asks" | "yes" | "thisRun">,
   ): Run => {
     const stop = new AbortController();
     const ended = () => {
@@ -480,9 +512,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       session.set(undefined);
     };
     stop.signal.addEventListener("abort", ended, { once: true });
-    const { botId, taskId, turnId, asks, yes, thisRun } = of;
+    const { botId, taskId, turnId, record, asks, yes, thisRun } = of;
     return (owner = {
-      ...{ botId, taskId, turnId, asks, stop },
+      ...{ botId, taskId, turnId, record, asks, stop },
       ...(yes !== undefined && { yes }),
       ...(thisRun && { thisRun }),
       busy: false,
@@ -520,7 +552,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       const run =
         owner ??
         begin({
-          ...{ botId, taskId, turnId: turn.id },
+          ...{ botId, taskId, turnId: turn.id, record },
           asks: record.view((state) => startedByOwn(state, turn)),
         });
       if (run.turnId !== turn.id) return refuse(words.inUse);
@@ -531,7 +563,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       const others = record.view(
         (state) => state.team() && (!ownersTurn(state, turn.id) || readIn(state, turn.id)),
       );
-      if (others) run.yes ??= false;
+      if (others && run.yes === undefined) {
+        run.yes = false;
+        session.tell();
+      }
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       const waits = fromPerson(context, turn.messageId);
       /** Returns once the person asks for one more look. Otherwise the run ends with `reason`. */
@@ -642,6 +677,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               run.asks = false;
               if (once) run.yes = true;
               if (thisRun) run.thisRun = true;
+              // The record has nothing of a yes for one run, so nothing else would tell of it.
+              session.tell();
               // A Mac grant can change while the bot's own consent card is still open.
               return host.prepareCapture &&
                 (state?.status === "accessibility" || state?.status === "recording")
@@ -747,7 +784,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           }
           if (result.status !== "accessibility" && result.status !== "recording") break;
           missing = result.status;
-          result = await waitForGrant(context, turn.id, missing, signal);
+          result = await waitForGrant(context, run, missing, signal);
         }
         // Losing an app that never opened ends the run too, but nobody pressed Stop.
         if (result.status === "unopened" && !context.signal.aborted) {
@@ -785,6 +822,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           return typed + run.stopReason;
         }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
+        if (result.status === "picture" && !run.saw) {
+          run.saw = true;
+          session.tell();
+        }
         return resultOf(result, words, typed);
       } catch (error) {
         if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(cutOff());
@@ -798,8 +839,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     tool,
     /** The task whose bot waits while the person uses the Mac, and each change of it. */
     person,
-    /** The task whose bot has the Mac, and each change of it. */
-    session,
+    /** The task whose bot has the Mac, what it has seen and waits for, and each change of them. */
+    session: { task: () => having()?.taskId, seen, subscribe: session.subscribe },
     close() {
       activity?.clear();
       view.stop();
