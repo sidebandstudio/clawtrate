@@ -2,9 +2,11 @@
 // a record is told as they may see it, and an app of a bot their app can't show isn't there.
 import type { DatabaseSync } from "node:sqlite";
 import { shown, theOwner, type Viewer } from "../devices/people.ts";
+import { writesIn } from "../devices/writes.ts";
 import { stmt } from "../statements.ts";
 import type { Payload, StateView } from "../types.ts";
 import {
+  APP_KEEP_DAYS,
   APP_RECORDS_PAGE,
   MAX_APP_RECORDS,
   type AppAccess,
@@ -248,7 +250,18 @@ export function readApp(
   if (kind === "apps.removed") {
     const apps = stmt(db, `${REMOVED} ORDER BY apps.removed_at DESC`)
       .all()
-      .map((row): RemovedApp => ({ ...toSummary(row), removedAt: Number(row.removed_at) }))
+      .map((row): RemovedApp => ({
+        ...toSummary(row),
+        removedAt: Number(row.removed_at),
+        purgedAt: Number(row.removed_at) + APP_KEEP_DAYS * 86_400_000,
+        recordCount: Number(row.record_count),
+        ...(row.file_id &&
+        row.task_id &&
+        state.task(String(row.task_id)) &&
+        !writesIn(state, who.viewer, String(row.task_id))
+          ? { readOnly: true }
+          : {}),
+      }))
       .filter((app) => reads(app.botId));
     return { value: { apps } };
   }

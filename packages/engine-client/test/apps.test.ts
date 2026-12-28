@@ -235,6 +235,15 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "undoAppChange", ...on(me, appId), change: changes[0]!.change });
     const { records } = await me.apply({ type: "readAppRecords", ...on(me, appId) });
     expect(records).toMatchObject([{ id: "a", values: { done: false } }]);
+    expect(await me.apply({ type: "exportApp", ...on(me, appId) })).toMatchObject({
+      app: { name: "Lifts", collections: [SETS] },
+      records,
+      next: null,
+    });
+    expect(await me.apply({ type: "exportApp", ...on(me, appId), after: "a" })).toMatchObject({
+      records: [],
+      next: null,
+    });
   });
 
   it("#6634: a connection cut as an edit goes out sends it again under its id and edits once", async () => {

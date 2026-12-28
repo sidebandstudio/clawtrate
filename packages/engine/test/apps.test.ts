@@ -121,7 +121,9 @@ describe("an app", () => {
     for (const kind of ["app.get", "app.records", "app.source", "app.export", "app.activity"])
       expect(s.answer(kind, { appId })).toEqual({ refused: APP_GONE });
     expect(s.write(appId, add("b")).error).toBe(APP_GONE);
-    expect(s.read("apps.removed", {})).toMatchObject({ apps: [{ id: appId, removedAt }] });
+    expect(s.read("apps.removed", {})).toMatchObject({
+      apps: [{ id: appId, removedAt, purgedAt: removedAt + 30 * 86_400_000, recordCount: 1 }],
+    });
 
     s.ok("app.restore", { appId });
     expect(s.records(appId).records).toHaveLength(1);
@@ -934,6 +936,10 @@ describe("a page kept as an app", () => {
 
     // Deleted for good, the page can be kept again.
     s.ok("app.remove", { appId });
+    addPerson(s.db, "sam");
+    expect(s.read("apps.removed", {}, { viewer: { owner: false, person: "sam" } })).toMatchObject({
+      apps: [{ id: appId, readOnly: true }],
+    });
     s.ok("app.purge", { appId });
     expect(file()).not.toHaveProperty("app");
     expect(s.send("app.save-page", page).error).toBeNull();

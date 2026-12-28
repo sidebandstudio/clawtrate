@@ -147,6 +147,7 @@ import {
   type AppDetail,
   type AppIcon,
   type AppOp,
+  type AppExport,
   type AppRecordsPage,
   type AppSource,
   type AppTint,
@@ -2120,6 +2121,7 @@ export type BridgeCommand =
   /** The version it runs, or version `n`. */
   | { type: "readAppSource"; appId: string; n?: number; stamp: GatewayStamp }
   /** A part of its records, after the last part's `next`. */
+  | { type: "exportApp"; appId: string; after?: string; stamp: GatewayStamp }
   | { type: "readAppRecords"; appId: string; after?: string; stamp: GatewayStamp }
   /** What changed in them after the change `after`. */
   | { type: "readAppChanges"; appId: string; after: number; stamp: GatewayStamp }
@@ -2665,6 +2667,7 @@ export type BridgeResultByType = {
   setAppAccess: void;
   readApp: AppDetail;
   readAppSource: AppSource;
+  exportApp: AppExport;
   readAppRecords: AppRecordsPage;
   readAppChanges: AppChangesRead;
   readAppActivity: AppActivity;
@@ -6706,6 +6709,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { n: count(command.n, Number.MAX_SAFE_INTEGER, "version") }),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "exportApp":
     case "readAppRecords":
       return {
         type: command.type,

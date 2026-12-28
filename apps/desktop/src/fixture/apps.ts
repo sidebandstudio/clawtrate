@@ -299,11 +299,21 @@ function answer(
     case "openedApp":
       return change({ openedAt: Date.now() });
     case "removeApp":
-      removed.set(appId, { ...listed!, removedAt: Date.now() });
+      removed.set(appId, {
+        ...listed!,
+        removedAt: Date.now(),
+        purgedAt: Date.now() + 30 * 86_400_000,
+        recordCount: app.records.size,
+      });
       put(apps.filter(({ id }) => id !== appId));
       return Promise.resolve();
     case "restoreApp": {
-      const { removedAt: _gone, ...back } = removed.get(appId)!;
+      const {
+        removedAt: _gone,
+        purgedAt: _expiry,
+        recordCount: _count,
+        ...back
+      } = removed.get(appId)!;
       removed.delete(appId);
       put([...apps, back]);
       return Promise.resolve();

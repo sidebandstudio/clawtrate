@@ -243,4 +243,7 @@ export interface AppExport extends AppRecordsPage {
 /** A removed app, as `apps.removed` lists it: what `app.restore` and `app.purge` take. */
 export interface RemovedApp extends AppSummary {
   removedAt: number;
+  purgedAt: number;
+  readOnly?: true;
+  recordCount: number;
 }
