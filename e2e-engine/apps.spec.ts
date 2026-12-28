@@ -28,7 +28,8 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await card.getByRole("button", { name: "Save to Apps" }).click();
     const entry = "Remove Squat 60 kg × 5";
     await card.frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
-    await expect(card.frameLocator("iframe").getByRole("button", { name: entry })).toBeVisible();
+    const inChat = card.frameLocator("iframe").getByRole("button", { name: entry });
+    await expect(inChat).toBeVisible();
     await card.getByRole("button", { name: "Open in Apps" }).click();
     const view = page.getByTestId("apps-view");
     const inside = view.frameLocator("iframe");
@@ -36,6 +37,7 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await expect(logged).toBeVisible();
     await view.getByTestId("app-edit").click();
     await expect(page.getByRole("button", { name: "Remove Workouts" })).toBeVisible();
+    await expect(card).toHaveText("Workouts", { useInnerText: true });
     await send("Call it Add set");
     const tag = page
       .getByTestId("transcript")
@@ -49,6 +51,7 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await view.getByRole("button", { name: "Back to apps" }).click();
     await view.getByRole("button", { name: "Back to conversation" }).click();
     await expect(view).toHaveCount(0);
+    await expect(inChat).toBeVisible();
     await tag.click();
     await expect(logged).toBeVisible();
     const more = async (name: string, item: string) => {
