@@ -94,8 +94,6 @@ function titleOf(app: KeptApp, record: KeptRecord): string {
   return cutAtWord((said ?? collection.one).replace(/\s+/g, " "), TITLE_CHARS);
 }
 
-const sourceOf = (state: StateView, app: KeptApp, n: unknown) => state.appVersion(app.id, n);
-
 const pageValues = (db: DatabaseSync, { id, fileId }: KeptApp): { values?: AppPageValues } => {
   if (fileId === null) return {};
   const row = stmt(db, "SELECT values_json FROM apps WHERE id = ?").get(id);
@@ -171,7 +169,7 @@ const READS: Record<string, AppReader> = {
 
   /** `{ appId, n? }`: version `n`, or the one it runs, as its bot wrote it. */
   "app.source"(_db, state, app, { n = app.version }) {
-    const version = sourceOf(state, app, n);
+    const version = state.appVersion(app.id, n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
     const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
@@ -186,12 +184,13 @@ const READS: Record<string, AppReader> = {
   "app.changes"(db, state, app, { after }, who) {
     if (!count(after)) return BAD_READ;
     const changesRead = (value: AppChangesRead) => ({ value });
-    const oldest = stmt(db, "SELECT MIN(change) AS n FROM app_changes WHERE app_id = ?").get(
-      app.id,
-    )?.n;
-    // The changes kept have no gap, so those after `after` are all there or the first ones went.
-    const kept = oldest == null ? app.changed : Number(oldest) - 1;
-    if (after < kept || after > app.changed) return changesRead({ reset: true });
+    const kept = stmt(
+      db,
+      `SELECT MAX(shape_changed, COALESCE(
+      (SELECT MIN(change) - 1 FROM app_changes WHERE app_id = apps.id), changed
+    )) AS since FROM apps WHERE id = ?`,
+    ).get(app.id);
+    if (after < Number(kept?.since) || after > app.changed) return changesRead({ reset: true });
     const rows = stmt(
       db,
       `SELECT record_id, MAX(change) AS last FROM app_changes WHERE app_id = ? AND change > ?
@@ -243,7 +242,7 @@ const READS: Record<string, AppReader> = {
     const page = records(db, state, app, payload, who);
     if ("refused" in page || payload.after !== undefined) return page;
     const { name, icon, tint, version, collections } = app;
-    const { source, kind } = sourceOf(state, app, version)!;
+    const { source, kind } = state.appVersion(app.id, version)!;
     const about = { name, icon, tint, version, collections, source, kind, ...pageValues(db, app) };
     return { value: { app: about, ...page.value } satisfies AppExport };
   },
