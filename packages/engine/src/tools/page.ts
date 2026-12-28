@@ -68,7 +68,7 @@ export async function compileSource(kind: "jsx" | "html", code: string): Promise
     }
     const app = [
       "(()=>{const exports={};",
-      "const require=id=>{if(id==='react')return globalThis.React;if(id==='react-dom/client')return globalThis.ReactDOM;throw Error('Unavailable import: '+id)};",
+      "const require=id=>{if(id==='react')return globalThis.React;if(id==='react-dom/client')return globalThis.ReactDOM;if(id==='clawtrate/app')return globalThis.ClawtrateApp;throw Error('Unavailable import: '+id)};",
       js,
       "const component=exports.default??(typeof App==='function'?App:null);",
       "if(!component)throw Error('Default export a component or define App.');",

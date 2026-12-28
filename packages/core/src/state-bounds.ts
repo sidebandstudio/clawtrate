@@ -285,6 +285,7 @@ import {
   type TeamChat,
   type TeamStopped,
 } from "./bot-teams.ts";
+import { APP_NAME_MAX_CHARS, MAX_APPS, type AppSummary } from "./apps.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
 
@@ -1064,6 +1065,7 @@ const chatFile = object<ChatFile>()({
   artifactId: ID,
   updates: ID,
   page: ID,
+  app: ID,
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
@@ -1522,6 +1524,7 @@ const item = flagged<TranscriptItem>()({
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
   steerWaiting: FLAG,
+  beforeFirstCall: FLAG,
   intoRun: ID,
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
@@ -1706,6 +1709,8 @@ const connection = object<ConnectionState>()({
   signInAttempts: FLAG,
   pushKinds: FLAG,
   pushBotCode: FLAG,
+  apps: FLAG,
+  engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
   botTeamOpen: FLAG,
@@ -2861,6 +2866,24 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           unreachable: ENUM,
         }),
       ),
+    }),
+  ),
+  apps: list(
+    MAX_APPS,
+    object<AppSummary>()({
+      id: ID,
+      botId: ID,
+      name: text(APP_NAME_MAX_CHARS * 6 + 2),
+      icon: ENUM,
+      tint: ENUM,
+      saved: FLAG,
+      taskId: ID,
+      pinnedAt: NUMBER,
+      openedAt: NUMBER,
+      version: NUMBER,
+      proposed: NUMBER,
+      changed: NUMBER,
+      updatedAt: NUMBER,
     }),
   ),
   engineImport: object<EngineImport>()({
