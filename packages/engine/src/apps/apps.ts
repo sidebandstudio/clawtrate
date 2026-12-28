@@ -123,6 +123,8 @@ export interface KeptAppVersion extends Pick<AppVersion, "n" | "note" | "madeAt"
 
 export type AppLevel = AppAccess["level"] | "none";
 
+type PageApp = Pick<KeptApp, "id" | "taskId" | "fileId">;
+
 export interface AppView {
   /** An app in use: neither it nor its bot is removed. */
   app(id: unknown): KeptApp | undefined;
@@ -131,6 +133,7 @@ export interface AppView {
   appsFull(): string | undefined;
   /** Whether an app was removed, or a change of a record made, by `before`: `apps.expire` clears them. */
   oldApps(before: number): boolean;
+  expiringPages(before: number): PageApp[];
   /** Whether the bot has an app that isn't removed. */
   hasApps(botId: string): boolean;
   /** The app in use a page was saved as. */
@@ -222,6 +225,18 @@ export const appView = (db: DatabaseSync): AppView => {
          UNION ALL SELECT 1 FROM app_changes WHERE at <= ?1 LIMIT 1`,
         before,
       ) !== undefined,
+    expiringPages: (before) =>
+      stmt(
+        db,
+        `SELECT id, task_id, file_id FROM apps
+        WHERE removed_at <= ? AND task_id IS NOT NULL AND file_id IS NOT NULL`,
+      )
+        .all(before)
+        .map(({ id, task_id, file_id }) => ({
+          id: String(id),
+          taskId: String(task_id),
+          fileId: String(file_id),
+        })),
     hasApps: (botId) =>
       one("SELECT 1 FROM apps WHERE bot_id = ? AND removed_at IS NULL LIMIT 1", botId) !==
       undefined,
@@ -466,6 +481,16 @@ function useVersion(app: KeptApp, n: number, collections: AppCollection[]): NewE
   return { kind: "app.version.used", payload: { appId: app.id, n }, beside: { collections, grew } };
 }
 
+function pageChange(state: StateView, { id, taskId, fileId }: PageApp, keep: boolean): NewEvent[] {
+  if (taskId === null || fileId === null) return [];
+  const messageId = state.storedFile(fileId)?.messageId;
+  if (!messageId) return [];
+  // The page may have been saved as another app while this one was removed.
+  const linked = state.message(messageId)?.file?.app;
+  if ((linked === id) === keep) return [];
+  return [{ kind: "file.app", taskId, payload: { fileId, app: keep ? id : null } }];
+}
+
 export const APP_DECIDERS: Record<string, Decider> = {
   /**
    * `{ botId, taskId, name, icon, tint, collections, kind, source, note? }`, `make_app`'s for the bot
@@ -531,11 +556,14 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const place = { botId: task.botId, taskId: task.id, fileId: file.id };
     const app = { id: newId(), ...place, saved: true, ...named, ...look };
     const version = { kind: "html", source, note: "" };
-    return only({
-      kind: "app.made",
-      payload: { app },
-      beside: { by: personOf(state, command), version, adds: [], collections: [], values: kept },
-    });
+    return only(
+      {
+        kind: "app.made",
+        payload: { app },
+        beside: { by: personOf(state, command), version, adds: [], collections: [], values: kept },
+      },
+      { kind: "file.app", taskId: task.id, payload: { fileId: file.id, app: app.id } },
+    );
   },
 
   /**
@@ -604,20 +632,28 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined) return { refused: APP_GONE };
     if (app.fileId !== null && state.appOfPage(app.fileId) !== undefined)
       return { refused: APP_PAGE_KEPT };
-    return only({ kind: "app.restored", payload: { appId: app.id } });
+    return only(
+      { kind: "app.restored", payload: { appId: app.id } },
+      ...pageChange(state, app, true),
+    );
   },
 
   /** A removed app, for good. */
   "app.purge"(state, { payload }) {
     const app = state.removedApp(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
-    return only({ kind: "app.purged", payload: { appId: app.id } });
+    return only(
+      { kind: "app.purged", payload: { appId: app.id } },
+      ...pageChange(state, app, false),
+    );
   },
 
   /** The engine's own: the apps removed, and the changes of records made, by `before` go for good. */
   "apps.expire"(state, { payload }) {
     const before = Number(payload.before);
-    return state.oldApps(before) ? only({ kind: "apps.expired", payload: { before } }) : NOTHING;
+    if (!state.oldApps(before)) return NOTHING;
+    const cleared = state.expiringPages(before).flatMap((app) => pageChange(state, app, false));
+    return only({ kind: "apps.expired", payload: { before } }, ...cleared);
   },
 
   "app.write"(state, command) {
@@ -726,20 +762,6 @@ function addVersion(
   );
 }
 
-/** Expire through the last old change even if the clock moved back. */
-const dropChanges = (db: DatabaseSync, appId: string, through: number): void =>
-  void stmt(db, "DELETE FROM app_changes WHERE app_id = ? AND change <= ?").run(appId, through);
-
-/** The app for good. Its versions, records, changes and access go with its row. */
-function purge(db: DatabaseSync, id: string): void {
-  db.prepare(
-    `UPDATE messages SET file_json = json_remove(file_json, '$.app')
-     WHERE task_id = (SELECT task_id FROM apps WHERE id = ?1 AND file_id IS NOT NULL)
-       AND json_extract(file_json, '$.app') = ?1`,
-  ).run(id);
-  db.prepare("DELETE FROM apps WHERE id = ?").run(id);
-}
-
 export const APP_PROJECTORS: Record<string, Projector> = {
   "app.made"(db, event, beside) {
     const app = event.payload.app as KeptApp;
@@ -754,11 +776,13 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       ...[app.saved ? 1 : 0, JSON.stringify(beside.collections), values, now, now],
     );
     addVersion(db, { appId: app.id, n: 1, now }, beside, "used");
-    if (app.fileId == null) return;
+  },
+  "file.app"(db, { taskId, sequence, payload }) {
     db.prepare(
-      `UPDATE messages SET file_json = json_set(file_json, '$.app', ?)
-       WHERE task_id = ? AND json_extract(file_json, '$.id') = ?`,
-    ).run(app.id, app.taskId, app.fileId);
+      `UPDATE messages SET file_json = json_patch(file_json, json_object('app', ?))
+       WHERE task_id = ? AND id = (SELECT message_id FROM files WHERE id = ?)`,
+    ).run(payload.app as string | null, taskId, String(payload.fileId));
+    db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(sequence, taskId);
   },
   "app.revised"(db, { payload, occurredAt: now }, beside) {
     const appId = appIdOf(payload);
@@ -820,17 +844,19 @@ export const APP_PROJECTORS: Record<string, Projector> = {
   "app.restored"(db, { payload }) {
     db.prepare("UPDATE apps SET removed_at = NULL WHERE id = ?").run(appIdOf(payload));
   },
-  "app.purged": (db, { payload }) => purge(db, appIdOf(payload)),
+  "app.purged"(db, { payload }) {
+    db.prepare("DELETE FROM apps WHERE id = ?").run(appIdOf(payload));
+  },
   "apps.expired"(db, { payload }) {
     const before = Number(payload.before);
-    for (const { id } of db.prepare("SELECT id FROM apps WHERE removed_at <= ?").all(before))
-      purge(db, String(id));
+    db.prepare("DELETE FROM apps WHERE removed_at <= ?").run(before);
     const old = db
       .prepare(
         "SELECT app_id, MAX(change) AS change FROM app_changes WHERE at <= ? GROUP BY app_id",
       )
       .all(before);
-    for (const { app_id: appId, change } of old) dropChanges(db, String(appId), Number(change));
+    for (const { app_id: appId, change } of old)
+      stmt(db, "DELETE FROM app_changes WHERE app_id = ? AND change <= ?").run(appId, change);
   },
   "app.written"(db, { payload, occurredAt: now }, beside) {
     const appId = appIdOf(payload);

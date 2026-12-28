@@ -171,7 +171,7 @@ describe("apps on the wire", () => {
     const fileId = s.page(text);
     const other = await owner(s.port);
     other.send({ t: "follow", stream: "task", taskId: s.taskId });
-    await nextOf(other, "task.snapshot");
+    const { sequence } = await nextOf(other, "task.snapshot");
     const peer = await owner(s.port);
     const save = { taskId: s.taskId, fileId, source: "<p>Mine</p>", values: [["rent", "900"]] };
     const saved = await command(peer, "app.save-page", save);
@@ -181,11 +181,38 @@ describe("apps on the wire", () => {
       ...{ t: "answer", id: expect.any(String), ok: true },
       value: { n: 1, source: text, collections: [] },
     });
-    const { messages } = (await nextOf(other, "task.snapshot")) as { messages?: Frame[] };
-    expect(messages!.at(-1)).toMatchObject({ file: { id: fileId, app: appId } });
+    const linked = { kind: "file.app", taskId: s.taskId, payload: { fileId, app: appId } };
+    expect(await other.next()).toMatchObject({ t: "task.events", events: [linked] });
+    const away = await owner(s.port);
+    away.send({ t: "follow", stream: "task", taskId: s.taskId, after: sequence });
+    expect(await away.next()).toMatchObject({ t: "task.events", events: [linked] });
     expect(await command(peer, "app.save-page", { ...save, fileId: "none" })).toMatchObject({
       ...{ ok: false, reason: APP_NO_PAGE },
     });
+  });
+
+  it("#6634: a purge or expiry clears a page's app live and on replay", async () => {
+    const s = await served();
+    const { taskId } = s;
+    const fileId = s.page("<p>");
+    for (const expire of [false, true]) {
+      const appId = s.ok("app.save-page", { taskId, fileId, source: "<p>" });
+      s.ok("app.remove", { appId });
+      const peer = await owner(s.port);
+      peer.send({ t: "follow", stream: "task", taskId });
+      const { sequence } = await nextOf(peer, "task.snapshot");
+      if (expire) s.ok("apps.expire", { before: s.clock.now });
+      else s.ok("app.purge", { appId });
+      const cleared = { kind: "file.app", taskId, payload: { fileId, app: null } };
+      expect(s.record().eventsAfter(Number(sequence), { taskId })).toMatchObject([cleared]);
+      const live = await peer.next();
+      expect(live).toMatchObject({ t: "task.events", events: [cleared] });
+      peer.send({ t: "follow", stream: "task", taskId, after: sequence });
+      expect(await peer.next()).toEqual(live);
+      const snapshot = s.record().snapshot(taskId);
+      expect(snapshot.messages.at(-1)!.file).not.toHaveProperty("app");
+      expect(snapshot.task!.lastSequence).toBe(snapshot.sequence);
+    }
   });
 
   it("#6634: a source is compiled as it is read, and one that can't be says why", async () => {

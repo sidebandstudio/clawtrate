@@ -891,6 +891,24 @@ describe("a page kept as an app", () => {
     expect(s.send("app.save-page", page).error).toBeNull();
   });
 
+  it("#6634: deleting an older app leaves the page linked to the one it was saved as since", async () => {
+    const s = await appSetUp();
+    const page = { taskId: s.taskId, fileId: s.page(), source: "<p>" };
+    const first = s.ok("app.save-page", page);
+    s.ok("app.remove", { appId: first });
+    const second = s.ok("app.save-page", page);
+    const before = s.record().snapshot(s.taskId).sequence;
+    s.ok("app.purge", { appId: first });
+    expect(s.record().eventsAfter(before, { taskId: s.taskId })).toEqual([]);
+    expect(s.record().snapshot(s.taskId).messages.at(-1)!.file?.app).toBe(second);
+    s.ok("app.remove", { appId: second });
+    const third = s.ok("app.save-page", page);
+    s.ok("app.remove", { appId: third });
+    s.ok("app.restore", { appId: second });
+    s.ok("apps.expire", { before: s.clock.now });
+    expect(s.record().snapshot(s.taskId).messages.at(-1)!.file?.app).toBe(second);
+  });
+
   it("#6634: is only a page handed over in that chat", async () => {
     const s = await appSetUp();
     const other = s.task("pip");
