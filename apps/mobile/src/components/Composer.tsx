@@ -54,7 +54,9 @@ import {
   sameStamp,
   takenBackSend,
   THREAD_LINK_WORDS,
+  TICK_MS,
   unansweredSend,
+  UNSURE_MS,
   unsureSend,
   withThreadLinks,
   type Bot,
@@ -277,6 +279,8 @@ const madeFor = new Map<string, string>();
 // back after it was handed over says so (`back`) to one still reading its files.
 type Ahead = { handed: Promise<boolean>; ended: Promise<void>; back?: true };
 const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
+// How long each Edit whose answer was lost has been asked for with a connection, by its id.
+const unanswered = new Map<string, number>();
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
@@ -1354,6 +1358,35 @@ export function Composer({
     settle();
     return client.store.subscribe(settle);
   }, [checking, client, send, redact, onStarted]);
+
+  // An Edit whose answer was lost, here or before iOS ended the app (#5884), is asked for under its
+  // own id once the chat may send: taken out, by then or by this asking, its words come back first
+  // in the box, once; one that began to run stays in the chat. Unanswered, it is asked for again on
+  // the next connection, and after `UNSURE_MS` of asking with a connection its words come back as
+  // one that may have arrived, as the Mac's do, and it is asked for no more.
+  const lostEdits = useSyncExternalStore(drafts.subscribe, () => drafts.lostEdits(draftKey).length);
+  useEffect(() => {
+    if (!taskKey || !connected || wait !== null || lostEdits === 0) return;
+    for (const { id, message } of drafts.lostEdits(draftKey))
+      void send({ type: "findSent", key: taskKey, sendId: id, edit: message }).then(
+        ({ found }) => {
+          // An answer after the wait ran out finds its words in the box already.
+          if (drafts.editEnded(id, found !== "sent") && found !== "sent")
+            setNotice({ title: W.takenBack, reason: null, quiet: true });
+        },
+        () => {},
+      );
+    const clock = setInterval(() => {
+      for (const { id } of drafts.lostEdits(draftKey)) {
+        const waited = (unanswered.get(id) ?? 0) + TICK_MS;
+        unanswered.set(id, waited);
+        if (waited < UNSURE_MS) continue;
+        drafts.editEnded(id, true);
+        setNotice({ title: W.unsure, reason: W.mayHaveArrived });
+      }
+    }, TICK_MS);
+    return () => clearInterval(clock);
+  }, [taskKey, connected, wait, draftKey, lostEdits, drafts, send]);
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.

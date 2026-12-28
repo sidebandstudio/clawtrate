@@ -1172,7 +1172,21 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
   });
 
-  it("#5923: Take back over words typed for a secret sets the message aside, and it comes back to the box after the answer", async () => {
+  it("#5923: while its run goes on, words set aside for a secret come back to the box once the answer goes, and the secret goes only as the answer", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(chat.sent("message.send")).toHaveLength(2);
+  });
+
+  it("#5923: after Stop, Take back over words typed for a secret sets the message aside, the secret goes nowhere, and Clear brings the message back", async () => {
     const drawn = await asked(SECRET);
     const { renderer, transcript, chat, runtime } = drawn;
     // Only a question its run left open, after Stop, leaves a send to wait for the connection.
@@ -1205,11 +1219,18 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await act(() => chat.held.release());
     await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
     await settle(() => chat.me.client.state.connection.status === "connected");
-    await press(one(renderer, "send"));
-    await settle(() => transcript().questions[0]?.status === "answered");
-    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    // Closed with no answer: this case never asks the engine to take a stopped run's secret.
+    await press(one(renderer, "question-dismiss"));
+    await settle(() => all(renderer, "secret-closed").length === 1);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await press(one(renderer, "secret-clear"));
     await settle(() => one(renderer, "composer-field").props.value === EARLIER);
     expect(JSON.stringify(transcript().items)).not.toContain(EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().runs[2]?.state === "completed");
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(JSON.stringify(chat.me.sockets.map((each) => each.sent))).not.toContain(TYPED);
+    expect(JSON.stringify(transcript())).not.toContain(TYPED);
   });
 
   it("#5923: a message the connection gives up on over words typed for a secret is set aside, and its notice says it may have arrived", async () => {

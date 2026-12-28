@@ -351,11 +351,12 @@ export const TASK_COMMANDS = {
       links: message.links.map((link) => link.taskId),
       ...(settling && message.quotes && { quotes: message.quotes }),
     };
-    if (command.look) return back;
     const { editId } = command;
-    // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before.
-    if (editId !== undefined && message.quotes?.length && !command.replyQuotes)
+    // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before,
+    // and before it keeps a copy without them (`look`), which `findSent` would take it out by.
+    if ((command.look || editId !== undefined) && message.quotes?.length && !command.replyQuotes)
       throw new Error(QUOTES_KEPT);
+    if (command.look) return back;
     if (editId === undefined)
       await client.command("queued.take-back", {
         messageId: message.id,

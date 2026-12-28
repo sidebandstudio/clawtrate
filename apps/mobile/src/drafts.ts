@@ -27,7 +27,9 @@
 // Linked tasks live alongside the words as ordered keys. A send holds only the keys it included,
 // and brings those keys back with its words if it is refused or interrupted.
 // The reply each send was pressed with is kept with it in memory only, while it is held, so Edit
-// puts back exactly what Send was pressed with (`pressed`).
+// puts back exactly what Send was pressed with (`pressed`). What Edit takes out of a chat on the
+// engine is kept, across launches too, until its words are in the box or it stays in the chat
+// (`keepEdit`, #5884).
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one. It keeps them in the order they changed,
 // words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
@@ -116,6 +118,18 @@ export type Pressed = {
 };
 
 /**
+ * What Edit takes out of its chat (#5884), as it comes back to the box: `message` is the message's
+ * id, `id` the one it is taken out under.
+ */
+export type KeptEdit = {
+  id: string;
+  message: string;
+  text: string;
+  chip: MenuRow | null;
+  taskKeys: readonly string[];
+};
+
+/**
  * The words answer this question. Typed for a secret (`secret`), they never go as a message
  * while there are any, and live only while the app runs; `aside` holds the words the box held
  * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
@@ -188,6 +202,22 @@ export type Drafts = {
     chip?: MenuRow | null,
     quote?: ReplyTarget | null,
   ): Held;
+  /**
+   * Keep what Edit takes out of the chat of the draft `key`, across launches too, until
+   * `editEnded`. False when the store refused it: nothing of it is kept, and its message must stay.
+   * While kept, it stands for the words held for its message: a launch brings them back only
+   * through it.
+   */
+  keepEdit(key: string, edit: KeptEdit): Promise<boolean>;
+  /** The answer to the Edit `id` was lost: its message may be out of its chat, and not in the box. */
+  editLost(id: string): void;
+  /** Those of the draft `key` whose answer was lost, here or before iOS ended the app. */
+  lostEdits(key: string): readonly KeptEdit[];
+  /**
+   * The Edit `id` is over; `back`, its words come back first in its draft, in the same change. False
+   * when it was over already.
+   */
+  editEnded(id: string, back?: boolean): boolean;
   /**
    * The files kept with each draft (`KeptFile`), as an earlier launch left them and changed since;
    * null until the kept drafts have been read.
@@ -265,6 +295,8 @@ type Kept = {
    * its line about lost files; one kept by an earlier version has no sixth, and so no line.
    */
   held: Array<[string, string, number, MenuRow | null, string[], boolean]>;
+  /** The draft's key and what an Edit took out of its chat (`keepEdit`). */
+  edits: Array<[string, KeptEdit]>;
   returned: string[];
   lost: string[];
   chips: Array<[string, MenuRow]>;
@@ -342,6 +374,12 @@ function parse(value: string | null): Kept {
           ? [[each[0], each[1], fileCount(each[2]), chip, taskKeys, lost]]
           : [];
       }),
+      edits: (Array.isArray(kept.edits) ? kept.edits : []).flatMap((each): Kept["edits"] => {
+        const [key, id, message, text, chip, taskKeys] = Array.isArray(each) ? each : [];
+        return words(key) && words(id) && words(message) && typeof text === "string"
+          ? [[key, { id, message, text, chip: chipOf(chip), taskKeys: keysOf(taskKeys) }]]
+          : [];
+      }),
       returned: (Array.isArray(kept.returned) ? kept.returned : []).filter(words),
       lost: (Array.isArray(kept.lost) ? kept.lost : []).filter(words),
       chips: Object.entries(record(kept.chips) ? kept.chips : {}).flatMap(
@@ -364,7 +402,16 @@ function parse(value: string | null): Kept {
       ),
     };
   } catch {
-    return { drafts: [], held: [], returned: [], lost: [], chips: [], taskKeys: [], files: [] };
+    return {
+      drafts: [],
+      held: [],
+      edits: [],
+      returned: [],
+      lost: [],
+      chips: [],
+      taskKeys: [],
+      files: [],
+    };
   }
 }
 
@@ -430,6 +477,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   let held: Holding[] = [];
   /** Those whose send hasn't answered: `back` can still bring one that has left `held`. */
   const open = new Set<Holding>();
+  /** What Edits take out, by the id each goes under, with its draft; `lost` once asked for. */
+  const edits = new Map<string, { key: string; edit: KeptEdit; lost: boolean }>();
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these follow what was kept of the same draft.
   const early = new Map<string, { text: string; question: DraftQuestion }>();
@@ -470,8 +519,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     writing = true;
     const settling = waiting;
     waiting = [];
-    // Held words whose gateway hasn't named itself go once it has, under its name.
-    const holding = held.filter((each) => !each.key.startsWith(LOCAL));
+    // Held words whose gateway hasn't named itself go once it has, under its name. Those of a
+    // message an Edit takes out go as its copy, so a launch brings them back once.
+    const holding = held.filter(
+      (each) =>
+        !each.key.startsWith(LOCAL) &&
+        ![...edits.values()].some(({ edit }) => edit.message === each.id),
+    );
     // Words typed for a secret live only while the app runs (#5923): kept as an emptied box is,
     // with only the words the answer set aside.
     const kept = new Map(
@@ -488,7 +542,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     // And the files in their box with them.
     const keptFiles = [...files].filter(([key]) => !answerOf(answers.get(key))?.secret);
     const done =
-      last || order.size > 0 || holding.length > 0 || lost.size > 0 || keptFiles.length > 0
+      last ||
+      order.size > 0 ||
+      holding.length > 0 ||
+      edits.size > 0 ||
+      lost.size > 0 ||
+      keptFiles.length > 0
         ? store.set(
             item,
             JSON.stringify({
@@ -499,6 +558,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
               ...(keptAnswers.length > 0 ? { answers: Object.fromEntries(keptAnswers) } : {}),
               ...(chips.size > 0 ? { chips: Object.fromEntries(chips) } : {}),
               ...(tasks.size > 0 ? { taskKeys: Object.fromEntries(tasks) } : {}),
+              ...(edits.size > 0 && {
+                edits: [...edits.values()].map(({ key, edit }) => [
+                  key,
+                  edit.id,
+                  edit.message,
+                  edit.text,
+                  edit.chip,
+                  edit.taskKeys,
+                ]),
+              }),
               // How many files went with them once the engine has those: until then the files are
               // kept with the draft (`files`).
               held: holding.map((each) => {
@@ -701,6 +770,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       for (const key of kept.returned) if (order.has(key)) returned.add(key);
       for (const key of kept.lost) loseFiles(key);
       for (const [key, list] of kept.files) if (!dropped.has(key)) files.set(key, list);
+      // An Edit kept by an earlier launch lost its answer with it.
+      for (const [key, edit] of kept.edits)
+        if (!dropped.has(key) && !edits.has(edit.id)) edits.set(edit.id, { key, edit, lost: true });
       // What was changed here before this read is the newest, words and chips alike, also where
       // what was kept pushed it out. A draft emptied ends its line about lost files, as after.
       for (const key of earlyOrder) {
@@ -775,7 +847,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     } else {
       const now = { text: get(key), chip: chips.get(key) ?? null };
       const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
-      assign(key, draft.text);
+      assign(key, draft.text, separate(key));
       assignChip(key, draft.chip);
     }
     if (each.taskKeys.length === 0) return;
@@ -1096,6 +1168,35 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         tracked: () => (each.recorded && held.includes(each)) || each.ended,
       };
     },
+    keepEdit: async (key, edit) => {
+      edits.set(edit.id, { key, edit, lost: false });
+      if (await write()) return true;
+      // Also from a write already on its way with it.
+      edits.delete(edit.id);
+      void write();
+      return false;
+    },
+    editLost: (id) => {
+      const each = edits.get(id);
+      if (!each) return;
+      each.lost = true;
+      notify();
+    },
+    lostEdits: (key) =>
+      [...edits.values()].flatMap((each) => (each.lost && each.key === key ? [each.edit] : [])),
+    editEnded: (id, back = false) => {
+      const each = edits.get(id);
+      if (!each) return false;
+      edits.delete(id);
+      if (back) {
+        // Its row may still be in the chat: held too, a launch would bring the words back twice.
+        held = held.filter((other) => other.id !== each.edit.message);
+        bringBack({ ...each.edit, drafted: NO_TASKS }, each.key);
+      }
+      void write();
+      notify();
+      return true;
+    },
     drop: (key) => {
       if (!read) dropped.add(key);
       assign(key, "");
@@ -1103,6 +1204,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       assignTasks(key, NO_TASKS);
       lost.delete(key);
       files.delete(key);
+      for (const [id, each] of edits) if (each.key === key) edits.delete(id);
       for (const each of [...held, ...open]) if (each.key === key) each.ended = true;
       held = held.filter((each) => each.key !== key);
       notify();
@@ -1117,6 +1219,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       for (const keys of [drafts, answers, chips, tasks, returned, lost, order, edited, files]) {
         for (const key of keys.keys()) if (gatewayOf(key) === gatewayId) keys.delete(key);
       }
+      for (const [id, each] of edits) if (gatewayOf(each.key) === gatewayId) edits.delete(id);
       for (const each of [...held, ...open])
         if (gatewayOf(each.key) === gatewayId) each.ended = true;
       held = held.filter((each) => !each.ended);
@@ -1138,6 +1241,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       tasks.clear();
       earlyTasks.clear();
       files.clear();
+      edits.clear();
       order.clear();
       edited.clear();
       last = undefined;

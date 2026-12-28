@@ -1103,6 +1103,30 @@ export function couldNotStart(message: OutgoingMessage): boolean {
   return message.status === "failed" && message.mode === "queue";
 }
 
+/**
+ * What a message on its way to the engine says while the engine client asks for it back, sends it
+ * again, or hears nothing.
+ */
+export const ON_ITS_WAY_WORDS = {
+  takingBack: "Taking it back…",
+  again: "Sending again…",
+  still: "Still sending…",
+} as const;
+
+/** How long a message goes with nothing said of it. */
+export const STILL_SENDING_MS = 5_000;
+
+/**
+ * A message on its way to the engine with nothing said of it: after `STILL_SENDING_MS`, its row
+ * says it is still sending.
+ */
+export const goesUnsaid = (message: OutgoingMessage, connected: boolean): boolean =>
+  message.onItsWay === true &&
+  message.status === "sending" &&
+  !message.unanswered &&
+  connected &&
+  !message.carried;
+
 /** Messages shown as your bubbles at the foot of the transcript, in the order sent. */
 export function outgoingBubbles(transcript: Transcript): OutgoingMessage[] {
   return transcript.outbox.filter(

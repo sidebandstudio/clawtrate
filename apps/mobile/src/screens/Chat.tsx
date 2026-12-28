@@ -45,6 +45,7 @@ import {
   type Bot,
   type ClawtrateState,
   type GatewayStamp,
+  type OutgoingMessage,
   type ReadingContext,
   type ReplyQuote as SentQuote,
   type Step,
@@ -246,7 +247,7 @@ import {
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
-import { currentRun } from "../../../../packages/ui/src/live.ts";
+import { currentRun, goesUnsaid, STILL_SENDING_MS } from "../../../../packages/ui/src/live.ts";
 import { useNothingNew } from "../../../../packages/ui/src/nothing-new.ts";
 import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
@@ -433,6 +434,38 @@ type OpenedEvent = {
   following: boolean;
   newBelow: boolean;
 };
+
+/**
+ * The messages on their way that have gone `STILL_SENDING_MS` with nothing said of them, each
+ * timed from when it began to (`goesUnsaid`), as the Mac's bubble times its own.
+ */
+function useStillSending(
+  outbox: readonly OutgoingMessage[] | undefined,
+  connected: boolean,
+): ReadonlySet<string> {
+  const going = (outbox ?? [])
+    .flatMap((message) => (goesUnsaid(message, connected) ? [message.id] : []))
+    .join("\n");
+  const since = useRef(new Map<string, number>());
+  const [still, setStill] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const at = Date.now();
+    const ids = going === "" ? [] : going.split("\n");
+    since.current = new Map(ids.map((id) => [id, since.current.get(id) ?? at]));
+    // One that stopped going unanswered starts from nothing if it goes so again.
+    setStill((was) =>
+      [...was].every((id) => ids.includes(id)) ? was : new Set(ids.filter((id) => was.has(id))),
+    );
+    const timers = [...since.current].map(([id, from]) =>
+      setTimeout(
+        () => setStill((was) => (was.has(id) ? was : new Set(was).add(id))),
+        from + STILL_SENDING_MS - at,
+      ),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [going]);
+  return still;
+}
 
 /** Your message in the outbox, with its files and core's commands under it (`useShelf`). */
 function MessageOut({
@@ -1563,6 +1596,7 @@ export function Chat({
     !elsewhere(files.drawnOn, opened) &&
     !elsewhere(opened, gatewayStamp(state.connection));
   const steers = runningTurn(runtime.work?.record(task.key))?.steers !== false;
+  const still = useStillSending(transcript?.outbox, online);
   const [lastShownRows] = useState(() => createLast<ReturnType<typeof withQuestions>>());
   const shownRows = lastShownRows(
     [
@@ -1585,6 +1619,7 @@ export function Chat({
       state.connection,
       visibleChanges,
       cards?.ctx,
+      still,
     ],
     () =>
       transcript
@@ -1609,6 +1644,7 @@ export function Chat({
                 machine,
                 steers,
                 state.workMachines,
+                still,
               ),
               bot,
             ).map((row) =>

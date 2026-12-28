@@ -94,6 +94,18 @@ it("F-704 F-073: the answer and its question survive relaunch together, until ch
   expect(next.questionId(key)).toBeNull();
 });
 
+it("#6526: an Edit's words landing in an emptied answer leave what it set aside", async () => {
+  const drafts = createDrafts(memoryStorage());
+  await drafts.ready;
+  const key = `gw-1|${TASK}`;
+  drafts.set(key, "", null, [], { answer: "ask_1", aside: "Earlier" });
+  const edit = { id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] };
+  expect(await drafts.keepEdit(key, edit)).toBe(true);
+  expect(drafts.editEnded("e1", true)).toBe(true);
+  expect(drafts.get(key)).toBe("Later");
+  expect(drafts.aside(key)).toBe("Earlier");
+});
+
 it("F-704: closing the preview survives a relaunch even with no words, only for that question", async () => {
   const storage = memoryStorage();
   const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
