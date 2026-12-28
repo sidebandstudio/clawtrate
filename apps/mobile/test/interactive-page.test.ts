@@ -717,7 +717,7 @@ it("#6634: a failed start retries empty without erasing the stored draft", async
         create(createElement(AppFrame, { appId: "counter", version: 2, title: "Counter" })),
       );
     });
-    const { say, button } = controls(renders[0]!);
+    const { say, button, view } = controls(renders[0]!);
     await say({ ready: true });
     await say({ opened: true });
     await say({ kept: [["name", "Broken"]] });
@@ -728,6 +728,19 @@ it("#6634: a failed start retries empty without erasing the stored draft", async
     await say({ kept: [["name", "Broken"]] });
     await say({ error: true });
     expect(app.values()).toEqual([["name", "Squ"]]);
+    await act(async () => button("app-page-retry").props.onPress({ nativeEvent: {} }));
+    await say({ opened: true });
+    // A first interaction can start the page and change a field before the next render.
+    await act(async () => {
+      for (const data of [{ started: true }, { kept: [["name", "Press"]] }])
+        view().props.onMessage({
+          nativeEvent: {
+            url: "about:blank",
+            data: JSON.stringify({ version: lastOpened(), ...data }),
+          },
+        });
+    });
+    expect(app.values()).toEqual([["name", "Press"]]);
   } finally {
     hold.release();
   }

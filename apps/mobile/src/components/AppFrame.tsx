@@ -159,7 +159,7 @@ function Page({
   const web = useRef<WebView>(null);
   const frame = useRef<Frame | null>(null);
   const tryEmpty = useRef(false);
-  const pending = useRef<unknown>(undefined);
+  const pending = useRef<{ kept?: unknown } | null>(null);
   const changes = useRef<ReturnType<typeof pageValueChanges> | null>(null);
   const lostAt = useRef(0);
   const run = (code: string) => web.current?.injectJavaScript(`window.page?.${code}; true;`);
@@ -172,7 +172,7 @@ function Page({
     setTrouble(null);
     const kept = tryEmpty.current ? [] : app.values();
     changes.current = pageValueChanges(kept);
-    pending.current = undefined;
+    pending.current = {};
     const input = {
       ...{ source: toBase64(utf8Bytes(source.source)), title, version, fills: !inline },
       ...{ app: { connected: session.state.connected }, kept },
@@ -227,16 +227,17 @@ function Page({
       );
     } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (data.kept !== undefined) {
-      if (started) keep(data.kept);
-      else pending.current = data.kept;
+      if (pending.current) pending.current.kept = data.kept;
+      else keep(data.kept);
     } else if (data.started === true) {
-      if (pending.current !== undefined) keep(pending.current);
+      if (pending.current?.kept !== undefined) keep(pending.current.kept);
+      pending.current = null;
       tryEmpty.current = false;
       setStarted(true);
       setTrouble(null);
     } else if (data.error === true) {
       // The draft may be why it never drew. Leave it intact for the next opening.
-      if (!started) tryEmpty.current = true;
+      if (pending.current) tryEmpty.current = true;
       setTrouble(W.stopped);
     } else if (typeof data.height === "number" && Number.isFinite(data.height))
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
