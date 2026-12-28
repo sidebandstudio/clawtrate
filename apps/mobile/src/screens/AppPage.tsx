@@ -208,7 +208,7 @@ export function AppPage({
           )}
         </ClockRow>
       )}
-      {manage && app.proposed !== null && (
+      {(trying || (manage && app.proposed !== null)) && (
         <View
           testID="app-design"
           style={{
@@ -224,6 +224,7 @@ export function AppPage({
           <Txt
             weight="medium"
             accessibilityLiveRegion="polite"
+            maxFontSizeMultiplier={1.6}
             style={
               trying || stacked(fontScale) ? { width: "100%" } : { flexGrow: 1, flexBasis: 120 }
             }
@@ -233,23 +234,30 @@ export function AppPage({
           <Button
             small
             label={trying ? W.endPreview : W.preview}
+            labelProps={{ maxFontSizeMultiplier: 1.6 }}
             testID="app-design-preview"
             onPress={() => setPreview(trying ? null : app.proposed)}
           />
-          <Button
-            small
-            variant="primary"
-            label={W.use}
-            testID="app-design-use"
-            onPress={() => actions.answerDesign(app, true)}
-          />
-          <Button
-            small
-            variant="quiet"
-            label={W.discard}
-            testID="app-design-discard"
-            onPress={() => actions.answerDesign(app, false)}
-          />
+          {manage && (
+            <>
+              <Button
+                small
+                labelProps={{ maxFontSizeMultiplier: 1.6 }}
+                variant="primary"
+                label={W.use}
+                testID="app-design-use"
+                onPress={() => actions.answerDesign(app, true)}
+              />
+              <Button
+                small
+                labelProps={{ maxFontSizeMultiplier: 1.6 }}
+                variant="quiet"
+                label={W.discard}
+                testID="app-design-discard"
+                onPress={() => actions.answerDesign(app, false)}
+              />
+            </>
+          )}
         </View>
       )}
       <KeyboardPadding automaticOffset style={{ flex: 1 }}>

@@ -21,9 +21,9 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useState } from "react";
-import { Alert } from "react-native";
+import { Alert, View } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
-import { Button, Name } from "../components/ui.tsx";
+import { Button, Name, Txt } from "../components/ui.tsx";
 import { appRights, APPS_WORDS as W } from "../presentation/apps.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -45,11 +45,17 @@ export function AppAccess({
   const { client, send, redact } = useRuntime();
   const [levels, setLevels] = useState<ReadonlyMap<string, Level> | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [saving, setSaving] = useState<string[]>([]);
+  const [reads, setReads] = useState(0);
   const { connectedAt } = state.connection;
   const connected = state.connection.status === "connected";
   // Read again after a reconnect: it may have changed on another device meanwhile.
   useEffect(() => {
-    if (!connected) return;
+    setFailed(null);
+    if (!connected) {
+      setLevels(null);
+      return;
+    }
     let shown = true;
     send({ type: "readApp", appId: app.id, stamp: gatewayStamp(client.store.get().connection) })
       .then(({ access }) => {
@@ -57,28 +63,36 @@ export function AppAccess({
         setLevels(new Map(access.map(({ botId, level }) => [botId, level])));
         setFailed(null);
       })
-      .catch((error: unknown) => shown && setFailed(refusalWords(error, redact)));
+      .catch((error: unknown) => {
+        if (!shown) return;
+        setLevels(null);
+        setFailed(refusalWords(error, redact));
+      });
     return () => {
       shown = false;
     };
-  }, [app.id, connected, connectedAt, client, send, redact]);
-  const choose = (botId: string, level: Level) => {
-    const was = levels?.get(botId) ?? "none";
-    if (level === was) return;
-    const put = (next: Level) => setLevels((now) => new Map(now).set(botId, next));
-    put(level);
-    send({
-      type: "setAppAccess",
-      appId: app.id,
-      botId,
-      level,
-      stamp: gatewayStamp(client.store.get().connection),
-    }).catch((error: unknown) => {
-      put(was);
+  }, [app.id, app.updatedAt, connected, connectedAt, client, send, redact, reads]);
+  const choose = async (botId: string, level: Level) => {
+    if (level === (levels?.get(botId) ?? "none")) return;
+    setSaving((ids) => [...ids, botId]);
+    try {
+      await send({
+        type: "setAppAccess",
+        appId: app.id,
+        botId,
+        level,
+        stamp: gatewayStamp(client.store.get().connection),
+      });
+      setLevels((now) => now && new Map(now).set(botId, level));
+      // A read started before the save may still have the previous choice.
+      setReads((n) => n + 1);
+    } catch (error) {
       Alert.alert(refusalWords(error, redact), undefined, undefined, {
         userInterfaceStyle: scheme,
       });
-    });
+    } finally {
+      setSaving((ids) => ids.filter((id) => id !== botId));
+    }
   };
   const owner = state.bots.find((bot) => bot.id === app.botId);
   const words = (text: string, color: "text" | "text-muted" = "text-muted") => (
@@ -99,50 +113,65 @@ export function AppAccess({
         </Name>
         <Button label={W.done} testID="app-access-done" onPress={onClose} />
       </ClockRow>
-      <Host style={{ flex: 1 }} colorScheme={scheme}>
-        <List
-          modifiers={[
-            listStyle("insetGrouped"),
-            scrollContentBackground("hidden"),
-            background(c.bg),
-          ]}
-        >
-          <Section
-            modifiers={[listRowBackground(c["bg-bubble"])]}
-            footer={
-              <UIText
-                modifiers={[font({ textStyle: "footnote" }), foregroundStyle(c["text-muted"])]}
-              >
-                {failed ?? W.whoWhy}
-              </UIText>
-            }
+      {!connected || !levels ? (
+        <View style={{ padding: S["space-4"], gap: S["space-3"] }}>
+          <Txt color="text-muted" accessibilityLiveRegion="polite">
+            {connected ? (failed ?? W.loading) : W.notConnected}
+          </Txt>
+          {connected && failed && (
+            <Button
+              testID="app-access-retry"
+              label={W.tryAgain}
+              onPress={() => setReads((n) => n + 1)}
+            />
+          )}
+        </View>
+      ) : (
+        <Host style={{ flex: 1 }} colorScheme={scheme}>
+          <List
+            modifiers={[
+              listStyle("insetGrouped"),
+              scrollContentBackground("hidden"),
+              background(c.bg),
+            ]}
           >
-            {owner && <LabeledContent label={redact(owner.name)}>{words(W.own)}</LabeledContent>}
-            {state.bots
-              .filter((bot) => bot.id !== app.botId)
-              .map((bot) => (
-                <Picker
-                  key={bot.id}
-                  testID={`app-access-${bot.id}`}
-                  label={redact(bot.name)}
-                  selection={levels?.get(bot.id) ?? "none"}
-                  onSelectionChange={(next) => next !== null && choose(bot.id, next as Level)}
-                  modifiers={[
-                    pickerStyle("menu"),
-                    disabled(!levels || !appRights(state).manage),
-                    tint(c["text-muted"]),
-                  ]}
+            <Section
+              modifiers={[listRowBackground(c["bg-bubble"])]}
+              footer={
+                <UIText
+                  modifiers={[font({ textStyle: "footnote" }), foregroundStyle(c["text-muted"])]}
                 >
-                  {LEVELS.map((level) => (
-                    <UIText key={level} modifiers={[tag(level)]}>
-                      {W.levels[level]}
-                    </UIText>
-                  ))}
-                </Picker>
-              ))}
-          </Section>
-        </List>
-      </Host>
+                  {W.whoWhy}
+                </UIText>
+              }
+            >
+              {owner && <LabeledContent label={redact(owner.name)}>{words(W.own)}</LabeledContent>}
+              {state.bots
+                .filter((bot) => bot.id !== app.botId)
+                .map((bot) => (
+                  <Picker
+                    key={bot.id}
+                    testID={`app-access-${bot.id}`}
+                    label={redact(bot.name)}
+                    selection={levels.get(bot.id) ?? "none"}
+                    onSelectionChange={(next) => next !== null && choose(bot.id, next as Level)}
+                    modifiers={[
+                      pickerStyle("menu"),
+                      disabled(saving.includes(bot.id) || !appRights(state).manage),
+                      tint(c["text-muted"]),
+                    ]}
+                  >
+                    {LEVELS.map((level) => (
+                      <UIText key={level} modifiers={[tag(level)]}>
+                        {W.levels[level]}
+                      </UIText>
+                    ))}
+                  </Picker>
+                ))}
+            </Section>
+          </List>
+        </Host>
+      )}
     </ScreenFrame>
   );
 }

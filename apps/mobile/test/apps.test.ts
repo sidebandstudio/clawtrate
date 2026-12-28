@@ -20,7 +20,7 @@ import { AppCard } from "../src/components/AppCard.tsx";
 import { OpenAppContext } from "../src/file-links.ts";
 import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
-import { memoryStorage, until } from "./fixtures/waits.ts";
+import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
 import { AppPage } from "../src/screens/AppPage.tsx";
 import { Apps } from "../src/screens/Apps.tsx";
@@ -176,7 +176,7 @@ describe("the list of apps", () => {
       expect.stringMatching(/^New, Otto · /),
       expect.stringMatching(/^Old, Otto · /),
     ]);
-    act(() => rows()[0]!.props.onPress());
+    act(() => rows()[0]!.props.onPress({ nativeEvent: {} }));
     expect(onOpen).toHaveBeenCalledWith("Reading");
   });
 
@@ -202,7 +202,7 @@ describe("the list of apps", () => {
       view.root
         .findAll(ofType("Button"))
         .find((b) => b.props.label === W.delete)!
-        .props.onPress(),
+        .props.onPress({ nativeEvent: {} }),
     );
     expect(actions.remove).toHaveBeenCalledWith(kept);
   });
@@ -221,7 +221,7 @@ describe("the list of apps", () => {
     await act(async () => view.unmount());
     await list(withApps([]), { actions: { ...actions, deleted: app("Workouts") } });
     expect(byId("apps-empty")).toEqual([]);
-    act(() => byId("app-undo")[0]!.props.onPress());
+    act(() => byId("app-undo")[0]!.props.onPress({ nativeEvent: {} }));
     expect(actions.undo).toHaveBeenCalledOnce();
   });
 });
@@ -246,6 +246,28 @@ describe("an app's page", () => {
       .findAll(ofType("ChatMenuButton"))
       .flatMap((button) => button.props.menu.rows.map((row: { title: string }) => row.title));
 
+  it("#6634: a disconnected preview still explains the copy and lets you leave it", async () => {
+    const apps = [app("Sets", { proposed: 2 })];
+    await page(withApps(apps));
+    await act(async () => byId("app-design-preview")[0]!.props.onPress({ nativeEvent: {} }));
+    const state = withApps(apps, { status: "reconnecting" });
+    const props = view.root.findByType(AppPage).props;
+    await act(async () =>
+      view.update(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(AppPage, { ...props, state }),
+        ),
+      ),
+    );
+    expect(JSON.stringify(view.toJSON())).toContain(W.tryingDesign);
+    expect(byId("app-design-use")).toHaveLength(0);
+    expect(byId("app-design-discard")).toHaveLength(0);
+    await act(async () => byId("app-design-preview")[0]!.props.onPress({ nativeEvent: {} }));
+    expect(byId("app-trial")).toHaveLength(0);
+  });
+
   it("#6634: its menu and Edit follow what the phone may do", async () => {
     await page(withApps([app("Workouts")]));
     expect(menu()).toEqual([W.pin, W.rename, W.who, W.delete]);
@@ -263,20 +285,49 @@ describe("an app's page", () => {
 
 describe("who can use an app", () => {
   const access = async () => {
-    send.mockImplementation(async (command) =>
-      command.type === "readApp" ? { access: [{ botId: pip.id, level: "read" }] } : undefined,
-    );
+    let level = "read";
+    send.mockImplementation(async (command) => {
+      if (command.type === "setAppAccess") level = command.level;
+      if (command.type === "readApp")
+        return { access: level === "none" ? [] : [{ botId: pip.id, level }] };
+    });
     const state = withApps([app("Workouts")]);
     await draw(state, createElement(AppAccess, { state, app: state.apps![0]!, onClose: () => {} }));
   };
   const picker = () => view.root.find(ofType("Picker"));
+
+  it("#6634: access shows no choices until a successful read, including after a retry", async () => {
+    const pending = deferred<unknown>();
+    send.mockReturnValueOnce(pending.promise);
+    await access();
+    expect(view.root.findAll(ofType("Picker"))).toHaveLength(0);
+    await act(async () => pending.reject(new Error("Could not read")));
+    expect(view.root.findAll(ofType("Picker"))).toHaveLength(0);
+    await act(async () => byId("app-access-retry")[0]!.props.onPress({ nativeEvent: {} }));
+    expect(picker().props.selection).toBe("read");
+  });
+
+  it("#6634: an older refusal cannot undo the last access choice", async () => {
+    await access();
+    const pending = deferred<unknown>();
+    send.mockReturnValueOnce(pending.promise);
+    await act(async () => {
+      picker().props.onSelectionChange("change");
+    });
+    expect(modifierOf(picker().props, "disabled")).toBe(true);
+    await act(async () => {
+      picker().props.onSelectionChange("none");
+    });
+    await act(async () => pending.reject(new Error("Rejected")));
+    expect(picker().props.selection).toBe("none");
+  });
 
   it("#6634: its own bot reads and changes it, and the others do what is chosen", async () => {
     await access();
     expect(view.root.find(ofType("LabeledContent")).props.label).toBe("Otto");
     expect(picker().props).toMatchObject({ label: "Pip", selection: "read" });
     await act(async () => picker().props.onSelectionChange("change"));
-    expect(send).toHaveBeenLastCalledWith({
+    expect(send).toHaveBeenNthCalledWith(2, {
       type: "setAppAccess",
       appId: "Workouts",
       botId: pip.id,
@@ -369,7 +420,7 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
     appId: "sets",
     inline: true,
   });
-  await act(async () => byId("app-card-save")[0]!.props.onPress());
+  await act(async () => byId("app-card-save")[0]!.props.onPress({ nativeEvent: {} }));
   expect(send).toHaveBeenCalledWith({
     type: "saveApp",
     appId: "sets",
@@ -380,6 +431,37 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
     view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, card())),
   );
   expect(byId("app-card-save")).toHaveLength(0);
-  act(() => byId("app-card-open")[0]!.props.onPress());
+  act(() => byId("app-card-open")[0]!.props.onPress({ nativeEvent: {} }));
   expect(open).toHaveBeenCalledWith("sets");
+});
+
+it("#6634: only an authoritative list removes a deleted app’s draft from memory and storage", async () => {
+  const keychain = memoryStorage();
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const open = createOpenApps(keychain, { store }, (async () => ({
+    records: [],
+    next: null,
+    changed: 0,
+  })) as Runtime["send"]);
+  const link = open.hold("sets");
+  const shared = await link.opened;
+  shared.keep([["name", "Squ"]]);
+  await until(() => !!keychain.data.get("engine.apps.")?.includes("Squ"));
+  store.set(withApps([], { status: "reconnecting" }));
+  expect(shared.values()).toEqual([["name", "Squ"]]);
+  store.set(withApps([]));
+  expect(shared.values()).toEqual([]);
+  await until(() => !keychain.data.get("engine.apps.")?.includes("Squ"));
+  link.release();
+  store.set(state);
+  const restored = open.hold("sets");
+  expect((await restored.opened).values()).toEqual([]);
+  restored.release();
+});
+
+it("#6634: deleting and reading an app describe entries", () => {
+  expect(W.deleteBody(1)).toContain("1 entry");
+  expect(W.deleteBody(6)).toContain("6 entries");
+  expect(W.notRead).toContain("entries");
 });

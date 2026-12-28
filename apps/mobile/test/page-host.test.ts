@@ -177,7 +177,7 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
   ]);
 });
 
-it("#6634: a page that fills its place is drawn larger with the text, at least 320 points wide, and focus doesn't zoom it", async () => {
+it("#6634: a page that fills its place is drawn larger with the text, at least 240 points wide, and focus doesn't zoom it", async () => {
   const { page, open, frames, viewport } = await host();
   open("chat-1");
   page.look(true, {}, 2);
@@ -188,7 +188,7 @@ it("#6634: a page that fills its place is drawn larger with the text, at least 3
   page.look(true, {}, 1.25);
   expect(frames[1]!.style).toEqual({ width: "320px", height: "640px", transform: "scale(1.25)" });
   page.look(true, {}, 3);
-  expect(frames[1]!.style.width).toBe("320px");
+  expect(frames[1]!.style.width).toBe("240px");
   page.look(true, {}, 0.8);
   expect(frames[1]!.style).toEqual({ width: "400px", height: "800px", transform: "" });
 });

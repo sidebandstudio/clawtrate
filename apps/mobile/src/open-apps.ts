@@ -40,12 +40,10 @@ type Opened = OpenApp & {
 };
 type Kept = Record<string, { writes?: string; drafts?: PageValues }>;
 
-function keptOf(stored: string | null, listed: ReadonlySet<string>): Kept {
+function keptOf(stored: string | null): Kept {
   const given: unknown = JSON.parse(stored ?? "{}");
   const kept: Kept = {};
   for (const [appId, each] of Object.entries((given ?? {}) as Kept)) {
-    // One removed on another device since: its words don't stay here.
-    if (!listed.has(appId)) continue;
     const drafts = pageValuesOf(each.drafts);
     kept[appId] = {
       ...(typeof each.writes === "string" && { writes: each.writes }),
@@ -70,9 +68,6 @@ export function createOpenApps(
   let forgotten = false;
   const stamp = () => gatewayStamp(client.store.get().connection);
   const here = () => client.store.get().connection.status === "connected";
-  client.store.subscribe(() => {
-    for (const session of sessions) session.follow(client.store.get());
-  });
 
   async function whenConnected<T>(read: () => Promise<T>): Promise<T> {
     for (;;) {
@@ -94,7 +89,11 @@ export function createOpenApps(
   /** Read once, with the engine there to say which apps it still has. */
   const read = () =>
     (reading ??= store.get(item).then(
-      (stored) => keptOf(stored, new Set(client.store.get().apps?.map(({ id }) => id))),
+      (stored) => {
+        loaded = keptOf(stored);
+        prune();
+        return loaded;
+      },
       (error: unknown) => {
         reading = null;
         throw error;
@@ -111,6 +110,32 @@ export function createOpenApps(
       // What the Keychain refuses still lives while the app runs.
       .catch(() => {});
   };
+
+  let loaded: Kept | undefined;
+  let listed: ReturnType<typeof client.store.get>["apps"];
+  function prune() {
+    if (forgotten || !loaded || !listed) return;
+    const live = new Set(listed.map(({ id }) => id));
+    for (const [id, mine] of Object.entries(loaded)) {
+      if (live.has(id)) continue;
+      shared.delete(id);
+      if (!mine.drafts && mine.writes) continue;
+      // The session keeps waiting entries for an app that can still be restored.
+      delete mine.drafts;
+      if (!mine.writes) delete loaded[id];
+      save(loaded);
+    }
+  }
+  function follow() {
+    const state = client.store.get();
+    for (const session of sessions) session.follow(state);
+    if (!here() || !state.apps || listed === state.apps || forgotten) return;
+    listed = state.apps;
+    if (loaded) prune();
+    else void read().catch(() => {});
+  }
+  client.store.subscribe(follow);
+  follow();
 
   const linkTo = (appId: string): AppLink => ({
     records: (after) =>
@@ -162,7 +187,7 @@ export function createOpenApps(
       values: () => (values ? session.values() : (mine.drafts ?? [])),
       keep(now) {
         const drafts = pageValuesOf(now);
-        if (values || trial || drafts === null) return;
+        if (values || trial || drafts === null || session.state.status === "closed") return;
         mine.drafts = drafts;
         save(kept);
       },

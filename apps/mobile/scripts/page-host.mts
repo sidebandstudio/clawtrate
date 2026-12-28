@@ -19,7 +19,7 @@ const sha = (script: string) => `'sha256-${createHash("sha256").update(script).d
 // when that one never started, with what it began with (packages/ui/src/work/page-values.ts).
 // Restart lets it go.
 // A page that fills its place follows the system's text size: it is drawn as many times larger as
-// the text is (`scale`), on a page at least 320 points wide, and its end scrolls clear of the
+// the text is (`scale`), on a page at least 240 points wide, and its end scrolls clear of the
 // home indicator (`inset`). Focus doesn't zoom it.
 const host = (frame: string, worker: string) => `(() => {
   const frameDocument = ${JSON.stringify(frame)};
@@ -34,7 +34,7 @@ const host = (frame: string, worker: string) => `(() => {
   let drawnScale;
   function fit() {
     if (!page.fills) return;
-    const scale = Math.max(1, Math.min(page.scale ?? 1, innerWidth / 320));
+    const scale = Math.max(1, Math.min(page.scale ?? 1, innerWidth / 240));
     view.style.width = innerWidth / scale + "px";
     view.style.height = innerHeight / scale + "px";
     view.style.transform = scale > 1 ? "scale(" + scale + ")" : "";
