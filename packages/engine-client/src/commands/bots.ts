@@ -470,6 +470,7 @@ export const BOT_COMMANDS = {
     const on = runsOn(client, command.account, command.provider);
     const model = modelOf(command.model);
     // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
+    // A bot that had none on that agent already gets none there: the person chooses (#6462).
     const starts = model === null && CHOICE_REQUIRED[on.agent];
     await client.command("bot.update", {
       ...{ botId, ...on, effort },

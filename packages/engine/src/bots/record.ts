@@ -1321,15 +1321,19 @@ function newOn(state: StateView, { events, effects }: Exclude<Decision, { refuse
       const { id, agent, model } = payload.bot as Bot;
       if (goes?.botId !== id || goes.worksOn === null) starts.push({ agent, model });
     }
-    if (kind !== "bot.set") continue;
+    if (kind !== "bot.set" && kind !== "bot.subscribed") continue;
     const row = state.bot(String(payload.botId));
     if (row === undefined || (goes ?? row).worksOn !== null) continue;
-    const set = payload.set as Payload;
+    const set = (kind === "bot.set" ? payload.set : payload) as Payload;
     const agent = set.agent ?? row.agent;
-    if (agent !== row.agent || goes !== undefined) {
-      const model = "model" in set ? (set.model as string | null) : row.model;
+    const model = "model" in set ? (set.model as string | null) : row.model;
+    // Chosen for it here on the agent it has, as after the computer it worked on was removed.
+    const given =
+      set.subscription !== undefined &&
+      (set.subscription !== row.subscription || !row.subscriptionChosen);
+    // One with no model starts on nothing there until the person chooses one.
+    if (agent !== row.agent || ((goes !== undefined || given) && model !== null))
       starts.push({ agent, model });
-    }
   }
   // An import's bots, before any of them is made. One already here keeps what it runs on.
   for (const { kind, payload } of effects) {
@@ -1787,8 +1791,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const subscription = there ? undefined : named;
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
       // on that one's own, as a new bot does, since a choice made elsewhere is no choice there. With
-      // none known, another agent's model goes too: it is none of this one's.
-      if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
+      // none known, another agent's model goes too: it is none of this one's. A bot of that agent
+      // with no model gets none by itself: the person chooses.
+      const hasNone = agent === row.agent && row.model === null;
+      if (
+        CHOICE_REQUIRED[agent] &&
+        subscription !== undefined &&
+        !("model" in payload) &&
+        !hasNone
+      ) {
         const starting = startingModel(state, subscription);
         if (starting !== null || agent !== row.agent) change.model = starting;
       }

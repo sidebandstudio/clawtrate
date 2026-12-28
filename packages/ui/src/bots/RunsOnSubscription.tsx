@@ -26,7 +26,7 @@ import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
-import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
+import { changedSince, movedEffort, reviewedStart, typedModel } from "./reviewed-start.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
@@ -40,7 +40,7 @@ import {
   signedOutLine,
   subscriptionGroups,
 } from "./runs-on-words.ts";
-import { effortFor, firstModel, stateWord } from "./words.ts";
+import { EFFORT_LABEL, effortFor, firstModel, levelWord, modelsOf, stateWord } from "./words.ts";
 
 /**
  * The line under a subscription: its program not on the computer, signed out, else its limit;
@@ -166,7 +166,8 @@ export function RunsOnSheet({
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
   // On OpenCode, the model decides who gets the bot's messages and what that costs: the one it is to
-  // start on is shown first, until the person chooses another. Only what is shown is sent.
+  // start on is shown first, until the person chooses another. So it is wherever a bot can't simply
+  // keep the model it has (`shownStart`). Only what is shown is sent.
   const [starting, setStarting] = useState<Starting | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const startsOn = accounts.accounts.find((each) => each.id === starting?.account) ?? null;
@@ -219,7 +220,7 @@ export function RunsOnSheet({
       effort: chose
         ? effortFor(rowFor(offered, account.provider, chose.model), chose.effort)
         : same
-          ? binding.effort
+          ? movedEffort(accounts, account, binding)
           : null,
     };
     const permissions = bot?.permissions === "ask" ? "ask" : "full";
@@ -272,6 +273,7 @@ export function RunsOnSheet({
               accounts={accounts}
               list={models}
               held={bot?.google?.choice}
+              choiceOnly={startsOn.provider === "opencode" || binding.modelChoice !== undefined}
               busy={moving !== null}
               admin={admin}
               onChange={setStarting}
@@ -305,6 +307,15 @@ export function RunsOnSheet({
                     const logo = engineAgentLogo(account.provider);
                     const current = chosen && account.id === binding.account;
                     const why = held(account);
+                    // What it moves with, on the agent it has: the press sends this very level.
+                    // Where its model is shown first, so is the level, there.
+                    const keeps =
+                      !current &&
+                      why === undefined &&
+                      account.provider === binding.provider &&
+                      shownStart(state, account, binding, bot?.google?.choice !== undefined) ===
+                        null;
+                    const thinks = keeps ? movedEffort(accounts, account, binding) : null;
                     return (
                       <li key={account.id}>
                         <button
@@ -338,6 +349,11 @@ export function RunsOnSheet({
                                 ) : (
                                   shown
                                 )}
+                              </span>
+                            )}
+                            {thinks && (
+                              <span className="b-choice-sub" data-testid="move-effort">
+                                {`${EFFORT_LABEL}: ${levelWord(thinks)}`}
                               </span>
                             )}
                             {why && <span className="b-choice-sub b-wrap">{why}</span>}
@@ -386,7 +402,8 @@ export function RunsOnSheet({
 /** The subscription the bot moves to, and the model and effort it is to start on there. */
 type Starting = {
   account: string;
-  model: string;
+  /** Null until the person chooses one: a bot with none gets none by itself. */
+  model: string | null;
   effort: string | null;
   typed?: boolean;
   /** What was said of its cost as it was shown: once that changes, the person chooses again. */
@@ -394,34 +411,50 @@ type Starting = {
 };
 
 /**
- * What a bot moved to OpenCode would start on, to be shown before it moves: its own model where that
- * is listed there too, which needs no showing (null), else OpenCode's pick by its whole id. Null as
- * well for any other agent, and while OpenCode lists nothing to show.
+ * What a bot would start on, where that is shown before it moves. Another agent's bot moved to
+ * OpenCode: OpenCode's pick, by its whole id. On the agent it has, as after the computer it worked
+ * on was removed, a bot keeps its model, which needs no showing (null), but for three: it has none,
+ * and its agent needs one chosen; it isn't listed there; or it is a free one nobody said yes to.
+ * Null as well for any other agent, and while there is nothing listed to show.
  */
 function shownStart(
-  { connection, accounts }: ClawtrateState,
+  state: ClawtrateState,
   account: GatewayAccount,
   binding: BotBinding,
   held: boolean,
 ): Starting | null {
-  if (connection.engine !== true || account.provider !== "opencode") return null;
-  const offered = withModelsOf(accounts, account.id);
-  const stays = account.provider === binding.provider;
-  if (stays && rowFor(offered, account.provider, binding.model)) return null;
-  const pick = stays ? binding.model : firstModel(offered, account.provider, false, held);
-  const model = rowFor(offered, account.provider, pick)?.startingModelId ?? pick;
+  const { connection, accounts } = state;
+  const { id, provider } = account;
+  const stays = provider === binding.provider;
+  if (connection.engine !== true || (provider !== "opencode" && !stays)) return null;
+  const offered = withModelsOf(accounts, id);
+  const own = rowFor(offered, provider, binding.model);
+  const { effort } = binding;
+  const lists = modelsOf(offered, provider).some((each) => each.id !== DEFAULT_MODEL);
+  if (stays && (binding.model === null || binding.model === DEFAULT_MODEL))
+    return lists && binding.modelChoice !== undefined
+      ? { account: id, model: null, effort, note: undefined }
+      : null;
+  if (stays && !(held && own?.noGoogle)) {
+    if (own ? !waitsForFreeModels(state, own) : !lists && binding.modelChoice === undefined)
+      return null;
+    return { account: id, model: binding.model, effort, note: own?.note };
+  }
+  const pick = firstModel(offered, provider, false, held);
+  const model = rowFor(offered, provider, pick)?.startingModelId ?? pick;
   if (model === null || model === DEFAULT_MODEL) return null;
-  const note = rowFor(offered, account.provider, model)?.note;
-  return { account: account.id, model, effort: stays ? binding.effort : null, note };
+  const note = rowFor(offered, provider, model)?.note;
+  return { account: id, model, effort: stays ? effort : null, note };
 }
 
-/** On OpenCode, the model the bot starts on: an Owner says yes to the free one, or another is chosen. */
+/** The model the bot starts on: an Owner says yes to a free one of OpenCode's, or another is chosen. */
 function StartingModel({
   starting,
   account,
   accounts,
   list,
   held,
+  choiceOnly,
   busy,
   admin,
   onChange,
@@ -435,6 +468,8 @@ function StartingModel({
   list: ReturnType<typeof useModelList>;
   /** Why the bot can't have a model marked `noGoogle`. */
   held: string | undefined;
+  /** The agent runs only on a model chosen: its own pick isn't offered. */
+  choiceOnly: boolean;
   busy: boolean;
   admin: boolean;
   onChange: (next: Starting) => void;
@@ -450,7 +485,8 @@ function StartingModel({
   const written = starting.typed && !listed ? typedModel(provider, starting.model) : undefined;
   const row = listed ?? written;
   const waits = waitsForFreeModels(state, row);
-  const gone = !starting.typed && accounts.modelsStatus === "ready" && !row?.available;
+  const none = starting.model === null;
+  const gone = !none && !starting.typed && accounts.modelsStatus === "ready" && !row?.available;
   const costs = !gone && row !== undefined && row.note !== starting.note;
   const live = admin && connection.status === "connected";
   return (
@@ -458,7 +494,7 @@ function StartingModel({
       <h4 className="b-group">{W.startsOn(agentName(account))}</h4>
       <ModelPair
         accounts={offered}
-        choiceOnly
+        choiceOnly={choiceOnly}
         provider={provider}
         list={list}
         model={starting.model}
@@ -479,7 +515,7 @@ function StartingModel({
       />
       {gone && (
         <p className="b-field-error" role="status">
-          OpenCode no longer lists this model. Choose another model.
+          {`${agentName(account)} no longer lists this model. Choose another model.`}
         </p>
       )}
       {costs && (
@@ -508,7 +544,7 @@ function StartingModel({
           className="button"
           data-variant="primary"
           data-testid="runs-on-move"
-          disabled={!live || busy || waits || gone || costs}
+          disabled={!live || busy || none || waits || gone || costs}
           onClick={onMove}
         >
           {W.move}

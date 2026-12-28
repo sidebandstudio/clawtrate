@@ -71,12 +71,17 @@ export function reviewedChange(
     return "Whether the bot asks before changes was changed since.";
   // A named subscription with no list of its own runs on its agent's.
   const own = state.subscriptionState(subscription.id)?.models;
-  const { models } = shownList(own ?? state.subscriptionState(agent)?.models, null);
+  const { models, modelsListed } = shownList(own ?? state.subscriptionState(agent)?.models, null);
   const listed = models.find((each) => (model === null ? each.isDefault : each.id === model));
   if (model === null) {
     // Only an agent that needs none chosen starts on its own pick, whichever that is by then.
     if (CHOICE_REQUIRED[agent] && models.length > 0) return `${name} lists its models now.`;
-  } else if (listed === undefined && reviewed.unlisted !== true)
+  } else if (
+    listed === undefined &&
+    reviewed.unlisted !== true &&
+    // With no list ever read, an agent that needs no model chosen has said none is gone.
+    (modelsListed || CHOICE_REQUIRED[agent])
+  )
     return `${name} no longer lists ${model}.`;
   else {
     const now =

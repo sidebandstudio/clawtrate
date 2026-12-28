@@ -3,6 +3,7 @@
 // or changes, and the engine holds the bot to what was seen, or makes and moves none and says what
 // changed. The choice is the app's own, over the bridge's own check, to a real engine with a
 // scripted OpenCode and a made-up OpenClaw home. No agent is asked anything.
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type AgentModel } from "@clawtrate/agents";
 import { parseBridgeCommand, type ReviewedStart } from "@clawtrate/core";
 import { REVIEW_AGAIN } from "@clawtrate/engine/wire";
@@ -25,8 +26,9 @@ type Look = { signedIn: boolean; models: AgentModel[] };
 const HOWS = ["Create", "Move", "import"] as const;
 type How = (typeof HOWS)[number];
 
-async function set(how: How) {
+async function set(how: How, codex: AgentModel[] = []) {
   let look: Look = { signedIn: true, models: LISTED };
+  let codexLists = codex;
   const made = makeHome();
   const adapter = (kind: string): AgentAdapter => {
     const scripted = new ScriptedAgent({
@@ -36,7 +38,12 @@ async function set(how: How) {
     return {
       kind,
       capabilities: () => scripted.capabilities(),
-      look: async () => ({ found: true, ...(kind === "opencode" ? look : { signedIn: true }) }),
+      look: async () => ({
+        found: true,
+        ...(kind === "opencode"
+          ? look
+          : { signedIn: true, ...(codexLists.length > 0 && { models: codexLists }) }),
+      }),
       openSession: () => Promise.reject(new Error("Nothing is asked of an agent here.")),
     };
   };
@@ -102,8 +109,19 @@ async function set(how: How) {
       look = { ...look, ...next };
       await me.client.call("agents.look", { fresh: true });
     },
-    restart: async (next: Partial<Look>) => {
+    /** Codex lists `next`, as a look finds it. */
+    codexTurn: async (next: AgentModel[]) => {
+      codexLists = next;
+      await me.client.call("agents.look", { fresh: true });
+    },
+    /** `record`: what is done to the engine's record while it is closed. */
+    restart: async (next: Partial<Look>, record?: (db: DatabaseSync) => void) => {
       await on.close();
+      if (record) {
+        const db = new DatabaseSync(`${on.home}/record.sqlite`);
+        record(db);
+        db.close();
+      }
       look = { ...look, ...next };
       on = await engine([], { ...options, home: on.home });
       await join();
@@ -217,4 +235,100 @@ it("#6462: a typed model of OpenCode's own is one whose price isn't said, and wa
   expect(await at.go(typed)).toBeUndefined();
   await until(at.me().client, () => at.runs().length === 1);
   expect(at.runs()).toEqual(["opencode/typed null"]);
+});
+
+describe("#6462: a bot given a subscription of the agent it has", () => {
+  const own = "opencode/large";
+  const free = [model(own, { isDefault: true, efforts: [], free: true })];
+
+  /** The bot on OpenCode as the computer it worked on was removed: none chosen here, `kept` its model. */
+  const back = async (kept: string | null) => {
+    const at = await set("Move");
+    await at.restart({ models: free }, (db) =>
+      db
+        .prepare(
+          `UPDATE bots SET agent = 'opencode', subscription = 'opencode', subscription_chosen = 0,
+             model = ?, effort = NULL WHERE id = ?`,
+        )
+        .run(kept, at.botId),
+    );
+    const { client } = at.me();
+    await until(client, (state) => state.accounts.models.some((each) => each.id === own));
+    return at;
+  };
+
+  const waits = (at: Awaited<ReturnType<typeof set>>) => () =>
+    at.me().client.state.bots.find((each) => each.id === at.botId)?.needsSubscription;
+
+  it.each([
+    ["no model", null],
+    ["the free model it had", own],
+  ])("#6462: with %s, a free one waits for the owner's yes", async (_, kept) => {
+    const at = await back(kept);
+    const seen = reviewedStart(at.me().client.state, {
+      ...{ account: "opencode:opencode", provider: "opencode", model: own },
+      ...{ effort: null, permissions: "ask" },
+    })!;
+    expect(seen).toMatchObject({ model: own, note: expect.stringContaining("Free") });
+    const waiting = waits(at);
+    expect(await at.go(seen)).toContain("needs the owner's yes first");
+    expect(waiting()).toBe(true);
+    await at.me().client.command("settings.set", { freeModels: true });
+    expect(await at.go(seen)).toBeUndefined();
+    await until(at.me().client, () => waiting() === undefined);
+    expect(at.runs()).toEqual([`${own} null`]);
+  });
+
+  it("#6462: with no model and none named, as an app from before sends, it gets none", async () => {
+    const at = await back(null);
+    const to = { agent: "opencode", subscription: "opencode", effort: null };
+    await at.me().client.command("bot.update", { botId: at.botId, ...to });
+    const waiting = waits(at);
+    await until(at.me().client, () => waiting() === undefined);
+    expect(at.runs()).toEqual(["default null"]);
+    expect(at.me().client.state.accounts.bindings[0]).toMatchObject({ modelChoice: "needed" });
+  });
+});
+
+describe("#6462: a Codex model its list doesn't have", () => {
+  const chosen = (at: Awaited<ReturnType<typeof set>>, id: string, typed?: true) =>
+    reviewedStart(at.me().client.state, {
+      ...{ account: "codex:codex", provider: "codex", model: id, effort: null },
+      ...{ permissions: "ask", ...(typed && { typed }) },
+    })!;
+  const codexModels = (at: Awaited<ReturnType<typeof set>>) =>
+    at.me().client.state.accounts.models.filter((each) => each.provider === "codex");
+
+  it("#6462: one that was listed is refused by name once it is gone, before or after the app knows", async () => {
+    const at = await set("Create", [model("gpt-a", { isDefault: true }), model("gpt-b")]);
+    await until(at.me().client, () => codexModels(at).some((each) => each.id === "gpt-b"));
+    const before = chosen(at, "gpt-b");
+    await at.codexTurn([model("gpt-a", { isDefault: true })]);
+    await until(at.me().client, () => !codexModels(at).some((each) => each.id === "gpt-b"));
+    const after = chosen(at, "gpt-b");
+    for (const seen of [before, after]) {
+      expect(seen).not.toHaveProperty("unlisted");
+      expect(await at.go(seen)).toContain(`Codex no longer lists gpt-b. ${REVIEW_AGAIN}`);
+    }
+    expect(at.me().client.state.bots).toEqual([]);
+  });
+
+  it("#6462: one the person typed is kept as typed", async () => {
+    const at = await set("Create", [model("gpt-a", { isDefault: true })]);
+    await until(at.me().client, () => codexModels(at).some((each) => each.id === "gpt-a"));
+    const seen = chosen(at, "gpt-typed", true);
+    expect(seen).toMatchObject({ model: "gpt-typed", unlisted: true });
+    expect(await at.go(seen)).toBeUndefined();
+    const { client } = at.me();
+    await until(client, (state) => state.accounts.bindings.length === 1);
+    expect(client.state.accounts.bindings[0]).toMatchObject({
+      provider: "codex",
+      model: seen.model,
+    });
+  });
+
+  it("#6462: nothing is said to be gone while Codex has listed none", async () => {
+    const at = await set("Create");
+    expect(await at.go(chosen(at, "gpt-a"))).toBeUndefined();
+  });
 });

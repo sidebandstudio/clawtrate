@@ -7,13 +7,13 @@
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
-import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useState, type ReactNode, type RefObject } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
-import { reviewedStart } from "./reviewed-start.ts";
+import { changedSince, movedEffort, reviewedStart } from "./reviewed-start.ts";
 import {
   carryOnWith,
   RUNS_ON_WORDS as W,
@@ -21,6 +21,7 @@ import {
   untilWords,
   type usedUpOf,
 } from "./runs-on-words.ts";
+import { EFFORT_LABEL, levelWord } from "./words.ts";
 
 /** The longest a timer can wait: past it, it fires at once. */
 export const MAX_WAIT_MS = 2 ** 31 - 1;
@@ -185,7 +186,10 @@ export function UsedUp({
   const canRetry = live && retry !== null && movedTo !== undefined;
   const other =
     live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
-  // One write: the Runs on sheet's move, the bot's model and effort kept.
+  // The level it moves with is said beside the press, which sends that one.
+  const effort = other === undefined ? null : movedEffort(accounts, other, binding);
+  const effortId = useId();
+  // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
     setMoving(true);
@@ -200,7 +204,7 @@ export function UsedUp({
             { connection, accounts },
             {
               ...to,
-              effort: binding.effort,
+              effort,
               permissions: bot?.permissions === "ask" ? "ask" : "full",
             },
           );
@@ -209,12 +213,13 @@ export function UsedUp({
         type: "changeBotAccount",
         botId: binding.botId,
         ...to,
-        effort: binding.effort,
+        effort,
         ...(reviewed && { reviewed }),
         stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
       });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      const said = failure instanceof Error ? failure.message : String(failure);
+      setError(changedSince(said) ?? said);
     } finally {
       setMoving(false);
     }
@@ -241,6 +246,12 @@ export function UsedUp({
       )}
       {movedTo === undefined && atReset && (
         <WaitsForReset atReset={atReset} now={now} className="fr-line" />
+      )}
+      {other && effort && (
+        <p className="fr-line" id={effortId}>
+          {`${providerName(other, accounts.accounts)} · `}
+          <span data-testid="move-effort">{`${EFFORT_LABEL}: ${levelWord(effort)}`}</span>
+        </p>
       )}
       {canRetry && retry.atLimit}
       {runNow?.under}
@@ -282,6 +293,7 @@ export function UsedUp({
                 data-size="sm"
                 {...(atReset === null && { "data-variant": "primary" })}
                 data-testid="move-to"
+                aria-describedby={effort ? effortId : undefined}
                 disabled={moving}
                 onClick={() => void move()}
               >

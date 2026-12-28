@@ -6,13 +6,15 @@ import { freeModelLine } from "@clawtrate/agents/opencode-free";
 import {
   DEFAULT_MODEL,
   withModelsOf,
+  type AccountsState,
   type CatalogModel,
   type ClawtrateState,
   type EngineAgentKind,
+  type GatewayAccount,
   type ReviewedStart,
 } from "@clawtrate/core";
 import { refusalWords } from "../live.ts";
-import { modelsOf } from "./words.ts";
+import { effortFor, modelsOf } from "./words.ts";
 
 /** Ends each of the engine's refusals of a choice that is gone or changed (held equal by a test). */
 export const REVIEW_AGAIN = "Look again before you choose.";
@@ -29,6 +31,25 @@ export function typedModel(provider: string | null, model: string | null) {
     ...{ levels: [], defaultLevel: null },
   };
   return row;
+}
+
+/**
+ * How hard a bot thinks once it is moved to `account`, of the agent it has, with its model kept:
+ * the level shown beside the press, and the one it sends. The bot's own where that subscription's
+ * model takes it, else the one the effort menu shows there. With no models known there, nothing
+ * says that its own is gone.
+ */
+export function movedEffort(
+  accounts: AccountsState,
+  account: GatewayAccount,
+  { model, effort }: { model: string | null; effort: string | null },
+): string | null {
+  const rows = modelsOf(withModelsOf(accounts, account.id), account.provider);
+  if (rows.every((each) => each.id === DEFAULT_MODEL && each.levels.length === 0)) return effort;
+  return effortFor(
+    rows.find((each) => each.id === model),
+    effort,
+  );
 }
 
 /** What is on screen for a bot: `typed` where the person wrote a model the list doesn't have. */
@@ -51,8 +72,8 @@ export function reviewedStart(
   // An agent's own pick, where it needs one chosen, is the model that pick is as this is read.
   const exact = rows.find((each) => each.id === model)?.startingModelId ?? model;
   const listed = rows.find((each) => each.id === exact);
-  // Off its list and not typed, a model of OpenCode's is one it no longer has.
-  const unlisted = listed === undefined && (typed === true || provider !== "opencode");
+  // Off its list and not typed, a model is one its agent no longer has: the engine says so.
+  const unlisted = listed === undefined && typed === true;
   const note = (listed ?? (unlisted ? typedModel(provider, exact) : undefined))?.note;
   const none = exact === DEFAULT_MODEL;
   return {
