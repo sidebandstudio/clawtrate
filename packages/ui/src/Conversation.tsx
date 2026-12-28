@@ -1,3 +1,4 @@
+import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
@@ -2526,7 +2527,7 @@ export function Conversation({
   onOpenPanel: () => void;
   onBack: () => void;
   /** The chat is with an open app, not a place of its own: its bar closes it. */
-  beside?: { id: string; close: () => void } | undefined;
+  beside?: { id: string; close: () => void; over: boolean } | undefined;
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
@@ -3419,7 +3420,9 @@ export function Conversation({
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           <ServiceWaitsContext.Provider value={serviceWaits}>
-            <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+            <BesideAppContext.Provider value={beside && !beside.over ? beside.id : null}>
+              <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+            </BesideAppContext.Provider>
           </ServiceWaitsContext.Provider>
           {connection.engine && (
             <WaitingSends

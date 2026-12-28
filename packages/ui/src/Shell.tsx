@@ -1671,7 +1671,9 @@ export function Shell({
   const goThrough = (direction: -1 | 1): boolean => {
     const exists = (place: Place) => {
       if ("app" in place)
-        return state.apps?.some(({ id }) => place.app === null || id === place.app) === true;
+        return place.app === null
+          ? state.connection.apps === true
+          : state.apps?.some(({ id }) => id === place.app) === true;
       const { botId, key } = place;
       if (!selection.listed.some((each) => each.id === botId)) return false;
       const tasks = state.tasksByBot[botId];
@@ -3045,7 +3047,7 @@ export function Shell({
                                 onBack={backToList}
                                 beside={
                                   apps?.chat && apps.app
-                                    ? { id: apps.app, close: closeAppChat }
+                                    ? { id: apps.app, close: closeAppChat, over: appChatOver }
                                     : undefined
                                 }
                                 onReload={reload}
