@@ -39,7 +39,8 @@
     }
     return values;
   };
-  // What a page opened as an app asks of its records (#6634): 1 to 100 changes, each rebuilt from the
+  const MAX_APP_OPS = 50;
+  // What a page opened as an app asks of its records (#6634): each change rebuilt from the
   // fields its kind has, its values plain and short. Null is anything else. The host checks it all
   // again (packages/core/src/app-session.ts), and says which app it is.
   const appWriteOf = (write) => {
@@ -55,7 +56,7 @@
       return entries.length <= 40 && entries.every(fits) ? Object.fromEntries(entries) : null;
     };
     const name = (value) => typeof value === "string" && value.length > 0 && value.length <= 64;
-    if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > 100) return null;
+    if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > MAX_APP_OPS) return null;
     const ops = [];
     for (const each of write.ops) {
       const { op, id, collection } = each ?? {};

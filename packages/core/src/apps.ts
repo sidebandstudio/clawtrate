@@ -16,7 +16,7 @@ export const APP_TEXT_MAX_CHARS = 4_000;
 export const MAX_APP_RECORD_BYTES = 16 * 1024;
 export const MAX_APP_RECORDS = 20_000;
 /** The most changes one write makes, all or none of them. */
-export const MAX_APP_OPS = 100;
+export const MAX_APP_OPS = 50;
 export const MAX_APP_VERSIONS = 50;
 /** The most records an app is sent at once; an engine may send fewer. */
 export const APP_RECORDS_PAGE = 200;

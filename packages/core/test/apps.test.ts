@@ -22,9 +22,11 @@ describe("apps", () => {
     ];
     const write = { type: "writeApp", appId: "app-1", writeId: "w1", ops, stamp };
     expect(parseBridgeCommand(write)).toEqual(write);
+    const full = Array.from({ length: MAX_APP_OPS }, (_, n) => ({ ...add, id: `r${n}` }));
+    expect(appOpsOf(full)).toEqual(full);
     const refused: unknown[] = [
       [],
-      Array.from({ length: MAX_APP_OPS + 1 }, (_, n) => ({ ...add, id: `r${n}` })),
+      [...full, { ...add, id: "extra" }],
       [{ ...add, op: "drop" }],
       [{ ...add, id: "" }],
       [{ ...add, id: "a\nb" }],

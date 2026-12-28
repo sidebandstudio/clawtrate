@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAppSession,
   initialState,
+  MAX_APP_OPS,
   type AppChangesRead,
   type AppLink,
   type AppOp,
@@ -252,6 +253,21 @@ describe("the records of an open app", () => {
     expect(here.reps()).toEqual([5]);
   });
 
+  it("#6634: a version adding a field during the first read reloads older entries with its default", async () => {
+    const { engine, link } = fakeEngine({ a: { reps: 1 } });
+    engine.next.changes = async () => {
+      const record = engine.records.get("a")!;
+      engine.records.set("a", { ...record, values: { reps: 1, unit: "kg" } });
+      return { reset: true };
+    };
+    const session = createAppSession({ appId: "app", gatewayId: "g", link });
+    const here = page(session);
+    session.follow(known(1));
+    await settled();
+    expect(session.state.status).toBe("ready");
+    expect(here.seen.items.get("a")!.values).toEqual({ reps: 1, unit: "kg" });
+  });
+
   it("#6634: records that didn't load are read again by the person, or on the next connection", async () => {
     const { engine, link } = fakeEngine({ a: { reps: 1 } });
     const session = createAppSession({ appId: "app", gatewayId: "g", link });
@@ -390,9 +406,11 @@ describe("what a page writes", () => {
     engine.next.write = () => Promise.resolve({ outcome: "refused", why: "Give its reps." });
     here.write(add(null));
     await settled();
+    expect(session.state).toMatchObject({ unsaved: 1, why: "Give its reps." });
     session.retry();
     await settled();
     const ids = engine.writes.map(({ change }) => "ops" in change && change.ops[0]!.id);
+    expect(engine.writes[0]!.id).not.toBe(engine.writes[1]!.id);
     expect(ids[0]).toBe(ids[1]);
     expect(engine.records.size).toBe(1);
   });
@@ -569,7 +587,7 @@ describe("what a page writes", () => {
       [{ op: "add", collection: "sets", values: { note: "n".repeat(4_001) } }],
       [{ op: "add", collection: "sets", values: { deep: {} } }],
       [{ op: "update", id: "a", set: null }],
-      Array.from({ length: 101 }, () => add(1)),
+      Array.from({ length: MAX_APP_OPS + 1 }, () => add(1)),
     ];
     refused.forEach((ops) => expect(here.seen.replies.has(here.write(...ops))).toBe(true));
     for (const appWrite of [null, 7, { ops: [add(1)] }, { n: "1", ops: [add(1)] }])
