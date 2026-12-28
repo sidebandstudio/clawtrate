@@ -10,7 +10,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MissedRunLine } from "../src/EngineLine.tsx";
@@ -75,7 +75,12 @@ const click = (node: Instance, detail = 1) => {
   if (!node.props.disabled) (node.props.onClick as (event: unknown) => void)(event);
 };
 
-async function drawn(more: Partial<ClawtrateState> = {}, failedCard = false) {
+async function drawn(
+  more: Partial<ClawtrateState> = {},
+  failedCard = false,
+  /** The card's element, where a test has a keyboard. */
+  cardNode?: object,
+) {
   let state = {
     ...initialState,
     connection,
@@ -132,10 +137,10 @@ async function drawn(more: Partial<ClawtrateState> = {}, failedCard = false) {
   let tree!: Renderer;
   await act(async () => {
     tree = create(element(), {
-      createNodeMock: ({ props }: { props: Record<string, unknown> }) => ({
-        focus: () => focused.push(props["data-testid"]),
-        querySelector: () => null,
-      }),
+      createNodeMock: ({ props }: { props: Record<string, unknown> }) =>
+        cardNode && props["data-testid"] === "run-review"
+          ? cardNode
+          : { focus: () => focused.push(props["data-testid"]), querySelector: () => null },
     });
   });
   const part = (id: string) =>
@@ -148,6 +153,7 @@ async function drawn(more: Partial<ClawtrateState> = {}, failedCard = false) {
   return {
     ...{ reads, runs, others, opened, focused, said, button },
     buttons: () => tree.root.findAll((node) => node.type === "button"),
+    card: () => part("run-review"),
     status: () => part("run-review")?.props["data-status"],
     notice: () => part("missed-run-note"),
     all: () =>
@@ -571,4 +577,111 @@ it("#6501: a failed run's Run now reads nothing first and sends what it did", as
   await view.press();
   const { runGuard: _, ...plain } = runs;
   expect(view.runs.map(({ command }) => command)).toEqual([plain]);
+});
+
+/**
+ * The page's one keyboard, over the drawn card: "card", a button's `data-place`, or "draft", which
+ * is elsewhere. A button that goes leaves it on the page's body with no word of that, as a browser does.
+ */
+async function withKeyboard() {
+  const body = document.body;
+  type At = { dataset: { place?: string }; focus(): void };
+  let at: object = body;
+  const drawnAt = (place: string) =>
+    view.buttons().some(({ props }) => props["data-place"] === place);
+  const now = () => {
+    const place = (at as Partial<At>).dataset?.place;
+    return place !== undefined && !drawnAt(place) ? body : at;
+  };
+  const moveTo = (next: object): void => {
+    const from = now();
+    if (from === next) return;
+    type Hears = (event: object) => void;
+    const heard = view.card()?.props as { onFocus?: Hears; onBlur?: Hears };
+    const inside = (one: object) => one !== body && one !== draft;
+    at = body;
+    if (inside(from)) heard.onBlur?.({ target: from });
+    at = next;
+    if (inside(next)) heard.onFocus?.({ target: next });
+  };
+  const button = (place: string): At => {
+    const made: At = { dataset: { place }, focus: () => moveTo(made) };
+    return made;
+  };
+  const draft = {};
+  const card: At & { querySelector(selector: string): At | null } = {
+    dataset: {},
+    focus: () => moveTo(card),
+    querySelector(selector) {
+      const place = /data-place="(\w+)"/u.exec(selector)![1]!;
+      return drawnAt(place) ? button(place) : null;
+    },
+  };
+  Object.defineProperty(document, "activeElement", { configurable: true, get: now });
+  onTestFinished(() => {
+    Object.defineProperty(document, "activeElement", {
+      ...{ configurable: true, writable: true, value: null },
+    });
+  });
+  const view = await drawn({}, false, card);
+  return {
+    ...view,
+    keyboard: () => {
+      const one = now();
+      if (one === body) return "nowhere";
+      return one === draft ? "draft" : ((one as At).dataset.place ?? "card");
+    },
+    goes: (to: "draft" | "review" | "again") =>
+      act(async () => moveTo(to === "draft" ? draft : button(to))),
+  };
+}
+const C = "c".repeat(64);
+
+it("#6501: the keyboard is on Review again once the routine was read again, and never on Run now", async () => {
+  const view = await withKeyboard();
+  await view.detail();
+  await view.list({ text: "Count green pots only.", change: "c2" });
+  await view.detail({ text: "Count green pots only.", runGuard: B });
+  await view.goes("review");
+  // It changes once more. Until that is read, nothing of either instruction stands there.
+  await view.list({ text: "Count red pots only.", change: "c3" });
+  expect([view.status(), view.keyboard(), view.buttons().length]).toEqual(["checking", "card", 0]);
+  expect(view.all()).not.toMatch(/green|blue/u);
+  await view.detail({ text: "Count red pots only.", runGuard: C });
+  expect([view.status(), view.keyboard()]).toEqual(["held", "review"]);
+  expect(view.said("run-review-text")).toBeNull();
+  await view.press("Review");
+  expect(view.said("run-review-text")).toBe("Count red pots only.");
+  expect(view.keyboard()).toBe("card");
+  expect(view.runs).toEqual([]);
+});
+
+it("#6501: Check again has the keyboard again when it is still needed, and else the card has it", async () => {
+  const view = await withKeyboard();
+  await act(async () => view.reads.at(-1)!.fail(new Error("No answer.")));
+  await view.goes("again");
+  await view.press("Check again");
+  expect([view.status(), view.keyboard()]).toEqual(["checking", "card"]);
+  await act(async () => view.reads.at(-1)!.fail(new Error("No answer.")));
+  expect(view.keyboard()).toBe("again");
+  await view.press("Check again");
+  await view.detail();
+  expect(view.button("Check again")).toBeUndefined();
+  expect(view.keyboard()).toBe("card");
+});
+
+it("#6501: whoever went back to the draft while the routine was read again stays there", async () => {
+  const view = await withKeyboard();
+  await view.detail();
+  await view.list({ text: "Count green pots only.", change: "c2" });
+  await view.detail({ text: "Count green pots only.", runGuard: B });
+  await view.goes("review");
+  await view.list({ text: "Count red pots only.", change: "c3" });
+  await view.goes("draft");
+  await view.detail({ text: "Count red pots only.", runGuard: C });
+  expect([view.status(), view.keyboard()]).toEqual(["held", "draft"]);
+  // Nor does one more reading call it back.
+  await view.list({ text: "Count pink pots only.", change: "c4" });
+  await view.detail({ text: "Count pink pots only.", runGuard: "d".repeat(64) });
+  expect(view.keyboard()).toBe("draft");
 });

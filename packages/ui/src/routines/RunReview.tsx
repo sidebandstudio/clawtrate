@@ -2,7 +2,7 @@
 // its whole instruction and where it runs. The line can be older than an edit. Each read comes with
 // the engine's guard for exactly what it gave, and a run is only ever started with that guard.
 import { isRoutineRunGuard, type ConnectionState, type Routine, type Task } from "@clawtrate/core";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type FocusEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
 import { useKeyedRead } from "./read.ts";
 import { RUN_REVIEW as W } from "./words.ts";
@@ -99,16 +99,29 @@ export function RunReviewCard({
   onAgain: () => void;
 }) {
   const card = useRef<HTMLDivElement>(null);
-  // Shown by its button, which goes: the keyboard goes to what it showed, and not to Run now.
-  const asked = useRef(false);
+  // The button someone was on, until they go elsewhere. It goes while the routine is read again, and
+  // the card has the keyboard until it is back. Nothing brings the keyboard to Run now.
+  const place = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!asked.current || !card.current) return;
-    asked.current = false;
-    card.current.focus({ preventScroll: true });
+    const at = document.activeElement;
+    if (!place.current || !card.current) return;
+    if (at && at !== document.body && at !== card.current) return;
+    const back = card.current.querySelector<HTMLElement>(`[data-place="${place.current}"]`);
+    (back ?? card.current).focus({ preventScroll: true });
   });
+  const keeps = {
+    ...{ ref: card, tabIndex: -1, className: "run-review", "data-testid": "run-review" },
+    onFocus({ target }: FocusEvent<HTMLDivElement>) {
+      if (target !== card.current) place.current = target.dataset.place;
+    },
+    onBlur({ target }: FocusEvent<HTMLDivElement>) {
+      // With the window left, the button still has it.
+      if (document.activeElement !== target) place.current = undefined;
+    },
+  };
   if (review.status !== "ready")
     return (
-      <div className="run-review" data-testid="run-review" data-status={review.status}>
+      <div {...keeps} data-status={review.status}>
         <p className="run-review-said" role="status">
           {review.status === "checking"
             ? W.checking
@@ -117,7 +130,13 @@ export function RunReviewCard({
               : review.why}
         </p>
         {review.status !== "checking" && (
-          <button type="button" className="button" data-size="sm" onClick={onAgain}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-place="again"
+            onClick={onAgain}
+          >
             Check again
           </button>
         )}
@@ -125,7 +144,7 @@ export function RunReviewCard({
     );
   if (held !== null)
     return (
-      <div className="run-review" data-testid="run-review" data-status="held">
+      <div {...keeps} data-status="held">
         <p
           className={held === "refused" ? "r-hint r-run-note" : "run-review-said"}
           role="status"
@@ -138,8 +157,10 @@ export function RunReviewCard({
           type="button"
           className="button"
           data-size="sm"
+          data-place="review"
           onClick={() => {
-            asked.current = true;
+            // Its button goes: the keyboard goes to what it shows.
+            place.current = "shown";
             onReveal();
           }}
         >
@@ -149,15 +170,7 @@ export function RunReviewCard({
     );
   const { routine } = review;
   return (
-    <div
-      ref={card}
-      tabIndex={-1}
-      className="run-review"
-      role="group"
-      aria-label={W.label(routine.name)}
-      data-testid="run-review"
-      data-status="ready"
-    >
+    <div {...keeps} role="group" aria-label={W.label(routine.name)} data-status="ready">
       <p className="run-review-name" data-testid="run-review-name">
         {routine.name}
       </p>
