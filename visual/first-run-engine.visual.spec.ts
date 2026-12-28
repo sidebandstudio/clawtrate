@@ -174,7 +174,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "ready", size.name);
     });
 
-    test("#6516: a Cancel the engine doesn't confirm says so, with Check again and Cancel", async ({
+    test("a Cancel the engine doesn't confirm says so, with Check again and Cancel", async ({
       page,
     }) => {
       await firstRun(page, [row("claude", "not-signed-in"), row("codex", "not-signed-in")]);
@@ -185,6 +185,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         row("codex", "not-signed-in"),
       ]);
       await expect(claude).toContainText("Waiting for Claude Code");
+      await release(page, "signInAgent", { result: "started", id: "one" });
       await answers(page, { stopAgentSignIn: "refuse", refreshAccounts: undefined });
       await claude.getByRole("button", { name: "Cancel" }).click();
       await expect(claude.getByRole("status")).toHaveText("Couldn't confirm the sign-in stopped.");

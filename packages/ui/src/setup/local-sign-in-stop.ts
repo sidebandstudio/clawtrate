@@ -114,7 +114,8 @@ export function useLocalStops(
           (answer) =>
             change(
               id,
-              answer.result === "started" ? { starting: false, attempt: answer.id } : null,
+              // "Already": one runs, so this isn't over either.
+              answer.result === "failed" ? null : { starting: false, attempt: answer.id },
             ),
           () => change(id, { starting: false }),
         );

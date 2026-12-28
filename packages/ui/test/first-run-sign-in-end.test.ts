@@ -602,6 +602,17 @@ describe("a sign-in here whose Cancel the engine doesn't confirm", () => {
     expect(count(page.calls, "signInAgent")).toBe(1);
   });
 
+  it("#6516: cancelled, a start answered as already running offers no other until that one ends", async () => {
+    const page = await cancelled(false);
+    await page.loseStop(0);
+    await page.answer(0, { result: "already", id: "mine" });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.give(ended);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
   it("#6516: a stop the engine answers is confirmed, and Sign in starts only on a press", async () => {
     const page = await cancelled(false);
     await page.releaseStop(0);
