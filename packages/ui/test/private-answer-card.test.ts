@@ -2,6 +2,7 @@
 // the card says only what the engine recorded. The real card, on the engine client's fold; the
 // bridge is a stand-in.
 import {
+  enforceState,
   initialState,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -12,6 +13,7 @@ import { createElement } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import { testRecord } from "../../engine/test/helpers.ts";
 import type { CardEnv } from "../src/cards/context.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
@@ -213,5 +215,54 @@ it("#6447: with an engine that doesn't say what became of a private answer, noth
   const at = await (await app()).card(told);
   for (const words of ["You answered", "Sending your answer…", "may not have arrived", "kept"])
     expect(at.says(words)).toBe(false);
+  await at.close();
+});
+
+it("#6447: from the engine's record through the state's bounds to the card, what became of a private answer arrives and its words never do", async () => {
+  const { withOpenQuestions } = await import("../src/live.ts");
+  const record = testRecord();
+  let ids = 0;
+  const run = (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: `c-${(ids += 1)}`, kind, payload, at: 1000 + ids }).events;
+  const taskId = String(run("task.create", { botId: "bot-1" })[0]!.taskId);
+  const told = [...run("message.send", { taskId, text: "Start" })];
+  const turnId = String(told[0]!.payload.startsTurn);
+  const which = { turnId, requestId: "q1" };
+  told.push(...run("turn.begin", { turnId, canSteer: false }));
+  told.push(...run("turn.request", { ...which, ...QUESTION, secret: true }));
+  const empty = fromSnapshot({
+    ...{ t: "task.snapshot", taskId, sequence: 0, earlier: false },
+    task: { id: taskId, botId: "fern", title: "Shed", status: "idle", waitingFor: null },
+    ...{ messages: [], turns: [], items: [], requests: [] },
+  } as never);
+  const bounded = () => {
+    const transcript = transcriptOf(taskId, applyEvents(empty, told as never), 5000);
+    const state = { ...initialState, transcripts: { [taskId]: transcript } };
+    return withOpenQuestions(enforceState(state).transcripts[taskId]!, true, true);
+  };
+  const back = await app();
+  const at = await back.card(bounded());
+  expect(at.fields()).toEqual([""]);
+
+  // Lost, and asked again. Then given.
+  const answer = () => told.push(...run("request.answer", { ...which, answer: { text: WORDS } }));
+  answer();
+  await at.now(bounded());
+  expect([at.fields(), at.says("Sending your answer…")]).toEqual([[], true]);
+  told.push(...run("request.forward", { ...which, stillAsks: true }));
+  await at.now(bounded());
+  expect([at.fields(), at.says(UNDELIVERED)]).toEqual([[""], true]);
+  answer();
+  told.push(...run("request.delivered", { turnId, requestIds: ["q1"], delivery: "given" }));
+  await at.now(bounded());
+  const { questions, items } = bounded();
+  const { answeredAt } = record.view((state) => state.request(turnId, "q1"))!;
+  expect(answeredAt).toEqual(expect.any(Number));
+  expect(questions).toMatchObject([
+    { status: "answered", delivery: "given", answeredAt, answers: null },
+  ]);
+  expect([at.fields(), at.says("You answered")]).toEqual([[], true]);
+  expect(items.filter((item) => item.role === "user")).toHaveLength(1);
+  expect(JSON.stringify([told, bounded()])).not.toContain(WORDS);
   await at.close();
 });

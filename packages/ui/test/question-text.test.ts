@@ -113,7 +113,10 @@ describe("a question's text on its card", () => {
 
   it("#6447: a private answer's card says only what became of it, with a time once the bot has it", () => {
     const at = Date.UTC(2026, 5, 3, 15, 4);
-    const of = (delivery: AgentRequest["delivery"], more: Partial<AgentRequest> = {}) =>
+    const of = (
+      delivery: NonNullable<AgentRequest["delivery"]>,
+      more: Partial<AgentRequest> = {},
+    ) =>
       card({
         prompt: "Which word?",
         secret: true,
