@@ -1223,8 +1223,12 @@ export function RoutinesView({
   const { connection } = state;
   const skipping = routine?.skipAction === "undo";
   const slot = skipping ? routine.skipAt : routine?.nextRunAt;
-  // At the boundary ask once. Only the engine's clock can retire Undo.
-  const recheck = routine?.skipAction && slot != null && slot <= now ? slot : null;
+  // Only the engine's clock can retire Undo, and it can be behind this one: ask at the boundary,
+  // then each time `now` moves (every 30 seconds) until the engine has passed it too.
+  const recheck =
+    connection.status === "connected" && routine?.skipAction && slot != null && slot <= now
+      ? now
+      : null;
   useEffect(() => {
     if (recheck !== null) void bridge.invoke({ type: "refreshRoutines" });
   }, [bridge, recheck, routine?.id]);
