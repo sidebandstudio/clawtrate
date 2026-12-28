@@ -227,20 +227,18 @@ describe("the list of apps", () => {
 });
 
 describe("an app's page", () => {
-  const page = (state: ClawtrateState) =>
-    draw(
+  const screen = (state: ClawtrateState) =>
+    createElement(AppPage, {
       state,
-      createElement(AppPage, {
-        state,
-        app: state.apps![0]!,
-        actions,
-        covered: false,
-        onBack: () => {},
-        backLabel: W.back,
-        onEdit: () => {},
-        onAccess: () => {},
-      }),
-    );
+      app: state.apps![0]!,
+      actions,
+      covered: false,
+      onBack: () => {},
+      backLabel: W.back,
+      onEdit: () => {},
+      onAccess: () => {},
+    });
+  const page = (state: ClawtrateState) => draw(state, screen(state));
   const menu = () =>
     view.root
       .findAll(ofType("ChatMenuButton"))
@@ -251,15 +249,8 @@ describe("an app's page", () => {
     await page(withApps(apps));
     await act(async () => byId("app-design-preview")[0]!.props.onPress({ nativeEvent: {} }));
     const state = withApps(apps, { status: "reconnecting" });
-    const props = view.root.findByType(AppPage).props;
     await act(async () =>
-      view.update(
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(AppPage, { ...props, state }),
-        ),
-      ),
+      view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen(state))),
     );
     expect(JSON.stringify(view.toJSON())).toContain(W.tryingDesign);
     expect(byId("app-design-use")).toHaveLength(0);
@@ -464,4 +455,15 @@ it("#6634: deleting and reading an app describe entries", () => {
   expect(W.deleteBody(1)).toContain("1 entry");
   expect(W.deleteBody(6)).toContain("6 entries");
   expect(W.notRead).toContain("entries");
+});
+
+it("#6634: on launch a removed app loses its draft but keeps the entries waiting for restore", async () => {
+  const key = "engine.apps.";
+  const keychain = memoryStorage({
+    [key]: JSON.stringify({ gone: { drafts: [["name", "stale"]], writes: "waiting" } }),
+  });
+  const store = createStore(withApps([]));
+  createOpenApps(keychain, { store }, send as Runtime["send"]);
+  await until(() => !keychain.data.get(key)?.includes("stale"));
+  expect(JSON.parse(keychain.data.get(key)!)).toEqual({ gone: { writes: "waiting" } });
 });
