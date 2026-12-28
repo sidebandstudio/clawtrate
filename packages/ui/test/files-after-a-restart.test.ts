@@ -889,7 +889,6 @@ describe("#6574: a new file that is still being saved", () => {
   /** A file whose bytes come once the test says so, and a disk that takes it once told. */
   function held(name = "plan.txt", words = "Rows one to four") {
     const [read, write] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-    const asked = Promise.withResolvers<void>();
     const file = new File([words], name, { type: "text/plain" });
     const { arrayBuffer } = file;
     file.arrayBuffer = () => read.promise.then(() => arrayBuffer.call(file));
@@ -897,26 +896,24 @@ describe("#6574: a new file that is still being saved", () => {
       this: WindowFiles,
       ids,
     ) {
-      asked.resolve();
       await write.promise;
       return store.call(this, ids);
     });
     onTestFinished(() => spy.mockRestore());
-    return { file, read, write, asked: asked.promise };
+    return { file, read, write, writing: () => spy.mock.calls.length > 0 };
   }
 
   it("#6574: says so while it is read and while it is written, and no more once a restart has it", async () => {
     const [engine, dir] = [engineId(), folder()];
     const first = await start(engine, dir);
     const at = await first.chat();
-    const { file, read, write, asked } = held();
+    const { file, read, write, writing } = held();
     await at.addHeld(file);
     expect(at.chips()).toEqual(["plan.txtSaving…"]);
     expect([at.busy(), at.loses(), first.files()[0]!.info]).toEqual([1, 1, null]);
 
     read.resolve();
-    await act(() => asked);
-    await settled();
+    await waitUntil(writing, "the disk write started");
     // The app holds it now, and it could be sent. The disk has nothing yet.
     expect(first.files()[0]!.info).not.toBe(null);
     expect(inFolder(dir)).toEqual([]);
@@ -938,27 +935,24 @@ describe("#6574: a new file that is still being saved", () => {
   });
 
   it("#6574: gives way to what went wrong, when its bytes can't be read or the disk is full", async () => {
-    const app = await start(engineId(), folder());
+    const app = await start(engineId(), folder(), "MacIntel");
     const at = await app.chat();
     const lost = held("lost.txt");
     await at.addHeld(lost.file);
     expect(at.chips()).toEqual(["lost.txtSaving…"]);
     lost.read.reject(new Error("It could not be read."));
     await waitUntil(() => at.busy() === 0, "the read refused");
-    expect(at.chips()).toHaveLength(1);
-    expect(at.chips()[0]).not.toMatch(/Saving…|16 B/);
+    expect(at.chips()).toEqual(["lost.txtIt could not be read."]);
 
     const full = held("full.txt");
     await at.addHeld(full.file);
     full.read.resolve();
-    await act(() => full.asked);
-    await settled();
+    await waitUntil(full.writing, "the disk write started");
     expect(at.chips()[1]).toBe("full.txtSaving…");
     disk.full = true;
     full.write.resolve();
     await waitUntil(() => at.busy() === 0, "the disk full");
-    expect(at.chips()[1]).toContain(CLOSES);
-    expect(at.chips()[1]).not.toContain("Saving…");
+    expect(at.chips()[1]).toBe(`full.txt${CLOSES} This Mac is full.`);
     await app.quit();
   });
 
