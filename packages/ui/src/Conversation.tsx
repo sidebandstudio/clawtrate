@@ -2777,6 +2777,11 @@ export function Conversation({
   // Bot notices keep their dismissals and pending actions when the task's composer is replaced.
   const [notesHost] = useState(() => document.createElement("div"));
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (beside?.over && active && active !== document.body && !sectionRef.current?.contains(active))
+      fieldRef.current?.focus({ preventScroll: true });
+  }, [beside?.over]);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
   const pageRequest = useRef<PageRequest>(null);
