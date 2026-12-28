@@ -57,6 +57,8 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { offersBringOver } from "../import/door.ts";
+import { BRING_WORDS } from "../import/words.ts";
 import { t3CodeListed, useT3Code } from "../connections/T3Code.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
@@ -114,7 +116,9 @@ export type SearchTarget =
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
-  | { kind: "setting"; section: SettingsSection; row?: string };
+  | { kind: "setting"; section: SettingsSection; row?: string }
+  /** Bring your bots over, on the machine searched. */
+  | { kind: "bring-over" };
 
 /** Bots whose files one batch searches. */
 const FILE_BATCH = 8;
@@ -1265,6 +1269,7 @@ export function SearchPalette({
   const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const runs = runsBots(state);
+  const bringsOver = connected && offersBringOver(state.connection);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1542,6 +1547,27 @@ export function SearchPalette({
           hint: "Open",
           open: () => onOpen({ kind: "setting", section, ...(row ? { row } : {}) }),
         };
+      });
+    // Its row is a page down in Computers: found here, it opens the sheet that row opens.
+    if (
+      engineHere &&
+      bringsOver &&
+      query.length >= 2 &&
+      BRING_WORDS.foundBy.some((word) => findIn(word, query)?.[0] === 0)
+    )
+      settingRows.push({
+        key: "setting:bring-over",
+        kind: "setting",
+        name: `Setting ${BRING_WORDS.title}, ${where}`,
+        lead: (
+          <span className="s-icon">
+            <SettingsIcon />
+          </span>
+        ),
+        first: <Marked text={BRING_WORDS.title} query={query} />,
+        second: `${MACHINES_WORDS.name} · ${where}`,
+        hint: "Open",
+        open: () => onOpen({ kind: "bring-over" }),
       });
     out.push({
       id: "settings",
@@ -1892,6 +1918,7 @@ export function SearchPalette({
     state.serviceLinks?.offered,
     computerUse,
     runs,
+    bringsOver,
     t3CodeShown,
     phones,
     aboutYou,

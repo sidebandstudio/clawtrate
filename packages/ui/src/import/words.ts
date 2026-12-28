@@ -39,6 +39,14 @@ const keysStay = (kept: string) =>
 
 export const BRING_WORDS = {
   title: "Bring your bots over",
+  /** What Search finds it by, each from its first letters on. */
+  foundBy: [
+    "Bring your bots over",
+    "Bring bots over",
+    "Bring over",
+    "Import bots",
+    PRODUCT_NAMES.openclaw,
+  ],
   lede: "Bringing bots over copies them here. Nothing changes where they are now.",
   bringOver: "Bring over",
   bringThemOver: "Bring them over",

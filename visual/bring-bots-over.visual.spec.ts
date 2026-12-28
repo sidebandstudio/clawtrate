@@ -1697,6 +1697,44 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await picture(page, "bring-bots-over-rows-dark-1440.png");
   });
 
+  test("#6694: Search in Settings opens the sheet by the keyboard, and copies nothing by itself", async ({
+    page,
+  }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    await release(homes(false));
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        started: number;
+      };
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.started = 0;
+      host.clawtrateFixture.invoke = (command) => {
+        if (command.type === "importStart") host.started += 1;
+        return invoke(command);
+      };
+    });
+    const row = page.getByRole("option", { name: "Setting Bring your bots over, homelab" });
+    for (const term of ["OpenClaw", "bring", "import"]) {
+      if (!(await settingsPage(page).first().isVisible()))
+        await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Search settings" }).click();
+      await page.getByRole("combobox", { name: "Search", exact: true }).fill(term);
+      await expect(row).toHaveAttribute("aria-selected", "true");
+      await expect(sheet).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      await expect(sheet.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
+      await expect(settingsPage(page).first()).toBeHidden();
+      await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
+      expect(await sheet.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+    }
+    expect(await page.evaluate(() => (window as unknown as { started: number }).started)).toBe(0);
+  });
+
   test("a look that gets no answer says so, and Try again looks again", async ({ page }) => {
     const { sheet } = await fromMachinePage(page);
     await dropHomes(page);

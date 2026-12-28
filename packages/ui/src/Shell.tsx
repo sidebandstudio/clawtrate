@@ -1966,6 +1966,13 @@ export function Shell({
         onOpenSettings(target.section, false, target.row ?? null);
         return;
       }
+      if (target.kind === "bring-over") {
+        closePalette(false);
+        // As its row in Computers does: the sheet waits out of sight while Settings is shown.
+        if (settingsShown) closeSettingsNow.current?.();
+        openBring();
+        return;
+      }
       if (target.kind === "routine") {
         closePalette(false);
         // A routine past those the app keeps is found by reading its bot's routines.
@@ -2080,6 +2087,7 @@ export function Shell({
       agentsPageOpen,
       setWorkTab,
       scopeHere,
+      openBring,
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
