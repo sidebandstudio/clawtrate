@@ -28,9 +28,9 @@
           - time: 3:30 AM
           - text: Nightly backup check Otto · Every day · Last run failed
       - listitem:
-        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, done":
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, done today at 8:00 AM":
           - time: 8:00 AM
-          - text: Morning digest Marlow · Weekdays
+          - text: Morning digest Marlow · Weekdays · Done today at 8:00 AM
   - region "Wed, Nov 18":
     - heading "Wed, Nov 18" [level=2]
     - list:

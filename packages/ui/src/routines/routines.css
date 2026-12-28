@@ -1061,11 +1061,22 @@
   color: var(--warn);
 }
 
+/* Keep the outcome visible on a narrow row. */
+.r-schedule .r-done {
+  white-space: normal;
+}
+
+.r-schedule .r-missed {
+  color: var(--text-muted);
+}
+
 /* Its button goes under its words where both don't fit on a line. */
+.r-missed,
 .r-held {
   flex-wrap: wrap;
 }
 
+.r-missed > span,
 .r-held > span {
   flex: 1 1 220px;
 }

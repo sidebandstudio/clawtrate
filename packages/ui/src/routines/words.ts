@@ -1,6 +1,7 @@
 import type { Bot, ConnectionState, Routine } from "@clawtrate/core";
 import {
   fullWhen,
+  otherZone,
   routineZone,
   scheduleWords,
   viewerZone,
@@ -74,6 +75,21 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/** `whenAt` in the routine's zone, named where it isn't the viewer's. */
+export function ownWhen(ms: number, now: number, routine: Routine): string {
+  return [whenAt(ms, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ");
+}
+
+/** A one-time routine turns off after a miss. Pausing a repeating one hides its old miss. */
+export function missedWords(routine: Routine, now: number): string | null {
+  if (routine.lastSkip !== "missed" || !(routine.enabled || routine.schedule.kind === "at"))
+    return null;
+  // An engine from before it kept the time names none.
+  return routine.lastDueAt === undefined
+    ? "Missed its last run."
+    : `Didn't run ${ownWhen(routine.lastDueAt, now, routine)}.`;
+}
 
 /**
  * When a routine runs next, for a list or a sentence that says no schedule: "tomorrow at 8:15 AM",
