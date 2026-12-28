@@ -5,7 +5,8 @@ async function _check({ frame, worker, page, probe, views, records, collections,
   document.body.style.margin = "0";
   document.body.style.background = "#8a8d91";
   const said = { errors: [], logs: [], found: [], writes: [] };
-  const done = "app-check-completed";
+  // A page can log anything. Keep the completion value inside the probe until it finishes.
+  const done = crypto.getRandomValues(new Uint32Array(4)).join("-");
   const all = views.map(({ x, y, width, height, dark, empty, probed }) => {
     const element = document.createElement("iframe");
     element.sandbox = "allow-scripts";
@@ -89,7 +90,7 @@ async function _check({ frame, worker, page, probe, views, records, collections,
           "--muted-foreground": dark ? "#a6aaae" : "#616468",
         },
         check: view.probed
-          ? `setTimeout(async()=>{\n${probe}\n;console.log(${JSON.stringify(done)})},50);`
+          ? `(async()=>{await new Promise(r=>setTimeout(r,50));\n${probe}\n;console.log(${JSON.stringify(done)})})();`
           : "",
       });
       tell(view, {

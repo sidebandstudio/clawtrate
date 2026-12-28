@@ -888,6 +888,8 @@ async function chooseMachine(
 }
 
 const STUDIO_PLAN = /^Codex, ChatGPT Pro$/;
+const STUDIO_WORKS =
+  "It can change or delete files and run commands on Studio without checking with you.";
 
 // Studio has a subscription with the same id but no model list.
 async function showStudio(page: Page, fresh: boolean) {
@@ -951,6 +953,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
         "Keep a reading list.",
       );
+      await expect(dialog.getByTestId("permission-line")).toHaveText(STUDIO_WORKS);
       await dialog.getByRole("button", { name: "Next" }).click();
       await plan.click();
       await expect(dialog.getByTestId("model-select")).toHaveCount(0);
@@ -1070,6 +1073,8 @@ for (const pending of [true, false]) {
     await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
       "Keep a reading list.",
     );
+    // The machine chosen for this bot, not the one the window is back on.
+    await expect(dialog.getByTestId("permission-line")).toHaveText(STUDIO_WORKS);
   });
 }
 

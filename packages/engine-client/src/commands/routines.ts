@@ -396,6 +396,20 @@ const runsPage = (client: EngineClient, id: string, after: Cursor | null, limit:
     ...(after === null ? {} : { after }),
   }) as Promise<Page<"runs", CheckInRun>>;
 
+/**
+ * The run a `checkin.run` made: the recorded one whose id is on that command's receipt, never the
+ * newest, which another device or the schedule may have started. Null when none can be told.
+ */
+async function runMade(client: EngineClient, id: string, made: readonly string[]) {
+  try {
+    const { runs } = await runsPage(client, id, null, MAX_ROUTINE_RUNS);
+    return runs.find((run) => made.includes(run.id)) ?? null;
+  } catch {
+    // The run started all the same: only the way to its chat is missing.
+    return null;
+  }
+}
+
 /** A skipped slot can hide the run still waiting for an answer, even beyond the first page. */
 async function wholeOne(client: EngineClient, id: string): Promise<Routine | null> {
   const checkIn = await readOne(client, id);
@@ -1030,18 +1044,28 @@ export const ROUTINE_COMMANDS = {
       return { status: "refused", error: "Too many routine starts are still unconfirmed." };
     const start = async (id?: string): Promise<RoutineRunNow> => {
       try {
-        const { runOutcome } = id
+        const { made, runOutcome } = id
           ? await client.commandOnce("checkin.run", payload, id)
           : await client.command("checkin.run", payload);
         // A remounted phone row can still show the old skip. Keep its start or retry
         // pending in the session until a read begun after confirmation finishes.
-        await refresh(client, routineStarts !== undefined);
+        const [run] = await Promise.all([
+          routineStarts || runOutcome !== "sent" || !made?.length
+            ? null
+            : runMade(client, command.id, made),
+          refresh(client, routineStarts !== undefined),
+        ]);
         routineStarts?.delete(key);
         // Taken either way: an engine that doesn't say what became of it is never asked again.
         if (runOutcome === "skipped-busy") return { status: "already-running" };
         if (runOutcome !== "sent")
           return { status: "unknown", error: new OutcomeUnknownError().message };
-        return { status: "started", runId: null, ...(previous && { retried: true }) };
+        return {
+          status: "started",
+          runId: run?.id ?? null,
+          ...(run?.taskId && { sessionKey: run.taskId }),
+          ...(previous && { retried: true }),
+        };
       } catch (error) {
         const result = failed(error);
         // A retry that never left the phone says nothing about the first press.

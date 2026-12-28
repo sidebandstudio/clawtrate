@@ -235,6 +235,37 @@ it("#3348: input expires in transit and during the last Mac checks before dispat
   engine.activity!(null);
 });
 
+it("#6835: after a stop the Mac answers only once the driver it closed is gone", async () => {
+  const gone = Promise.withResolvers<void>();
+  const typing = Promise.withResolvers<void>();
+  const call: Driver["call"] = async (name, _, stop) => {
+    if (name === "get_desktop_state") {
+      const size = { screen_width: 600, screen_height: 400, scale_factor: 1 };
+      return { details: { ...size, screenshot_width: 600, screenshot_height: 400 }, png: "p" };
+    }
+    typing.resolve();
+    return new Promise((_, reject) => stop.addEventListener("abort", () => reject(stop.reason)));
+  };
+  const host = macComputer(
+    async () => "ready",
+    async () => true,
+    async () => ({ call, close: vi.fn(), gone: gone.promise }),
+  );
+  await host.perform(shot, signal);
+  const stop = new AbortController();
+  const text = host.perform({ action: "type", text: "Hello" }, stop.signal);
+  await typing.promise;
+  stop.abort();
+  expect(await text).toMatchObject({ status: "failed", typed: { count: 0, unsure: true } });
+  const answered = vi.fn();
+  const check = host.perform({ action: "check" }, signal).then(answered);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(answered).not.toHaveBeenCalled();
+  gone.resolve();
+  await check;
+  expect(answered).toHaveBeenCalledWith({ status: "ready" });
+});
+
 it("#3348: a handoff cancels the previous driver before binding the next one", async () => {
   const held = Promise.withResolvers<ComputerResult>();
   const started = Promise.withResolvers<AbortSignal>();

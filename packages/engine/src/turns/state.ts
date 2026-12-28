@@ -423,6 +423,7 @@ type TurnView = Pick<
   | "targetEnd"
   | "item"
   | "itemInput"
+  | "commandInputs"
   | "startingCalls"
   | "itemStartedTask"
   | "request"
@@ -593,6 +594,16 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId, itemId);
       return keptInput(row?.input_json);
     },
+    commandInputs: (turnIds) =>
+      new Map(
+        stmt(
+          db,
+          `SELECT turn_id, id, input_json FROM items
+             WHERE kind = 'command' AND turn_id IN (SELECT value FROM json_each(?))`,
+        )
+          .all(JSON.stringify(turnIds))
+          .map((row) => [`${row.turn_id}\0${row.id}`, keptInput(row.input_json)] as const),
+      ),
     startingCalls: (turnId) =>
       db
         .prepare(

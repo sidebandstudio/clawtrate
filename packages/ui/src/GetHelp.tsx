@@ -31,6 +31,7 @@ import {
   type HelpPromptFacts,
 } from "./help-prompt.ts";
 import { helpAsk, HELP_ASK_WORDS, limitNote } from "./help-ask.ts";
+import { helpCause, withReason } from "./help-reason.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
@@ -290,7 +291,9 @@ export function HelpSheet({
     if (fix === "model") requestRunModel(state, botId, help?.subject?.run?.key);
     else requestBotSettings(botId, fix === "subscription" ? "runs-on" : fix);
   };
-  const taker = onOpenTask ? helpAsk(state) : null;
+  // The note and the outgoing request use the same reason.
+  const cause = helpCause(state);
+  const taker = onOpenTask ? helpAsk(state, cause) : null;
   // On an engine the panel has one main button: the first problem's own repair, else the bot to ask.
   const main = onEngine
     ? (help?.checks.findIndex((each) => each.outcome === "problem" && offersFix(each, botId)) ?? -1)
@@ -374,7 +377,7 @@ export function HelpSheet({
               <CheckRow
                 // An engine checks each of its programs under one id.
                 key={`${check.id}:${index}`}
-                check={check}
+                check={withReason(check, state)}
                 note={
                   onEngine && check.id === "subscription" && check.outcome === "problem"
                     ? limitNote(state)
@@ -404,6 +407,16 @@ export function HelpSheet({
               ))}
             </ol>
           </details>
+        )}
+        {taker !== null && taker !== "none" && (
+          <p className="help-none" id="help-ask-opens" data-testid="help-ask-opens">
+            {HELP_ASK_WORDS.opens(
+              taker.bot.name,
+              taker.bot.id !== botId &&
+                state.bots.find((each) => each.id === botId)?.name === taker.bot.name,
+              cause,
+            )}
+          </p>
         )}
         {taker === "none" && (
           <p className="help-none" data-testid="help-ask-none">
@@ -436,6 +449,7 @@ export function HelpSheet({
             className="button help-ask"
             data-variant={main === -1 ? "primary" : undefined}
             aria-disabled={busy || undefined}
+            aria-describedby="help-ask-opens"
             data-testid="help-ask"
             onClick={ask}
           >

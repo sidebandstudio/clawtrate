@@ -45,7 +45,7 @@ import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
-import { decidesItself } from "./decides-itself.ts";
+import { DECIDES_WORDS, decidesItself } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
@@ -128,6 +128,7 @@ import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
+import { agentWord } from "./works-on-words.ts";
 import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import {
   canAnswer,
@@ -136,6 +137,7 @@ import {
   engineCreateLine,
   engineState,
   engineWaitLine,
+  askFirstLine,
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
@@ -1556,6 +1558,14 @@ export function NewBot({
       />
     </div>
   );
+  // Runs on owns the choice. Back shows what this draft would do, including a blocked choice.
+  const jobPermission =
+    provider && !canAskFirst
+      ? DECIDES_WORDS.text(agentWord(provider))
+      : permitted === "full"
+        ? worksFreeLine(runsOn)
+        : (cantAsk ?? askFirstLine(name));
+  const missingJob = jobMissing && !jobGiven(draft.job);
   // New bot's job field. First setup offers the same one, which may be left empty there.
   const jobField = (optional: boolean) => (
     <textarea
@@ -1568,8 +1578,12 @@ export function NewBot({
       placeholder={JOB_EXAMPLE}
       value={draft.job}
       disabled={preparing || held}
-      aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
-      aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
+      aria-invalid={missingJob || undefined}
+      aria-describedby={
+        [missingJob && "b-job-error", !optional && connection.engine && "b-job-permission"]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1886,9 +1900,14 @@ export function NewBot({
         )}
         {jobLabel}
         {jobField(false)}
-        {jobMissing && !jobGiven(draft.job) && (
+        {missingJob && (
           <p className="b-field-error" id="b-job-error" role="alert">
             A job is required.
+          </p>
+        )}
+        {connection.engine && (
+          <p className="b-hint" id="b-job-permission" data-testid="permission-line">
+            {jobPermission}
           </p>
         )}
         <AvatarPicker

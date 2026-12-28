@@ -2143,9 +2143,9 @@ export type BridgeCommand =
   | {
       type: "renameApp";
       appId: string;
-      name: string;
-      icon: AppIcon;
-      tint: AppTint;
+      name?: string;
+      icon?: AppIcon;
+      tint?: AppTint;
       stamp: GatewayStamp;
     }
   | { type: "pinApp"; appId: string; pinned: boolean; stamp: GatewayStamp }
@@ -2422,6 +2422,7 @@ export type BridgeResultByType = {
    */
   takeBackMessage: {
     text: string;
+    app?: string;
     attachments: AttachmentInfo[];
     links?: string[];
     quotes?: ReplyQuote[];
@@ -3770,9 +3771,9 @@ function givenValues(value: unknown): PageValues {
 }
 
 const appLook = ({ name, icon, tint }: Record<string, unknown>) => ({
-  name: shortText(name, APP_NAME_MAX_CHARS * 2, "app name"),
-  icon: oneOf(icon, APP_ICONS, "app icon"),
-  tint: oneOf(tint, APP_TINTS, "app colour"),
+  ...(name !== undefined && { name: shortText(name, APP_NAME_MAX_CHARS * 2, "app name") }),
+  ...(icon !== undefined && { icon: oneOf(icon, APP_ICONS, "app icon") }),
+  ...(tint !== undefined && { tint: oneOf(tint, APP_TINTS, "app colour") }),
 });
 
 /** The card a bot team was reviewed on, for a command that names one. */

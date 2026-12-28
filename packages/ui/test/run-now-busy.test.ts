@@ -44,7 +44,7 @@ async function drawn() {
         ? new Promise((resolve) => answers.push(resolve))
         : Promise.resolve(null),
   } as unknown as ClawtrateBridge;
-  let runNow!: (routine: Routine) => Promise<boolean>;
+  let runNow!: ReturnType<typeof useRoutineActions>["runNow"];
   const nothing = () => {};
   function Routines() {
     const actions = useRoutineActions((text) => void said.push(text), [tides], 1, {

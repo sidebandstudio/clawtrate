@@ -27,7 +27,7 @@ export * from "./not-run.ts";
 export * from "./no-reply.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export * from "./approvals.ts";
-export { commandTitle } from "./command-title.ts";
+export { commandDoes, commandTitle, type CommandDoes } from "./command-title.ts";
 export { pastFolder } from "./past-folder.ts";
 export * from "./cards.ts";
 export * from "./who-answers.ts";

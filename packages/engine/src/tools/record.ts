@@ -304,6 +304,7 @@ export function toolView(
       db
         .prepare(
           `SELECT files.id, files.name, files.type, files.hash,
+             json_extract(messages.file_json, '$.app') AS app,
              json_extract(messages.file_json, '$.updates') AS updates
            FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
            WHERE messages.task_id = ? AND messages.turn_id = ? AND messages.file_json IS NOT NULL
@@ -315,6 +316,7 @@ export function toolView(
           name: String(row.name),
           type: String(row.type),
           hash: String(row.hash),
+          ...(row.app == null ? {} : { app: String(row.app) }),
           ...(row.updates == null ? {} : { updates: String(row.updates) }),
         })),
     handedAtPath(taskId, pathHash) {

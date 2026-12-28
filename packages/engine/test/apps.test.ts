@@ -860,11 +860,13 @@ describe("a bot's use of an app", () => {
     expect(by("pip", "a")).toBeNull();
     expect(by("june", "b")).toBe(APP_GONE);
     level("read");
+    expect(s.shell().apps).toMatchObject([{ id: appId, updatedAt: s.clock.now }]);
     expect(by("june", "b")).toBe(APP_READ_ONLY);
     level("change");
     expect(by("june", "b")).toBeNull();
     expect(s.get(appId).access).toEqual([{ botId: "june", level: "change" }]);
     level("none");
+    expect(s.shell().apps).toMatchObject([{ id: appId, updatedAt: s.clock.now }]);
     expect(by("june", "c")).toBe(APP_GONE);
     expect(s.get(appId).access).toEqual([]);
     expect(s.records(appId).records.map(({ createdBy }) => createdBy)).toEqual([
