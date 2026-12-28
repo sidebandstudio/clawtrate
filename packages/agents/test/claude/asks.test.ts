@@ -7,6 +7,7 @@ import type {
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
+import { nothingAbove } from "../../../../test/own-folders.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import {
@@ -995,6 +996,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a session kept to the bot's folder loads a skill or command only from there, and none a link leads out to", async () => {
+    nothingAbove();
     const at = folder();
     const elsewhere = tempDir("claude-skills-");
     const { asks } = keptToFolder(at);
@@ -1026,6 +1028,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a command of the bot's isn't its own while a folder above has a skill of that name, and a skill of the bot's is", async () => {
+    nothingAbove();
     const root = tempDir("claude-above-");
     const at = join(root, "bots", "ada");
     const write = (path: string) => {

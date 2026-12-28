@@ -7,7 +7,8 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import type { CanUseTool, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { tempDir } from "../../../../test/temp-dir.ts";
+import { nothingAbove } from "../../../../test/own-folders.ts";
+import { OWN_HOME, tempDir } from "../../../../test/temp-dir.ts";
 import { givenRules, rulesTogether } from "../../src/claude/given.ts";
 import {
   folderLook,
@@ -258,6 +259,7 @@ describe("what a bot that asks first works with", () => {
     expect((await heldFolder(folder, env)).servers.toSorted()).toEqual(["mine", "near"]);
     put(home, { ".mcp.json": "{", ".claude/settings.json": '{"env":{"A":"1"}}' });
     expect(await heldFolder(folder, env)).toEqual({ ...NOTHING_SET, servers: ["near"] });
+    nothingAbove();
     const elsewhere = bot().folder;
     put(home, { ".mcp.json": '{"mcpServers":{"mine":{"command":"x"}}}' });
     expect(await heldFolder(elsewhere, env)).toEqual(NOTHING_SET);
@@ -1540,7 +1542,7 @@ describe("what the person said, for a bot that asks before changes", () => {
     expect(await theirs.says(...LS)).toBe(AS_IS);
     const { PATH } = process.env;
     const given = await started({
-      more: { env: { ...env, PATH: `${claude.dir}${delimiter}${PATH}` } },
+      more: { env: { ...env, ...OWN_HOME, PATH: `${claude.dir}${delimiter}${PATH}` } },
     });
     expect(await given.says(...RG)).toBe("ask");
     const silent = await started({ settings: async () => ({}) });
