@@ -379,6 +379,8 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20
 
+  The remaining headroom under 400,000,000 had fallen to 1,195,829 characters by 2026-12-28. We renewed it to leave room for changes to the app. Keeping the destination of waiting messages adds 38,932 characters at the engine’s limits for identifiers and subscription names. A change that adds more than 500,000 characters to State must explain why or store less.
+
 ## Pictures a bot hands over
 
 A picture a bot makes with `image_generate` arrives in a turn the gateway runs by itself after the bot's run: its run id is `image_generate:<task id>:ok:…`, where the task id is the one the bot's call result named. That turn's assistant message carries an `image` block with an `artifactId` (OpenClaw 2026.10.6, live on a development gateway with `--with-images`). OpenClaw 2026.11.10 runs no such turn: it writes the picture into the task as an assistant row of its own, with no run and no text, `model: "delivery-mirror"`, under the idempotency key `<that run id>:generated-media-host-transcript`, with `:attempt:<n>` before the suffix when the delivery was tried again (read in its source, and live on a development gateway). What follows from it:

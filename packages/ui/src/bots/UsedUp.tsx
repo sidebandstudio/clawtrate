@@ -8,7 +8,7 @@
 
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode, type RefObject } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
@@ -16,6 +16,7 @@ import { requestProvidersPage } from "./providers-page.ts";
 import { changedSince, movedEffort, reviewedStart } from "./reviewed-start.ts";
 import {
   carryOnWith,
+  nextHereLine,
   RUNS_ON_WORDS as W,
   providerName,
   untilWords,
@@ -147,6 +148,7 @@ export function WaitsForReset({
 
 export function UsedUp({
   runId,
+  chat,
   botName,
   used,
   binding,
@@ -158,6 +160,8 @@ export function UsedUp({
   runNow,
 }: {
   runId: string;
+  /** The chat it is in. */
+  chat?: string | undefined;
   botName: string;
   used: NonNullable<ReturnType<typeof usedUpOf>>;
   binding: BotBinding;
@@ -189,6 +193,12 @@ export function UsedUp({
   // The level it moves with is said beside the press, which sends that one.
   const effort = other === undefined ? null : movedEffort(accounts, other, binding);
   const effortId = useId();
+  // The selector caches by state. Use the same current destination as the button on each render.
+  const transcripts = useClawtrateSelector((state) => state.transcripts);
+  const here = other
+    ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
+    : null;
+  const hereId = useId();
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
@@ -253,6 +263,11 @@ export function UsedUp({
           <span data-testid="move-effort">{`${EFFORT_LABEL}: ${levelWord(effort)}`}</span>
         </p>
       )}
+      {here && (
+        <p className="fr-line" id={hereId}>
+          {here}
+        </p>
+      )}
       {canRetry && retry.atLimit}
       {runNow?.under}
       {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
@@ -293,7 +308,9 @@ export function UsedUp({
                 data-size="sm"
                 {...(atReset === null && { "data-variant": "primary" })}
                 data-testid="move-to"
-                aria-describedby={effort ? effortId : undefined}
+                aria-describedby={
+                  [effort && effortId, here && hereId].filter(Boolean).join(" ") || undefined
+                }
                 disabled={moving}
                 onClick={() => void move()}
               >

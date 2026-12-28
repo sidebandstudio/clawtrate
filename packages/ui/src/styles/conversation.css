@@ -3534,14 +3534,28 @@ button.reaction {
 
 /* A thumbnail that couldn't be drawn grows to hold its sentence and Try again. */
 .picture.picture-thumb[data-state="failed"] {
+  /* Focus opens the explanation before the click. Grow below the button so
+     the click still lands on it. */
+  align-items: start;
   width: min(100%, 280px);
   height: auto;
   min-height: 96px;
 }
 
 .picture-thumb .picture-note {
+  row-gap: 4px;
   padding: 8px;
   font-size: var(--text-xs);
+}
+
+/* The thumbnail already frames the note. Two lines fit without moving
+   the row under the pointer when the chat follows the end. */
+.picture-thumb .info-tip-card {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: inherit;
+  line-height: 1.4;
 }
 
 @keyframes looked-at-in {

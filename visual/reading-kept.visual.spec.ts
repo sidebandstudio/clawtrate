@@ -88,7 +88,7 @@ async function readTo(page: Page, n: number) {
 }
 
 /** The words at the top of what is read, and where their line is drawn in the window. */
-const reading = (page: Page) =>
+const sampleReading = (page: Page) =>
   transcript(page).evaluate((scroller) => {
     const band = Number.parseFloat(getComputedStyle(scroller.firstElementChild!).paddingTop);
     const top = scroller.getBoundingClientRect().top + band;
@@ -96,13 +96,22 @@ const reading = (page: Page) =>
       (each) => each.getBoundingClientRect().bottom > top + 1,
     )!;
     const box = block.getBoundingClientRect();
-    const at = document.caretPositionFromPoint(box.left + 2, Math.max(top + 2, box.top + 2))!;
+    const at = document.caretPositionFromPoint(box.left + 2, Math.max(top + 2, box.top + 2));
+    // While earlier messages appear, hit testing can still return the history section.
+    // Ending a range outside this paragraph can collapse it to a false offset of zero.
+    if (!at || !block.contains(at.offsetNode)) return null;
     const range = document.createRange();
     range.setStart(block, 0);
     range.setEnd(at.offsetNode, at.offset);
     const from = range.toString().length;
     return { shelf: block.textContent!.slice(0, 9), from, y: Math.round(box.top) };
   });
+
+async function reading(page: Page) {
+  let sample: Awaited<ReturnType<typeof sampleReading>>;
+  await expect.poll(async () => (sample = await sampleReading(page))).not.toBeNull();
+  return sample!;
+}
 
 /** Those words are where they were, give or take the pixel a scroll is rounded to. */
 async function isReading(page: Page, was: Awaited<ReturnType<typeof reading>>) {

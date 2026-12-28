@@ -4088,6 +4088,36 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     },
   );
 
+  it.each(["restart", "disconnect"])(
+    "#6726: a message sent into a remote run that never got it keeps its computer and model over a %s",
+    (ending) => {
+      const path = recordPath();
+      let record = testRecord(path);
+      const db = new DatabaseSync(path);
+      db.exec(
+        "UPDATE bots SET works_on = 'remote', subscription = 'codex', model = 'first', effort = 'high'",
+      );
+      const commit = (kind: string, payload: Frame) =>
+        record.commit({ id: `command-${++ids}`, at: 1000, kind, payload }).receipt.made;
+      const [taskId] = commit("task.create", { botId: "bot-1", title: "Plan" });
+      const [, turnId] = commit("message.send", { taskId, text: "First." });
+      commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
+      const [steer] = commit("message.send", { taskId, text: "Steer." });
+      // Its bot works here now, on another model.
+      db.exec("UPDATE bots SET works_on = NULL, model = 'second', effort = 'low'");
+      db.close();
+      if (ending === "restart") {
+        record.close();
+        record = openTestRecord(path);
+        commit("turns.recover", {});
+      } else commit("turn.requeue", { turnId });
+      const own = record.view((state) => state.turnOfMessage(steer!));
+      expect(own).toMatchObject({ status: "queued", worksOn: "remote", subscriptionId: "codex" });
+      const sent = { worksOn: "remote", subscription: "codex", model: "first", effort: "high" };
+      expect(record.view((state) => state.sentFor(own!.id))).toMatchObject(sent);
+    },
+  );
+
   // The last steer has no worker until one of the others finishes.
   const busy = Array.from({ length: MAX_TASKLESS_LANES + 1 }, (_, i) => `Steer ${i}.`);
   it.each(["late", "never"])(

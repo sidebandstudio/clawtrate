@@ -926,6 +926,7 @@ export function BriefReply({
 }) {
   const state = useClawtrateState();
   const env = useContext(CardEnvContext);
+  const shell = useContext(BriefShellContext);
   const quotes = useOneQuote();
   const infoId = useId();
   // The chat's own bot; else the bot whose routine published it.
@@ -1031,7 +1032,7 @@ export function BriefReply({
           </ul>
         </Section>
       )}
-      <RepeatBrief brief={brief} bot={bot} sentAt={sentAt} />
+      <RepeatBrief brief={brief} bot={bot} sentAt={sentAt} shell={shell} />
     </article>
   );
 }

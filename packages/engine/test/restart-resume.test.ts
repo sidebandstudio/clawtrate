@@ -702,11 +702,6 @@ describe("a turn put back by a restart", () => {
       "stopped",
     ],
     [
-      "its bot moved to another model",
-      ({ home, botId }, now) => committed(home, "bot.update", { botId, model: "another" }, now),
-      "stopped",
-    ],
-    [
       "its task deleted",
       ({ home, taskId }, now) => committed(home, "task.delete", { taskId }, now),
       undefined,
@@ -734,7 +729,21 @@ describe("a turn put back by a restart", () => {
     }, 30_000);
   }
 
-  it("never goes when its bot moves to another model while its session opens: ended as a restart ends it", async () => {
+  it("#6726: goes again on the model it was sent for when its bot moved to another before the restart", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, botId } = await quitWhileOpening(clock);
+    committed(home, "bot.update", { botId, model: "another" }, clock.now());
+    const again = scripted([say("Back")]);
+    const engine = await start(home, again.agents, { clock });
+    await allEnded(engine, taskId, 1);
+    await engine.close();
+    expect(again.counts.started).toBe(1);
+    expect(again.agent.opened.map((each) => each.model)).toEqual([undefined]);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["finished"]);
+  }, 30_000);
+
+  it("#6726: goes on, on the model it was sent for, when its bot moves to another while its session opens", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);
     const { home, taskId, botId } = await quitWhileOpening(clock);
@@ -745,16 +754,15 @@ describe("a turn put back by a restart", () => {
     const again = scripted([say("Back")], () => (reached(), held));
     const engine = await start(home, again.agents, { clock });
     await opening;
-    // Moved while its session opens, after it resumed on the old model.
+    // Moved while its session opens, after it resumed on the model it was sent for.
     const peer = await owner(engine.port);
     await command(peer, "bot.update", { botId, model: "another" });
     release();
     await allEnded(engine, taskId, 1);
     await engine.close();
-    expect(again.counts).toEqual({ opened: 1, started: 0 });
-    expect(kept(home).turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
-      ["stopped", "engine-restarted"],
-    ]);
+    expect(again.counts).toEqual({ opened: 1, started: 1 });
+    expect(again.agent.opened.map((each) => each.model)).toEqual([undefined]);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["finished"]);
   }, 30_000);
 
   it("writes its reply under ids of its own attempt, never an earlier attempt's, and is said resumed", async () => {

@@ -18,9 +18,16 @@ import { attachedAs, keptFilesOf, keepFiles } from "../src/kept-files.ts";
 import { draftScopeOf } from "../src/legacy-drafts.ts";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
 import { ChatCovered } from "../src/settings-close.ts";
-import { TeamSwitched } from "../src/team-chat/TeamStart.tsx";
+import { TeamSwitched, teamReceives } from "../src/team-chat/TeamStart.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
-import { act, create, setUpRailWorld, type Instance, type Renderer } from "./rail-harness.ts";
+import {
+  act,
+  create,
+  setUpRailWorld,
+  textOf,
+  type Instance,
+  type Renderer,
+} from "./rail-harness.ts";
 
 setUpRailWorld();
 
@@ -123,6 +130,7 @@ function world() {
     byId,
     click,
     find,
+    all: (props: Record<string, unknown>) => tree.root.findAllByProps(props),
     state: () => state,
     settings: () =>
       show(
@@ -135,13 +143,13 @@ function world() {
           },
         }),
       ),
-    banner: (covered = false) =>
+    banner: (covered = false, shown = task(old)) =>
       show(
         createElement(ChatCovered.Provider, {
           value: covered,
           children: createElement(OpenTaskContext.Provider, {
             value: open,
-            children: createElement(TeamSwitched, { chat: task(old).teamChat!, lead: bots[0]! }),
+            children: createElement(TeamSwitched, { chat: shown.teamChat!, lead: bots[0]! }),
           }),
         }),
       ),
@@ -152,6 +160,7 @@ function world() {
       listed?: Task,
       connection = state.connection,
       transcripts = state.transcripts,
+      beside: Task[] = [],
     ) =>
       act(async () => {
         state = {
@@ -159,7 +168,7 @@ function world() {
           connection,
           transcripts,
           botTeams: [team, other],
-          tasksByBot: { pip: listed ? [...original, listed] : original },
+          tasksByBot: { pip: [...original, ...(listed ? [listed] : []), ...beside] },
         };
         for (const listener of listeners) listener(state);
       }),
@@ -333,12 +342,13 @@ it("#6514: a changed team cancels its pending change even if the empty chat arri
   expect(view.commands).toEqual([{ type: "newTask", botId: "pip", label: null }]);
 });
 
-it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps Main's draft and file without changing permissions", async () => {
-  const view = world();
+/** The message box of a task of Pip's, by its key, and what is typed in it. */
+function messageBox(view: ReturnType<typeof world>) {
   const compose = async (key: string) => {
-    const { connection, tasksByBot } = view.state();
+    const { connection, tasksByBot, botTeams } = view.state();
     const item = tasksByBot.pip!.find((each) => each.key === key)!;
     const chat = item.teamChat;
+    const ofTeam = (teamId: string) => botTeams!.find(({ id }) => id === teamId)!;
     const box = createElement(Composer, {
       key,
       bot: bots[0]!,
@@ -360,8 +370,10 @@ it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps 
       },
       team: chat
         ? {
-            ...{ name: chosen.name, atWork: false, members: chat.botIds },
-            open: { botIds: chat.botIds, empty: true },
+            ...{ name: chosen.name, atWork: false },
+            members: ofTeam(chat.teamId).members.map((member) => member.botId),
+            open: chat.route === "open" ? { botIds: chat.botIds, empty: true } : null,
+            receives: teamReceives(ofTeam(chat.teamId), chat, bots),
           }
         : null,
       connected: true,
@@ -397,6 +409,12 @@ it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps 
         target: { value, selectionStart: value.length },
       });
     });
+  return { compose, field, type };
+}
+
+it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps Main's draft and file without changing permissions", async () => {
+  const view = world();
+  const { compose, field, type } = messageBox(view);
   const draft = "Keep these figures in Main.\n12,17";
   const scope = draftScopeOf(view.state().connection);
   const file = { id: "held", fileName: "counts.csv", mimeType: "text/csv", sizeBytes: 6 };
@@ -433,4 +451,34 @@ it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps 
   expect(field().value).toBe(draft);
   expect(keptFilesOf(scope, "main").map((each) => each.info)).toEqual([file]);
   expect(view.find({ "aria-label": "Remove counts.csv" })).toBeDefined();
+});
+
+/** What is typed in the earlier chat and in the current one, `team`'s, across the way from one to the other. */
+async function keepsBothDrafts(team: BotTeam) {
+  const view = world();
+  const { compose, field, type } = messageBox(view);
+  const earlier = task({ ...chosen, chatKey: "earlier" });
+  const current = { ...team, chatKey: "current" };
+  await view.publish(current, task(current), undefined, undefined, [earlier]);
+  await compose("current");
+  expect(view.all({ "data-testid": "team-receives" })).toEqual([]);
+  await type("Already typed here.");
+  await compose("earlier");
+  await type("How many are left?");
+  expect(textOf(view.byId("team-receives"))).toBe(
+    "Messages here go to Pip, or the bot you name with @. June and Otto may still see them.",
+  );
+  await view.banner(false, earlier);
+  await view.pressBanner();
+  // Only the way there, with no words to put in its box.
+  expect(view.opened).toEqual([["pip", "current"]]);
+  await compose("current");
+  expect(field().value).toBe("Already typed here.");
+  await compose("earlier");
+  expect(field().value).toBe("How many are left?");
+  expect(view.commands).toEqual([]);
+}
+
+it("#6676: going on from a chat with a bot taken off the team sends nothing and keeps the draft of each chat", async () => {
+  await keepsBothDrafts({ ...chosen, members: chosen.members.slice(0, 2) });
 });

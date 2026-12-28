@@ -107,7 +107,7 @@ it("#5883: on an older engine the rail checks again when Stop and settle is conf
 
 it("#5883: after a failed settle, words, files, links and quotes stay in order once", async () => {
   const stamp = { gatewayId: "garden", target: 1 };
-  const place = { gatewayId: "garden", taskKey: "beds", sessionId: "beds" };
+  const place = { gatewayId: "garden", taskKey: "beds" };
   const home = "engine:garden|beds";
   writeDraft(home, "New words");
   const queue = ["First", "Second"];

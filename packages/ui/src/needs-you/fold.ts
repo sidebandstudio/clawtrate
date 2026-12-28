@@ -1,6 +1,6 @@
 // Which rows of what needs the person the rail shows: open approvals first and never folded away,
-// then the open questions, then the rows no longer waiting; past `NEEDS_YOU_SHOWN`, a footer
-// folds the rest.
+// then the open questions; past `NEEDS_YOU_SHOWN`, a footer folds the rest. The iPhone's Home also
+// keeps the rows no longer waiting, last (`settledAfter`).
 
 import {
   openServiceWaits,
@@ -52,7 +52,7 @@ export const MAX_SETTLED_SHOWN = 3;
 export type ListedRow = NeedsYouRow & { settled: boolean };
 
 export function foldNeedsYou<
-  Row extends { settled: boolean; asking: Pick<TaskAsking, "kind"> } = ListedRow,
+  Row extends { settled?: boolean; asking: Pick<TaskAsking, "kind"> } = ListedRow,
 >(rows: readonly Row[], open: boolean) {
   const approvals = rows.filter((row) => !row.settled && row.asking.kind === "approval");
   const ordered = [

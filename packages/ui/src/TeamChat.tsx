@@ -9,6 +9,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
 import { OpenSettings } from "./settings-close.ts";
+import { whoMaySee } from "./team-chat/at-team.tsx";
 import { TitleHome } from "./TitleHome.tsx";
 import "./team-chat.css";
 
@@ -20,14 +21,14 @@ export const TEAM_CHAT_WORDS = {
   leads: (lead: string) => `${lead} leads`,
   /**
    * Who reads what a person writes. In a chat through the lead, what the other bots see is true for
-   * every bot in it, one asked by another helper too.
+   * every bot in it, one asked by another helper too. `who` may see an open one (`whoMaySee`).
    */
-  sees: (lead: string, goal: boolean, route: TeamChat["route"]) =>
+  sees: (lead: string, goal: boolean, route: TeamChat["route"], who = "Any bot on the team") =>
     [
       `Your messages go to ${lead}, or to the bot you name with @.`,
       route === "lead"
         ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
-        : "Any bot on the team may see messages here, including details from your accounts. Helpers may get only part of the chat.",
+        : `${who} may see messages here, including details from your accounts. Helpers may get only part of the chat.`,
       "Joining shares no logins, accounts, memory or other chats.",
     ]
       .filter(Boolean)
@@ -96,13 +97,7 @@ export function TeamHeading({
         <ChevronIcon />
       </button>
       {open && (
-        <WhoCanSee
-          team={team}
-          route={chat.route}
-          rows={rows}
-          lead={lead}
-          onClose={() => setOpen(false)}
-        />
+        <WhoCanSee team={team} chat={chat} rows={rows} lead={lead} onClose={() => setOpen(false)} />
       )}
     </>
   );
@@ -110,19 +105,20 @@ export function TeamHeading({
 
 function WhoCanSee({
   team,
-  route,
+  chat,
   rows,
   lead,
   onClose,
 }: {
   team: BotTeam;
-  route: TeamChat["route"];
+  chat: TeamChat;
   rows: ReturnType<typeof teamChatRows>;
   lead: Bot;
   onClose: () => void;
 }) {
   const id = useId();
   const canManage = useClawtrateSelector((state) => state.connection.canManage);
+  const members = team.members.map((member) => member.botId);
   const openSettings = useContext(OpenSettings);
   return (
     <Dialog
@@ -149,7 +145,12 @@ function WhoCanSee({
         </header>
         <div className="b-body">
           <p className="b-hint" id={`${id}-sees`}>
-            {TEAM_CHAT_WORDS.sees(lead.name, team.goal !== null, route)}
+            {TEAM_CHAT_WORDS.sees(
+              lead.name,
+              team.goal !== null,
+              chat.route,
+              whoMaySee(chat.botIds, members),
+            )}
           </p>
           <ul className="team-who-bots" aria-label={`Bots in ${team.name}`}>
             {rows.map((row) => (

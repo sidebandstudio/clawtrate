@@ -23,7 +23,7 @@ import { useNow } from "../usage/parts.tsx";
 import { cantGoHere } from "./asks-not-yet.ts";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
-import { Dialog } from "./Dialog.tsx";
+import { Confirm, Dialog } from "./Dialog.tsx";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
 import { changedSince, movedEffort, reviewedStart, typedModel } from "./reviewed-start.ts";
@@ -32,6 +32,7 @@ import { moveLine } from "./rule-words.ts";
 import {
   agentName,
   limitLine,
+  nextHereLine,
   openLabel,
   providerName,
   providerPlan,
@@ -126,6 +127,7 @@ export function RunsOnSheet({
   announce,
   onClose,
   chosen = true,
+  chat,
 }: {
   botId: string;
   botName: string;
@@ -140,6 +142,8 @@ export function RunsOnSheet({
    * so nothing shows chosen, and pressing that one chooses it too.
    */
   chosen?: boolean;
+  /** The bot's chat this opened beside: with something said in it, a move is asked about first. */
+  chat?: string | undefined;
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
@@ -162,7 +166,8 @@ export function RunsOnSheet({
     return cantGoHere(accounts, { ...of, name: botName }, account.provider) ?? undefined;
   };
   const [moving, setMoving] = useState<string | null>(null);
-  // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
+  // The subscription pressed that needs a yes first: what it does in this chat (`nextHereLine`), or
+  // that its agent decides by itself when to ask (`DecidesItselfConfirm`).
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
   // On OpenCode, the model decides who gets the bot's messages and what that costs: the one it is to
@@ -187,6 +192,9 @@ export function RunsOnSheet({
   };
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
+  // Nothing is promised of a bot whose move here hasn't ended: it goes to none of these yet.
+  const hereLine = (account: GatewayAccount) =>
+    bot?.arriving ? null : nextHereLine(state, chat, providerName(account, accounts.accounts));
   const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
     // Held since the question opened: the question goes, and the row says why.
@@ -199,8 +207,14 @@ export function RunsOnSheet({
       chose === null
         ? shownStart(state, account, binding, bot?.google?.choice !== undefined)
         : null;
-    if (start !== null) return choosing(start);
-    if (!yes && needsYes(state, bot, account.provider)) return setAsking(account);
+    // The model it starts on comes first, also when that changed as the question was open.
+    if (start !== null) {
+      setAsking(null);
+      return choosing(start);
+    }
+    if (!yes && (needsYes(state, bot, account.provider) || hereLine(account) !== null))
+      return setAsking(account);
+    const allowed = yes && needsYes(state, bot, account.provider);
     setMoving(account.id);
     setError(null);
     // The same agent keeps the bot's model; another starts on that agent's own default.
@@ -230,7 +244,7 @@ export function RunsOnSheet({
         type: "changeBotAccount",
         botId,
         ...{ ...to, model: reviewed?.model ?? to.model },
-        ...(yes && { withoutAsking: account.provider }),
+        ...(allowed && { withoutAsking: account.provider }),
         ...(reviewed && { reviewed }),
         stamp: await screenStamp(bridge, shownOn),
       });
@@ -241,7 +255,7 @@ export function RunsOnSheet({
       const now = bridge.getState();
       const moved = now.bots.find((each) => each.id === botId);
       // Set to ask first since this was drawn: it asks now.
-      if (!yes && held(account, moved) === undefined && needsYes(now, moved, account.provider))
+      if (!allowed && held(account, moved) === undefined && needsYes(now, moved, account.provider))
         return setAsking(account);
       setAsking(null);
       const said = failure instanceof Error ? failure.message : String(failure);
@@ -382,14 +396,28 @@ export function RunsOnSheet({
             />
           )}
           {/* One whose move here hasn't ended goes to none of these yet. */}
-          {!bot?.arriving && <p className="b-hint">{W.moves(botName)}</p>}
+          {!bot?.arriving && (
+            <p className="b-hint">{W.moves(botName, connection.waitsAsSent === true)}</p>
+          )}
         </div>
       </div>
-      {asking && (
+      {asking && !needsYes(state, bot, asking.provider) && (
+        <Confirm
+          title={W.changeTitle(providerName(asking, accounts.accounts))}
+          text={hereLine(asking) ?? W.moves(botName, connection.waitsAsSent === true)}
+          action={W.change}
+          plain
+          busy={moving !== null}
+          onAction={() => void move(asking, true)}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+      {asking && needsYes(state, bot, asking.provider) && (
         <DecidesItselfConfirm
           bot={botName}
           agent={asking.provider}
           subscription={providerName(asking, accounts.accounts)}
+          here={hereLine(asking)}
           busy={moving !== null}
           onChange={() => void move(asking, true)}
           onCancel={() => setAsking(null)}

@@ -185,8 +185,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   if (dir !== null) files.keepIn(dir);
   /** Each message that went, with its files as the engine got them. */
   const sent: { text: string; files: string[] }[] = [];
+  /** The bytes of each file that went. */
+  const went: Buffer[] = [];
   const app = {
     sent,
+    went,
     /** What the engine makes of a message. */
     answer: async (): Promise<unknown> => ({ messageId: "m2" }),
     /** What it says became of one that an app which ended had on its way. */
@@ -206,6 +209,8 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
     back: { text: "", attachments: [] as AttachmentInfo[] },
     chat,
     quit,
+    /** What the engine's list says of the chat, open or not. */
+    lists: (more: object) => Object.assign(state.tasksByBot.ada![0]!, more),
   };
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "storeAttachments" && !app.diskAnswers) return new Promise(none);
@@ -230,6 +235,7 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
         files.bring(ids, 1);
         const bytes = files.get(ids).map(({ content }) => Buffer.from(content, "base64"));
         sent.push({ text: command.text, files: bytes.map(String) });
+        went.push(...bytes);
         const made = await app.answer();
         files.release(ids);
         return made;
@@ -245,7 +251,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   };
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
-  const state = { ...initialState, connection } as unknown as ClawtrateState;
+  const state = {
+    ...{ ...initialState, connection },
+    bots: [{ id: "ada", name: "Ada" }],
+    tasksByBot: { ada: [{ key: "t1", botId: "ada", title: "Garden" }] as object[] },
+  } as unknown as ClawtrateState;
   const bridge = {
     ...{ getState: () => state, subscribe: () => none, info: { kind: "desktop" } },
     ...{ invoke, send: invoke, attach },
@@ -256,6 +266,16 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   /** The box of the chat `key`, and what a restart would say it discards. */
   async function chat(key = "t1", transcript = QUIET) {
     const attachFiles: { current: AttachFiles | null } = { current: null };
+    // The page's file input: what listens on it stays there once the box is gone.
+    const heard = new Set<(event: object) => void>();
+    const fileInput = {
+      addEventListener: (_: string, listener: (event: object) => void) => void heard.add(listener),
+      click: none,
+    };
+    const createNodeMock = ({ props }: { props: { type?: string } }) =>
+      props.type === "file" ? fileInput : null;
+    /** What was said of files picked once this box was gone. */
+    const said: string[] = [];
     const Lost = () => createElement("output", {}, `${useUnsentHere().files}`);
     const draw = (now: object) =>
       createElement(BridgeProvider, {
@@ -270,13 +290,14 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
               ...{ gatewayId: engine, taskKey: key, transcript: now, connected: true },
               ...{ canAnswer: true, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
               ...{ limits: null, focusRef: { current: null }, attachFiles, onAnnounce: none },
+              onLateFiles: ({ text }: { text: string }) => void said.push(text),
               ...{ onReview: none, onNotice: none, onDismissNotice: none, onClearNotices: none },
             } as unknown as ComponentProps<typeof Composer>),
           ],
         }),
       });
     let tree!: ReturnType<typeof create>;
-    await act(() => void (tree = create(draw(transcript))));
+    await act(() => void (tree = create(draw(transcript), { createNodeMock })));
     open.add(tree);
     await settled();
     type Field = { onChange(event: unknown): void; onKeyDown(event: unknown): void };
@@ -290,6 +311,35 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
     const loses = () => Number(textOf(tree.root.findAll(({ type }) => type === "output")[0]!));
     return {
       chips,
+      said,
+      /** Opens the system's picker from the box, for a file chosen later. */
+      async openPicker() {
+        const [button] = tree.root.findAll(
+          ({ type, props }) => type === "button" && props["aria-label"] === "Attach files",
+        );
+        expect(button!.props.disabled).not.toBe(true);
+        await act(() => (button!.props as unknown as { onClick(): void }).onClick());
+      },
+      /** The choice in that picker, made while the box is still there. */
+      async pickHere(name: string, words: string) {
+        const [input] = tree.root.findAll(({ props }) => props.type === "file");
+        const target = { files: [new File([words], name, { type: "text/plain" })], value: "" };
+        const { onChange } = input!.props as unknown as { onChange(event: object): void };
+        await act(() => onChange({ target }));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await settled();
+      },
+      /** The choice in that picker, made once this box is gone. */
+      async pick(name: string, words: BlobPart) {
+        const currentTarget = {
+          files: [new File([words], name, { type: "text/plain" })],
+          value: "",
+        };
+        await act(() => heard.forEach((listener) => listener({ currentTarget })));
+        // Long enough for one to be there that shouldn't.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await settled();
+      },
       busy: () =>
         tree.root.findAll(
           ({ type, props }) =>
@@ -860,6 +910,97 @@ for (const [why, platform, note] of [
       await app.quit();
     },
   );
+
+describe("#6789: a file picked once its chat was left", () => {
+  const SECRETS = {
+    "a secret asked for as the chat was left": async () => {},
+    "a secret answered while the picker was open": async ({ at }) => at.ask(QUIET),
+    "a question that came once the chat was left": async ({ app }) =>
+      app.lists({ asking: { requestId: "never-seen", kind: "question", prompt: "Which key?" } }),
+  } satisfies Record<string, (on: { app: App; at: Box }) => unknown>;
+  type App = Awaited<ReturnType<typeof start>>;
+  type Box = Awaited<ReturnType<App["chat"]>>;
+
+  it.each(Object.keys(SECRETS) as (keyof typeof SECRETS)[])(
+    "#6789: %s keeps it out of the draft, off the disk and unnamed, also after a restart",
+    async (which) => {
+      const [engine, dir] = [engineId(), folder()];
+      const app = await start(engine, dir);
+      const first = which.startsWith("a question") ? QUIET : asking(true);
+      const at = await app.chat("t1", first);
+      expect(at.words()).toBe("");
+      await at.openPicker();
+      await SECRETS[which]({ app, at });
+      await at.close();
+      let writes = 0;
+      disk.wrote = () => (writes += 1);
+      await at.pick("gate-key.txt", "made-up-gate-key");
+      expect(at.said).toEqual(["The file wasn't added. Choose it again in the chat with Ada."]);
+      expect(app.files()).toEqual([]);
+      expect(writes).toBe(0);
+
+      const nothing = () => {
+        expect(inFolder(dir)).toEqual([]);
+        expect(JSON.stringify([...kept])).not.toMatch(/gate-key/);
+      };
+      const back = await app.chat("t1", which.startsWith("a secret asked") ? asking(true) : QUIET);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(back.chips()).toEqual([]);
+      nothing();
+      // Nor does it go with the next message there.
+      await back.type("Water the beds");
+      if (!which.startsWith("a secret asked")) {
+        await back.press();
+        expect(app.sent).toEqual([{ text: "Water the beds", files: [] }]);
+      }
+      expect(app.went).toEqual([]);
+      nothing();
+      await app.quit();
+      const later = await start(engine, dir);
+      expect((await later.chat()).chips()).toEqual([]);
+      expect(later.went).toEqual([]);
+      nothing();
+      await later.quit();
+    },
+  );
+
+  it("#6789: one picked in the box after its secret was answered with the picker open isn't kept on the disk", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat("t1", asking(true));
+    await at.openPicker();
+    await at.ask(QUIET);
+    await at.pickHere("gate-key.txt", "made-up-gate-key");
+    expect(at.chips()[0]).toBe(`gate-key.txt${CLOSES}`);
+    expect(inFolder(dir)).toEqual([]);
+    // The next one, picked with no secret since, is.
+    await at.openPicker();
+    await at.pickHere("plan.txt", "Rows one to four");
+    await waitUntil(() => inFolder(dir).length === 1, "the next on the disk");
+    await app.quit();
+  });
+
+  it("#6789: with no secret there it is in that chat's draft, and goes once, byte for byte", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat("t1", asking(false));
+    await at.openPicker();
+    await at.close();
+    // No text: any change on the way would show.
+    const bytes = Uint8Array.from([0, 255, 83, 10, 13, 0, 200, 128]);
+    await at.pick("plan.txt", bytes);
+    expect(at.said).toEqual(["plan.txt is in your message to Ada in “Garden”."]);
+    const back = await app.chat();
+    await waitUntil(() => inFolder(dir).length === 1, "it on the disk");
+    expect(back.chips()[0]).toContain("plan.txt");
+    await back.type("Water the beds");
+    await back.press();
+    expect(app.sent.map(({ text }) => text)).toEqual(["Water the beds"]);
+    expect(app.went.map((each) => [...each])).toEqual([[...bytes]]);
+    expect(inFolder(dir)).toEqual([]);
+    await app.quit();
+  });
+});
 
 it("#6134: a file added beside a secret says that it isn't kept", async () => {
   const app = await start(engineId(), folder());

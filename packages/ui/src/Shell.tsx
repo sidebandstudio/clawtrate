@@ -165,7 +165,7 @@ import {
   offerScope,
 } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
-import { UNDO_DELETE } from "./bots/delete-words.ts";
+import { backWords, UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
 import { useDeletedNotice } from "./bots/DeletedBots.tsx";
@@ -665,7 +665,7 @@ export function Shell({
   /** "Back to <file>" while a step offers it, for ⌘[ in the conversation. */
   const backLinkRef = useRef<(() => void) | null>(null);
 
-  const [shortcuts, setShortcuts] = useState(false);
+  const [shortcuts, setShortcuts] = useState<false | "all" | "zoom">(false);
   // The search palette (search.md): ⌘K or Ctrl+K anywhere, unless another dialog is open.
   const [palette, setPalette] = useState<"search" | "themes" | null>(null);
   const searchOpen = palette !== null;
@@ -695,7 +695,7 @@ export function Shell({
     /** The words searched for, marked in the message. */
     term: string;
   } | null>(null);
-  /** The words typed when a result was opened: Search opens with them again, until closed. */
+  /** The words typed when a result was opened: Search opens with them again over a chat, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
   /** The message last opened from search, ringed in its chat while that chat is shown. */
   const [landed, setLanded] = useState<{
@@ -1058,9 +1058,13 @@ export function Shell({
         });
       botRestored(stamp.gatewayId, gone.id);
       haptic("return");
-      setChatNote(UNDO_DELETE.back(name));
       // The conversation that was open opens again.
       if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+      // When its routines run next is the engine's to say, now that it has planned them again.
+      const now = await bridge.invoke({ type: "readBotDelete", botId: gone.id }).catch(() => null);
+      const next = now?.routines && backWords(name, now.routines, Date.now());
+      if (next) themeNotice.tell({ text: next, tone: "info", ...on });
+      else setChatNote(UNDO_DELETE.back(name));
     };
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
   };
@@ -1075,7 +1079,7 @@ export function Shell({
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const dialogShown =
     joined.asking ||
-    shortcuts ||
+    shortcuts !== false ||
     searchOpen ||
     newBot !== null ||
     deletingOpen ||
@@ -1287,7 +1291,7 @@ export function Shell({
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "/") {
         event.preventDefault();
-        setShortcuts((open) => !open);
+        setShortcuts((open) => (open ? false : "all"));
       } else if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
         event.preventDefault();
         togglePanel();
@@ -2055,7 +2059,14 @@ export function Shell({
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
-      setSearchTerm(term);
+      // A setting is no list of results to go back to: the next search starts empty.
+      setSearchTerm(target.kind === "setting" || target.kind === "zoom-shortcuts" ? "" : term);
+      if (target.kind === "zoom-shortcuts") {
+        // Focus goes back first: the list gives it back there as it closes.
+        closePalette(true);
+        setShortcuts("zoom");
+        return;
+      }
       if (target.kind === "theme") {
         const store = appearanceStore();
         store.themeRevision();
@@ -3126,6 +3137,7 @@ export function Shell({
                                 onReload={reload}
                                 onDeleteBot={askDelete}
                                 onNewChat={newChat}
+                                onLateFiles={themeNotice.tell}
                                 strip={statusStrip(strip)}
                                 refreshNote={refreshNoteShown(state, phase, transcript)}
                                 interactive={interactive}
@@ -3290,13 +3302,20 @@ export function Shell({
             </PanelBoundary>
           )}
         </div>
-        {shortcuts && <ShortcutList newBot={canOpenNewBot} onClose={() => setShortcuts(false)} />}
+        {shortcuts && (
+          <ShortcutList
+            newBot={canOpenNewBot}
+            atZoom={shortcuts === "zoom"}
+            onClose={() => setShortcuts(false)}
+          />
+        )}
         {/* Above every screen, so an edit survives moving between them. */}
         <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (
           <SearchPalette
             themesFirst={palette === "themes"}
-            term={palette === "search" ? searchTerm : ""}
+            // Over Settings a search is for a setting, not back to what a chat was found by.
+            term={palette === "search" && !settingsShown ? searchTerm : ""}
             state={state}
             mac={mac}
             onOpen={openFromSearch}

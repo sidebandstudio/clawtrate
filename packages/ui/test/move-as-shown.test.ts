@@ -37,6 +37,10 @@ const connection = {
   ...{ ...initialState.connection, ...read, status: "connected" as const },
   ...{ engine: true as const, computer: "this Mac", canOperate: true, canManage: true },
 };
+/** A chat with something said in it. */
+const CHAT = "agent:otto:plans";
+const goesAlong = (name: string) =>
+  `Your next message in this chat uses ${name}. The conversation so far goes along.`;
 const NOTE = "Free. Its maker may use your chats.";
 const FREE = "opencode/demo-free";
 
@@ -82,6 +86,7 @@ async function drawn(
   let state = {
     ...{ ...initialState, connection, accounts },
     bots: [{ id: "otto", name: "Otto", permissions: "full" }],
+    transcripts: { [CHAT]: { items: [{ id: "1" }], runs: [] } },
   } as unknown as ClawtrateState;
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
@@ -121,20 +126,21 @@ async function drawn(
 
 const bindingOf = (accounts: ClawtrateState["accounts"]) =>
   accounts.bindings.find((each) => each.botId === "otto")!;
-const sheet = (accounts: ClawtrateState["accounts"], chosen = true) =>
+const sheet = (accounts: ClawtrateState["accounts"], chosen = true, chat?: string) =>
   drawn(accounts, (state) =>
     createElement(RunsOnSheet, {
       ...{ botId: "otto", botName: "Otto", accounts: state.accounts, connection, admin: true },
       ...{ binding: bindingOf(state.accounts), announce: () => {}, onClose: () => {}, chosen },
+      chat,
     }),
   );
-const usedUp = (accounts: ClawtrateState["accounts"], refusal?: string) =>
+const usedUp = (accounts: ClawtrateState["accounts"], refusal?: string, chat?: string) =>
   drawn(
     accounts,
     (state) =>
       createElement(UsedUp, {
         ...{ runId: "run-1", botName: "Otto", accounts: state.accounts, connection, retry: null },
-        binding: bindingOf(state.accounts),
+        ...{ binding: bindingOf(state.accounts), chat },
         used: {
           account: state.accounts.accounts.find((each) => each.id === "codex:codex")!,
           until: null,
@@ -292,5 +298,35 @@ describe("#6462: Runs on shows the model where it isn't simply the bot's own", (
         { account: "codex:work", model: typed, reviewed: { model: typed, unlisted: true } },
       ]);
     }
+  });
+
+  it("#6730: beside a chat, the model chosen is what goes once the change is confirmed, and Cancel keeps it chosen", async () => {
+    const bot = { agent: "codex", model: "gpt-a", effort: null };
+    const at = await sheet(accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]), true, CHAT);
+    await at.press(at.find("data-account", "codex:work"));
+    await choose(at, "gpt-typed");
+    await at.press(at.button("Move"));
+    expect(at.text()).toContain(goesAlong("Codex\u00a0·\u00a0Work"));
+    expect(at.moves()).toEqual([]);
+    await at.press(at.button("Cancel"));
+    expect(menu(at).model).toBe("gpt-typed");
+    await at.press(at.button("Move"));
+    await at.press(at.button("Change"));
+    expect(at.moves()).toMatchObject([
+      { account: "codex:work", model: "gpt-typed", reviewed: { model: "gpt-typed" } },
+    ]);
+  });
+
+  it("#6730: a used-up card's Move says first what the chat's next message uses, and only where something was said", async () => {
+    const bot = { agent: "codex", model: "gpt-a", effort: null };
+    const accounts = accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]);
+    const at = await usedUp(accounts, undefined, CHAT);
+    expect(at.text()).toContain(goesAlong("Codex\u00a0·\u00a0Work"));
+    await at.press(at.find("data-testid", "move-to"));
+    expect(at.moves()).toMatchObject([{ account: "codex:work", model: "gpt-a" }]);
+    expect((await usedUp(accounts, undefined, "agent:otto:empty")).text()).not.toContain(
+      "goes along",
+    );
+    expect((await usedUp(accounts)).text()).not.toContain("goes along");
   });
 });
