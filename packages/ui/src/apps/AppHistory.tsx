@@ -15,6 +15,7 @@ import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
 import { browserDownload, hostSave } from "../work/download.ts";
 import { AppTile } from "./AppTile.tsx";
+import { forgetAppWrites } from "./open-apps.ts";
 import { activityValue, entryFacts } from "./words.ts";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
@@ -114,6 +115,7 @@ export function AppHistory({
             ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
             : { type: "restoreApp", appId: app.id, stamp },
         );
+        if (remove && gatewayId !== null) forgetAppWrites(gatewayId, app.id);
         setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
       } finally {
         refresh();

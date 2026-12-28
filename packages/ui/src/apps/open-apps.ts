@@ -139,6 +139,20 @@ export function pendingAppWrites(gatewayId: string, appId: string): number {
   return countStoredAppWrites(storeOf(id).read());
 }
 
+/** The entries waiting for that app, or for any app of an engine that was removed, go for good. */
+export function forgetAppWrites(gatewayId: string, appId?: string): void {
+  const start = appId === undefined ? `${gatewayId}.` : `${nameOf(gatewayId, appId)}:`;
+  for (const id of unsaved.keys()) if (`${id}:`.startsWith(start)) unsaved.delete(id);
+  try {
+    const local = storage();
+    const keys = Array.from({ length: local.length }, (_, i) => local.key(i));
+    for (const key of keys)
+      if (key?.startsWith(`clawtrate.app-writes.${start}`)) local.removeItem(key);
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
 /** The app as it is open already, with version `n` read; null when either has to be read. */
 export function openAlready(gatewayId: string, appId: string, n: number): OpenApp | null {
   const app = open.get(nameOf(gatewayId, appId));

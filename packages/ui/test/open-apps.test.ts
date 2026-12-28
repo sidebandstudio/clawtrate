@@ -2,7 +2,13 @@
 // one is made anew, and what lasts when the last place goes.
 import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { drawApp, openAlready, openApp, pendingAppWrites } from "../src/apps/open-apps.ts";
+import {
+  drawApp,
+  forgetAppWrites,
+  openAlready,
+  openApp,
+  pendingAppWrites,
+} from "../src/apps/open-apps.ts";
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -310,4 +316,13 @@ describe("the apps open in a window", () => {
     expect(again.session.values()).toEqual([["deposit", "on"]]);
     expect(app.session.state.status).toBe("closed");
   });
+});
+
+it("#6940: entries waiting for a purged app or a removed computer go, and no others", () => {
+  const key = (app: string) => `clawtrate.app-writes.${app}:write-1`;
+  for (const app of ["eng.app", "eng.app-2", "eng-2.app"]) kept.set(key(app), '{"id":"write-1"}');
+  forgetAppWrites("eng", "app");
+  expect([...kept.keys()]).toEqual([key("eng.app-2"), key("eng-2.app")]);
+  forgetAppWrites("eng");
+  expect([...kept.keys()]).toEqual([key("eng-2.app")]);
 });
