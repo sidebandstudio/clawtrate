@@ -291,7 +291,7 @@ export function HelpSheet({
     if (fix === "model") requestRunModel(state, botId, help?.subject?.run?.key);
     else requestBotSettings(botId, fix === "subscription" ? "runs-on" : fix);
   };
-  // The line above Ask says that this goes in the message.
+  // The note and the outgoing request use the same reason.
   const cause = helpCause(state);
   const taker = onOpenTask ? helpAsk(state, cause) : null;
   // On an engine the panel has one main button: the first problem's own repair, else the bot to ask.

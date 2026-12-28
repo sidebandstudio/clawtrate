@@ -25,21 +25,21 @@ const quoted = (name: string): string =>
 
 /** Each reason as the message says it. Never an error, a step or a check's line: they can hold a path. */
 const CAUSES: Record<HelpCause, string> = {
-  rules: "The agent couldn't enforce the bot's rules for that run. ",
-  "free-models": "That run reached the limit for free models. ",
+  rules: "The agent couldn't enforce the bot's rules for that run.",
+  "free-models": "That run reached the limit for free models.",
 };
 
 export const HELP_ASK_WORDS = {
   ask: (bot: string) => `Ask ${bot} to fix this`,
   message: (bot: string, cause: HelpCause | null = null) =>
-    `Get help found a problem with ${quoted(bot)}. ${cause === null ? "" : CAUSES[cause]}` +
+    `Get help found a problem with ${quoted(bot)}. ` +
+    (cause === null ? "" : `${CAUSES[cause]} `) +
     "Find out what's wrong, fix what you can and check that it worked.",
-  /** Under Ask, whose chat it opens, where that bot shares the failed one's name, and what it says. */
+  /** Show the recipient and the exact reason before the person asks. */
   opens: (bot: string, namesake: boolean, cause: HelpCause | null) =>
     `Asking opens a new chat with ${namesake ? "another bot named " : ""}${bot}` +
-    (cause === null
-      ? ", without attaching the error."
-      : ". The message says why the run failed, but doesn't attach the error."),
+    ", without attaching the error." +
+    (cause === null ? "" : ` The message includes “${CAUSES[cause]}”`),
   /** No bot can take it over: the panel's own repairs come first, where it has one to press. */
   none: (fixable: boolean) =>
     `No bot can answer right now.${fixable ? " Fix this here first." : ""}`,

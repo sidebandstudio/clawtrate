@@ -23,7 +23,7 @@
       - text: "Problem: The agent couldn't enforce the bot's rules for this run."
       - button "About The agent couldn't enforce the bot's rules for this run."
       - text: Review Rules in the bot's settings, then try again.
-  - paragraph: Asking opens a new chat with Otto. The message says why the run failed, but doesn't attach the error.
+  - paragraph: Asking opens a new chat with Otto, without attaching the error. The message includes “The agent couldn't enforce the bot's rules for that run.”
   - status
   - contentinfo:
     - button "Ask Otto to fix this"

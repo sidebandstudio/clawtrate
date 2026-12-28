@@ -298,14 +298,13 @@ const recorded = (page: Page, error: Partial<RunError>) =>
       const { key, runId } = state.help!.subject!.run!;
       const chat = state.transcripts[key]!;
       const runs = chat.runs.map((run) =>
-        run.id === runId && run.error ? { ...run, error: { ...run.error, ...error } } : run,
+        run.id === runId ? { ...run, error: { message: "", kind: "other", ...error } } : run,
       );
       return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, runs } } };
     });
   }, error);
 
-const SAYS_WHY =
-  "Asking opens a new chat with Otto. The message says why the run failed, but doesn't attach the error.";
+const OPENS = "Asking opens a new chat with Otto, without attaching the error.";
 /** What the panel says of a failed run, by what the engine recorded of it. */
 const WHY: {
   name: string;
@@ -321,7 +320,7 @@ const WHY: {
     error: { kind: "other", rules: true },
     line: "The agent couldn't enforce the bot's rules for this run.",
     instead: "Review Rules in the bot's settings, then try again.",
-    opens: SAYS_WHY,
+    opens: `${OPENS} The message includes “The agent couldn't enforce the bot's rules for that run.”`,
   },
   {
     name: "free-models",
@@ -329,14 +328,14 @@ const WHY: {
     error: { kind: "usage-limit", free: true },
     line: "This run reached the limit for free models.",
     instead: "Try again later or choose a model from another provider.",
-    opens: SAYS_WHY,
+    opens: `${OPENS} The message includes “That run reached the limit for free models.”`,
   },
   {
     name: "no-reason",
     title: "a run with no recorded reason is said to have none, with no guess",
     error: { kind: "other" },
     line: "Get help couldn't determine why this run failed.",
-    opens: "Asking opens a new chat with Otto, without attaching the error.",
+    opens: OPENS,
   },
 ];
 
@@ -374,9 +373,11 @@ for (const size of SHOWN) {
 
     for (const { name, title, error, line, instead, opens } of WHY)
       test(`#6495: ${title}`, async ({ page }) => {
-        const panel = await openHelp(page, { state: "failed" });
+        const state = error.free ? "free-models" : "failed";
+        const panel = await openHelp(page, { state });
         await withTakers(page, { ready: true });
         await recorded(page, error);
+        await panel.getByTestId("help-check").click();
         await expect(panel.getByTestId("help-attempt")).toContainText(line);
         const next = panel.getByTestId("help-attempt-instead");
         if (instead) await expect(next).toHaveText(instead);

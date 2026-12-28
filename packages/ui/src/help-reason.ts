@@ -21,7 +21,10 @@ function errorOf({ connection, help, transcripts }: Read): RunError | null {
 }
 
 export function helpCause(state: Read): HelpCause | null {
-  const error = errorOf(state);
+  return causeOf(errorOf(state));
+}
+
+function causeOf(error: RunError | null): HelpCause | null {
   if (error?.kind === "other" && error.rules === true) return "rules";
   if (error?.kind === "usage-limit" && error.free === true) return "free-models";
   return null;
@@ -29,10 +32,11 @@ export function helpCause(state: Read): HelpCause | null {
 
 /** `check` with the reason the engine recorded for the run, or that it recorded none. */
 export function withReason(check: HelpCheck, state: Read): HelpCheck {
+  if (check.id !== "attempt" || check.outcome !== "problem") return check;
   const error = errorOf(state);
-  if (check.id !== "attempt" || check.outcome !== "problem" || error === null) return check;
+  if (error === null) return check;
   const { canManage } = state.connection;
-  switch (helpCause(state)) {
+  switch (causeOf(error)) {
     case "rules":
       return {
         ...check,
@@ -55,13 +59,12 @@ export function withReason(check: HelpCheck, state: Read): HelpCheck {
             : next,
       };
     }
-    case null:
   }
   // The engine's own line, which says what to do instead (`RunError.detail`), as the chat shows it.
   if (error.kind === "other" && error.detail !== undefined && error.message !== "")
     return { ...check, line: error.message };
   // No line: a kind of failure from a newer engine.
-  if (error.kind === "other" || !check.line)
+  if (error.kind === null || error.kind === "other" || !check.line)
     return {
       ...check,
       line: "Get help couldn't determine why this run failed.",

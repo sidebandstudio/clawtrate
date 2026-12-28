@@ -9,10 +9,11 @@ import {
   type Run,
   type RunError,
 } from "@clawtrate/core";
-import { engineHelpChecks, helpViewer } from "@clawtrate/engine-client/help";
+import type { FailureKind } from "@clawtrate/engine/wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
+import { engineHelpChecks, helpViewer } from "../../engine-client/src/commands/help.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { untilWords } from "../src/bots/runs-on-words.ts";
 import { HelpSheet } from "../src/GetHelp.tsx";
@@ -33,7 +34,9 @@ const failed = (id: string, error: Partial<RunError>): Run =>
 
 /** Otto's chat with `runs`, and Get help's checks of its run `runId`, as the engine client says them. */
 function stateOf(runs: Run[], runId = "r", { manage = true, name = "Otto" } = {}): ClawtrateState {
-  const kind = runs.find((each) => each.id === runId)?.error?.kind ?? "other";
+  // The run may carry a failure kind introduced by a newer engine.
+  const kind = runs.find((each) => each.id === runId)?.error?.kind;
+  const failureKind = (kind ?? null) as FailureKind | null;
   const connection = {
     ...initialState.connection,
     ...{ status: "connected" as const, engine: true, target: 1, checksBots: true },
@@ -42,7 +45,7 @@ function stateOf(runs: Run[], runId = "r", { manage = true, name = "Otto" } = {}
   const checks = engineHelpChecks(
     {
       agents: [{ agent: "codex", state: "ready", signInCommand: null }],
-      turn: { id: runId, status: "failed", failureKind: kind as "other", resetsAt: null },
+      turn: { id: runId, status: "failed", failureKind, resetsAt: null },
     },
     helpViewer(connection),
   );
@@ -121,6 +124,7 @@ it("#6495: with no recorded reason the panel says so, whatever the run's last st
   expect(JSON.stringify(none)).not.toContain("private");
   // A mark that doesn't belong to its kind of failure proves nothing.
   expect(saidOf(stateOf([failed("r", { free: true })])).line).toBe(NO_REASON);
+  expect(saidOf(stateOf([failed("r", { kind: null })])).line).toBe(NO_REASON);
   // A kind from a newer engine has no words here.
   expect(saidOf(stateOf([failed("r", { kind: "new-kind" })])).line).toBe(NO_REASON);
   // One the checks have words for keeps them.
@@ -150,22 +154,48 @@ it("#6495: the panel says that the reason goes along, and sends it in fixed word
   const start = 'Get help found a problem with "Otto".';
   const end = "Find out what's wrong, fix what you can and check that it worked.";
   const rules = stateOf([failed("r", { rules: true, detail: PRIVATE })]);
-  expect(send(rules)).toBe(
-    `${start} The agent couldn't enforce the bot's rules for that run. ${end}`,
-  );
   const free = stateOf([failed("r", { kind: "usage-limit", free: true })]);
-  expect(send(free)).toBe(`${start} That run reached the limit for free models. ${end}`);
-  const goes =
-    "Asking opens a new chat with Otto. The message says why the run failed, but doesn't attach the error.";
-  for (const state of [rules, free]) expect(sheet(state)).toContain(goes);
+  const opens = "Asking opens a new chat with Otto, without attaching the error.";
+  for (const [state, reason] of [
+    [rules, "The agent couldn't enforce the bot's rules for that run."],
+    [free, "That run reached the limit for free models."],
+  ] as const) {
+    const preview = sheet(state);
+    expect(preview).toContain(`${opens} The message includes “${reason}”`);
+    expect(preview).not.toContain(PRIVATE);
+    attemptOf(state).line = PRIVATE;
+    attemptOf(state).reason = PRIVATE;
+    expect(send(state)).toBe(`${start} ${reason} ${end}`);
+  }
   expect(sheet(rules)).toMatch(/aria-describedby="help-ask-opens"[^>]*>Ask Otto to fix this/);
 
   // With none to send, the message is as it was, and the panel says that nothing goes along.
   const none = stateOf([failed("r", {})]);
   expect(send(none)).toBe(TODAY);
-  expect(sheet(none)).toContain("Asking opens a new chat with Otto, without attaching the error.");
+  expect(sheet(none)).toContain(`${opens}</p>`);
   // Nor does the engine's own line, shown here, go in the message.
   expect(send(stateOf([failed("r", { message: PRIVATE, detail: PRIVATE })]))).toBe(TODAY);
+});
+
+it("#6495: an older engine without bot checks offers no request or sharing preview", () => {
+  const state = stateOf([failed("r", { rules: true })]);
+  state.connection.checksBots = false;
+  expect(saidOf(state).line).toBe("The agent couldn't enforce the bot's rules for this run.");
+  expect(helpAsk(state, helpCause(state))).toBeNull();
+  expect(sheet(state)).not.toContain("help-ask");
+});
+
+it("#6495: a different bot gets the previewed reason about the original bot only", () => {
+  const state = stateOf([failed("r", { rules: true }), failed("later", {})], "r", { name: "Pip" });
+  state.bots[0] = { ...state.bots[0]!, missingFolder: "/work/otto" };
+  const reason = "The agent couldn't enforce the bot's rules for that run.";
+  expect(sheet(state)).toContain(
+    `Asking opens a new chat with Pip, without attaching the error. The message includes “${reason}”`,
+  );
+  expect(helpAsk(state, helpCause(state))).toMatchObject({
+    bot: { id: "pip" },
+    text: `Get help found a problem with "Otto". ${reason} Find out what's wrong, fix what you can and check that it worked.`,
+  });
 });
 
 it("#6495: another bot of the failed one's name is told apart under Ask", () => {
