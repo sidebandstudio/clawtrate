@@ -262,8 +262,10 @@ describe("routines on the engine", () => {
     await expect(me.apply({ type: "sendAgain", key, messageId: message.id })).rejects.toThrow(
       "That message is no longer available to retry.",
     );
-    expect(await runNow()).toEqual({ status: "started", runId: null });
+    const again = await runNow();
     const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
+    const { runId, sessionKey } = runs.find((each) => each.sessionKey !== key)!;
+    expect(again).toEqual({ status: "started", runId, sessionKey });
     expect(new Set(runs.map((each) => each.sessionKey)).size).toBe(2);
   });
 
@@ -384,9 +386,13 @@ describe("routines on the engine", () => {
       listedOn: listedOn(me),
       stamp: stamp(me.client),
     });
-    expect(ran).toEqual({ status: "started", runId: null });
     const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
     expect(runs).toHaveLength(1);
+    expect(ran).toEqual({
+      status: "started",
+      runId: runs[0]!.runId,
+      sessionKey: runs[0]!.sessionKey,
+    });
     expect(runs[0]).toMatchObject({ jobId: id, status: "ok" });
     expect(listed(me)[0]).toMatchObject({ lastStatus: "ok", lastRunAt: runs[0]!.runAt });
     const calendar = await me.apply({ type: "readCalendarRuns", from: 0, to: Date.now() + 1 });
