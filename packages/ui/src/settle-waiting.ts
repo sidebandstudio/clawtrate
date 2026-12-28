@@ -64,7 +64,8 @@ export async function takeBackBeforeSettling(
         // With the same time, what waits still is the earlier.
         while (others.some(({ at }) => at === written)) written -= 1;
         const kept = keepEdit(scope, key, { ...back, id: messageId }, back, null, {
-          ...{ id: same?.id, at: written },
+          ...(same && { id: same.id }),
+          at: written,
           ...(back.at === undefined && { left }),
         });
         if (kept?.kept()) return kept;
