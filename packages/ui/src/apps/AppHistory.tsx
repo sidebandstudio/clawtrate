@@ -48,7 +48,9 @@ export function AppHistory({
 }) {
   const bridge = useBridge();
   const connected = useClawtrateSelector((state) => state.connection.status === "connected");
-  const [data, setData] = useState<AppDetail | AppActivity | RemovedApp[] | null>(null);
+  const [data, setData] = useState<
+    AppDetail | (AppActivity & { earlierFailed?: boolean }) | RemovedApp[] | null
+  >(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [actionError, setActionError] = useState("");
   const error = loadFailed ? "Couldn’t load this list." : actionError;
@@ -197,7 +199,7 @@ export function AppHistory({
         ))
       );
     if ("changes" in data) {
-      const { changes, next } = data;
+      const { changes, next, earlierFailed } = data;
       if (!changes.length) return <p className="a-access-line">No recent changes</p>;
       return (
         <>
@@ -272,29 +274,43 @@ export function AppHistory({
               </div>
             </Fragment>
           ))}
+          {earlierFailed && (
+            <p className="form-error" role="alert">
+              Couldn’t load earlier changes.
+            </p>
+          )}
           {next !== null && (
             <button
               type="button"
               className="button"
               disabled={busy}
-              onClick={() =>
+              onClick={(event) => {
+                const button = event.currentTarget;
                 void run(async () => {
-                  const more = await bridge.invoke({
-                    type: "readAppActivity",
-                    appId: appId!,
-                    before: next,
-                    stamp,
+                  const more = await bridge
+                    .invoke({
+                      type: "readAppActivity",
+                      appId: appId!,
+                      before: next,
+                      stamp,
+                    })
+                    .catch(() => null);
+                  setData((current) => {
+                    if (current !== data) return current;
+                    return more
+                      ? { changes: [...changes, ...more.changes], next: more.next }
+                      : { ...data, earlierFailed: true };
                   });
-                  setData({ changes: [...changes, ...more.changes], next: more.next });
                   requestAnimationFrame(() => {
+                    if (!more) return button.focus();
                     const first = more.changes[0];
                     if (first) document.getElementById(`change-${first.change}`)?.focus();
                     else title.current?.focus();
                   });
-                })
-              }
+                });
+              }}
             >
-              Show earlier changes
+              {earlierFailed ? "Try again" : "Show earlier changes"}
             </button>
           )}
         </>

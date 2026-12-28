@@ -366,8 +366,8 @@ test.describe("app history reads", () => {
     await more.click();
     await expect(alert).toBeVisible();
     await expect(undo).toHaveCount(50);
-    await expect(history(page).getByText("Try again")).toBeVisible();
-    await history(page).getByText("Try again").click();
+    await expect(history(page).getByText("Try again")).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(undo).toHaveCount(100);
     await expect(alert).toHaveCount(0);
     await more.click();
