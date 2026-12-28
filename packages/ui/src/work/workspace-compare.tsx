@@ -1,8 +1,9 @@
 // "Compare with…" for a file opened from the bot's workspace, or from Changed in this task, on the
-// engine: with the other files of its folder, as each is there when it is chosen, and with the
-// copies sent in this task's chat, which stay as they were sent. Each side of the comparison says
-// which of the two it is, and when that version was changed or sent. The folder is read when the
-// person asks, and nothing is kept once the comparison closes.
+// engine: as it is there when the person asks, not as it was opened. With the other files of its
+// folder, as each is there when it is chosen, and with the copies sent in this task's chat, which
+// stay as they were sent. Each side of the comparison says which of the two it is, and when that
+// version was changed or sent. The folder is read when the person asks, and nothing is kept once
+// the comparison closes.
 
 import { MAX_TRANSFER_BYTES, type ClawtrateBridge, type WorkspaceEntry } from "@clawtrate/core";
 import {
@@ -52,13 +53,38 @@ async function filesIn(bridge: ClawtrateBridge, botId: string, path: string) {
   return { files, more: true };
 }
 
+type Content = Extract<ArtifactPhase, { status: "content" }>;
+/** The file at `path` as it is there now, or why it can't be compared. */
+async function readNow(
+  bridge: ClawtrateBridge,
+  from: { botId: string; key: string },
+  { path, name, size }: { path: string; name: string; size: number | null },
+): Promise<{ read: Shown; content: Content } | { words: string }> {
+  const read = await bridge
+    .invoke({ type: "readWorkspaceFile", ...from, path, size })
+    .then((answer) => collect(bridge, answer))
+    .catch(() => null);
+  if (read && isShown(read)) {
+    const content = textPhase(name, read);
+    return content ? { read, content } : { words: COMPARE_WORDS.notText(name) };
+  }
+  if (read?.status === "missing") return { words: COMPARE_WORDS.gone(name) };
+  if (read?.status !== "cannot-show") return { words: COMPARE_WORDS.failed(name) };
+  return {
+    words:
+      (read.facts.size ?? 0) > MAX_TRANSFER_BYTES
+        ? COMPARE_WORDS.tooLong
+        : COMPARE_WORDS.notText(name),
+  };
+}
+
 type Stage =
   | { kind: "finding" }
   | { kind: "none"; words: string; retry: boolean }
   | {
       kind: "ready";
       request: ArtifactRequest;
-      content: Extract<ArtifactPhase, { status: "content" }>;
+      content: Content;
       others: readonly CompareChoice[];
       more: boolean;
       work: WorkVersions;
@@ -120,9 +146,19 @@ export function useWorkspaceCompare({
     const body = bodyRef.current;
     readAt.current ??= (body && paneScroller(body)?.scrollTop) ?? 0;
     setStage({ kind: "finding" });
-    const content = textPhase(name, shown);
-    const drawnAs = content && comparisonOf(content);
-    if (!content || !drawnAs)
+    const from = { botId, key: taskKey };
+    // Read again: the pane may show it as it was before a change in place.
+    const [opened, found] = await Promise.all([
+      readNow(bridge, from, { path, name, size: shown.facts.size }),
+      filesIn(bridge, botId, folderOf(path)).catch(() => null),
+    ]);
+    if (mine !== generation.current) return;
+    if ("words" in opened) return setStage({ kind: "none", words: opened.words, retry: true });
+    if (found === null)
+      return setStage({ kind: "none", words: COMPARE_WORDS.notFound, retry: true });
+    const { read: now, content } = opened;
+    const drawnAs = comparisonOf(content);
+    if (!drawnAs)
       return setStage({ kind: "none", words: COMPARE_WORDS.notText(name), retry: false });
     const stamp = shownStamp(bridge.getState().connection);
     const request: ArtifactRequest = {
@@ -130,8 +166,8 @@ export function useWorkspaceCompare({
       file: {
         artifactId: null,
         name,
-        mimeType: shown.mimeType,
-        sizeBytes: shown.data.length,
+        mimeType: now.mimeType,
+        sizeBytes: now.data.length,
       },
       sentAt: null,
       shown: stamp,
@@ -139,15 +175,6 @@ export function useWorkspaceCompare({
       rowId: "",
       nonce: 0,
     };
-    let found: Awaited<ReturnType<typeof filesIn>>;
-    try {
-      found = await filesIn(bridge, botId, folderOf(path));
-    } catch {
-      if (mine === generation.current)
-        setStage({ kind: "none", words: COMPARE_WORDS.notFound, retry: true });
-      return;
-    }
-    if (mine !== generation.current) return;
     const others: CompareChoice[] = [
       ...sent(request, drawnAs),
       ...found.files
@@ -166,32 +193,13 @@ export function useWorkspaceCompare({
     if (others.length === 0)
       return setStage({ kind: "none", words: COMPARE_WORDS.none, retry: false });
     const work: WorkVersions = {
-      changedAt: shown.facts.updatedAt,
+      changedAt: now.facts.updatedAt,
       async read(choice) {
-        const read = await bridge
-          .invoke({
-            type: "readWorkspaceFile",
-            botId,
-            path: choice.work!.path,
-            size: choice.file.sizeBytes,
-            key: taskKey,
-          })
-          .then((answer) => collect(bridge, answer))
-          .catch(() => null);
-        const other = choice.file.name;
-        if (read && isShown(read)) {
-          const phase = textPhase(other, read);
-          return phase
-            ? { phase, changedAt: read.facts.updatedAt }
-            : { words: COMPARE_WORDS.notText(other) };
-        }
-        if (read?.status !== "cannot-show") return { words: COMPARE_WORDS.failed(other) };
-        return {
-          words:
-            (read.facts.size ?? 0) > MAX_TRANSFER_BYTES
-              ? COMPARE_WORDS.tooLong
-              : COMPARE_WORDS.notText(other),
-        };
+        const { name: other, sizeBytes: size } = choice.file;
+        const chosen = await readNow(bridge, from, { path: choice.work!.path, name: other, size });
+        return "words" in chosen
+          ? chosen
+          : { phase: chosen.content, changedAt: chosen.read.facts.updatedAt };
       },
     };
     setStage({ kind: "ready", request, content, others, more: found.more, work });

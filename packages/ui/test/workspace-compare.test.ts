@@ -71,7 +71,8 @@ async function library(held: Record<string, Held>) {
           transfer: transfer(text),
         };
       }
-      const { text, at } = held[path]!;
+      if (!held[path]) return { status: "missing", facts: null };
+      const { text, at } = held[path];
       return {
         ...{
           status: "content",
@@ -215,5 +216,43 @@ it("#6743: a folder that can't be read or holds nothing to compare says so, with
   await pane.press(/^Try again$/);
   expect(pane.choices()).toHaveLength(2);
   await pane.press(/^Cancel$/);
+  expect(pane.bodyHidden()).toBe(false);
+});
+
+it("#6743: a file edited while it was open is compared as it is now, on the side of its new time", async () => {
+  for (const from of ["workspace", "changed"]) {
+    const held = folder();
+    const pane = await library(held);
+    if (from === "workspace") {
+      await pane.press(/^Parcel's workspace/);
+      await pane.press(/^plans/);
+    }
+    await pane.press(/^beds\.md, .*changed/);
+    held["plans/beds.md"] = { text: "Beans\nSquash\n", at: at(30) };
+    await pane.press(/^Compare beds\.md with another file$/);
+    await pane.press(/^paths\.md/);
+    expect(pane.sides()).toEqual([`− ${IN("paths.md", 20)}`, `+ ${IN("beds.md", 30)}`]);
+    expect(pane.lines()).toEqual(["del Gravel", "add Squash"]);
+  }
+});
+
+it("#6743: a file removed while it was open says so and isn't compared, until it is there again", async () => {
+  const held = folder();
+  const pane = await library(held);
+  await pane.press(/^Parcel's workspace/);
+  await pane.press(/^plans/);
+  await pane.press(/^beds\.md, .*changed/);
+  const beds = held["plans/beds.md"]!;
+  delete held["plans/beds.md"];
+  await pane.press(/^Compare beds\.md with another file$/);
+  expect(pane.choices()).toEqual([]);
+  expect(pane.words()).toContain("beds.md no longer exists.");
+  held["plans/beds.md"] = beds;
+  await pane.press(/^Try again$/);
+  // The one chosen can go as well, after it was listed.
+  delete held["plans/paths.md"];
+  await pane.press(/^paths\.md/);
+  expect(pane.words()).toContain("paths.md no longer exists.");
+  await pane.press(/^Close comparison$/);
   expect(pane.bodyHidden()).toBe(false);
 });

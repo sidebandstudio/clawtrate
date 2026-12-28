@@ -51,6 +51,7 @@ export const COMPARE_WORDS = {
   tooDifferent: "These files are too different to compare line by line.",
   notText: (name: string) => `${visibleText(name)} isn't text, so it can't be compared.`,
   failed: (name: string) => `${visibleText(name)} couldn't be read.`,
+  gone: (name: string) => `${visibleText(name)} no longer exists.`,
   file: (name: string, sent: string | null) =>
     `${visibleText(name)}${sent === null ? "" : `, sent ${sent}`}`,
   /** A file of the workspace, by the version read: when it was changed. */
