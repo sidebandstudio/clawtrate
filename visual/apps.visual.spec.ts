@@ -3,6 +3,7 @@
 // tools/sample-apps.ts.
 import { type Page, test } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
+import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { BUDGET } from "../tools/budget-page.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -180,6 +181,28 @@ test.describe("Apps, what isn't in", () => {
       inside(page).getByRole("button", { name: "Remove Squat 60 kg × 5" }),
     ).toBeVisible();
     expect(await sent(page)).toEqual([]);
+  });
+
+  test("#6634: a reader of a shared chat cannot save its page as an app", async ({ page }) => {
+    await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed&apps=none`);
+    const save = page.getByRole("button", { name: "Save as app" });
+    await expect(save).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([bot, tasks]) => [
+            bot,
+            tasks.map((task) => ({ ...task, cantWrite: true })),
+          ]),
+        ),
+      }));
+    });
+    await expect(save).toHaveCount(0);
+    await expect(page.getByTestId("interactive-page")).toBeVisible();
   });
 
   test("#6634: a page with a control is saved as an app with what is set on it", async ({
