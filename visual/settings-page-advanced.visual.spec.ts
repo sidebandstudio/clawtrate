@@ -59,7 +59,7 @@ for (const [size, theme] of [
 test.describe("settings page advanced, opened", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("#4654: Search and Search settings focus the guide without leaving Clawtrate", async ({
+  test("#6651: Search and Search settings focus the guide without leaving Clawtrate", async ({
     page,
   }) => {
     await openFixture(page, ENGINE, "dark");
