@@ -1,6 +1,12 @@
 // The app's second copy of unsent messages (#6853), from the page's storage to the file and back.
 // Each start here is a page and a main process of its own, over the storage and folder it is given.
-import { forgetWords, readDraftApp, writeDraft, writeDraftApp } from "../src/kept-drafts.ts";
+import {
+  forgetWords,
+  keepWords,
+  readDraftApp,
+  writeDraft,
+  writeDraftApp,
+} from "../src/kept-drafts.ts";
 import { draftCopy, OLDER_COPY } from "../src/draft-copy.ts";
 import { endWhy, whyBack } from "../src/draft-why.ts";
 import {
@@ -316,16 +322,23 @@ it("#6853: every kind of entry a draft is kept under is in the copy, or named he
     "clawtrate.draft-decided.",
   ];
   const src = new URL("../src/", import.meta.url);
-  const kinds = new Set(
-    readdirSync(src, { recursive: true, encoding: "utf8" })
-      .filter((name) => /\.tsx?$/.test(name))
-      .flatMap(
-        (name) =>
-          readFileSync(new URL(name, src), "utf8").match(/clawtrate\.draft-[a-z-]+\./g) ?? [],
-      ),
+  const sources = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) => [name.replaceAll("\\", "/"), readFileSync(new URL(name, src), "utf8")] as const);
+  const whole = sources.flatMap(
+    ([, text]) => text.match(/clawtrate\.(?:draft|[a-z-]+-draft)(?:-[a-z-]+)?\./g) ?? [],
   );
-  expect(kinds.size).toBeGreaterThan(8);
-  expect([...kinds].filter((kind) => !isCopiedDraft(`${kind}engine:e1|t1`))).toEqual(LEFT_OUT);
+  // A name put together from parts is written in one place alone, whose parts are known.
+  const together = sources.filter(([, text]) =>
+    /clawtrate\.[a-z-]*draft[a-z-]*(?:\$\{|["'`] *\+)/.test(text),
+  );
+  expect(together.map(([name]) => name)).toEqual(["kept-drafts.ts"]);
+  const parts = [...together[0]![1].matchAll(/"(-[a-z-]+)"/g)].map(
+    ([, part]) => `clawtrate.draft${part}.`,
+  );
+  expect(parts).toContain("clawtrate.draft-app.");
+  const kinds = [...new Set([...whole, ...parts])];
+  expect(kinds.filter((kind) => !isCopiedDraft(`${kind}engine:e1|t1\nwren`))).toEqual(LEFT_OUT);
 });
 
 it("#6853: two windows share one copy, and neither takes the other's words away", async () => {
@@ -578,17 +591,42 @@ it("#6853: a draft that an old version kept under an address is never in the cop
   expect(old.getItem(`clawtrate.draft.${address}`)).toBe("Whose?");
 });
 
-it("#6853: a secret answer, a form and a setting are never in it, and a deleted chat's words go", async () => {
+it("#6853: a secret answer and a setting are never in it, and a deleted chat's words go", async () => {
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   writeDraft(CHAT, "hunter2", true);
   writeDraft("engine:e1|t2", "Water the beds");
-  store.setItem("clawtrate.draft.kept/form", "A form");
+  keepWords("engine:e1|t2|q1", "hunter3", true);
   store.setItem("clawtrate.theme", "dark");
   await quiet();
   expect(fileOf(dir)).toEqual({ "clawtrate.draft.engine:e1|t2": "Water the beds" });
-  expect(readFileSync(join(dir, "words"), "utf8")).not.toContain("hunter2");
+  expect(readFileSync(join(dir, "words"), "utf8")).not.toMatch(/hunter/);
   forgetWords("e1", "t2");
+  await step();
+  expect(fileOf(dir)).toEqual({});
+});
+
+it("#6853: forms, answers, notes, what stands beside a draft, and instructions outlive the browser's storage", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  keepWords("engine:e1|new-bot:f1", '{"name":"Wren"}');
+  keepWords("engine:e1|t1|q1", '"Tuesday"');
+  keepWords("engine:e1|t1|page-edits", "[]");
+  // Without these a draft that came back could go with one press, or to a question.
+  keepWords("engine:e1|t1|returned", "1");
+  keepWords("engine:e1|t1|answer-to", "q1");
+  store.setItem("clawtrate.instructions-draft.e1\nwren", '{"AGENTS.md":{}}');
+  await quiet();
+  const typed = [...store.items].filter(([name]) => isCopiedDraft(name));
+  expect(typed).toHaveLength(6);
+  // Words of no engine's stay out.
+  keepWords("theme-question", "Something calm");
+  await step();
+  expect(fileOf(dir)).toEqual(Object.fromEntries(typed));
+  const { store: next } = await start(dir);
+  expect([...next.items].filter(([name]) => isCopiedDraft(name))).toEqual(typed);
+  // Saved, sent or cancelled, each is gone from it at once.
+  for (const [name] of typed) next.removeItem(name);
   await step();
   expect(fileOf(dir)).toEqual({});
 });
