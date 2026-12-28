@@ -13,9 +13,17 @@ import { cutEnd, cutMiddle } from "./web-address.ts";
 type Word = { text: string; plain: boolean };
 /**
  * One command of the text: its words, the files `>` empties for it, and what `<<` gives it. `other`
- * when it reads or adds to a file that isn't among them, `adds` when it may add to one.
+ * when it reads or adds to a file that isn't among them, `adds` when it may add to one. `piped` when
+ * it is given what the one before it says.
  */
-type Command = { words: Word[]; writes: Word[]; given: string[]; other?: true; adds?: true };
+type Command = {
+  words: Word[];
+  writes: Word[];
+  given: string[];
+  other?: true;
+  adds?: true;
+  piped?: true;
+};
 
 const MAX_DEPTH = 6;
 
@@ -70,8 +78,11 @@ function commandsIn(
   const endCommand = () => {
     endWord();
     next = null;
-    if (command.words.length > 0 || command.writes.length > 0) commands.push(command);
-    command = { words: [], writes: [], given: [] };
+    const any = command.words.length > 0 || command.writes.length > 0;
+    if (any) commands.push(command);
+    // After "|" the command may start on the next line, or in a bracket.
+    const piped = !any && command.piped;
+    command = { words: [], writes: [], given: [], ...(piped && { piped }) };
   };
   const nested = (text: string, inQuotes = false) => {
     const inner = commandsIn(text, depth + 1, inQuotes);
@@ -197,6 +208,7 @@ function commandsIn(
       nested(inside, isSum(inside));
     } else if (/[;&|()]/u.test(char)) {
       endCommand();
+      if (char === "|" && source[at - 1] !== "|" && source[at + 1] !== "|") command.piped = true;
       at++;
     } else {
       // More than one file, or another one, may be meant.
@@ -447,8 +459,8 @@ type Reads = {
   first?: true;
   /** How many of its other words are files, where not all are. */
   files?: number;
-  /** With no file, it reads the folder it is in. */
-  here?: true;
+  /** With no file, it reads the folder it is in: always, or only where nothing is piped to it. */
+  here?: "always" | "unpiped";
 };
 const READS = new Map<string, Reads>([
   ["cat", { flags: "AbEensTtuv" }],
@@ -456,9 +468,9 @@ const READS = new Map<string, Reads>([
   ["tail", { flags: "qrv", values: "cn" }],
   ["wc", { flags: "clLmw" }],
   ["cut", { flags: "s", values: "bcdf" }],
-  ["ls", { flags: "1AaFGhlpRrSt", here: true }],
-  ["grep", { flags: "cEFHhiLlnoqrsvwx", values: "ABCm", first: true, here: true }],
-  ["rg", { flags: "cFHilNnoSsUvwx", values: "ABCgmt", first: true, here: true }],
+  ["ls", { flags: "1AaFGhlpRrSt", here: "always" }],
+  ["grep", { flags: "cEFHhiLlnoqrsvwx", values: "ABCm", first: true, here: "unpiped" }],
+  ["rg", { flags: "cFHilNnoSsUvwx", values: "ABCgmt", first: true, here: "unpiped" }],
   ["jq", { flags: "aCcejMnRrSs", first: true }],
   // Unless one of `SHOWS` comes first, it writes out what the archive holds. Its later words are in it.
   ["unzip", { flags: "Cclpqtv", files: 1 }],
@@ -503,9 +515,18 @@ function filesRead(program: string, args: Word[]): string[] | null {
     .filter((file) => file !== "-");
 }
 
+/** Whether a program given no file reads the folder it is in. */
+const readsHere = (program: string, args: Word[], piped = false): boolean => {
+  const here = READS.get(program)?.here;
+  return (
+    here === "always" ||
+    (here === "unpiped" && (!piped || (program === "grep" && has(flagsOf(args).flags, "r"))))
+  );
+};
+
 /** A path from the folder a command is in, as it is written: a ".." is left for the person to see. */
 const placeOf = (path: string, from: string): string =>
-  (from === "" || /^[/~]/u.test(path) ? path : `${from}/${path}`)
+  (from === "" || /^(?:[/~\\]|[a-z]:)/iu.test(path) ? path : `${from}/${path}`)
     .replace(/(?<=.)\/(?:\.?\/)+/gu, "/")
     .replace(/^\.\/(?=.)/u, "")
     .replace(/(?<=.)\/\.?$/u, "");
@@ -523,8 +544,7 @@ function readsIn(text: string, depth = 0): { program: string; place: string }[] 
   const { commands, whole } = commandsIn(after);
   if (!whole) return null;
   const found: { program: string; place: string }[] = [];
-  let here: string | undefined;
-  for (const { words, writes, given, other } of commands) {
+  for (const { words, writes, given, other, piped } of commands) {
     const program = /^(?:(?:\/usr)?\/bin\/)?(\w+)$/u.exec(words[0]?.text ?? "")?.[1];
     if (program === undefined || other || given.length > 0) return null;
     if (![...words, ...writes].every(({ plain }) => plain)) return null;
@@ -539,11 +559,15 @@ function readsIn(text: string, depth = 0): { program: string; place: string }[] 
     const files = filesRead(program, args);
     if (files === null) return null;
     found.push(...files.map((file) => ({ program, place: placeOf(file, from) })));
-    if (READS.get(program)?.here) here ??= program;
+    if (files.length === 0 && readsHere(program, args, piped))
+      found.push({ program, place: from || "." });
   }
-  if (found.length === 0 && here !== undefined) found.push({ program: here, place: from || "." });
   return found;
 }
+
+/** A path that starts at a drive, with "/" between its parts; any other as it is. */
+const slashed = (path: string): string =>
+  /^[a-z]:[\\/]/iu.test(path) ? path.replaceAll("\\", "/") : path;
 
 /** What a request keeps beside its command: why it asks, whose words that is, and where it starts. */
 type Kept = { reason?: string; botReason?: true; folder?: string };
@@ -557,15 +581,16 @@ type Title = { asks: string; says: string; unclear?: true; botSays?: true };
 function readingTitle(command: string, { reason, botReason, folder }: Kept): Title | null {
   const reads = readsIn(command);
   if (reads === null || reads.length === 0) return null;
-  const own = folder?.replace(/\/+$/u, "");
+  const own = folder && slashed(folder).replace(/\/+$/u, "");
   const inFolder = (place: string): string | undefined => {
-    if (/^[~=]|(?:^|\/)\.\.(?:\/|$)/u.test(place)) return undefined;
-    if (!place.startsWith("/")) return place;
+    if (/^[~=\\]|(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(place)) return undefined;
+    if (!/^(?:\/|[a-z]:)/iu.test(place)) return place;
     if (!own || own === ".") return undefined;
-    return place === own
+    const whole = slashed(place).replace(/\/+$/u, "");
+    return whole === own
       ? "."
-      : place.startsWith(`${own}/`)
-        ? place.slice(own.length + 1)
+      : whole.startsWith(`${own}/`)
+        ? whole.slice(own.length + 1)
         : undefined;
   };
   const outside = reads.find(({ place }) => inFolder(place) === undefined);
@@ -573,7 +598,9 @@ function readingTitle(command: string, { reason, botReason, folder }: Kept): Tit
     const said = cutEnd(shownExactly(reason), 120);
     return { asks: said, says: said, botSays: true };
   }
-  const { program, place } = outside ?? reads[0]!;
+  // Its own folder has no name to say, so a file in it is named first.
+  const { program, place } =
+    outside ?? reads.find((each) => inFolder(each.place) !== ".") ?? reads[0]!;
   const inside = inFolder(place);
   if (inside === ".") return null;
   const others = new Set(reads.map((each) => each.place)).size - 1;
