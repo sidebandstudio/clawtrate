@@ -11,7 +11,7 @@ import {
   wordKeys,
   writeDraft,
 } from "../kept-drafts.ts";
-import { keysWithFiles } from "../kept-files.ts";
+import { keysWithFiles } from "../kept-file-lists.ts";
 import { keysWithSends, onKeptSends } from "../kept-sends.ts";
 import { tasksWithQuotes } from "../quotes.ts";
 import { isDeleted } from "../unsent-here.ts";

@@ -1106,8 +1106,13 @@ describe("#4082: removing any computer", () => {
     expect(asked).toContain("Den · 3F9A");
     expect(asked).toContain(own);
     // Read out with the question.
-    expect(asked).toContain('aria-describedby="machine-remove-own machine-remove-line"');
+    const read = (drawn: string) => /aria-describedby="([^"]*)"/.exec(drawn)?.[1];
+    expect(read(asked)).toBe("machine-remove-own machine-remove-line machine-remove-run");
+    expect(asked).toContain('id="machine-remove-run"');
     const failed = sheet({ state: "save-failed" }, names);
+    // With no line about runs, none is named (#6469).
+    expect(read(failed)).toBe("machine-remove-own machine-remove-line");
+    expect(failed).not.toContain('id="machine-remove-run"');
     expect(failed).toContain("Den · 3F9A is still on it.");
     expect(failed).toContain(own);
     // Under its own name there is nothing more to say.
