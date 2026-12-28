@@ -126,8 +126,48 @@ describe("#6804: which of a sent message's files were added beside a secret", ()
     // Known already, or a chat with no such file: nothing is asked first.
     expect(beforeAgain(bridge, key, "t1", "m4")).toBeUndefined();
     expect(beforeAgain(bridge, chat(), "t1", "m1")).toBeUndefined();
+    // Back in the box, it is that one alone: those it was tried again from are in the chat still.
     endPrivate(key, "m4");
+    const ids = () => [...kept.values()].map((mark) => JSON.parse(mark).ids);
+    expect(ids()).toEqual([["m1", "m2", "m3"]]);
+    expect(privates(key, "m5", sendAgainId("m1", 2))).toEqual(DOOR);
+    for (const id of ["m5", "m3", "m2"]) endPrivate(key, id);
+    expect(ids()).toEqual([["m1"]]);
+    // With the last of them it is gone.
+    endPrivate(key, "m1");
     expect([...kept]).toEqual([]);
+  });
+
+  it("is over at once for a message that never went, and lasts no longer for being tried again", () => {
+    const key = chat();
+    markPrivate(key, SEND, [1]);
+    endPrivate(key, SEND);
+    expect([...kept]).toEqual([]);
+
+    vi.useFakeTimers({ now: 1_000 });
+    markPrivate(key, SEND, [1]);
+    privateSent(key, SEND, "m1");
+    vi.setSystemTime(1_000 + 29 * 24 * 60 * 60_000);
+    expect(privates(key, "m2", sendAgainId("m1", 1))).toEqual(DOOR);
+    endPrivate(key, "m2");
+    expect(JSON.parse([...kept.values()][0]!).at).toBe(1_000);
+    vi.setSystemTime(1_000 + 31 * 24 * 60 * 60_000);
+    expect(privates(key, "m3", sendAgainId("m1", 2))).toEqual([]);
+  });
+
+  it("an answer to Try again's question that comes once another engine is shown says nothing of that one", async () => {
+    const [one, two] = [chat(), chat()];
+    markPrivate(one, SEND, [1]);
+    markPrivate(two, LATER, [0]);
+    const answer = Promise.withResolvers<unknown>();
+    const asked = beforeAgain({ invoke: () => answer.promise } as never, one, "t1", "m1");
+    // The other engine's chat has a message of the same id.
+    privateSent(two, LATER, "m1");
+    answer.resolve({ text: "", attachments: FILES, sendId: SEND });
+    await asked;
+    expect(privates(one, "m2", sendAgainId("m1", 1))).toEqual(DOOR);
+    expect(privates(two, "m1", LATER)).toEqual(["beds.txt"]);
+    expect(privates(two, "m3", SEND)).toEqual([]);
   });
 
   it("a Try again goes on when what it was sent under can't be read", async () => {

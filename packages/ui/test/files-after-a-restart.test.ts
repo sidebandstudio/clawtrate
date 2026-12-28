@@ -3,6 +3,7 @@
 // the desktop app keeps them in, on a folder of the test's own; the engine's answers are a stand-in.
 import {
   initialState,
+  sendAgainId,
   type AttachmentInfo,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -179,6 +180,7 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   const { ClosedChat } = await import("../src/ClosedChat.tsx");
   const { sayWhy, whyBack } = await import("../src/draft-why.ts");
   const { takeBackBeforeSettling } = await import("../src/settle-waiting.ts");
+  const { beforeAgain } = await import("../src/edit-waiting.ts");
   const { forgetBot, forgetComputer } = await import("../src/bots/forget-typed.ts");
   const { forgetWords, readDraft } = await import("../src/kept-drafts.ts");
   const { followHeldFiles, keptFilesOf } = await import("../src/kept-files.ts");
@@ -223,6 +225,9 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
     why: (key = "t1") => whyBack(`engine:${engine}|${key}`),
     chat,
     editClosed,
+    /** What Try again on the message `id` does before it sends it again. */
+    beforeAgain: async (id: string): Promise<void> =>
+      beforeAgain(bridge, `engine:${engine}|t1`, "t1", id),
     settle: (): Promise<void> =>
       takeBackBeforeSettling(bridge, "t1", { gatewayId: engine, target: 1 }, waitingNow()),
     quit,
@@ -1300,6 +1305,48 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
     expect(ever()).not.toMatch(PRIVATE);
     await app.quit();
   });
+
+  it.each([
+    ["as its answer named it", "m1"],
+    ["though its answer didn't", null],
+  ])(
+    "is unnamed each time a failed message is tried again and taken back, %s",
+    async (_, messageId) => {
+      const [engine, dir] = [engineId(), folder()];
+      const ever = everKept(dir);
+      const first = await start(engine, dir);
+      const at = await begun(first);
+      first.answer = async () => messageId && { messageId };
+      await at.press();
+      const { sendId } = sends(first)[0]!;
+      await at.close();
+      await first.quit();
+      // m1 failed, and stays in its chat: each try is a new message, with copies of its files.
+      for (const [attempt, id] of ["m2", "m3", "m4"].entries()) {
+        const app = await start(engine, dir);
+        const attachments = onEngine.map((file) => ({ ...file, id: `${id}-${file.id}` }));
+        app.back = { text: WHOLE.text, attachments, sendId: sendId! };
+        await app.beforeAgain("m1");
+        app.back.sendId = sendAgainId("m1", attempt + 1);
+        const waits = { ...(WAITS as { outbox: object[] }).outbox[0], id };
+        const box = await app.chat("t1", { ...WAITS, outbox: [waits] } as object);
+        await box.edit();
+        expect(box.words().trim()).toBe(WHOLE.text);
+        expect(shown(box.chips())).toEqual(ORDER);
+        expect(ever()).not.toMatch(PRIVATE);
+        const saved = kept.get(`clawtrate.draft-engine-files.engine:${engine}|t1`)!;
+        expect(JSON.parse(saved).map((file: AttachmentInfo) => [file.id, file.fileName])).toEqual(
+          attachments.map((file, place) => [file.id, AFTER[place]]),
+        );
+        // Not sent: the box is emptied, and the failed message tried again.
+        await box.ask(QUIET);
+        for (const name of ORDER) await box.takeOff(name);
+        await box.type("");
+        await app.quit();
+      }
+      expect(ever()).not.toMatch(PRIVATE);
+    },
+  );
 
   it("is unnamed in a message that Stop and settle leaves beside a draft for another bot", async () => {
     const [engine, dir] = [engineId(), folder()];

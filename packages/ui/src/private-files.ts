@@ -120,10 +120,16 @@ export function filesBack(
   );
 }
 
-/** The message is out of the chat, or never got there: by the engine's id for it, or its own. */
+/**
+ * The message is out of the chat, by the engine's id for it, or never got there, by its own. One it
+ * was tried again from is in the chat still, and can be tried again: the mark goes with the last.
+ */
 export function endPrivate(key: string, id: string): void {
-  for (const { name, sendId, mark } of marksOf(key))
-    if (sendId === id || mark.ids.includes(id)) remove(name);
+  for (const { name, sendId, mark } of marksOf(key)) {
+    const ids = mark.ids.filter((each) => each !== id);
+    if (sendId === id || (ids.length === 0 && mark.ids.length > 0)) remove(name);
+    else if (ids.length < mark.ids.length) put(name, { ...mark, ids });
+  }
 }
 
 /** The draft of `from` is that of `to` from now on, and so are the messages sent from it. */
