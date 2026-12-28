@@ -70,4 +70,8 @@ it("#6448: a draft's local file list goes to disk at once when files are added o
   page.removeItem(files);
   page.setItem("clawtrate.draft.engine:e1|t1", "More words");
   expect(told).toEqual([true, true, true, true, false]);
+  // Their order goes with them.
+  page.setItem("clawtrate.draft-file-order.engine:e1|t1", '["a","b"]');
+  page.removeItem("clawtrate.draft-file-order.engine:e1|t1");
+  expect(told.slice(5)).toEqual([true, true]);
 });

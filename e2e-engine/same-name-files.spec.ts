@@ -46,10 +46,10 @@ test("#6484: of two files of one name and size, and two pictures, the bot gets t
     Buffer.from(solidPng(48, 48, [50, 90, 200])),
   ];
   const base64 = (each: Buffer) => each.toString("base64");
-  await seedBot(URL, "Yarrow");
-  await seedBot(URL, "Bistort");
+  await seedBot(URL, "Pimpernel");
+  await seedBot(URL, "Saxifrage");
   await page.goto(URL);
-  await openBot(page, "Yarrow");
+  await openBot(page, "Pimpernel");
   const field = page.getByTestId("composer-input");
   const mine = (words: string) =>
     page
@@ -70,9 +70,9 @@ test("#6484: of two files of one name and size, and two pictures, the bot gets t
   const box = [/^map\.txt1 of 2.*15 B$/, /^map\.txt2 of 2.*15 B$/, /1 of 2/, /2 of 2/];
   await expect(chips(page)).toHaveText([...box, "empty.txt0 B"]);
   // Another bot's chat has none of them, and they are back in their order with this one.
-  await openBot(page, "Bistort");
+  await openBot(page, "Saxifrage");
   await expect(chips(page)).toHaveCount(0);
-  await openBot(page, "Yarrow");
+  await openBot(page, "Pimpernel");
   await expect(chips(page)).toHaveText([...box, "empty.txt0 B"]);
 
   await remove(page, "map\\.txt, 1 of 2").press("Enter");

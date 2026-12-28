@@ -1025,11 +1025,12 @@ export function Composer({
   const changeFiles = useCallback(
     (change: (current: Attached[]) => Attached[]) => {
       const home = homeToWrite();
-      if (here.current && home === draftNow.current) return setFiles(change);
       const at = home.indexOf("|");
       const scope = home.slice(0, at);
       const task = home.slice(at + 1);
+      // Kept at once, not only once it is drawn: the copy of its message goes right after.
       keepFiles(scope, task, change(keptFilesOf(scope, task)));
+      if (here.current && home === draftNow.current) return setFiles(change);
       draftWritten(`files:${home}`);
     },
     [homeToWrite, setFiles],
@@ -1575,9 +1576,13 @@ export function Composer({
         },
       );
       changeFiles((current) => {
-        const held = new Set(current.map(({ info }) => info?.id));
-        const back = files.filter(({ info }) => !info || !held.has(info.id));
-        return inOrder(home, send.at, back, current, ({ key }) => key);
+        const heldAs = ({ info }: Attached) =>
+          info ? current.find((each) => each.info?.id === info.id) : undefined;
+        const back = files.map((file) => heldAs(file) ?? file);
+        if (back.every((file) => current.includes(file))) return current;
+        // Some may be there still, as the box was being emptied: together they are in its order.
+        const others = current.filter((file) => !back.includes(file));
+        return inOrder(home, send.at, back, others, ({ key }) => key);
       });
       const chips = send.chips.map((chip): MenuRow => ({ ...chip, description: null }));
       setTokens((current) => {
