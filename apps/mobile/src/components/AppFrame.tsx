@@ -93,9 +93,10 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
       app.release();
     };
   }, [appId, waits, trialOf, reopens, openApps]);
+  const { show, onLost } = props;
   useLayoutEffect(() => {
-    if (failed && props.show === null) props.onLost?.();
-  }, [failed, props.show, props.onLost]);
+    if (failed && show === null) onLost?.();
+  }, [failed, show, onLost]);
   const running = source && opened;
   const warning = failed && (
     <Line text={running ? W.versionFailed : W.notLoaded}>
@@ -113,7 +114,7 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
   return source && opened ? (
     <Page {...props} app={opened} source={source} warning={warning} />
   ) : (
-    <Display show={props.show}>{warning || <Loading />}</Display>
+    <Display show={show}>{warning || <Loading />}</Display>
   );
 }
 

@@ -8,6 +8,7 @@
 import {
   createStore,
   initialState,
+  type AppRecordsPage,
   type AppSummary,
   type ChatFile,
   type BridgeCommand,
@@ -99,7 +100,8 @@ const send = vi.fn(async (command: BridgeCommand) => {
   if (command.type === "writeApp") return { outcome: "taken" };
   if (command.type === "readAppSource")
     return { source: "<p>Start</p>", n: command.n, collections: [] };
-  if (command.type === "readAppRecords") return { records: [], next: null, changed: 0 };
+  if (command.type === "readAppRecords")
+    return { records: [], next: null, changed: 0 } as AppRecordsPage;
   if (command.type === "readAppChanges") return { records: [], removed: [], changed: 0 };
   return {};
 });
