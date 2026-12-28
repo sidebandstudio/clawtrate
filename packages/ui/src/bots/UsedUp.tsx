@@ -6,7 +6,7 @@
 // with Cancel. While it says the subscription is used up, View in Providers opens that
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
-import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
+import type { AccountsState, BotBinding, ConnectionState, GatewayAccount } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -14,7 +14,8 @@ import { useNow } from "../usage/parts.tsx";
 import { useWeekOutlasts } from "../usage/WeekRetry.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
-import { changedSince, movedEffort, reviewedStart } from "./reviewed-start.ts";
+import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-start.ts";
+import { RunsOnSheet } from "./RunsOnSubscription.tsx";
 import {
   carryOnWith,
   nextHereLine,
@@ -181,6 +182,8 @@ export function UsedUp({
   const now = useNow();
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The subscription pressed whose list doesn't have the bot's model: the sheet asks about that.
+  const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const name = providerName(used.account, accounts.accounts);
   // Moved off it since: the bot's subscription is another now.
   const movedTo =
@@ -214,6 +217,7 @@ export function UsedUp({
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
+    if (leftOut(accounts, other, binding) === "ask") return setAsking(other);
     setMoving(true);
     setError(null);
     const state = bridge.getState();
@@ -352,6 +356,20 @@ export function UsedUp({
           )}
           {movedTo === undefined && help}
         </div>
+      )}
+      {asking && (
+        <RunsOnSheet
+          botId={binding.botId}
+          botName={botName}
+          binding={binding}
+          accounts={accounts}
+          connection={connection}
+          admin={live}
+          announce={() => {}}
+          onClose={() => setAsking(null)}
+          chat={chat}
+          to={asking}
+        />
       )}
     </div>
   );

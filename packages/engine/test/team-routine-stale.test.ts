@@ -487,3 +487,44 @@ it("#6496: Schedule and detail keep the recorded team hold after restart until a
   await e.quiet();
   expect(await e.sent()).toEqual({ toLead: 1, toHelper: 1 });
 });
+
+it("#6762: the schedule approval names the team task where the next run waits to ask its helper", async () => {
+  const e = await homes("ask");
+  await e.says(e.chat, "Schedule the team's");
+  expect(await e.asked(e.chat)).toMatchObject({ taskId: e.chat, routineTarget: "one-task" });
+  expect(await e.routines()).toEqual([]);
+  await e.answers(e.chat, "allow_once");
+  await e.quiet();
+  const id = String((await e.routines())[0]!.id);
+  await e.hourTo(id);
+  expect(await e.runs(id)).toMatchObject([{ taskId: e.chat }]);
+  const request = await e.asked(e.chat);
+  expect(request.prompt).toContain("June");
+  expect(request).not.toHaveProperty("routineTarget");
+  expect(await e.sent()).toEqual({ toLead: 1, toHelper: 0 });
+  await e.answers(e.chat, "decline");
+  await e.quiet();
+  expect(await e.sent()).toEqual({ toLead: 1, toHelper: 0 });
+});
+
+it("#6762: the approval distinguishes a new task from the team chat that asked for it", async () => {
+  const e = await homes("ask");
+  e.plays["Start fresh"] = [
+    {
+      type: "tool",
+      id: "fresh",
+      tool: "schedule_check_in",
+      input: { text: OWN_WORDS, every_minutes: 60, new_task_each_time: true },
+    },
+  ];
+  await e.says(e.chat, "Start fresh");
+  expect(await e.asked(e.chat)).toMatchObject({ routineTarget: "new-task" });
+  await e.answers(e.chat, "allow_once");
+  await e.quiet();
+  const id = String((await e.routines())[0]!.id);
+  await e.hourTo(id);
+  await e.quiet();
+  const task = (await e.runs(id))[0]!.taskId;
+  expect(task).toEqual(expect.any(String));
+  expect(task).not.toBe(e.chat);
+});

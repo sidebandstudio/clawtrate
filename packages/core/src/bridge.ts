@@ -246,6 +246,7 @@ import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } fro
 import type { SetupOffer } from "./setup.ts";
 import {
   BRIEF_READS,
+  isRoutineRunGuard,
   MAX_DRAFT_KEY_CHARS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
@@ -258,7 +259,7 @@ import {
   type RoutineRuns,
   type RoutineHistory,
   type NewRoutine,
-  type Routine,
+  type RoutineDetail,
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
@@ -1049,8 +1050,11 @@ export type BridgeCommand =
    * engine refuses.
    */
   | { type: "readOldRuns"; id: string }
-  /** On the engine: a routine held for its bot team's chat, as that team and chat are now. */
-  | { type: "readRoutineTeam"; id: string }
+  /**
+   * On the engine: a routine held for its bot team's chat, as that team and chat are now. With
+   * `next`, also one that is on whose next run would be held; `not-held` then says it won't be.
+   */
+  | { type: "readRoutineTeam"; id: string; next?: true }
   /**
    * On the engine: the routines whose last runs their person left unread, at least 5 over at least
    * 14 days, which only told them something. An older engine refuses.
@@ -1117,7 +1121,9 @@ export type BridgeCommand =
    * One routine as the gateway has it now; reads only. With `gateway`, a
    * read-back of a write: answered by any other gateway, it is refused.
    */
-  | { type: "readRoutine"; id: string; stamp?: GatewayStamp }
+  | { type: "readRoutine"; id: string; stamp?: GatewayStamp; review?: never }
+  /** Ask this engine for the exact instructions and their guard for Run now. */
+  | { type: "readRoutine"; id: string; stamp: GatewayStamp; review: true }
   /** `original` is what the editor opened with; only what differs from it is written. */
   | {
       type: "updateRoutine";
@@ -1154,6 +1160,8 @@ export type BridgeCommand =
   | {
       type: "runRoutineNow";
       id: string;
+      /** A reviewed start must use the engine's separate guarded command. */
+      runGuard?: string;
       listedOn: number;
       stamp: GatewayStamp;
       pastWeekLimit?: true;
@@ -2512,7 +2520,7 @@ export type BridgeResultByType = {
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   checkRoutineUpdate: RoutineSaveCheck;
-  readRoutine: Routine | null;
+  readRoutine: RoutineDetail | null;
   updateRoutine: RoutineWrite;
   setRoutineEnabled: RoutineWrite;
   keepRoutine: RoutineKeep;
@@ -4546,7 +4554,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readOldRuns":
       return { type: "readOldRuns", id: id(command.id, "routine id") };
     case "readRoutineTeam":
-      return { type: "readRoutineTeam", id: id(command.id, "routine id") };
+      return {
+        type: "readRoutineTeam",
+        id: id(command.id, "routine id"),
+        ...(command.next === true && { next: true }),
+      };
     case "readUnreadRoutines":
       return { type: "readUnreadRoutines" };
     case "readRoutineHistory":
@@ -4701,15 +4713,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
-    case "runRoutineNow":
+    case "runRoutineNow": {
+      const { runGuard } = command;
+      if ("runGuard" in command && !isRoutineRunGuard(runGuard))
+        throw new Error("invalid routine run guard");
       return {
         type: command.type,
         id: id(command.id, "routine id"),
+        ...(typeof runGuard === "string" && { runGuard }),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
+    }
     case "readRoutine":
+      if (command.review !== undefined) {
+        const stamp = gatewayStampOf(command.stamp);
+        if (command.review !== true || !stamp.gatewayId) throw new Error("invalid routine review");
+        return { type: command.type, id: id(command.id, "routine id"), stamp, review: true };
+      }
       return {
         type: command.type,
         id: id(command.id, "routine id"),

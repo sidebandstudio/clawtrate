@@ -50,6 +50,11 @@ export const RUNS_ON_WORDS = {
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
   startsOn: (agent: string) => `${agent} · Model`,
   move: "Move",
+  /** Under a model to move with that the other subscription doesn't list. */
+  modelGone: (agent: string) => `${agent} no longer lists this model. Choose another model.`,
+  modelAsk: (agent: string) =>
+    `${agent} doesn't list this model. Keep it if you typed its id yourself, or choose another.`,
+  keepModel: "Keep this model",
   /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",

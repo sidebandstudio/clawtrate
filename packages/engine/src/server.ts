@@ -19,6 +19,7 @@ import {
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
+import { reviewGuard } from "./checkins/commands.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
 import {
   createDevices,
@@ -996,6 +997,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const recordReads = record.readers();
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...recordReads,
+    // The guard is of the very routine the answer gives: both are read before anything else can run.
+    "checkin.get": (payload: Payload) => {
+      const read = recordReads["checkin.get"]!(payload);
+      if ("refused" in read || payload.review !== true) return read;
+      const routine = read.value as ShownCheckIn;
+      const guard = record.view((state) => reviewGuard(state, routine));
+      return guard === undefined ? read : { value: { ...routine, runGuard: guard } };
+    },
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
       value: devices
         .list(
@@ -2093,7 +2102,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(team ? routineFor(state, routine, viewer) : routine),
         ...(named && whoseRoutine(state, routine, viewer)),
       });
-      if (kind === "checkin.get") return { ...answer, value: shown(answer.value as ShownCheckIn) };
+      if (kind === "checkin.get") {
+        const { runGuard: guard, ...routine } = shown(answer.value as ShownCheckIn);
+        const theirs = guard !== undefined && routine.cantReword !== true;
+        return { ...answer, value: { ...routine, ...(theirs && { runGuard: guard }) } };
+      }
       const page = answer.value as { checkIns: ListedCheckIn[] };
       return { ...answer, value: { ...page, checkIns: page.checkIns.map(shown) } };
     });
@@ -2700,7 +2713,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A Run now is taken whether it starts a run or is skipped; a repeat answers from the first's
       // events, and says nothing once the record no longer keeps them.
       const ran =
-        kind === "checkin.run"
+        kind === "checkin.run" || kind === "checkin.run.reviewed"
           ? events.find(
               (event) =>
                 event.kind === "checkin.ran" && event.payload.checkInId === payload.checkInId,
@@ -2723,13 +2736,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  /** `checkin.teamRecovery`: what each press comes to goes by the rules `command` holds this viewer to. */
+  /**
+   * `checkin.teamRecovery`, and `checkin.nextTeam` with `next`: what each press comes to goes by the
+   * rules `command` holds this viewer to.
+   */
   const heldTeam = (
     { checkInId }: Payload,
     scopes: readonly Scope[],
     role: Standing | undefined,
     viewer: Viewer,
     from: From | undefined,
+    next: boolean,
   ): Answered => {
     if (typeof checkInId !== "string") return { refused: "Bad read." };
     const own = names.own();
@@ -2745,6 +2762,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               (role === "member" ? notTheirs(state, viewer.person, kind, payload) : undefined))
             : "not allowed",
         from,
+        next,
       ),
     );
     return value === undefined ? { refused: "That routine does not exist." } : { value };
@@ -2845,7 +2863,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   ...(machines && { lookThere: (id: string) => machines.look(id) }),
                 }),
               })
-          : frame.t === "read" && kind === "checkin.teamRecovery"
+          : frame.t === "read" && (kind === "checkin.teamRecovery" || kind === "checkin.nextTeam")
             ? (given: Payload) =>
                 heldTeam(
                   given,
@@ -2853,6 +2871,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   role,
                   viewerOf(connection),
                   fromOf(scopes, connection.deviceId),
+                  kind === "checkin.nextTeam",
                 )
             : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
               ? (given: Payload) => deviceCallTable[kind]!(given, caller)
