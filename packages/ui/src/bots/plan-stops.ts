@@ -32,6 +32,9 @@ function place(list: HTMLElement, show: boolean) {
     list.scrollTop = planStop(tops, height, span);
 }
 
+const listIn = (form: HTMLElement | null) =>
+  form?.querySelector<HTMLElement>('[data-testid="account-choices"]') ?? null;
+
 /**
  * Keeps the chosen plan in view in the list inside `form`, which scrolls by itself in a narrow
  * window: as it is chosen or shown, and when the list's size changes. New `accounts` only measure it
@@ -44,19 +47,17 @@ export function usePlanStops(
   ready: boolean,
   accounts: unknown,
 ) {
-  const listOf = () =>
-    form.current?.querySelector<HTMLElement>('[data-testid="account-choices"]') ?? null;
   useLayoutEffect(() => {
-    const list = listOf();
+    const list = listIn(form.current);
     if (list) place(list, false);
-  }, [accounts]);
+  }, [form, accounts]);
   useLayoutEffect(() => {
-    const list = listOf();
+    const list = listIn(form.current);
     if (!list) return;
     place(list, true);
     const observer = new ResizeObserver(() => place(list, true));
     // Its border box: the room at its end isn't a change of size.
     observer.observe(list, { box: "border-box" });
     return () => observer.disconnect();
-  }, [chosen, step, ready]);
+  }, [form, chosen, step, ready]);
 }
