@@ -355,6 +355,13 @@ function settingsOf(state: StateView, taskId: string, botId: string, turnId: str
 
 type RunSettings = ReturnType<typeof settingsOf>;
 
+/**
+ * How long until another computer is asked again whether it is signed in, while a message asks where
+ * to go because it wasn't: twice as long after each look, up to the most.
+ */
+const HELD_LOOK_FIRST_MS = 60_000;
+const HELD_LOOK_MOST_MS = 15 * 60_000;
+
 /** What moves a bot: back to what a turn that asks was sent for, it can run there after all. */
 const LETS_GO: ReadonlySet<string> = new Set(["bot.subscribed", "bot.set", "bot.relocated"]);
 
@@ -3529,19 +3536,53 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return cantRunAsSent(turn, sent) !== false;
   };
 
+  const heldTurns = () =>
+    record.view((state) => state.unfinishedTurns()).filter((turn) => turn.meantFor !== undefined);
+
+  /** The connected computers whose own sign-in a message that asks where to go waits for. */
+  const signedOutThere = (): string[] => {
+    const there = heldTurns().flatMap(({ id }) => {
+      const sent = record.view((state) => state.sentFor(id));
+      if (sent?.worksOn == null || sent.subscription !== sent.agent) return [];
+      const ready = machines?.signIns?.(sent.worksOn)?.[sent.agent] === "ready";
+      return !ready && machines?.linked(sent.worksOn) ? [sent.worksOn] : [];
+    });
+    return [...new Set(there)];
+  };
+  /**
+   * A computer says its sign-ins as it connects and when it is asked, never by itself: it is asked
+   * again while a message waits for one, and left alone once none does.
+   */
+  let heldLookIn = HELD_LOOK_FIRST_MS;
+  let cancelHeldLook: (() => void) | undefined;
+  const watchHeld = (): void => {
+    if (cancelHeldLook !== undefined || closing) return;
+    if (signedOutThere().length === 0) {
+      heldLookIn = HELD_LOOK_FIRST_MS;
+      return;
+    }
+    cancelHeldLook = clock.after(heldLookIn, () => {
+      cancelHeldLook = undefined;
+      heldLookIn = Math.min(heldLookIn * 2, HELD_LOOK_MOST_MS);
+      void Promise.all(signedOutThere().map((id) => machines?.look?.(id))).then(lookAtHeld);
+    });
+  };
+  const stopHeldLook = (): void => {
+    cancelHeldLook?.();
+    cancelHeldLook = undefined;
+  };
+
   /** Starts what asks where to go and can run on what it was sent for again. */
   const lookAtHeld = (): void => {
     if (closing) return;
-    const held = record
-      .view((state) => state.unfinishedTurns())
-      .filter((turn) => turn.meantFor !== undefined);
-    for (const turn of held) {
+    for (const turn of heldTurns()) {
       const sent = record.view((state) => state.sentFor(turn.id));
       if (sent === undefined || cantRunAsSent(turn, sent) !== false) continue;
       commitAs(turn.taskId, `${turn.id}:unhold:${randomUUID()}`, "turn.unhold", {
         turnId: turn.id,
       });
     }
+    watchHeld();
   };
 
   const run = async (turn: Running): Promise<void> => {
@@ -3586,6 +3627,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its machine went meanwhile: it waits for that one, and is looked at again then.
       if (machine !== undefined && !machines?.linked(machine)) return;
       mustCommit(turn.taskId, `${turn.id}:hold:${randomUUID()}`, "turn.hold", { turnId: turn.id });
+      // Soon again for this one, however long the last one has waited.
+      stopHeldLook();
+      heldLookIn = HELD_LOOK_FIRST_MS;
+      watchHeld();
       return;
     }
     turn.generation =
@@ -4565,6 +4610,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       for (const over of beingGiven.values()) over();
       unsubscribe();
       stopLimitCheck();
+      stopHeldLook();
       stopLinks.abort();
       // A run still going as the engine closes keeps what it showed, as one that ends now does.
       for (const turn of active.values()) {
