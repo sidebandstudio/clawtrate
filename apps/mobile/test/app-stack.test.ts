@@ -2167,7 +2167,7 @@ it("#6634: Delete says what goes and for how long, then the list offers Undo", a
   await press(shown(root, "Apps"), "onDelete");
   const [title, body, buttons] = vi.mocked(Alert.alert).mock.lastCall!;
   expect(title).toBe("Delete Workouts?");
-  expect(body).toBe("It and its 42 records are kept for 30 days, then go for good.");
+  expect(body).toBe("It and its 42 entries are kept for 30 days, then go for good.");
   expect(native.send).toHaveBeenCalledTimes(1);
   await act(async () => buttons!.find((each) => each.text === "Delete")!.onPress!());
   expect(native.send).toHaveBeenLastCalledWith(
