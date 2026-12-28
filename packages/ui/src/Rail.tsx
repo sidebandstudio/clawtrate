@@ -206,6 +206,9 @@ import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitles } from "./rail-task-title.ts";
 
+/** The longest the question before a delete waits to hear of apps that go with the chat. */
+const APPS_WAIT_MS = 2_000;
+
 /** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
   position: "fixed",
@@ -1857,7 +1860,25 @@ export const Rail = memo(function Rail({
     });
   };
 
-  const remove = (
+  /**
+   * How many apps go with the task because nobody saved them. The engine alone knows; none are named
+   * when it doesn't say: an older one, a dropped connection, or no answer soon.
+   */
+  const unsavedApps = async (key: string, shown: ShownStamp): Promise<number> => {
+    if (!connection.engine || connection.status !== "connected") return 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => {
+      timer = setTimeout(() => done(null), APPS_WAIT_MS);
+    });
+    const asked = screenStamp(bridge, shown)
+      .then((stamp) => bridge.invoke({ type: "waitingToSettle", key, stamp }))
+      .catch(() => null);
+    const said = await Promise.race([asked, late]);
+    clearTimeout(timer);
+    return said?.unsavedApps ?? 0;
+  };
+
+  const remove = async (
     bot: Bot,
     task: { key: string; title: string; status?: Task["status"]; archivedAt?: number | null },
     trigger: HTMLElement | null,
@@ -1876,6 +1897,7 @@ export const Rail = memo(function Rail({
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
+      await unsavedApps(task.key, shown),
     );
     setDialog({
       botId: bot.id,
@@ -2817,7 +2839,7 @@ export const Rail = memo(function Rail({
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
                 setMenu(null);
-                remove(bot, only, trigger, true);
+                void remove(bot, only, trigger, true);
               },
             },
           ]
@@ -3007,7 +3029,7 @@ export const Rail = memo(function Rail({
               tone: "danger" as const,
               onSelect: () => {
                 close();
-                remove(bot, task, trigger, true);
+                void remove(bot, task, trigger, true);
               },
             },
           ]
@@ -3046,7 +3068,7 @@ export const Rail = memo(function Rail({
               tone: "danger" as const,
               onSelect: () => {
                 setMenu(null);
-                remove(bot, task, trigger, false, shown);
+                void remove(bot, task, trigger, false, shown);
               },
             },
           ]

@@ -1905,6 +1905,7 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
+  /** What the question before a settle or a delete says of the task. */
   | { type: "waitingToSettle"; key: string; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
@@ -2691,7 +2692,13 @@ export type BridgeResultByType = {
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
-  waitingToSettle: { count: number; last: string | null; older?: true };
+  waitingToSettle: {
+    count: number;
+    last: string | null;
+    older?: true;
+    /** The apps made in it that nobody saved, which a delete takes. Absent for none, or not known. */
+    unsavedApps?: number;
+  };
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];

@@ -2799,8 +2799,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: "not allowed" };
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
-    if (frame.t === "read" && kind === "task.waiting" && caller.cantWrite?.(String(payload.taskId)))
-      return { t: "answer", id, ok: true, value: { count: 0, last: null } };
+    if (
+      frame.t === "read" &&
+      kind === "task.waiting" &&
+      caller.cantWrite?.(String(payload.taskId))
+    ) {
+      // Nothing of theirs waits there. One who may delete it is still told what goes with it.
+      const unsavedApps = record.view((state) => state.unsavedApps(String(payload.taskId)));
+      const value = { count: 0, last: null, ...(unsavedApps > 0 && { unsavedApps }) };
+      return { t: "answer", id, ok: true, value };
+    }
     // A copy kept for an email's card opens only for its person, in an app that is sent the email
     // whole.
     if (

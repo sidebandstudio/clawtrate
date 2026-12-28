@@ -154,11 +154,18 @@ export function deleteQuestion(
   active: boolean,
   /** On the engine, the machine the task is on. */
   on?: string,
+  /** The apps made in it that nobody saved: they go with it, and a saved one stays. */
+  unsavedApps = 0,
 ): TaskQuestion {
+  const apps =
+    unsavedApps === 1
+      ? "An app made here that you haven't saved goes too, with its entries."
+      : "Apps made here that you haven't saved go too, with their entries.";
   return {
     title: `Delete “${title}”?`,
     body: [
       `This removes the task and its conversation from ${on ?? "the gateway"}. It can't be undone. What ${botName} saved to memory during it stays.`,
+      ...(unsavedApps > 0 ? [apps] : []),
       ...(active ? ["Its run is stopped first."] : []),
     ],
     confirm: "Delete",

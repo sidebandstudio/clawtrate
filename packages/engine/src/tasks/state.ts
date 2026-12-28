@@ -903,12 +903,14 @@ export const TASK_READERS: Record<string, Reader> = {
     return { value: { hits, next, stoppedEarly, quick: true } };
   },
 
-  // The count for the question, and at most one message to put ahead of the draft.
+  // The count for the question, and at most one message to put ahead of the draft. The question before
+  // a delete asks too: `unsavedApps`, absent for none, go with the task.
   "task.waiting"(_db, { taskId, messageId }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const summary = { count: waiting.length, last };
+    const unsavedApps = state.unsavedApps(taskId);
+    const summary = { count: waiting.length, last, ...(unsavedApps > 0 && { unsavedApps }) };
     if (last === null || last !== messageId) return { value: summary };
     const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
     const said = { id, text, files, links, quotes, createdAt, commandId };
