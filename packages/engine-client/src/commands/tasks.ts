@@ -7,7 +7,7 @@ import {
   unsureSend,
   type QuestionAnswer,
 } from "@clawtrate/core";
-import type { AgentRequest, Message } from "@clawtrate/engine/wire";
+import { isMessageSendId, type AgentRequest, type Message } from "@clawtrate/engine/wire";
 import { arrivedSend, BACK, type EngineClient, type Outgoing } from "../client.ts";
 import { GivenBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
@@ -122,6 +122,11 @@ function handOff(
 const MAX_SETUPS = 32;
 /** A set-up ask by its id, per client: a second press with that id is the first one's message. */
 const setups = new WeakMap<EngineClient, Map<string, Promise<{ messageId: string }>>>();
+/**
+ * The first requests sent again under the id of one that may have arrived (`again`), per client: a
+ * press that didn't go says nothing of the one before it, so only the engine is believed.
+ */
+const doubted = new WeakMap<EngineClient, Set<string>>();
 
 /**
  * A new task made with no message in it, whose answer was lost: nothing of the person's was sent,
@@ -246,7 +251,7 @@ export const TASK_COMMANDS = {
   async sendSetupMessage(command, { client, mine }) {
     const key = mine(command.key);
     heldTo(client, command.stamp);
-    const { id, text, pastWeekLimit: past } = command;
+    const { id, text, pastWeekLimit: past, again } = command;
     const go = async () => ({
       messageId: await send(
         client,
@@ -255,7 +260,9 @@ export const TASK_COMMANDS = {
         undefined,
         undefined,
         undefined,
-        undefined,
+        // A new bot's first request goes under an id of its own: the engine takes it once, also
+        // across a restart, and can say then whether it has it (`findSent`).
+        isMessageSendId(id) ? id : undefined,
         false,
         past,
       ),
@@ -263,6 +270,10 @@ export const TASK_COMMANDS = {
     if (id === undefined) return go();
     const byId = setups.get(client) ?? new Map<string, Promise<{ messageId: string }>>();
     setups.set(client, byId);
+    if (again && isMessageSendId(id)) {
+      const ids = doubted.get(client) ?? new Set<string>();
+      doubted.set(client, ids.add(id));
+    }
     const earlier = byId.get(id);
     if (earlier !== undefined) return earlier;
     const going = go();
@@ -271,7 +282,8 @@ export const TASK_COMMANDS = {
     // Refused or never sent: the next press sends it. One whose outcome is unknown isn't sent again.
     going.catch((error: unknown) => {
       const unknown = error instanceof OutcomeUnknownError || unsureSend(error);
-      if (!unknown && byId.get(id) === going) byId.delete(id);
+      // One under a message's own id may go again as it is: the engine takes it once.
+      if ((!unknown || isMessageSendId(id)) && byId.get(id) === going) byId.delete(id);
     });
     return going;
   },
@@ -309,7 +321,8 @@ export const TASK_COMMANDS = {
     }
     const end = await client.ended(sendId);
     if (end === null) return { found: "sent" };
-    if (end !== undefined && !unsureSend(end))
+    const doubt = doubted.get(client)?.has(sendId) === true;
+    if (end !== undefined && !unsureSend(end) && !doubt)
       return { found: takenBackSend(end) ? "taken-back" : "not-sent", reason: end.message };
     if (end !== undefined && !client.sendsNow()) return { found: "unsure" };
     const became = await client.settleSend(taskId, sendId);
@@ -318,7 +331,8 @@ export const TASK_COMMANDS = {
     // Its chat may have it all the same. Not there, it may still arrive.
     const held = await client.holds(taskId, sendId);
     if (held === null && !client.sendsNow()) throw new Error(NOT_CONNECTED);
-    return { found: held === true ? "sent" : "unsure" };
+    if (held === true) return { found: "sent" };
+    return { found: "unsure", ...(client.knowsIds() && { repeats: true as const }) };
   },
   // Read before anything is sent: the engine gives nothing back but the files, under their ids.
   async takeBackMessage(command, { client, mine, taken }) {

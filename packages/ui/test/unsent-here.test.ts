@@ -267,8 +267,7 @@ describe("#4124: words typed on the page", () => {
     const read = (name: string) => readFileSync(join(src, name), "utf8");
     const secret = files.filter((name) => /type="password"/.test(read(name)) && name.endsWith("x"));
     expect(secret).toContain(join("bots", "Connect.tsx"));
-    const keeps =
-      /\b(?:writeDraft|keepWords|keepTyped|usePageDraft|keptAnswers)\b|data-keeps-words/;
+    const keeps = /\b(?:writeDraft|keepWords|saveForm|usePageDraft|keptAnswers)\b|data-keeps-words/;
     expect(secret.filter((name) => keeps.test(read(name)))).toEqual([]);
     // Nor is one drawn within what says it keeps its words: a component inside such an element.
     const names = secret.flatMap((name) =>

@@ -314,7 +314,7 @@ export const changeRoutineSchedule = defineTool({
     "Changes when one of your routines runs: on the days given, at one time of day, in one time " +
     "zone, as the Routines page sets it. This task shows a line saying so, and the person can " +
     "undo it. Its next run comes no sooner than " +
-    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run, nor after a routine's run that led ` +
+    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last planned run, nor after a routine's run that led ` +
     "to this turn. Returns when it runs and its next run, read back after the change, or why it " +
     "was refused.",
   input: {

@@ -11,27 +11,39 @@ import {
 import { useEffect, useSyncExternalStore } from "react";
 import { sameShown } from "../stamp.ts";
 import {
+  COST_CHANGED,
+  costChanged,
+  createCommand,
+  createOutcome,
+  requestGiven,
+  requestText,
+  type CreateAttempt,
+} from "./first-request.ts";
+import {
   answeredAway,
   attemptAfter,
   canFinish,
   choiceGoneAway,
   comesDue,
   connectionKey,
-  COST_CHANGED,
-  costChanged,
   createBecame,
-  createCommand,
   createGoing,
   createHeld,
   createsAway,
+  formIsBack,
   createsVersion,
   goAgain,
   keptAttempt,
   madeAlready,
   onCreates,
-  type CreateAttempt,
-} from "./first-request.ts";
+} from "./first-request-window.ts";
+import { requestFound, requestIdOf } from "./request-kept.ts";
+import { askedAlone, endForm, freeForm, pressedForms } from "./bot-forms.ts";
 
+/** The engine refuses a name with nothing in it. */
+const NO_NAME = " ";
+
+type PressedForm = ReturnType<typeof pressedForms>[number];
 type Bridge = Pick<ClawtrateBridge, "getState" | "invoke" | "send">;
 
 /** The Create to finish on this engine now, if this connection may make bots there. */
@@ -104,12 +116,59 @@ async function askWhatBecame(
   answeredAway(asked, first, answer, bridge.getState().connection, true, true);
 }
 
+/** The forms an earlier start left whose Create is asked about now, by their ids. */
+const asking = new Set<string>();
+/**
+ * Asks the engine which bot the Create of `form` made (#6638), by its id: with a name no bot can have,
+ * so an engine that never had it makes none, now or when it still comes.
+ */
+async function findMade(bridge: Bridge, on: string, form: PressedForm): Promise<void> {
+  const { id, create } = form;
+  if (asking.has(id)) return;
+  asking.add(id);
+  try {
+    const { botId, createdAt: made } = await bridge.invoke({
+      ...{ type: "createBot", name: NO_NAME, avatar: null, account: null },
+      ...{ provider: create.provider, model: "default", effort: null, permissions: "ask" },
+      ...{ stamp: gatewayStamp(bridge.getState().connection), commandId: create.id },
+    });
+    // As it was last written, also since its press.
+    const words = [form.request, create.request].map(requestText).find(requestGiven);
+    // With no room to keep it for its bot, the form stands, and is asked about at the next start.
+    if (!words || requestFound({ on, botId, made }, form.send ?? requestIdOf(id), words))
+      endForm(on, id);
+  } catch (error) {
+    // Not said yet: asked again on the next connection. Else it made none that is there.
+    if (createOutcome(error) === "refused") {
+      freeForm(on, id);
+      formIsBack();
+    }
+  } finally {
+    asking.delete(id);
+  }
+}
+
 export function useHeldCreates(bridge: Bridge, state: ClawtrateState): void {
   useSyncExternalStore(onCreates, createsVersion, createsVersion);
   const engine = state.connection.gatewayId;
   useEffect(() => {
     if (engine !== null) createsAway(engine);
   }, [engine]);
+  const { connection, discovery } = state;
+  const asks =
+    connection.engine === true &&
+    connection.status === "connected" &&
+    connection.saved === undefined &&
+    connection.canManage &&
+    connection.canOperate &&
+    discovery.botsRead?.gatewayId === engine
+      ? connectionKey(connection)
+      : null;
+  useEffect(() => {
+    if (asks === null || engine === null) return;
+    for (const form of pressedForms(engine))
+      void askedAlone(form.id, () => findMade(bridge, engine, form)).catch(() => {});
+  }, [bridge, engine, asks]);
   const due = dueAway(state)?.attempt ?? null;
   const ready = due !== null && accountsRead(state, due);
   const looks = due !== null && !ready ? connectionKey(state.connection) : null;

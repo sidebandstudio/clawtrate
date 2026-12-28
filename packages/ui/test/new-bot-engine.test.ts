@@ -17,7 +17,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { firstDraft, keepTyped, takeTyped } from "../src/bots/first-request.ts";
+import { saveForm, takeForm } from "../src/bots/bot-forms.ts";
+import { firstDraft } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -520,6 +521,10 @@ describe("New bot on the engine", () => {
         getItem: (key: string) => storage.get(key) ?? null,
         setItem: (key: string, value: string) => void storage.set(key, value),
         removeItem: (key: string) => void storage.delete(key),
+        key: (at: number) => [...storage.keys()][at] ?? null,
+        get length() {
+          return storage.size;
+        },
       });
       const agents = ["codex", "claude", "opencode", "kiro", "copilot"];
       const cases = [
@@ -531,11 +536,16 @@ describe("New bot on the engine", () => {
           for (const permissions of ["ask", "full"] as const) {
             const at = `${agent}-${windows}-${first}-${permissions}`;
             // Kept by one start for its engine, and read by the next, which never opened it.
-            keepTyped({ name: first ? "Juniper" : "", permissions }, "before");
-            const kept = storage.get("clawtrate.draft.kept/engine:before|new-bot");
+            const id = `${at}-form`;
+            saveForm("before", { id, name: first ? "Juniper" : "", permissions });
+            const kept = storage.get(`clawtrate.draft.kept/engine:before|new-bot|${id}`);
             expect(kept !== undefined, at).toBe(permissions === "ask");
-            if (kept) storage.set(`clawtrate.draft.kept/engine:${at}|new-bot`, kept);
-            const again = first ? undefined : takeTyped(at)?.permissions;
+            if (kept)
+              storage.set(
+                `clawtrate.draft.kept/engine:${at}|new-bot|${id}-next`,
+                kept.replace(id, `${id}-next`),
+              );
+            const again = first ? undefined : takeForm(at)?.permissions;
             const html = draw(
               { engine: true, first, chosen: first ? null : `${agent}:x`, permissions: again },
               [account(`${agent}:x`, { title: "Plan", ...(windows && { asksNotYet: true }) })],
