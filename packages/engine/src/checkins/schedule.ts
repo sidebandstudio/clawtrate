@@ -182,17 +182,21 @@ export function nextRun(schedule: Schedule, after: number): number | null {
 
 /**
  * The last run at or before `at`, or null when there is none in about eight years. The cron
- * library's own previous run differs from `nextRun` around a clock change, so this walks that.
+ * library's own previous run differs from `nextRun` around a clock change, so this asks that.
  */
 export function lastRun(schedule: Schedule, at: number): number | null {
   for (let back = MIN_EVERY_MS; back < 8 * MAX_EVERY_MS; back *= 2) {
-    let last: number | null = null;
-    let next = nextRun(schedule, at - back);
-    while (next !== null && next <= at) {
-      last = next;
-      next = nextRun(schedule, next);
+    let last = nextRun(schedule, at - back);
+    if (last === null || last > at) continue;
+    // Halved, not walked: a window can hold a month of runs a minute apart. None is after `end`.
+    let end = at;
+    while (last < end) {
+      const middle: number = last + Math.floor((end - last) / 2);
+      const next = nextRun(schedule, middle);
+      if (next !== null && next <= at) last = next;
+      else end = middle;
     }
-    if (last !== null) return last;
+    return last;
   }
   return null;
 }
