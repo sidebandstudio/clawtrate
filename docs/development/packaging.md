@@ -105,9 +105,9 @@ The [Windows beta](releases.md#the-windows-beta-build) needs nothing set: it rea
 
 To see it in a finished package:
 
-- `node packaging/build.ts` prints `Apps are off in …` for each app it made.
+- `pnpm package:mac` and `pnpm package:win` print `Apps are off in …` for each app they made.
 - `lib/node lib/engine.mjs --version --json` in an unpacked engine package has `"apps":"off"`.
-- `CLAWTRATE_PACKAGED_APP=<path> CLAWTRATE_APPS=off pnpm check:packaged` checks the app's own engine and its window.
+- `CLAWTRATE_APPS=off pnpm check:packaged` checks an app's own engine and its window. On a Mac it builds an app of its own for that and refuses any other. On Windows it checks the one `pnpm package:win` made.
 
 ## Private Mac computer use trials
 

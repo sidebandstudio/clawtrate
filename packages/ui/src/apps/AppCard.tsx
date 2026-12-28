@@ -44,7 +44,8 @@ export function AppCard({ file }: { file: ChatFile }) {
     }),
     shallowEqual,
   );
-  if (app) return <LiveCard app={app} />;
+  // Back on an engine without apps, the list from before stays until the next one comes.
+  if (app && !off) return <LiveCard app={app} />;
   if (!known && !off) return null;
   return (
     <div className="app-card" data-testid="app-card">

@@ -28,6 +28,11 @@ it("an app's card says it isn't available where the engine has no apps, and that
     "Lifts Not available in this version",
   );
   expect(card({ connection: { ...connected, apps: true }, apps: [] })).toBe("Lifts Removed");
+  // The same engine back without them: the list it sent before is still there for a moment.
+  const listed = [{ id: "lifts", name: "Lifts", saved: true }];
+  expect(card({ connection: { ...connected, apps: false }, apps: listed })).toBe(
+    "Lifts Not available in this version",
+  );
   // Nothing is said before it is known: while it connects, or before the first list.
   expect(card({ connection: { status: "connecting", apps: false } })).toBe("");
   expect(card({ connection: { ...connected, apps: true } })).toBe("");
