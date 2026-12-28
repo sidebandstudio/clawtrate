@@ -1,7 +1,7 @@
 // The apps open in a window (packages/ui/src/apps/open-apps.ts): which places share a session, when
 // one is made anew, and what lasts when the last place goes.
 import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { drawApp, openAlready, openApp } from "../src/apps/open-apps.ts";
 
 const kept = new Map<string, string>();
@@ -47,8 +47,14 @@ const bridge = {
         return { ...(values && { values }) };
       case "readAppRecords":
         return { records: [], next: null, changed: 0 };
-      case "readAppChanges":
-        return { records: [], removed: [], changed: 0 };
+      case "readAppChanges": {
+        const records = sent.flatMap((write) =>
+          write.type === "writeApp" && write.appId === command.appId
+            ? write.ops.map((op) => ({ ...op, updatedBy: { kind: "person", you: true } }))
+            : [],
+        );
+        return { records: records.slice(command.after), removed: [], changed: records.length };
+      }
       default:
         return { outcome: "taken" };
     }
@@ -136,6 +142,29 @@ describe("the apps open in a window", () => {
       { ops: [{ values: { reps: 7 } }] },
     ]);
     expect(kept.size).toBe(0);
+  });
+
+  it("#6634: a replacement that cannot fit leaves no stale value to send on a restart", async () => {
+    values = [["a", "1"]];
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ kept: [["a", "2"]] });
+    expect(kept.size).toBe(1);
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    frame.receive({ kept: [["a", "3"]] });
+    full.mockRestore();
+    expect(kept.size).toBe(0);
+    app.stop();
+    go(true);
+    await open();
+    await settled();
+    expect(sent.filter(({ type }) => type === "setAppValues")).toMatchObject([
+      { values: [["a", "3"]] },
+    ]);
   });
 
   it("#6634: only the apps drawn last stay open", async () => {
