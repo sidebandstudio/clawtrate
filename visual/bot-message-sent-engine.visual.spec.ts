@@ -398,6 +398,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card).not.toHaveAttribute("open", "");
         await summary.focus();
         await page.keyboard.press("Tab");
+        const lineTop = () => summary.evaluate((node) => node.getBoundingClientRect().top);
+        const left = await lineTop();
         await page.keyboard.press("Enter");
         const arrival = page.getByTestId("received-card").filter({ hasText: ASK });
         await expect(arrival.locator("summary")).toBeFocused();
@@ -415,6 +417,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         // The line it was followed from first, then the control in its opened card.
         await inSight(summary);
         await inSight(way);
+        // Where it was as it was followed, not only somewhere in view.
+        expect(Math.abs((await lineTop()) - left)).toBeLessThanOrEqual(1);
       });
 
     test("F-119: Messaged Marlow in Otto's chat", async ({ page }) => {

@@ -274,11 +274,14 @@ export function CardScope({
       }
       element.open = true;
       const scroller = element.closest<HTMLElement>('[data-testid="transcript"]');
+      // Left from its end, the chat is back at the very place it follows: what the card opened to
+      // would push the line away (#6626).
+      markJump(element);
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         keepShown(element);
         scroller.dispatchEvent(new Event("scroll"));
-      } else scrollToMessage(element, "center");
+      } else scrollToMessage(element, "fit");
       const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
         (each) => each.textContent?.startsWith("Open"),
       );
