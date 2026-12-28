@@ -268,7 +268,7 @@ import {
 import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
-import { draggedThread } from "./thread-links.ts";
+import { draggedThread, linkReach, toldApart } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, takesChats } from "./whose.ts";
@@ -1449,6 +1449,12 @@ export function Composer({
     [gatewayNow, listedTask],
   );
   const linked = useMemo(() => linksNow(taskKeys), [linksNow, taskKeys]);
+  /** The same detail the chip shows for tasks of one name (#6479). */
+  const detailOf = (row: MenuRow): string | null => {
+    const link = row.kind === "thread" ? parseThreadLinkMarkdown(row.insert)?.link : undefined;
+    const task = link && listedTask(link.key);
+    return task ? toldApart(task, threadLinks!.tasks).detail : null;
+  };
   // Each chip's title as the list last held it, for a chip whose task it no longer holds.
   const [titlesSeen, setTitlesSeen] = useState<Readonly<Record<string, string>>>({});
   useEffect(() => {
@@ -4160,6 +4166,14 @@ export function Composer({
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  // Only the engine says what a link lets its reader read; a link it refused lets it read nothing.
+  const reach = engine
+    ? linkReach(
+        toBot ?? bot,
+        taskKeys.flatMap((key) => (refusedLinks[key] ? [] : (listedTask(key) ?? []))),
+        (id) => threadLinks?.bot(id)?.name ?? null,
+      )
+    : null;
   const fieldName = reading
     ? askAboutFile(bot.name)
     : openChat && handTo !== null && !view.offline
@@ -4222,36 +4236,44 @@ export function Composer({
                   role="listbox"
                   aria-label={MENU_WORDS.label[picker!.trigger]}
                 >
-                  {shownRows.map((row, index) => (
-                    <li
-                      key={`${row.kind}:${row.insert}`}
-                      id={`composer-menu-${index}`}
-                      role="option"
-                      aria-selected={index === Math.min(active, shownRows.length - 1)}
-                      className="composer-menu-row"
-                      data-testid="composer-menu-row"
-                      data-kind={row.kind}
-                      data-name={row.name}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onClick={() => choose(row)}
-                    >
-                      <span className="composer-menu-name">
-                        {row.botId !== undefined && botsById.has(row.botId) && (
-                          <Avatar bot={botsById.get(row.botId)!} />
+                  {shownRows.map((row, index) => {
+                    const detail = detailOf(row);
+                    return (
+                      <li
+                        key={`${row.kind}:${row.insert}`}
+                        id={`composer-menu-${index}`}
+                        role="option"
+                        aria-selected={index === Math.min(active, shownRows.length - 1)}
+                        className="composer-menu-row"
+                        data-testid="composer-menu-row"
+                        data-kind={row.kind}
+                        data-name={row.name}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => choose(row)}
+                      >
+                        <span className="composer-menu-name">
+                          {row.botId !== undefined && botsById.has(row.botId) && (
+                            <Avatar bot={botsById.get(row.botId)!} />
+                          )}
+                          {shown(row)}
+                        </span>
+                        {(row.description || detail) && (
+                          <span
+                            className="composer-menu-description"
+                            data-apart={detail ? "" : undefined}
+                          >
+                            {[row.description, detail].filter(Boolean).join(" · ")}
+                          </span>
                         )}
-                        {shown(row)}
-                      </span>
-                      {row.description && (
-                        <span className="composer-menu-description">{row.description}</span>
-                      )}
-                      <MenuRowTag
-                        row={row}
-                        bot={bot.name}
-                        // A Team chat's own rows say it in their description.
-                        outside={!picksBot && row.kind === "bot" && outsideTeam(row.botId)}
-                      />
-                    </li>
-                  ))}
+                        <MenuRowTag
+                          row={row}
+                          bot={bot.name}
+                          // A Team chat's own rows say it in their description.
+                          outside={!picksBot && row.kind === "bot" && outsideTeam(row.botId)}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               {atShown?.more && !menuRows?.error && (
@@ -4347,6 +4369,13 @@ export function Composer({
                   // listed with, on its face and its Remove alike. A gateway's chip is as it was.
                   const title =
                     engine && chip.state !== "open" ? (titlesSeen[key] ?? chip.title) : chip.title;
+                  const task = chip.state === "open" ? listedTask(key) : undefined;
+                  const twin = task && toldApart(task, threadLinks!.tasks);
+                  const apart = twin
+                    ? [twin.bot && threadLinks!.bot(task.botId)?.name, twin.detail]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "";
                   return (
                     <li
                       key={key}
@@ -4362,13 +4391,30 @@ export function Composer({
                           <b title={title}>{title}</b>
                           <span className="thread-link-why">{linkRefusal.reason}</span>
                         </>
+                      ) : task ? (
+                        // The way to be sure which task it is: its own chat, the draft kept.
+                        <button
+                          type="button"
+                          className="thread-link-open"
+                          aria-label={apart ? `Open ${title}, ${apart}` : undefined}
+                          title={`Open ${title}. Your draft stays.`}
+                          onClick={() => threadLinks!.open(task.botId, key, true)}
+                        >
+                          <ThreadChipFace chip={{ ...chip, title }} />
+                          {apart && (
+                            <>
+                              <span className="thread-link-state">{apart}</span>
+                              <span className="thread-link-check">Open</span>
+                            </>
+                          )}
+                        </button>
                       ) : (
                         <ThreadChipFace chip={{ ...chip, title }} />
                       )}
                       <button
                         type="button"
                         className="chip-remove"
-                        aria-label={`Remove ${title}`}
+                        aria-label={`Remove ${title}${apart && `, ${apart}`}`}
                         onClick={() => {
                           setTaskKeys((current) => current.filter((each) => each !== key));
                           setRefusedLinks(({ [key]: _gone, ...rest }) => rest);
@@ -4467,6 +4513,11 @@ export function Composer({
                   );
                 })}
               </ul>
+              {reach && (
+                <p className="attachments-reach" role="status">
+                  {reach}
+                </p>
+              )}
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
           )}
