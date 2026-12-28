@@ -605,7 +605,9 @@ describe("#6835: Take control in the menu bar", () => {
   it("#6835: it is offered only while a bot has this Mac, and says what the bot's task says", () => {
     expect(words(using())?.control).toEqual({ paused: false });
     expect(words(using({ macPaused: true }))?.control).toEqual({ paused: true });
-    expect(words(using({ usesMac: undefined, macPaused: true }))).not.toHaveProperty("control");
+    const without = using({ macPaused: true });
+    delete without.tasksByBot.Otto![0]!.usesMac;
+    expect(words(without)).not.toHaveProperty("control");
   });
 
   it.each([
