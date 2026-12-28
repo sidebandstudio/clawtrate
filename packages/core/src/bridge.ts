@@ -2421,6 +2421,7 @@ export type BridgeResultByType = {
    */
   takeBackMessage: {
     text: string;
+    app?: string;
     attachments: AttachmentInfo[];
     links?: string[];
     quotes?: ReplyQuote[];

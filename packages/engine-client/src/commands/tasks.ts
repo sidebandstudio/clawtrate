@@ -358,9 +358,9 @@ export const TASK_COMMANDS = {
     if (waits && (command.look || client.endWait(key, command.messageId, new Withdrawn()))) {
       const links = [...(going.links ?? [])];
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
-      return { text, attachments: [], links };
+      return { text, attachments: [], links, ...(going.app && { app: going.app }) };
     }
-    type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes">;
+    type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes" | "app">;
     // An engine from before it said when leaves `createdAt` out.
     let message: (Waits & { createdAt?: number }) | undefined;
     if (settling) {
@@ -372,6 +372,7 @@ export const TASK_COMMANDS = {
     if (message === undefined) throw new Error(NOT_WAITING);
     const back = {
       text: wordsOf(message),
+      ...(message.app && { app: message.app }),
       attachments: message.files.map((file) => ({
         id: file.id,
         fileName: file.name,
