@@ -1,0 +1,41 @@
+// What an app's `check` has to work with: the page as the person uses it, by the words they read.
+const lower = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
+const calledOf = (el) => {
+  const label = el.closest("label") ?? (el.id && document.querySelector(`label[for="${el.id}"]`));
+  const own = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? "" : el.textContent;
+  return lower(el.getAttribute("aria-label") ?? (own || label?.textContent || ""));
+};
+const called = (name, selector) => {
+  const all = Array.from(document.querySelectorAll(selector));
+  const found =
+    all.find((el) => calledOf(el) === lower(name)) ?? all.find((el) => calledOf(el).includes(lower(name)));
+  if (found) return found;
+  const there = all.map(calledOf).filter(Boolean).slice(0, 20).join(", ");
+  throw new Error(`check: nothing is called "${name}". There is: ${there || "nothing"}.`);
+};
+const after = () => new Promise((resolve) => setTimeout(resolve, 60));
+const press = async (name) => {
+  called(name, "button,summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]").click();
+  await after();
+};
+const fill = async (name, value) => {
+  const el = called(name, "input,select,textarea");
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, String(value));
+  for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
+  await after();
+};
+const shows = (text) =>
+  lower(document.body.textContent).includes(lower(text)) ||
+  Array.from(document.querySelectorAll("input,textarea")).some((el) => lower(el.value).includes(lower(text)));
+const see = async (text) => {
+  for (let tries = 0; !shows(text); tries += 1) {
+    if (tries === 15) throw new Error(`check: "${text}" isn't on the page.`);
+    await after();
+  }
+};
+const gone = async (text) => {
+  for (let tries = 0; shows(text); tries += 1) {
+    if (tries === 15) throw new Error(`check: "${text}" is still on the page.`);
+    await after();
+  }
+};

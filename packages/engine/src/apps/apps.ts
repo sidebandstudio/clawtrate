@@ -80,8 +80,11 @@ const MAX_PAGE_BYTES = 256 * 1024;
  */
 export type KeptActor =
   | { person?: string | null }
-  /** `made`: when it was, as a later bot can have its id. */
-  | { bot: string; name: string; made: number };
+  /**
+   * `made`: when it was, as a later bot can have its id. `asked`: whose words it wrote a record by, as
+   * `person` is (`tools/apps.ts`); absent on what isn't a record.
+   */
+  | { bot: string; name: string; made: number; asked?: string | null };
 
 export interface KeptRecord {
   id: string;
@@ -131,6 +134,8 @@ export interface AppView {
   appsFull(): string | undefined;
   /** Whether an app was removed, or a change of a record made, by `before`: `apps.expire` clears them. */
   oldApps(before: number): boolean;
+  /** The apps in use the bot may read: its own, then those a person let it use. */
+  appsFor(botId: string): KeptApp[];
   /** Whether the bot has an app that isn't removed. */
   hasApps(botId: string): boolean;
   /** The app in use a page was saved as. */
@@ -221,6 +226,15 @@ export const appView = (db: DatabaseSync): AppView => {
          UNION ALL SELECT 1 FROM app_changes WHERE at <= ?1 LIMIT 1`,
         before,
       ) !== undefined,
+    appsFor: (botId) =>
+      stmt(
+        db,
+        `${IN_USE} AND (apps.bot_id = ?1
+           OR EXISTS (SELECT 1 FROM app_access WHERE app_id = apps.id AND app_access.bot_id = ?1))
+         ORDER BY apps.bot_id <> ?1, apps.updated_at DESC`,
+      )
+        .all(botId)
+        .map(toApp),
     hasApps: (botId) =>
       one("SELECT 1 FROM apps WHERE bot_id = ? AND removed_at IS NULL LIMIT 1", botId) !==
       undefined,
@@ -599,14 +613,14 @@ export const APP_DECIDERS: Record<string, Decider> = {
     return write(state, app, command.payload.ops, personOf(state, command), command.at);
   },
 
-  /** `{ botId, appId, ops }`, for the bot its tool's token stands for: no client sends it. */
+  /** `{ botId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
   "app.write.bot"(state, { payload, at }) {
     const app = state.app(payload.appId);
     const by = botOf(state, payload.botId);
     const level = app && by ? state.appLevel(app, String(payload.botId)) : "none";
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
-    return write(state, app, payload.ops, by, at);
+    return write(state, app, payload.ops, { ...by, asked: payload.asked as string | null }, at);
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */
