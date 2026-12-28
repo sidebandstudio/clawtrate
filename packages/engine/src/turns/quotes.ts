@@ -2,6 +2,7 @@ import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { keptFromBot } from "../connections/google-models.ts";
 import type { Message, Payload, StateView, Task } from "../types.ts";
 import {
   MAX_MESSAGE_QUOTES,
@@ -109,7 +110,15 @@ export function withQuotes(text: string, quotes: Message["quotes"]): string {
 /** What a person wrote from an app of the bot's begins by naming it, by its id for the app tools. */
 export function withApp(state: StateView, message: Message, text: string): string {
   const app = state.app(message.app);
-  if (app === undefined) return text;
+  const { taskId } = message;
+  const botId = state.task(taskId)?.botId;
+  if (
+    !app ||
+    !botId ||
+    state.appLevel(app, botId) === "none" ||
+    keptFromBot(state, app.id, botId, { taskId, turnId: state.runningTurn(taskId)?.id })
+  )
+    return text;
   const line = `> About the app "${app.name.replace(/"/g, "'")}" (id ${app.id})`;
   return text ? `${line}\n\n${text}` : line;
 }

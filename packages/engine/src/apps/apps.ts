@@ -168,6 +168,7 @@ const SUMMARY = `apps.id, apps.bot_id, apps.name, apps.icon, apps.tint, apps.sav
   apps.pinned_at, apps.opened_at, apps.version, apps.proposed, apps.changed, apps.updated_at`;
 const VISIBLE = `FROM apps JOIN bots ON bots.id = apps.bot_id WHERE bots.status <> 'removed'`;
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
+const DETAIL = `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id ${IN_USE}`;
 export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE} AND apps.removed_at IS NOT NULL`;
 
 const PAGE_APP = `SELECT apps.id, apps.task_id, apps.file_id,
@@ -228,11 +229,7 @@ export const appView = (db: DatabaseSync): AppView => {
   return {
     app(id) {
       if (typeof id !== "string") return undefined;
-      const row = one(
-        `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id
-        ${IN_USE} AND apps.id = ?`,
-        id,
-      );
+      const row = one(`${DETAIL} AND apps.id = ?`, id);
       return row && toApp(row);
     },
     removedApp(id) {
@@ -254,7 +251,7 @@ export const appView = (db: DatabaseSync): AppView => {
     appsFor: (botId) =>
       stmt(
         db,
-        `${IN_USE} AND (apps.bot_id = ?1
+        `${DETAIL} AND (apps.bot_id = ?1
            OR EXISTS (SELECT 1 FROM app_access WHERE app_id = apps.id AND app_access.bot_id = ?1))
          ORDER BY apps.bot_id <> ?1, apps.updated_at DESC`,
       )
