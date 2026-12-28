@@ -1297,6 +1297,8 @@ export type TranscriptItem = {
    * then.
    */
   steerWaiting?: true;
+  /** The engine recorded this steer before the turn's first call (`callsBefore` was zero). */
+  beforeFirstCall?: true;
   /**
    * On the engine, the run a person's message was sent into: a steer, or their answer to a question
    * of a run still going (`Message.turnId`). An answer given after that run has its own here. Absent

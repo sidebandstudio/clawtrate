@@ -2763,7 +2763,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (notice.kind === "asks_without") {
-      // Said before each message goes; its chat says it once (`turn.asks-without`).
+      // Said before each message goes; kept once, with its chat's one line (`turn.asks-without`).
       const running = active.get(taskId);
       const parts = notice.parts.join(",");
       if (!running || record.view((state) => state.saidWithout(held.botId)) === parts) return;
