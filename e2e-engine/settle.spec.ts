@@ -184,7 +184,7 @@ test("#6649: messages waiting beside a draft for another bot stay in order above
 }) => {
   const bot = "Sorrel";
   const botId = await seedBot(SHARED, bot);
-  await seedBot(SHARED, "Bugleweed");
+  await seedBot(SHARED, "Orchidfern");
   await seedTask(SHARED, botId, "Other notes");
   await seedTask(SHARED, botId, "Counting");
   await openBot(page, bot);
@@ -210,10 +210,10 @@ test("#6649: messages waiting beside a draft for another bot stay in order above
     await expect(waiting.getByRole("button", { name: "Edit" })).toBeVisible();
     await expect(chips).toHaveCount(0);
   }
-  await field.fill("@Bugleweed");
-  await page.getByRole("option", { name: /Bugleweed/ }).click();
+  await field.fill("@Orchidfern");
+  await page.getByRole("option", { name: /Orchidfern/ }).click();
   const goesTo = page.getByTestId("hand-to-chip");
-  await expect(goesTo).toContainText("Bugleweed");
+  await expect(goesTo).toContainText("Orchidfern");
   await field.fill("Reserve the keys");
 
   await row.focus();
@@ -237,7 +237,7 @@ test("#6649: messages waiting beside a draft for another bot stay in order above
     await expect(apart.nth(1)).toContainText("Count south");
     await expect(apart.nth(1).locator(".sent-file")).toHaveText("count.txt5 KB");
     await expect(field).toHaveValue("Reserve the keys");
-    await expect(goesTo).toContainText("Bugleweed");
+    await expect(goesTo).toContainText("Orchidfern");
     await expect(chips).toHaveCount(0);
     await expect(page.getByTestId("shelf-row")).toHaveCount(0);
   };
