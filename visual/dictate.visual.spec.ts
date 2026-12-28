@@ -241,6 +241,33 @@ test("#3471: Done puts the words at the caret of a draft already there", async (
   );
 });
 
+test("#6740: Undo takes back dictated words in one step and restores what they replaced", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  const draft = "Wrap them in grey paper.";
+  const said = `Wrap them in ${SAID} paper.`;
+  await field(page).fill(draft);
+  await field(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(13, 17));
+  await mic(page).click();
+  await run(page, 120 + 3 * 700 + 100);
+  await done(page).click();
+  await run(page, SETTLE_MS);
+  await expect(field(page)).toHaveValue(said);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(draft);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(field(page)).toHaveValue(said);
+  // One more character is a step of its own.
+  await page.keyboard.type("!");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(said);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(draft);
+  expect(await sentMessages(page)).toEqual([]);
+});
+
 test("#3471: Discard drops the words and brings back the draft as it was; nothing comes later", async ({
   page,
 }) => {
