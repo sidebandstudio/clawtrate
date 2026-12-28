@@ -16,6 +16,7 @@ import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
+import { OpenSettings } from "../src/settings-close.ts";
 import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
 
 // No page here: a dialog is drawn in place.
@@ -31,6 +32,12 @@ const drawnText = (root: Instance) =>
     .findAll(({ type }) => typeof type === "string")
     .flatMap(({ props }) => [props.children].flat(9).filter((each) => typeof each === "string"))
     .join(" ");
+
+/** The same as a person reads it: a link's words where they stand in the sentence. */
+const inOrder = (node: Instance | string): string =>
+  typeof node === "string"
+    ? node
+    : (node as Instance & { children: (Instance | string)[] }).children.map(inOrder).join("");
 
 /** Sat Dec 26, noon in New York. */
 const NOW = Date.UTC(2026, 11, 26, 17);
@@ -96,10 +103,12 @@ function stateOf(
 }
 
 type Answer = (command: BridgeCommand) => unknown;
+/** Where Settings was opened. */
+const settings: unknown[][] = [];
 
 /** The page of the routine, on an engine that answers its check with `check`. */
 async function shown(
-  check: RoutineTeamCheck | Error,
+  check: RoutineTeamCheck | Error | Promise<RoutineTeamCheck>,
   { state: first = stateOf(), narrow = false, answer = (() => undefined) as Answer } = {},
 ) {
   let state = first;
@@ -129,13 +138,17 @@ async function shown(
   const element = () =>
     createElement(BridgeProvider, {
       bridge,
-      children: createElement(RoutinesView, {
-        ...{ state, nav, owner: "engine-1", narrow, phone: narrow },
-        onNav: () => {},
-        onClose: () => {},
-        onOpenTask: (botId: string, key: string) => void chats.push(`${botId}:${key}`),
-        reading: { shown: true, kept: new Set<string>(), read: () => {} },
-      }),
+      children: createElement(
+        OpenSettings.Provider,
+        { value: (...at: unknown[]) => void settings.push(at) },
+        createElement(RoutinesView, {
+          ...{ state, nav, owner: "engine-1", narrow, phone: narrow },
+          onNav: () => {},
+          onClose: () => {},
+          onOpenTask: (botId: string, key: string) => void chats.push(`${botId}:${key}`),
+          reading: { shown: true, kept: new Set<string>(), read: () => {} },
+        }),
+      ),
     });
   const createNodeMock = ({ type }: { type: string }) => ({
     ...{ focus: () => void focused.push(type), contains: () => false, style: {}, dataset: {} },
@@ -515,4 +528,185 @@ it("#6775: only a team check without confirmation advises a new routine on the p
     expect(view.steps()).toEqual([]);
     expect(view.header()).toEqual([""]);
   }
+});
+
+it("#6762: before saving, a held routine names the helper that changed", async () => {
+  const original = {
+    ...garden,
+    teamChat: { teamId: "garden", route: "lead" as const, botIds: ["otto", "june"], atWork: false },
+  };
+  const changes: Checked["changes"] = [
+    { kind: "left", botId: "june" },
+    { kind: "joined", botId: "poppy" },
+  ];
+  const view = await shown({ ...team, changes }, { state: stateOf(held, [newer, original]) });
+  const edit = view
+    .all("routine-actions")[0]!
+    .findAll((node) => node.type === "button" && textOf(node) === "Edit")[0]!;
+  await act(async () => (edit.props.onClick as () => void)());
+  const summary = drawnText(view.all("routine-summary")[0]!);
+  expect(summary).toContain("This can't run because its team changed: June left and Poppy joined.");
+  expect(summary).not.toContain("The next answer will be");
+  expect(view.writes()).toEqual([]);
+});
+
+describe("#6762: the line above Save, for a routine that is still on", () => {
+  const on: Routine = {
+    ...held,
+    ...{ enabled: true, nextRunAt: NEXT, lastStatus: "ok", lastError: null },
+  };
+  delete on.pausedReason;
+  delete on.lastFailure;
+  const teamChat = {
+    ...{ teamId: "garden", route: "lead" as const, botIds: ["otto", "june"], atWork: false },
+  };
+  /** Edit pressed on its page, on an engine that answers `check`: the line, and its links. */
+  const editing = async (
+    check: Parameters<typeof shown>[0],
+    chat: Task = { ...garden, teamChat },
+    given: Routine = on,
+  ) => {
+    settings.length = 0;
+    const view = await shown(check, { state: stateOf(given, [newer, chat]) });
+    const edit = view
+      .all("routine-actions")[0]!
+      .findAll((node) => node.type === "button" && textOf(node) === "Edit")[0]!;
+    await act(async () => (edit.props.onClick as () => void)());
+    const links = () => view.all("routine-summary")[0]!.findAll((node) => node.type === "button");
+    return {
+      ...view,
+      line: () => inOrder(view.all("routine-summary")[0]!).trim(),
+      links: () => links().map(textOf),
+      follow: (name: string) =>
+        act(async () =>
+          (links().find((node) => textOf(node) === name)!.props.onClick as () => void)(),
+        ),
+    };
+  };
+  const PROMISE = "The next answer will be";
+  const BACK = "Put the team back as it was in Bot teams, or make a new routine.";
+
+  it("#6762: with nothing changed it says where the next answer will be, once the engine has said so", async () => {
+    let say!: (check: RoutineTeamCheck) => void;
+    const view = await editing(new Promise<RoutineTeamCheck>((done) => (say = done)));
+    expect(view.line()).toContain("It uses “Garden”, with Otto and June.");
+    expect(view.line()).not.toContain(PROMISE);
+    await act(async () => say({ status: "not-held" }));
+    expect(view.line()).toBe(
+      `${PROMISE} in “Garden”, with Otto and June. The run may wait for approval. Bot settings`,
+    );
+    expect(view.links()).toEqual(["Bot settings"]);
+    expect(view.sent).toContainEqual({ type: "readRoutineTeam", id: "r1", next: true });
+    expect(view.writes()).toEqual([]);
+  });
+
+  const swap: Checked["changes"] = [
+    { kind: "left", botId: "june" },
+    { kind: "joined", botId: "poppy" },
+  ];
+  it.each<[string, Checked["changes"], string]>([
+    ["a helper was replaced", swap, "its team changed: June left and Poppy joined"],
+    ["a bot left", swap.slice(0, 1), "its team changed: June left"],
+    ["a bot joined", swap.slice(1), "its team changed: Poppy joined"],
+    ["another bot leads", [{ kind: "lead", botId: "june" }], "Otto no longer leads the team"],
+    ["a bot's job changed", [{ kind: "job", botId: "june" }], "June's job in the team changed"],
+    ["the goal changed", [{ kind: "goal" }], "the team's goal changed"],
+    ["the route changed", [{ kind: "route" }], "the team's Messages setting changed"],
+    [
+      "several things changed",
+      [{ kind: "lead", botId: "june" }, ...swap, { kind: "goal" }],
+      "Otto no longer leads the team and more changed",
+    ],
+    [
+      "a replaced helper isn't all",
+      [...swap, { kind: "route" }],
+      "its team changed: June left and Poppy joined, and more changed",
+    ],
+  ])(
+    "#6762: when %s it gives that one reason and what to do, and nothing else",
+    async (_what, changes, why) => {
+      const view = await editing({ ...team, changes });
+      expect(view.line()).toBe(`This can't run because ${why}. ${BACK}`);
+      expect(view.links()).toEqual(["Bot teams"]);
+      await view.follow("Bot teams");
+      expect(settings).toEqual([["teams", false, "garden"]]);
+      // The form would stand over Settings.
+      expect(view.all("routine-summary")).toEqual([]);
+      expect(view.writes()).toEqual([]);
+    },
+  );
+
+  it("#6762: with its team removed, or its chat gone, it says so and to make a new one, with no link", async () => {
+    // A removed team's chat has no team on it any more.
+    const removed = await editing({ ...team, changes: [{ kind: "removed" }] }, garden);
+    expect(removed.line()).toBe("This can't run because its team was removed. Make a new routine.");
+    const hold = { kind: "team-lost" as const, reason: GONE };
+    const lost = await editing({ ...team, hold, chat: null });
+    expect(lost.line()).toBe(
+      "This can't run because its team chat is gone or couldn't be confirmed. Make a new routine.",
+    );
+    for (const view of [removed, lost]) expect(view.links()).toEqual([]);
+  });
+
+  it("#6762: long or many names never crowd out what to do", async () => {
+    const changes: Checked["changes"] = [
+      { kind: "left", botId: "june" },
+      { kind: "left", botId: "otto" },
+      { kind: "left", botId: "gone-1" },
+      { kind: "joined", botId: "poppy" },
+    ];
+    const view = await editing({ ...team, changes });
+    expect(view.line()).toBe(
+      `This can't run because its team changed: 3 bots left and Poppy joined. ${BACK}`,
+    );
+    const title = "Review of all regional deliveries and outstanding orders";
+    const long = await editing({ status: "not-held" }, { ...garden, title, teamChat });
+    expect(long.line()).toContain("in “Review of all regional…”, with Otto and June.");
+  });
+
+  it("#6762: a team the engine only wants confirmed is kept from here, by the page's own press", async () => {
+    const confirmation = { proof: "review-1", chat: "Garden", lead: "Otto" };
+    const hold = { kind: "team-lost" as const, reason: GONE };
+    const view = await editing({ ...team, hold, confirmation });
+    expect(view.line()).toBe(
+      "Check the team before this runs again: Otto and June. Keep using this team",
+    );
+    expect(view.links()).toEqual(["Keep using this team"]);
+    expect(view.writes()).toEqual([]);
+    await view.follow("Keep using this team");
+    expect(view.writes()).toMatchObject([
+      { type: "confirmRoutineTeam", id: "r1", proof: "review-1" },
+    ]);
+    // The form is left first: what it confirms changes the routine under it.
+    expect(view.all("routine-summary")).toEqual([]);
+  });
+
+  it("#6762: a settled chat, a change with no kind and an engine that can't say each say only what is known", async () => {
+    const shut = await editing({ ...team, chat: { ...chat, settled: true } });
+    expect(shut.line()).toBe(
+      "This can't run because its team chat is settled. Reopen the chat, or make a new routine.",
+    );
+    const other = await editing(team);
+    expect(other.line()).toBe(
+      "This can't run because its team or chat changed. Check the team in Bot teams, or make a new routine.",
+    );
+    for (const check of [{ status: "unsupported" } as const, new Error("Not connected.")]) {
+      const view = await editing(check);
+      expect(view.line()).toContain("It uses “Garden”, with Otto and June.");
+      expect(view.line()).not.toContain("can't run");
+      expect(view.line()).not.toContain(PROMISE);
+    }
+  });
+
+  it("#6762: a team that changes while the editor is open takes the promise back", async () => {
+    const view = await editing({ status: "not-held" });
+    expect(view.line()).toContain(PROMISE);
+    view.answers({ ...team, changes: [{ kind: "route" }] });
+    const next = stateOf(on, [newer, { ...garden, teamChat }]);
+    await view.become({
+      ...next,
+      botTeams: [{ id: "garden", name: "Garden", revision: 2, members: [] } as never],
+    });
+    expect(view.line()).toBe(`This can't run because the team's Messages setting changed. ${BACK}`);
+  });
 });

@@ -1,3 +1,4 @@
+import { keepTabInside } from "./chat-focus.ts";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -2802,6 +2803,11 @@ export function Conversation({
   // Bot notices keep their dismissals and pending actions when the task's composer is replaced.
   const [notesHost] = useState(() => document.createElement("div"));
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (beside?.over && active && active !== document.body && !sectionRef.current?.contains(active))
+      fieldRef.current?.focus({ preventScroll: true });
+  }, [beside?.over]);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
   const pageRequest = useRef<PageRequest>(null);
@@ -3747,6 +3753,9 @@ export function Conversation({
       className="conversation"
       id={beside && "app-chat"}
       aria-label="Conversation"
+      role={beside?.over ? "dialog" : undefined}
+      aria-modal={beside?.over || undefined}
+      onKeyDown={beside?.over ? keepTabInside : undefined}
       inert={inert}
       data-strip={strip ? "true" : undefined}
       onDragEnter={onDragOver}
