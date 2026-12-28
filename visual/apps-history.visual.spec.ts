@@ -1,5 +1,5 @@
 import { test, type Page } from "@playwright/test";
-import type { AppActivity, BridgeCommand } from "../packages/core/src/index.ts";
+import type { AppActivity, BridgeCommand, RemovedApp } from "../packages/core/src/index.ts";
 import { rail, sent, setState, surface, view } from "./apps-helpers.ts";
 import { contextFor, expect, openFixture, picture, SIZES, THEMES } from "./fixture.ts";
 
@@ -154,6 +154,47 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await shot(page, "purged");
         await page.keyboard.press("Escape");
         await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
+      });
+      test("#6634: the last deleted app stays reachable and a stale confirmation reloads its count", async ({
+        page,
+      }) => {
+        await start(page);
+        await setState(page, (s) => ({
+          ...s,
+          apps: s.apps!.filter((app) => app.id === "app-workouts"),
+        }));
+        await library(page);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await expect(view(page).getByText("No apps yet")).toBeVisible();
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
+        await shot(page, "last");
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            const answer = await invoke(command);
+            if (command.type !== "listRemovedApps") return answer;
+            fixture.invoke = invoke;
+            const [app] = answer as RemovedApp[];
+            return [{ ...app, removedAt: app!.removedAt - 1000, recordCount: 195 }];
+          };
+        });
+        await deleted(page);
+        const purge = history(page).getByRole("button", { name: "Delete for good…" });
+        await purge.click();
+        const confirm = page.getByRole("alertdialog");
+        await expect(confirm).toContainText("195 entries");
+        await confirm.getByRole("button", { name: "Delete for good" }).click();
+        await expect(history(page).getByRole("alert")).toContainText("restored and deleted again");
+        await expect(purge).toBeVisible();
+        await shot(page, "stale");
+        await purge.click();
+        await expect(confirm).toContainText("196 entries");
       });
       test("#6634: read access allows history without Undo or changing designs", async ({
         page,

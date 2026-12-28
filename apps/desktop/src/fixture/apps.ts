@@ -343,6 +343,10 @@ function answer(
       return change({ updatedAt: listed!.updatedAt + 1 });
     }
     case "purgeApp":
+      if (removed.get(appId)?.removedAt !== command.removedAt)
+        return new Error(
+          "This app was restored and deleted again. Check its entries before deleting it for good.",
+        );
       removed.delete(appId);
       kept.delete(appId);
       return Promise.resolve();

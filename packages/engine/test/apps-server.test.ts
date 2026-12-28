@@ -272,7 +272,7 @@ describe("apps on the wire", () => {
       peer.send({ t: "follow", stream: "task", taskId });
       const { sequence } = await nextOf(peer, "task.snapshot");
       if (expire) s.ok("apps.expire", { before: s.clock.now });
-      else s.ok("app.purge", { appId });
+      else s.ok("app.purge", { appId, removedAt: s.clock.now });
       const cleared = { kind: "file.app", taskId, payload: { fileId, app: null } };
       expect(s.record().eventsAfter(Number(sequence), { taskId })).toMatchObject([cleared]);
       const live = await peer.next();
@@ -345,10 +345,10 @@ it("#6634: a bot moves only after its apps, including pages from chats, are dele
   expect(from.record.view((state) => state.bot(from.botId)?.status)).toBe("ready");
   const move = () => moveTo({ ...home, working: true }, from);
   const remove = async (appId: string) => {
-    from.commit("app.remove", { appId });
+    const removedAt = from.commit("app.remove", { appId }).events[0]!.occurredAt;
     await expect(move()).rejects.toThrow(HAS_APPS);
     expect(drop()).toBe(HAS_APPS);
-    from.commit("app.purge", { appId });
+    from.commit("app.purge", { appId, removedAt });
   };
   await remove(receipt.made[0]!);
   const { events } = from.commit("file.send", {

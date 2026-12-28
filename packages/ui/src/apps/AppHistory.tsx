@@ -100,9 +100,16 @@ export function AppHistory({
   const recover = (app: RemovedApp, remove: boolean) =>
     void run(async () => {
       setPurge(null);
-      await bridge.invoke({ type: remove ? "purgeApp" : "restoreApp", appId: app.id, stamp });
-      setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
-      refresh();
+      try {
+        await bridge.invoke(
+          remove
+            ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
+            : { type: "restoreApp", appId: app.id, stamp },
+        );
+        setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
+      } finally {
+        refresh();
+      }
       requestAnimationFrame(() => title.current?.focus());
     });
   const save = (app: AppDetail, collection: string | null) =>

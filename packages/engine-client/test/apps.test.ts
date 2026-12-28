@@ -168,7 +168,8 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "restoreApp", ...on(me, appId) });
     expect(app(me, appId)).toMatchObject({ name: "My lifts" });
     await me.apply({ type: "removeApp", ...on(me, appId) });
-    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    const [deleted] = await removed();
+    await me.apply({ type: "purgeApp", ...on(me, appId), removedAt: deleted!.removedAt });
     expect(await removed()).toEqual([]);
   });
 
@@ -314,7 +315,8 @@ describe("apps, against an engine", () => {
     expect(await me.apply({ type: "setAppValues", ...set } as never)).toEqual({ outcome: "taken" });
     expect(await values()).toEqual([["rent", "950"]]);
     await me.apply({ type: "removeApp", ...on(me, appId) });
-    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    const [deleted] = await me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    await me.apply({ type: "purgeApp", ...on(me, appId), removedAt: deleted!.removedAt });
     await vi.waitFor(() => expect(pageFile(other.client)).toEqual(file));
   });
 

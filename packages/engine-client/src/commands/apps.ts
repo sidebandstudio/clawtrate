@@ -89,9 +89,9 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.restore", { appId });
   },
-  async purgeApp({ appId, stamp }, { client }) {
+  async purgeApp({ appId, removedAt, stamp }, { client }) {
     keepsApps(client, stamp);
-    await client.command("app.purge", { appId });
+    await client.command("app.purge", { appId, removedAt });
   },
   async useAppVersion({ appId, n, stamp }, { client }) {
     keepsApps(client, stamp);
