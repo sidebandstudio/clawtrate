@@ -1140,12 +1140,12 @@ export function Composer({
       const home = homeToWrite();
       writeWords(home, next, how);
       if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
-      else if (next && besideApp && readDraftApp(home) === null)
-        writeDraftApp(home, restoredApp === "" ? "" : besideApp);
+      else if (next && appId && readDraftApp(home) === null)
+        writeDraftApp(home, restoredApp ?? besideApp ?? "");
       storeDraftAnswers(home);
       draftWritten(home);
     },
-    [homeToWrite, besideApp, restoredApp],
+    [homeToWrite, appId, besideApp, restoredApp],
   );
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
   // composer moves to another task.

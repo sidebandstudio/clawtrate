@@ -1197,6 +1197,32 @@ const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
   Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
 
+it("#6634: editing an untagged waiting message beside an app keeps it untagged", async () => {
+  const back = { text: "Another thing", attachments: [] };
+  const at = await box(engineId(), () => back, WAITS, true, "garden");
+  await at.edit();
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ text: back.text }]);
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
+it("#6634: the next draft stays untagged when the app chat reopens", async () => {
+  const engine = engineId();
+  const open = () => box(engine, () => ({ messageId: "sent" }), QUIET, true, "garden");
+  const at = await open();
+  await at.type("Add a chart");
+  await at.press();
+  expect(sends(at.sent)[0]?.app).toBe("garden");
+  await at.type("Another thing");
+  await at.close();
+  const again = await open();
+  await again.press();
+  expect(sends(again.sent)).toMatchObject([{ text: "Another thing" }]);
+  expect(sends(again.sent)[0]).not.toHaveProperty("app");
+  await again.close();
+});
+
 it("#6634: the first send takes the app even while the engine has yet to answer", async () => {
   const answer = Promise.withResolvers<unknown>();
   const at = await box(engineId(), () => answer.promise, QUIET, true, "garden");
