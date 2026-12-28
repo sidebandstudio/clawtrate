@@ -101,6 +101,14 @@ export function writeDraftApp(key: string, app: string | null): void {
   }
 }
 
+/** One tag covers the whole draft. Words for different apps go back together without one. */
+export function returnDraftApp(key: string, app: string | undefined): void {
+  const current = readDraftApp(key);
+  if (current === null && app === undefined) return;
+  const next = readDraft(key).trim() && current !== app ? "" : (app ?? "");
+  if (current !== next) writeDraftApp(key, next);
+}
+
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
 /** The marks the browser's storage didn't take: they hold in this window. */
 const arrivedHere = new Set<string>();

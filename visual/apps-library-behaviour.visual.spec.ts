@@ -227,6 +227,23 @@ test.describe("apps, desktop", () => {
       .toMatchObject([{ app: "app-workouts", text: "add rest times" }]);
   });
 
+  test("#6634: removing an app stays with the draft until its words are cleared", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await edit(page).click();
+    await composer(page).fill("Something else");
+    const remove = page.getByRole("button", { name: "Remove Workouts" });
+    await remove.click();
+    await page.locator(".icon-button[aria-label='Close chat']").click();
+    await edit(page).click();
+    await expect(composer(page)).toHaveValue("Something else");
+    await expect(remove).toHaveCount(0);
+    await composer(page).fill("");
+    await expect(remove).toBeVisible();
+  });
+
   test("#6634: Edit restores only the waiting message’s app until the draft goes", async ({
     page,
   }) => {

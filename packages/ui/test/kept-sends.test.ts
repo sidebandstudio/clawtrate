@@ -88,6 +88,7 @@ async function box(
   take: (command: BridgeCommand) => unknown,
   transcript = QUIET,
   connected = true,
+  appId?: string,
 ) {
   const sent: BridgeCommand[] = [];
   const said: Omit<Notice, "id">[] = [];
@@ -122,6 +123,7 @@ async function box(
         children: createElement(Composer, {
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
+          appId,
           ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
           ...{ onNotice: (notice: Omit<Notice, "id">) => said.push(notice) },
@@ -1194,6 +1196,30 @@ const WHOLE = {
 const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
   Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
+
+it("#6634: the first send takes the app even while the engine has yet to answer", async () => {
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(engineId(), () => answer.promise, QUIET, true, "garden");
+  await at.type("Add a chart");
+  await at.press();
+  await at.type("Another thing");
+  await at.press();
+  expect(sends(at.sent).map((command) => command.app)).toEqual(["garden", undefined]);
+  await act(async () => answer.resolve({ messageId: "m2" }));
+  await at.close();
+});
+
+it("#6634: returning a send to words for another app keeps both without an app", async () => {
+  const engine = engineId();
+  left(engine, { app: "garden", text: "Add a chart" });
+  writeDraft(`engine:${engine}|t1`, "Show my lifts");
+  kept.set(`clawtrate.draft-app.engine:${engine}|t1`, "workouts");
+  const at = await box(engine, () => ({ messageId: "m2" }));
+  expect(at.words()).toBe("Add a chart\nShow my lifts");
+  await at.press();
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
 
 it("#6634: an edited message keeps its app through reopening and sends it only once", async () => {
   const engine = engineId();
