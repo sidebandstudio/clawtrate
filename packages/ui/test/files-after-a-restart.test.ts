@@ -1725,7 +1725,9 @@ it("#6648: a file chosen again once its chat was left takes its place, and goes 
   await at.pickAgain("map.txt", "East");
   expect(at.said).toEqual(["map.txt is in your message to Ada in “Garden”."]);
   const back = await app.chat();
-  await waitUntil(() => inFolder(dir).length === 2, "both on the disk");
+  // Not by the names in the folder: one half written has its name there as well.
+  await waitUntil(() => back.loses() === 0, "both on the disk");
+  expect(inFolder(dir)).toHaveLength(2);
   await app.quit();
   expect(app.sent).toEqual([]);
   expect(back.has("Choose again")).toBe(false);
