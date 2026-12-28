@@ -246,6 +246,7 @@ describe("#6674: before a bot's message goes to another bot, the card lists all 
     const got = await e.got();
     expect(got).toContain(REFERENCE);
     expect(got).not.toContain("LATE-4410");
+    expect(got).toContain("What you have of the chat here stops at what they were shown.");
   });
 
   it("#6674: with a message too long to go whole, the conversation is said to go in part", async () => {

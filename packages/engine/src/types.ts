@@ -717,6 +717,8 @@ export interface ChatNote {
   team: string;
   /** The task of the same bot whose request was last given what was said before. */
   before?: string;
+  /** The person was asked first, so it stops at what their card listed. */
+  asked?: true;
   said: SaidThere;
 }
 

@@ -3,8 +3,8 @@
 // record, each command committed as the runner and the tools commit it; `bot-team-chat.test.ts` has
 // it through whole engines, and `remote-turns.test.ts` on another computer.
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { DatabaseSync, StatementSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ASKED_IN_CHAT, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import type { EngineRecord } from "../src/index.ts";
 import { COMPUTERS_WORDS, notOwnersLine } from "../src/tools/computers.ts";
@@ -741,6 +741,8 @@ describe("#4322: what a bot asked from an open chat is given", () => {
     const yes = (e: Homes, run: At, botId: string, { approved }: { approved: ChatApproved }) =>
       e.asks(run, botId, "Look", false, approved);
     const texts = (note: string | undefined) => entries(note).map(([, text]) => text);
+    const SHOWN =
+      "The person was asked before this was sent. What you have of the chat here stops at what they were shown.";
 
     it.each([false, true])(
       "#6674: with none listed, the line says nothing new was said only while that is so (late reply: %s)",
@@ -794,25 +796,112 @@ describe("#4322: what a bot asked from an open chat is given", () => {
       );
     });
 
-    it("#6674: however much is said while the card waits, what it listed still goes, and no more", () => {
-      const e = homes();
-      const chat = e.chat();
-      const run = e.says(chat, "First");
-      const asked = card(e, run, "june");
+    /** Said in the chat by the person, all at once and after everything else. */
+    function saysMany(e: Homes, chat: string, count: number) {
       const insert = e.db.prepare(
         `INSERT INTO messages (id, task_id, role, text, status, ordinal, created_at, by_client)
          VALUES (?, ?, 'person', ?, 'whole', ?, ?, 1)`,
       );
       const now = Date.UTC(2026, 11, 3);
-      for (let i = 0; i <= HANDOFF_READ_MESSAGES; i += 1)
-        insert.run(`late-${i}`, chat, `Late ${i}`, 1000 + i, now + i);
-      const helper = yes(e, run, "june", asked);
+      e.db.exec("BEGIN");
+      for (let i = 0; i < count; i += 1)
+        insert.run(randomUUID(), chat, `LATE-${i}`, 1000 + i, now + i);
+      e.db.exec("COMMIT");
+    }
+    /** How many of the chat's own messages and answers `work` read from the record at once, at most. */
+    function mostRead(work: () => void): number {
+      const all = vi.spyOn(StatementSync.prototype, "all");
+      let most = 0;
+      try {
+        work();
+        for (const [at, statement] of all.mock.contexts.entries())
+          if ((statement as StatementSync).sourceSQL.includes("AS n FROM"))
+            most = Math.max(most, (all.mock.results[at]!.value as unknown[]).length);
+      } finally {
+        all.mockRestore();
+      }
+      return most;
+    }
+
+    it("#6674: however much is said while the card waits, what it listed still goes in order, and no more", () => {
+      const e = homes();
+      const chat = e.chat();
+      const run = e.says(chat, "First");
+      // An answer a call waited for has no message in the chat.
+      const otto = e.asks(run, "otto", "Look", true);
+      e.begin(otto.botId, otto.taskId);
+      e.answers(otto, "Otto's answer");
+      e.commit("handoff.replied", { taskId: otto.taskId });
+      e.answers(run, "Pip's answer");
+      const gone = e.says(chat, "Taken out");
+      const { id } = e.messages(chat).find(({ text }) => text === "Taken out")!;
+      e.answers(gone, "Fine.");
+      const last = e.says(chat, "Last");
+      const asked = card(e, last, "june");
+      expect(asked.said).toEqual({ messages: 6 });
+      saysMany(e, chat, 3 * HANDOFF_READ_MESSAGES);
+      // Deleted since, and with its run the answer to it: neither may be given any more.
+      e.commit("message.delete", { messageId: id });
+      let helper!: At;
+      const most = mostRead(() => (helper = yes(e, last, "june", asked)));
+      expect(most).toBe(4);
       expect(e.lineIn(helper.taskId)!.chatGiven).toEqual({
-        ...{ kind: "team-chat-given", messages: 1, left: 0 },
+        ...{ kind: "team-chat-given", messages: 4, left: 0 },
       });
       const note = e.given(helper);
-      expect(texts(note)).toEqual(["First"]);
+      expect(texts(note)).toEqual(["First", "Otto's answer", "Pip's answer", "Last"]);
+      expect(note).not.toContain("LATE-");
       expect(note).not.toContain("left out");
+    });
+
+    it("#6674: with none listed, a yes reads none of what was said since, however much that is", () => {
+      const e = homes();
+      const chat = e.chat();
+      const run = e.says(chat, "First");
+      e.given(e.asks(run, "june"));
+      const asked = card(e, run, "june");
+      expect(asked.approved.ids).toEqual([]);
+      saysMany(e, chat, 3 * HANDOFF_READ_MESSAGES);
+      let helper!: At;
+      expect(mostRead(() => (helper = yes(e, run, "june", asked)))).toBeLessThanOrEqual(1);
+      expect(e.lineIn(helper.taskId)!.text).toContain("the card didn't list it");
+      expect(e.given(helper)).not.toContain("LATE-");
+    });
+
+    it.each(["all of it", "part of it", "none of it"])(
+      "#6674: a bot is told what it has stops at what the person was shown, and never whether more was said since (%s)",
+      (listed) => {
+        const told = [false, true].map((late) => {
+          const e = homes();
+          const chat = e.chat();
+          if (listed === "part of it")
+            for (let i = 0; i < 4; i += 1)
+              e.answers(
+                e.says(chat, `No. ${i} ${"word ".repeat(1500)}`),
+                `Answer ${i}`.repeat(700),
+              );
+          const run = e.says(chat, "First");
+          const before = listed === "none of it" ? e.asks(run, "june") : undefined;
+          if (before) e.given(before);
+          const asked = card(e, run, "june");
+          expect([asked.approved.ids.length > 0, asked.approved.left > 0]).toEqual([
+            listed !== "none of it",
+            listed === "part of it",
+          ]);
+          if (late) saysMany(e, chat, 3);
+          const note = e.given(yes(e, run, "june", asked))!;
+          return before ? note.replace(before.taskId, "<before>") : note;
+        });
+        expect(told[0]).toContain(SHOWN);
+        expect(told[1]).toBe(told[0]);
+      },
+    );
+
+    it("#6674: a request nobody was asked about says nothing of what a person was shown", () => {
+      const e = homes();
+      const run = e.says(e.chat(), "First");
+      expect(e.given(e.asks(run, "june"))).not.toContain(SHOWN);
+      expect(e.given(e.hands(run.taskId, "otto", "Go"))).not.toContain(SHOWN);
     });
   });
 

@@ -122,8 +122,8 @@ function entryOf(
 }
 
 /** What the note says of itself, first: whose words these are, and that they ask for nothing. */
-function introOf(note: Pick<KeptChatNote, "team" | "before" | "left" | "more">): string {
-  const { team, before, left, more } = note;
+function introOf(note: Pick<KeptChatNote, "team" | "before" | "asked" | "left" | "more">): string {
+  const { team, before, asked, left, more } = note;
   return [
     `What was said in the chat of the bot team "${plain(team)}" before the message you are given, ` +
       "from Clawtrate's record. Each entry begins with who said it, in brackets, and what they " +
@@ -136,6 +136,13 @@ function introOf(note: Pick<KeptChatNote, "team" | "before" | "left" | "more">):
           "Some of what was said here was given to you in your task with the task_id " +
             `${before}: ${readTask.name} reads it there.`,
         ]),
+    // The same whatever was said since: that more was, or how much, isn't the bot's to know.
+    ...(asked
+      ? [
+          "The person was asked before this was sent. What you have of the chat here stops at what " +
+            "they were shown.",
+        ]
+      : []),
     ...(left === 0 && !more
       ? []
       : [
@@ -220,13 +227,16 @@ interface ChatRequested {
   text?: string;
   /** When the person was asked first: no more than the card said may go. */
   approved?: ChatApproved;
+  /** It is for the card that asks them. */
+  asking?: true;
 }
 
 /**
  * What a request from `source` to `target` is given of a bot team's open chat now, or why it can't
  * be (`why`). Undefined for any other task, one below the chat included, and while nothing was said.
  */
-function chatPicked(state: StateView, { source, target, request, text, approved }: ChatRequested) {
+function chatPicked(state: StateView, requested: ChatRequested) {
+  const { source, target, request, text, approved, asking } = requested;
   const chat = state.botTeamChat(source.id);
   if (chat?.open !== true || chat.taskId !== source.id) return undefined;
   // One that waits can still be taken back. A bot's answer stays, whenever the lead reads it.
@@ -235,12 +245,13 @@ function chatPicked(state: StateView, { source, target, request, text, approved 
   );
   const given = state.chatNotesGiven(chat.taskId, target.id);
   const without = [...waiting, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
-  // All of it after a yes: however much was said since, what the card listed is still found.
-  const found = state.saidInChat(chat, without, approved ? -1 : HANDOFF_READ_MESSAGES + 1);
-  const listed = approved && new Set(approved.ids);
-  const may = listed
-    ? found.filter(({ id }) => listed.has(id))
-    : found.slice(-HANDOFF_READ_MESSAGES);
+  // After a yes only what the card listed is looked up, however much was said since.
+  const ids = approved?.ids;
+  const found =
+    ids?.length === 0
+      ? []
+      : state.saidInChat(chat, without, ids?.length ?? HANDOFF_READ_MESSAGES + 1, ids);
+  const may = found.slice(-HANDOFF_READ_MESSAGES);
   const entries = may.flatMap(
     (each) => entryOf(state, chat.taskId, each, { reader: target.id }, false) ?? [],
   );
@@ -251,13 +262,18 @@ function chatPicked(state: StateView, { source, target, request, text, approved 
   const why = whyNot(state, target, chat, request, command) ?? approved?.why;
   if (why !== undefined) return { chat, why };
   const more = approved ? approved.more === true : found.length > HANDOFF_READ_MESSAGES;
-  const about = { team: chat.name, ...(before !== undefined && { before }) };
+  const about = {
+    ...{ team: chat.name, ...(before !== undefined && { before }) },
+    // On the card too, so what it lists has the room it takes.
+    ...((asking || approved) && { asked: true as const }),
+  };
   // With the longest line for what is left out, so all that is picked fits when it is given.
   const intro = introOf({ ...about, left: HANDOFF_READ_MESSAGES, more: true });
   const fits = fitHandoff({ ...PARTS, intro, entries, timeZone: "UTC" })?.kept ?? 0;
   const kept = entries.slice(entries.length - fits);
   const left = (approved?.left ?? 0) + entries.length - kept.length;
-  const withheld = approved !== undefined && found.length > may.length;
+  const withheld =
+    ids !== undefined && kept.length === 0 && state.anySaidInChat(chat, [...without, ...ids]);
   return { chat, waiting, about, more, kept, left, withheld };
 }
 
@@ -272,7 +288,7 @@ export function chatGoing(
 ): { said?: ChatGoing; approved: ChatApproved } | undefined {
   const { source, target, turnId } = to;
   const request = carried(state, turnId).speaker as ChatRequest;
-  const picked = chatPicked(state, { source, target, request });
+  const picked = chatPicked(state, { source, target, request, asking: true });
   if (picked === undefined) return undefined;
   if (picked.why !== undefined) return { approved: { ids: [], left: 0, why: picked.why } };
   const { kept, left, more, about } = picked;
