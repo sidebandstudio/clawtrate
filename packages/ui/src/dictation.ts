@@ -377,7 +377,21 @@ const goesOnFrom = (before: string, words: string) =>
   OPENS.test(before) || (/(?<!\p{N})[$€£]$/u.test(before) && /^[.,]?\p{N}/u.test(words));
 /** What stands between two parts of a figure: "." in "12.75", "-" in "12-14", ", " in "12, 14". */
 const SEPARATORS = "[.,:/_'’−\\p{Pd}]+";
-const STARTS_WITH_SEPARATOR = new RegExp(`^${SEPARATORS}\\s*(?=[\\p{L}\\p{N}]|$)`, "u");
+/** A dash that can be a minus: not the long one of a sentence. */
+const MINUS = "[-‐-–−]";
+/** Of ", -5" only the comma: the minus is the number's own. */
+const STARTS_WITH_SEPARATOR = new RegExp(
+  `^(?:[,:/_]+\\s*(?=${MINUS}[.,]?[\\p{L}\\p{N}])|${SEPARATORS}\\s*(?=[\\p{L}\\p{N}]|$))`,
+  "u",
+);
+const STARTS_WITH_MINUS = new RegExp(`^${MINUS}`, "u");
+const STARTS_WITH_NEGATIVE = new RegExp(`^${MINUS}[.,]?\\p{N}`, "u");
+/**
+ * What a dash goes on from, as in a range or a code: a word or number, also with what closes it, as in
+ * "12€", "5%", `12"`, "11.", "C#", "(a)" and `"yes"`. After anything else, as in "x=-5", it is a minus.
+ */
+const BEFORE_DASH =
+  /(?:[\p{L}\p{N}\p{Pe}\p{Pf}]|\p{N}[.'"′″]|\p{N}\s?[\p{Sc}%‰°]|\p{L}#|(?<![\p{L}\p{N}])(["'`])[\p{L}\p{N}][^"'`]*\1)$/u;
 const ENDS_IN_SEPARATOR = new RegExp(`(?<=[\\p{L}\\p{N}])${SEPARATORS}\\s*$`, "u");
 const ENDS_IN_WORD = /[\p{L}\p{N}]$/u;
 const STARTS_WITH_WORD = /^[\p{L}\p{N}]/u;
@@ -385,7 +399,7 @@ const STARTS_WITH_WORD = /^[\p{L}\p{N}]/u;
 /**
  * What stands on each side of `words` put over `over`. What kept two words or numbers apart there still
  * does: a space that was selected with them, a figure's own separator unless `words` bring one, and a
- * space in place of anything else.
+ * space in place of anything else. A number's own minus goes with the number.
  */
 function betweenThem(
   before: string,
@@ -396,9 +410,13 @@ function betweenThem(
 ): [lead: string, trail: string] {
   const mark = /^[^\p{L}\p{N}]+$/u.test(words);
   const figure = inFigure && (mark || FIGURE.test(words.replace(/[.,:/_-]$/, "")));
+  const minus =
+    STARTS_WITH_MINUS.test(over) &&
+    !BEFORE_DASH.test(before) &&
+    (figure || STARTS_WITH_NEGATIVE.test(over));
   let lead = "";
   if (/^\s/.test(over)) lead = " ";
-  else if (!STARTS_WITH_WORD.test(over) && !OPENS.test(before)) {
+  else if (!STARTS_WITH_WORD.test(over) && !OPENS.test(before) && !minus) {
     const kept = figure && STARTS_WITH_SEPARATOR.exec(over)?.[0];
     const bringOne = figure && !STARTS_WITH_WORD.test(words);
     if (!bringOne) lead = kept || (goesOnFrom(before, words) ? "" : " ");
