@@ -13,7 +13,8 @@ import { ACCESS_WORDS, allowedFor, holds, listed, renewFor, sendOf } from "./wor
 /**
  * The bots under names that tell them apart: one that shares its name has its label after it, as in
  * the sidebar, and those that share both have their place among them first. That goes by the order
- * of the list, which is the order they were made in. For what is shown only: the ids stay.
+ * of the list, which is the order they were made in. A bot whose own name reads like one so counted
+ * is counted with them, so no two read the same. For what is shown only: the ids stay.
  */
 export function botsToldApart(bots: readonly Bot[]): readonly Bot[] {
   const folded = (name: string) =>
@@ -26,13 +27,26 @@ export function botsToldApart(bots: readonly Bot[]): readonly Bot[] {
       ? { ...bot, name: `${bot.name} · ${label}` }
       : bot;
   });
-  const alike = Map.groupBy(labelled, (bot) => folded(bot.name));
-  return labelled.map((bot) => {
-    const same = alike.get(folded(bot.name))!;
-    return same.length > 1
-      ? { ...bot, name: `${same.indexOf(bot) + 1} of ${same.length} · ${bot.name}` }
-      : bot;
-  });
+  let groups = labelled.map((bot) => folded(bot.name));
+  for (;;) {
+    const shown = labelled.map((bot, at) => {
+      const same = labelled.filter((_, other) => groups[other] === groups[at]);
+      return same.length > 1
+        ? { ...bot, name: `${same.indexOf(bot) + 1} of ${same.length} · ${bot.name}` }
+        : bot;
+    });
+    // Two of one group never read the same, so this joins two groups each time, until none do.
+    const seen = new Map<string, string>();
+    const clash = shown.findIndex(({ name }, at) => {
+      const read = folded(name);
+      if (seen.has(read)) return true;
+      seen.set(read, groups[at]!);
+      return false;
+    });
+    if (clash === -1) return shown;
+    const [from, into] = [groups[clash]!, seen.get(folded(shown[clash]!.name))!];
+    groups = groups.map((group) => (group === from ? into : group));
+  }
 }
 
 export const BY_WORDS = {

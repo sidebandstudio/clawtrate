@@ -13,6 +13,7 @@ import { initialState } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { botsToldApart } from "../src/connections/bot-words.ts";
 import { useConnectionsSection } from "../src/connections/Connections.tsx";
 import { connectionPage } from "../src/connections/ConnectionsList.tsx";
 import { SetUpTaskDialog } from "../src/connections/SetUpTask.tsx";
@@ -294,6 +295,119 @@ it.each([
     vi.unstubAllGlobals();
   },
 );
+
+describe("Set up a task: the bot chosen goes", () => {
+  const reed = (id: string, theme: string | null = null): Bot => ({
+    ...PIP,
+    ...{ id, name: "Reed", theme },
+  });
+  /** The card on "Prepare email drafts", its bots named as Connections names them. */
+  const drafting = async (first: Bot[]) => {
+    const onAllow = vi.fn(async (..._sent: unknown[]) => null);
+    const draw = (bots: Bot[]) =>
+      createElement(SetUpTaskDialog, {
+        ...{ accounts: [account("desk")], bots: botsToldApart(bots), first: null, offer: OFFER },
+        ...{ reviewed: 7, stamp: { gatewayId: "engine", target: 1, hello: 1 }, busy: false },
+        ...{ onAllow, onView: vi.fn(), onGone: vi.fn(), onClose: vi.fn() },
+      });
+    let tree!: ReturnType<typeof create>;
+    await act(() => {
+      tree = create(draw(first));
+    });
+    const find = (props: Record<string, unknown>) =>
+      tree.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          Object.entries(props).every(([key, value]) => node.props[key] === value),
+      );
+    const button = (name: string) => find({ type: "button" }).find((node) => textOf(node) === name);
+    const press = (node: Instance | undefined) => act(() => (node!.props.onClick as () => void)());
+    const open = () => press(find({ "data-page": "task-draft" })[0]);
+    await open();
+    return {
+      onAllow,
+      open,
+      button,
+      press: (name: string) => press(button(name)),
+      list: (bots: Bot[]) => act(() => tree.update(draw(bots))),
+      choose: (id: string) =>
+        act(() =>
+          (
+            tree.root.findAll((node) => node.props.label === "Bot" && !!node.props.onChoose)[0]!
+              .props.onChoose as (id: string) => void
+          )(id),
+        ),
+      /** The bot's field as it is read out. */
+      field: () =>
+        find({ type: "button", "aria-haspopup": "menu" }).map(
+          (node) => node.props["aria-label"],
+        )[0],
+      warnings: () => find({ role: "alert" }).map(textOf),
+      reviewing: () => find({ className: "cx-card-line cx-task-for" }).map(textOf)[0],
+      end: () => act(() => tree.unmount()),
+    };
+  };
+
+  it.each([
+    ["one bot", [reed("south", "Travel")]],
+    ["two bots", [reed("south"), reed("west")]],
+  ])(
+    "#6647: once the chosen bot is gone, with %s left none is chosen until the owner chooses again",
+    async (_left, left) => {
+      const card = await drafting([reed("north"), ...left]);
+      await card.choose("north");
+      await card.list(left);
+      expect(card.field()).toBe("Bot: Choose a bot");
+      expect(card.warnings()).toEqual(["That bot is gone. Choose another."]);
+      expect(card.button("Review access")!.props["aria-disabled"]).toBe(true);
+      await card.press("Review access");
+      expect(card.reviewing()).toBeUndefined();
+      // Nor does opening the job again choose one.
+      await card.press("Back");
+      await card.open();
+      expect(card.field()).toBe("Bot: Choose a bot");
+      expect(card.onAllow).not.toHaveBeenCalled();
+      await card.end();
+    },
+  );
+
+  it("#6647: a bot that goes while its access is reviewed takes the review with it, and no other bot takes its place", async () => {
+    const [north, south] = [reed("north"), reed("south")];
+    const card = await drafting([north, south]);
+    await card.choose("north");
+    await card.press("Review access");
+    expect(card.reviewing()).toBe("1 of 2 · Reed · desk@example.com");
+    await card.list([south]);
+    expect(card.reviewing()).toBeUndefined();
+    expect(card.button("Allow access")).toBeUndefined();
+    expect(card.field()).toBe("Bot: Choose a bot");
+    expect(card.warnings()).toEqual(["That bot is gone. Choose another."]);
+    expect(card.button("Review access")!.props["aria-disabled"]).toBe(true);
+    // Chosen on purpose, the one left can be set up.
+    await card.choose("south");
+    expect(card.button("Review access")!.props["aria-disabled"]).toBeUndefined();
+    await card.press("Review access");
+    expect(card.reviewing()).toBe("Reed · desk@example.com");
+    expect(card.onAllow).not.toHaveBeenCalled();
+    await card.press("Allow access");
+    expect(card.onAllow.mock.calls.map(([, bot]) => (bot as Bot).id)).toEqual(["south"]);
+    await card.end();
+  });
+
+  it("#6647: a reviewed bot whose name reads otherwise as another goes stays the one reviewed, and says to look again", async () => {
+    const [north, south, west] = [reed("north"), reed("south"), reed("west")];
+    const card = await drafting([north, south, west]);
+    await card.choose("south");
+    await card.press("Review access");
+    expect(card.reviewing()).toBe("2 of 3 · Reed · desk@example.com");
+    await card.list([south, west]);
+    expect(card.reviewing()).toBe("1 of 2 · Reed · desk@example.com");
+    expect(card.warnings()).toEqual([TASK_WORDS.changed]);
+    await card.press("Allow access");
+    expect(card.onAllow.mock.calls.map(([, bot]) => (bot as Bot).id)).toEqual(["south"]);
+    await card.end();
+  });
+});
 
 describe("Set up a task: what is missing", () => {
   it("#4249: only what the job needs and the bot doesn't have on that account is missing", () => {

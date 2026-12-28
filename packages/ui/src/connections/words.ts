@@ -79,6 +79,7 @@ export const ACCESS_WORDS = {
   noBots: "No bots yet. A new bot starts with all access off.",
   /** In the permissions' place once the bot chosen is gone. */
   botGone: "That bot is gone. Choose another.",
+  chooseBot: "Choose a bot",
   notConnected: "An account that isn't connected",
   notConnectedIn: "an account that isn't connected",
   /** In the page's place while it has no account to show. */

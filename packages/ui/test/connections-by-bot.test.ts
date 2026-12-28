@@ -74,6 +74,28 @@ describe("Connections: bots that share a name", () => {
       ["east", "2 of 2 · Reed · Travel"],
     ]);
   });
+
+  it("#6647: a bot named like a counted one is counted with them, so no two names read the same", () => {
+    const [north, south] = [named("north", "Reed", null), named("south", "Reed", null)];
+    expect(shown(north, south, named("east", "1 of 2 · Reed", null))).toEqual([
+      ["north", "1 of 3 · Reed"],
+      ["south", "2 of 3 · Reed"],
+      ["east", "3 of 3 · 1 of 2 · Reed"],
+    ]);
+    // Written another way, or like the count that follows from counting it.
+    const others = ["１ OF 2 ·  reed", "3 of 3 · Reed", "2 of 4 · Reed", "1 of 2 · Reed · Travel"];
+    const travel = [named("a", "Reed", "Travel"), named("b", "Reed", "Travel")];
+    const all = [north, south, ...travel, ...others.map((name, at) => named(`o${at}`, name, null))];
+    // In any order: the bots a list has are the owner's, and so are their names.
+    for (let from = 0; from < all.length; from++) {
+      const list = [...all.slice(from), ...all.slice(0, from)];
+      const names = botsToldApart(list).map(({ name }) =>
+        name.normalize("NFKC").replace(/\s+/gu, " ").toLowerCase(),
+      );
+      expect(new Set(names).size).toBe(all.length);
+      expect(botsToldApart(list).map(({ id }) => id)).toEqual(list.map(({ id }) => id));
+    }
+  });
 });
 
 describe("Connections by bot", () => {
