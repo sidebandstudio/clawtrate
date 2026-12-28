@@ -7,9 +7,11 @@ import {
   createAppSession,
   gatewayStamp,
   pageValuesOf,
+  randomId,
   type AppCollection,
   type AppLink,
   type AppSession,
+  type BridgeCommand,
   type KeyValueStore,
   type PageValues,
 } from "@clawtrate/core";
@@ -31,6 +33,11 @@ export type OpenApps = {
   hold(appId: string, trial?: AppCollection[]): { opened: Promise<OpenApp>; release(): void };
   /** Settles once this device's engine is there, and rejects only with what the engine said. */
   whenConnected<T>(read: () => Promise<T>): Promise<T>;
+  /** Makes an app of a chat's page, with what the person set on it there. */
+  savePage(
+    command: Extract<BridgeCommand, { type: "savePageAsApp" }>,
+    values: PageValues,
+  ): Promise<void>;
   forget(): Promise<void>;
 };
 
@@ -68,6 +75,8 @@ export function createOpenApps(
   let saving = Promise.resolve();
   let waiting = false;
   let forgotten = false;
+  /** An app opens only once a page being saved has its values there. */
+  let making = Promise.resolve();
   const stamp = () => gatewayStamp(client.store.get().connection);
   const here = () => client.store.get().connection.status === "connected";
   client.store.subscribe(() => {
@@ -132,6 +141,7 @@ export function createOpenApps(
       }),
   });
   async function start(appId: string, trial?: AppCollection[]): Promise<Opened> {
+    await making;
     const [kept, { values }] = await whenConnected(() =>
       Promise.all([read(), send({ type: "readApp", appId, stamp: stamp() })]),
     );
@@ -215,6 +225,16 @@ export function createOpenApps(
           leave(appId);
         },
       };
+    },
+    savePage(command, values) {
+      const made = making.then(async () => {
+        const { appId } = await send(command);
+        if (values.length === 0) return;
+        const write = { type: "setAppValues", appId, writeId: randomId(), values } as const;
+        await send({ ...write, stamp: stamp() });
+      });
+      making = made.catch(() => {});
+      return made;
     },
     async forget() {
       forgotten = true;

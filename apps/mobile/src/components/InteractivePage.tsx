@@ -12,9 +12,7 @@
 import {
   APP_NAME_MAX_CHARS,
   APP_TINTS,
-  gatewayStamp,
   pageValuesOf,
-  randomId,
   toBase64,
   type ChatFile,
   type TranscriptItem,
@@ -25,7 +23,7 @@ import { AccessibilityInfo, Modal, View, type ViewProps } from "react-native";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
 import { readBotFile } from "../bot-files.ts";
-import { OpenAppContext, ShowPageContext } from "../file-links.ts";
+import { ShowPageContext } from "../file-links.ts";
 import { appRights, APPS_WORDS } from "../presentation/apps.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { samePreviewConnection } from "../presentation/document-previews.ts";
@@ -78,9 +76,6 @@ type Props = {
   saving: boolean;
   note: string | null;
 };
-
-/** The app each page was saved as since Clawtrate started, by the page's first version. */
-const savedAs = new Map<string, string>();
 
 const NO_ITEMS: readonly TranscriptItem[] = [];
 const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
@@ -172,9 +167,8 @@ function PageSheet({
   /** The page's latest version, also when it didn't start. */
   latest: string;
 }) {
-  const { send, client, redact } = useRuntime();
+  const { send, client, openApps, redact } = useRuntime();
   const state = useClawtrateState();
-  const openApp = useContext(OpenAppContext);
   const [toApps, setToApps] = useState<{ busy: boolean; failed: string | null }>({
     busy: false,
     failed: null,
@@ -313,14 +307,18 @@ function PageSheet({
       if (unproven === null) setFailure(PAGE_WORDS.stopped);
       else failVersion(unproven);
     } else if (data.kept !== undefined) {
-      const appId = savedAs.get(first);
-      const values = pageValuesOf(data.kept);
-      if (appId && values?.length)
-        void send({ type: "setAppValues", appId, writeId: randomId(), values, stamp: stamp() })
-          .then(({ outcome }) => {
-            if (outcome !== "taken") setToApps({ busy: false, failed: APPS_WORDS.notMoved });
-          })
-          .catch(() => setToApps({ busy: false, failed: APPS_WORDS.notMoved }));
+      const { gatewayId, target } = client.store.get().connection;
+      // Its row is that app from then on (`AppCard.tsx`).
+      openApps
+        .savePage(
+          {
+            ...{ type: "savePageAsApp", key: taskKey, artifactId: version!, icon: "box" },
+            ...{ name: title.slice(0, APP_NAME_MAX_CHARS), tint: APP_TINTS[0]! },
+            stamp: { gatewayId, target },
+          },
+          pageValuesOf(data.kept) ?? [],
+        )
+        .catch((error: unknown) => setToApps({ busy: false, failed: refusalWords(error, redact) }));
     } else if (typeof data.height === "number" && Number.isFinite(data.height)) {
       setStarted(true);
       setSlow(false);
@@ -334,22 +332,10 @@ function PageSheet({
     setSlow(false);
     web.current?.reload();
   }, [lostOn, version]);
-  const stamp = () => gatewayStamp(client.store.get().connection);
-  const app = state.apps?.find(({ id }) => id === savedAs.get(first));
+  // With what the person set on it, which only the page's own document has.
   const saveToApps = () => {
     setToApps({ busy: true, failed: null });
-    send({
-      ...{ type: "savePageAsApp", key: taskKey, artifactId: version!, icon: "box" },
-      ...{ name: title.slice(0, APP_NAME_MAX_CHARS), tint: APP_TINTS[0]!, stamp: stamp() },
-    }).then(
-      ({ appId }) => {
-        savedAs.set(first, appId);
-        setToApps({ busy: false, failed: null });
-        // What the person set on it goes along.
-        web.current?.injectJavaScript("window.page?.keep(); true;");
-      },
-      (error: unknown) => setToApps({ busy: false, failed: refusalWords(error, redact) }),
-    );
+    web.current?.injectJavaScript("window.page?.keep(); true;");
   };
   const restart = () => {
     setFailure(null);
@@ -502,29 +488,15 @@ function PageSheet({
           {toApps.failed}
         </Txt>
       )}
-      {started && failure === null && app && openApp ? (
+      {started && failure === null && state.apps && appRights(state).manage && (
         <Button
           small
-          label={APPS_WORDS.open}
-          spoken={`Open ${title} in Apps`}
-          testID="interactive-page-open-app"
-          onPress={() => openApp(app.id)}
+          label={APPS_WORDS.saveToApps}
+          spoken={`Save ${title} to Apps`}
+          busy={toApps.busy}
+          testID="interactive-page-save-app"
+          onPress={saveToApps}
         />
-      ) : (
-        started &&
-        failure === null &&
-        !app &&
-        state.apps &&
-        appRights(state).manage && (
-          <Button
-            small
-            label={APPS_WORDS.saveToApps}
-            spoken={`Save ${title} to Apps`}
-            busy={toApps.busy}
-            testID="interactive-page-save-app"
-            onPress={saveToApps}
-          />
-        )
       )}
       {expanded && (
         <Modal
