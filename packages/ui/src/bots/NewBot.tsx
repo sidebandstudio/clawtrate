@@ -1689,6 +1689,9 @@ export function NewBot({
         if (requestAgentsPage(agent, "new-bot")) onClose();
       }
     : undefined;
+  // The agents that page has a row for, while the computer they'd be installed on is there.
+  const installs =
+    canSetUp && canSubmitHere ? (state.engineAgents ?? []).map((each) => each.agent) : [];
   // The one chosen is signed out: its own page signs it in, and what was typed is kept meanwhile.
   const signInTo = (chosen: GatewayAccount | null, anyReady: boolean) =>
     canSetUp &&
@@ -1853,7 +1856,7 @@ export function NewBot({
                 disabled={preparing || (held && !stuck)}
                 gatewayLine=""
                 now={now}
-                engine={{ computer, onSetUp }}
+                engine={{ computer, onSetUp, installs }}
               />
             </div>
             <div className="b-create-review">
@@ -2188,7 +2191,7 @@ export function NewBot({
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
           now={now}
-          engine={{ computer, onSetUp }}
+          engine={{ computer, onSetUp, installs }}
         />
       </div>
     );
