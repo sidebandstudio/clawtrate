@@ -5,11 +5,14 @@
 import {
   withModelsOf,
   type AccountsState,
+  type ClawtrateState,
   type BotBinding,
   type ConnectionState,
   type GatewayAccount,
 } from "@clawtrate/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -20,6 +23,8 @@ import { cantGoHere } from "./asks-not-yet.ts";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
+import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
   agentName,
@@ -32,7 +37,7 @@ import {
   signedOutLine,
   subscriptionGroups,
 } from "./runs-on-words.ts";
-import { firstModel, stateWord } from "./words.ts";
+import { effortFor, firstModel, stateWord } from "./words.ts";
 
 /**
  * The line under a subscription: its program not on the computer, signed out, else its limit;
@@ -157,12 +162,39 @@ export function RunsOnSheet({
   // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // OpenCode would start the bot on a free model nobody said yes to: the model it is to start on
+  // instead, the one shown until the person chooses another. Only what is shown is sent.
+  const [starting, setStarting] = useState<Starting | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const startsOn = accounts.accounts.find((each) => each.id === starting?.account) ?? null;
+  const models = useModelList(
+    startsOn?.provider ?? "",
+    startsOn?.id ?? null,
+    connection,
+    startsOn !== null,
+  );
+  /** Opens the choice of a model, or goes back to the subscriptions. */
+  const choosing = (next: Starting | null) => {
+    flushSync(() => {
+      setStarting(next);
+      setError(null);
+    });
+    title.current?.focus();
+  };
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
     // Held since the question opened: the question goes, and the row says why.
-    if (held(account) !== undefined) return setAsking(null);
+    if (held(account) !== undefined) {
+      setAsking(null);
+      return setStarting(null);
+    }
+    const chose = starting?.account === account.id ? starting : null;
+    const free =
+      chose === null ? freeStart(state, account, bot?.google?.choice !== undefined) : null;
+    if (free !== null && account.provider !== binding.provider)
+      return choosing({ account: account.id, model: free, effort: null });
     if (!yes && needsYes(state, bot, account.provider)) return setAsking(account);
     setMoving(account.id);
     setError(null);
@@ -179,8 +211,15 @@ export function RunsOnSheet({
         account: account.id,
         provider: account.provider,
         model:
-          (same ? binding.model : null) ?? firstModel(offered, account.provider, false, only) ?? "",
-        effort: same ? binding.effort : null,
+          chose?.model ??
+          (same ? binding.model : null) ??
+          firstModel(offered, account.provider, false, only) ??
+          "",
+        effort: chose
+          ? effortFor(rowFor(offered, account.provider, chose.model), chose.effort)
+          : same
+            ? binding.effort
+            : null,
         ...(yes && { withoutAsking: account.provider }),
         stamp: await screenStamp(bridge, shownOn),
       });
@@ -201,7 +240,7 @@ export function RunsOnSheet({
     <Dialog kind="create" labelledBy="b-runs-on-title" onClose={onClose} testId="runs-on">
       <div className="b-sheet" aria-busy={moving !== null}>
         <header className="b-head">
-          <h2 id="b-runs-on-title" tabIndex={-1}>
+          <h2 id="b-runs-on-title" tabIndex={-1} ref={title}>
             {W.sheetTitle(botName)}
           </h2>
           <button
@@ -215,7 +254,22 @@ export function RunsOnSheet({
           </button>
         </header>
         <div className="b-body">
-          {subscriptionGroups(accounts.accounts).map((group) => {
+          {startsOn && starting && (
+            <StartingModel
+              starting={starting}
+              account={startsOn}
+              accounts={accounts}
+              list={models}
+              held={bot?.google?.choice}
+              busy={moving !== null}
+              admin={admin}
+              onChange={setStarting}
+              onBack={() => choosing(null)}
+              onMove={() => void move(startsOn)}
+              announce={announce}
+            />
+          )}
+          {(startsOn ? [] : subscriptionGroups(accounts.accounts)).map((group) => {
             const stops = cantAsk(group.agent);
             const stopsId = `b-runs-on-stops-${group.agent}`;
             return (
@@ -306,5 +360,108 @@ export function RunsOnSheet({
         />
       )}
     </Dialog>
+  );
+}
+
+/** The subscription the bot moves to, and the model and effort it is to start on there. */
+type Starting = { account: string; model: string; effort: string | null; typed?: boolean };
+
+/** The free model OpenCode would start a bot on that nobody said yes to; null where it needs none. */
+function freeStart(state: ClawtrateState, account: GatewayAccount, held: boolean): string | null {
+  const offered = withModelsOf(state.accounts, account.id);
+  const pick = firstModel(offered, account.provider, false, held);
+  const row = rowFor(offered, account.provider, pick);
+  const id = row?.startingModelId ?? pick;
+  return id !== null && waitsForFreeModels(state, rowFor(offered, account.provider, id) ?? row)
+    ? id
+    : null;
+}
+
+/** On OpenCode, the model the bot starts on: an Owner says yes to the free one, or another is chosen. */
+function StartingModel({
+  starting,
+  account,
+  accounts,
+  list,
+  held,
+  busy,
+  admin,
+  onChange,
+  onBack,
+  onMove,
+  announce,
+}: {
+  starting: Starting;
+  account: GatewayAccount;
+  accounts: AccountsState;
+  list: ReturnType<typeof useModelList>;
+  /** Why the bot can't have a model marked `noGoogle`. */
+  held: string | undefined;
+  busy: boolean;
+  admin: boolean;
+  onChange: (next: Starting) => void;
+  onBack: () => void;
+  onMove: () => void;
+  announce: (text: string) => void;
+}) {
+  const state = useClawtrateState();
+  const { connection } = state;
+  const { provider } = account;
+  const offered = withModelsOf(accounts, account.id);
+  const row = rowFor(offered, provider, starting.model);
+  const waits = waitsForFreeModels(state, row);
+  const gone = !starting.typed && accounts.modelsStatus === "ready" && !row?.available;
+  const live = admin && connection.status === "connected";
+  return (
+    <div data-testid="runs-on-model">
+      <h4 className="b-group">{W.startsOn(agentName(account))}</h4>
+      <ModelPair
+        accounts={offered}
+        choiceOnly
+        provider={provider}
+        list={list}
+        model={starting.model}
+        effort={effortFor(row, starting.effort)}
+        disabled={!live || busy}
+        held={held}
+        announce={announce}
+        onModel={(model, next) =>
+          onChange({
+            ...starting,
+            model,
+            effort: effortFor(next, starting.effort),
+            typed: next === undefined,
+          })
+        }
+        onEffort={(effort) => onChange({ ...starting, effort })}
+      />
+      {gone && (
+        <p className="b-field-error" role="status">
+          OpenCode no longer lists this model. Choose another model.
+        </p>
+      )}
+      {waits && (
+        <EnableFreeModels
+          connection={connection}
+          owner={live && runsComputer(connection)}
+          disabled={!live || busy}
+        />
+      )}
+      <div className="b-actions">
+        <button type="button" className="button" disabled={busy} onClick={onBack}>
+          Back
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-testid="runs-on-move"
+          disabled={!live || busy || waits || gone}
+          onClick={onMove}
+        >
+          {W.move}
+        </button>
+      </div>
+    </div>
   );
 }

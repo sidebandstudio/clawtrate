@@ -1371,7 +1371,8 @@ export const onceChosen =
         return { refused: notSetUpLine(agent as BotAgent) };
       if (agent === "opencode" && startsFree(state, model))
         return {
-          refused: "OpenCode would use a free model. Enable free models or choose another model.",
+          refused:
+            "This OpenCode model needs the owner's yes first. Enable free models or choose another model.",
         };
     }
     return decided;

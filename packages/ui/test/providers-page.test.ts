@@ -187,14 +187,24 @@ describe("Settings › Providers' subscriptions", () => {
     expect(providers({ ...state, freeModelChoice: "legacy" })).toContain(
       "Update Clawtrate on this Mac",
     );
-    for (const change of [{ canManage: false }, { onlyReads: true }, { ownersAlone: true }]) {
-      const limited = providers({
-        ...state,
-        connection: { ...state.connection, ...change },
-      } as ClawtrateState);
-      expect(limited).not.toContain("Ask again for new bots");
-    }
     expect(providers(folded())).not.toContain("Ask again for new bots");
+  });
+
+  it("#6461: every Owner can ask again about free models, and a Manager or Member can't", () => {
+    const as = (told: Partial<ConnectionState>) => {
+      const state = { ...folded(), freeModelChoice: "chosen" as const };
+      return providers({ ...state, connection: { ...state.connection, ...told } });
+    };
+    // The original owner is told nothing; another Owner, that some things are the first one's alone.
+    for (const owner of [{}, { ownersAlone: true as const }])
+      expect(as(owner)).toContain("Ask again for new bots");
+    const manager = { cantRunComputer: true, ownersAlone: true } as const;
+    for (const other of [
+      manager,
+      { ...manager, canManage: false },
+      { onlyReads: true, ownersAlone: true, canManage: false } as const,
+    ])
+      expect(as(other)).not.toContain("Ask again for new bots");
   });
 
   it("#4656: each with its agent's logo, its program and given name, its plan, Default where its agent's new bots start, and its bots' faces", () => {

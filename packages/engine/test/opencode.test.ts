@@ -315,7 +315,8 @@ describe("OpenCode, offered", () => {
     }) satisfies AgentLook;
   const needsFreeChoice = {
     ok: false,
-    reason: "OpenCode would use a free model. Enable free models or choose another model.",
+    reason:
+      "This OpenCode model needs the owner's yes first. Enable free models or choose another model.",
   };
 
   it("#6461: after a reset, a changed OpenCode default can't create a free bot behind an open form", async () => {

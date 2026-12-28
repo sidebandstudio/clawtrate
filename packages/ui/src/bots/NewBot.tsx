@@ -14,7 +14,6 @@ import type {
 } from "@clawtrate/core";
 import {
   DEFAULT_MODEL,
-  gatewayStamp,
   cleanJob,
   firstChoice,
   isProposalRefused,
@@ -118,6 +117,7 @@ import { FirstRequestField } from "./FirstRequestField.tsx";
 import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
+import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import {
   cantAskLine,
   effortFor,
@@ -190,6 +190,8 @@ type FirstDraft = {
   job?: string;
   jobs?: JobDrafts | undefined;
   account: string | null;
+  /** The model the person said yes to on OpenCode: the bot starts on it whatever OpenCode picks since. */
+  picked?: Draft["picked"];
   /** The starter bots ticked: made once the first bot is whole. */
   starters?: readonly StarterBotId[];
   /** Its first request, as typed (#3734). */
@@ -217,57 +219,6 @@ function firstDraftFor(connection: ConnectionState): FirstDraft | null {
       (kept.target === connection.target && kept.url === connection.gatewayUrl))
     ? kept
     : null;
-}
-
-/** Consent belongs to this computer. It never doubles as a press on Create. */
-function EnableFreeModels({
-  connection,
-  owner,
-  disabled,
-}: {
-  connection: ConnectionState;
-  owner: boolean;
-  disabled: boolean;
-}) {
-  const bridge = useBridge();
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const enable = async () => {
-    if (!owner || disabled || pending) return;
-    setFailed(false);
-    setPending(true);
-    try {
-      await bridge.invoke({ type: "useFreeModels", stamp: gatewayStamp(connection) });
-    } catch {
-      setFailed(true);
-    } finally {
-      setPending(false);
-    }
-  };
-  return (
-    <div className="b-free-choice" data-testid="free-model-permission">
-      <p className="b-hint" role="status">
-        {owner
-          ? `This enables free models for any bot on ${connection.computer ?? "this computer"}. Don’t send anything private.`
-          : "Only the owner can enable free models. Choose another model or ask the owner."}
-      </p>
-      {owner && (
-        <button
-          type="button"
-          className="button"
-          onClick={() => void enable()}
-          disabled={disabled || pending}
-        >
-          {pending ? "Enabling…" : "Enable free models"}
-        </button>
-      )}
-      {failed && (
-        <p className="b-field-error" role="alert">
-          Couldn’t enable free models. Check the connection and try again.
-        </p>
-      )}
-    </div>
-  );
 }
 
 export function NewBot({
@@ -308,6 +259,7 @@ export function NewBot({
           job: firstDraftFor(connection)?.job ?? "",
           jobs: firstDraftFor(connection)?.jobs,
           request: firstDraftFor(connection)?.request ?? "",
+          picked: firstDraftFor(connection)?.picked,
         }
       : {
           ...freshDraft(botHomeId),
@@ -458,7 +410,13 @@ export function NewBot({
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
   const [now] = useState(() => Date.now());
   const keepFirstDraft = (
-    { name, job, jobs, request }: Pick<Draft, "name" | "job" | "jobs" | "request">,
+    {
+      name,
+      job,
+      jobs,
+      request,
+      picked,
+    }: Pick<Draft, "name" | "job" | "jobs" | "request" | "picked">,
     account: string | null,
     starters = ticked,
   ) => {
@@ -470,6 +428,7 @@ export function NewBot({
       ...(job ? { job } : {}),
       ...(jobs ? { jobs } : {}),
       account,
+      ...(picked ? { picked } : {}),
       ...(starters.length > 0 ? { starters } : {}),
       ...(request ? { request } : {}),
     });
@@ -744,13 +703,20 @@ export function NewBot({
   // Remember the actual model shown here and submit that same id.
   const openCode = connection.engine === true && provider === "opencode";
   const startId = openCode ? rowFor(offered, provider, DEFAULT_MODEL)?.startingModelId : undefined;
-  const named = model === DEFAULT_MODEL && startId ? startId : model;
+  const startsNow = model === DEFAULT_MODEL && startId ? startId : model;
+  const startsNowName = rowFor(offered, provider, startsNow)?.name ?? startsNow;
+  // First setup has no model menu: the model the person said yes to stays, and is named there.
+  const agreed =
+    first && openCode && draft.picked?.provider === provider ? draft.picked.model : null;
+  const agree = (id: string) =>
+    setDraft((was) => ({ ...was, picked: { provider: "opencode", model: id, effort: null } }));
+  const named = agreed ?? startsNow;
   const selected = named === model ? modelRow : rowFor(offered, provider, named);
   const typed =
     draft.picked?.model === model && draft.picked?.provider === provider && draft.picked?.typed;
   const modelGone =
     openCode &&
-    !first &&
+    (!first || agreed !== null) &&
     !held &&
     !typed &&
     named !== null &&
@@ -758,10 +724,8 @@ export function NewBot({
     accounts.modelsStatus === "ready" &&
     !selected?.available;
   const permissionNeeded =
-    openCode &&
     !held &&
-    selected?.note !== undefined &&
-    state.freeModelChoice === undefined &&
+    waitsForFreeModels(state, selected) &&
     !accounts.accounts.some(
       (row) =>
         row.id === (first ? firstChoice?.account.id : draft.account) &&
@@ -773,6 +737,7 @@ export function NewBot({
       connection={connection}
       owner={admin && canSetUp && runsComputer(connection)}
       disabled={!canSubmitHere || holding}
+      onEnable={() => first && named !== null && agree(named)}
     />
   );
   // On an agent that decides by itself when it asks, a line says so in the choice's place.
@@ -1386,6 +1351,7 @@ export function NewBot({
       !canSubmitHere ||
       !admin ||
       permissionNeeded ||
+      modelGone ||
       (held ? !heldUsable : !firstChoice || cantAsk !== null);
     head = (
       <header className="b-head">
@@ -1435,12 +1401,27 @@ export function NewBot({
               now={now}
               engine={{ computer, onSetUp }}
             />
-            {permissionNeeded && (
-              <p className="b-hint">
-                {selected?.name} · {selected?.note}
+            {selected && (permissionNeeded || (agreed !== null && !held)) && (
+              <p className="b-hint" data-testid="first-model">
+                {[selected.name, selected.note].filter(Boolean).join(" · ")}
               </p>
             )}
             {permission}
+            {modelGone && (
+              <p className="b-field-error" role="status">
+                OpenCode no longer lists this model.
+              </p>
+            )}
+            {!held && agreed !== null && startsNow !== null && startsNow !== agreed && (
+              <button
+                type="button"
+                className="button"
+                disabled={!canSubmitHere || holding}
+                onClick={() => agree(startsNow)}
+              >
+                Use {startsNowName} instead
+              </button>
+            )}
             {notYet !== null && askFirstChoice(preparing || held)}
             {accounts.accounts.length > 0 && (
               <FirstRequestField

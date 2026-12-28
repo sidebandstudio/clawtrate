@@ -59,13 +59,7 @@ export function FreeModelChoice({ announce }: { announce: (text: string) => void
   const bridge = useBridge();
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  if (
-    !freeModelChoice ||
-    !connection.engine ||
-    !connection.canManage ||
-    connection.ownersAlone ||
-    !runsComputer(connection)
-  )
+  if (!freeModelChoice || !connection.engine || !connection.canManage || !runsComputer(connection))
     return null;
   const computer = connection.computer ?? "this computer";
   const reset = async () => {
