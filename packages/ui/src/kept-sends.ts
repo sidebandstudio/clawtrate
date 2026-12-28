@@ -84,6 +84,11 @@ function changed() {
 /** How often one of this window's came back to wait: its box may be free by then. */
 let backs = 0;
 export const sendsBack = () => backs;
+/** Has the open box look again at what is kept for it. */
+export const lookAgain = () => {
+  backs += 1;
+  changed();
+};
 // Another window's change: all of the storage, or one of these.
 globalThis.addEventListener?.("storage", ({ key }) => {
   if (key === null || isKeptSend(key)) changed();
@@ -178,8 +183,7 @@ export function keepSend(key: string, send: KeptSend) {
       if (ended || mine.dropped || !kept) return false;
       if (!put(name, { ...send, emptied: true, files, said })) return false;
       end();
-      backs += 1;
-      changed();
+      lookAgain();
       return true;
     },
     /** Its answer can't come any more: it stays kept, to be asked for. False with none kept. */
@@ -248,6 +252,12 @@ function keptFor(keys: readonly string[]): { name: string; send: KeptSend }[] {
     return [];
   }
 }
+
+/** The copies kept for the draft `key` of what Edit takes out. `unsure`: it isn't known yet if it did. */
+export const editsKept = (key: string): { at: number; unsure: boolean }[] =>
+  keptFor([key]).flatMap(({ send: { edit, at, said } }) =>
+    edit === undefined ? [] : [{ at, unsure: !said }],
+  );
 
 /** Whether the browser keeps the message of the id `id`, whichever draft it was. */
 export function keepsSend(id: string): boolean {

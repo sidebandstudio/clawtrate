@@ -466,7 +466,7 @@ export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "leaves" | "se
 /**
  * Keeps what Edit takes out of the chat `taskKey` until its draft has it (#5884), as a message on
  * its way is kept: with its answer lost, it is asked for and comes back as one does. Null away from
- * the engine. `queueFor`: the question it goes on waiting behind. `at`: its place among others.
+ * the engine. `queueFor`: the question it goes on waiting behind. `at`: when it was written.
  */
 export function keepEdit(
   scope: string | null | undefined,

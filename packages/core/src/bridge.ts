@@ -2287,12 +2287,16 @@ export type BridgeResultByType = {
   deleteMessage: void;
   cancelQueued: void;
   sendQueuedNow: void;
-  /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
+  /**
+   * `links`: on the engine, the threads the message linked, by key, to put back as chips. `at`: with
+   * `settling`, when it was written, where the engine says so.
+   */
   takeBackMessage: {
     text: string;
     attachments: AttachmentInfo[];
     links?: string[];
     quotes?: ReplyQuote[];
+    at?: number;
   };
   /**
    * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came

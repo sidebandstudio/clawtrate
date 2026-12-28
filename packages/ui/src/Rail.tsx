@@ -1782,7 +1782,7 @@ export const Rail = memo(function Rail({
       });
       await afterRemoval(bot, task, remaining, next);
     };
-    const askStop = async (since = Date.now()) => {
+    const askStop = async () => {
       const stamp = await screenStamp(bridge, shown);
       const waiting = connection.engine
         ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
@@ -1796,12 +1796,12 @@ export const Rail = memo(function Rail({
         confirm: { label: question.confirm },
         onConfirm: async () => {
           try {
-            await takeBackBeforeSettling(bridge, task.key, stamp, waiting, since);
+            await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
             await act(true);
           } catch (failure) {
             // A row started or went elsewhere, or a new one arrived before the archive.
             // Ask again about what still waits. A retry never takes a draft back twice.
-            await askStop(since);
+            await askStop();
             throw failure;
           }
         },
@@ -1812,7 +1812,7 @@ export const Rail = memo(function Rail({
     const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
-      else void runner.run(TASK_FAILED.archive(task.title), () => askStop());
+      else void runner.run(TASK_FAILED.archive(task.title), askStop);
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
