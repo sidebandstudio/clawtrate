@@ -852,6 +852,10 @@
       }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
+      if (asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
+        nodes.get(msg.scrollIntoView)?.scrollIntoView();
+        measure();
+      }
       if (Array.isArray(msg.scrollTo)) {
         const [id, top, left] = msg.scrollTo;
         const el = nodes.get(id);
@@ -888,6 +892,9 @@
       else worker?.postMessage({ ping: true });
     }, 1000);
   }
+  document.addEventListener("visibilitychange", () => {
+    if (asApp && !document.hidden) worker?.postMessage({ ping: true });
+  });
   let started = false;
   window.addEventListener("message", (event) => {
     if (event.source !== parent || !event.data?.openPage) return;

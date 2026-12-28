@@ -1394,15 +1394,17 @@ An app is an interactive page with a name, records the engine keeps and versions
 
 A client reads an app with `app.get`, and `app.source` for the document of a version, compiled as it is read. `app.records` gives a page of records and the `changed` it is as of. A client reads every page, then asks `app.changes` after the **first** page's `changed`, and so also gets what changed while it read. `app.changes` can stop short of the newest change: its own `changed` says how far it got. The last 2,000 changes of each app are kept, for 30 days. When a version grows the shape on first use, `changed` advances without an activity entry. A proposal, label edit or return to a used version leaves it alone. A cursor from before the latest growth or older than the changes kept gets `{ reset: true }`, and the client reads the pages again. `app.activity` lists the changes with the titles the entries had then. `app.export` gives all of an app a page at a time, and `apps.removed` lists the removed ones.
 
-| What happens                | The app                                                                                                     |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Its chat is archived        | Stays.                                                                                                      |
-| Its chat is deleted         | Goes if nobody saved it. A saved one stays, with `taskId: null`.                                            |
-| Its bot is removed          | Is hidden, and comes back with the bot.                                                                     |
-| Its bot is deleted for good | Goes, with its records.                                                                                     |
-| Its bot is copied           | Isn't copied.                                                                                               |
-| Its bot would move          | Stops the move, which would leave its records behind. The person deletes the bot's apps first (`HAS_APPS`). |
-| Another bot is deleted      | Loses that bot's access. What it wrote keeps its name.                                                      |
+| What happens                | The app                                                                                             |
+| --------------------------- | --------------------------------------------------------------------------------------------------- |
+| Its chat is archived        | Stays.                                                                                              |
+| Its chat is deleted         | Goes if nobody saved it. A saved one stays, with `taskId: null`.                                    |
+| Its bot is removed          | Is hidden, and comes back with the bot.                                                             |
+| Its bot is deleted for good | Goes, with its records.                                                                             |
+| Its bot is copied           | Isn't copied.                                                                                       |
+| Its bot would move          | Stops the move until deleted for good, even if it was removed or only lives in a chat (`HAS_APPS`). |
+| Another bot is deleted      | Loses that bot's access. What it wrote keeps its name.                                              |
+
+While a bot moves, the engine it leaves refuses `app.make`, `app.save`, `app.save-page` and `app.restore` for that bot (`APP_BOT_MOVING`). If the move stops, the bot can have apps again, even when the engine keeps the join for a retry.
 
 #### How a bot uses an app
 
@@ -1410,16 +1412,16 @@ A client reads an app with `app.get`, and `app.source` for the document of a ver
 
 `make_app` hands over one page in the chat. Its file names the app in `app`. `revise_app` changes that app without sending another file. Both take a whole source or `edits` with a unique `find` and its replacement. The engine keeps a draft in memory for that request and its retries. A revision must still be based on the newest version when its check finishes.
 
-The [check](../packages/engine/src/tools/app-check.ts) opens the page at 360 px in light and 728 px in dark, each empty and with sample entries. An optional `check` tries the controls on a separate copy. Its `see` and `gone` look at text outside fields. `wrote()` requires a write in that copy, and the engine checks each write by the same rules as a real one. No real entries are used. Errors, invalid writes, sideways scrolling, poor contrast, missing labels, small type in fields and small tap targets at phone width stop the version. The bot gets the problems or a picture. Without a browser the version goes through and the bot is told it went unchecked.
+The [check](../packages/engine/src/tools/app-check.ts) opens the page at 360 px in light and 728 px in dark, each empty and with sample entries. An optional `check` tries the controls on a separate copy. Its `see` and `gone` look at text outside fields. They and the names in `fill` and `press` ignore case and whitespace, including between elements. `wrote()` requires a write in that copy, and the engine checks each write by the same rules as a real one. No real entries are used. Errors, invalid writes, sideways scrolling, poor contrast, missing labels, small type in fields and small tap targets at phone width stop the version. The bot gets the problems or a picture. Without a browser the version goes through and the bot is told it went unchecked.
 
-JSX apps start with [styles](../packages/engine/pages/app-base.css) for light and dark, forms and lists. In a page, pressing a submit button or Enter in an input runs the form's submit handler inside the worker. The browser sends nothing.
+JSX apps start with [styles](../packages/engine/pages/app-base.css) for light and dark, forms and lists. In a page, pressing a submit button or Enter in an input runs the form's submit handler inside the worker. The browser sends nothing. An Edit button can call `form.current.scrollIntoView()` to bring the form into view inside the app.
 
-Saved apps run their original source on later engines. Keep the exports of `clawtrate/app` and their props compatible, including the [built-in controls](../packages/engine/pages/app-controls.jsx). The host offers Undo after removal and holds offline writes for Try again or Discard. A held write's promise stays pending until the engine accepts it or the person discards it.
+Saved apps run their original source on later engines. Keep the exports of `clawtrate/app` and their props compatible, including the [built-in controls](../packages/engine/pages/app-controls.jsx). The host offers Undo after removal. It keeps offline writes and sends them in order when the connection returns. A held write's promise stays pending until the engine accepts it or the person discards it.
 
-- `Stepper` takes `label`, `value` and `onChange`. The buttons use `step` (default 1) and `min` (default 0). Typing gives a number or an empty string. The form validates the value before saving.
+- `Stepper` takes `label`, `value` and `onChange`. The buttons use `step` (default 1) and `min` (default 0). Typing accepts values between steps and gives a number or an empty string. The form validates the value before saving.
 - `Pills` takes a group `label`, string `options`, the selected `value` and `onChange`, which receives the chosen string.
 - `Trend` takes `points` as pairs of label and number, oldest first, and an optional `unit`. It shows a dash for no points and the latest figure otherwise. With two or more it also marks the points and labels the ends.
-- `today()` gives the device's local day as YYYY-MM-DD. `dayText(day)` formats that day in the device's locale.
+- `today()` gives the device's local day as YYYY-MM-DD. Call it during render. A JSX app renders again when the local day changes, including before the first tap after waking. `dayText(day)` formats that day in the device's locale.
 
 A client can name the app a message is about with `app` on `message.send`. The engine checks that the task's bot can read it and keeps its id on the message. Before naming the app in the prompt it checks access again, including the rules for Google accounts.
 

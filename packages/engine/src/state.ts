@@ -610,10 +610,12 @@ export function stateView(
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
   modelsThere: ModelsThere = () => undefined,
+  movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
   return {
     modelsThere,
+    movingBots,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },

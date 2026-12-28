@@ -85,6 +85,7 @@ import {
   LATE_REPLIES_INTRO,
   replyTurnText,
 } from "../src/turns/handoff.ts";
+import { EXAMPLE } from "../src/tools/app-guide.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
 import { setMessagesFrom } from "../src/tools/access-settings.ts";
 import {
@@ -3949,6 +3950,19 @@ if (process.argv[2] === "serve") {
     });
     expect(e.record.snapshot(taskId).messages).toHaveLength(lines);
   });
+
+  it.skipIf(!browserPath())(
+    "#6634: the guide's complete example passes make_app in a browser",
+    { timeout: 60_000 },
+    async () => {
+      const e = await engine();
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      const result = await call("make_app", EXAMPLE);
+      expect(result.text).toContain("It passed the check.");
+      expect(result.error).toBe(false);
+    },
+  );
 
   it("F-065 a private preview returns a screenshot and an interaction report without sending a file", async () => {
     const e = await engine();

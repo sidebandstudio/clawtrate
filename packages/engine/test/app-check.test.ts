@@ -203,12 +203,98 @@ it.skipIf(!browserPath())(
       }`;
     const result = await looked("jsx", source, {
       check: `await press("Decrease Load"); await see("Row: 1");
-        await fill("Load", 2); await press("Increase Load"); await see("Row: 2.5");
-        await press("A very long"); await see("one line: 2.5");
+        await fill("Load", 2.25); await see("Row: 2.25"); await press("Increase Load"); await see("Row: 2.75");
+        await press("A very long"); await see("one line: 2.75");
         await see("12 lb"); await see("First, 9 lb"); await see("Next, 9 lb");
         if (document.querySelectorAll("svg").length !== 1 || document.querySelectorAll("circle").length !== 2)
           throw Error("Expected one marked chart");`,
     });
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: a check reads neighbouring words and plain buttons keep their space across lines",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useState} from "react";
+      export default function App() {
+        const [taken, set] = useState(false);
+        return <main>
+          <span>Vitamin B12</span><button onClick={() => set(true)}>{taken ? "Done" : "Taken"}</button>
+          <div style={{width: 180}}>
+            {["Bench press","Squat","Bench press","Squat"].map((s,i) =>
+              <button key={i} className="plain">{s}</button>)}
+          </div>
+        </main>
+      }`,
+      {
+        check: `await see("Vitamin B12 Taken"); await press("Ta ken"); await gone("VitaminB12 Taken");
+        await see("Vitamin B12 Done");
+        const buttons = Array.from(document.querySelectorAll(".plain"));
+        for (let i=0; i<15 && !buttons[0].getBoundingClientRect().height; i++) await after();
+        const [a,b,c,d] = buttons.map(el => el.getBoundingClientRect());
+        if (a.top !== b.top || c.top !== d.top || a.top >= c.top || a.left !== c.left ||
+          b.left - a.right < 10 || d.left - c.right < 10) throw Error("Buttons ran together");`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: Edit can scroll a form into view below a long list on a phone",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useRef} from "react";
+      export default function App() {
+        const form = useRef(null);
+        return <main className="split">
+          <section style={{height:1200}}><button onClick={() => form.current.scrollIntoView()}>Edit</button></section>
+          <form ref={form}><label>Name<input /></label></form>
+        </main>
+      }`,
+      {
+        check: `const box = () => document.querySelector("form").getBoundingClientRect();
+        for (let i=0; i<15 && !box().height; i++) await after();
+        if (box().top < innerHeight) throw Error("Expected the form below the screen");
+        await press("Edit");
+        for (let i=0; i<15 && box().bottom > innerHeight + 1; i++) await after();
+        if (box().bottom > innerHeight + 1 || box().top < 0) throw Error("Form still out of view");`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: a daily app left open repaints on the new local day without losing the draft",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useState} from "react";
+      import {today} from "clawtrate/app";
+      export default function App() {
+        const [text, set] = useState("");
+        const [saved, save] = useState("");
+        const day = today();
+        return <main><p>{day}</p><label>Drink name<input value={text} onChange={e => set(e.target.value)} /></label>
+          <button onClick={() => save(text + " on " + day)}>Log</button><p>{saved}</p></main>
+      }`,
+      {
+        check: `await fill("DrinkName", "Water");
+        globalThis.Date = class extends Date {
+          constructor(...args) { if (args.length) super(...args); else super(2040,0,2,12); }
+        };
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        await see("2040-01-02"); await press("Log"); await see("Water on 2040-01-02");`,
+      },
+    );
     expect(result.problems).toEqual([]);
   },
 );

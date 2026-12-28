@@ -79,7 +79,7 @@ export async function compileSource(
       // React removes the whole view on an uncaught error. In a conversation that stops the page
       // with its reason and the components it passed through. A saved copy opened in a browser
       // reports it as React would, and a browser without reportError throws it.
-      "ReactDOM.createRoot(document.getElementById('root'),{onUncaughtError:(error,info)=>{if(globalThis.pageFailed)pageFailed(error,info&&info.componentStack);else if(typeof reportError==='function')reportError(error);else setTimeout(()=>{throw error})}}).render(globalThis.React.createElement(component));})();",
+      "ReactDOM.mount(component,{onUncaughtError:(error,info)=>{if(globalThis.pageFailed)pageFailed(error,info&&info.componentStack);else if(typeof reportError==='function')reportError(error);else setTimeout(()=>{throw error})}});})();",
     ].join("\n");
     const { react, appStyle } = await runtime();
     const style = app ? `<style>\n${appStyle}</style>` : "";

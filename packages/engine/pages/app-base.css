@@ -107,6 +107,10 @@ button:where(.plain) {
   border-inline: 0;
   text-align: start;
 }
+button:where(.plain:has(+ button.plain):not(.rows *)) {
+  margin-inline-end: 12px;
+  max-width: calc(100% - 12px);
+}
 button:where(.primary) {
   border-color: transparent;
   background: var(--accent);
