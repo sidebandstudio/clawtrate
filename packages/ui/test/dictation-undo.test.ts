@@ -1,6 +1,7 @@
 // Undo after Dictate (#6740): words put over a selection are one step of the field's own undo, which
 // ⌘Z and Edit › Undo use. The real composer with scripted speech, over a field that keeps a history as a
-// browser's does: an edit made in it is a step, and a value set from outside ends what was there.
+// browser's does: an edit made in it is a step, and a value set from outside ends what was there. As in a
+// browser, the page is drawn before an edit returns, also one it makes itself.
 import { initialState, scriptedSpeech, type ClawtrateBridge } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -24,12 +25,22 @@ async function box(draft: string, words: string, covered = false) {
   const home = `${gateway}|t1`;
   writeDraft(home, draft);
   const sent: unknown[] = [];
+  const speech = scriptedSpeech(
+    [
+      { after: 0, event: { kind: "ready" } },
+      { after: 0, event: { kind: "words", text: words, final: false } },
+    ],
+    { onFinish: () => [{ after: 0, event: { kind: "words", text: words, final: true } }] },
+  );
+  let hide = () => {};
+  speech.onWindowHidden = (listener) => {
+    hide = listener;
+    return () => {};
+  };
   const bridge = {
     ...{ getState: () => initialState, subscribe: () => () => {}, send: async () => {} },
     info: { kind: "desktop", version: "0.0.0-test" },
-    speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
-      onFinish: () => [{ after: 0, event: { kind: "words", text: words, final: true } }],
-    }),
+    speech,
     invoke: async (command: { type: string }) => {
       if (command.type === "sendMessage") sent.push(command);
       return null;
@@ -61,12 +72,15 @@ async function box(draft: string, words: string, covered = false) {
   const put = ({ value, start, end }: Step, inputType: string) => {
     Object.assign(field, { value, selectionStart: start, selectionEnd: end });
     const change = found("composer-input").props.onChange as (event: object) => void;
-    change({ target: field, nativeEvent: { inputType } });
+    const { unstable_flushSync } = tree as unknown as {
+      unstable_flushSync(work: () => void): void;
+    };
+    unstable_flushSync(() => change({ target: field, nativeEvent: { inputType } }));
   };
-  /** The browser's own edit: a step to undo. */
-  const insert = (text: string) => {
+  /** The browser's own edit: a step to undo, or more of the last one. */
+  const insert = (text: string, more = false) => {
     const { value, start, end } = now();
-    undos.push({ value, start, end });
+    if (!more) undos.push({ value, start, end });
     redos.length = 0;
     const caret = start + text.length;
     put(
@@ -121,14 +135,18 @@ async function box(draft: string, words: string, covered = false) {
     text: () => field.value,
     kept: () => readDraft(home),
     caret: () => [field.selectionStart, field.selectionEnd],
-    /** Selects `over` (or puts the caret after `after`), dictates and presses Done. */
-    async dictate(over: string, after = "") {
+    /** Selects `over` (or puts the caret after `after`), dictates, and presses Done or hides the window. */
+    async dictate(over: string, after = "", hidden = false) {
       const start = draft.indexOf(over || after) + (over ? 0 : after.length);
       field.setSelectionRange(start, start + over.length);
       await press("dictate");
-      await press("dictation-done");
+      if (hidden) await drawn(() => hide());
+      else await press("dictation-done");
     },
-    type: (text: string) => drawn(() => insert(text)),
+    /** Key by key, as one step: how many keys one Undo takes back is the browser's own. */
+    async type(text: string) {
+      for (const [at, key] of [...text].entries()) await drawn(() => insert(key, at > 0));
+    },
     undo: () => step(undos, redos, "historyUndo"),
     redo: () => step(redos, undos, "historyRedo"),
     close: () => act(() => tree.unmount()),
@@ -166,6 +184,24 @@ it("#6740: words typed before a dictation are undone after it, and words added a
   expect(at.text()).toBe("Water now");
   await at.undo();
   expect([at.text(), at.kept()]).toEqual(["Water", "Water"]);
+  await at.close();
+});
+
+it.each([
+  ["Done", false],
+  ["the window was hidden", true],
+])("#6740: what is typed right after %s follows the dictated words", async (_, hidden) => {
+  const at = await box("Water", "the beds");
+  await at.dictate("", "Water", hidden);
+  expect(at.text()).toBe("Water the beds");
+  await at.type(" now");
+  expect([at.text(), at.kept()]).toEqual(Array(2).fill("Water the beds now"));
+  expect(at.caret()).toEqual(Array(2).fill("Water the beds now".length));
+  await at.undo();
+  expect(at.text()).toBe("Water the beds");
+  await at.undo();
+  expect([at.text(), at.kept()]).toEqual(["Water", "Water"]);
+  expect(at.sent).toEqual([]);
   await at.close();
 });
 

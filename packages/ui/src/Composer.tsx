@@ -1658,6 +1658,9 @@ export function Composer({
       // Said as no answer, it holds a secret one in the box back.
       const how: Written = { answers, ...(answers === null && { mixed: true }) };
       placing.current = how;
+      // Before the edit, which may be drawn at once: left for a later drawing, it would move the caret
+      // back from what is typed next.
+      caretAt.current = placed.caret;
       if (field?.value === draft) {
         const until = Math.min(end, draft.length);
         const put = placed.text.slice(start, placed.text.length - (draft.length - until));
@@ -1665,7 +1668,6 @@ export function Composer({
       }
       placing.current = null;
       if (readDraft(home) !== placed.text) setText(placed.text, how);
-      caretAt.current = placed.caret;
     },
     [setText],
   );
