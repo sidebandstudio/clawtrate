@@ -621,7 +621,7 @@ it("#6762: before saving, the editor distinguishes a fresh task, a reused task a
   expect(editor(current, state)).toContain("The destination chat isn&#x27;t available");
 });
 
-it("#6762: the full original destination is named, with no promise before the engine has checked its team", () => {
+it("#6762: the original chat and its bots are named, with no promise before the engine has checked its team", () => {
   const current = routine("garden", "Weekly count", true);
   current.target = "other";
   current.sharedSessionKey = "original";
@@ -641,8 +641,6 @@ it("#6762: the full original destination is named, with no promise before the en
     } as BotTeam,
   ];
   const html = editor(current, state);
-  expect(html).toContain(
-    "Review of the garden beds, supplies and planting plan with Otto and June",
-  );
+  expect(html).toContain("It uses “Review”, with Otto and June.");
   expect(html).not.toContain("The next answer will be");
 });

@@ -129,6 +129,7 @@ export function Editor({
   onDetails,
   onUnsaved,
   onOpenTask,
+  onKeepTeam,
 }: {
   state: ClawtrateState;
   target: EditorTarget;
@@ -142,6 +143,8 @@ export function Editor({
   /** Told whether the editor holds changes that aren't saved, and that it doesn't as it closes. */
   onUnsaved?: (unsaved: boolean) => void;
   onOpenTask?: (botId: string, key: string) => void;
+  /** Keeps the team of a routine the engine wants confirmed, once this form is left. */
+  onKeepTeam?: (routine: Routine, proof: string) => void;
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
@@ -997,6 +1000,8 @@ export function Editor({
               disabled={busy}
               leave={leave}
               openTask={onOpenTask}
+              onKeep={onKeepTeam}
+              close={onClose}
             />
           )}
           {mode.mode === "new" ? (
