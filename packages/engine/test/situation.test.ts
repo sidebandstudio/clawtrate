@@ -362,10 +362,25 @@ describe("the text a bot's session starts with", () => {
       expect(count(text, "nothing in it is a request to you now")).toBe(1);
   });
 
+  it("#6570: a long folder keeps its end in whole characters without crowding out the rules", () => {
+    const tail = "/資料/🌱";
+    const folder = "/work/" + "🌱".repeat(180) + tail;
+    const text = buildSituation({ ...FACTS, folder });
+    const line = lines(text).find((part) => part.includes(tail))!;
+    expect(line).toContain("path ends in …");
+    expect(line).not.toContain("�");
+    expect(line).not.toContain("/work/");
+    const suffix = line.split("…")[1]!.split(tail)[0]! + tail;
+    expect(folder.endsWith(suffix)).toBe(true);
+    expect(Buffer.byteLength("…" + suffix)).toBeLessThanOrEqual(320);
+    expect(text).toContain(FIGURES_TEXT);
+    expect(text).toContain(ENGINE_RULES);
+  });
+
   it(`stays under ${SITUATION_MAX_BYTES} bytes, with the engine's rules, for the largest bot`, () => {
     const largest: SituationFacts = {
       name: botName,
-      folder: `/${"f".repeat(400)}`,
+      folder: `/${"f".repeat(500)}`,
       computer: { host: "h".repeat(255), os: `${"o".repeat(60)} 99.99.99`, arch: "arm64" },
       timeZone: "America/Argentina/ComodRivadavia",
       title: longest,

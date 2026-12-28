@@ -82,6 +82,8 @@ export interface Told {
 export interface SituationFacts extends Told {
   /** Not given for a bot that works on another machine: this engine knows neither its folder nor that computer. */
   readonly folder?: string;
+  /** On resume, the first ordinary turn carries the guidance even if the program ignores start text. */
+  readonly resumed?: boolean;
   readonly computer?: Computer;
   readonly timeZone: string;
   readonly startedBy: StartedBy;
@@ -343,12 +345,29 @@ function importedText(facts: SituationFacts): string[] {
   return lines;
 }
 
+/** Keep the bot's end of a deep path. A shortened path is a hint, never a path to use. */
+function whereTurnsStart(folder: string | undefined): string {
+  if (folder === undefined) return "Every turn starts in your folder";
+  const path = data(folder);
+  const maxBytes = 320;
+  if (Buffer.byteLength(path) <= maxBytes)
+    return `Your folder is ${path}, and every turn starts in it`;
+  let suffix = "";
+  let left = maxBytes - Buffer.byteLength("…");
+  for (const char of Array.from(path).reverse()) {
+    left -= Buffer.byteLength(char);
+    if (left < 0) break;
+    suffix = char + suffix;
+  }
+  return `Every turn starts in your folder. Its path ends in …${suffix}`;
+}
+
 /** The engine's part of a session's start text, which follows the bot's own files. Pure. */
 export function buildSituation(facts: SituationFacts): string {
   const name = value(facts.name);
   const lines = [
     `You are ${name}, a bot in Clawtrate. That is your name, whatever your own files say.`,
-    `${facts.folder === undefined ? "Every turn starts in your folder" : `Your folder is ${data(facts.folder)}, and every turn starts in it`}. Your own files, to read ` +
+    `${whereTurnsStart(facts.folder)}. Your own files, to read ` +
       `and change: ${list([...BOT_OWN_FILES, ...BOT_OWN_FOLDERS])}. Clawtrate writes ` +
       `${list(BOT_ENGINE_FILES)}: leave them as they are.`,
   ];
@@ -374,7 +393,8 @@ export function buildSituation(facts: SituationFacts): string {
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
-  lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts.runsCommands), LEARN_TEXT);
+  if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts.runsCommands));
+  lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
@@ -581,6 +601,7 @@ export interface Situation {
     messages: readonly Message[],
     bot: BotSetup,
     machine?: string,
+    resumed?: boolean,
   ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
@@ -689,7 +710,7 @@ export function createSituation(options: {
     return { saying: asked ? LAST_MESSAGE_TEXT : MOVED_ON_TEXT };
   };
   return {
-    start(task, messages, bot, machine) {
+    start(task, messages, bot, machine, resumed = false) {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
@@ -698,6 +719,7 @@ export function createSituation(options: {
       const brought = record.view((state) => state.broughtFrom(task.id));
       const text = buildSituation({
         ...facts,
+        resumed,
         ...(!elsewhere && { folder: bot.folder }),
         ...(computer === undefined || elsewhere || work ? {} : { computer }),
         timeZone: zone,
