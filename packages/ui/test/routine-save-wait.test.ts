@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as AvatarParts from "../src/Avatar.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
-import { newDraft } from "../src/routines/draft.ts";
+import { newDraft, problems, type Draft } from "../src/routines/draft.ts";
 
 // The dialog's own focus and layer need a page; what the editor puts in it doesn't.
 vi.mock("../src/bots/Dialog.tsx", () => ({
@@ -80,7 +80,13 @@ function stateOf(over: Partial<ClawtrateState["connection"]> = {}): ClawtrateSta
 /** The editor with a draft the person edited, whose files are looked at until `answer`. */
 async function opened(
   saved?: object,
-  chats: { open?: Task; main?: Task; files?: RoutineFile[]; edit?: Routine } = {},
+  chats: {
+    open?: Task;
+    main?: Task;
+    files?: RoutineFile[];
+    edit?: Routine;
+    draft?: Partial<Draft>;
+  } = {},
 ) {
   const looks: ((found: RoutineFilesNamed) => void)[] = [];
   const looked: string[] = [];
@@ -115,6 +121,7 @@ async function opened(
   const from = {
     ...{ ...newDraft("otto", [], 0), name: "Stock", text: "Count the delivery." },
     ...(chats.files && { files: chats.files }),
+    ...chats.draft,
   };
   const element = () =>
     createElement(BridgeProvider, {
@@ -161,6 +168,7 @@ async function opened(
     /** How often the sentence is drawn. */
     times: (said: string) =>
       made.root.findAll((each) => each.type === "p" && words(each) === said).length,
+    footer: () => made.root.findAll((each) => each.props["data-testid"] === "routine-summary"),
     /** The bot's chats are these from now. */
     chats: (...tasks: Task[]) =>
       act(() => {
@@ -321,6 +329,27 @@ it("#6571: a routine that keeps one chat goes by that chat's own model, as it ch
   expect(e.times(HELD)).toBe(0);
   await e.press("Save changes");
   expect(e.updated).toHaveBeenCalledTimes(1);
+});
+
+it("#6571: a file's warning stands beside the line above Save, and the engine's clock still decides the save", async () => {
+  // Half past two on the day the clocks go forward: the engine moves that run, a gateway has none.
+  const draft = { when: "cron", cron: "30 2 * 3 0#2", tz: "America/New_York" } as const;
+  const whole = { ...newDraft("otto", [], 0), name: "Stock", text: "Count it.", ...draft };
+  expect(problems(whole, Date.now(), true)).toEqual({});
+  expect(problems(whole, Date.now())).toHaveProperty("cron");
+  const e = await opened(undefined, { files: [chosen], draft });
+  await e.answer({ ...NOTHING, held: { why: HELD, files: ["f-1"] } });
+  const seen = () => [e.times(HELD), e.footer().length, e.created.mock.calls.length];
+  expect(seen()).toEqual([1, 1, 0]);
+  await e.press("Create routine");
+  await e.pause();
+  await e.answer({ ...NOTHING, held: { why: HELD, files: ["f-1"] } });
+  expect(seen()).toEqual([1, 1, 0]);
+  await e.press("Remove");
+  await e.press("Create routine");
+  await e.pause();
+  await e.answer();
+  expect(seen()).toEqual([0, 1, 1]);
 });
 
 it("#6571: with no chat of the person's own, a duplicate's file is still asked about, and none is offered", async () => {
