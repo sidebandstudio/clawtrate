@@ -1872,7 +1872,7 @@ describe("#6666: what the session that uses the Mac has seen, and what it waits 
 
 describe("#6835: the bot's chat says that someone has control of the Mac", () => {
   const preview = async () => ({ status: "frame", jpeg: "screen" }) as const;
-  async function using(host = mac({ preview })) {
+  async function using(host: ComputerHost = mac({ preview })) {
     const e = await engineOn(host);
     await e.set(true);
     const work = await e.working();
@@ -1912,6 +1912,30 @@ describe("#6835: the bot's chat says that someone has control of the Mac", () =>
     expect(await waiting).toMatchObject({ error: true });
   });
 
+  it("#6835: the bot is said to wait only while its use of the Mac does, not while it is at other work", async () => {
+    const { e, row, control, use, taskId } = await using();
+    const waits = async () => {
+      const { macPaused, macWaits } = row(await e.shell(await owner(e.engine.port)));
+      return [macPaused, macWaits];
+    };
+    expect(await waits()).toEqual([undefined, undefined]);
+    await control(true);
+    // It may still think, write or use another tool.
+    expect(await waits()).toEqual([true, undefined]);
+    const waiting = use(CLICK);
+    await waitFor(async () => expect(await waits()).toEqual([true, true]));
+    await control(false);
+    expect(await waiting).toMatchObject({ error: true });
+    expect(await waits()).toEqual([undefined, undefined]);
+    // Stopped while it waits, it waits no more.
+    await control(true);
+    const stopped = use(LOOK);
+    await waitFor(async () => expect(await waits()).toEqual([true, true]));
+    await e.stop(taskId);
+    expect(await stopped).toMatchObject({ error: true });
+    expect(await waits()).toEqual([undefined, undefined]);
+  });
+
   it("#6835: a chat whose bot doesn't have the Mac never says it, nor does a device that can't watch hear of it", async () => {
     const { e, row, control, taskId } = await using();
     await control(true);
@@ -1931,7 +1955,7 @@ describe("#6835: the bot's chat says that someone has control of the Mac", () =>
       stand.mac.focus = "TextEdit";
       const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
       const { mac: host, hold, release } = heldBackMac(way, { ...stand.host, activity });
-      const e = await using(host as ReturnType<typeof mac>);
+      const e = await using(host);
       // On its own connection: the press waits for its answer on the other.
       const reader = await owner(e.e.engine.port);
       const paused = async () => e.row(await e.e.shell(reader)).macPaused;

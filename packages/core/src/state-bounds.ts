@@ -2145,6 +2145,7 @@ const task = flagged<Task>()({
   sawMac: FLAG,
   macNeeds: ENUM,
   macPaused: FLAG,
+  macWaits: FLAG,
   mayUseMac: FLAG,
   createdAt: NUMBER,
   cantChange: FLAG,

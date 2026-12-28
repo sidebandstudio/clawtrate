@@ -444,8 +444,8 @@ it("#6666: what a session has seen of the Mac, and the permission it waits for, 
   expect(enforceState(state).tasksByBot.ada?.[0]).toMatchObject(said);
 });
 
-it("#6835: that someone has control of the Mac is kept with the chat", () => {
-  const said = { usesMac: true, macPaused: true };
+it("#6835: that someone has control of the Mac, and that the bot waits for it, are kept with the chat", () => {
+  const said = { usesMac: true, macPaused: true, macWaits: true };
   const state = { tasksByBot: { ada: [said] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]).toMatchObject(said);
 });

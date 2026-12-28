@@ -361,7 +361,7 @@ interface MacTask {
 
 /** The task whose bot has the engine's Mac, and what its run was given and waits for. */
 interface MacSession extends MacTask {
-  seen(): Pick<ShellTask, "sawMac" | "macNeeds" | "macPaused">;
+  seen(): Pick<ShellTask, "sawMac" | "macNeeds" | "macPaused" | "macWaits">;
 }
 
 export interface ToolEndpoint extends ToolGrants {

@@ -375,6 +375,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         saw?: true;
         /** While its call waits for macOS to give this. */
         needs?: Permission | undefined;
+        /** While its call waits for control of the Mac to come back. */
+        waits?: boolean;
         stopReason?: string;
       }
     | undefined;
@@ -409,7 +411,11 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     return {
       ...(run?.saw && { sawMac: run.saw }),
       ...(run?.needs && { macNeeds: run.needs }),
-      ...(run && view.paused() && { macPaused: true as const }),
+      ...(run &&
+        view.paused() && {
+          macPaused: true as const,
+          ...(run.waits && { macWaits: true as const }),
+        }),
     };
   };
   const stopUse = () => {
@@ -773,10 +779,14 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           if (result.status === "ready") {
             const held = view.held();
             if (held) {
+              run.waits = true;
+              session.tell();
               const resume = AbortSignal.any([signal, held]);
               await new Promise<void>((resolve) =>
                 resume.addEventListener("abort", () => resolve(), { once: true }),
               );
+              run.waits = false;
+              session.tell();
               continue;
             }
             // Either grant can change focus. Only a newly granted Screen Recording

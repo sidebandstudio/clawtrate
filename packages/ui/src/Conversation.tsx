@@ -176,6 +176,7 @@ import {
   resentCopies,
   sendingLineFor,
   shelfMessages,
+  pausedOn,
   statusLineFor,
   steersOutside,
   stopNotice,
@@ -848,6 +849,7 @@ const TranscriptView = memo(function TranscriptView({
   // change any runs. Keep their feeds and the messages that read them intact.
   // A step that ended at once keeps its running words for a moment, in its card and in this line.
   const quick = useQuickSteps(transcript.runs, liveOptions.current);
+  const waitsOn = pausedOn(task, bot, connection);
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
@@ -860,7 +862,7 @@ const TranscriptView = memo(function TranscriptView({
         thinking: thinkingShown,
         nothingNewFor,
         personAtMac: task.personAtMac,
-        macPaused: task.macPaused,
+        pausedOn: waitsOn,
         loadsTools: task.loadsTools,
         team: teamQuiet,
       }),
@@ -871,6 +873,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions,
       leaving,
       connection.engine,
+      waitsOn,
       reading,
       commandsShown,
       thinkingShown,
@@ -2118,8 +2121,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
-  /** Someone took control of the Mac the bot uses. */
-  macPaused?: boolean | undefined;
+  /** The computer the bot waits for while someone has control of it. */
+  pausedOn?: string | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
@@ -2403,7 +2406,7 @@ export function buildLive(
     const phrase =
       !options.team ||
       !!status.thought ||
-      !!options.macPaused ||
+      !!options.pausedOn ||
       !!options.personAtMac ||
       !!options.loadsTools;
     if (phrase || !options.quiet)

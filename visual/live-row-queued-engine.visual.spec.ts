@@ -122,7 +122,7 @@ async function withQueued(page: Page, routineStarted: boolean) {
 
 /** What the engine's row of the task says while the bot waits: for the person at its Mac, or because
  * someone took control of it. */
-const macWait = (page: Page, says: "personAtMac" | "macPaused" | null) =>
+const macWait = (page: Page, says: "personAtMac" | "macWaits" | null) =>
   page.evaluate(
     ({ id, says }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -130,7 +130,7 @@ const macWait = (page: Page, says: "personAtMac" | "macPaused" | null) =>
         ...state,
         tasksByBot: {
           ...state.tasksByBot,
-          otto: state.tasksByBot.otto!.map(({ personAtMac: _, macPaused: _paused, ...task }) =>
+          otto: state.tasksByBot.otto!.map(({ personAtMac: _, macWaits: _waits, ...task }) =>
             task.key === id && says ? { ...task, [says]: true as const } : task,
           ),
         },
@@ -202,13 +202,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(phrase).toHaveText("Thinking");
     });
 
-    test("#6835: while someone has control of the Mac the live row says Paused, then goes back", async ({
+    test("#6835: while someone has control of the Mac the live row says where the bot is paused, then goes back", async ({
       page,
     }) => {
       await withQueued(page, false);
-      await macWait(page, "macPaused");
+      await macWait(page, "macWaits");
       const phrase = page.getByTestId("status-phrase");
-      await expect(phrase).toHaveText("Paused");
+      await expect(phrase).toHaveText("Paused on this Mac");
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-live-row-mac-paused-dark-${size.name}.png`);
