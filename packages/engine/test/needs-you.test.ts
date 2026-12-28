@@ -56,6 +56,26 @@ const read = (record: EngineRecord, kind: string, payload: Record<string, unknow
   record.readers()[kind]?.(payload);
 
 describe("asking", () => {
+  it("#6585: names what a command deletes from all of it, also past where the list cuts it", () => {
+    const record = testRecord();
+    const asks = (command: string) => {
+      const taskId = newTask(record);
+      const action = { kind: "command", command };
+      request(record, started(record, taskId), "a", "approval", command, action);
+      return listed(record, taskId)?.asking;
+    };
+    const far = `cd "/srv/${"deep/".repeat(60)}" && `;
+    expect(asks(`${far}rm -r old_seeds`)).toMatchObject({
+      title: "Delete old_seeds, and everything inside if it's a folder?",
+      prompt: "rm -r old_seeds",
+    });
+    // On one line, the second command would read as more to delete.
+    expect(asks("rm a.txt\nls b.txt")?.title).toBe("Delete a.txt?");
+    const other = asks(`${far}python3 count.py`);
+    expect(other?.prompt).toBe("python3 count.py");
+    expect(other).not.toHaveProperty("title");
+  });
+
   it("#3783: the task list looks up open requests without scanning past answers", () => {
     const path = recordPath();
     const record = testRecord(path);

@@ -1986,6 +1986,7 @@ const task = flagged<Task>()({
     live: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
+    title: text(MAX_ASKING_CALL_CHARS),
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.

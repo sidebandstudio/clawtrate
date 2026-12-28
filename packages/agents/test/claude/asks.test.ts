@@ -304,7 +304,13 @@ describe("F-721: what an approval asks to do", () => {
   it("is exact for a command, with its description as the reason", async () => {
     const command = "git status";
     expect(await ask("Bash", { command, description: "Show what changed" })).toMatchObject({
-      action: { kind: "command", command, reason: "Show what changed", exact: true },
+      action: {
+        kind: "command",
+        command,
+        reason: "Show what changed",
+        botReason: true,
+        exact: true,
+      },
     });
   });
 

@@ -25,6 +25,7 @@ export * from "./not-run.ts";
 export * from "./no-reply.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export * from "./approvals.ts";
+export { commandTitle, pastFolder } from "./command-title.ts";
 export * from "./cards.ts";
 export * from "./who-answers.ts";
 export * from "./started-task-card.ts";

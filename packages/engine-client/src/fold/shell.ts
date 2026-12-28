@@ -224,6 +224,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
+    ...(words(asking.title) && { title: asking.title }),
   };
 }
 

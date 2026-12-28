@@ -82,10 +82,10 @@ describe("F-721: what a Codex approval asks to do", () => {
         command,
         reason: ` ${reason}\n`,
       }),
-    ).toEqual({ kind: "command", command, reason, exact: true });
+    ).toEqual({ kind: "command", command, reason, botReason: true, exact: true });
     expect(
       actionOf("item/fileChange/requestApproval", { ...ids, reason }, () => ["/work/a.md"]),
-    ).toEqual({ kind: "file_change", paths: ["/work/a.md"], reason });
+    ).toEqual({ kind: "file_change", paths: ["/work/a.md"], reason, botReason: true });
     expect(
       actionOf("execCommandApproval", {
         conversationId: "t",
@@ -94,7 +94,7 @@ describe("F-721: what a Codex approval asks to do", () => {
         cwd: "/work",
         reason,
       }),
-    ).toEqual({ kind: "command", command: "ls", reason });
+    ).toEqual({ kind: "command", command: "ls", reason, botReason: true });
     // A blank reason is none.
     expect(
       actionOf("item/commandExecution/requestApproval", { ...ids, command, reason: " " }),

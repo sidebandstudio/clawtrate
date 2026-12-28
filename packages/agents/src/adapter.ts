@@ -705,9 +705,11 @@ export interface RequestAction {
   readonly tool?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
-   * Claude Code a command's description.
+   * Claude Code a command's description. Or the engine's words in their place (`botReason`).
    */
   readonly reason?: string;
+  /** `reason` is the program's own words, none of the engine's. */
+  readonly botReason?: true;
   /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.

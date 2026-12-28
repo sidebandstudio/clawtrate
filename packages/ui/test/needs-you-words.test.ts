@@ -99,6 +99,19 @@ describe("#3783: a row of what needs you", () => {
     expect(change()).toBe("Fern waits until you allow or decline it.");
   });
 
+  it("#6585: a command that deletes a folder leads with the folder, over the command itself", () => {
+    const command = 'rm -r "/srv/bots/old_seeds"';
+    const title = "Delete old_seeds, and everything inside if it's a folder?";
+    const waits = row(
+      asking("a", "approval", command, { action: { kind: "command", command }, title }),
+    );
+    expect(needsYouWords(waits)).toMatchObject({
+      decision: title,
+      change: `Allowing runs ${command}.`,
+    });
+    expect(needsYouWords(waits, true).decision).toBe(title);
+  });
+
   it("#3873: a card in lines for the owner leads with its first, then says the rest, or where it can be allowed", () => {
     const prompt = "Add mini-2 to your computers\nClawtrate connects to it over SSH.";
     const words = (more = {}, on?: string) =>

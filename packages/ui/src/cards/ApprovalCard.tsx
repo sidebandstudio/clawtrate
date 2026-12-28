@@ -857,9 +857,10 @@ function PendingApproval({
   const failureOrSending = phase !== "choose";
   const failed = phase === "unknown" || retrying;
   const formShown = formOpen && view.always;
-  // An agent's own reason has no line breaks: these are the engine's lines.
+  // An agent's own reason has no line breaks, and is said to be the bot's: any others are the engine's.
   const reasons = view.reason?.split("\n").map((line, at) => (
     <p className="request-reason" data-leads={view.asked?.command || undefined} key={at}>
+      {view.reasonLabel && `${view.reasonLabel}: `}
       {line}
     </p>
   ));
@@ -875,7 +876,7 @@ function PendingApproval({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${view.title}${view.title.endsWith("?") ? " Needs your answer." : ". Needs approval."}`}
+      aria-label={`${view.title}${view.title.endsWith("?") ? " Needs your answer." : `${view.title.endsWith(".") ? "" : "."} Needs approval.`}`}
       data-testid="approval-card"
       onKeyDown={onKeyDown}
       {...track}

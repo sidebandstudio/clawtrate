@@ -6,7 +6,7 @@ import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import type { AgentRequest } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
-import { approvalView, questionNote } from "../src/cards/model.ts";
+import { approvalLine, approvalView, questionNote, resolvedView } from "../src/cards/model.ts";
 
 const card = (prompt: string, action?: ApprovalCard["action"]) =>
   ({
@@ -26,7 +26,7 @@ describe("F-721: the desktop's approval card on the engine", () => {
   it("leads with what the bot wants to do, the call under it in code", () => {
     const command = "rm -rf ~/Downloads/old-receipts";
     const view = approvalView(card(command, { kind: "command", command }), [], ada, "this Mac");
-    expect(view.title).toBe("Ada wants to run a command");
+    expect(view.title).toBe("Delete old-receipts, and everything inside if it's a folder?");
     expect(view.summary).toMatchObject({ lead: "", code: command, codeFull: null });
     expect(view.exact).toEqual({ label: "Command", text: command });
 
@@ -179,6 +179,47 @@ describe("#4168: an engine tool's card opens on its whole text", () => {
       label: "Cut",
       value: "Only its first 20,000 characters are shown.",
     });
+  });
+});
+
+describe("#6585: a request to delete a folder", () => {
+  const command = 'cd /srv/bots && rm -r "/srv/bots/old_seeds" && echo done';
+  const reason = "Clear away one old list";
+  const asked = (change: Partial<ApprovalCard> = {}, text = command) => {
+    const action = { kind: "command", command: text, reason, botReason: true } as const;
+    return { ...card(text, action), ...change };
+  };
+  const view = (each: ApprovalCard) => approvalView(each, [], ada, "this Mac");
+
+  it("#6585: names the folder from the command, and what the bot says of it as the bot's", () => {
+    expect(view(asked())).toMatchObject({
+      title: "Delete old_seeds, and everything inside if it's a folder?",
+      reason,
+      reasonLabel: "Ada's explanation",
+      asked: { text: command },
+      exact: { label: "Command", text: command },
+      once: true,
+    });
+    expect(view(asked()).rows).toContainEqual({ label: "Ada's explanation", value: reason });
+    expect(view(asked({}, "rm -r *.log")).title).toBe("This deletes files. Check the command.");
+    // Whose words they are isn't known of an older engine's request.
+    expect(view(card(command, { kind: "command", command, reason })).reasonLabel).toBeNull();
+  });
+
+  it("#6585: once it is over, its line names the same deletion beside how it was answered", () => {
+    const line = (each: ApprovalCard) => approvalLine(each, view(each));
+    const denied = asked({ status: "denied", declineLabel: "Don't allow" });
+    expect(line(denied)).toBe("Delete old_seeds, and everything inside if it's a folder");
+    expect(resolvedView(denied, [], ada, undefined, "this Mac")).toMatchObject({
+      tag: "Not allowed",
+      sentence: "Not allowed. Nothing was done.",
+    });
+    expect(view(denied).exact?.text).toBe(command);
+    expect(line(asked({ status: "denied" }, "cd /srv && rm -r *.log"))).toBe(
+      "Delete files: rm -r *.log",
+    );
+    // Any other command's line starts at what it does.
+    expect(line(asked({ status: "allowed" }, "cd /srv/bots && df -h"))).toBe("df -h");
   });
 });
 

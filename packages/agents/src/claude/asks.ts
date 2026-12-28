@@ -1413,7 +1413,7 @@ export class Asks {
   ): Promise<"once" | "always" | "no" | { readonly refused: string }> {
     const ruleAsked = this.#ruleAsks(toolName, input);
     const engineTool = this.#engineTool(toolName, mcpServer && { mcpServer });
-    const { exact, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
+    const { exact, botReason, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
     const cwd = from ?? this.#given.get(toolUseID)?.cwd;
     const there = other.length > 0;
     // The bot's own words for a command could take back what this says.
@@ -1443,7 +1443,7 @@ export class Asks {
               // the app either. Nor can what a server offers, as its tools can't.
               action: {
                 ...does,
-                ...(reason !== undefined && { reason }),
+                ...(reason !== undefined ? { reason } : botReason && { botReason }),
                 ...(server !== undefined && { tool: server }),
                 ...(exact &&
                   !this.#kept &&
@@ -1930,7 +1930,7 @@ function approvalAction(
     return {
       kind: "command",
       command: input.command,
-      ...(reason !== "" && { reason }),
+      ...(reason !== "" && { reason, botReason: true as const }),
       ...(unchecked ? {} : exact),
     };
   }

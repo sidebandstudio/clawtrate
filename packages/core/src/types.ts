@@ -732,6 +732,8 @@ export type TaskAsking = {
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */
   inWords?: true;
+  /** What a command deletes, moves or writes over (`commandTitle`), read from all of it. */
+  title?: string;
 };
 
 export type Task = {
