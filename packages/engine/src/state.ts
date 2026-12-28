@@ -45,7 +45,7 @@ import {
   markRead,
   unreadOf,
 } from "./tasks/marks.ts";
-import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { writtenFrom } from "./tools/written.ts";
@@ -627,6 +627,14 @@ export function stateView(
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
+    },
+    noBriefTurns(ids) {
+      const rows = stmt(
+        db,
+        `SELECT id FROM turns WHERE id IN (SELECT value FROM json_each(?))
+           AND ${noBriefSql}`,
+      ).all(JSON.stringify(ids));
+      return new Set(rows.map((row) => String(row.id)));
     },
     chain(taskId) {
       return chainOf(stmt(db, SQL_TASK_CHAIN).get(taskId)?.chain_json);

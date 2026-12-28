@@ -145,7 +145,7 @@ const noBots = (page: Page) =>
  * One of Otto's chats that isn't the one open under Settings has this Mac, or none has it any more
  * (`running` false). Stop frees it, as the engine does, and its screen is a plain picture.
  */
-const session = (page: Page, running = true) =>
+const session = (page: Page, running: boolean | "recording" = true) =>
   page.evaluate(
     ({ task, running }) => {
       const { clawtrateFixture: fixture } = window as unknown as {
@@ -158,13 +158,22 @@ const session = (page: Page, running = true) =>
             ...state,
             tasksByBot: {
               ...state.tasksByBot,
-              otto: state.tasksByBot.otto!.map(({ usesMac: _, ...each }) =>
-                on && each.key === other ? { ...each, usesMac: true as const } : each,
+              otto: state.tasksByBot.otto!.map(
+                ({ usesMac: _, sawMac: _saw, macNeeds: _needs, ...each }) =>
+                  on && each.key === other
+                    ? {
+                        ...each,
+                        usesMac: true as const,
+                        ...(running === "recording"
+                          ? { macNeeds: "recording" as const }
+                          : { sawMac: true as const }),
+                      }
+                    : each,
               ),
             },
           };
         });
-      use(running);
+      use(Boolean(running));
       if (!running) return;
       const jpeg = document.createElement("canvas").toDataURL("image/jpeg").split(",")[1];
       const invoke = fixture.invoke.bind(fixture);
@@ -212,6 +221,25 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
       const name = (state: string) =>
         `settings-page-computer-use-${state}-${theme}-${size.name}.png`;
+
+      if (theme === "dark")
+        test("#6670: dismissing the example leaves the original draft ready and unsent", async ({
+          page,
+        }) => {
+          const words = "Keep this note for the morning.";
+          const card = await setUp(page, theme, "", () => field(page).fill(words));
+          await give(page);
+          await card.getByRole("button", { name: "Try it" }).click();
+          await expect(settingsPage(page)).toHaveCount(0);
+          const notice = page.getByTestId("left-out");
+          await expect(notice.getByRole("button", { name: "Use it in a new task" })).toBeVisible();
+          await expect(field(page)).toHaveValue(words);
+          await picture(page.getByTestId("composer"), name("draft-kept"));
+          await notice.getByRole("button", { name: "Dismiss" }).click();
+          await expect(notice).toHaveCount(0);
+          await expect(field(page)).toHaveValue(words);
+          expect(await sends(page)).toEqual([]);
+        });
 
       test("#4657: lists each bot of this Mac with its switch, and how a session is watched or stopped", async ({
         page,
@@ -438,6 +466,21 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await note.scrollIntoViewIfNeeded();
         await picture(page, name("view-only"));
       });
+
+      if (theme === "dark")
+        test("#6666: before the first picture Settings names Screen Recording and keeps Watch and Stop visible", async ({
+          page,
+        }) => {
+          const section = await computerUse(page, theme);
+          await session(page, "recording");
+          const row = section.getByTestId("computer-use-running");
+          await expect(row).toContainText("Otto is waiting for Screen Recording on this Mac");
+          await row.scrollIntoViewIfNeeded();
+          for (const label of ["Watch", "Stop"]) {
+            await expect(row.getByRole("button", { name: label })).toBeInViewport({ ratio: 0.99 });
+          }
+          await picture(row, name("waiting-recording"));
+        });
 
       test("#4657: while a bot uses this Mac, During a session starts with which bot, its chat, Watch and Stop", async ({
         page,
@@ -893,7 +936,7 @@ test.describe("#4657: Try it and a draft", () => {
   };
 
   for (const [what, { query = "", hold, still, words = "" }] of Object.entries(held))
-    test(`#4657: Try it adds nothing to a chat that holds ${what}, and sends nothing`, async ({
+    test(`#4657: Try it adds nothing to a chat that holds ${what}, says so, and sends nothing`, async ({
       page,
     }) => {
       if (what === "a linked task") {
@@ -911,6 +954,9 @@ test.describe("#4657: Try it and a draft", () => {
       await card.getByRole("button", { name: "Try it" }).click();
       await expect(settingsPage(page)).toHaveCount(0);
       await settle(page);
+      await expect(composer(page).getByTestId("left-out")).toContainText(
+        "Your draft is still here. The example wasn't added to it.",
+      );
       await still(page);
       await expect(field(page)).toHaveValue(words);
       expect(await sends(page)).toEqual([]);

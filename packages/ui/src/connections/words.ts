@@ -51,7 +51,9 @@ export const ACCESS_WORDS = {
     `Turned off when ${bot}'s setup changed. Once it's on, ${bot} asks each time, because several people use this engine.`,
   readAsks: "Asks each time, because several people use this engine.",
   whyNote:
-    "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
+    "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it.",
+  /** After it, only where the bot asks to send or can be set to. */
+  whySends: "An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
     "Only the person who connected this account can approve an email. Every send needs a separate review.",
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
@@ -131,6 +133,18 @@ export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" |
 /** Whether the owner can set Ask there: the engine takes it, and the sign-in may send. */
 export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
   canAsk && account.offered.includes("draft");
+
+/**
+ * An email of the bot's can wait for approval there: it is on Ask, or the owner can set that (`canAsk`,
+ * which is false where this app doesn't offer it).
+ */
+export const canSend = (
+  account: GoogleAccount,
+  bot: Pick<Bot, "id" | "google">,
+  canAsk: boolean,
+): boolean =>
+  sendOf(account, bot.id) === "ask" ||
+  (bot.google?.access === undefined && mayAsk(account, canAsk));
 
 /**
  * Send email's line: what is recorded, or else why it can't be set, or how. Not `onModel`: the bot's

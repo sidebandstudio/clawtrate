@@ -52,16 +52,28 @@ export const aboutItsMac = (of: { action?: { computer?: string }; setting?: stri
 export const macAsk = (words: string, on: string | undefined): string =>
   on === undefined ? words : words.replace(/this Mac(?!.*this Mac)/su, () => itsOwn(on));
 
+/**
+ * What a yes to a bot's Mac lets it do there: see the screen, and on View and control click and type
+ * too. `on` is that Mac on a device that isn't the owner's, as for `macAsk`.
+ */
+export function macScope(level: "view" | undefined, on: string | undefined): string {
+  const screen =
+    on === BOTS_COMPUTER ? `the screen of ${itsOwn(on)}` : `${on ?? "this Mac"}’s screen`;
+  return level === "view" ? `see ${screen}` : `see ${screen}, click and type`;
+}
+
 /** A macOS permission Clawtrate waits for on the bot's Mac: setup there, not a yes to the bot. */
 const isMacSetup = ({ action }: TaskAsking): boolean =>
   action?.computer === "accessibility" || action?.computer === "recording";
 
 /** What allowing an approval does, from what the engine says it asks to do. */
-function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
+function allowing(asking: TaskAsking, bot: string, on: string | undefined, scope: boolean): string {
   const action = asking.action;
   if (asking.stopAsking) return `Allowing gives ${bot} more access.`;
   if (action === undefined) return `${bot} waits until you allow or decline it.`;
   if (action.macBlocked !== undefined) return `${bot} waits until someone checks again.`;
+  if (scope && action.computer === "consent")
+    return `Allowing lets ${bot} ${macScope(action.macLevel, on)}.`;
   if (action.computer !== undefined || action.macControl !== undefined) {
     const does = action.macControl ? "control" : action.macLevel === "view" ? "see" : "use";
     return `Allowing lets ${bot} ${does} ${on === undefined ? "this computer" : itsOwn(on)}.`;
@@ -118,9 +130,10 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 /**
  * A row's words: its kind, the decision, what answering changes, and where it came from. `on`, on a
  * device that isn't the owner's: the computer the bots live on, where what only the owner may
- * allow is allowed (`allowedOn`).
+ * allow is allowed (`allowedOn`). `scope` says what a yes to a bot's Mac lets it do there, as the
+ * desktop's card does (`macScope`); the iPhone's card doesn't, so its list keeps the shorter words.
  */
-export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
+export function needsYouWords(row: NeedsYouRow, settled = false, on?: string, scope = false) {
   const { asking, botName } = row;
   const setup = isMacSetup(asking);
   const kind = setup ? "Mac setup" : asking.kind === "approval" ? "Approval" : "Question";
@@ -147,7 +160,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
           ? `${botName} waits until you allow it on ${on}.`
           : allows.length > 0
             ? oneLine(allows.join(" "))
-            : allowing(asking, botName, on);
+            : allowing(asking, botName, on, scope);
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,

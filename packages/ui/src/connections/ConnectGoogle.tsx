@@ -240,6 +240,9 @@ export function SignInDialog({
 }) {
   const bridge = useBridge();
   const passes = throughServer(useClawtrateState().serviceLinks?.offered ?? []);
+  // An Ask recorded for a bot is one it can send on, also where this app doesn't offer the choice.
+  const offersSend = useContext(SendAskOffered);
+  const sends = offersSend || accounts.some(({ bots }) => bots.some(({ send }) => send === "ask"));
   const id = useId();
   const account =
     of.kind === "connect" ? undefined : accounts.find((each) => each.id === of.accountId);
@@ -455,6 +458,7 @@ export function SignInDialog({
               <GroupChoice
                 key={group}
                 group={group}
+                sends={sends}
                 id={`${id}-${group}`}
                 chosen={chooses ? chosen.includes(group) : null}
                 onChange={(on) =>
@@ -530,17 +534,19 @@ function saidOf(
 /** One group: its own mark, its name and what Google is asked for; chosen, or the only one. */
 function GroupChoice({
   group,
+  sends,
   id,
   chosen,
   onChange,
 }: {
   group: GoogleGroup;
+  /** A bot can send once an email is approved. */
+  sends: boolean;
   id: string;
   /** Null when it is the only one there is: nothing to choose. */
   chosen: boolean | null;
   onChange: (on: boolean) => void;
 }) {
-  const sends = useContext(SendAskOffered);
   const inside = (
     <>
       {MARKS[group]}

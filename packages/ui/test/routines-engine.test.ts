@@ -198,6 +198,28 @@ describe("the Routines page on the engine", () => {
     expect(label).toMatch(/started$/);
   });
 
+  it("#6494: a brief routine's run that posted no brief says so in the list, its runs and History", () => {
+    const ran = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "ok" as const,
+      lastTurn: "no-brief" as const,
+    };
+    const list = view(stateOf([ran]));
+    expect(list).toContain("Otto · Every hour · Last run posted no brief");
+    expect(list).toMatch(/aria-label="Morning check[^"]*, no brief posted"/);
+    expect(list).not.toMatch(/failed/);
+    // A run that sent words and no brief keeps them beside it.
+    const worded = { turn: "no-brief", summary: "Your brief is ready." } as const;
+    const runs = [run({ turn: "no-brief" }), run({ ...worded, runId: "run-2", runAt: 1 })];
+    answer(runs.map((each) => ({ ...each, name: "Morning check", botId: "otto" })));
+    expect(view(stateOf([ran]), { routine: "r1" }).match(/>No brief posted</g)).toHaveLength(2);
+    const history = view(stateOf([ran]), { mode: "history" });
+    expect(history).toContain(">No brief posted<");
+    expect(history).toContain(">No brief posted · Your brief is ready.<");
+    expect(history).not.toContain("Done");
+  });
+
   it("#2532: a run whose computer disconnected says so, and isn't said to have failed", () => {
     const error = "Spare laptop disconnected. We couldn't confirm how this run ended.";
     expect(runOutcome(run({ status: "error", error, cutOff: true }), true)).toEqual({

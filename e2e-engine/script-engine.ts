@@ -201,6 +201,24 @@ const work = (
  */
 function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
+  // A partial answer after the engine refuses a reference from an earlier run.
+  if (text.includes("Use yesterday's message for the morning brief."))
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: {
+          title: "Morning brief",
+          needs_you: [],
+          overnight: [],
+          today: [
+            { text: "Packing list", sources: [{ kind: "message", id: "old-task:message:84" }] },
+          ],
+        },
+      },
+      { type: "say", pieces: ["I checked the list."] },
+    ];
   // "Routine tool <tool> <input as JSON>": the bot calls its routine tool with that input, then
   // says what the call read back, as an agent tells the person what it found.
   const routine = /^Routine tool (\w+) (\{.*\})$/.exec(text);

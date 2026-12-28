@@ -616,4 +616,7 @@ test("#5506: Looking for another app? opens a bot's chat with the question begun
   await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
   await other.click();
   await expect(box).toHaveValue("Half a thought");
+  await expect(page.getByTestId("left-out")).toContainText(
+    "Your draft is still here. The example wasn't added to it.",
+  );
 });

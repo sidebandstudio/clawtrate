@@ -10,6 +10,7 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 const view = (page: Page) => page.getByTestId("routines-view");
 
 type RunScene =
+  | "no-brief"
   | "confirm"
   | "held"
   | "waiting"
@@ -174,6 +175,15 @@ async function onEngine(page: Page, scene?: RunScene) {
               runningAt: null,
               updatedAt: null,
               enabled: !paused,
+              ...(!paused && scene === "no-brief"
+                ? {
+                    purpose: "brief" as const,
+                    target: "other" as const,
+                    sharedSessionKey: "garden",
+                    lastStatus: "ok" as const,
+                    lastTurn: "no-brief" as const,
+                  }
+                : {}),
               ...(!paused && scene === "held" ? { lastStatus: "skipped" as const } : {}),
               ...(!paused && (scene === "waiting" || scene === "held")
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
@@ -246,6 +256,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Routines on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
     const phone = size.phone === true;
+
+    test("#6494: the routine row says when a finished run posted no brief", async ({ page }) => {
+      await routines(page, phone, "no-brief");
+      const row = view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" });
+      await expect(row.getByText(/Last run posted no brief/)).toBeVisible();
+      await expect(row).toHaveScreenshot(`routine-no-brief-dark-${size.name}.png`);
+    });
 
     test("#6496: a held routine shows the chat and lead before the person keeps using the team", async ({
       page,

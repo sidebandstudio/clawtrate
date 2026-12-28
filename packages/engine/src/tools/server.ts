@@ -43,7 +43,7 @@ import {
 } from "../turns/speaker.ts";
 import type { AskedCall, EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
-import type { CanAsk, FilesRefused, RequestAction } from "../wire/frames.ts";
+import type { CanAsk, FilesRefused, RequestAction, ShellTask } from "../wire/frames.ts";
 import type { MacYes, StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { AskingBot } from "../bots/can-ask.ts";
@@ -359,12 +359,17 @@ interface MacTask {
   subscribe(listener: () => void): () => void;
 }
 
+/** The task whose bot has the engine's Mac, and what its run was given and waits for. */
+interface MacSession extends MacTask {
+  seen(): Pick<ShellTask, "sawMac" | "macNeeds">;
+}
+
 export interface ToolEndpoint extends ToolGrants {
   readonly computer?: Record<string, DirectRequest | DirectCall>;
   /** The task whose bot waits while someone uses the engine's Mac, and each change of it. */
   readonly personAtMac?: MacTask;
   /** The task whose bot has the engine's Mac, where its screen can be watched. */
-  readonly macSession?: MacTask;
+  readonly macSession?: MacSession;
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */

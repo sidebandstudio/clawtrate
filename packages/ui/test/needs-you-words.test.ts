@@ -157,6 +157,29 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#6665: the Mac app's list says whether the bot could click and type, or only see the screen", () => {
+    const change = (action: Partial<ApprovalAction>, on?: string) =>
+      needsYouWords(
+        row(
+          asking("a", "approval", "Fern wants to use this Mac", {
+            action: { kind: "access", ...action },
+          }),
+        ),
+        false,
+        on,
+        true,
+      ).change;
+    const use = { computer: "consent" } as const;
+    const look = { computer: "consent", macLevel: "view" } as const;
+    expect(change(use)).toBe("Allowing lets Fern see this Mac’s screen, click and type.");
+    expect(change(look)).toBe("Allowing lets Fern see this Mac’s screen.");
+    expect(change(use, "studio")).toBe("Allowing lets Fern see studio’s screen, click and type.");
+    expect(change(look, allowedOn({ scopes: ["read"] }))).toBe(
+      "Allowing lets Fern see the screen of the computer it runs on.",
+    );
+    expect(change({ macControl: "asked" })).toBe("Allowing lets Fern control this computer.");
+  });
+
   it("#6456: a request that waits for its Mac says what the Mac needs, by name on another device", () => {
     const words = (on?: string) =>
       needsYouWords(

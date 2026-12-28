@@ -420,6 +420,16 @@ const ACTIVITY_AT = `COALESCE(
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
 /**
+ * Whether a turn finished, was handed a routine's brief and stored none, as SQL on the turns row.
+ */
+export const noBriefSql = `(turns.status = 'finished' AND EXISTS (
+    SELECT 1 FROM brief_handoffs WHERE turn_id = turns.id AND check_in_id IS NOT NULL
+  ) AND NOT EXISTS (
+    SELECT 1 FROM messages
+    WHERE task_id = turns.task_id AND turn_id = turns.id AND brief_json IS NOT NULL
+  ))`;
+
+/**
  * How each routine's last run went, by the chat it ended in, for the chats someone hasn't read: a
  * notification counts no other. Read from the routines, so the many chats their runs made cost
  * nothing. Runs that were skipped or missed have no turn. After the run's own turn, only one that
