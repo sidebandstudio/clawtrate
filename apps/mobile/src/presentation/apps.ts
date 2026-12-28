@@ -83,7 +83,9 @@ export const APPS_WORDS = {
   removed: "Removed",
   tryAgain: "Try again",
   notConnected: "Not connected",
-  notSaved: (count: number) => `${count} ${count === 1 ? "entry" : "entries"} not saved`,
+  savesWhenOnline: "Saves when you’re back online",
+  unsaved: (count: number, waiting: boolean) =>
+    `${count} ${count === 1 ? "entry" : "entries"} ${waiting ? "waiting" : "not saved"}`,
   notLoaded: "The app didn’t load.",
   closed: "This app isn’t available any more.",
   notRead: "The records didn’t load",

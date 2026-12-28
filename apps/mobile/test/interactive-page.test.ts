@@ -93,6 +93,7 @@ const store = createStore<ClawtrateState>({
 });
 const client = { store };
 const send = vi.fn(async (command: BridgeCommand) => {
+  if (command.type === "writeApp") return { outcome: "taken" };
   if (command.type === "readAppSource")
     return { source: "<p>Start</p>", n: command.n, collections: [] };
   if (command.type === "readAppRecords") return { records: [], next: null, changed: 0 };
@@ -654,4 +655,35 @@ it("#6634: a stopped app starts again with its draft and ignores the old page", 
   await say({ version: "2.0", error: true });
   expect(drawn.root.findAllByProps({ testID: "app-page-retry" })).toHaveLength(0);
   expect(web.mounts).toBe(1);
+});
+
+it("#6634: offline entries wait for the connection and save once without a tap", async () => {
+  await act(async () => {
+    renders.push(
+      create(createElement(AppFrame, { appId: "counter", version: 2, title: "Counter" })),
+    );
+  });
+  const { say, drawn } = controls(renders[0]!);
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  const state = store.get();
+  await act(async () => {
+    store.set({ ...state, connection: { ...state.connection, status: "reconnecting" } });
+  });
+  try {
+    await say({
+      appWrite: { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] },
+    });
+    const screen = JSON.stringify(drawn.toJSON());
+    expect(screen).toContain("1 entry waiting");
+    expect(screen).toContain("Saves when you’re back online");
+    expect(screen).not.toContain("app-unsaved-retry");
+  } finally {
+    await act(async () => {
+      store.set(state);
+    });
+  }
+  expect(drawn.root.findAllByProps({ testID: "app-unsaved" })).toHaveLength(0);
+  expect(send.mock.calls.filter(([command]) => command.type === "writeApp")).toHaveLength(1);
 });

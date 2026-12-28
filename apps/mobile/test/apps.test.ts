@@ -328,10 +328,6 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   page.release();
   chat.release();
   store.set(state);
-  const retry = open.hold("sets");
-  expect(await retry.opened).toBe(shared);
-  shared.session.retry();
-  retry.release();
   await until(() => shared.session.state.status === "closed");
   expect(write.mock.calls.filter(([command]) => command.type === "writeApp")).toHaveLength(1);
   const again = createOpenApps(keychain, client, write as Runtime["send"]);

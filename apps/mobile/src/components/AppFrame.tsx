@@ -181,7 +181,8 @@ function Page({
     const timer = setTimeout(() => setTrouble(W.notYet), SLOW_MS);
     return () => clearTimeout(timer);
   }, [ready, started, trouble, version]);
-  const notSaved = unsaved > 0 ? W.notSaved(unsaved) : null;
+  const waiting = !connected && why === null;
+  const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
   const said = trouble ?? notSaved;
   useEffect(() => {
     if (said !== null) AccessibilityInfo.announceForAccessibility(said);
@@ -243,7 +244,7 @@ function Page({
   const foot =
     notSaved !== null ? (
       <View testID="app-unsaved">
-        <Line text={notSaved} more={connected ? why && redact(why) : W.notConnected}>
+        <Line text={notSaved} more={waiting ? W.savesWhenOnline : why && redact(why)}>
           <Button
             small
             variant="quiet"
@@ -251,14 +252,15 @@ function Page({
             testID="app-unsaved-discard"
             onPress={() => session.discard()}
           />
-          <Button
-            small
-            variant="primary"
-            label={W.tryAgain}
-            disabled={!connected}
-            testID="app-unsaved-retry"
-            onPress={() => session.retry()}
-          />
+          {connected && (
+            <Button
+              small
+              variant="primary"
+              label={W.tryAgain}
+              testID="app-unsaved-retry"
+              onPress={() => session.retry()}
+            />
+          )}
         </Line>
       </View>
     ) : status === "failed" ? (
