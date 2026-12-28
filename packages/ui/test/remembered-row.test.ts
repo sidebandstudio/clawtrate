@@ -179,7 +179,14 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
       leave,
       tick,
       /** Presses Forget on the Memory page's row `n`. */
-      forget: async (n: number) => press(await shown(() => buttons(page(), "Forget")[n])),
+      forget: async (n: number, previous?: Instance) => {
+        const button = await shown(() => {
+          const current = buttons(page(), "Forget")[n];
+          return current !== previous && current;
+        });
+        await press(button);
+        return button;
+      },
       says: (text: string) => shown(() => words(page()).includes(text)),
       /** What the Memory page lists, once it lists `count`. */
       panel: (count: number) =>
@@ -411,11 +418,12 @@ describe("#6687: a Remembered row is of the one entry its call saved", () => {
     await page.panel(1);
     await e.remove(AMBER);
     await e.add("bot", AMBER);
-    await page.forget(0);
+    const first = await page.forget(0);
     await page.says("That memory changed since it was listed.");
     expect(e.file()).toBe(`- ${AMBER}\n`);
-    // Listed again, the one there now is forgotten.
-    await page.forget(0);
+    // The refusal can appear before the list refreshes. The words are identical, but
+    // the row is keyed by revision, so its replacement has a new Forget button.
+    await page.forget(0, first);
     expect(await page.panel(0)).toEqual([]);
   });
 
