@@ -579,6 +579,8 @@ export const MAX_EMOJI_CHARS = 66;
 // The schema -----------------------------------------------------------------------
 
 const ID = id(MAX_ID_CHARS);
+// Apps have engine-generated UUIDs, with two quotes in JSON.
+const APP_ID = id(38);
 const NAME = text(MAX_NAME_CHARS);
 /** The name `ssh` reaches a computer by: whole or not at all, as a cut one could reach another. */
 const SSH_NAME = json(MAX_SSH_NAME_CHARS + 2);
@@ -857,6 +859,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   attachments: list(MAX_FILES_PER_MESSAGE, attachmentInfo),
   replyToId: ID,
   idempotencyKey: ID,
+  app: APP_ID,
   quotes: list(MAX_QUOTES, replyQuote),
   callId: ID,
   handTo: id(MAX_BRIEF_ID_CHARS),
@@ -1504,6 +1507,7 @@ const item = flagged<TranscriptItem>()({
   handedOrdinal: NUMBER,
   attachments: list(MAX_ATTACHMENTS_PER_ITEM, sentAttachment, { pool: "attachments" }),
   links: list(MAX_SENT_LINKS_PER_ITEM, sentLink),
+  app: APP_ID,
   quotes: list(MAX_QUOTES, replyQuote, { pool: "quotes" }),
   truncated: FLAG,
   messageId: ID,

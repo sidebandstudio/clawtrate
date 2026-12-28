@@ -385,7 +385,12 @@ describe("#6070: what comes behind the answer still counts for the checks", () =
 });
 
 /** The real reading of a program's output, whose program answers a prompt with `reads`. */
-function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) => Buffer[]) {
+function program(
+  reads: (lines: (...frames: object[]) => Buffer, id: unknown) => Buffer[],
+  opening: (id: unknown) => object[] = (id) => [
+    { id, result: { sessionId: SESSION, configOptions: CONFIG } },
+  ],
+) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
@@ -393,6 +398,7 @@ function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) =>
     signalCode: null,
     kill: () => child.emit("exit", null, "SIGTERM"),
   });
+  child.stdin.once("finish", () => child.emit("exit", 0, null));
   const lines = (...frames: object[]) =>
     Buffer.from(
       frames.map((frame) => `${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`).join(""),
@@ -406,8 +412,7 @@ function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) =>
           result: { protocolVersion: 1, agentInfo: { name: "Scripted", version: "1.19.6" } },
         }),
       );
-    if (method === "session/new")
-      child.stdout.write(lines({ id, result: { sessionId: SESSION, configOptions: CONFIG } }));
+    if (method === "session/new") child.stdout.write(lines(...opening(id)));
     if (method !== "session/prompt") return;
     for (const read of reads(lines, id)) {
       child.stdout.write(read);
@@ -419,6 +424,48 @@ function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) =>
     (() => child) as unknown as typeof spawn,
   );
 }
+
+it.each([KIRO, OPENCODE, COPILOT])(
+  "#6839: the first message on $name uses the model sent in the same write as the new session",
+  async (agent) => {
+    const settings = (sessionId: string, configOptions: typeof CONFIG) => ({
+      method: "session/update",
+      params: { sessionId, update: { sessionUpdate: "config_option_update", configOptions } },
+    });
+    let prompts = 0;
+    const process = program(
+      (lines, id) => {
+        prompts++;
+        return [lines({ id, result: { stopReason: "end_turn" } })];
+      },
+      (id) => [
+        { id, result: { sessionId: SESSION, configOptions: [] } },
+        settings(SESSION, CONFIG),
+        settings("another", []),
+      ],
+    );
+    const clock = new ManualClock();
+    const session = new AcpSession(agent, { process }, BASE, clock);
+    try {
+      const opening = session.open("1");
+      await flush();
+      if (agent.modelSettingWaitMs) clock.pass(agent.modelSettingWaitMs);
+      await opening;
+      const heard = new Heard(session);
+      expect(heard.events[0]).toMatchObject({ agentSessionId: SESSION, model: "local/small" });
+      await session.startTurn({
+        turnId: "t1",
+        text: "Hello",
+        files: [],
+        choice: { model: "local/small", fast: false },
+      });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      expect(prompts).toBe(1);
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 describe("#6070: words before the answer always show, and words behind it that come in its read", () => {
   const says = (text: string) => ({

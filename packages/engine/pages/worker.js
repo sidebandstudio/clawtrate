@@ -381,7 +381,9 @@ Object.assign(Element.prototype, {
   hasPointerCapture(pointerId) {
     return captures.get(pointerId) === this;
   },
-  scrollIntoView() {},
+  scrollIntoView() {
+    if (asApp) afterDraw({ scrollIntoView: nodeId(this) });
+  },
 });
 // Where a person scrolled each element. Set by a script, the drawn element scrolls too.
 const scrolled = new WeakMap();
@@ -1030,6 +1032,8 @@ env.pageFailed = (error, stack) =>
 env.addEventListener("error", (event) => failed(event, event.message));
 env.addEventListener("unhandledrejection", (event) => failed(event, event.reason));
 env.addEventListener("message", ({ data }) => {
+  const interaction = /^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type);
+  if (asApp && (data.ping || interaction)) env.pageApp.checkDay?.();
   if (data.ping) {
     send({ pong: true });
     return;
@@ -1064,7 +1068,7 @@ env.addEventListener("message", ({ data }) => {
     }
     return;
   }
-  if (/^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type)) start();
+  if (interaction) start();
   const pointer = /^pointer/.test(data.type) ? data.props?.pointerId : undefined;
   if (data.type === "pointerdown") down.add(pointer);
   const held = captures.get(pointer);
@@ -1112,6 +1116,23 @@ env.addEventListener("message", ({ data }) => {
     // schedule a paint. A control edit may change a property without a mutation.
     if (data.value !== undefined || data.type === "click") invalidate();
   }
+});
+// The frame may send no form, and its browser then fires no submit event either. What a press of
+// the form's button or Enter in a field does is done here instead, so a page's own handler runs.
+const submits = 'button:not([type]),button[type="submit"],input[type="submit"]';
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.(submits);
+  const form = button?.closest("form");
+  if (form && !event.defaultPrevented && !button.hasAttribute("disabled"))
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+});
+document.addEventListener("keydown", (event) => {
+  const field = event.target;
+  const form = field.localName === "input" && field.closest("form");
+  if (!form || event.key !== "Enter" || event.isComposing || event.defaultPrevented) return;
+  const button = form.querySelector(submits);
+  if (button) button.click();
+  else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 });
 env.pageMounted = () => {
   document.dispatchEvent(new Event("DOMContentLoaded"));

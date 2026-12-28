@@ -190,6 +190,25 @@ describe("a write", () => {
     expect(s.get(appId)).toMatchObject({ changed: 4, recordCount: 1 });
   });
 
+  it("#6634: adding with blank optional numbers and dates uses their defaults, unlike null", async () => {
+    const s = await appSetUp();
+    const fields = [
+      ...SETS.fields,
+      { key: "rest", label: "Rest", type: "number", default: 90 },
+      { key: "start", label: "Start", type: "date", default: "2024-02-29" },
+    ];
+    const appId = s.make({ collections: [{ ...SETS, fields }] });
+    s.add(appId, "a", { rest: "", start: "", day: "", weight: "" });
+    s.add(appId, "b", { rest: null, start: null });
+    expect(s.records(appId).records.map(({ values }) => values)).toMatchObject([
+      { rest: 90, start: "2024-02-29", weight: null, day: null },
+      { rest: null, start: null },
+    ]);
+    expect(s.write(appId, set("a", { rest: "" }, { rest: 90 })).error).toBe(
+      "Rest must be a number.",
+    );
+  });
+
   it("#6634: lands whole or not at all", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -922,6 +941,17 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#6634: making an app or saving a page carries the chat's Google mark in the same commit", async () => {
+    const s = await appSetUp();
+    s.record().markGmailRead("pip", s.taskId);
+    const page = { taskId: s.taskId, fileId: s.page("Budget.html"), source: "<p>Budget</p>" };
+    const ids = [s.make(), s.ok("app.save-page", page)];
+    expect(s.record().view((state) => ids.map((id) => state.googleReadIn(id)))).toEqual([
+      ["mail"],
+      ["mail"],
+    ]);
+  });
+
   it("#6634: is saved with what it holds, and its last values stay", async () => {
     const s = await appSetUp();
     const fileId = s.page("Budget.html");

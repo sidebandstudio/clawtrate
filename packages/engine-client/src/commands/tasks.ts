@@ -58,12 +58,14 @@ function send(
   sendId?: string,
   queue = false,
   past?: true,
+  app?: string,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
     text,
     attachments: [],
     files: [],
+    ...(app && { app }),
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
     ...(queue && { queue: true as const }),
@@ -76,6 +78,7 @@ function send(
       text,
       ...links,
       ...reply,
+      ...(app && { app }),
       ...(quotes?.length && { quotes }),
       ...(queue && !outgoing.now && { queue: true as const }),
       ...(past && { pastWeekLimit: true as const }),
@@ -210,6 +213,8 @@ export const TASK_COMMANDS = {
   async sendMessage(command, viewer) {
     const key = viewer.mine(command.key);
     const { handTo } = command;
+    if (command.app && (handTo !== undefined || !viewer.client.state.connection.apps))
+      throw new NotAvailable();
     if (handTo !== undefined)
       return { messageId: await handOff(viewer.client, key, { ...command, handTo }) };
     const { attachmentIds: ids, linkKeys, replyToId } = command;
@@ -227,6 +232,7 @@ export const TASK_COMMANDS = {
           command.sendId,
           queue,
           command.pastWeekLimit,
+          command.app,
         ),
       };
     }
@@ -243,6 +249,7 @@ export const TASK_COMMANDS = {
         command.engineFiles,
         command.pastWeekLimit,
         command.sendId,
+        command.app,
       ),
     };
   },

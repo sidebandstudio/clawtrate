@@ -588,6 +588,7 @@ export type BridgeCommand =
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
       quotes?: ReplyQuote[];
+      app?: string;
       /**
        * The id its command goes under, chosen by the caller: its row in the outbox has it while it
        * goes, and the row or message that takes its place keeps it as `idempotencyKey`. On the
@@ -5957,6 +5958,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
+        ...(command.app !== undefined && { app: id(command.app, "app id") }),
         ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
         ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
         ...(command.kept === true && { kept: true as const }),

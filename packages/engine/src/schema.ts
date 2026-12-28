@@ -75,7 +75,7 @@ export const SAVED_ANSWERS_MIGRATION = 128;
 /** The apps' tables (`apps/apps.ts`). */
 export const APPS_MIGRATION = 129;
 /** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
-export const ROUTINE_FILES_MIGRATION = 130;
+export const ROUTINE_FILES_MIGRATION = 131;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2687,6 +2687,11 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         PRIMARY KEY (app_id, bot_id)
       );
     `,
+  },
+  {
+    version: APPS_MIGRATION + 1,
+    // The app a person wrote a message from.
+    sql: "ALTER TABLE messages ADD COLUMN app_id TEXT;",
   },
   {
     version: ROUTINE_FILES_MIGRATION,

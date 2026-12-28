@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { APPS_MIGRATION, MIGRATIONS, ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
+import { MIGRATIONS, ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
 import { recordAt, recordPath, testRecord } from "./helpers.ts";
 import type { Frame } from "./socket.ts";
 
@@ -39,9 +39,9 @@ function rowsOf(db: DatabaseSync, tables: Record<string, string[]>): Rows {
 const versionOf = (db: DatabaseSync) =>
   db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()!.value;
 
-it("#6571: migration 130 follows 129 and changes no row of a record from before it", () => {
-  expect([APPS_MIGRATION, ROUTINE_FILES_MIGRATION]).toEqual([129, 130]);
-  expect(MIGRATIONS.slice(-2).map(({ version }) => version)).toEqual([129, 130]);
+it("#6571: migration 131 follows 130 and changes no row of a record from before it", () => {
+  expect(ROUTINE_FILES_MIGRATION).toBe(131);
+  expect(MIGRATIONS.slice(-2).map(({ version }) => version)).toEqual([130, 131]);
 
   const path = recordPath();
   const made = testRecord(path, { newId: randomUUID });
@@ -85,17 +85,18 @@ it("#6571: migration 130 follows 129 and changes no row of a record from before 
     .run(own, "a".repeat(64), at);
   raw.exec(`INSERT INTO apps (id, bot_id, name, icon, tint, saved, collections_json, version, updated_at)
       VALUES ('app', 'bot-1', 'Lifts', 'star', 'blue', 1, '[]', 1, 5);
-    INSERT INTO app_records VALUES ('app', 'r1', 'sets', '{"reps":5}', 1, 1, 'me', 1, 'me', 0);`);
+    INSERT INTO app_records VALUES ('app', 'r1', 'sets', '{"reps":5}', 1, 1, 'me', 1, 'me', 0);
+    UPDATE messages SET app_id = 'app' WHERE id = 'sent';`);
   raw.close();
   made.close();
 
-  // As the engine of 129 left it: none of this one's table or column is there.
+  // As the engine of 130 left it: none of this one's table or column is there.
   const before = new DatabaseSync(path);
-  recordAt(before, APPS_MIGRATION);
+  recordAt(before, ROUTINE_FILES_MIGRATION - 1);
   const tables = Object.fromEntries(
     tablesOf(before).map((table) => [table, columnsOf(before, table)]),
   );
-  expect(versionOf(before)).toBe("129");
+  expect(versionOf(before)).toBe("130");
   expect(tables).not.toHaveProperty("check_in_files");
   expect(tables.files).not.toContain("for_routine");
   const rows = rowsOf(before, tables);
@@ -103,12 +104,13 @@ it("#6571: migration 130 follows 129 and changes no row of a record from before 
   expect(rows.check_ins!.map((row) => row.team_target === null)).toEqual([false, true]);
   for (const table of ["bot_teams", "files", "apps", "app_records"])
     expect(rows[table], table).toHaveLength(1);
+  expect(rows.messages!.find(({ id }) => id === "sent")).toMatchObject({ app_id: "app" });
 
   // Upgraded once, and opened again with nothing left to do.
   for (const start of ["the upgrade", "the start after it"]) {
     testRecord(path).close();
     const after = new DatabaseSync(path);
-    expect(versionOf(after), start).toBe("130");
+    expect(versionOf(after), start).toBe("131");
     expect(rowsOf(after, tables), start).toEqual(rows);
     expect(tablesOf(after).filter((table) => !(table in tables))).toEqual(["check_in_files"]);
     expect(columnsOf(after, "files")).toEqual([...tables.files!, "for_routine"]);

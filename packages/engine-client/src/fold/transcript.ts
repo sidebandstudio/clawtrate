@@ -795,6 +795,7 @@ function itemOf(
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...((message.quotes || message.replyTo) &&
       message.commandId && { idempotencyKey: message.commandId }),
@@ -1119,6 +1120,7 @@ function outgoing(
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {
       replyToId: message.replyTo.messageId,

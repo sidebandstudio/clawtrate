@@ -185,7 +185,7 @@ const notRunOf = (row: Row): Pick<CheckIn, "notRun"> => {
 };
 
 /** A check-in from its row, without its files (`wholeCheckIn`). */
-const toCheckIn = (row: Row): CheckIn => ({
+export const toCheckIn = (row: Row): CheckIn => ({
   id: String(row.id),
   ...(typeof row.change_id === "string" ? { changeId: row.change_id } : {}),
   botId: String(row.bot_id),

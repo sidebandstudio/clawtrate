@@ -180,6 +180,18 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
+  ["list_apps", ["look at your apps", "Looking at your apps", "Looked at your apps"]],
+  ["read_app", ["read an app", "Reading an app", "Read an app"]],
+  [
+    "read_app_records",
+    ["read an app's entries", "Reading an app's entries", "Read an app's entries"],
+  ],
+  [
+    "change_app_records",
+    ["change an app's entries", "Changing an app's entries", "Changed an app's entries"],
+  ],
+  ["make_app", ["make an app", "Making an app", "Made an app"]],
+  ["revise_app", ["change an app's design", "Changing an app's design", "Changed an app's design"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
   ["copy_bot", ["copy a bot", "Copying a bot", "Copied a bot"]],
   ["delete_bot", ["delete a bot", "Deleting a bot", "Deleted a bot"]],
@@ -307,6 +319,7 @@ const TITLED: Record<string, [running: string, done: string]> = {
   change_routine_schedule: ["Rescheduling", "Rescheduled"],
   change_routine_message: ["Rewording", "Reworded"],
   remove_routine: ["Removing", "Removed"],
+  make_app: ["Making", "Made"],
   make_bot: ["Creating", "Created"],
   read_task: ["Reading task", "Read task"],
   message_task: ["Messaging task", "Messaged task"],
@@ -381,6 +394,11 @@ export function clawtrateToolRow(
       done: `Checked whether ${t3} is on`,
       title: t3,
     };
+  // What changed, in full: "Added Bench press, 185 lb, to Workout tracker".
+  const entries = code === "change_app_records" ? titleText(call.engineTitle) : null;
+  if (entries !== null) return { action, running, done: entries, title: entries };
+  const app = code === "revise_app" && call.existed !== true ? titleText(call.engineTitle) : null;
+  if (app !== null) return { action, running, done: `New design for ${app}`, title: app };
   // Someone else's draft, which may be there too: who it is to is not said here.
   if (call.mayBeSaved === true)
     return { action, running, done, failed: `Tried to ${action}`, title: null };
@@ -458,6 +476,12 @@ const TOOL_NOUNS: Record<string, string> = {
   change_routine_schedule: "A routine",
   change_routine_message: "A routine",
   remove_routine: "A routine",
+  list_apps: "Your apps",
+  read_app: "An app",
+  read_app_records: "An app's entries",
+  change_app_records: "An app's entries",
+  make_app: "An app",
+  revise_app: "An app",
   make_bot: "A new bot",
   list_bot_teams: "Your bot teams",
   propose_bot_team: "A bot team",

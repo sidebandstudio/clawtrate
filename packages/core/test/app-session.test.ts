@@ -1036,7 +1036,7 @@ describe("a version being tried", () => {
   it("#6634: it runs on a copy with its new fields, and nothing it writes leaves", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } }, { trial });
     expect(here.seen.items.get("a")!.values).toEqual({ rest: 90, reps: 1 });
-    const n = here.write(add(8));
+    const n = here.write({ ...add(8), values: { reps: 8, rest: "" } });
     const [id] = here.seen.replies.get(n) as string[];
     here.write({ op: "update", id, set: { reps: 9 } });
     here.write({ op: "remove", id: "a" });

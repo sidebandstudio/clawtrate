@@ -437,6 +437,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         op.op === "add"
           ? { ...op, revision: 1, createdAt: now, createdBy: you, ...by }
           : { ...was!, values: { ...was!.values, ...op.set }, revision: was!.revision + 1, ...by };
+      if (op.op === "add") {
+        const fields = trial?.find(({ key }) => key === op.collection)?.fields;
+        for (const { key, type, required } of fields ?? [])
+          if (record.values[key] === "" && !required && (type === "number" || type === "date"))
+            delete record.values[key];
+      }
       news.push(keep(record));
     }
     send({ appRecords: { changed: news, removed } });
