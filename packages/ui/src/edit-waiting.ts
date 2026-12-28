@@ -6,6 +6,7 @@ import {
   type ClawtrateBridge,
 } from "@clawtrate/core";
 import type { KeptEdit } from "./Composer.tsx";
+import { learnPrivate, mayBePrivate } from "./private-files.ts";
 
 type Back = BridgeResultByType["takeBackMessage"];
 
@@ -35,4 +36,23 @@ export async function editWaiting(
   if (!kept?.gone()) restore(back, kept);
   // On the disk in the draft before it goes from beside it.
   kept?.settled();
+}
+
+/**
+ * Before the message `messageId` of the draft `key` is tried again: what goes then is known by its
+ * id (`learnPrivate`), which may not be known here yet. Undefined, with nothing to wait for, in a
+ * chat that has no private file. It never holds Try again back.
+ */
+export function beforeAgain(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  key: string,
+  taskKey: string,
+  messageId: string,
+): Promise<void> | undefined {
+  if (!mayBePrivate(key, messageId)) return;
+  const look = { type: "takeBackMessage", key: taskKey, messageId, look: true } as const;
+  return bridge
+    .invoke({ ...look, replyQuotes: true })
+    .then(({ sendId }) => learnPrivate(key, messageId, sendId))
+    .catch(() => {});
 }

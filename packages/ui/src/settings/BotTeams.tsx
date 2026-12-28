@@ -302,6 +302,12 @@ export function BotTeamsSection({
   const { botTeams, bots, connection, tasksByBot } = state;
   const teams = botTeams ?? NO_TEAMS;
   const [chosen, setChosen] = useState(() => openedAtRef?.current ?? null);
+  // Undo lives in a notice from an earlier render. Count choices even if they end on the same team.
+  const choices = useRef(0);
+  const choose = (id: string | null) => {
+    choices.current++;
+    setChosen(id);
+  };
   useLayoutEffect(() => {
     if (openedAtRef) openedAtRef.current = null;
   }, [openedAtRef]);
@@ -354,7 +360,7 @@ export function BotTeamsSection({
       }
       savedId = kept.id;
     }
-    setChosen(savedId);
+    choose(savedId);
     setSheet(null);
     // This line sits above Open chat. Removing it on a timer moves the button under the pointer.
     notices.show({
@@ -385,11 +391,13 @@ export function BotTeamsSection({
         action: { label: "Undo", undo: true, onSelect: () => restore(gone) },
       });
     });
-  const restore = (gone: BotTeam) =>
+  const restore = (gone: BotTeam) => {
+    const before = choices.current;
     void once("put this team back", async () => {
       await bridge.invoke({ type: "restoreBotTeam", teamId: gone.id, stamp: await stamp() });
-      setChosen(gone.id);
+      if (choices.current === before) setChosen(gone.id);
     });
+  };
   const openChat = (words?: string) => {
     if (busy || fresh.opening) return;
     void notices.run("open the chat", () => open(starts, words));
@@ -484,7 +492,7 @@ export function BotTeamsSection({
           <div className="sp-teams-none" role="status">
             <h4>{botTeams ? "That team is unavailable." : "Waiting for the team…"}</h4>
             {teams.length > 0 && (
-              <button type="button" className="button" onClick={() => setChosen(null)}>
+              <button type="button" className="button" onClick={() => choose(null)}>
                 Show other teams
               </button>
             )}
@@ -511,8 +519,9 @@ export function BotTeamsSection({
                   onChoose={(id) => {
                     if (id !== team.id && notices.notice?.stays) notices.dismiss();
                     cancelOpen();
-                    setChosen(id);
+                    choose(id);
                   }}
+                  onKeep={() => choose(team.id)}
                   testId="choose-team"
                 />
                 {removeTeam}

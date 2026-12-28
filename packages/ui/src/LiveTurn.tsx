@@ -85,6 +85,8 @@ import {
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
+import { draftHome } from "./Composer.tsx";
+import { beforeAgain } from "./edit-waiting.ts";
 import { NO_ROOM, useNoRoom } from "./kept-sends.ts";
 import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
@@ -599,6 +601,12 @@ function RunEndingCard({
     if (refused) setAtLimit({ refused, reason });
     else setRetryError(reason);
   };
+  /** Sends the message `messageId` again: a private file in it is known in the new one too. */
+  const goAgain = (messageId: string | null, go: () => Promise<unknown>) => {
+    const key = draftHome(`engine:${connection?.gatewayId}|${taskKey}`);
+    const first = messageId === null ? undefined : beforeAgain(bridge, key, taskKey, messageId);
+    void (first ? first.then(go) : go()).catch(retryRefused).finally(() => setRetrying(false));
+  };
   const [retrying, setRetrying] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [settingReset, setSettingReset] = useState(false);
@@ -720,10 +728,9 @@ function RunEndingCard({
       if (behind || !messageId) return;
       beforeRetry();
       const past = pastWeek && { pastWeekLimit: true as const };
-      void bridge
-        .invoke({ type: "sendAgain", key: taskKey, messageId, ...past })
-        .catch(retryRefused)
-        .finally(() => setRetrying(false));
+      goAgain(messageId, () =>
+        bridge.invoke({ type: "sendAgain", key: taskKey, messageId, ...past }),
+      );
     };
     return (
       <div className="turn-note" data-testid="stop-note" data-run={run.id}>
@@ -1013,32 +1020,33 @@ function RunEndingCard({
       ...(pastWeek && { pastWeekLimit: true as const }),
       ...(asRan && { asRun: run.id }),
     };
-    const again = notRun
-      ? bridge.invoke({
-          type: "retryNotRun",
-          key: taskKey,
-          runId: run.id,
-          stamp: gatewayStamp(connection),
-          ...past,
-        })
-      : resend.kind === "again"
+    const go = (): Promise<unknown> =>
+      notRun
         ? bridge.invoke({
-            type: "sendAgain",
+            type: "retryNotRun",
             key: taskKey,
-            messageId: resend.messageId,
+            runId: run.id,
+            stamp: gatewayStamp(connection),
             ...past,
           })
-        : resend.kind === "retained"
-          ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
-          : bridge.invoke({
-              type: "sendMessage",
+        : resend.kind === "again"
+          ? bridge.invoke({
+              type: "sendAgain",
               key: taskKey,
-              text: resend.text,
-              mode: "auto",
-              attachmentIds: [],
-              ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
-            });
-    void again.catch(retryRefused).finally(() => setRetrying(false));
+              messageId: resend.messageId,
+              ...past,
+            })
+          : resend.kind === "retained"
+            ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
+            : bridge.invoke({
+                type: "sendMessage",
+                key: taskKey,
+                text: resend.text,
+                mode: "auto",
+                attachmentIds: [],
+                ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
+              });
+    goAgain(run.anchorItemId, go);
   };
   const refusedOver = (send: typeof tryAgain) =>
     atLimit && (
