@@ -401,7 +401,7 @@ function titleOf(collections: AppCollection[], record: KeptRecord): string {
 type Written = Omit<KeptAppChange, "change" | "at" | "by">;
 
 const written = (
-  app: Pick<KeptApp, "id">,
+  app: Pick<KeptApp, "id" | "collections">,
   by: KeptActor,
   writes: Written[],
   count: number,
