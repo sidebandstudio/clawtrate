@@ -22,6 +22,8 @@ export const WEEK_LIMIT_WORDS = {
   cancel: "Cancel",
   title: (bot: string) => `Limit ${bot}`,
   week: "Current week",
+  /** What the week and the limit count, whichever subscription Usage shows. */
+  across: "across all its subscriptions",
   field: "Tokens a week",
   atLimit: "At the limit",
   pause: "Pause new work",
@@ -94,6 +96,25 @@ export function refusalOver(
   if (now >= refused.resetsAt) return true;
   if (limit === undefined || JSON.stringify(limit) === first) return false;
   return limit === null || !limit.pause || !limit.held || limit.tokens > refused.tokens;
+}
+
+/**
+ * What a task says once its bot has reached its weekly limit: that its new work is paused, and until
+ * when, or that it can go on, as the engine's line in its main chat says. Null below the limit, once
+ * the week has turned, and where the limit isn't held or the week isn't known.
+ */
+export function limitReachedNote(
+  bot: Pick<Bot, "name" | "weekLimit">,
+  week: BotWeek | null,
+  now: number,
+): string | null {
+  const limit = limitNow(bot, week, now);
+  if (limit === null || !limit.held || week === null) return null;
+  if (now >= week.resetsAt || !past(week, limit.tokens)) return null;
+  const then = limit.pause
+    ? `New work is paused until ${weekEnds(week.resetsAt)}.`
+    : "It can go on: this is only a warning.";
+  return `${bot.name} has used its ${fullCount(limit.tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. ${then}`;
 }
 
 /** Runs this week that couldn't be counted, whole or in part. */

@@ -47,7 +47,9 @@ export function useBotWeeks(bots: readonly Bot[], shown: boolean): ReadonlyMap<s
   const bridge = useBridge();
   const { connection, tasksByBot } = useClawtrateState();
   const now = useNow();
-  const online = connection.status === "connected";
+  // A Member cannot read weekly usage, including a previous manager's cached result.
+  const member = connection.cantRunComputer === true && !connection.canManage;
+  const online = !member && connection.status === "connected";
   const at = JSON.stringify([connection.gatewayId, connection.target, connection.connectedAt]);
   const [held, setHeld] = useState<{ at: string; weeks: ReadonlyMap<string, BotWeek> }>({
     at,
@@ -90,7 +92,7 @@ export function useBotWeeks(bots: readonly Bot[], shown: boolean): ReadonlyMap<s
     // The connection is read through `wanted`, which has its hello.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, wanted, shown, online, now]);
-  return weeks ?? NO_WEEKS;
+  return member ? NO_WEEKS : (weeks ?? NO_WEEKS);
 }
 const NO_WEEKS: ReadonlyMap<string, BotWeek> = new Map();
 
