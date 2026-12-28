@@ -5,7 +5,7 @@
 #import <string.h>
 #import <unistd.h>
 
-/** How long "stop" waits for the recognizer's settled words before it sends the last ones heard. */
+/** How long "stop" waits for the recognizer's settled words before it says that they didn't come. */
 static const double FINAL_WAIT_SECONDS = 1.0;
 /** How long the last line may take to be read before the helper exits anyway. */
 static const double LAST_LINE_SECONDS = 0.5;
@@ -342,8 +342,9 @@ static const float SPEAKING_LEVEL = 0.30f;
         [self end:@{@"final": @""}];
         return;
     }
+    // The words heard were sent as they came. "final" would say that the recognizer settled them.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(FINAL_WAIT_SECONDS * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ [self end:@{@"final": self->_words.heard}]; });
+                   dispatch_get_main_queue(), ^{ [self fail:@"The last words weren’t confirmed."]; });
 }
 
 @end

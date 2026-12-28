@@ -7,6 +7,7 @@ import {
   createCheckInScheduler,
   createTurnRunner,
   ENGINE_PROTOCOL,
+  EVENT_RETENTION_MS,
   Live,
   type CheckIn,
   type CheckInRun,
@@ -628,6 +629,46 @@ describe("check-ins", () => {
     expect(tasks.size).toBe(1);
     expect(e.record.shell().tasks).toHaveLength(1);
     expect(checkIn(e.record, id)?.taskId).toBe([...tasks][0]);
+  });
+
+  it("#6426: Run now's answer says whether it sent the routine or found it running, and a repeat says the same", async () => {
+    // No worker: the first run's turn stays queued.
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const { checkIn: made } = record.commit({
+      id: "make",
+      kind: "checkin.create",
+      payload: {
+        botId: "bot-1",
+        name: "Morning",
+        text: "Plan the day.",
+        schedule: { kind: "every", ms: HOUR, anchor: T0 },
+      },
+      at: T0,
+    }).events[0]!.payload as { checkIn: CheckIn };
+    const { port } = await serve(record);
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    const run = async (id: string) => {
+      peer.send({ t: "command", id, kind: "checkin.run", payload: { checkInId: made.id } });
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "result" && frame.id === id) return frame;
+      }
+    };
+    expect(await run("first")).toMatchObject({ ok: true, committed: true, runOutcome: "sent" });
+    const busy = { ok: true, runOutcome: "skipped-busy" };
+    expect(await run("second")).toMatchObject({ ...busy, committed: true });
+    expect(await run("second")).toMatchObject({ ...busy, committed: false });
+    const statuses = runs(record, made.id).map((each) => each.status);
+    expect(statuses.sort()).toEqual(["sent", "skipped-busy"]);
+    expect(sent(record, made.id)).toHaveLength(1);
+    expect(checkIn(record, made.id)?.nextRunAt).toBe(made.nextRunAt);
+    // Once the record no longer keeps its events, a repeat doesn't say.
+    record.prune(Date.now() + EVENT_RETENTION_MS + MINUTE);
+    const repeat = await run("second");
+    expect(repeat).toMatchObject({ ok: true, committed: false });
+    expect(repeat).not.toHaveProperty("runOutcome");
   });
 
   it("F-190: records why a question holds up the next run, even after it is answered", () => {

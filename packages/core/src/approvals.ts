@@ -21,7 +21,11 @@ import type { AllowedAction, MessageFile } from "./types.ts";
 import { cutEnd, cutMiddle, shortAddress, webAddress } from "./web-address.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
-export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
+/**
+ * `allow-run` is offered on the engine's card for its Mac alone, beside `allow-once`, which there
+ * lasts for the task.
+ */
+export type ApprovalDecision = "allow-run" | "allow-once" | "allow-always" | "deny";
 export type ApprovalStatus =
   | "pending"
   | "allowed"
@@ -133,6 +137,16 @@ export type ApprovalAction = {
    * it may: an answer alone doesn't.
    */
   macControl?: "asked" | "given";
+  /** Why the bot couldn't start using its Mac. A yes looks once more and allows nothing. */
+  macBlocked?:
+    | "locked"
+    | "display"
+    | "absent"
+    | "old"
+    | "copies"
+    | "outside"
+    | "unopened"
+    | "unknown";
   mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";
@@ -141,8 +155,12 @@ export type ApprovalAction = {
   command?: string;
   paths?: string[];
   tool?: string;
-  /** Why the agent says it asks, in its own words: one grey line under the call. */
+  /** Why it asks: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
+  /** The reason is the bot's own account of the call, which may not be all that the call does. */
+  botReason?: true;
+  /** The bot's folder, which its command starts in: its path where the command names it, else ".". */
+  folder?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
   /** Answered with "Always allow" on another computer than the engine's own: that one's id. */
@@ -451,6 +469,8 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, the draft a yes saves, when that is what is asked. It has no `action`. */
   draft?: ApprovalDraft;
+  /** With `draft`: the bot's access to save it ended first, which closed this unanswered. */
+  accessEnded?: true;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /** On the engine, the person's connected accounts were closed for its chat while it was open. */

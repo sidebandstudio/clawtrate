@@ -20,6 +20,7 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
+  type OpenSessionInput,
   type ScriptStep,
 } from "../packages/agents/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
@@ -57,7 +58,14 @@ export async function startRecordingEngine(
      * The script a turn plays, chosen by the check from its message, what its session was opened
      * with and, for another bot's message, that bot's own words; undefined for the host's.
      */
-    answer?: (text: string, opened: string, words: string) => readonly ScriptStep[] | undefined;
+    answer?: (
+      text: string,
+      opened: string,
+      words: string,
+      session: OpenSessionInput,
+    ) => readonly ScriptStep[] | undefined;
+    /** A folder of the check's own for the engine, kept when it stops, to start it again there. */
+    dir?: string;
   } = {},
 ): Promise<RecordingEngine> {
   const instructions: string[] = [];
@@ -104,7 +112,7 @@ export async function startRecordingEngine(
         startTurn(turn) {
           turns.push(turn.text);
           contexts.push(turn.context);
-          const answered = more.answer?.(turn.text, input.instructions, briefWords(turn));
+          const answered = more.answer?.(turn.text, input.instructions, briefWords(turn), input);
           script.push([...reports, ...(answered ?? scriptFor(turn.text))]);
           return session.startTurn(turn);
         },
@@ -118,12 +126,12 @@ export async function startRecordingEngine(
       };
     },
   };
-  const dir = mkdtempSync(join(tmpdir(), "recording-engine-"));
+  const dir = more.dir ?? mkdtempSync(join(tmpdir(), "recording-engine-"));
   const stops: (() => Promise<unknown>)[] = [];
   const stop = async () => {
     release();
     for (const each of stops) await each().catch(() => {});
-    rmSync(dir, { recursive: true, force: true });
+    if (more.dir === undefined) rmSync(dir, { recursive: true, force: true });
   };
   try {
     const runtime = (await startHostRuntime({

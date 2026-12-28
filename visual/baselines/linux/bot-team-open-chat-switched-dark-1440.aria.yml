@@ -50,6 +50,7 @@
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
@@ -83,7 +84,7 @@
       - button "More for Pip's message"
     - region "The team now uses a Team chat.":
       - heading "The team now uses a Team chat." [level=2]
-      - paragraph: "This chat goes on as before: the others get only what Pip sends them. In the Team chat everyone reads along. It starts empty."
+      - paragraph: In this chat, your messages still go to Pip by default. Start a message with @ to send just that message to another bot. Any bot on the team may see messages in the Team chat. It starts empty.
       - button "Open Team chat"
     - status
   - button "Attach files"

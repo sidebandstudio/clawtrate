@@ -98,6 +98,7 @@ import {
   createRequests,
   EngineRefusal,
   NOT_CONNECTED,
+  UPDATE_TO_TRY_AGAIN,
   type Committed,
 } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
@@ -294,6 +295,11 @@ export type EngineClientOptions = {
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
   showsServiceWaits?: boolean;
+  /**
+   * With `showsServiceWaits`: the app says which Slack workspace a channel is in. An app says so for
+   * itself: without it what waits names the channel alone.
+   */
+  showsWorkspaces?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -578,7 +584,7 @@ const ANSWER_CALL_ID = "computers-answer";
 /** The ids of the calls that carry a change to the app's own settings, the same way. */
 const APP_CARRY_CALL_ID = "app-settings-carry";
 const APP_ANSWER_CALL_ID = "app-settings-answer";
-/** The id of each `task.unseen` call; its answer is not waited for. */
+/** A refusal of `task.unseen` tells us when an older engine needs the window's help. */
 const UNSEEN_CALL_ID = "task-unseen";
 /** The id of each `task.present` call; its answer is not waited for. */
 const PRESENT_CALL_ID = "task-present";
@@ -598,6 +604,15 @@ const markUnanswered = (error: unknown) => Object.assign(error as Error, { unans
 export const arrivedSend = (error: unknown) =>
   unansweredSend(error) && (error as { arrived?: unknown }).arrived === true;
 
+/** Whether a socket opens on `url`: an address whose scheme is ws: or wss:. */
+function dialable(url: string): boolean {
+  try {
+    return /^wss?:$/.test(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
 export function createEngineClient(options: EngineClientOptions): EngineClient {
   const {
     open,
@@ -611,6 +626,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsDrafts = false,
     readsProgress = false,
     showsServiceWaits = false,
+    showsWorkspaces = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -659,8 +675,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
   const cachedRecords = new Map<string, TaskRecord>();
-  /** The most messages an open task's next earlier page asks for, once one was too large. */
-  const earlierLimits = new Map<string, number>();
+  // Reads share a page size for as long as we keep this task. A reload or a new follow can
+  // start at the same message, even with the very same cached record.
+  const earlierPages = new Map<string, { limit: number | undefined }>();
+  const clearRecords = () => {
+    records.clear();
+    cachedRecords.clear();
+    earlierPages.clear();
+  };
   const cacheRecord = (taskId: string, record: TaskRecord) => {
     if (cacheClosedTasks <= 0 || record.task === null) return;
     // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
@@ -948,6 +970,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const setRecord = (taskId: string, record: TaskRecord, caughtUp = false) => {
     const came = arrived(taskId, record);
     if (!caughtUp && !came && records.get(taskId) === record) return;
+    if (record.task === null) earlierPages.delete(taskId);
     records.set(taskId, record);
     show(taskId);
   };
@@ -1081,7 +1104,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             const held = transcripts[taskId];
             if (held !== undefined) transcripts[taskId] = { ...held, behind: true };
           }
-          const { join: _waited, ...was } = state.connection;
+          const { join: _waited, needsUnreadMark: _older, ...was } = state.connection;
           return {
             ...state,
             connection: welcomed(was, frame, clock.now(), fileLimits, shown, here === false),
@@ -1118,6 +1141,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
+        if (frame.t === "answer" && frame.id === UNSEEN_CALL_ID) {
+          if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
+          return;
+        }
         // A refusal can quote what it was sent, this device's own credential too.
         return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
@@ -1160,6 +1187,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   showsServiceWaits,
                   people,
                   modelsOn.of,
+                  showsWorkspaces,
                 ),
                 frame,
                 read,
@@ -1561,8 +1589,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     requests.forget();
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
-    records.clear();
-    cachedRecords.clear();
+    clearRecords();
     forgetSendings();
     bots = [];
     pictures.forget();
@@ -1828,6 +1855,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return address === null ? null : { url: address, token: null };
     },
     async connect({ url, token, engineId: expected }: ConnectOptions) {
+      // Refused before anything changes: no status says an address it won't dial is being dialled.
+      if (!dialable(url)) throw new Error("The engine's address must start with ws:// or wss://.");
       if (reconnect) close();
       else drop();
       if (token) {
@@ -1841,8 +1870,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const same = expected !== undefined && expected === engineId;
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
-        records.clear();
-        cachedRecords.clear();
+        clearRecords();
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
@@ -1901,8 +1929,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       verified = false;
       address = null;
-      records.clear();
-      cachedRecords.clear();
+      clearRecords();
       forgetSendings();
       bots = [];
       pictures.forget();
@@ -1933,6 +1960,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         } else if (!store.get().connection.replyQuotes)
           return Promise.reject(new Error("Update the engine to send quotes from replies."));
       }
+      if (
+        kind === "message.send" &&
+        payload.asRun !== undefined &&
+        !store.get().connection.sendsAsRun
+      )
+        return Promise.reject(new Error(UPDATE_TO_TRY_AGAIN));
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       // Taken back, or its engine left, while its files went up: nothing of it goes.
       if (outgoing !== undefined && going === undefined)
@@ -2311,7 +2344,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const kept = records.get(taskId);
       if (kept !== undefined) cacheRecord(taskId, kept);
       records.delete(taskId);
-      earlierLimits.delete(taskId);
+      earlierPages.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
@@ -2325,22 +2358,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (!follows.has(taskId)) return;
       cachedRecords.delete(taskId);
       records.delete(taskId);
+      earlierPages.delete(taskId);
       // Loading again, with what is on its way still shown.
       show(taskId);
       if (ready) send(followFrame(taskId));
     },
     async loadEarlier(taskId) {
+      if (!records.get(taskId)?.earlier) return;
+      const pages = earlierPages.get(taskId) ?? { limit: undefined };
+      earlierPages.set(taskId, pages);
+      const current = () => (earlierPages.get(taskId) === pages ? records.get(taskId) : undefined);
       let refused = false;
       // Once one message alone is too large: how many to ask for without their runs' steps.
       let bare: number | undefined;
       // Each try reads what the task shows now: it can be closed or loaded again meanwhile.
       for (;;) {
-        const shown = records.get(taskId);
+        const shown = current();
         const before = shown && earlierFrom(shown);
         // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
         const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
         if (!ready || shown?.earlier !== true || typeof before !== "string" || room <= 0) return;
-        const limit = Math.min(room, bare ?? earlierLimits.get(taskId) ?? room);
+        const limit = Math.min(room, bare ?? pages.limit ?? room);
         const steps = bare === undefined ? {} : { steps: false };
         let page: EarlierPage;
         try {
@@ -2349,10 +2387,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         } catch (error) {
           if (!(error instanceof EngineRefusal) || error.reason !== ANSWER_TOO_LARGE) throw error;
           refused = true;
-          const held = records.get(taskId);
+          const held = current();
           if (held === undefined || earlierFrom(held) !== before) return;
           if (limit > 1) {
-            if (bare === undefined) earlierLimits.set(taskId, Math.floor(limit / 2));
+            if (bare === undefined) pages.limit = Math.floor(limit / 2);
             else bare = Math.floor(limit / 2);
           } else if (bare === undefined && error.oldest !== undefined) bare = room;
           else {
@@ -2363,16 +2401,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           }
           continue;
         }
+        // Joined once, and only to the record it was read before.
+        const held = current();
+        if (held === undefined || earlierFrom(held) !== before) return;
         // A size that fit at once is doubled for the next page; one just found is kept for it, so
         // a stretch of large messages isn't refused at every page.
-        const small = earlierLimits.get(taskId);
-        if (!refused && small !== undefined) {
-          if (small * 2 < MAX_HISTORY_ITEMS) earlierLimits.set(taskId, small * 2);
-          else earlierLimits.delete(taskId);
+        if (!refused && pages.limit !== undefined) {
+          const next = pages.limit * 2;
+          pages.limit = next < MAX_HISTORY_ITEMS ? next : undefined;
         }
-        // Joined once, and only to the record it was read before.
-        const held = records.get(taskId);
-        if (held === undefined || earlierFrom(held) !== before) return;
         if (page.messages.length > 0 || !page.earlier) {
           const { oldest: _, ...rows } = bare === undefined ? page : newestRun(page);
           return setRecord(taskId, withEarlier(held, rows));

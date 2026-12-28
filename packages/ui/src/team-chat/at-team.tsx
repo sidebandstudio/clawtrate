@@ -10,9 +10,9 @@ export type OpenChatBox = { botIds: readonly string[]; empty: boolean };
 export const TEAM_BOX_WORDS = {
   leads: "Leads, and answers when nobody is named",
   only: (bot: string) => `Only ${bot} answers`,
-  goesTo: (bot: string) => `Only ${bot} answers. Everyone on the team can read it.`,
+  goesTo: (bot: string) => `Only ${bot} answers. Any bot on the team may see messages here.`,
   first: (lead: string) =>
-    `${lead} answers, or the bot you name with @. Everyone on the team reads this chat.`,
+    `${lead} answers, or the bot you name with @. Any bot on the team may see messages here.`,
   answers: (bot: string) => `${bot} answers.`,
   message: (bot: string) => `Message ${bot}`,
   sendTo: (bot: string) => `Send to ${bot}`,

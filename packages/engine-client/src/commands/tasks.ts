@@ -414,6 +414,13 @@ export const TASK_COMMANDS = {
   },
   async resolveApproval(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
+    const permission = request.action?.computer;
+    // A no to the use of the Mac is a skip, whether or not its card lists a no of its own.
+    if (permission === "consent" && command.decision === "deny") {
+      if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
+      await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
     const optionId = optionFor(request, command.decision);
     if (optionId === undefined) throw new Error(NO_SUCH_DECISION);
     // An email goes only as it was shown: Send names it by the digest the card showed.
@@ -428,13 +435,7 @@ export const TASK_COMMANDS = {
       });
       return;
     }
-    const permission = request.action?.computer;
     const install = permission === "consent" && request.action?.installClawtrate === true;
-    if (install && request.action?.reinstallFor !== undefined && command.decision === "deny") {
-      if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
-      await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
-      return;
-    }
     if (install !== (command.installClawtrate === true) || (install && command.decision === "deny"))
       throw new Error(NO_SUCH_DECISION);
     if (permission === "accessibility" || permission === "recording") {

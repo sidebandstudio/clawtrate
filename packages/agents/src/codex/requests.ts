@@ -16,7 +16,7 @@ import {
 import { isPathInside } from "../paths.ts";
 import { ACCESS_BLOCKED, otherComputerWords, PLACES_MAX } from "../other-computers.ts";
 import type { Blocked } from "../rules.ts";
-import { ONE_SPACED, oneLine, plainly, shownPath } from "../text.ts";
+import { ONE_SPACED, oneLine, plainly, shownPath, startsIn } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.ts";
@@ -99,9 +99,12 @@ function fileChange(paths: readonly string[] = [], folder?: string): RequestActi
     isPathInside(folder, one);
   return { kind: "file_change", paths: shown, ...(exact && { exact }) };
 }
-/** The action with the reason for it, when there is one. */
-const because = (action: RequestAction, reason: string | null | undefined): RequestAction =>
-  reason ? { ...action, reason } : action;
+/** The action with the reason for it, when there is one: Codex's own, or `engines`. */
+const because = (
+  action: RequestAction,
+  reason: string | null | undefined,
+  engines = false,
+): RequestAction => (reason ? { ...action, reason, ...(!engines && { botReason: true }) } : action);
 
 /**
  * The reply that refuses a request, without asking, when it would change one of the bot's own
@@ -487,11 +490,17 @@ export function describeAsk(
       const action = because(
         files ? fileChange(changed?.(p.itemId), own?.folder) : command(p.command, true),
         reason,
+        said !== undefined,
       );
       return {
         codexTurnId: p.turnId,
         itemId: p.itemId,
-        parts: [approval(lines(reason, what) || "Run a command", options, action)],
+        parts: [
+          approval(lines(reason, what) || "Run a command", options, {
+            ...action,
+            ...startsIn(action, own?.folder, p.cwd),
+          }),
+        ],
         reply: ([answer]) => ({ decision: chosen(answer, DECLINE) }),
       };
     }

@@ -250,6 +250,7 @@ describe("device sessions", () => {
 
   const macCalls = [
     "computer.set",
+    "computer.task.end",
     "computer.level",
     "computer.level.undo",
     "computer.settings",
@@ -381,6 +382,7 @@ describe("device sessions", () => {
     expect(await peer.next()).toMatchObject({ ok: true });
     for (const kind of [
       "computer.set",
+      "computer.task.end",
       "computer.level",
       "computer.level.undo",
       "computer.settings",

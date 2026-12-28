@@ -15,7 +15,7 @@ import { AT_A_TIME, draftOf } from "./draft.ts";
 import { ENGINE_RUN, lastCutOff, lastFailed, scheduleWords, viewerZone, when } from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
-import { folderWaitWords, ordered, waitingSince, zoneOf } from "./words.ts";
+import { folderWaitWords, ordered, TEAM_HOLD, teamHold, waitingSince, zoneOf } from "./words.ts";
 
 const DAY = 86_400_000;
 
@@ -212,7 +212,8 @@ function Mark({ routine, wait }: { routine: Routine; wait: string | undefined })
 
 /**
  * Under the row of a one-time routine whose time came at its bot's weekly or daily run limit: that
- * it didn't run, with Run now; and under any row, a Run now the weekly limit refused.
+ * it didn't run, with Run now; and under any row, a Run now that failed, that
+ * found it already running or that the engine didn't confirm.
  */
 function RowRun({
   routine,
@@ -230,7 +231,12 @@ function RowRun({
         <RunAtLimit routine={routine} actions={actions} />
       </div>
     );
-  if (!routine.notRun) return null;
+  if (!routine.notRun)
+    return note && note.status !== "starting" ? (
+      <p className="r-row-note" role="status" data-testid="routine-run-note">
+        {runNoteWords(note, false)}
+      </p>
+    ) : null;
   return (
     <div className="r-row-note r-run-status" role="status" data-testid="routine-not-run">
       <span>
@@ -265,6 +271,7 @@ export function ScheduleList({
   admin,
   actions,
   onOpen,
+  onDetails,
   onOpenTask,
   onOpenBot,
   unreadLine,
@@ -281,6 +288,8 @@ export function ScheduleList({
   admin: boolean;
   actions: RoutineActions;
   onOpen: (id: string) => void;
+  /** The routine's page, with its runs. */
+  onDetails: (id: string) => void;
   onOpenTask: (botId: string, key: string) => void;
   /** The bot's main chat. */
   onOpenBot: (botId: string) => void;
@@ -311,6 +320,7 @@ export function ScheduleList({
               const owner = ownerOf(routine.botId);
               const time = rowTime(routine, now);
               const since = waitingSince(routine, owner, now);
+              const hold = teamHold(routine);
               const wait = awayWait(machines, routine);
               return (
                 <li key={routine.id} data-testid="routine-row">
@@ -395,6 +405,24 @@ export function ScheduleList({
                         onClick={() => onOpenTask(routine.botId, routine.waitingSessionKey!)}
                       >
                         Open chat
+                      </button>
+                    </div>
+                  )}
+                  {hold !== null && (
+                    <div
+                      className="r-row-note r-run-status r-held"
+                      role="status"
+                      data-testid="routine-held"
+                    >
+                      <span>{TEAM_HOLD[hold].why}</span>
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        aria-label={`Runs and details for ${routine.name}`}
+                        onClick={() => onDetails(routine.id)}
+                      >
+                        Runs and details
                       </button>
                     </div>
                   )}

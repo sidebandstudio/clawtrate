@@ -1,6 +1,6 @@
 // The words of the engine's first-run page, "What your bots run on". `where` is the computer the
 // bots run on as the app says it: "this Mac", "this PC", or the computer's name.
-import type { AgentInstallEnd, EngineAgentKind, SignInAccount } from "@clawtrate/core";
+import type { AgentInstallEnd, EngineAgentKind, InstallStep, SignInAccount } from "@clawtrate/core";
 import { atStart } from "../format.ts";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
@@ -55,10 +55,19 @@ export const AGENT_FACTS: Readonly<
  */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
-/** Why there is no install yet, under its title. */
-export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
+/** Why there is no install yet, under its title. `during`: the last step its installer named. */
+export const INSTALL_ENDS: Partial<
+  Record<Failure, (name: string, where: string, during?: InstallStep) => string>
+> = {
   "download-failed": () => "The download didn't finish.",
-  "installer-failed": () => "Its installer stopped with an error.",
+  "installer-failed": (_name, _where, during) =>
+    `Its installer stopped with an error${
+      during === "download"
+        ? " while downloading"
+        : during === "place"
+          ? " while putting it in place"
+          : ""
+    }.`,
   "still-not-found": (name, where) =>
     `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
@@ -128,6 +137,16 @@ export const FIRST_RUN_WORDS = {
   checking: (name: string) => `Checking ${name}…`,
   installingLine: (maker: string) =>
     `With ${maker}'s own installer. It keeps going if you leave this page.`,
+  /** In place of `installing`, while the engine knows the step; `size` only when it is given. */
+  installStep: {
+    fetch: (_name, maker) => `Getting ${maker}'s installer…`,
+    download: (name, _maker, size?: string) =>
+      `Downloading ${name}${size === undefined ? "" : ` (${size})`}…`,
+    place: (name) => `Putting ${name} in place…`,
+    check: (name) => `Checking ${name}…`,
+  } satisfies Record<InstallStep, (name: string, maker: string, size?: string) => string>,
+  /** In place of `installingLine` once it has gone on for half a minute. */
+  installingLong: "This can take a few minutes. It keeps going if you leave this page.",
   installed: "Installed",
   install: (name: string) => `Install ${name}`,
   cantInstall: (where: string, maker: string) =>
@@ -142,7 +161,15 @@ export const FIRST_RUN_WORDS = {
   anotherProvider: (shell: string) =>
     `To use another provider, run this command in ${shell}, then press Check again.`,
   slow: "Installing is taking longer than usual.",
-  slowLine: "It may still finish by itself. Press Check again in a minute.",
+  /** The engine stopped waiting. `during`: the last step its installer named. */
+  slowLine: (during?: InstallStep) =>
+    `${
+      during === "download"
+        ? "The download hasn't finished yet."
+        : during === "place"
+          ? "It's still being put in place."
+          : "Its installer is still running."
+    } It may finish by itself.`,
   signInLater: (account: string) => `With your ${account}, in your browser.`,
   signInLine: (name: string) =>
     `${name} opens its sign-in page in your browser. Clawtrate never sees your sign-in.`,

@@ -109,6 +109,14 @@ describe("#3754: an approval's notification", () => {
     ]);
   });
 
+  it("#6376: finds the approval by its task, whatever stands for the bot", async () => {
+    for (const botId of ["3_cnHevGmBIt8Uj4iOMnFV", "task-1", "bot-1", "something-unknown"]) {
+      const { answering, sent } = machine();
+      expect(await answerApproval(answering, { ...NOTICE, botId })).toBeNull();
+      expect(sent()).toEqual(["openSession", "resolveApproval", "closeSession"]);
+    }
+  });
+
   it("leaves an approval alone without the scope to approve, or on another engine", async () => {
     for (const options of [{ canApprove: false }, { engineId: "another-engine" }]) {
       const { answering, sent } = machine(options);

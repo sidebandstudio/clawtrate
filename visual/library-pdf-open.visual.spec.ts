@@ -61,14 +61,17 @@ test("#1546: select all in a PDF opened from the Library selects nothing around 
   expect(await page.evaluate(() => getSelection()!.toString())).toContain("Quarterly");
 });
 
-test("F-784: a PDF that won't parse has no preview, with Save, as a handed-over one", async ({
+test("F-784: a PDF that won't parse says it can't be shown, with Save, as a handed-over one", async ({
   page,
 }) => {
   await openFixture(page, ENGINE);
   for (const name of ["draft.pdf", "scan.pdf"]) {
     await row(page, name).click();
     const cannot = reader(page).getByTestId("reader-cannot");
-    await expect(cannot).toContainText("There's no preview for this kind of file.");
+    await expect(cannot).toContainText(
+      "This PDF can't be shown here. Save it to try in another app, or ask for another copy.",
+    );
+    await expect(cannot).not.toContainText("There's no preview for this kind of file.");
     await expect(cannot.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await expect(reader(page).locator(".pdf-viewer")).toHaveCount(0);
     await reader(page).getByRole("button", { name: /^Back/ }).click();

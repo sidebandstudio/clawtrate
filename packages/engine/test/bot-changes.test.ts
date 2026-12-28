@@ -466,6 +466,25 @@ it("#3617: Undo of a bot's own change of Ask before changes is a change from who
   expect(e.begins(OWNERS).line).toMatchObject({ people: ["kit"], changes: [{ what: "asking" }] });
 });
 
+it("#6460: editing or clearing only the lead's role changes only its instructions", async () => {
+  const e = await engine();
+  const ada = e.bot("Ada");
+  const members = (role: string) => [
+    { botId: e.otto, role },
+    { botId: ada, role: "Books visits" },
+  ];
+  const team = { name: "Homes", leadBotId: e.otto, members: members("Plan") };
+  const teamId = e.commit("botTeam.create", team, OWNERS).receipt.made[0]!;
+  const last = (botId: string) => e.record.view((state) => state.botChanges(botId).at(-1));
+  const helper = last(ada);
+  e.commit("botTeam.update", { teamId, revision: 1, members: members("Compare") }, KITS);
+  expect(last(e.otto)).toMatchObject({ what: "instructions", person: "kit" });
+  expect(last(ada)).toEqual(helper);
+  e.commit("botTeam.update", { teamId, revision: 2, members: members("") }, THEOS);
+  expect(last(e.otto)).toMatchObject({ what: "instructions", person: "theo" });
+  expect(last(ada)).toEqual(helper);
+});
+
 it("#3617: a bot team's goal, roles and lead are changes of the instructions of each bot they reach", async () => {
   const e = await engine();
   for (const id of ["ada", "bea"])
