@@ -252,7 +252,7 @@ export function occurrences(routine: Routine, from: number, to: number): number[
   if (!routine.enabled || next === null) return [];
   const own = next >= from && next < to ? [next] : [];
   if (!computable(routine) || routine.schedule.kind === "at") return own;
-  return [...own, ...scheduled(routine.schedule, next, Math.max(from, next + 1), to)];
+  return [...own, ...scheduled(routine, next, Math.max(from, next + 1), to)];
 }
 
 export function hasOccurrence(routine: Routine, from: number, to: number): boolean {
@@ -262,12 +262,13 @@ export function hasOccurrence(routine: Routine, from: number, to: number): boole
   return (
     computable(routine) &&
     routine.schedule.kind !== "at" &&
-    scheduled(routine.schedule, next, Math.max(from, next + 1), to, 1).length > 0
+    scheduled(routine, next, Math.max(from, next + 1), to, 1).length > 0
   );
 }
 
+/** Without the skipped time, which can come after the next run once the engine's clock goes back. */
 function scheduled(
-  schedule: RoutineSchedule,
+  { schedule, skipAt }: Routine,
   next: number,
   from: number,
   to: number,
@@ -278,7 +279,7 @@ function scheduled(
     const step = schedule.everyMs!;
     let at = next + Math.ceil((from - next) / step) * step;
     while (at < to && out.length < limit) {
-      out.push(at);
+      if (at !== skipAt) out.push(at);
       at += step;
     }
     return out;
@@ -310,7 +311,7 @@ function scheduled(
         const earlier = partsIn(at - HOUR, tz);
         if (earlier.hour === hour && earlier.minute === minute && earlier.day === wall.day)
           at -= HOUR;
-        if (at >= from && at < to) {
+        if (at >= from && at < to && at !== skipAt) {
           if (limit === 1) return [at];
           times.add(at);
         }

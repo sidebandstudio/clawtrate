@@ -9,12 +9,14 @@ import {
   fieldsOf,
   listedBots,
   randomId,
+  sameSchedule,
   type ClawtrateState,
   type Routine,
   type RoutineFields,
   type RoutineWrite,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
@@ -34,6 +36,8 @@ import {
   problems,
   SCHEDULE_KINDS,
   nextRunLine,
+  scheduleOf,
+  skipGuard,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -44,6 +48,7 @@ import {
   type WhenKind,
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
+import { nextRunWords, runTimeWords } from "./words.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
@@ -85,12 +90,43 @@ type Asked = { key: string } | { id: string; original: RoutineFields; expected: 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The schedule's line: its next run, or what it does when it has none (section 9). */
-function Preview({ draft, now, on }: { draft: Draft; now: number; on: string }) {
-  const { text, hasNext } = nextRunLine(draft, now, on);
+function Preview({
+  draft,
+  now,
+  on,
+  routine,
+  current,
+  clearsSkip,
+}: {
+  draft: Draft;
+  now: number;
+  on: string;
+  routine: Routine | undefined;
+  current: number;
+  clearsSkip: boolean;
+}) {
+  const skipAt = routine?.skipAt;
+  const saved = routine && sameSchedule(routine.schedule, scheduleOf(draft)) ? routine : undefined;
+  const { text, hasNext } =
+    saved && saved.nextRunAt === null
+      ? { text: `Next run · ${nextRunWords(saved, current)}`, hasNext: true }
+      : nextRunLine(draft, now, on, saved?.nextRunAt ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
-      <span>{text}</span>
+      <span>
+        {text}
+        {routine?.skipAction === "undo" && skipAt !== undefined && (
+          <>
+            <br />
+            {saved
+              ? `Skipping · ${runTimeWords(routine, skipAt, current)}`
+              : clearsSkip
+                ? "Saving this schedule clears the skip."
+                : "Undo the skip before changing the schedule."}
+          </>
+        )}
+      </span>
     </p>
   );
 }
@@ -268,6 +304,9 @@ export function Editor({
             changedFields(fieldsOf(accepted), fieldsOf(live)).length > 0)
         ? live
         : null;
+  const previewed = changed ?? kept;
+  const current = useNowUntil([previewed?.skipAt]);
+  const guard = previewed && skipGuard(connection, previewed);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -354,6 +393,7 @@ export function Editor({
             original,
             edit: fields,
             expected: { ...fieldsOf(against), updatedAt: against.updatedAt },
+            ...guard,
             stamp,
           })
         : bridge.invoke({
@@ -622,6 +662,16 @@ export function Editor({
     </label>
   );
 
+  const preview = (
+    <Preview
+      draft={draft}
+      now={checkedAt ?? now}
+      on={on}
+      routine={previewed}
+      current={current}
+      clearsSkip={!!guard}
+    />
+  );
   let when: ReactNode;
   if (draft.locked) {
     const words = scheduleWords(draft.locked);
@@ -658,7 +708,7 @@ export function Editor({
             </button>
           </div>
         </div>
-        {!errors.cron && <Preview draft={draft} now={checkedAt ?? now} on={on} />}
+        {!errors.cron && preview}
       </>
     );
   } else {
@@ -763,7 +813,7 @@ export function Editor({
             {errors.when}
           </p>
         ) : (
-          <Preview draft={draft} now={checkedAt ?? now} on={on} />
+          preview
         )}
       </>
     );

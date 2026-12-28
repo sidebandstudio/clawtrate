@@ -18,9 +18,10 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { editorEntry } from "../src/others-chat-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
-import { ENGINE_TARGETS } from "../src/routines/draft.ts";
+import { ENGINE_TARGETS, skipGuard } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
+import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
 // A read answers at once with what a test gives for its key; any other stays loading, as it does
 // on the server renderer, which runs no effects.
@@ -164,6 +165,116 @@ const rows = (html: string) =>
     ([, on, label]) => `${label}: ${on}`,
   );
 
+describe("an open routine page with a skip", () => {
+  setUpRailWorld();
+  const slot = Date.parse("2026-07-15T10:00:00Z");
+  const TICK = 30_000;
+
+  /** The page of a routine skipped at `slot`, on a device whose clock is `ahead` of the engine's. */
+  async function open(at: number, ahead: number) {
+    vi.useFakeTimers({ now: at });
+    onTestFinished(() => void vi.useRealTimers());
+    const job = { ...routine("garden", "Garden", true), nextRunAt: slot + 3_600_000, skipAt: slot };
+    const read = (): ClawtrateState => {
+      const skipAction = Date.now() - ahead >= slot ? "skip" : "undo";
+      return stateOf([{ ...job, skipAction }], {
+        connection: { gatewayId: "engine", routineSkip: true },
+      });
+    };
+    const engine = { state: read(), asked: 0, error: null as string | null };
+    const bridge = {
+      info,
+      getState: () => engine.state,
+      subscribe: () => () => {},
+      send: () => new Promise(() => {}),
+      invoke: ({ type }: { type: string }) => {
+        if (type !== "refreshRoutines") return new Promise(() => {});
+        engine.asked += 1;
+        const { error, state } = engine;
+        engine.state =
+          error === null
+            ? read()
+            : { ...state, routines: { ...state.routines, status: "error", error } };
+        return Promise.resolve();
+      },
+    } as unknown as ClawtrateBridge;
+    const page = () =>
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(RoutinesView, {
+          state: engine.state,
+          owner: "engine",
+          nav: { ...ROUTINES_HOME, routine: job.id },
+          onNav: () => {},
+          onClose: () => {},
+          onOpenTask: () => {},
+          narrow: false,
+          phone: false,
+          reading: { shown: true, kept: new Set<string>(), read: () => {} },
+        }),
+      });
+    let tree!: Renderer;
+    await act(() => {
+      tree = create(page());
+    });
+    onTestFinished(() => act(() => tree.unmount()));
+    const button = (label: string) =>
+      tree.root.findAll(({ type, props }) => type === "button" && props.children === label)[0];
+    return {
+      engine,
+      button,
+      stale: () =>
+        tree.root.findAll(({ props }) => props["data-testid"] === "routines-stale").length > 0,
+      async pass(ms: number) {
+        for (let left = ms; left > 0; left -= TICK) {
+          await act(() => void vi.advanceTimersByTime(Math.min(left, TICK)));
+          await act(() => tree.update(page()));
+        }
+      },
+      async press(label: string) {
+        await act(() => (button(label)!.props.onClick as () => void)());
+        await act(() => tree.update(page()));
+      },
+    };
+  }
+
+  it("#6513: on a fast device clock, Undo gives way to Skip once the engine reaches the time", async () => {
+    const { engine, button, pass } = await open(slot - 1000, 5 * 60_000);
+    await pass(1000);
+    expect(button("Undo")).toBeDefined();
+    await pass(5 * 60_000 + TICK);
+    expect(button("Undo")).toBeUndefined();
+    expect(button("Skip next run")).toBeDefined();
+    expect(engine.asked).toBeLessThanOrEqual(14);
+  });
+
+  it("#6513: on a slow device clock, Undo gives way to Skip before the device reaches the time", async () => {
+    const { button, pass } = await open(slot - 6 * 60_000, -5 * 60_000);
+    expect(button("Undo")).toBeDefined();
+    await pass(60_000 + TICK);
+    expect(Date.now()).toBeLessThan(slot);
+    expect(button("Undo")).toBeUndefined();
+    expect(button("Skip next run")).toBeDefined();
+  });
+
+  it("#6513: a failed refresh says so with Try again, and nothing asks again until it is pressed", async () => {
+    const { engine, button, stale, pass, press } = await open(slot - 6 * 60_000, 0);
+    engine.error = "The engine didn't answer.";
+    await pass(TICK);
+    expect(stale()).toBe(true);
+    const { asked } = engine;
+    await pass(10 * TICK);
+    expect(engine.asked).toBe(asked);
+    engine.error = null;
+    await press("Try again");
+    expect(stale()).toBe(false);
+    expect(button("Undo")).toBeDefined();
+    const retried = engine.asked;
+    await pass(TICK);
+    expect(engine.asked).toBeGreaterThan(retried);
+  });
+});
+
 describe("the Routines page on the engine", () => {
   it("shows the list, its switches and New routine", () => {
     const engine = draw();
@@ -173,6 +284,69 @@ describe("the Routines page on the engine", () => {
       "Brought over runs on schedule: false",
     ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
+  });
+
+  it("only an owner can replace the pending skip when editing the schedule", () => {
+    const job = {
+      ...routine("garden", "Garden", true),
+      change: "latest",
+      skipAt: 100,
+      skipAction: "undo" as const,
+    };
+    const { connection } = stateOf([job], {
+      connection: { routineSkip: true, routineGuards: true },
+    });
+    const manager = { ...connection, scopes: ["read", "operate", "manage"] };
+    expect(skipGuard(manager, job)).toBeUndefined();
+    expect(skipGuard(connection, job)).toEqual({ ifChange: job.change });
+    expect(skipGuard(connection, { ...job, skipAction: "skip" })).toBeUndefined();
+  });
+
+  it("offers one skip or its Undo only to a manager on a current list of repeating routines", () => {
+    const connection = { gatewayId: "engine", routineSkip: true };
+    const job = { ...routine("garden", "Garden", true), skipAction: "skip" as const };
+    const nav = { routine: job.id };
+    const state = stateOf([job], { connection });
+    const show = (each: Routine) => view(stateOf([each], { connection }), nav);
+    expect(show(job)).toContain("Skip next run");
+    const pending = { ...job, skipAction: "undo" as const, skipAt: Date.now() - 60_000 };
+    const skipped = show(pending);
+    expect(skipped).toContain("Skipping");
+    expect(skipped).toContain(">Undo<");
+    expect(skipped).not.toContain("Skip next run");
+    expect(show({ ...pending, skipAction: "skip" })).toContain("Skipped");
+    const paused = show({ ...pending, enabled: false, nextRunAt: null });
+    expect(paused).toContain(">Undo<");
+    expect(paused).not.toContain("Skip next run");
+    for (const change of [
+      { enabled: false },
+      { nextRunAt: null },
+      { purpose: "brief" as const },
+      { schedule: { ...job.schedule, kind: "at" as const, at: new Date().toISOString() } },
+    ])
+      expect(show({ ...job, ...change })).not.toContain("Skip next run");
+    for (const change of [
+      { routineSkip: false },
+      { canManage: false },
+      { status: "disconnected" as const },
+      { hello: state.routines.listedOn + 1 },
+    ])
+      expect(view(stateOf([job], { connection: { ...connection, ...change } }), nav)).not.toContain(
+        "Skip next run",
+      );
+    state.routines.status = "error";
+    expect(view(state, nav)).not.toContain("Skip next run");
+  });
+
+  it("keeps the recorded hourly start in the editor after a skip and after Undo", () => {
+    vi.useFakeTimers({ now: new Date(2026, 6, 15, 9, 37) });
+    onTestFinished(() => void vi.useRealTimers());
+    const at = new Date(2026, 6, 15, 10).getTime();
+    const job = routine("garden", "Garden", true);
+    expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00 AM");
+    const after = editor({ ...job, nextRunAt: at + 3_600_000, skipAt: at, skipAction: "undo" });
+    expect(after).toContain("at 11:00 AM");
+    expect(after).toContain("Skipping");
   });
 
   it("leaves out a chosen bot's own check-ins", () => {

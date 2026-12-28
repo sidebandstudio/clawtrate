@@ -275,6 +275,20 @@
   color: var(--text-faint);
 }
 
+.r-view .r-next dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  overflow: visible;
+}
+
+.r-next [role="alert"] {
+  flex-basis: 100%;
+}
+
 .r-older {
   margin: var(--space-3) 4px 0;
 }
@@ -1766,6 +1780,16 @@
 }
 
 @container main (max-width: 520px) {
+  .r-view .facts > .r-next {
+    display: block;
+    padding-top: var(--space-2);
+  }
+
+  .r-view .r-next dd {
+    text-align: left;
+    justify-content: space-between;
+  }
+
   .r-view {
     --r-edge: 17px;
     --r-row: 72px;

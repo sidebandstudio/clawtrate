@@ -1,6 +1,7 @@
 import type { Bot, Routine } from "@clawtrate/core";
 import {
   fullWhen,
+  partsIn,
   routineZone,
   scheduleWords,
   viewerZone,
@@ -85,28 +86,46 @@ export function waitingSince(
 export const folderWaitWords = (since: string, bot: string) =>
   `Was due ${since}. It runs once ${bot}'s folder is back.`;
 
+export function runTimeWords(routine: Routine, at: number, now: number): string {
+  const timeZone = zoneOf(routine);
+  const time = fullWhen(at, now, timeZone);
+  // An hourly routine can run twice at the same wall time when the clocks go back.
+  const other = at === routine.skipAt ? routine.nextRunAt : routine.skipAt;
+  if (other == null || fullWhen(other, now, timeZone) !== time) return time;
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" })
+    .formatToParts(at)
+    .find((part) => part.type === "timeZoneName");
+  return offset ? `${time} (${offset.value})` : time;
+}
+
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {
   if (!routine.enabled) return "None while paused";
-  if (routine.nextRunAt !== null) return fullWhen(routine.nextRunAt, now, zoneOf(routine));
+  if (routine.nextRunAt !== null) return runTimeWords(routine, routine.nextRunAt, now);
   return routine.schedule.kind === "at" && routine.lastRunAt !== null
     ? "None: it ran once and is done"
     : "None scheduled";
 }
 
 /** The time zone note below Next run in the routine's detail. */
-export function nextRunZoneWords(routine: Routine, now: number, on?: string): string | null {
-  const at = routine.nextRunAt;
-  if (at === null || !routine.enabled) return null;
+export function nextRunZoneWords(
+  routine: Routine,
+  now: number,
+  on?: string,
+  at = routine.enabled ? routine.nextRunAt : null,
+): string | null {
+  if (at === null) return null;
   const tz = routineZone(routine.schedule);
   if (!tz)
     return routine.schedule.kind === "cron"
       ? `Your time. The schedule itself runs in ${on ?? "the gateway"}'s time zone.`
       : "Your time";
-  const yours = when(at, now, viewerZone());
-  return when(at, now, tz) === yours
-    ? `${zoneCity(tz)} time`
-    : `${yours.replace(/^\S+ /u, "")} your time`;
+  const viewer = viewerZone();
+  const yours = when(at, now, viewer);
+  if (when(at, now, tz) === yours) return `${zoneCity(tz)} time`;
+  if (routine.skipAt !== undefined && partsIn(at, tz).day !== partsIn(at, viewer).day)
+    return `${yours} your time`;
+  return `${yours.replace(/^.*?(\d{1,2}:\d{2}\s[AP]M)$/u, "$1")} your time`;
 }
 
 export function omittedWords(omitted: number, on?: string): string {

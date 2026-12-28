@@ -8,6 +8,7 @@ import {
   gatewayStamp,
   sameStamp,
   sameSchedule,
+  type BridgeCommand,
   type ConnectionState,
   type Routine,
   type RoutineRunNow,
@@ -19,7 +20,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
-import { draftOf } from "./draft.ts";
+import { draftOf, skipGuard } from "./draft.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
@@ -327,6 +328,48 @@ export function SwitchNoteLine({ note }: { note: string | undefined }) {
   );
 }
 
+export function SkipRun({
+  command,
+}: {
+  command: Extract<BridgeCommand, { type: "setRoutineSkip" }>;
+}) {
+  const bridge = useBridge();
+  const [pending, setPending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const send = async () => {
+    if (pending) return;
+    setPending(true);
+    setNote(null);
+    try {
+      const result = await bridge.invoke(command);
+      setNote(switchNote(command.skip ? "skip this run" : "undo the skip", result));
+      if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
+    } catch (error) {
+      setNote(`Not confirmed. ${errorText(error)}`);
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        aria-disabled={pending}
+        onClick={() => void send()}
+      >
+        {command.skip ? "Skip next run" : UNDO}
+      </button>
+      {note && (
+        <span className="r-hint" role="alert">
+          {note}
+        </span>
+      )}
+    </>
+  );
+}
+
 /** The delete confirmation (F-352): it says what deleting loses, and keeps the reason if it fails. */
 export function DeleteRoutine({
   routine,
@@ -590,6 +633,8 @@ function ZoneDialog({
   const tz = zone === "auto" ? viewerZone() : zone;
   const willChange = (routine: Routine) => zoned(routine) && routine.schedule.tz !== tz;
   const changes = shown.filter(willChange);
+  const skipping = changes.filter((each) => each.skipAction === "undo");
+  const undoFirst = skipping.some((each) => !skipGuard(connection, each));
   const left = shown.filter((each) => !zoned(each));
   const settle = async (previous: ZoneResult) => {
     const { pending, changed: alreadyChanged, notes: existingNotes } = previous;
@@ -665,7 +710,15 @@ function ZoneDialog({
     const next = fresh.filter(willChange);
     if (
       next.length !== changes.length ||
-      next.some((job) => !changes.some((each) => each.id === job.id))
+      next.some(
+        (job) =>
+          !changes.some(
+            (each) =>
+              each.id === job.id &&
+              each.skipAt === job.skipAt &&
+              (job.skipAt === undefined || job.change === each.change),
+          ),
+      )
     ) {
       setShown(fresh);
       setReconfirm(true);
@@ -686,6 +739,7 @@ function ZoneDialog({
           original,
           edit: { ...original, schedule },
           expected: { ...original, updatedAt: routine.updatedAt },
+          ...skipGuard(connection, routine),
           stamp,
         });
         if (answer.status === "saved") outcome.changed.push(routine.name);
@@ -766,6 +820,13 @@ function ZoneDialog({
               onChoose={setZone}
             />
           </div>
+          {skipping.length > 0 && (
+            <p className="r-hint">
+              {undoFirst
+                ? "Undo the skips before changing the time zone of these routines."
+                : "Changing the time zone clears any skips on these routines."}
+            </p>
+          )}
           <p className="r-hint">
             {changes.length > 0
               ? `Changes ${changes.map((each) => each.name).join(", ")}.`
@@ -818,7 +879,7 @@ function ZoneDialog({
                 className="button"
                 data-variant="primary"
                 // Only on the gateway the dialog opened on, confirmed: its routines are named in the write.
-                disabled={busy || changes.length === 0 || !here}
+                disabled={busy || changes.length === 0 || undoFirst || !here}
                 onClick={() => void save()}
               >
                 {busy ? "Saving…" : "Save"}

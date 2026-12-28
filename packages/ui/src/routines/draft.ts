@@ -7,6 +7,7 @@ import {
   changedFields,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   utf8Bytes,
+  type ConnectionState,
   type Routine,
   type RoutineFields,
   type RoutineSchedule,
@@ -28,6 +29,14 @@ const DAY = 24 * HOUR;
 /** Clawtrate's floor (F-195); the gateway itself takes a one-second interval. */
 export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
+
+/** Only the owner can replace a skip, and only the version the schedule preview showed. */
+export function skipGuard(connection: ConnectionState, routine: Routine) {
+  if (routine.skipAction !== "undo" || !routine.change) return;
+  if (!connection.routineSkip || !connection.routineGuards) return;
+  if (connection.scopes.includes("owner") || connection.ownersDevice)
+    return { ifChange: routine.change };
+}
 
 export type WhenKind = "daily" | "weekdays" | "weekly" | "days" | "every" | "once";
 
@@ -620,11 +629,11 @@ export function nextRunLine(
   draft: Draft,
   now: number,
   on: string,
+  next = nextRuns(draft, now)[0],
 ): { text: string; hasNext: boolean } {
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
-  const [next] = nextRuns(draft, now);
   if (next === undefined) return schedulePreview(draft, now, on);
   const zone = schedule.kind === "every" ? viewer : tz;
   const day = new Intl.DateTimeFormat("en-US", {

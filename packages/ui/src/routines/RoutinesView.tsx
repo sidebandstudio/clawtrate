@@ -11,6 +11,7 @@ import type { RoutinesMode, RoutinesNav } from "./nav.ts";
 export { ROUTINES_HOME, type RoutinesMode, type RoutinesNav } from "./nav.ts";
 import {
   botMainConversationKey,
+  gatewayStamp,
   listedBots,
   type Bot,
   type ClawtrateState,
@@ -42,11 +43,13 @@ import {
   routineEntries,
   RunAtLimit,
   RunNoteLine,
+  SkipRun,
   SwitchNoteLine,
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
 import { Editor, type EditorTarget } from "./Editor.tsx";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -97,6 +100,7 @@ import {
   omittedWords,
   ROUTINE_SAID,
   ROUTINES_EMPTY,
+  runTimeWords,
   scheduleLine,
   UNDO,
   waitingSince,
@@ -111,15 +115,6 @@ import "./routines.css";
 const isRun = (run: RoutinesNav["run"]): run is RoutineRun => run !== null && "jobId" in run;
 
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
-
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 /** On the engine, a routine its own bot made says so; a person's or an import's says nothing. */
 const madeWords = (routine: Routine, bot: string) =>
@@ -303,6 +298,7 @@ function Page({
   onOpenTask,
   on,
   oneTask,
+  skipRun,
   folderWait,
   unread,
   oldRuns,
@@ -319,6 +315,7 @@ function Page({
   on: string;
   /** Where a routine that runs in one task runs (`OneTask`). */
   oneTask: ReactNode;
+  skipRun: ReactNode;
   /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
   folderWait: ReactNode;
   /** That nobody opened its last runs, with what to do about it (`UnreadRunsLine`). */
@@ -364,6 +361,9 @@ function Page({
   const viewer = viewerZone();
   const { workMachines } = useClawtrateState();
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
+  const { skipAt } = routine;
+  const skipping = routine.skipAction === "undo";
+  const skipZone = skipAt === undefined ? null : nextRunZoneWords(routine, now, on, skipAt);
   return (
     <>
       {folderWait ?? (
@@ -423,12 +423,30 @@ function Page({
               <dd>{zoneCity(tz)}</dd>
             </div>
           )}
+          {skipAt !== undefined && (
+            <div key={skipping ? "action" : "skipped"} className="r-next">
+              <dt>{skipping ? "Skipping" : "Skipped"}</dt>
+              <dd>
+                <span>
+                  {runTimeWords(routine, skipAt, now)}
+                  {skipZone && <small>{skipZone}</small>}
+                </span>
+                {skipping && skipRun}
+              </dd>
+            </div>
+          )}
           {!folderWait && (
-            <div>
+            <div
+              key={skipping ? "following" : "action"}
+              className={skipRun || skipAt !== undefined ? "r-next" : undefined}
+            >
               <dt>Next run</dt>
-              <dd data-testid="routine-next">
-                {nextRunWords(routine, now)}
-                {nextZone && <small>{nextZone}</small>}
+              <dd>
+                <span data-testid="routine-next" aria-live="polite">
+                  {nextRunWords(routine, now)}
+                  {nextZone && <small>{nextZone}</small>}
+                </span>
+                {!skipping && skipRun}
               </dd>
             </div>
           )}
@@ -797,7 +815,6 @@ export function RoutinesView({
   /** Told whether the open editor holds changes that aren't saved. */
   onUnsaved?: (unsaved: boolean) => void;
 }) {
-  const now = useNow();
   const bridge = useBridge();
   const { routines: store, bots } = state;
   // The machine the routines run on.
@@ -818,6 +835,7 @@ export function RoutinesView({
   const routine = nav.routine
     ? [...store.routines, ...fromBot].find((each) => each.id === nav.routine)
     : undefined;
+  const now = useNowUntil([routine?.skipAt, routine?.nextRunAt]);
   const bot = routine ? ownerOf(bots, routine.botId) : undefined;
   // A rail row names its run by when it started; once the routine's runs have it, it is bound.
   const named = nav.run !== null && !isRun(nav.run) ? nav.run.runAt : null;
@@ -900,6 +918,17 @@ export function RoutinesView({
       : store.routines.filter((each) => nav.bot === null || each.botId === nav.bot);
   const count = listed.length;
   const refresh = () => void bridge.invoke({ type: "refreshRoutines" });
+  const stale = store.status === "error" && store.routines.length > 0 && (
+    <Note tone="warn" testId="routines-stale">
+      <p>
+        <strong>Couldn&apos;t refresh routines.</strong> {store.error} What is shown may be out of
+        date.
+      </p>
+      <button type="button" className="button" data-size="sm" onClick={refresh}>
+        Try again
+      </button>
+    </Note>
+  );
   const botOptions = owners(bots, [...store.routines, ...fromBot]);
   // A filtered bot that leaves the gateway's list and has no remaining routines clears the filter.
   // Over a capped list, only the bot's own read can say it has none.
@@ -1085,6 +1114,43 @@ export function RoutinesView({
   }
   const live = shown && !deleted ? shown.routine : null;
   const waits = live && shown ? waitingSince(live, shown.bot, now) : null;
+  const { connection } = state;
+  const skipping = routine?.skipAction === "undo";
+  const slot = skipping ? routine.skipAt : routine?.nextRunAt;
+  // Only the engine's clock can retire Skip and Undo, and it can be ahead of this one or behind:
+  // ask each time `now` moves, every 30 seconds. After a failed read, Try again or a reconnect does.
+  const recheck =
+    connection.status === "connected" && store.status === "loaded" && routine?.skipAction
+      ? now
+      : null;
+  useEffect(() => {
+    if (recheck !== null) void bridge.invoke({ type: "refreshRoutines" });
+  }, [bridge, recheck, routine?.id]);
+  const skipRun = fromOwner &&
+    admin &&
+    connection.routineSkip &&
+    store.status === "loaded" &&
+    store.listedOn === connection.hello &&
+    routine &&
+    (routine.enabled || skipping) &&
+    !deleted &&
+    routine.purpose !== "brief" &&
+    (routine.schedule.kind === "every" || routine.schedule.kind === "cron") &&
+    routine.skipAction &&
+    slot != null && (
+      <SkipRun
+        key={JSON.stringify([listKey, routine.id])}
+        command={{
+          type: "setRoutineSkip",
+          id: routine.id,
+          slot,
+          skip: !skipping,
+          ifChange: routine.change ?? null,
+          listedOn: store.listedOn,
+          stamp: gatewayStamp(connection),
+        }}
+      />
+    );
   const openMain = (botId: string) =>
     onOpenTask(botId, botMainConversationKey(botId, state.tasksByBot[botId]));
   // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
@@ -1328,11 +1394,13 @@ export function RoutinesView({
             )
           ) : (
             <>
+              {stale}
               {live && <SwitchNoteLine note={actions.notes[live.id]} />}
               {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               <Page
                 routine={shown.routine}
+                skipRun={skipRun}
                 runs={runs}
                 onRetry={retryRuns}
                 older={older}
@@ -1429,17 +1497,7 @@ export function RoutinesView({
                 </p>
               </Note>
             )}
-            {store.status === "error" && store.routines.length > 0 && (
-              <Note tone="warn" testId="routines-stale">
-                <p>
-                  <strong>Couldn&apos;t refresh routines.</strong> {store.error} What is shown may
-                  be out of date.
-                </p>
-                <button type="button" className="button" data-size="sm" onClick={refresh}>
-                  Try again
-                </button>
-              </Note>
-            )}
+            {stale}
             {store.status === "error" && store.routines.length === 0 ? (
               <div className="work-empty r-empty" data-testid="routines-error">
                 <p className="work-empty-title">Couldn&apos;t load routines.</p>
