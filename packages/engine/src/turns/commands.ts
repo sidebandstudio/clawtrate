@@ -92,6 +92,7 @@ import {
   type RequestAction,
   isReaction,
   type TaskLine,
+  runReport,
   folderAsksEachText,
   folderSettingsOffText,
   folderToolsOffText,
@@ -2137,10 +2138,15 @@ const RUNNER: Record<string, Decider> = {
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
-    const { usage, ranModel } = command.payload;
+    const { usage, ranModel, ranEffort } = command.payload;
+    const report =
+      turn.handed && failureKind !== "model-refused" ? runReport(ranModel, ranEffort) : {};
     if (command.payload.delegated && status === "finished") {
       // Its program was ended as the task it started took over, so its last call may be cut.
-      const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
+      const events = finishedDelegation(state, turn, {
+        ...runUsed(state, turn, usage, false, ranModel),
+        ...report,
+      });
       if (events) {
         const delegated = { events, effects: [] };
         restoreSteers(state, turn, newId, delegated);
@@ -2220,6 +2226,7 @@ const RUNNER: Record<string, Decider> = {
             ...reply,
             handed: turn.handed,
             ...runUsed(state, turn, usage, status === "finished", ranModel),
+            ...report,
           },
         },
         ...(status === "finished" ? [] : waitsLeft(state, turn)),
@@ -3063,7 +3070,7 @@ function requeued(
 function finishedDelegation(
   state: StateView,
   turn: Turn,
-  used: { used?: RunUsed } = {},
+  used: { used?: RunUsed } & Pick<Turn, "ranModel" | "ranEffort"> = {},
 ): NewEvent[] | undefined {
   if (turn.status !== "running" || turn.stopRequested) return undefined;
   const started = state.delegation(turn.id);

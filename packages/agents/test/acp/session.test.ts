@@ -612,6 +612,24 @@ describe("a setting taken only when the agent confirms it", () => {
     return (ended as TurnEndedEvent & { failure: { kind: string; message: string } }).failure;
   }
 
+  it("#6491: a prompt keeps the effort in force when sent, even after a later update", async () => {
+    const options = [...CONFIG, EFFORT];
+    const acp = new ScriptedAcp()
+      .on("session/new", (call) => call.answer({ sessionId: SESSION, configOptions: options }))
+      .on("session/set_config_option", (call) =>
+        call.answer({ configOptions: withValues({ effort: "high" }, options) }),
+      );
+    const { session, heard } = await open(acp);
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/small", "high") });
+    const prompt = await acp.next("session/prompt");
+    acp.update({ sessionUpdate: "config_option_update", configOptions: options });
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    expect(heard.of("turn_settings")).toEqual([
+      { type: "turn_settings", turnId: "t1", model: "local/small", effort: "high" },
+    ]);
+  });
+
   it("is refused when the agent's answer confirms nothing", async () => {
     const acp = new ScriptedAcp().on("session/set_config_option", (call) => call.answer({}));
     expect(await refused(acp, choose("local/large"))).toEqual({

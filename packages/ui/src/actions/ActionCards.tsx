@@ -1143,6 +1143,7 @@ export function RunLineView({
   runId,
   line,
   model,
+  reportedEffort,
   children,
   fold = false,
   single,
@@ -1150,6 +1151,7 @@ export function RunLineView({
   runId: string;
   line: RunLine;
   model: string | null;
+  reportedEffort?: string | null | undefined;
   /**
    * The run called a Clawtrate tool: the line is its fold, the actions and the time it worked in a
    * pill with the chevron (the count from the second action), opening to the run's actions.
@@ -1162,7 +1164,6 @@ export function RunLineView({
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
-  const record = recordOf(env, runId, model);
   const named = [
     line.label,
     actionWords.RUN_LINE.actions(line.actions),
@@ -1184,7 +1185,6 @@ export function RunLineView({
     <summary
       className="event-line tool-fold"
       data-single=""
-      title={record || undefined}
       aria-label={[`${row.object} · Clawtrate`, time, ...line.problems].filter(Boolean).join(" · ")}
     >
       <ClawtrateMark hidden />
@@ -1198,7 +1198,6 @@ export function RunLineView({
   ) : fold ? (
     <summary
       className="event-line tool-fold"
-      title={record || undefined}
       aria-label={[
         `${line.actions} ${line.actions === 1 ? "action" : "actions"}`,
         time,
@@ -1230,7 +1229,7 @@ export function RunLineView({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       {summary ?? (
-        <summary className="event-line" title={record || undefined} aria-label={named}>
+        <summary className="event-line" aria-label={named}>
           <span className="run-label">{line.label}</span>
           <span aria-hidden="true">·</span>
           <span className="run-count">
@@ -1252,21 +1251,33 @@ export function RunLineView({
         </summary>
       )}
       {children && <div className="run-actions">{children}</div>}
-      <RunRecord runId={runId} model={model} />
+      <RunRecord runId={runId} model={model} reportedEffort={reportedEffort} />
     </details>
   );
 }
 
-/** The model a run ran on, with the effort it asked for. */
-function recordOf(env: ActionEnv, runId: string, model: string | null) {
+/** Older transcripts keep the effort the task asked for separately. */
+function legacyRecordOf(env: ActionEnv, runId: string, model: string | null) {
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
   return model && actionWords.RUN_LINE.record(model, effort);
 }
 
 /** What an opened run line ends with: the run's model and effort, and its id to copy. */
-export function RunRecord({ runId, model }: { runId: string; model: string | null }) {
-  const record = recordOf(useActionEnv(), runId, model);
+export function RunRecord({
+  runId,
+  model,
+  reportedEffort,
+}: {
+  runId: string;
+  model: string | null;
+  reportedEffort?: string | null | undefined;
+}) {
+  const env = useActionEnv();
+  const record =
+    reportedEffort === undefined
+      ? legacyRecordOf(env, runId, model)
+      : [model, reportedEffort && `${reportedEffort} effort`].filter(Boolean).join(" · ");
   return (
     // The id is copied whole and kept on the line for what reads it, never drawn.
     <p className="run-record" data-run-id={runId}>

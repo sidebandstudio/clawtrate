@@ -12,7 +12,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { scriptFor, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
@@ -20,6 +20,7 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type ScriptStep,
+  type ScriptedAgentOptions,
   type TurnInput,
 } from "../packages/agents/src/index.ts";
 import { startEngine, type Engine } from "../packages/engine/src/index.ts";
@@ -524,6 +525,8 @@ export type ScriptEngineOptions = {
   canSteer?: boolean;
   /** How its agent names a task; without it, it has none and names nothing. */
   nameTask?: (text: string) => string;
+  /** The model and effort its agent reports it runs on; without it, it reports none. */
+  ran?: ScriptedAgentOptions["ran"];
 };
 
 export async function startScriptEngine(options: ScriptEngineOptions = {}): Promise<ScriptEngine> {
@@ -538,13 +541,16 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
     options.nameTask === undefined
       ? {}
       : { nameTask: async ({ text }: { text: string }) => options.nameTask!(text) };
+  // An agent's report comes with its session's id.
+  const reporting = () =>
+    options.ran === undefined ? {} : { sessionId: randomUUID(), ran: options.ran };
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [], ...capabilities }).capabilities(),
     ...naming,
     async openSession(input) {
       const script: ScriptStep[][] = [];
-      const agent = new ScriptedAgent({ turns: script, clock, ...capabilities });
+      const agent = new ScriptedAgent({ turns: script, clock, ...capabilities, ...reporting() });
       const session = await agent.openSession(input);
       const asks = input?.permissionMode === "ask";
       return {

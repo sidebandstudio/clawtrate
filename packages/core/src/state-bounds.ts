@@ -715,6 +715,7 @@ export const RUN: Bound = flagged<Run>()({
   anchorItemId: ID,
   phase: NAME,
   model: NAME,
+  reportedEffort: text(9), // The longest level, "minimal", with its quotes.
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,

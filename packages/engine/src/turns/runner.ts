@@ -133,7 +133,12 @@ import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
-import { personCanSendAgain, stoppedUnsaidLine, whyNotRunnable } from "./commands.ts";
+import {
+  personCanSendAgain,
+  runsWithoutModel,
+  stoppedUnsaidLine,
+  whyNotRunnable,
+} from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -1126,8 +1131,8 @@ interface Held {
   readonly session: AgentSession;
   /** Why its program ended by itself, once it has. */
   over?: TurnFailure;
-  /** The model the program said this session runs on, once it said one. */
-  ranModel?: string;
+  /** What the program reported for this session, until a turn overrides it. */
+  report?: { agentSessionId: string; model?: string; effort?: string };
   /**
    * Opened for one turn that only answers (`BotSetup.onlyAnswers`): the empty folder made for it,
    * which goes with it. Nothing it says of itself is the bot's or the task's.
@@ -1260,6 +1265,8 @@ interface Running {
   /** Makes each report's command id. */
   count: number;
   session?: Held;
+  /** Confirmed for this prompt only, after any settings changed. */
+  settings?: Extract<AgentEvent, { type: "turn_settings" }>;
   /** The agent said it started: from then on it can be stopped or steered. */
   started: boolean;
   /** The agent has answered: its subscription is in use. */
@@ -1935,6 +1942,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     markProgress(turn, turn.answer.end(), false);
+    // ACP applies its settings after opening. Its startup model is never a prompt report,
+    // including on an older machine that sends no turn settings.
+    const { session } = turn;
+    const { model: ranModel, effort: ranEffort } = turn.settings ?? session?.report ?? {};
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", {
       ...(linked && reply),
@@ -1943,10 +1954,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(turn.delegated && { delegated: true }),
       ...(turn.replyBack && { answerIds: turn.answer.ids }),
       ...(turn.usage.size > 0 && { usage: [...turn.usage.values()] }),
-      ...(turn.session?.ranModel !== undefined && { ranModel: turn.session.ranModel }),
+      ...(ranModel !== undefined && { ranModel }),
+      ...(ranEffort !== undefined && { ranEffort }),
     });
     // A skill the agent wrote in one program's place gets its link in the other's.
-    const { session } = turn;
     const here = session !== undefined && session.machine === undefined;
     if (here && session.ownFolder === undefined) void linkFor(turn, session.botId);
     sayLearned(turn);
@@ -2057,6 +2068,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.answer.heard();
     // As before its session opened: a Stop, a steer or its machine's going finds it so.
     delete turn.session;
+    delete turn.settings;
     delete turn.told;
     delete turn.tellsText;
     turn.started = false;
@@ -2528,6 +2540,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
+    // A replacement can keep the same conversation id. Forget both fields even if
+    // the new program says nothing, including for a session that only answers.
+    if (
+      event.retired ||
+      event.conversationGone ||
+      (event.agentSessionId !== undefined && event.agentSessionId !== held.report?.agentSessionId)
+    ) {
+      delete held.report;
+      const turn = active.get(taskId);
+      if (turn?.session === held) delete turn.settings;
+    }
     if (event.status === "closed") {
       if (sessions.get(taskId) === held) {
         held.over = event.failure ?? { kind: "process_ended" };
@@ -2566,15 +2589,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
-    if (held.ownFolder !== undefined) {
-      // Of what such a session says of itself, only the model is kept, with what its run used.
-      if (event.model !== undefined) held.ranModel = event.model;
-      return;
-    }
     if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
     // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
-    if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
+    if (
+      held.ownFolder === undefined &&
+      held.home !== confirmedOn(held.subscription, held.home !== null)
+    )
+      return;
+    const { model, effort, tier } = event;
+    // Agents that require a model confirm it separately for each prompt. Their opening
+    // settings still describe the session, even when the prompt runs on something else.
+    const report = (held.report ??= { agentSessionId: id });
+    if (!isKnown(held.agent) || runsWithoutModel(held.agent)) {
+      if (model !== undefined) report.model = model;
+      if (effort !== undefined) report.effort = effort;
+    }
+    if (held.ownFolder !== undefined) return;
     // The same session again tells only of a model: Claude Code says the one that answered with
     // its first reply. One report a session carries a model, whichever process says it first, so
     // the record keeps one through resumes and restarts.
@@ -2588,9 +2619,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (isNew && held.carries && !held.tookHistory) {
       commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
     }
-    const { model, effort, tier } = event;
-    // What a run on its agent's default model ran on, for its use; said once a session.
-    if (model !== undefined) held.ranModel = model;
     const key =
       model === undefined
         ? `session:${taskId}:${held.subscription}:${id}`
@@ -2782,6 +2810,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
+    if (event.type === "turn_settings") {
+      turn.settings = event;
+      return;
+    }
     if (event.type === "loading") return loading?.set(taskId, event.loading);
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
@@ -3752,6 +3784,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
       if (opened === undefined) return finish(turn, "stopped");
       const held = (turn.session = opened);
+      // A turn can override the session without reopening it. Its old report no longer applies.
+      if (choice.model !== held.choice.model) delete held.report;
+      if (held.report && choice.effort !== undefined && choice.effort !== held.report.effort)
+        delete held.report.effort;
       const work = record.view((state) => state.workOf(message.id));
       if (calledOff(turn, task.id) || work?.holds === false) return finish(turn, "stopped");
       // Its program ended as it opened, before this turn held it: it was given nothing.

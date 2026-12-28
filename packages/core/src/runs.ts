@@ -589,6 +589,8 @@ export type Run = {
   /** Latest preparation phase from `chat` status or `agent` run_status events. */
   phase: string | null;
   model: string | null;
+  /** An engine run's own effort. Null when the program gave none, absent on legacy runs. */
+  reportedEffort?: string | null;
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */
