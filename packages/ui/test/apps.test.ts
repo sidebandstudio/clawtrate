@@ -1,7 +1,7 @@
 import type { AppSummary, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { appTask, keptApps, railApps } from "../src/apps/nav.ts";
-import { deleteBody } from "../src/apps/words.ts";
+import { activityValue, deleteBody, entryFacts } from "../src/apps/words.ts";
 
 const app = (name: string, rest: Partial<AppSummary> = {}): AppSummary => ({
   id: name,
@@ -79,4 +79,16 @@ it("#6634: Delete says how many entries go, and says so without a number it coul
   expect(deleteBody(1)).toBe("Its 1 entry goes for good after 30 days.");
   expect(deleteBody(0)).toBe("It holds no entries. It goes for good after 30 days.");
   expect(deleteBody(null)).toBe("What you keep in it goes for good after 30 days.");
+});
+
+it("#6634: the activity uses local days, choice words and yes or no for the app’s fields", () => {
+  expect(activityValue("date", "2019-01-02")).toBe("Jan 2, 2019");
+  expect(activityValue("yesno", false)).toBe("No");
+  expect(activityValue("number", null)).toBe("Empty");
+  expect(
+    entryFacts([
+      { label: "Side", type: "choice", value: "Right" },
+      { label: "Done", type: "yesno", value: true },
+    ]),
+  ).toBe("Side Right · Done Yes");
 });

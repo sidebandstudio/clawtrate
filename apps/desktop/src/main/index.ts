@@ -4,6 +4,7 @@ import {
   appExportParts,
   isAppKey,
   batchSnapshots,
+  type BridgeCommand,
   type BridgeSession,
   diffState,
   parseBridgeCommand,
@@ -1733,6 +1734,8 @@ async function startInterface(): Promise<void> {
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
+  const applyCommand = <C extends BridgeCommand>(session: BridgeSession, command: C) =>
+    sendsGoing.follow(command, session.apply(command));
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
     const command = parseBridgeCommand(raw);
     // The files a page added are this app's to keep or let go, whichever computer is in use by now.
@@ -1828,7 +1831,7 @@ async function startInterface(): Promise<void> {
       return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
-    return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
+    return applyCommand(session, command).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
@@ -1891,7 +1894,7 @@ async function startInterface(): Promise<void> {
           size: null,
           async *pieces() {
             const parts = appExportParts(collection, (after) =>
-              session.apply({ ...command, ...(after !== undefined && { after }) }),
+              applyCommand(session, { ...command, ...(after !== undefined && { after }) }),
             );
             for await (const part of parts) yield Buffer.from(part);
           },
