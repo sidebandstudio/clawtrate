@@ -3279,8 +3279,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (pending.size > 0 || bufferedAmount(socket) >= FOLLOW_BELOW_BYTES)
     ) {
       if (waiting.length >= MAX_PENDING_PER_TASK) return void socket.terminate();
-      // A cursor beyond the record now must not skip events committed while it waits.
-      if (frame.after !== undefined && frame.after > record.sequence) delete frame.after;
+      // A cursor beyond the record now must not skip events committed while it waits. The engine's
+      // own follow takes the place of events still queued, so the app loads the chat afresh.
+      if (frame.own || (frame.after !== undefined && frame.after > record.sequence))
+        delete frame.after;
       // A reload must get its answer before any more events, even if it already had a cursor.
       waiting.push(frame);
       connection.tasks.set(taskId, waiting);

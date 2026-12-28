@@ -71,6 +71,7 @@ import {
   excerptWithoutOwn,
   hiddenIn,
   runningTurn,
+  saysItWaits,
   shownQuotes,
   shownRecord,
   newestRun,
@@ -973,9 +974,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const followFrame = (taskId: string): ClientFrame => {
     unanswered.set(taskId, (unanswered.get(taskId) ?? 0) + 1);
     const held = records.get(taskId);
-    return held === undefined
+    return held === undefined || saysItWaits(held)
       ? { t: "follow", stream: "task", taskId }
-      : { t: "follow", stream: "task", taskId, after: held.resumeAt ?? held.sequence };
+      : { t: "follow", stream: "task", taskId, after: held.sequence };
   };
 
   /** `long`: what the socket has brought so far of a frame that comes in pieces. */

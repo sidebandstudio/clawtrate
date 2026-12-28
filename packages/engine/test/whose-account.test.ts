@@ -500,8 +500,6 @@ it.each(["drops right after the answer", "stays while the run goes on"])(
     const settled = {
       t: "task.snapshot",
       requests: [{ status: "answered", prompt: "Robin was asked about an email." }],
-      // The older pages the app has loaded stay.
-      upToDate: true,
     };
     if (what.startsWith("drops")) {
       kit.socket.close();
@@ -512,7 +510,11 @@ it.each(["drops right after the answer", "stays while the run goes on"])(
       kit = await s.enter("kit");
       const after = events.at(-1)?.sequence ?? sequence;
       kit.send({ t: "follow", stream: "task", taskId, after });
-      expect(await until(kit, (frame) => frame.taskId === taskId)).toMatchObject(settled);
+      expect(await until(kit, (frame) => frame.taskId === taskId)).toMatchObject({
+        ...settled,
+        // The older pages the app has loaded stay.
+        upToDate: true,
+      });
       return;
     }
     s.ok("turn.message", { turnId, messageId: "reply", text: "Sent.", status: "whole" });
@@ -527,6 +529,45 @@ it.each(["drops right after the answer", "stays while the run goes on"])(
     expect(more).toEqual([]);
   },
 );
+
+it("#5913: a reaction to an older message reaches an app from before settledPrompt whose chat waits when an account card is answered", async () => {
+  let blocked = false;
+  let line: WebSocket | undefined;
+  const waiting = (socket: WebSocket) => {
+    line = socket;
+    return blocked ? 1024 * 1024 : 0;
+  };
+  const s = await setup({ waiting });
+  const { taskId, turnId } = s;
+  for (let i = 0; i < 101; i++)
+    s.ok("turn.message", { turnId, messageId: `reply-${i}`, text: "Hi", status: "whole" });
+  s.asksEmail("mail");
+  const other = String(s.ok("task.create", { botId: "bot-1" }).events[0]!.taskId);
+  const kit = await s.enter("kit");
+  await chatOf(kit, taskId);
+  const seen = kit.texts.length;
+  blocked = true;
+  kit.send({ t: "follow", stream: "task", taskId: other });
+  await new Promise((resolve) => line!.once("message", resolve));
+  s.ok(
+    "message.react",
+    { messageId: "reply-0", emoji: "\u{1f44d}" },
+    { allowed: "owner", owner: true },
+  );
+  s.answers("mail", "send", { digest: DIGEST });
+  blocked = false;
+  (line as unknown as { _socket: Socket })._socket.emit("drain");
+  await caughtUp(kit);
+  const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+  const frames = sent.filter((frame) => frame.taskId === taskId);
+  const told = frames.some(({ events }) =>
+    ((events ?? []) as Frame[]).some(({ kind }) => kind === "message.reacted"),
+  );
+  const chat = frames.findLast(({ t }) => t === "task.snapshot")!;
+  expect(chat.requests).toMatchObject([{ prompt: "Robin was asked about an email." }]);
+  // Told of it, or told to load the older pages again, which have it.
+  expect(told || chat.upToDate !== true).toBe(true);
+});
 
 it.each(["sent", "not-sent", "unconfirmed"] as const)(
   "#3617: with a team, everyone else who has the chat open is told that an email is being sent and then that it ended %s, and is sent the chat anew only for the answer",

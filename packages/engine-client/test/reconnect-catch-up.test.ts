@@ -317,7 +317,29 @@ describe("a followed task after the engine connection comes back", () => {
     },
   );
 
-  it("#5913: after an older engine's answer, each reconnect asks from before it until the settled words come", async () => {
+  it("#5913: a settled card for a device's name leaves someone else's chat to follow from its cursor", async () => {
+    const it = setUp();
+    await it.connect();
+    it.welcome("engine-1");
+    it.give(shell);
+    it.client.follow("t1");
+    const requestId = "tool-setting:device-name:phone:1";
+    const card = {
+      ...{ id: requestId, turnId: "run", taskId: "t1", kind: "approval", status: "open" },
+      ...{ prompt: "Rename the phone?", options: [], createdAt: 1 },
+      ...{ byOwner: true, you: { answer: false, decline: true, team: true } },
+    };
+    it.give({ ...snapshot, requests: [card] });
+    const payload = { turnId: "run", requestId, answer: { optionId: "allow_once" } };
+    const answer = { kind: "request.answered", taskId: "t1", sequence: 4, occurredAt: 4, payload };
+    it.give({ t: "task.events", taskId: "t1", events: [answer] });
+    it.client.suspend();
+    await it.connect();
+    it.welcome("engine-1");
+    expect(it.lastFollow()).toMatchObject({ taskId: "t1", after: 4 });
+  });
+
+  it("#5913: after an older engine's answer, each reconnect loads the chat afresh until the settled words come", async () => {
     const it = setUp();
     await it.connect();
     it.welcome("engine-1");
@@ -332,18 +354,16 @@ describe("a followed task after the engine connection comes back", () => {
     const payload = { turnId: "run", requestId: "card", answer: { optionId: "decline" } };
     const answer = { kind: "request.answered", taskId: "t1", sequence: 4, occurredAt: 4, payload };
     const later = { ...answer, kind: "task.pinned", sequence: 5, payload: { pinned: true } };
-    const events = { t: "task.events", taskId: "t1", events: [answer, later] };
-    it.give(events);
-    for (const _ of ["the first drop", "a drop between the events and the chat"]) {
+    it.give({ t: "task.events", taskId: "t1", events: [answer, later] });
+    for (const _ of ["the first drop", "a drop before the chat comes"]) {
       it.client.suspend();
       await it.connect();
       it.welcome("engine-1");
-      expect(it.lastFollow()).toMatchObject({ taskId: "t1", after: 3 });
-      it.give(events);
+      expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
     }
     const { byOwner: _byOwner, you: _you, ...rest } = card;
     const settled = { ...rest, status: "answered", prompt: "The owner was asked about an email." };
-    it.give({ ...snapshot, sequence: 5, requests: [settled], upToDate: true });
+    it.give({ ...snapshot, sequence: 5, requests: [settled] });
     it.client.suspend();
     await it.connect();
     it.welcome("engine-1");
