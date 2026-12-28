@@ -1,0 +1,357 @@
+/* Apps (AppsView.tsx, AppPage.tsx): the library on Routines' page (routines.css), and an open app to
+   the pane's edges. */
+.a-place {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.a-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.a-view > .r-head {
+  flex: none;
+}
+
+.a-view .empty-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  background: var(--bg-bubble);
+  color: var(--text-muted);
+}
+
+/* The strip has a line of its own here: over an app it would hide what is under it. */
+.a-view > .status-strip {
+  position: relative;
+  top: auto;
+  left: auto;
+  flex: none;
+  align-self: center;
+  margin: 0 0 var(--space-2);
+  transform: none;
+}
+
+.a-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  /* As much under it as the bar is above it: centred in the pane. */
+  padding: var(--space-4) var(--space-4) calc(var(--space-4) + var(--header-height));
+  text-align: center;
+}
+
+.a-empty :is(h1, h2) {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  text-wrap: balance;
+}
+
+.a-empty h1:focus {
+  outline: none;
+}
+
+.a-empty p {
+  max-width: 38ch;
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.a-empty .button {
+  margin-top: var(--space-4);
+}
+
+/* The library */
+.a-find.input {
+  height: 40px;
+  margin-bottom: var(--space-3);
+}
+
+.a-view ul.a-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 2px var(--space-3);
+  /* The names line up with the page's edge, the hover around them reaches past it. */
+  margin: 0 -10px;
+}
+
+.a-list > li {
+  position: relative;
+  min-width: 0;
+}
+
+.a-item {
+  --app-tile: 52px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 48px 10px 10px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.a-item-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.a-item-name,
+.a-item-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.a-item-name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+
+.a-item-name > span,
+.a-item-bot {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a-item-name .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--text-faint);
+}
+
+.a-item-line {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.a-item-line .avatar {
+  --size: 16px;
+  width: 16px;
+  height: 16px;
+}
+
+.a-more {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+}
+
+@media (hover: hover) {
+  .a-list > li:is(:hover, [data-menu-open]) > .a-item {
+    background: var(--bg-hover);
+  }
+}
+
+[data-input="touch"] .a-more {
+  right: 0;
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+
+/* An open app */
+.a-view[data-app-open] {
+  overflow: hidden;
+}
+
+.a-head > h1 {
+  min-width: 0;
+}
+
+.a-head > .r-back + .app-tile {
+  margin-left: 2px;
+}
+
+.a-head > .button {
+  flex: none;
+}
+
+.a-head > .button[aria-pressed="true"] {
+  background: var(--bg-selected);
+  box-shadow: none;
+}
+
+.a-offer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 12px var(--space-2);
+  padding: 7px 8px 7px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.a-offer > p {
+  flex: 1 1 180px;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  text-wrap: pretty;
+}
+
+.a-offer[data-trial] > p {
+  font-weight: var(--weight-regular);
+}
+
+.a-surface {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.a-surface[hidden] {
+  display: none;
+}
+
+.a-view > .r-notice-band {
+  position: static;
+  flex: none;
+  padding: 0 12px 8px;
+}
+
+/* The chat with an open app: beside it at the Work pane's width and edge where both fit, else over
+   it from the right (DOCK_FROM and ONE_PANE_BELOW in layout.ts are the same widths). What the chat
+   does in a narrow pane, it does by its own width here. */
+.main-pane[data-app-chat] > .conversation {
+  --panel-width-live: inherit;
+  container: main / inline-size;
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 11;
+  width: min(440px, calc(100% - 56px));
+  overflow: clip;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.main-pane[data-app-chat] > .drawer-scrim {
+  display: block;
+}
+
+.main-pane[data-app-chat] .back-button {
+  display: none;
+}
+
+.app-chat-edge {
+  display: none;
+}
+
+@container main (min-width: 960px) {
+  .main-pane[data-app-chat] > .conversation {
+    position: relative;
+    inset: auto;
+    flex: none;
+    width: min(
+      var(--panel-width-live, var(--panel-width)),
+      max(392px, calc(100% - var(--conversation-min)))
+    );
+    border-left: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .main-pane[data-app-chat] > .drawer-scrim {
+    display: none;
+  }
+
+  .app-chat-edge {
+    --panel-width-live: inherit;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: calc(
+      min(
+          var(--panel-width-live, var(--panel-width)),
+          max(392px, calc(100% - var(--conversation-min)))
+        ) -
+        8px
+    );
+    z-index: 12;
+    display: block;
+    width: 8px;
+  }
+}
+
+@container app (max-width: 687px) {
+  .main-pane[data-app-chat] > .conversation {
+    width: 100%;
+    border-radius: 0;
+  }
+}
+
+/* A new app, and who can use one. */
+:is(.a-new, .a-access) .avatar {
+  width: 34px;
+  height: 34px;
+}
+
+.a-new .sp-row {
+  padding: 0 0 6px;
+}
+
+.a-new .sp-value,
+.a-access .sp-value {
+  max-width: 55%;
+}
+
+.a-new .b-field {
+  margin-top: 0;
+}
+
+.a-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.a-new .form-error {
+  margin: var(--space-3) 0 0;
+}
+
+.a-access-line {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.a-access .sp-row {
+  padding: 10px 16px;
+}
+
+[data-input="touch"] .a-head > .icon-button {
+  width: var(--tap-min);
+  height: var(--tap-min);
+}

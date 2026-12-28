@@ -212,7 +212,7 @@ import {
 } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
-import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
+import { ArrowDownIcon, ArrowLeftIcon, BackIcon, CloseIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
@@ -2444,6 +2444,7 @@ export function Conversation({
   onTogglePanel,
   onOpenPanel,
   onBack,
+  onCloseBeside,
   onReload,
   onDeleteBot,
   onNewChat,
@@ -2515,6 +2516,8 @@ export function Conversation({
   onTogglePanel: () => void;
   onOpenPanel: () => void;
   onBack: () => void;
+  /** The chat is with an open app, not a place of its own: its bar closes it. */
+  onCloseBeside?: (() => void) | undefined;
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
@@ -3520,6 +3523,7 @@ export function Conversation({
     <section
       ref={sectionRef}
       className="conversation"
+      id={onCloseBeside && "app-chat"}
       aria-label="Conversation"
       inert={inert}
       data-strip={strip ? "true" : undefined}
@@ -3586,18 +3590,30 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
-          {bot && (
+          {onCloseBeside ? (
             <button
-              ref={toggleRef}
               type="button"
               className="icon-button"
-              aria-pressed={panelOpen}
-              aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
-              title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
-              onClick={onTogglePanel}
+              aria-label="Close chat"
+              title="Close chat"
+              onClick={onCloseBeside}
             >
-              <PanelIcon />
+              <CloseIcon />
             </button>
+          ) : (
+            bot && (
+              <button
+                ref={toggleRef}
+                type="button"
+                className="icon-button"
+                aria-pressed={panelOpen}
+                aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
+                title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
+                onClick={onTogglePanel}
+              >
+                <PanelIcon />
+              </button>
+            )
           )}
         </div>
       </header>

@@ -1,0 +1,64 @@
+export const APPS_EMPTY = {
+  title: "No apps yet",
+  body: "An app you make with a bot is kept here, with everything you both put in it.",
+};
+
+export const APP_WORDS = {
+  gone: { title: "This app isn't here", body: "It was deleted, or its bot was." },
+  opening: "Opening…",
+  proposed: "New design ready",
+  preview: "Preview",
+  use: "Use it",
+  discard: "Discard",
+  previewing: "Trying the new design on a copy. Nothing you do here is kept.",
+  stopPreview: "Back to yours",
+  edit: "Edit with bot",
+  openChat: "Open its chat",
+  access: "Who can use it",
+  accessLine: "Off, a bot can't see what you keep in this app.",
+  own: "Reads and changes",
+  none: "Off",
+  read: "Can read",
+  change: "Can change",
+} as const;
+
+export const NEW_APP = {
+  title: "New app",
+  bot: "Bot",
+  field: "What should it do?",
+  hint: "Keep track of…",
+  start: "Start",
+  examples: [
+    [
+      "Workouts",
+      "Log my workouts: the exercise, sets, reps and weight, with a chart of how each exercise is going.",
+    ],
+    [
+      "Groceries",
+      "Keep our grocery list by aisle, tick things off in the shop, and show what we buy most weeks.",
+    ],
+    [
+      "Budget",
+      "Track what I spend by category, and show what is left of this month's budget for each.",
+    ],
+  ],
+} as const;
+
+/** The first message of an app's task: what the person wrote, asked for as an app. */
+export const newAppRequest = (what: string) => `Make me an app: ${what.trim()}`;
+
+/** What Edit with bot starts the message box with, for the person to finish. */
+export const editWords = (name: string) => `Change the app “${name}”: `;
+
+export const deleteTitle = (name: string) => `Delete “${name}”?`;
+/** `records`: null when their number couldn't be read. */
+export const deleteBody = (records: number | null) =>
+  `${
+    records === null
+      ? "What you keep in it goes"
+      : records === 0
+        ? "It holds no records. It goes"
+        : records === 1
+          ? "Its 1 record goes"
+          : `Its ${records.toLocaleString("en-US")} records go`
+  } for good after 30 days.`;
