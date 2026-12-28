@@ -25,13 +25,14 @@ import { bot, engine, peer, until } from "../../../packages/engine-client/test/e
 import { answerWaitingFiles, KEPT_FILE_MS, WindowFiles } from "../src/host/waiting-files.ts";
 
 /**
- * `read`: the bytes of the files read whole. With no room left on the disk (`full`), a file is begun
- * there and its bytes aren't taken. `held`: what
- * another program holds, by the end of its path: it can't be opened (`open`), read whole (`read`),
- * listed (`list`), renamed (`rename`) or asked about (`stat`), with this error.
+ * `read`: the bytes of the files read whole. `writing`: what a file's bytes wait for to be written.
+ * With no room left on the disk (`full`), a file is begun there and its bytes aren't taken. `held`:
+ * what another program holds, by the end of its path: it can't be opened (`open`), read whole
+ * (`read`), listed (`list`), renamed (`rename`) or asked about (`stat`), with this error.
  */
 const disk = vi.hoisted(() => ({
   read: 0,
+  writing: null as Promise<void> | null,
   full: false,
   held: null as { path: string; from: readonly string[]; code: string } | null,
 }));
@@ -62,10 +63,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof Files>();
   const open: typeof real.open = async (...asked) => {
     const file = await real.open(...asked);
-    if (!disk.full) return file;
+    if (!disk.full && !disk.writing) return file;
     const write = file.writeFile.bind(file);
     file.writeFile = async (data, ...more) => {
       if (typeof data === "string") return write(data, ...more);
+      if (!disk.full) return (await disk.writing, write(data, ...more));
       throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
     };
     return file;
@@ -74,6 +76,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 afterEach(() => {
   disk.read = 0;
+  disk.writing = null;
   disk.full = false;
   disk.held = null;
   vi.restoreAllMocks();
@@ -571,6 +574,7 @@ it("#6448: files without a reference stay even when they take up more than 1 GB"
   expect(inFolder(dir)).toEqual([first, second, third]);
 });
 
+const DAY_MS = 24 * 60 * 60_000;
 /** A copy as the app writes one, at `name`: of the file `id`, whose bytes were `bytes`. */
 function copy(dir: string, name: string, id: string, bytes: Buffer, found = bytes) {
   mkdirSync(dir, { recursive: true });
@@ -624,6 +628,72 @@ it("#6622: a write that was interrupted and that nothing names goes after a day,
   expect(inFolder(dir)).toEqual([fresh + ".part"]);
 });
 
+it("#6622: an interrupted write goes once 24 hours have passed since its last byte, not a moment before", () => {
+  const dir = folder();
+  const id = randomUUID();
+  copy(dir, id + ".part", id, NOTES, NOTES.subarray(1));
+  const last = Date.now() - 1_000;
+  utimesSync(join(dir, id + ".part"), new Date(last), new Date(last));
+  const now = vi.spyOn(Date, "now");
+  // The app that wrote it ended just now, then up to the moment itself.
+  for (const [passed, left] of [
+    [0, 1],
+    [DAY_MS - 1, 1],
+    [DAY_MS, 0],
+  ] as const) {
+    now.mockReturnValue(last + passed);
+    start(dir).sweepDisk([]);
+    expect(inFolder(dir)).toHaveLength(left);
+  }
+});
+
+it("#6622: a file being written as a start clears the folder is written to its end, however old it looks", async () => {
+  const dir = folder();
+  const files = start(dir);
+  const id = add(files, "plan.txt");
+  const writing = Promise.withResolvers<void>();
+  disk.writing = writing.promise;
+  const stored = files.store([id]);
+  await vi.waitFor(() => expect(inFolder(dir)).toEqual([id + ".part"]));
+  // Its page went meanwhile: no draft names it, and it isn't in memory for one.
+  files.releasePage(1);
+  expect(files.missing([id])).toEqual([id]);
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * DAY_MS);
+  files.sweepDisk([]);
+  now.mockRestore();
+  expect(inFolder(dir)).toEqual([id + ".part"]);
+  writing.resolve();
+  await stored;
+  expect(inFolder(dir)).toEqual([id]);
+  expect(bytesOf(start(dir), id)).toEqual(NOTES);
+});
+
+it("#6622: a second copy is one of the very same bytes: one of the same name, length and word for its bytes stays when they differ", () => {
+  const dir = folder();
+  const [same, differs] = [randomUUID(), randomUUID()];
+  const [cut, blocked] = [randomUUID(), randomUUID()];
+  const others = Buffer.from(NOTES).fill(7, 3, 4);
+  expect(others).toHaveLength(NOTES.length);
+  expect(others.equals(NOTES)).toBe(false);
+  for (const id of [same, differs, cut, blocked]) copy(dir, id, id, NOTES);
+  copy(dir, same + ".part", same, NOTES);
+  copy(dir, differs + ".part", differs, NOTES, others);
+  // Interrupted beside a finished one, and not a day ago.
+  copy(dir, cut + ".part", cut, NOTES, NOTES.subarray(1));
+  const before = inFolder(dir);
+  // One can't be read whole: this start removes nothing, the genuine second copy neither.
+  copy(dir, blocked + ".part", blocked, NOTES);
+  disk.held = { path: blocked + ".part", from: ["read"], code: "EBUSY" };
+  start(dir).sweepDisk([]);
+  expect(inFolder(dir)).toEqual([...before, blocked + ".part"].toSorted());
+  disk.held = null;
+  for (let restart = 0; restart < 3; restart += 1) start(dir).sweepDisk([]);
+  expect(inFolder(dir)).toEqual(
+    [same, differs, differs + ".part", cut, cut + ".part", blocked].toSorted(),
+  );
+  for (const id of [same, differs, cut, blocked]) expect(bytesOf(start(dir), id)).toEqual(NOTES);
+});
+
 it("#6622: what may be the only copy of something stays: renamed, changed, unknown, or two that differ under one id", () => {
   const dir = folder();
   const ids = Array.from({ length: 5 }, () => randomUUID());
@@ -671,7 +741,7 @@ it("#6622: however many copies nothing names, a start reads none of them whole, 
   for (const left of [2, 1, 0, 0]) {
     disk.read = 0;
     start(dir).sweepDisk([named]);
-    expect(disk.read).toBeLessThanOrEqual(ENGINE_ATTACHMENTS.ceiling.bytes);
+    expect(disk.read).toBeLessThanOrEqual(2 * ENGINE_ATTACHMENTS.ceiling.bytes);
     expect(inFolder(dir)).toHaveLength(306 + left);
   }
   expect(bytesOf(files, named)).toEqual(NOTES);

@@ -273,8 +273,9 @@ function filesIn(dir: string) {
     /**
      * As a page starts, with what its drafts and kept messages name, and what it has now (`held`).
      * A lost reference can be the only thing missing after a crash, so only named files expire. Of
-     * the others goes what can't be the last complete copy of a file: a second one of it, and a day
-     * later a write that was interrupted. If a read or listing failed, this start removes nothing.
+     * the others goes what can't be the last complete copy of a file: a second one of the very same
+     * bytes, and a write that was interrupted 24 hours ago or more. If a read or listing failed, this
+     * start removes nothing.
      */
     sweep(named: readonly string[], held: (id: string) => boolean) {
       look();
@@ -296,8 +297,8 @@ function filesIn(dir: string) {
           if (!found || second || found.head.at < now - KEPT_FILE_MS) gone.push(path);
         }
         const there = new Set(names);
-        /** What may still be read to tell: the rest waits for the next start. */
-        let left = ENGINE_ATTACHMENTS.ceiling.bytes;
+        /** What may still be read to tell, both copies of a file: the rest waits for the next start. */
+        let left = 2 * ENGINE_ATTACHMENTS.ceiling.bytes;
         for (const name of names) {
           const [id, path] = [idOf(name), join(dir, name)];
           if (name === id || !NAME.test(id) || id === writes) continue;
@@ -306,15 +307,17 @@ function filesIn(dir: string) {
           // One that was renamed, or that another version of the app wrote.
           if (found?.head.info.id !== id) continue;
           const { info, sha256 } = found.head;
-          if (!there.has(id)) {
-            const isCut = found.size < found.from + info.sizeBytes;
-            if (isCut && lstatSync(path).mtimeMs < now - DAY_MS) gone.push(path);
+          if (found.size < found.from + info.sizeBytes) {
+            if (lstatSync(path).mtimeMs <= now - DAY_MS) gone.push(path);
             continue;
           }
-          // Two that say they are of other bytes both stay.
-          if (headOf(pathOf(id), id)?.head.sha256 !== sha256 || info.sizeBytes > left) continue;
-          left -= info.sizeBytes;
-          if (wholeFile(pathOf(id), id)) gone.push(path);
+          const both = 2 * info.sizeBytes;
+          if (!there.has(id) || both > left) continue;
+          if (headOf(pathOf(id), id)?.head.sha256 !== sha256) continue;
+          left -= both;
+          // What each says of its bytes isn't enough: they are read, and are the same.
+          const second = wholeFile(path, id)?.bytes;
+          if (second && wholeFile(pathOf(id), id)?.bytes.equals(second)) gone.push(path);
         }
       } catch {
         unsure = true;
