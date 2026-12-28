@@ -144,6 +144,13 @@ describe("passages quoted from a reply", () => {
     expect(refused.receipt.error).toBe("That passage doesn't match the reply.");
     expect(refused.events).toEqual([]);
     expect(record.snapshot(taskId).messages).toEqual(before);
+
+    const corrected = [quotes[0]!, { ...quotes[1]!, text: "Keep books\ntogether." }];
+    const sent = run(record, "message.send", { taskId, text: "Check both.", quotes: corrected });
+    expect(sent.receipt.error).toBeNull();
+    expect(record.snapshot(taskId).messages.at(-1)?.quotes).toEqual(
+      corrected.map((quote) => ({ ...quote, from: "Bot", cut: false })),
+    );
   });
 
   it("F-778 refuses a quoted command before it reaches the agent", () => {

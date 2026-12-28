@@ -47,7 +47,7 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
       const parent = node.parentElement!;
       if (node instanceof HTMLBRElement && !node.closest(OMIT) && node.getClientRects().length) {
         text += "\n";
-        flat += " ";
+        flat += "\n";
         continue;
       }
       if (
@@ -78,14 +78,16 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
         const raw = token[0];
         const space = !pre && /^[ \n\t\r]/.test(raw);
         if (space && (!text || /[ \n]$/.test(text))) continue;
-        const shown = space ? " " : raw;
+        // Markdown keeps a soft break in a text node. Explicit breaks above stay lines.
+        const soft = space && /[\r\n]/.test(raw);
+        const shown = soft ? "\n" : space ? " " : raw;
         if (selected && begin < offset + raw.length && end > offset && end > begin) {
           if (first < 0) first = text.length + (space ? 0 : Math.max(0, begin - offset));
           last = text.length + (space ? 1 : Math.min(end - offset, raw.length));
         }
         spans.push({ node, start: text.length, offset, length: shown.length });
         text += shown;
-        flat += shown;
+        flat += space ? " " : raw;
       }
     }
   }
