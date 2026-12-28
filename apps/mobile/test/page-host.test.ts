@@ -72,12 +72,20 @@ async function host() {
       tell: (message: object, version: string) => void;
     };
   } = { ReactNativeWebView: { postMessage: (data: string) => told.push(JSON.parse(data)) } };
-  runInNewContext(script, {
+  let resize = () => {};
+  let settle = () => {};
+  const context = {
     window,
     atob,
     TextDecoder,
     innerWidth: 400,
-    addEventListener: (_type: string, listener: typeof receive) => (receive = listener),
+    innerHeight: 800,
+    setTimeout: (work: () => void) => (settle = work),
+    clearTimeout: () => {},
+    addEventListener(type: string, listener: typeof receive & (() => void)) {
+      if (type === "resize") resize = listener;
+      else receive = listener;
+    },
     document: {
       body: { append: () => {} },
       querySelector: () => viewport,
@@ -96,7 +104,8 @@ async function host() {
         return frame;
       },
     },
-  });
+  };
+  runInNewContext(script, context);
   const page = window.page!;
   const say = (data: object) =>
     receive({ source: frames.at(-1)!.contentWindow, data: { clawtratePage: true, ...data } });
@@ -105,7 +114,7 @@ async function host() {
     say({ listening: true });
     return frames.at(-1)!.opened!;
   };
-  return { page, say, open, told, frames, viewport };
+  return { page, say, open, told, frames, viewport, context, resize, settle: () => settle() };
 }
 
 it("#4229: what the person set goes on to the version drawn in its place, back from one that didn't start, and Restart lets it go", async () => {
@@ -154,7 +163,7 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
   });
   say({ height: 300 });
   // It has the whole of its place, whatever it says of its height.
-  expect(frames.at(-1)!.style.height).toBe("100vh");
+  expect(frames.at(-1)!.style.height).toBe("800px");
   say({ appWrite: { n: 1, ops: [] } });
   say({ kept: [] });
   page.tell({ appConnected: false }, "app-1");
@@ -177,11 +186,11 @@ it("#6634: a page that fills its place is drawn larger with the text, at least 3
   page.open({ source: btoa("<p>Sets</p>"), title: "Workouts", version: "1", fills: true });
   expect(viewport.content).toContain("maximum-scale=1");
   page.look(true, {}, 1.25);
-  expect(frames[1]!.style).toEqual({ width: "80vw", height: "80vh", transform: "scale(1.25)" });
+  expect(frames[1]!.style).toEqual({ width: "320px", height: "640px", transform: "scale(1.25)" });
   page.look(true, {}, 3);
-  expect(frames[1]!.style.width).toBe("80vw");
+  expect(frames[1]!.style.width).toBe("320px");
   page.look(true, {}, 0.8);
-  expect(frames[1]!.style).toEqual({ width: "100vw", height: "100vh", transform: "" });
+  expect(frames[1]!.style).toEqual({ width: "400px", height: "800px", transform: "" });
 });
 
 it("#6634: what a person set on a chat's page leaves it only when they save it to Apps", async () => {
@@ -191,4 +200,19 @@ it("#6634: what a person set on a chat's page leaves it only when they save it t
   expect(told).toEqual([{ ready: true }]);
   page.keep();
   expect(told.at(-1)).toEqual({ kept: [["tips", "on"]], version: "budget-1" });
+});
+
+it("#6634: a fold fits the app once the pane settles, skipping the taller display in between", async () => {
+  const { page, frames, context, resize, settle } = await host();
+  page.open({ source: btoa("<p>Sets</p>"), title: "Workouts", version: "1", fills: true });
+  page.look(true, {}, 1);
+  context.innerHeight = 950;
+  resize();
+  page.look(true, {}, 1);
+  expect(frames[0]!.style.height).toBe("800px");
+  context.innerHeight = 640;
+  resize();
+  settle();
+  expect(frames[0]!.style.height).toBe("640px");
+  expect(frames).toHaveLength(1);
 });

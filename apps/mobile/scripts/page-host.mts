@@ -31,15 +31,22 @@ const host = (frame: string, worker: string) => `(() => {
   let begun = [];
   let kept = [];
   let up = false;
+  let drawnScale;
   function fit() {
     if (!page.fills) return;
     const scale = Math.max(1, Math.min(page.scale ?? 1, innerWidth / 320));
-    view.style.width = 100 / scale + "vw";
-    view.style.height = 100 / scale + "vh";
+    view.style.width = innerWidth / scale + "px";
+    view.style.height = innerHeight / scale + "px";
     view.style.transform = scale > 1 ? "scale(" + scale + ")" : "";
-    return scale;
+    drawnScale = scale;
   }
-  addEventListener("resize", () => page && fit());
+  // The Duo briefly gives the page the whole display mid-fold. That would clamp its scroll.
+  let fitting;
+  addEventListener("resize", () => {
+    if (!page?.fills) return;
+    clearTimeout(fitting);
+    fitting = setTimeout(fit, 550);
+  });
   function mount(values) {
     view?.remove();
     listening = false;
@@ -107,8 +114,10 @@ const host = (frame: string, worker: string) => `(() => {
     },
     look(dark, colours, scale, inset) {
       if (!page) return;
+      const changed = scale !== page.scale;
       page = { ...page, scale };
-      const theme = page.fills ? { ...colours, "--inset-bottom": inset / fit() + "px" } : colours;
+      if (changed) fit();
+      const theme = page.fills ? { ...colours, "--inset-bottom": inset / drawnScale + "px" } : colours;
       page = { ...page, dark, theme };
       if (listening) view.contentWindow.postMessage({ openPage: true, dark, theme }, "*");
     },
