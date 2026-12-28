@@ -250,7 +250,7 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
         ...(starts?.noGoogle === true && { noGoogle: true as const }),
       }),
       ...(own ? { today: own.name } : {}),
-      ...(agent === "opencode" && starts && { startingModelId: starts.id }),
+      ...(CHOICE_REQUIRED[agent] && starts && { startingModelId: starts.id }),
     },
     ...listed.map((each) => catalogOf(agent, each)),
   ];

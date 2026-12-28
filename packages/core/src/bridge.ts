@@ -1224,7 +1224,7 @@ export type BridgeCommand =
       home: string;
       path?: string;
       bots: string[];
-      /** One agent for all bots, or one per source, with what an OpenCode bot was seen to start on. */
+      /** One agent for all bots, or one per source, with what the person saw each would run on. */
       agent: EngineAgentKind | Record<string, EngineAgentKind | ReviewedStart>;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
       pictures?: Record<string, string>;
@@ -1383,6 +1383,8 @@ export type BridgeCommand =
       commandId?: string;
       /** The card of a bot's suggestion New bot was opened from: the engine keeps a receipt on it. */
       proposal?: BotTeamPress;
+      /** On the engine: what the person saw it would run on, which the engine holds it to. */
+      reviewed?: ReviewedStart;
     }
   /**
    * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
@@ -1422,6 +1424,8 @@ export type BridgeCommand =
       effort: string | null;
       /** The person's yes that the bot isn't held to asking first on this agent (`canAskFirst`). */
       withoutAsking?: string;
+      /** As `createBot`'s. */
+      reviewed?: ReviewedStart;
       stamp: GatewayStamp;
     }
   | {
@@ -3684,14 +3688,22 @@ function importSources(value: unknown): string[] {
   return value.map((each) => shortText(each, 512, "bot"));
 }
 
-/** What an OpenCode bot was seen to start on: a listed model's id and its note, as shown. */
+/** What the person saw a bot would run on, whole or not at all. */
 function reviewedStart(value: unknown): ReviewedStart {
-  const { agent, model, note } = record(value, "agent");
-  if (agent !== "opencode" || model === "") throw new Error("invalid agent");
+  const { engine, agent, subscription, model, effort, permissions, note, unlisted } = record(
+    value,
+    "agent",
+  );
+  if (!isEngineAgent(agent) || model === "") throw new Error("invalid agent");
   return {
+    engine: id(engine, "agent"),
     agent,
+    subscription: id(subscription, "agent"),
     model: model === null ? null : shortText(model, 1024, "agent"),
+    effort: effort === null ? null : id(effort, "agent"),
+    permissions: oneOf(permissions, ["full", "ask"], "agent"),
     ...(note === undefined ? {} : { note: shortText(note, 512, "agent") }),
+    ...(unlisted === true && { unlisted }),
   };
 }
 
@@ -5272,6 +5284,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { commandId: id(command.commandId, "create command") }),
         ...botTeamPress(command.proposal),
+        ...(command.reviewed === undefined ? {} : { reviewed: reviewedStart(command.reviewed) }),
       };
     case "sendSetupMessage":
       return {
@@ -5349,6 +5362,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.withoutAsking === undefined
           ? {}
           : { withoutAsking: providerId(command.withoutAsking) }),
+        ...(command.reviewed === undefined ? {} : { reviewed: reviewedStart(command.reviewed) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "moveBot":

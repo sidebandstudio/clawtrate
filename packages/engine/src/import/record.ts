@@ -6,14 +6,8 @@ import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { checkPicture } from "../bots/bot.ts";
-import {
-  botWorkWaitingSql,
-  createBot,
-  importChoice,
-  pictureInput,
-  reviewedUnfit,
-  WORKING,
-} from "../bots/record.ts";
+import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { importChoice, isHere } from "../bots/reviewed.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { landedWriter, ownersOwn, type KeptWriter, type Writer } from "../moved-writer.ts";
@@ -27,7 +21,8 @@ import {
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
-  REVIEWED_START_CHANGED,
+  NOT_REVIEWED,
+  REMOVED_SINCE,
   type ImportProgress,
   type ShellImport,
   type TaskLine,
@@ -227,6 +222,8 @@ export interface ImportedBot {
    * At most `LEFT_ITEMS_MAX` across a run; absent on a run recorded before this was kept.
    */
   items?: LeftItem[];
+  /** Why no bot was made for it, for the person: they can choose again for this one alone. */
+  refused?: string;
 }
 
 export type LeftItem = { code: string; where: string; count?: number };
@@ -559,14 +556,13 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
       return { refused: "A bot's picture isn't one." };
     }
     if (state.runningImport() !== undefined) return { refused: "An import is running." };
+    // A bot already here keeps what it runs on: what its choice says is of nothing new.
+    const here = [...sources].filter((source) => isHere(state, source));
     for (const source of sources) {
-      // A bot already here keeps what it runs on.
-      if (state.botOfSource(source) !== undefined) continue;
-      const { agent: on, reviewed } = importChoice(bySource ? (agent as Payload)[source] : agent);
+      if (here.includes(source)) continue;
       // OpenCode's name alone says nothing of the model: its default can be a free one nobody saw.
-      if (on === "opencode" && reviewed === undefined) return { refused: REVIEWED_START_CHANGED };
-      const unfit = reviewed && reviewedUnfit(state, reviewed);
-      if (unfit !== undefined) return { refused: unfit };
+      if ((bySource ? (agent as Payload)[source] : agent) === "opencode")
+        return { refused: NOT_REVIEWED };
     }
     const importId = newId();
     const product = home.slice(0, home.indexOf("-"));
@@ -582,6 +578,7 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
             ...(path === undefined ? {} : { path }),
             bots: [...sources],
             agent,
+            ...(here.length > 0 && { here }),
             ...(pictures === undefined ? {} : { pictures }),
           },
           diesWithAgent: true,
@@ -636,19 +633,22 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, picture } = command.payload;
+    // It was here as the import started, so nobody chose what a new one would run on.
+    if (command.payload.wasHere === true) return { refused: REMOVED_SINCE };
     const { agent, reviewed } = importChoice(command.payload.agent);
-    // Checked again as each bot is made: the list may have changed since the import started.
-    const unfit = reviewed && reviewedUnfit(state, reviewed);
-    if (unfit !== undefined) return { refused: unfit };
+    if (agent === "opencode" && reviewed === undefined && command.kind === "import.bot")
+      return { refused: NOT_REVIEWED };
     // A bot brought over works as it did, without asking first; a moved one comes with its own.
     const payload = {
       name,
       label: label ?? null,
       job: "",
       agent,
-      ...(reviewed && { model: reviewed.model }),
+      ...(reviewed && {
+        ...{ subscription: reviewed.subscription, model: reviewed.model, effort: reviewed.effort },
+      }),
       picture: picture ?? null,
-      permissions: command.payload.permissions ?? "full",
+      permissions: command.payload.permissions ?? reviewed?.permissions ?? "full",
     };
     // A bot comes in with its name, even one another bot has.
     const decided = createBot(state, { ...command, payload }, newId, true);

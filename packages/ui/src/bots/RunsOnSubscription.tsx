@@ -3,6 +3,7 @@
 // the bot, from its next task.
 
 import {
+  DEFAULT_MODEL,
   withModelsOf,
   type AccountsState,
   type ClawtrateState,
@@ -24,6 +25,8 @@ import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
+import { LookAgain } from "./LookAgain.tsx";
+import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
@@ -162,8 +165,8 @@ export function RunsOnSheet({
   // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // OpenCode would start the bot on a free model nobody said yes to: the model it is to start on
-  // instead, the one shown until the person chooses another. Only what is shown is sent.
+  // On OpenCode, the model decides who gets the bot's messages and what that costs: the one it is to
+  // start on is shown first, until the person chooses another. Only what is shown is sent.
   const [starting, setStarting] = useState<Starting | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const startsOn = accounts.accounts.find((each) => each.id === starting?.account) ?? null;
@@ -191,10 +194,11 @@ export function RunsOnSheet({
       return setStarting(null);
     }
     const chose = starting?.account === account.id ? starting : null;
-    const free =
-      chose === null ? freeStart(state, account, bot?.google?.choice !== undefined) : null;
-    if (free !== null && account.provider !== binding.provider)
-      return choosing({ account: account.id, model: free, effort: null });
+    const start =
+      chose === null
+        ? shownStart(state, account, binding, bot?.google?.choice !== undefined)
+        : null;
+    if (start !== null) return choosing(start);
     if (!yes && needsYes(state, bot, account.provider)) return setAsking(account);
     setMoving(account.id);
     setError(null);
@@ -204,23 +208,29 @@ export function RunsOnSheet({
     const same =
       account.provider === binding.provider &&
       !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
+    const to = {
+      account: account.id,
+      provider: account.provider,
+      model:
+        chose?.model ??
+        (same ? binding.model : null) ??
+        firstModel(offered, account.provider, false, only) ??
+        "",
+      effort: chose
+        ? effortFor(rowFor(offered, account.provider, chose.model), chose.effort)
+        : same
+          ? binding.effort
+          : null,
+    };
+    const permissions = bot?.permissions === "ask" ? "ask" : "full";
+    const reviewed = reviewedStart(state, { ...to, permissions, typed: chose?.typed === true });
     try {
       await bridge.invoke({
         type: "changeBotAccount",
         botId,
-        account: account.id,
-        provider: account.provider,
-        model:
-          chose?.model ??
-          (same ? binding.model : null) ??
-          firstModel(offered, account.provider, false, only) ??
-          "",
-        effort: chose
-          ? effortFor(rowFor(offered, account.provider, chose.model), chose.effort)
-          : same
-            ? binding.effort
-            : null,
+        ...{ ...to, model: reviewed?.model ?? to.model },
         ...(yes && { withoutAsking: account.provider }),
+        ...(reviewed && { reviewed }),
         stamp: await screenStamp(bridge, shownOn),
       });
       announce(`${botName} now runs on ${providerName(account, accounts.accounts)}`);
@@ -233,7 +243,8 @@ export function RunsOnSheet({
       if (!yes && held(account, moved) === undefined && needsYes(now, moved, account.provider))
         return setAsking(account);
       setAsking(null);
-      setError(failure instanceof Error ? failure.message : String(failure));
+      const said = failure instanceof Error ? failure.message : String(failure);
+      setError(changedSince(said) ?? said);
     }
   };
   return (
@@ -345,6 +356,15 @@ export function RunsOnSheet({
               {error}
             </p>
           )}
+          {error && changedSince(error) && (
+            <LookAgain
+              onLooked={() => {
+                // What was chosen is gone or changed: the person chooses from what is there now.
+                setStarting(null);
+                setError(null);
+              }}
+            />
+          )}
           {/* One whose move here hasn't ended goes to none of these yet. */}
           {!bot?.arriving && <p className="b-hint">{W.moves(botName)}</p>}
         </div>
@@ -364,17 +384,35 @@ export function RunsOnSheet({
 }
 
 /** The subscription the bot moves to, and the model and effort it is to start on there. */
-type Starting = { account: string; model: string; effort: string | null; typed?: boolean };
+type Starting = {
+  account: string;
+  model: string;
+  effort: string | null;
+  typed?: boolean;
+  /** What was said of its cost as it was shown: once that changes, the person chooses again. */
+  note: string | undefined;
+};
 
-/** The free model OpenCode would start a bot on that nobody said yes to; null where it needs none. */
-function freeStart(state: ClawtrateState, account: GatewayAccount, held: boolean): string | null {
-  const offered = withModelsOf(state.accounts, account.id);
-  const pick = firstModel(offered, account.provider, false, held);
-  const row = rowFor(offered, account.provider, pick);
-  const id = row?.startingModelId ?? pick;
-  return id !== null && waitsForFreeModels(state, rowFor(offered, account.provider, id) ?? row)
-    ? id
-    : null;
+/**
+ * What a bot moved to OpenCode would start on, to be shown before it moves: its own model where that
+ * is listed there too, which needs no showing (null), else OpenCode's pick by its whole id. Null as
+ * well for any other agent, and while OpenCode lists nothing to show.
+ */
+function shownStart(
+  { connection, accounts }: ClawtrateState,
+  account: GatewayAccount,
+  binding: BotBinding,
+  held: boolean,
+): Starting | null {
+  if (connection.engine !== true || account.provider !== "opencode") return null;
+  const offered = withModelsOf(accounts, account.id);
+  const stays = account.provider === binding.provider;
+  if (stays && rowFor(offered, account.provider, binding.model)) return null;
+  const pick = stays ? binding.model : firstModel(offered, account.provider, false, held);
+  const model = rowFor(offered, account.provider, pick)?.startingModelId ?? pick;
+  if (model === null || model === DEFAULT_MODEL) return null;
+  const note = rowFor(offered, account.provider, model)?.note;
+  return { account: account.id, model, effort: stays ? binding.effort : null, note };
 }
 
 /** On OpenCode, the model the bot starts on: an Owner says yes to the free one, or another is chosen. */
@@ -408,9 +446,12 @@ function StartingModel({
   const { connection } = state;
   const { provider } = account;
   const offered = withModelsOf(accounts, account.id);
-  const row = rowFor(offered, provider, starting.model);
+  const listed = rowFor(offered, provider, starting.model);
+  const written = starting.typed && !listed ? typedModel(provider, starting.model) : undefined;
+  const row = listed ?? written;
   const waits = waitsForFreeModels(state, row);
   const gone = !starting.typed && accounts.modelsStatus === "ready" && !row?.available;
+  const costs = !gone && row !== undefined && row.note !== starting.note;
   const live = admin && connection.status === "connected";
   return (
     <div data-testid="runs-on-model">
@@ -431,6 +472,7 @@ function StartingModel({
             model,
             effort: effortFor(next, starting.effort),
             typed: next === undefined,
+            note: (next ?? typedModel(provider, model))?.note,
           })
         }
         onEffort={(effort) => onChange({ ...starting, effort })}
@@ -438,6 +480,16 @@ function StartingModel({
       {gone && (
         <p className="b-field-error" role="status">
           OpenCode no longer lists this model. Choose another model.
+        </p>
+      )}
+      {costs && (
+        <p className="b-field-error" role="status">
+          OpenCode changed what this model costs. Choose a model again.
+        </p>
+      )}
+      {written && !costs && (
+        <p className="b-hint" data-testid="typed-model-note">
+          {written.note}
         </p>
       )}
       {waits && (
@@ -456,7 +508,7 @@ function StartingModel({
           className="button"
           data-variant="primary"
           data-testid="runs-on-move"
-          disabled={!live || busy || waits || gone}
+          disabled={!live || busy || waits || gone || costs}
           onClick={onMove}
         >
           {W.move}

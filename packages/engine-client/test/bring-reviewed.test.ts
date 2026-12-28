@@ -17,7 +17,7 @@ import type * as Import from "../../import/src/index.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import { makeHome, treeHash } from "../../import/test/make-home.ts";
-import { REVIEWED_START_CHANGED } from "@clawtrate/engine/wire";
+import { NOT_REVIEWED, REVIEW_AGAIN } from "@clawtrate/engine/wire";
 import { setBringOverHandler } from "../../ui/src/import/door.ts";
 import {
   agentChoices,
@@ -247,7 +247,8 @@ async function bringing(product: Product, first: AgentModel[], freeOn = true) {
 
 const DEMO_RUNS = "opencode opencode/demo-free";
 const OTHER_RUNS = "opencode opencode/other-free";
-const CHANGED = { text: BRING_WORDS.startRefusedFor.changed, partway: true };
+/** What a start the engine refused says: nothing came over, and what changed. */
+const CHANGED = { text: expect.stringMatching(/^No bots came over\. .*Look again/), partway: true };
 
 describe.each(["openclaw", "hermes"] as const)(
   "a default that changes on the way, from %s",
@@ -279,7 +280,15 @@ describe.each(["openclaw", "hermes"] as const)(
       expect(chat.at).toBeUndefined();
       const landed = at.over().run!.result!.bots.map((bot) => bot.botId !== null);
       expect(landed).toEqual(at.bots.map((_, n) => n === 0));
-      expect(at.over().run!.result!.bots[1]!.left).toMatchObject({ botsRefused: 1 });
+      const [first, second] = at.over().run!.result!.bots;
+      expect(first!.refused).toBeUndefined();
+      expect(second!.left).toMatchObject({ botsRefused: 1 });
+      // Its own reason stays with it, and the notice offers to choose again, never that all is done.
+      expect(second!.refused).toBe(`OpenCode no longer lists ${DEMO.id}. ${REVIEW_AGAIN}`);
+      expect(noticeOf(at.over().run)).toEqual({
+        text: BRING_WORDS.noticeRefused(1, at.bots.length),
+        partway: true,
+      });
       expect(await at.stored()).toEqual({ runs: 1, bots: [DEMO_RUNS] });
       at.untouched();
     });
@@ -310,13 +319,15 @@ describe("what the person saw a bot start on, held to by the engine", () => {
 
   it("#6462: with no yes to free models, a start on one is refused, exactly as shown or not", async () => {
     const at = await bringing("openclaw", list(DEMO, PAID), false);
-    const { note } = at.me.client.state.accounts.models.find((each) => each.id === DEMO.id)!;
-    expect(note).toBeDefined();
     const each = (choice: unknown) =>
       at.start(Object.fromEntries(at.bots.map((bot) => [bot.source, choice])));
-    const seen = { agent: "opencode", model: DEMO.id, note };
+    const { state } = at.me.client;
+    const { starts: seen } = startRows(state.engineAgents ?? [], state).find(
+      (each) => each.agent === "opencode",
+    )!;
+    expect(seen).toMatchObject({ model: DEMO.id, note: expect.any(String) });
     expect(await each(seen)).toContain("needs the owner's yes first");
-    expect(await each({ ...seen, note: undefined })).toContain(REVIEWED_START_CHANGED);
+    expect(await each({ ...seen, note: undefined })).toContain(REVIEW_AGAIN);
     expect(at.me.client.state.freeModelChoice).toBeUndefined();
     expect(await at.stored()).toEqual({ runs: 0, bots: [] });
     at.untouched();
@@ -351,6 +362,20 @@ describe("what the person saw a bot start on, held to by the engine", () => {
     expect(await at.stored()).toEqual({ runs: 2, bots: at.bots.map(() => DEMO_RUNS) });
   });
 
+  it("#6462: one here as it starts, and removed on the way, isn't made anew; the others go on", async () => {
+    const at = await bringing("openclaw", list(DEMO, OTHER));
+    await at.press();
+    const gone = at.me.client.state.bots.at(-1)!;
+    chat.at = async () => {
+      await at.me.client.command("bot.remove", { botId: gone.id });
+      await until(at.me.client, (state) => !state.bots.some((each) => each.id === gone.id));
+    };
+    const byBot = Object.fromEntries(at.bots.map((bot) => [bot.source, "opencode"]));
+    expect(await at.start(byBot)).toBe("started");
+    expect(chat.at).toBeUndefined();
+    expect(await at.stored()).toEqual({ runs: 2, bots: at.bots.slice(1).map(() => DEMO_RUNS) });
+  });
+
   it("#6462: once the choice is reset, bots already here take what is new and a new one waits for it", async () => {
     const at = await bringing("openclaw", list(DEMO, OTHER));
     const reset = () => at.me.client.command("settings.set", { resetFreeModels: true });
@@ -375,8 +400,7 @@ describe("what the person saw a bot start on, held to by the engine", () => {
   it("#6462: OpenCode's name alone brings no new bot, though free models are on, and is enough for one already here", async () => {
     const at = await bringing("openclaw", list(DEMO, OTHER));
     const byBot = Object.fromEntries(at.bots.map((bot) => [bot.source, "opencode"]));
-    for (const alone of ["opencode", byBot])
-      expect(await at.start(alone)).toContain(REVIEWED_START_CHANGED);
+    for (const alone of ["opencode", byBot]) expect(await at.start(alone)).toContain(NOT_REVIEWED);
     expect(at.me.client.state.bots).toEqual([]);
     await at.press();
     await at.turn(list(OTHER, DEMO));
@@ -395,8 +419,9 @@ describe("what the person saw a bot start on, held to by the engine", () => {
       { agent: "opencode", model: DEMO.id, note: 1 },
     ])
       expect(await each(bad)).toContain(ENGINE_CANT_REVIEW);
+    const { note: _note, ...seen } = at.choice("opencode").starts!;
     for (const unseen of [null, DEMO.id])
-      expect(await each({ agent: "opencode", model: unseen })).toContain(REVIEWED_START_CHANGED);
+      expect(await each({ ...seen, model: unseen })).toContain(REVIEW_AGAIN);
     expect(await at.stored()).toEqual({ runs: 0, bots: [] });
   });
 });

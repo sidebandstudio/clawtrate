@@ -26,6 +26,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BY_HAND } from "../setup/first-run-words.ts";
 import { botListStamp } from "../stamp.ts";
 import { requestBringOver } from "./door.ts";
+import { changedSince } from "../bots/reviewed-start.ts";
 import { BRING_WORDS, leftGroups } from "./words.ts";
 
 /** A 1×1 clear PNG, to carry a creature's choice: Clawtrate draws the creature, not the pixel. */
@@ -95,6 +96,9 @@ const isOff = (row: EngineAgent): boolean =>
  */
 type Starts = { starts?: ReviewedStart; named?: string; unnamed?: true };
 
+/** What a bot brought over runs on besides its model: the agent's own subscription, not asking. */
+const BROUGHT = { effort: null, permissions: "full" as const };
+
 /** An agent a bot can run on now. `free`: a bot there waits for the computer's yes to free models. */
 export type AgentChoice = Starts & { agent: EngineAgentKind; free: boolean };
 
@@ -111,20 +115,34 @@ export type StartRow = EngineAgent & Starts & { turnOn?: true };
  */
 export function startRows(
   agents: readonly EngineAgent[],
-  { accounts, freeModelChoice }: Pick<ClawtrateState, "accounts" | "freeModelChoice">,
+  state: Pick<ClawtrateState, "accounts" | "freeModelChoice" | "connection" | "reviewsStarts">,
 ): readonly StartRow[] {
+  const { accounts, freeModelChoice, connection, reviewsStarts } = state;
+  const engine = connection.gatewayId ?? "";
   const models = accounts.models.filter((each) => each.provider === "opencode");
   const starts = models.find((each) => each.id === DEFAULT_MODEL);
   const id = starts?.startingModelId ?? null;
   const listed = id === null ? undefined : models.find((each) => each.id === id);
   const note = listed?.note;
   const seen: Starts = {
-    starts: { agent: "opencode", model: id, ...(note === undefined ? {} : { note }) },
+    starts: {
+      ...{ engine, agent: "opencode", subscription: "opencode", model: id, ...BROUGHT },
+      ...(note === undefined ? {} : { note }),
+    },
     ...(id === null ? {} : { named: listed?.name ?? id }),
     ...(id !== null && starts?.today === undefined ? { unnamed: true } : {}),
   };
   return agents.map((row): StartRow => {
-    if (row.agent !== "opencode") return row;
+    if (row.agent !== "opencode") {
+      // An engine from before takes only the name of these. It refuses OpenCode's, as it must.
+      if (reviewsStarts !== true) return row;
+      const { agent } = row;
+      const own = accounts.models.find(
+        (each) => each.provider === agent && each.id === DEFAULT_MODEL,
+      );
+      const model = own?.startingModelId ?? null;
+      return { ...row, starts: { engine, agent, subscription: agent, model, ...BROUGHT } };
+    }
     const waits =
       note !== undefined &&
       row.freeModels === undefined &&
@@ -478,19 +496,17 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
 }
 
 /**
- * The engine's refusal of a start whose reviewed model is gone or on other terms, its
- * `REVIEWED_START_CHANGED` (held equal by a test).
+ * Why the engine refused to start: `changed`, with its words for what was gone or changed of what
+ * the person saw, or `older`, an engine that can't hold a bot to that.
  */
-export const ENGINE_START_CHANGED =
-  "OpenCode no longer offers the model that was shown on the same terms. Choose again.";
+type StartRefused = { why: "changed"; said: string } | { why: "older" };
 /** What an engine from before reviewed models says to one, as to any agent it can't read. */
 export const ENGINE_CANT_REVIEW = "Choose an agent for the bots.";
-type StartRefused = "changed" | "older";
-
 function startRefused(error: unknown, reviewed: boolean): StartRefused | undefined {
   const said = error instanceof Error ? error.message : "";
-  if (said.includes(ENGINE_START_CHANGED)) return "changed";
-  return reviewed && said.includes(ENGINE_CANT_REVIEW) ? "older" : undefined;
+  const changed = changedSince(said);
+  if (changed !== undefined) return { why: "changed", said: changed };
+  return reviewed && said.includes(ENGINE_CANT_REVIEW) ? { why: "older" } : undefined;
 }
 
 /** One bringing over, from its press to its end. */
@@ -554,6 +570,19 @@ export function unsureLine(run: BringRun): string {
   );
 }
 
+/** Why the engine started none of it. */
+export const startRefusedLine = (refused: StartRefused): string =>
+  refused.why === "older" ? BRING_WORDS.startNeedsUpdate : BRING_WORDS.startChanged(refused.said);
+
+/** What stayed behind, counted; a bot refused for a reason of its own is said by itself, not here. */
+export function leftOf(bots: ImportResult["bots"]): Record<string, number> {
+  const left: Record<string, number> = {};
+  for (const bot of bots)
+    for (const [code, n] of Object.entries(bot.left))
+      if (code !== "botsRefused" || bot.refused === undefined) left[code] = (left[code] ?? 0) + n;
+  return left;
+}
+
 /** Whether a bringing over has ended: nothing under way or still starting. */
 export const runEnded = (run: BringRun): boolean =>
   run.current === null && run.starting !== true && run.unsettled === undefined;
@@ -572,16 +601,14 @@ export function noticeOf(run: BringRun | null): { text: string; partway: boolean
       text: BRING_WORDS.undoStopped(run.undone.removed, run.undone.total),
       partway: false,
     };
-  if (run.refused !== undefined)
-    return { text: BRING_WORDS.startRefusedFor[run.refused], partway: true };
+  if (run.refused !== undefined) return { text: startRefusedLine(run.refused), partway: true };
   const results = run.result?.bots ?? [];
   const here = results.filter((bot) => bot.botId !== null).length;
   if (run.result?.status !== "done")
     return { text: BRING_WORDS.noticePartway(here, run.bots.length), partway: true };
-  const left: Record<string, number> = {};
-  for (const bot of results)
-    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
-  const { total } = leftGroups(left, run.product);
+  if (results.some((bot) => bot.refused !== undefined))
+    return { text: BRING_WORDS.noticeRefused(here, run.bots.length), partway: true };
+  const { total } = leftGroups(leftOf(results), run.product);
   return { text: BRING_WORDS.noticeDone(here, run.product, total), partway: false };
 }
 

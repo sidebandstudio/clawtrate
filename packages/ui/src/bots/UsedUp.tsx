@@ -13,6 +13,7 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
+import { reviewedStart } from "./reviewed-start.ts";
 import {
   carryOnWith,
   RUNS_ON_WORDS as W,
@@ -189,14 +190,27 @@ export function UsedUp({
     if (other === undefined || moving) return;
     setMoving(true);
     setError(null);
+    const state = bridge.getState();
+    const bot = state.bots.find((each) => each.id === binding.botId);
+    const to = { account: other.id, provider: other.provider, model: binding.model ?? "" };
+    const reviewed =
+      to.model === ""
+        ? undefined
+        : reviewedStart(
+            { connection, accounts },
+            {
+              ...to,
+              effort: binding.effort,
+              permissions: bot?.permissions === "ask" ? "ask" : "full",
+            },
+          );
     try {
       await bridge.invoke({
         type: "changeBotAccount",
         botId: binding.botId,
-        account: other.id,
-        provider: other.provider,
-        model: binding.model ?? "",
+        ...to,
         effort: binding.effort,
+        ...(reviewed && { reviewed }),
         stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
       });
     } catch (failure) {

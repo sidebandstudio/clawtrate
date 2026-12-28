@@ -201,13 +201,15 @@ export const BRING_WORDS = {
     `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
   noticePartway: (here: number, total: number) =>
     `Bringing bots over stopped partway. ${here} of ${total} are here.`,
-  /** A start the engine refused: the model shown is gone or on other terms, or it can't hold to one. */
-  startRefusedFor: {
-    changed:
-      "No bots came over because OpenCode's starting model or its terms changed. Bring them over again to choose.",
-    older:
-      "No bots came over. Update Clawtrate on your bots' machine to bring them over on OpenCode, or choose another agent.",
-  },
+  /** Some bots are here, and each other one says on its own row why it isn't. */
+  noticeRefused: (here: number, total: number) =>
+    `${here} of ${total} bots are here. Choose again what the rest run on.`,
+  /** A start the engine refused: `said` is what changed, or it can't hold a bot to what was shown. */
+  startChanged: (said: string) => `No bots came over. ${said}`,
+  startNeedsUpdate:
+    "No bots came over. Update Clawtrate on your bots' machine to bring them over on OpenCode, or choose another agent.",
+  /** A bot that wasn't made, in the engine's words, and its own way to choose again. */
+  notMade: (said: string) => (said === "" ? "It couldn't be made." : said),
   show: "Show",
   /** The row on a machine's page, its grey line when nothing is found. */
   noneYet: (name: string) => `None found on ${name} yet`,

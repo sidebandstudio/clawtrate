@@ -1246,6 +1246,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(programs === undefined ? {} : { agents: programs.list(!seesAccounts(connection)) }),
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
+        reviewsStarts: true as const,
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
         ...((member || onlyReads) && { cantMakeBots: true as const }),

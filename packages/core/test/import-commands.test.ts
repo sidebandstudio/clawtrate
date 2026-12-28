@@ -57,20 +57,27 @@ describe("a bringing over's start, stop and undo from a window", () => {
       bots: ["openclaw:home:pebble", "openclaw:home:scout"],
       agent: { "openclaw:home:pebble": "claude", "openclaw:home:scout": scout },
     });
+    const rest = {
+      ...{ engine: "engine-1", subscription: "opencode", effort: null, permissions: "full" },
+    };
+    const whole = { ...rest, agent: "opencode", model: "opencode/demo-free", note: "Free." };
     for (const seen of [
-      { agent: "opencode", model: "opencode/demo-free", note: "Free." },
-      { agent: "opencode", model: "studio/standard" },
-      { agent: "opencode", model: null },
+      whole,
+      { ...rest, agent: "opencode", model: "studio/standard", effort: "high" },
+      { ...rest, agent: "opencode", model: "opencode/typed", unlisted: true },
+      { ...rest, agent: "claude", subscription: "w1", model: null, permissions: "ask" },
     ])
       expect(parseBridgeCommand(start(seen))).toEqual(start(seen));
-    for (const bad of [
-      { agent: "claude", model: "opus" },
-      { agent: "opencode" },
-      { agent: "opencode", model: "" },
-      { agent: "opencode", model: "a/b", note: 1 },
-      { agent: "opencode", model: "x".repeat(2_000) },
-    ])
-      expect(() => parseBridgeCommand(start(bad))).toThrow("invalid agent");
+    // Any part of it missing, or not what it is, is no choice.
+    for (const part of ["engine", "agent", "subscription", "model", "effort", "permissions"]) {
+      const { [part]: _gone, ...less } = whole as Record<string, unknown>;
+      expect(() => parseBridgeCommand(start(less)), part).toThrow("invalid agent");
+      expect(() => parseBridgeCommand(start({ ...whole, [part]: 7 })), part).toThrow(
+        "invalid agent",
+      );
+    }
+    for (const bad of [{ note: 1 }, { model: "" }, { model: "x".repeat(2_000) }])
+      expect(() => parseBridgeCommand(start({ ...whole, ...bad }))).toThrow("invalid agent");
   });
 
   it.each([{ gatewayId: 3, target: 2, connectedAt: 30 }, "engine-1", { target: -1 }])(

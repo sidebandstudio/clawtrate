@@ -29,8 +29,8 @@ import {
   isOffered,
   KNOWN_AGENTS,
   offeredBy,
+  NOT_REVIEWED,
   offerUnreleased,
-  REVIEWED_START_CHANGED,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -388,7 +388,7 @@ describe("OpenCode, offered", () => {
   });
 
   it("#6461: before import or moving a bot, check the actual OpenCode starting model", async () => {
-    const { peer } = await engineWith(openCode(mixed(true), []).adapter);
+    const { peer, engine } = await engineWith(openCode(mixed(true), []).adapter);
     const shell = await shellWith(peer, settled);
     const listed = rowOf(shell)?.models as { id: string; isDefault: boolean; note?: string }[];
     const started = listed.find((each) => each.isDefault)!;
@@ -402,7 +402,12 @@ describe("OpenCode, offered", () => {
         home: "openclaw-0000000000000000",
         bots: ["one"],
         // #6462: exactly the free default as the app shows it, which is no yes to free models.
-        agent: { one: { agent: "opencode", model: started.id, note: started.note } },
+        agent: {
+          one: {
+            ...{ engine: engine.engineId, agent: "opencode", subscription: "opencode" },
+            ...{ model: started.id, note: started.note, effort: null, permissions: "full" },
+          },
+        },
       }),
     ).toMatchObject(needsFreeChoice);
     expect(
@@ -414,6 +419,11 @@ describe("OpenCode, offered", () => {
     const kind = "import.bot";
     expect(STARTS_ON_AGENT).toContain(kind);
     const make = onceChosen(DECIDERS[kind]!, () => false);
+    // As the person saw it: OpenCode's free pick.
+    const seen = {
+      ...{ engine: "gw", agent: "opencode", subscription: "opencode" },
+      ...{ model: "opencode/demo-free", effort: null, permissions: "full" },
+    };
     const bring = (chosen: boolean, known?: string) =>
       make(
         {
@@ -423,12 +433,13 @@ describe("OpenCode, offered", () => {
           folderChecks: new Map(),
           bots: () => [],
           bot: (id: string) => (id === known ? { agent: "opencode" } : undefined),
+          subscription: (id: string) => ({ id, agent: id }),
         } as never,
         {
           kind,
           at: 1,
           id: "i",
-          payload: { source: "test", name: "Sage", agent: "opencode" },
+          payload: { source: "test", name: "Sage", agent: seen },
         } as never,
         () => "new",
       );
@@ -553,9 +564,8 @@ describe("OpenCode, offered", () => {
     const start = onceChosen(IMPORT_DECIDERS["import.start"]!, (agent) => agent === "opencode");
     const listed = { id: "opencode/made-up-free", name: "Made up", isDefault: true, efforts: [] };
     const seen = {
-      agent: "opencode",
-      model: listed.id,
-      note: "Free. Its maker may use your chats.",
+      ...{ engine: "gw", agent: "opencode", subscription: "opencode", model: listed.id },
+      ...{ note: "Free. Its maker may use your chats.", effort: null, permissions: "full" },
     };
     const brings = (agent: unknown, freeModels?: true, here?: string) =>
       start(
@@ -563,6 +573,8 @@ describe("OpenCode, offered", () => {
           settings: () => ({ freeModels }),
           runningImport: () => undefined,
           botOfSource: () => here,
+          bot: () => ({ status: "ready" }),
+          botWorkWaiting: () => false,
           subscriptionState: () => ({ models: JSON.stringify([listed]) }),
         } as never,
         {
@@ -577,7 +589,7 @@ describe("OpenCode, offered", () => {
     // #6462: OpenCode's name alone says nothing of the model, so it starts no new bot.
     for (const agent of ["opencode", { one: "opencode" }])
       for (const chosen of [undefined, true] as const)
-        expect(brings(agent, chosen)).toEqual({ refused: REVIEWED_START_CHANGED });
+        expect(brings(agent, chosen)).toEqual({ refused: NOT_REVIEWED });
     // #6462: one already here keeps what it runs on, so nothing is asked for it.
     for (const agent of ["opencode", { one: "opencode" }, { one: seen }])
       expect(brings(agent, undefined, "otto")).toMatchObject({ made: ["new"] });

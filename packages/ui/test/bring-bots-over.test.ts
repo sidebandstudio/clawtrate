@@ -21,7 +21,8 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { EngineLine } from "../src/EngineLine.tsx";
 import { engineLineWords } from "../src/engine-lines.ts";
 import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
-import { REVIEWED_START_CHANGED } from "../../engine/src/wire/frames.ts";
+import { REVIEW_AGAIN as ENGINE_REVIEW_AGAIN } from "../../engine/src/wire/frames.ts";
+import { REVIEW_AGAIN } from "../src/bots/reviewed-start.ts";
 import {
   BringBotsOver,
   BringNotice,
@@ -33,7 +34,6 @@ import {
   ENGINE_CHOSEN_LINK,
   ENGINE_CHOSEN_MISSING,
   ENGINE_CHOSEN_REFUSED,
-  ENGINE_START_CHANGED,
   noticeOf,
   runsOn,
   type BringOver,
@@ -234,7 +234,7 @@ describe("the sources found", () => {
     expect(ENGINE_CHOSEN_REFUSED).toBe(CHOSEN_REFUSED);
     expect(ENGINE_CHOSEN_LINK).toBe(CHOSEN_LINK);
     expect(ENGINE_CHOSEN_MISSING).toBe(CHOSEN_MISSING);
-    expect(ENGINE_START_CHANGED).toBe(REVIEWED_START_CHANGED);
+    expect(REVIEW_AGAIN).toBe(ENGINE_REVIEW_AGAIN);
   });
 });
 

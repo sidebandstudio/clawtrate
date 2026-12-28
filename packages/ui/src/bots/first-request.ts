@@ -21,12 +21,12 @@ import {
   type BotMade,
   type BotTeamPress,
   type BotHome,
-  type CatalogModel,
   type ClawtrateBridge,
   type ConnectionState,
   type CreatedBot,
   type DiscoveryState,
   type GatewayStamp,
+  type ReviewedStart,
   type StarterBotId,
 } from "@clawtrate/core";
 import { keepWords, keptWords } from "../kept-drafts.ts";
@@ -148,9 +148,8 @@ export type CreateChoices = {
   account: string;
   provider: string;
   model: string;
-  /** What its press showed the model to cost (`shownCost`); neither where nothing was said of it. */
-  note?: string;
-  startingModelId?: string;
+  /** All of it as its press showed it, which the engine holds the bot to (`reviewedStart`). */
+  reviewed?: ReviewedStart | undefined;
   effort: string | null;
   job?: string;
   /** Ask before changes. */
@@ -163,26 +162,16 @@ export type CreateChoices = {
   proposal?: BotTeamPress;
 };
 
-/** What a press shows of a model's cost: its line, and which model an agent's own pick is now. */
-export const shownCost = (
-  row: CatalogModel | undefined,
-): Pick<CreateChoices, "note" | "startingModelId"> => ({
-  ...(row?.note === undefined ? {} : { note: row.note }),
-  ...(row?.startingModelId === undefined ? {} : { startingModelId: row.startingModelId }),
-});
-
 /**
  * Whether the model a Create was sent with now costs other than its press showed, under the same id.
  * Its request was written for the one shown: nothing of it goes by itself any more, and no bot is
  * made on it without another press.
  */
 export function costChanged(choices: CreateChoices, accounts: AccountsState): boolean {
+  const { reviewed } = choices;
   const models = modelsOf(withModelsOf(accounts, choices.account), choices.provider);
-  const row = models.find((each) => each.id === choices.model);
-  return (
-    row !== undefined &&
-    (row.note !== choices.note || row.startingModelId !== choices.startingModelId)
-  );
+  const row = models.find((each) => each.id === reviewed?.model);
+  return row !== undefined && row.note !== reviewed?.note;
 }
 
 /** The Create as it goes: `id`, its own on the engine, is the same for every try. */
@@ -196,6 +185,7 @@ export const createCommand = (choices: CreateChoices, stamp: GatewayStamp, id?: 
   effort: choices.effort,
   ...(choices.job === undefined ? {} : { job: choices.job }),
   permissions: choices.permissions,
+  ...(choices.reviewed && { reviewed: choices.reviewed }),
   ...(choices.proposal === undefined ? {} : { proposal: choices.proposal }),
   // The host refuses it unless this is still the connection, and the target, it names.
   stamp,
@@ -503,7 +493,9 @@ export function choicesUsable(
     return false;
   const models = modelsOf(withModelsOf(accounts, choices.account), choices.provider);
   return (
-    (models.length === 0 || models.some((each) => each.id === choices.model)) &&
+    (models.length === 0 ||
+      choices.reviewed?.unlisted === true ||
+      models.some((each) => each.id === choices.model)) &&
     !costChanged(choices, accounts)
   );
 }

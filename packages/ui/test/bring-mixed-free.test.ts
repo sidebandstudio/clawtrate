@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement, type FunctionComponent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BridgeCommand, ClawtrateBridge, EngineAgent } from "@clawtrate/core";
+import type { BridgeCommand, ClawtrateBridge, EngineAgent, ReviewedStart } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { BringBotsOver } from "../src/import/BringBotsOver.tsx";
 import { setBringOverHandler } from "../src/import/door.ts";
@@ -59,6 +59,11 @@ const row = (agent: EngineAgent["agent"], state: EngineAgent["state"]): EngineAg
 });
 
 const PAID = { id: "studio/standard", name: "Studio Standard" };
+/** The rest of what a bot brought over to OpenCode runs on, as it is sent. */
+const ON_OPENCODE: Omit<ReviewedStart, "model"> = {
+  ...{ engine: "engine-1", agent: "opencode", subscription: "opencode" },
+  ...{ effort: null, permissions: "full" },
+};
 /** What OpenCode's own models say when it gave no price for them. */
 const UNSAID = "OpenCode didn't say what it costs. Its maker may use your chats.";
 
@@ -144,8 +149,11 @@ function host(first: Now) {
   return { bridge, invoke, now: () => now, set: (next: Now) => (now = next) };
 }
 
-/** The sheet at Pebble and Scout, `here` already here, with what a person can see and press there. */
-async function sheet(first: Now, here: string[] = []) {
+/**
+ * The sheet at Pebble and Scout, `here` already here, with what a person can see and press there;
+ * after a run that ended as `ran`, at what came over.
+ */
+async function sheet(first: Now, here: string[] = [], ran?: Pick<BringRun, "result">) {
   const at = host(first);
   const start = vi.fn<BringOver["start"]>();
   const home = "openclaw-0123456789abcdef";
@@ -162,6 +170,13 @@ async function sheet(first: Now, here: string[] = []) {
       new: { files: 0, skills: 0, chats: 1, schedules: 0 },
     }),
   }));
+  let run: BringRun | null =
+    ran === undefined
+      ? null
+      : {
+          ...{ home, product: "openclaw", current: null, stopped: false, undoing: false, ...ran },
+          bots: bots.map((bot) => ({ ...bot, agent: "opencode" as const })),
+        };
   const drawn = () =>
     createElement(BridgeProvider, {
       bridge: at.bridge,
@@ -170,12 +185,12 @@ async function sheet(first: Now, here: string[] = []) {
           status: "ready",
           homes: [{ id: home, product: "openclaw", name: ".openclaw", bots }],
         },
-        over: { run: null, starts: [], start } as unknown as BringOver,
+        over: { run, starts: [], start, clear: () => void (run = null) } as unknown as BringOver,
         agents: at.now().engineAgents,
         running: undefined,
         bots: [],
         where: "studio",
-        initial: { at: "choose", home },
+        initial: ran === undefined ? { at: "choose", home } : { at: "sources" },
         onAgain: () => {},
         onSetUp: () => {},
         onOpen: () => {},
@@ -232,6 +247,35 @@ async function sheet(first: Now, here: string[] = []) {
   };
 }
 const READY = ["Bring 2 bots over", true];
+
+it("#6462: a bot refused midway says why on its own row, and Try again chooses for it alone", async () => {
+  const said = "OpenCode no longer lists opencode/demo-free. Look again before you choose.";
+  const now = paid({ accounts: { models: models("paid"), bindings: [] } });
+  const at = await sheet(now, ["Pebble"], {
+    result: {
+      ...{ id: "run", status: "done" },
+      bots: [
+        { source: "source:home:pebble", botId: "pebble", came: { chats: 1 }, left: {} },
+        {
+          ...{ source: "source:home:scout", botId: null, came: {}, left: { botsRefused: 1 } },
+          refused: said,
+        },
+      ],
+    },
+  });
+  expect(at.line("bring-refused")).toBe(`Scout${said}Try again`);
+  expect(at.line("bring-here")).toContain("Pebble");
+  // It isn't one of the things that couldn't be read, and nothing says all of it is done.
+  expect(at.line("bring-left-behind")).toBeNull();
+  await at.click(/^Try again$/);
+  await at.become(now);
+  expect(at.press()).toEqual(["Bring 1 bot over", true]);
+  await at.click(/^Bring 1 bot over$/);
+  const [, , chosen] = at.start.mock.calls[0]!;
+  expect(chosen.map((each) => [each.name, each.starts?.model])).toEqual([
+    ["Scout", "studio/standard"],
+  ]);
+});
 const WAITS = ["Bring 2 bots over", false];
 
 describe("a signed-in OpenCode whose own default is a free model", () => {
@@ -298,7 +342,7 @@ describe("a signed-in OpenCode whose own default is a free model", () => {
     expect(at.press()).toEqual(READY);
     expect(at.line("bring-starts-on")).toContain("Studio Standard");
     await at.click(/^Bring 2/);
-    expect(at.start.mock.calls[0]![2][0]!.starts).toEqual({ agent: "opencode", model: PAID.id });
+    expect(at.start.mock.calls[0]![2][0]!.starts).toEqual({ ...ON_OPENCODE, model: PAID.id });
   });
 
   it("#6462: beside Claude Code, the free default is told of before it is chosen and moves no bot", async () => {
@@ -362,7 +406,7 @@ describe("when OpenCode's default changes while the bots are looked over", () =>
     await at.choose("opencode");
     await at.click(/^Bring 2/);
     expect(at.start.mock.calls[0]![2][0]!.starts).toEqual({
-      agent: "opencode",
+      ...ON_OPENCODE,
       model: "opencode/demo-free",
       note: "Free.",
     });
@@ -506,7 +550,7 @@ describe("Try again after a bringing over stopped partway", () => {
   });
 
   it("#6462: starts again at once while the model it was chosen on is still the default", async () => {
-    const starts = { agent: "opencode", model: "opencode/demo-free" } as const;
+    const starts = { ...ON_OPENCODE, model: "opencode/demo-free" };
     // `model` is what the bot ran on where it was, which has no say here.
     const was = { model: "gpt-5.4", free: true, named: "Demo Free" };
     const at = await failed(free(ON), { ...was, starts: { ...starts, note: "Free. Read this." } });
@@ -516,7 +560,7 @@ describe("Try again after a bringing over stopped partway", () => {
   });
 
   it("#6462: an engine that can't hold to the model seen says so, and Try again offers another agent", async () => {
-    const starts = { agent: "opencode", model: "studio/standard" } as const;
+    const starts = { ...ON_OPENCODE, model: "studio/standard" };
     // As it arrives over the desktop's IPC.
     const at = await failed(paid(), { free: false, starts }, `Error: ${ENGINE_CANT_REVIEW}`);
     expect(at.invoke.mock.calls[0]![0]).toMatchObject({ agent: { "source:home:pebble": starts } });

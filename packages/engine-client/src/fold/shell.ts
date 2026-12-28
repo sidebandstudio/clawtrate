@@ -558,6 +558,7 @@ export function foldShell(
   const ownersDevice = shell.ownersDevice === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
+  const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
@@ -601,6 +602,7 @@ export function foldShell(
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
+    reviews === (state.reviewsStarts === true) &&
     sameWork &&
     sameJoining
   )
@@ -608,7 +610,13 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
+  const {
+    botTeams: _teams,
+    botsElsewhere: _elsewhere,
+    cantMakeBots: _none,
+    reviewsStarts: _reviews,
+    ...known
+  } = others;
   const { people: _people, freeModelChoice: _choice, ...rest } = known;
   const {
     lan: _gone,
@@ -629,6 +637,7 @@ export function foldShell(
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
+    ...(reviews && { reviewsStarts: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     ...(taskNews && { taskNews }),

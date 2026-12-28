@@ -113,7 +113,6 @@ import {
   openedDraft,
   requestGiven,
   unconfirmedWords,
-  shownCost,
   unsentDraft,
   type SuggestedBot,
   type UnsentDraft,
@@ -124,6 +123,8 @@ import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
+import { LookAgain } from "./LookAgain.tsx";
+import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import {
   cantAskLine,
   effortFor,
@@ -655,7 +656,7 @@ export function NewBot({
     if (first) {
       setTicked(starters ?? []);
       // The model its press showed, at that cost: should the Create end, no other stands in for it.
-      const shown = { note: own.choices.note };
+      const shown = { note: own.choices.reviewed?.note };
       setShownFirst({ on: `${openedOn} ${account}`, model, effort, shown });
     } else setStepState("account");
   }
@@ -829,9 +830,10 @@ export function NewBot({
   const openCode = connection.engine === true && provider === "opencode";
   const startId = openCode ? rowFor(offered, provider, DEFAULT_MODEL)?.startingModelId : undefined;
   const startsNow = model === DEFAULT_MODEL && startId ? startId : model;
-  const selected = startsNow === model ? modelRow : rowFor(offered, provider, startsNow);
   const typed =
     draft.picked?.model === model && draft.picked?.provider === provider && draft.picked?.typed;
+  const typedRow = typed && modelRow === undefined ? typedModel(provider, model) : undefined;
+  const selected = rowFor(offered, provider, startsNow) ?? typedRow;
   const modelGone =
     openCode &&
     !first &&
@@ -1007,17 +1009,26 @@ export function NewBot({
       : { ...draft, name: draft.name.trim() || suggestedName, effort: shownEffort, request };
     // What this press chooses to make. A held Create goes with its own press's choices, and only
     // while they can still be sent: never a bot that differs from the one pressed for.
+    const permissions = canAskFirst ? permitted : "full";
+    const reviewed =
+      sent.account && provider && sent.model
+        ? reviewedStart(state, {
+            ...{ account: sent.account, provider, model: sent.model, effort: sent.effort },
+            ...{ permissions, typed: typed === true },
+          })
+        : undefined;
     const pressed: CreateChoices | null =
       sent.account && provider && sent.model
         ? {
             name: sent.name.trim(),
             account: sent.account,
             provider,
-            model: sent.model,
-            ...shownCost(rowFor(offered, provider, sent.model)),
+            // The whole id where the engine is held to one, so its words and the bot's are the same.
+            model: reviewed?.model ?? sent.model,
+            reviewed,
             effort: sent.effort,
             ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
-            permissions: canAskFirst ? permitted : "full",
+            permissions,
             ...(first && startersShown && ticked.length > 0 ? { starters: ticked } : {}),
             // On another computer it is a bot like any other: the card isn't there.
             ...(sent.suggested && sent.suggested.on === openedOn
@@ -1184,9 +1195,12 @@ export function NewBot({
       }
       if (tried || stands()) {
         keepFor(draft, openedOn);
-        if (first) setFirstRequestFailed(true);
+        const said = error instanceof Error ? error.message : String(error);
+        const changed = changedSince(said);
+        // What it was to run on is gone or changed: said as it is, with a way to look again.
+        if (changed !== undefined) setCreateRefused(changed);
+        else if (first) setFirstRequestFailed(true);
         else {
-          const said = error instanceof Error ? error.message : String(error);
           // Its card can't be used any more: what stands here is the person's own from now on, and
           // the next press makes an ordinary bot of it.
           if (isProposalRefused(said)) setDraft((was) => ({ ...was, suggested: undefined }));
@@ -1223,6 +1237,7 @@ export function NewBot({
       model: sent.model,
       effort: sent.effort,
       permissions: sent.permissions,
+      reviewed: sent.reviewed,
       stamp: { gatewayId: openedOn, target },
     };
     starterSent.current = sent;
@@ -1342,6 +1357,15 @@ export function NewBot({
   const unconfirmed = held && !preparing && !finishing && !elsewhere;
   const cannotGo = costs ? costChangedWords(name) : choiceGoneWords(name);
   const unconfirmedLine = heldUsable || !ready ? unconfirmedWords(name) : cannotGo;
+
+  const notCreated = createRefused && !preparing && (
+    <Note tone="danger" testId="create-not-sent">
+      <p>{createRefusedWords(name, createRefused)}</p>
+      {changedSince(createRefused) !== undefined && (
+        <LookAgain onLooked={() => setCreateRefused(null)} />
+      )}
+    </Note>
+  );
 
   let head: ReactNode;
   let body: ReactNode;
@@ -1584,6 +1608,7 @@ export function NewBot({
             )}
           </>
         )}
+        {notCreated}
         {firstRequestFailed && (
           <Note tone="danger">
             <p>
@@ -1906,6 +1931,11 @@ export function NewBot({
             OpenCode no longer lists this model. Choose another model.
           </p>
         )}
+        {typedRow && (
+          <p className="b-hint" data-testid="typed-model-note">
+            {typedRow.note}
+          </p>
+        )}
         {permission}
         {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
         {provider && canAskFirst && (
@@ -2009,11 +2039,7 @@ export function NewBot({
       engineWait(cantMake)
     ) : (
       <>
-        {createRefused && !preparing && (
-          <Note tone="danger" testId="create-not-sent">
-            <p>{createRefusedWords(name, createRefused)}</p>
-          </Note>
-        )}
+        {notCreated}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
             <p>{unconfirmedLine}</p>

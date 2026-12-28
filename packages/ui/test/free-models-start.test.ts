@@ -14,6 +14,7 @@ import { firstDraft } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { ModelPair } from "../src/bots/ModelPair.tsx";
 import { NewBot } from "../src/bots/NewBot.tsx";
+import { REVIEW_AGAIN } from "../src/bots/reviewed-start.ts";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
@@ -96,13 +97,20 @@ async function drawn(
     for (const listener of listeners) listener();
   };
   const sent: Sent[] = [];
+  let refusal: string | undefined;
   const bridge = {
     info: { kind: "desktop", version: "1.0.0", readOnly: false },
     ...{ getState: () => state, subscribe, send: () => Promise.resolve() },
     invoke: (command: Sent) => {
       sent.push(command);
       // Answered, so no Create is held for the next check.
-      if (command.type === "createBot") return Promise.resolve({ botId: "made", createdAt: 1 });
+      if (command.type === "createBot")
+        return refusal === undefined
+          ? Promise.resolve({ botId: "made", createdAt: 1 })
+          : Promise.reject(new Error(refusal));
+      if (command.type === "refreshAccounts") return Promise.resolve();
+      if (command.type === "changeBotAccount" && refusal !== undefined)
+        return Promise.reject(new Error(refusal));
       if (command.type !== "useFreeModels") return new Promise(() => {});
       change({ freeModelChoice: "chosen", ...yes });
       return Promise.resolve();
@@ -122,6 +130,8 @@ async function drawn(
   return {
     ...{ root, sent, button, press },
     change: (more: Partial<ClawtrateState>) => act(async () => change(more)),
+    /** From here on, the engine answers a Create and a move with these words. */
+    refuse: (words: string) => void (refusal = words),
     text: () => JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON()),
     of: (type: string) => sent.filter((each) => each.type === type),
   };
@@ -179,6 +189,55 @@ describe("#6461: the first bot after a yes to the free models", () => {
     await choose(at, PAID);
     await at.press(create(at));
     expect(at.of("createBot")).toMatchObject([{ model: PAID }]);
+  });
+});
+
+describe("#6462: first setup's choice stays one", () => {
+  /** First setup, OpenCode the one agent signed in as it opens; `engine` keeps what was typed. */
+  const first = (accounts: ClawtrateState["accounts"]) =>
+    drawn({ accounts, freeModelChoice: "chosen" }, (state) =>
+      createElement(NewBot, {
+        ...{ state, first: true, canSetUp: true, onClose: () => {}, onCreated: () => {} },
+      } as unknown as Parameters<typeof NewBot>[0]),
+    );
+  type At = Awaited<ReturnType<typeof first>>;
+  const pair = ({ root }: At) =>
+    root.findAll((each) => (each.type as unknown) === ModelPair)[0]?.props;
+  const choose = (at: At, id: string) =>
+    act(async () => (pair(at)!.onModel as (id: string, row: undefined) => void)(id, undefined));
+  const create = ({ root }: At) =>
+    root.findAll((node) => node.type === "button" && node.props["data-testid"] === "create")[0]!;
+
+  it("#6462: Codex signing in later doesn't take the bot from the model and plan chosen, also once the form is opened again", async () => {
+    const at = await first(accountsWith([FREE, PAID], ["opencode"]));
+    await choose(at, FREE);
+    // Codex is where first setup starts by itself, and OpenCode's own pick is another by now.
+    const both = accountsWith([PAID, FREE], ["codex", "opencode"]);
+    await at.change({ accounts: both });
+    expect(pair(at)?.model).toBe(FREE);
+    const again = await first(both);
+    expect(pair(again)?.model).toBe(FREE);
+    await again.press(create(again));
+    expect(again.of("createBot")).toMatchObject([
+      {
+        ...{ account: "opencode:opencode", provider: "opencode", model: FREE },
+        reviewed: { subscription: "opencode", model: FREE, note: NOTE, permissions: "full" },
+      },
+    ]);
+  });
+
+  it("#6462: a Create refused for what changed says it, and Look again leaves the person to choose", async () => {
+    const at = await first(accountsWith([PAID, FREE], ["opencode"]));
+    const said = `OpenCode no longer lists ${PAID}. ${REVIEW_AGAIN}`;
+    at.refuse(said);
+    await at.press(create(at));
+    expect(at.text()).toContain(said);
+    expect(at.text()).not.toContain("couldn’t confirm");
+    await at.change({ accounts: accountsWith([FREE], ["opencode"]) });
+    await at.press(at.button("Look again"));
+    expect(at.text()).not.toContain(said);
+    expect([pair(at)?.model, create(at).props.disabled]).toEqual([null, true]);
+    expect(at.of("createBot")).toHaveLength(1);
   });
 });
 
@@ -260,10 +319,56 @@ describe("#6461: a bot moved to OpenCode, whose pick is a free model", () => {
     expect(at.of("changeBotAccount")).toMatchObject([{ model: PAID }]);
   });
 
-  it("#6461: asks nothing more where the yes was given, or OpenCode picks another model", async () => {
-    for (const at of [await sheet({ freeModelChoice: "chosen" }), await sheet({}, [PAID, FREE])]) {
+  /** What a move carries as one choice, with `more` in place of the free model's. */
+  const choiceOf = (more: object) => ({
+    ...{ engine: "gw", agent: "opencode", subscription: "opencode", model: FREE, note: NOTE },
+    ...{ effort: null, permissions: "full", ...more },
+  });
+
+  it("#6462: shows the model and its cost before it moves, also where the yes was given or it is paid", async () => {
+    for (const [listed, reviewed] of [
+      [[FREE, PAID], choiceOf({})],
+      [[PAID, FREE], (({ note: _, ...rest }) => ({ ...rest, model: PAID }))(choiceOf({}))],
+    ] as const) {
+      const at = await sheet({ freeModelChoice: "chosen" }, [...listed]);
       await open(at);
-      expect(at.sent.map((each) => each.type)).toEqual(["changeBotAccount"]);
+      expect(at.sent).toEqual([]);
+      expect(at.text()).toContain(NAMES[listed[0]]);
+      expect(at.text().includes(NOTE)).toBe(listed[0] === FREE);
+      expect(at.button("Enable free models")).toBeUndefined();
+      await at.press(at.button("Move"));
+      const [sent] = at.of("changeBotAccount");
+      expect(sent).toMatchObject({ model: listed[0] });
+      expect(sent!.reviewed).toEqual(reviewed);
     }
+  });
+
+  it("#6462: the model shown stays when OpenCode picks another, and waits once its cost changes", async () => {
+    const at = await sheet({ freeModelChoice: "chosen" }, [PAID, FREE]);
+    await open(at);
+    await at.change({ accounts: accountsWith([FREE, PAID]) });
+    expect(at.button("Move")!.props.disabled).toBe(false);
+    const { accounts } = { accounts: accountsWith([FREE, PAID]) };
+    const models = accounts.models.map((each) =>
+      each.id === PAID ? { ...each, note: NOTE } : each,
+    );
+    await at.change({ accounts: { ...accounts, models } });
+    expect(at.text()).toContain("OpenCode changed what this model costs.");
+    expect(at.button("Move")!.props.disabled).toBe(true);
+    expect(at.sent).toEqual([]);
+  });
+
+  it("#6462: what changed is said in the engine's words, and Look again starts over from what is there", async () => {
+    const said = `OpenCode no longer lists ${PAID}. ${REVIEW_AGAIN}`;
+    const at = await sheet({ freeModelChoice: "chosen" }, [PAID, FREE]);
+    at.refuse(`Error invoking remote method 'clawtrate:command': Error: ${said}`);
+    await open(at);
+    await at.press(at.button("Move"));
+    expect(at.text()).toContain(said);
+    expect(at.text()).not.toContain("remote method");
+    await at.press(at.button("Look again"));
+    expect(at.of("refreshAccounts")).toEqual([{ type: "refreshAccounts", fresh: true }]);
+    expect(at.text()).not.toContain(said);
+    expect(at.button("Move")).toBeUndefined();
   });
 });

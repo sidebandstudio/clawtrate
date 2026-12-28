@@ -34,6 +34,7 @@ import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
+import { reviewedStart } from "./reviewed-start.ts";
 import { duplicateReason } from "./copy-words.ts";
 import { decidesItself, decidesThere } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
@@ -1104,14 +1105,18 @@ export function BotSettings({
       saveAttempt.current = attempt;
       setSaving(true);
       setError(null);
+      const to = { account: chosen, provider: targetProvider, model, effort };
+      const permissions = bot.permissions === "ask" ? "ask" : "full";
+      const reviewed =
+        chosen === null
+          ? undefined
+          : reviewedStart({ connection, accounts }, { ...to, account: chosen, permissions });
       try {
         await bridge.invoke({
           type: "changeBotAccount",
           botId: bot.id,
-          account: chosen,
-          provider: targetProvider,
-          model,
-          effort,
+          ...{ ...to, model: reviewed?.model ?? model },
+          ...(reviewed && { reviewed }),
           stamp: await screenStamp(bridge, choicesRead),
         });
         announce(`${name} now runs on ${target ? accountInSentence(target, accounts) : chosen}`);

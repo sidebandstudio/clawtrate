@@ -273,6 +273,7 @@ export const BOT_COMMANDS = {
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
       ...(command.proposal === undefined ? {} : { proposal: command.proposal }),
+      ...(command.reviewed === undefined ? {} : { reviewed: command.reviewed }),
     };
     // Under the Create's own id (#3734), the engine answers a second try with the first one's
     // receipt: the bot it made, or its refusal.
@@ -473,6 +474,7 @@ export const BOT_COMMANDS = {
     await client.command("bot.update", {
       ...{ botId, ...on, effort },
       ...(!starts && { model }),
+      ...(command.reviewed === undefined ? {} : { reviewed: command.reviewed }),
       ...(withoutAsking !== undefined && { withoutAsking }),
     });
   },

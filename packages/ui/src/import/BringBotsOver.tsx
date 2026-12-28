@@ -29,11 +29,13 @@ import {
   botStates,
   connectionKey,
   keepsOn,
+  leftOf,
   listedCreature,
   namedSince,
   nearlyReady,
   runEnded,
   standingOf,
+  startRefusedLine,
   startRows,
   startsOn,
   tickedAtFirst,
@@ -366,6 +368,7 @@ function Choose({
   bots,
   where,
   toggled,
+  only,
   onSetUp,
   onBring,
 }: {
@@ -376,6 +379,8 @@ function Choose({
   where: string;
   /** The bots whose ticks the person had changed when they left for setup. */
   toggled: readonly string[];
+  /** The one bot to tick, where the person chooses again for it alone. */
+  only: string | undefined;
   onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
   onBring: (bots: BringRun["bots"]) => void;
 }) {
@@ -383,7 +388,11 @@ function Choose({
     () =>
       new Set(
         home.bots
-          .filter((bot) => tickedAtFirst(bot) !== toggled.includes(bot.source))
+          .filter((bot) =>
+            only === undefined
+              ? tickedAtFirst(bot) !== toggled.includes(bot.source)
+              : bot.source === only,
+          )
           .map((bot) => bot.source),
       ),
   );
@@ -754,9 +763,7 @@ function shown(run: BringRun, bots: readonly Bot[]) {
     (bot) =>
       !guarded || (rows.some((row) => row.source === bot.source) && !unsure.includes(bot.source)),
   );
-  const left: Record<string, number> = {};
-  for (const bot of counted)
-    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+  const left = leftOf(counted);
   const items = counted.flatMap((bot) =>
     (bot.items ?? []).map((item) => ({ ...item, source: bot.source })),
   );
@@ -782,6 +789,7 @@ function Landed({
   run,
   bots,
   onOpen,
+  onTryAgain,
   onLeft,
   onUndo,
   onDone,
@@ -789,6 +797,8 @@ function Landed({
   run: BringRun;
   bots: readonly Bot[];
   onOpen: (botId: string) => void;
+  /** Chooses again for one bot that wasn't made, alone. */
+  onTryAgain: (source: string) => void;
   onLeft: () => void;
   onUndo: () => void;
   onDone: () => void;
@@ -797,17 +807,43 @@ function Landed({
   // is said by its name alone, and only a bot the bot list still has is shown, counted or opened.
   const { ids, unsure, rows: here, counted, left } = shown(run, bots);
   const { total } = leftGroups(left, run.product);
+  const refused = counted.flatMap(({ source, refused }) =>
+    refused === undefined ? [] : [{ source, said: refused }],
+  );
   const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && (bot.paused ?? 0) > 0);
   const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0;
   return (
     <>
       {ids.size === 0 && (
         <p className="bring-lede">
-          {run.refused ? W.startRefusedFor[run.refused] : W.noneCame(total)}
+          {run.refused ? startRefusedLine(run.refused) : W.noneCame(total)}
         </p>
       )}
-      {(here.length > 0 || total > 0) && (
+      {(here.length > 0 || total > 0 || refused.length > 0) && (
         <ul className="fr-card">
+          {refused.map(({ source, said }) => {
+            const bot = run.bots.find((each) => each.source === source)!;
+            return (
+              <li key={source} className="fr-row bring-row" data-testid="bring-refused">
+                <Face listed={bot} landed />
+                <div className="fr-grow">
+                  <p className="fr-name">{bot.name}</p>
+                  <p className="fr-line">{W.notMade(said)}</p>
+                </div>
+                {!owesUndo(run) && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    aria-label={`${W.tryAgain}, ${bot.name}`}
+                    onClick={() => onTryAgain(source)}
+                  >
+                    {W.tryAgain}
+                  </button>
+                )}
+              </li>
+            );
+          })}
           {here.map((bot) => {
             const botId = ids.get(bot.source)!;
             const unconfirmed = unsure.includes(bot.source);
@@ -962,7 +998,8 @@ function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
 
 export type View =
   | { at: "sources"; removed?: string }
-  | { at: "choose"; home: string }
+  /** `only`: the one bot ticked, chosen for again. */
+  | { at: "choose"; home: string; only?: string }
   | { at: "left" }
   | { at: "items" };
 
@@ -1078,6 +1115,12 @@ export function BringBotsOver({
           if (!owesUndo(run)) over.clear();
           onOpen(botId);
         }}
+        onTryAgain={(source) => {
+          // The others are here: only this one is ticked, to be chosen for anew and brought over.
+          setView({ at: "choose", home: run.home, only: source });
+          over.clear();
+          onAgain();
+        }}
         onLeft={() => setView({ at: "left" })}
         // Back to the sources, saying what went; the line goes when the sheet closes.
         onUndo={() => {
@@ -1108,6 +1151,7 @@ export function BringBotsOver({
         bots={bots}
         where={where}
         toggled={toggled?.home === choosing.id ? toggled.bots : []}
+        only={view.at === "choose" ? view.only : undefined}
         onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
         onBring={(chosen) => over.start(choosing.id, choosing.product, chosen, choosing.path)}
       />
