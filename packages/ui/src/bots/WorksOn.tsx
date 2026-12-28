@@ -22,7 +22,7 @@ import { needsYes, notHeldTo } from "./decides-itself.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Select } from "./parts.tsx";
 import { requestBotSettings } from "./settings-request.ts";
-import { openLabel, providerName, RUNS_ON_WORDS } from "./runs-on-words.ts";
+import { nextHereLine, openLabel, providerName, RUNS_ON_WORDS } from "./runs-on-words.ts";
 import {
   agentWord,
   machineNote,
@@ -44,6 +44,7 @@ export function WhereItWorks({
   connection,
   announce,
   homeRunsOn,
+  chat,
   next,
 }: {
   bot: Bot;
@@ -52,6 +53,8 @@ export function WhereItWorks({
   connection: ConnectionState;
   announce: (text: string) => void;
   homeRunsOn: ReactNode;
+  /** The bot's chat this is beside. */
+  chat?: string | undefined;
   next: RefObject<HTMLElement | null>;
 }) {
   // The machine the sheet moves it to (null: this engine's computer); undefined with no sheet.
@@ -118,6 +121,7 @@ export function WhereItWorks({
           machines={machines}
           accounts={accounts}
           connection={connection}
+          chat={chat}
           next={next}
           onMoved={(machine) => {
             setMoved({ botId: bot.id, machine });
@@ -188,6 +192,7 @@ function MoveSheet({
   machines,
   accounts,
   connection,
+  chat,
   next,
   onMoved,
   onClose,
@@ -197,6 +202,7 @@ function MoveSheet({
   machines: readonly WorkMachine[];
   accounts: AccountsState;
   connection: ConnectionState;
+  chat: string | undefined;
   next: RefObject<HTMLElement | null>;
   onMoved: (machine: string) => void;
   onClose: () => void;
@@ -229,7 +235,9 @@ function MoveSheet({
   const taken = choices.some((each) => each.account === chosen && whyNot(each) === undefined);
   const canMove = sheet.canMove && taken && !busy;
   const state = useClawtrateState();
-  const agent = choices.find((each) => each.account === chosen)?.agent;
+  const choice = choices.find((each) => each.account === chosen);
+  const agent = choice?.agent;
+  const here = choice && canMove && !bot.arriving ? nextHereLine(state, chat, choice.name) : null;
   // Said above the button: pressing it is the yes.
   const held = agent !== undefined && canMove && needsYes(state, bot, agent) ? agent : null;
   const move = async () => {
@@ -318,6 +326,11 @@ function MoveSheet({
               {line}
             </p>
           ))}
+          {here !== null && (
+            <p className="b-hint" role="status" id="b-move-here">
+              {here}
+            </p>
+          )}
           {held !== null && (
             <p className="b-hint" role="status" id="b-move-held">
               {notHeldTo(bot.name, held)}
@@ -336,7 +349,9 @@ function MoveSheet({
             data-variant="primary"
             data-size="lg"
             disabled={!canMove}
-            aria-describedby={held === null ? undefined : "b-move-held"}
+            aria-describedby={
+              [here && "b-move-here", held && "b-move-held"].filter(Boolean).join(" ") || undefined
+            }
             onClick={() => void move()}
             data-testid="move-bot-confirm"
           >

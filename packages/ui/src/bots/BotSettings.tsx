@@ -251,6 +251,7 @@ export function BotSettings({
   const notYet = botNotYet({ accounts, workMachines, connection }, bot);
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
+  const chat = task?.botId === bot.id ? task.key : undefined;
   const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");
   const unsavedPersonality = useHasUnsaved(connection.gatewayId, bot.id, "SOUL.md");
   // The editor's width is the pane's only while the editor shows.
@@ -975,6 +976,7 @@ export function BotSettings({
             connection={connection}
             announce={announce}
             homeRunsOn={runsOnRow}
+            chat={chat}
             next={modelGroup}
           />
         )}
@@ -1009,6 +1011,7 @@ export function BotSettings({
               announce={announce}
               onClose={() => setMoving(false)}
               chosen={bot.needsSubscription !== true}
+              chat={chat}
             />
           )}
           {provider && (model || needed) && (

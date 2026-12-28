@@ -9,6 +9,7 @@ import type {
   ClawtrateState,
   ConnectionState,
   CreatedBot,
+  CatalogModel,
   EngineAgentKind,
   HostInfo,
   ReadStamp,
@@ -52,7 +53,7 @@ import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { homeInside } from "../computer-title.ts";
 import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
-import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import { ModelPair, modelMenu, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
 import { makesBots } from "../whose.ts";
@@ -145,6 +146,9 @@ import {
   startingPlan,
   worksFreeLine,
 } from "./words.ts";
+
+/** The chosen model's note over Create, which describes the model's select. */
+const NOTE_ID = "b-model-note";
 
 type Picked = {
   provider: string;
@@ -1008,6 +1012,10 @@ export function NewBot({
           first && ticked.length > 0 ? "these bots" : draft.name.trim() || undefined,
         )
       : null;
+  const firstNoted =
+    firstOpenCode && provider
+      ? modelMenu(offered, provider, heldChoices?.model ?? firstModelId, true).row
+      : undefined;
   /** First setup's model, on OpenCode: who answers and what it costs, before Create. */
   const firstModelField = firstOpenCode && provider && (
     <>
@@ -1021,6 +1029,7 @@ export function NewBot({
         list={list}
         effort={firstEffort(offered, provider, firstModelId, firstShown?.effort)}
         disabled={preparing || held}
+        noteId={NOTE_ID}
         onModel={(model, row) => chooseFirst(model, effortFor(row, firstShown?.effort))}
         onEffort={(effort) => firstModelId && chooseFirst(firstModelId, effort)}
       />
@@ -1038,13 +1047,39 @@ export function NewBot({
       <AskFirstChoice
         value={permitted}
         notYet={notYet !== null}
-        free={permitted === "full" ? worksFreeLine(runsOn) : null}
         why={why}
         disabled={disabled}
         onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
       />
     );
   };
+  /**
+   * Right over Create, where nothing scrolls: what is known of the model chosen, by its row as the
+   * model's select shows it, and what working without asking means while that is chosen.
+   */
+  const overCreate = (row: CatalogModel | undefined, testId = "model-note") => (
+    <>
+      {row?.note !== undefined && (
+        <p
+          className="b-hint"
+          id={NOTE_ID}
+          style={{ textAlign: "center", margin: 0 }}
+          data-testid={testId}
+        >
+          {row.note}
+        </p>
+      )}
+      {provider && canAskFirst && permitted === "full" && (
+        <p
+          className="b-hint"
+          style={{ textAlign: "center", margin: 0 }}
+          data-testid="permission-line"
+        >
+          {worksFreeLine(runsOn)}
+        </p>
+      )}
+    </>
+  );
   /** The first bot as Create sends it: the account and model first setup chose. */
   const firstSent = (): Draft => ({
     ...draft,
@@ -1731,6 +1766,7 @@ export function NewBot({
             Try again
           </button>
         )}
+        {offered && overCreate(firstNoted)}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
             <p>{unconfirmedLine}</p>
@@ -2004,6 +2040,7 @@ export function NewBot({
                   };
                 })
               }
+              noteId={NOTE_ID}
               onEffort={(effort) =>
                 setDraft((was) => {
                   const { model, picked } = was;
@@ -2021,11 +2058,6 @@ export function NewBot({
         {modelGone && (
           <p className="b-field-error" role="status">
             OpenCode no longer lists this model. Choose another model.
-          </p>
-        )}
-        {typedRow && (
-          <p className="b-hint" data-testid="typed-model-note">
-            {typedRow.note}
           </p>
         )}
         {permission}
@@ -2131,6 +2163,13 @@ export function NewBot({
       engineWait(cantMake)
     ) : (
       <>
+        {typedRow
+          ? overCreate(typedRow, "typed-model-note")
+          : overCreate(
+              provider && listed
+                ? modelMenu(offered, provider, draft.model, !!startId).row
+                : undefined,
+            )}
         {notCreated}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">

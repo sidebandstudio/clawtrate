@@ -613,8 +613,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await opener.focus();
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
-      // It opens on Your plan: wide, with the keyboard on its heading; at phone width, where the
-      // list stands alone, on Your plan in the list.
+      // It opens on General: wide, with the keyboard on its heading; at phone width, where the
+      // list stands alone, on General in the list.
       await expect(
         size.phone
           ? settings.locator(".b-nav-item[aria-current]").first()

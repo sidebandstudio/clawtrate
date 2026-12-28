@@ -5,6 +5,7 @@ import {
   initialRoutinesState,
   initialState,
   type Bot,
+  type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
   type Routine,
@@ -59,6 +60,8 @@ async function chat(routine: Routine, key = "garden", status: RoutinesState["sta
     ...initialState,
     connection: {
       ...initialState.connection,
+      briefRoutines: true,
+      routineGuards: true,
       ...{ status: "connected", engine: true, canOperate: true, canManage: true, connectedAt: 1 },
     },
     bots: [OTTO],
@@ -67,6 +70,23 @@ async function chat(routine: Routine, key = "garden", status: RoutinesState["sta
   };
   const said = { id: "said", messageId: "said", role: "system", timestamp: DUE, model: null };
   const items = [{ ...said, blocks: [{ kind: "text", text: SCHEDULED }] }] as TranscriptItem[];
+  if (routine.purpose === "brief") {
+    items.push({
+      ...said,
+      id: "brief",
+      messageId: "brief",
+      role: "assistant",
+      blocks: [{ kind: "text", text: "Garden brief" }],
+      routineBrief: {
+        routineId: routine.id,
+        title: "Garden brief",
+        needsYou: [],
+        today: [],
+        overnight: [],
+        read: { since: DUE, bots: 1 },
+      },
+    });
+  }
   const transcript = {
     ...emptyActivity,
     ...{ linkedRuns: {}, interSession: [], mcpTools: {}, sessionKey: key, status: "ready" },
@@ -74,12 +94,20 @@ async function chat(routine: Routine, key = "garden", status: RoutinesState["sta
   } as unknown as Transcript;
   const opened: object[] = [];
   const shell = { openRoutine: (each: object) => void opened.push(each), closeTask: () => {} };
+  const writes: BridgeCommand[] = [];
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" },
     getState: () => state,
     subscribe: () => () => {},
     send: async () => {},
-    invoke: () => new Promise(() => {}),
+    invoke: async (command: BridgeCommand) => {
+      if (command.type === "readRoutine") return routine;
+      if (command.type === "setRoutineEnabled") {
+        writes.push(command);
+        return { status: "refused", error: "Please check the routine." };
+      }
+      return new Promise(() => {});
+    },
   } as unknown as ClawtrateBridge;
   const props = {
     ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
@@ -103,6 +131,8 @@ async function chat(routine: Routine, key = "garden", status: RoutinesState["sta
   const lines = drawn.filter(({ props }) => props["data-testid"] === "held-line");
   return {
     opened,
+    writes,
+    card: drawn.find(({ props }) => props["data-testid"] === "repeat-paused"),
     lines,
     scheduled: drawn.some(({ props }) => props.children === SCHEDULED),
     words: lines.map((line) => textOf(line.findAll(({ type }) => type === "p")[0]!)),
@@ -136,4 +166,34 @@ it("#6496: another chat of the same name, another pause and a list not read yet 
     const { scheduled, words } = await chat(routine, key, status);
     expect([scheduled, words]).toEqual([true, []]);
   }
+});
+
+const { pausedReason: _, ...paused } = held;
+const brief: Routine = { ...paused, purpose: "brief", change: "first" };
+
+for (const reason of [
+  { pausedReason: "team" },
+  { pausedReason: "team-lost" },
+  { unconfirmedTeam: true },
+] as const) {
+  const pause = "pausedReason" in reason ? reason.pausedReason : "personal pause";
+  it(`#6775: See why on a paused brief (${pause}) opens its routine without turning it on`, async () => {
+    const { card, opened, writes } = await chat({ ...brief, ...reason });
+    const buttons = card!.findAll(({ type }) => type === "button");
+    expect(buttons.map(textOf)).toEqual(["See why"]);
+    await act(async () => (buttons[0]!.props.onClick as () => void)());
+    expect(opened).toEqual([{ id: brief.id, botId: brief.botId }]);
+    expect(writes).toEqual([]);
+  });
+}
+
+it("#6775: an ordinary paused brief offers Turn on in chat and explains a refusal", async () => {
+  const { card, opened, writes } = await chat(brief);
+  const buttons = card!.findAll(({ type }) => type === "button");
+  expect(buttons.map(textOf)).toEqual(["Turn on"]);
+  await act(async () => (buttons[0]!.props.onClick as () => void)());
+  expect(writes).toMatchObject([{ type: "setRoutineEnabled", id: brief.id, enabled: true }]);
+  expect(opened).toEqual([]);
+  const [notice] = shown!.root.findAll(({ props }) => props["data-testid"] === "rail-notice");
+  expect(textOf(notice!)).toContain("Couldn't turn it on. Please check the routine.");
 });

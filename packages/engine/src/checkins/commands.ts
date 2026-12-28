@@ -14,7 +14,13 @@ import {
 } from "../turns/commands.ts";
 import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
-import { isOffered, NOT_OFFERED_LINE, PLAN_SKIPPED, type ChatService } from "../wire/frames.ts";
+import {
+  isOffered,
+  NOT_OFFERED_LINE,
+  PLAN_SKIPPED,
+  TEAM_UNCONFIRMED,
+  type ChatService,
+} from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { reworded } from "./words.ts";
 import {
@@ -817,14 +823,21 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (!review || command.payload.proof !== review.proof)
       return { refused: "The team or its chat changed. Check the team again." };
     const event = changed(routine, {
-      enabled: true,
-      pausedReason: null,
-      teamHold: null,
-      nextRunAt: review.next,
+      // Only the engine's hold interrupted a schedule that was on.
+      ...(!routine.unconfirmedTeam && {
+        enabled: true,
+        pausedReason: null,
+        teamHold: null,
+        nextRunAt: review.next,
+      }),
       changeId: newId(),
     });
     event.payload.teamConfirmed = true;
-    return { events: [event], effects: [] };
+    if (!routine.unconfirmedTeam) return { events: [event], effects: [] };
+    // A personal pause never reached the due-time hold that ends waiting runs.
+    // Binding the destination must not release work queued before the update.
+    const { events, effects } = endWaitingRuns(state, command, routine.id, TEAM_UNCONFIRMED, newId);
+    return { events: [...events, event], effects };
   },
 
   /**

@@ -653,6 +653,18 @@ export type BridgeCommand =
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /**
+   * On the engine: a waiting message that asks where to go (`OutgoingMessage.meantFor`), sent with
+   * what its bot runs on now. `account` and `worksOn` are what the person was shown, and nothing goes
+   * once the bot is on another; `worksOn` is left out where the engine names no computers.
+   */
+  | {
+      type: "sendQueuedWith";
+      key: string;
+      messageId: string;
+      account: string;
+      worksOn?: string | null;
+    }
+  /**
    * Take a held or queued message back to edit it: its words and files, files held again under new
    * ids. On the engine, `look` only says what it would give back, and `editId` is the id it is
    * taken out under, for `findSent` when the answer is lost (`unsureSend`).
@@ -2317,6 +2329,7 @@ export type BridgeResultByType = {
   deleteMessage: void;
   cancelQueued: void;
   sendQueuedNow: void;
+  sendQueuedWith: void;
   /**
    * `links`: on the engine, the threads the message linked, by key, to put back as chips. `at`: with
    * `settling`, when it was written, where the engine says so.
@@ -5915,6 +5928,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.type === "sendAgain" && {
           ...pastWeekLimitOf(command.pastWeekLimit),
           ...asRunOf(command.asRun),
+        }),
+      };
+    case "sendQueuedWith":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+        account: id(command.account, "account"),
+        ...(command.worksOn !== undefined && {
+          worksOn: command.worksOn === null ? null : id(command.worksOn, "machine"),
         }),
       };
     case "findSent":

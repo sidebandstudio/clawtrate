@@ -44,7 +44,8 @@ export async function takeBackBeforeSettling(
   // An older engine cannot guard the write. Check the open chat again at confirmation.
   if (asked.older && (await read()).count !== 0) throw new ActiveRunError();
   const scope = `engine:${gatewayId}`;
-  const place = { gatewayId, taskKey: key, sessionId: key };
+  // With no session, as the box has it on an engine: passages under one never show there (#6800).
+  const place = { gatewayId, taskKey: key };
   const home = () => draftHome(`${scope}|${key}`);
   let waiting = asked;
   let written = Infinity;

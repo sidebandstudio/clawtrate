@@ -64,7 +64,8 @@ describe("#3877: a new bot's draft with two windows open", () => {
     expect(kept.has(`clawtrate.draft.${FROM}`)).toBe(false);
     b.writeDraft(TO, "");
     for (const window of [b, await openWindow()]) {
-      expect(arrive(window)).toBe(false);
+      // Empty at both, so the box stays as it is.
+      expect(arrive(window)).toBe(true);
       expect(shown(window)).toBe("");
     }
   });
@@ -221,10 +222,10 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = used();
     arrive(window);
     window.writeDraft(window.draftHome(TO), "");
-    expect(arrive(window)).toBe(false);
+    expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("");
     const later = await openWindow();
-    expect(arrive(later)).toBe(false);
+    expect(arrive(later)).toBe(true);
     expect(shown(later)).toBe("");
   });
 });

@@ -213,7 +213,7 @@ it.each(["intact", "roster changed", "archived", "deleted", "old fallback", "rol
       kind === "role changed"
     ) {
       expect(p.run("checkin.enable").error).toBe(
-        "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.",
+        "The original team chat couldn't be confirmed, so nothing was sent.",
       );
     }
     const before = p.count();
@@ -359,7 +359,7 @@ it("#6496: an old brief that already fell back to a solo chat stays off on upgra
   p.db.prepare("UPDATE check_ins SET task_id=? WHERE id=?").run(taskId, id);
   p.restart(true);
   expect(p.send("checkin.run", { checkInId: id }).error).toBe(
-    "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.",
+    "The original team chat couldn't be confirmed, so nothing was sent.",
   );
   expect(p.db.prepare("SELECT count(*) AS n FROM turns").get()!.n).toBe(0);
 });
@@ -393,8 +393,7 @@ it("#6496: a rename before upgrade preserves an intact team even when its name i
   expect(p.last()?.status).toBe("queued");
 });
 
-const unconfirmed =
-  "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.";
+const unconfirmed = "The original team chat couldn't be confirmed, so nothing was sent.";
 
 function retained(target: "new-task" | "one-task") {
   const p = scheduled();

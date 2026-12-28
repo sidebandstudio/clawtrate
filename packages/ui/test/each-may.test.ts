@@ -789,7 +789,7 @@ it("#3617: plan limits show only to who is told them, and a Member sees no empty
   expect(limits(sam)).toBe("");
 });
 
-it("#3617: Settings and its search list Usage and Allowed without asking for who runs the bots, and open a Member's on General", async () => {
+it("#3617: Settings and its search list Usage and Allowed without asking for who runs the bots, and open on General", async () => {
   const pages = async (role?: "member" | "manager") => {
     const who = role === undefined ? (await alone()).me : (await team(true, role)).sam;
     const { state } = who.client;
@@ -827,7 +827,7 @@ it("#3617: Settings and its search list Usage and Allowed without asking for who
   const whole = {
     list: ["Usage", "Allowed without asking", "Providers", "Advanced"],
     found: [...every, "advanced"],
-    opens: "Usage",
+    opens: "General",
     all: true,
   };
   expect(await pages()).toMatchObject(whole);
