@@ -190,6 +190,25 @@ describe("a write", () => {
     expect(s.get(appId)).toMatchObject({ changed: 4, recordCount: 1 });
   });
 
+  it("#6634: adding with blank optional numbers and dates uses their defaults, unlike null", async () => {
+    const s = await appSetUp();
+    const fields = [
+      ...SETS.fields,
+      { key: "rest", label: "Rest", type: "number", default: 90 },
+      { key: "start", label: "Start", type: "date", default: "2024-02-29" },
+    ];
+    const appId = s.make({ collections: [{ ...SETS, fields }] });
+    s.add(appId, "a", { rest: "", start: "", day: "", weight: "" });
+    s.add(appId, "b", { rest: null, start: null });
+    expect(s.records(appId).records.map(({ values }) => values)).toMatchObject([
+      { rest: 90, start: "2024-02-29", weight: null, day: null },
+      { rest: null, start: null },
+    ]);
+    expect(s.write(appId, set("a", { rest: "" }, { rest: 90 })).error).toBe(
+      "Rest must be a number.",
+    );
+  });
+
   it("#6634: lands whole or not at all", async () => {
     const s = await appSetUp();
     const appId = s.make();
