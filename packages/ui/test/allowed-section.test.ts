@@ -258,6 +258,31 @@ describe("#4315: Settings › Allowed without asking", () => {
     expect(draw([bot("wren", "Wren")]).text).not.toContain("never ask");
   });
 
+  it("#6492: a bot with Ask before changes off and a rule to ask is never said not to ask, and one with no rule still is", () => {
+    const lead = bot("lead", "Lead", {
+      permissions: "full",
+      askFirst: ["mcp__clawtrate__message_bot"],
+      allowed: [COMMAND],
+    });
+    const pip = bot("pip", "Pip", { permissions: "full" });
+    const { text, links } = draw([lead, pip, bot("wren", "Wren")]);
+    expect(links).toEqual(["Pip", "Lead"]);
+    expect(text).toContain("Answered with Always allow. Remove one to take back that answer.");
+    expect(text).toMatch(/Pip\s* never asks: Ask before changes is off\./u);
+    expect(text).toMatch(
+      /Ask before changes is off for Lead\s*\. A rule can still make it ask\.$/u,
+    );
+    expect(text).not.toMatch(/Lead\s* never|asks again/u);
+    // The rule taken away: it never asks, as any other bot with the switch off.
+    const gone = draw([{ ...lead, askFirst: [] }]).text;
+    expect(gone).toMatch(/Lead\s* never asks: Ask before changes is off\.$/u);
+    expect(gone).not.toContain("A rule can still");
+    // With the switch on, a rule changes none of it.
+    const on = draw([{ ...lead, permissions: "ask" }]).text;
+    expect(on).toContain("Remove one and that bot asks again.");
+    expect(on).not.toContain("A rule can still");
+  });
+
   it("#4315: with several computers the top line names the one in use", () => {
     const home = (id: string, name: string, current: boolean): BotHome => ({
       id,

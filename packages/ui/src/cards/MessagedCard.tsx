@@ -458,7 +458,8 @@ export function BotMessageCardView({
 
   if (!card.engine) return receipt;
   // Keep the disclosure mounted as the send settles. Only a bound run has an exact arrival.
-  const shortcut = !open && shown === "sent" && !task && card.recipientRunId !== null;
+  const shortcut =
+    !open && (shown === "sent" || shown === "replied") && !task && card.recipientRunId !== null;
   return (
     <div className="peer-line peer-send">
       {receipt}

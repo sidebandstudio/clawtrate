@@ -218,10 +218,12 @@ function Mark({ routine, wait }: { routine: Routine; wait: string | undefined })
  */
 function RowRun({
   routine,
+  bot,
   admin,
   actions,
 }: {
   routine: Routine;
+  bot: string;
   admin: boolean;
   actions: RoutineActions;
 }) {
@@ -252,7 +254,7 @@ function RowRun({
           type="button"
           className="button"
           data-size="sm"
-          aria-label={`Run ${routine.name} now`}
+          aria-label={`Run ${routine.name} now for ${bot}`}
           disabled={note?.status === "starting"}
           onClick={() => void actions.runNow(routine)}
         >
@@ -375,11 +377,11 @@ export function ScheduleList({
                     </button>
                     {admin && (
                       <div className="r-row-actions">
-                        <RoutineSwitch routine={routine} actions={actions} />
+                        <RoutineSwitch routine={routine} bot={owner.name} actions={actions} />
                         <button
                           type="button"
                           className="icon-button r-more"
-                          aria-label={`More for ${routine.name}`}
+                          aria-label={`More for ${routine.name}, ${owner.name}`}
                           aria-haspopup="menu"
                           onClick={(event) => {
                             const rect = event.currentTarget.getBoundingClientRect();
@@ -420,7 +422,7 @@ export function ScheduleList({
                         type="button"
                         className="button"
                         data-size="sm"
-                        aria-label={`Runs and details for ${routine.name}`}
+                        aria-label={`Runs and details for ${routine.name}, ${owner.name}`}
                         onClick={() => onDetails(routine.id)}
                       >
                         Runs and details
@@ -444,7 +446,7 @@ export function ScheduleList({
                       </button>
                     </div>
                   )}
-                  <RowRun routine={routine} admin={admin} actions={actions} />
+                  <RowRun routine={routine} bot={owner.name} admin={admin} actions={actions} />
                   {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
                     <p className="r-row-note" role="alert" data-testid="row-note">

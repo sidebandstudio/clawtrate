@@ -19,6 +19,9 @@ const MARLOW_TASK = "agent:marlow:data-disk";
 const ASK = "How much room is left on the build server's data disk? Check before tonight's backup.";
 const ANSWER =
   "The data disk has 18 GB left of 300 GB. Tonight's backup needs about 25 GB, so it won't fit unless something is cleared first.";
+const LATER_ASK = "Now look at the archive disk.";
+/** Back through the places opened, by the system's own keys (F-625). */
+const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
 const QUESTION = "Should I count the archive disk too, or only the data disk?";
 const COMMAND = "du -sh /data/* | sort -h";
 const BOTS = [
@@ -194,6 +197,29 @@ const marlow = (waiting: keyof typeof REQUESTS): Transcript =>
     [4, "request.changed", { turnId: "v1", ...REQUESTS[waiting], status: "open" }],
   ]);
 
+/** Marlow's task once it answered the message, and works on something else asked there since. */
+const movedOn = (): Transcript =>
+  fold(taskOf(MARLOW_TASK, "marlow", "Data disk room"), [
+    [
+      3,
+      "message.sent",
+      { messageId: "j1", role: "person", text: ASK, ordinal: 1, startsTurn: "v1" },
+    ],
+    [3, "turn.began", { turnId: "v1", canSteer: false }],
+    [
+      8,
+      "bot.message",
+      { messageId: "j2", turnId: "v1", text: ANSWER, status: "whole", ordinal: 2 },
+    ],
+    [8, "turn.ended", { turnId: "v1", status: "finished" }],
+    [
+      10,
+      "message.sent",
+      { messageId: "j3", role: "person", text: LATER_ASK, ordinal: 3, startsTurn: "v2" },
+    ],
+    [10, "turn.began", { turnId: "v2", canSteer: false }],
+  ]);
+
 type Host = {
   clawtrateFixture: Fixture & { invoke: (command: { type: string }) => Promise<unknown> };
   invoked: { type: string }[];
@@ -246,7 +272,7 @@ async function onOtto(page: Page, scene: Scene | null, handTo = true) {
     {
       task: TASK,
       transcript: scene === null ? null : otto(scene),
-      theirs: waiting && marlow(waiting),
+      theirs: waiting ? marlow(waiting) : scene === "answered" ? movedOn() : null,
       rows,
       handTo,
       marlowTask: MARLOW_TASK,
@@ -358,6 +384,57 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByText(ANSWER)).toHaveCount(1);
       await expect(page.getByText("Message from Marlow")).toHaveCount(0);
       await shot(page, `hand-to-answered-dark-${size.name}.png`);
+    });
+
+    test("#6763: Marlow's task, which has moved on, opens from the folded Replied line by click and by Enter, and what was being written is there on the way back", async ({
+      page,
+    }) => {
+      await onOtto(page, "answered");
+      const summary = card(page).locator(":scope > summary");
+      const open = page.getByRole("button", { name: "Open in Marlow", exact: true });
+      await expect(card(page)).not.toHaveAttribute("open", "");
+      await expect(summary).toContainText("Replied");
+      await expect(open).toHaveCount(1);
+      await expect(open).toBeInViewport({ ratio: 1 });
+      for (const part of [summary.locator(".peer-line-who"), summary.locator(".state"), open])
+        expect(await part.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(false);
+      // Marlow answered this message and works on something else there now.
+      expect(
+        await page.evaluate(
+          (key) =>
+            (window as unknown as Host).clawtrateFixture
+              .getState()
+              .tasksByBot.marlow!.find((task) => task.key === key)?.status,
+          MARLOW_TASK,
+        ),
+      ).toBe("running");
+      const draft = "Ask about the archive disk too.";
+      await field(page).fill(draft);
+      for (const by of ["click", "Enter"]) {
+        await expect(card(page)).not.toHaveAttribute("open", "");
+        if (by === "click") await open.click();
+        else {
+          await summary.focus();
+          await page.keyboard.press("Tab");
+          await expect(open).toBeFocused();
+          await page.keyboard.press("Enter");
+        }
+        // Marlow's own task, with the answer and what it was asked since.
+        await expect(page.getByRole("heading", { name: "Data disk room" })).toBeVisible();
+        await expect(card(page)).toHaveCount(0);
+        await expect(field(page)).toHaveAccessibleName("Message Marlow");
+        const said = page.getByTestId("transcript").locator(".msg .bubble");
+        for (const [at, words] of [ASK, ANSWER, LATER_ASK].entries())
+          await expect(said.nth(at)).toHaveText(words);
+        await expect(field(page)).toHaveValue("");
+        // Back, the card is open, with the one way there on its first row.
+        await page.keyboard.press(BACK);
+        await expect(field(page)).toHaveValue(draft);
+        await expect(card(page)).toHaveAttribute("open", "");
+        await expect(open).toHaveCount(1);
+        await expect(card(page).getByRole("button", { name: "Open in Marlow" })).toBeFocused();
+        await summary.press("Space");
+      }
     });
 
     test("#4324: Marlow's question is answered in the card, in Marlow's task", async ({ page }) => {

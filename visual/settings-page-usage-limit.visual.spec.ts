@@ -4,7 +4,7 @@
 // week, Marlow 562,000 and the others none.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, WeekLimit } from "../packages/core/src/index.ts";
-import { contextFor, expect, picture, SIZES, type Theme } from "./fixture.ts";
+import { contextFor, escapeSettings, expect, NOW, picture, SIZES, type Theme } from "./fixture.ts";
 import { heading, openUsage, WIDE } from "./usage-helpers.ts";
 
 /** When the week that has `NOW`, a Monday, begins and ends. */
@@ -473,6 +473,76 @@ for (const size of [WIDE, PHONE]) {
       await expect(dialog(page).getByRole("alert")).toHaveText("The disk is full.");
       await expect(field(page)).toHaveValue("4,000,000");
       await expect(dialog(page).getByRole("button", { name: "Set limit" })).toBeEnabled();
+    });
+  });
+}
+
+/** Three Codex plans' five-hour limits, by how much of each is used. */
+const PLANS = { home: 100, work: 95, spare: 14 };
+/** The engine's three plans, with Otto on `on`. */
+const ottoOn = (page: Page, on: keyof typeof PLANS) =>
+  page.evaluate(
+    ({ on, plans, now }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const names = Object.keys(plans).map((id) => ({
+        id: `codex:${id}`,
+        label: id[0]!.toUpperCase() + id.slice(1),
+        usedPercent: plans[id as keyof typeof plans],
+      }));
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: names.map(({ id, label }) => ({ ...state.accounts.accounts[0]!, id, label })),
+          bindings: state.accounts.bindings.map((binding) =>
+            binding.botId === "otto"
+              ? { ...binding, provider: "codex", account: `codex:${on}` }
+              : binding,
+          ),
+        },
+        usage: {
+          ...state.usage!,
+          limits: {
+            ...state.usage!.limits,
+            providers: names.map(({ id, label, usedPercent }) => ({
+              provider: "codex",
+              account: id,
+              displayName: label,
+              windows: [{ label: "5-hour", usedPercent, resetAt: now + 2 * 3_600_000 }],
+              error: null,
+            })),
+          },
+        },
+      }));
+    },
+    { on, plans: PLANS, now: NOW.getTime() },
+  );
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`A plan's limit in a chat at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test(`#6732: a chat warns only about the plan its bot runs on, and Usage keeps all three (${size.name})`, async ({
+      page,
+    }) => {
+      const usage = await openUsage(page);
+      await ottoOn(page, "spare");
+      const left = usage.getByTestId("limit").locator(".u-quota b");
+      await expect(left).toHaveText(["0%", "5%", "86%"]);
+      await escapeSettings(page);
+      const note = page.getByTestId("limit-note");
+      await expect(page.locator(".composer")).toBeVisible();
+      await expect(note).toHaveCount(0);
+      await ottoOn(page, "home");
+      await expect(note).toHaveText(/^Codex\u00a0·\u00a0Home reports its 5-hour limit reached/);
+      await ottoOn(page, "work");
+      await expect(note).toHaveText(/^Codex\u00a0·\u00a0Work reports 95% of its 5-hour limit used/);
+      await ottoOn(page, "spare");
+      await expect(note).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+,");
+      const row = page.locator(".b-nav-item", { hasText: "Usage" });
+      if (!(await usage.isVisible())) await row.click();
+      await expect(left).toHaveText(["0%", "5%", "86%"]);
     });
   });
 }

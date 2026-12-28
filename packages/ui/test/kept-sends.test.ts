@@ -93,7 +93,8 @@ async function box(
   const said: Omit<Notice, "id">[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
-  const state = { ...initialState, connection } as unknown as ClawtrateState;
+  const apps = [{ id: "garden", name: "Garden", icon: "leaf", tint: "green" }];
+  const state = { ...initialState, connection, apps } as unknown as ClawtrateState;
   const invoke = async (command: BridgeCommand) => {
     if (command.type === "listArchived") return { tasks: [], more: false };
     if (command.type === "readComposerMenu") {
@@ -1194,6 +1195,31 @@ const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
   Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
 
+it("#6634: an edited message keeps its app through reopening and sends it only once", async () => {
+  const engine = engineId();
+  const back = { text: "Change the title", app: "garden", attachments: [] };
+  const at = await box(engine, () => back, WAITS);
+  await at.edit();
+  await at.close();
+  const again = await box(engine, () => ({ messageId: "sent" }));
+  await again.type("Change the heading");
+  await again.press();
+  await again.type("One more");
+  await again.press();
+  expect(sends(again.sent).map((command) => command.app)).toEqual(["garden", undefined]);
+  await again.close();
+});
+
+it("#6634: editing a message about an unavailable app still sends its words", async () => {
+  const back = { text: "Change the title", app: "gone", attachments: [] };
+  const at = await box(engineId(), () => back, WAITS);
+  await at.edit();
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ text: back.text }]);
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
 it("#5884: Edit keeps the whole message on this device before it leaves its chat, and until the box has it", async () => {
   const engine = engineId();
   const answer = Promise.withResolvers<unknown>();
@@ -1431,8 +1457,8 @@ it("#5883: a device with room for the words only once has them in the draft afte
   await settling(engine, async () => ({ ...BACK, quotes: [REPLY] })).done;
   expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
   expect(inBox(engine)).toMatchObject({ words: BACK.text, files: [PLAN], links: ["t9"] });
-  // A chat on the engine is its own session.
-  const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1", sessionId: "t1" });
+  // Where the box looks: a chat on the engine names no session.
+  const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1" });
   expect(quote?.reply?.comment).toBe("This one");
 });
 

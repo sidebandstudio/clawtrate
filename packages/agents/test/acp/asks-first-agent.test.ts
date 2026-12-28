@@ -1037,7 +1037,7 @@ describe("a question about reading a file, for a bot that asks first on OpenCode
     expect(it.cards()).toEqual([`Read ${file}`]);
     expect(it.acp.answered(1)).toBe(false);
     expect(it.refused()).toEqual([]);
-    await it.session.respond({ requestId: "acp:1", answer: { optionId: "once" } });
+    await it.session.respond({ requestId: "acp:1", answer: { optionId: "allow_once" } });
     expect(it.acp.answered(1)).toBe(true);
   });
 
@@ -1165,7 +1165,7 @@ it("#5080: a question about a file says which over the program's own port", asyn
   await vi.waitFor(() => expect(heard.of("request")).toHaveLength(1));
   const [{ id, prompt }] = heard.of("request") as [RequestEvent];
   expect(prompt).toBe("Read /work/.env");
-  await session.respond({ requestId: id, answer: { optionId: "reject" } });
+  await session.respond({ requestId: id, answer: { optionId: "decline" } });
   expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
 });
 

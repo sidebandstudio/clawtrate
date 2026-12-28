@@ -8,7 +8,7 @@ import type { StateView } from "../types.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
 import type { CheckIn } from "./state.ts";
 
-const CHANGED =
+export const CHANGED =
   "The team or its chat changed. Check the original team chat before running this routine again.";
 const LOST = "The original team chat is gone. Make a new routine in the team chat you want.";
 const EXPIRED =

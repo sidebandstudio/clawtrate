@@ -91,7 +91,6 @@
   - radiogroup "Ask before changes":
     - radio "Ask me first" [disabled]
     - radio "Let it work without asking" [checked]
-  - paragraph: It can change or delete files and run commands on this PC without checking with you.
   - status: Asking before changes doesn't work with OpenCode on Windows yet.
   - text: First request
   - button "Fill in an example"
@@ -99,6 +98,7 @@
     - /placeholder: Something for Viral to do now
   - paragraph: Optional. Leave it empty and Create just opens Viral's chat.
   - contentinfo:
+    - paragraph: It can change or delete files and run commands on this PC without checking with you.
     - button "Create"
   - status
 - status

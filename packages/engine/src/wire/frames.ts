@@ -23,9 +23,11 @@ import type {
   NamedAllowed,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
+import type { AppRecord, AppSummary } from "./apps.ts";
 import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
 
+export * from "./apps.ts";
 export {
   MAX_SERVICE_ADDRESS_CHARS,
   MAX_SERVICE_NAME_CHARS,
@@ -284,6 +286,8 @@ export interface Message {
   reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /** On a person's message written from an app (`message.send`'s `app`): that app, by its id. */
+  app?: string;
   quotes?: MessageQuote[];
   /**
    * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
@@ -1018,6 +1022,8 @@ export interface TaskFile {
    * names, so a client finds them one page with the versions between them not loaded.
    */
   page?: string;
+  /** The app this page was made as, or was saved as since. */
+  app?: string;
   name: string;
   type: string;
   size: number;
@@ -2279,6 +2285,12 @@ export type MacBlock =
 export const ALLOW_RUN = "allow_run";
 
 /**
+ * The option that has a Mac that isn't ready looked at once more (`macBlocked`). It is no yes, so it
+ * has no yes's id: an app from before it then shows the engine's own labels, never "Allow".
+ */
+export const CHECK_AGAIN = "check_again";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
@@ -2289,8 +2301,8 @@ export interface RequestAction {
   /** A bot that may only look asks for control: `given` once the level went up with a yes to it. */
   macControl?: "asked" | "given";
   /**
-   * The Mac couldn't be used yet, for this reason, and the call waits. A yes looks once more and
-   * grants nothing. Its kind is `access`.
+   * The Mac couldn't be used yet, for this reason, and the call waits. `CHECK_AGAIN` looks once
+   * more and grants nothing. Its kind is `access`.
    */
   macBlocked?: MacBlock;
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
@@ -3804,6 +3816,12 @@ export interface ShellTask extends Task {
    */
   waitsFor?: string;
   /**
+   * While a turn of it runs on the engine's own computer: the subscription that turn began on, where
+   * it finishes though its bot has moved since. `removed`: that one is gone, and was this agent's,
+   * by this name. Absent while none runs, and from an engine before it.
+   */
+  runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
+  /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
@@ -3850,6 +3868,10 @@ export interface ShellTask extends Task {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give Clawtrate this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac (`computer.control`). */
+  macPaused?: true;
+  /** Beside `macPaused`, while the bot waits for that Mac. Without it, it is at other work. */
+  macWaits?: true;
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
    * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.
@@ -4456,6 +4478,8 @@ export interface Shell {
   bots: (ShellBot & BotCheckIns)[];
   /** The bot teams, in the order they were made, to a client that follows the shell with `botTeams`. */
   botTeams?: ShellBotTeam[];
+  /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
+  apps?: AppSummary[];
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
@@ -4938,11 +4962,12 @@ export type ClientFrame =
    * and always its turns at work and its open requests.
    */
   /**
-   * With `botTeams`, after a welcome that has it, each shell carries the bot teams too. With
-   * `changes`, after a welcome that has `shellChanges`, the first shell is whole and each later one
-   * has only the tasks that changed (`ShellChanges`). A follow sent again starts with a whole one.
+   * With `botTeams`, after a welcome that has it, each shell carries the bot teams too, and with
+   * `apps` the apps. With `changes`, after a welcome that has `shellChanges`, the first shell is
+   * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
+   * starts with a whole one.
    */
-  | { t: "follow"; stream: "shell"; botTeams?: true; changes?: true }
+  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; changes?: true }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -4979,6 +5004,8 @@ export type RefusalKind =
   | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
+  // A record of an app is not as the write has it: the result carries `recordId` and `record`.
+  | "app-record-changed"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
   | "week-limit"
   | ConnectionRefusal;
@@ -5097,6 +5124,8 @@ export type ServerFrame =
        * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
        */
       botTeams?: { proposals?: true; open?: true };
+      /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
+      apps?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */
@@ -5214,6 +5243,9 @@ export type ServerFrame =
       kind?: RefusalKind;
       /** With `week-limit`: what the box needs. */
       weekLimit?: WeekLimitRefused;
+      /** For readers with `app-record-changed`: the record's id, and what it is now, null for one removed. */
+      recordId?: string;
+      record?: AppRecord | null;
     }
   | { t: "answer"; id: string; ok: true; value: unknown }
   /**
@@ -5345,6 +5377,7 @@ export function decodeClientFrame(text: string): ClientFrame {
       if (frame.stream === "shell") {
         const asks = {
           ...(frame.botTeams === true && { botTeams: true as const }),
+          ...(frame.apps === true && { apps: true as const }),
           ...(frame.changes === true && { changes: true as const }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);

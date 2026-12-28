@@ -235,6 +235,7 @@ export function ModelPair({
   choiceOnly = false,
   modelLabelShown = true,
   held,
+  noteId,
   announce,
 }: {
   accounts: AccountsState;
@@ -256,6 +257,8 @@ export function ModelPair({
   modelLabelShown?: boolean;
   /** Why the bot can't have a model marked `noGoogle` (`Bot.google`); none for most. */
   held?: string | undefined;
+  /** The id under which the screen shows the chosen model's note itself, in a place of its own. */
+  noteId?: string;
   /** The screen's polite announcer: what a Refresh found is said there once. */
   announce: (text: string) => void;
 }) {
@@ -263,7 +266,8 @@ export function ModelPair({
   const who = providerName(provider);
   // What to know of the chosen model stays in view: it may be one nobody picked from the menu.
   const known = menu.row?.note;
-  const knownId = useId();
+  const ownId = useId();
+  const knownId = noteId ?? ownId;
   const found = list.refresh;
   // A model goes by its name where it has one.
   const shownName = (each: CatalogModel) => each.name || each.id;
@@ -406,7 +410,7 @@ export function ModelPair({
           />
         )}
       </div>
-      {known !== undefined && (
+      {known !== undefined && noteId === undefined && (
         <p className="b-hint" id={knownId} data-testid="model-note">
           {known}
         </p>

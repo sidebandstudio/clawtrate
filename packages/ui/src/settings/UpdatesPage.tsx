@@ -164,6 +164,7 @@ export function UpdatesPage({
   ...reading
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages: string;
+  showAllChanges?: boolean;
   /** As for `Updates`. */
   onOpenSending?: (() => void) | null;
   /** Opens a computer's page, in Computers. */

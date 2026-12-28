@@ -1451,7 +1451,9 @@ function RepeatHere({
     if (why) return say(why);
     if (undo !== undefined || result.status !== "saved") return;
     close();
-    const text = enabled ? ROUTINE_SAID.resumed(target.name) : ROUTINE_SAID.paused(target.name);
+    const name = env.bots.find((each) => each.id === target.botId)?.name ?? bot.name;
+    const said = enabled ? ROUTINE_SAID.resumed : ROUTINE_SAID.paused;
+    const text = said(target.name, name);
     savedNotice(
       result.routine,
       result.change,

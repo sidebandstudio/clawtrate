@@ -408,11 +408,14 @@ describe("the sheet a bot moves from", () => {
       "|Codex\u00a0·\u00a0Side|ChatGPT Plus · |12% left, resets in 38 min|",
     ]);
     expect(rows[3]![0]).toContain('<span data-tone="warn">12% left, resets in 38 min</span>');
-    expect(html).toContain(
-      "Otto moves from your next message. Messages you already sent finish where they started.",
-    );
     // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
+  });
+
+  it("#6769: opened beside no chat, the sheet says what a change does to the next message and the conversation", () => {
+    expect(sheet(folded())).toContain(
+      "Otto moves from your next message. In each chat, the conversation so far goes along. Messages you already sent finish where they started.",
+    );
   });
 
   it("#6726: the sheet says nothing of waiting messages on an engine that would move them too", () => {

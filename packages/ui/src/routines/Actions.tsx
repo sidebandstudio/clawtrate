@@ -23,12 +23,12 @@ import { draftOf } from "./draft.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
-import { viewerZone, zoneCity } from "./schedule.ts";
+import { ownerOf, viewerZone, zoneCity } from "./schedule.ts";
 import { DELETE_CHANGED, deleteGuard, deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import type { RailNotice } from "../RailActions.tsx";
-import { ROUTINE_SAID, UNDO } from "./words.ts";
+import { ofBot, ROUTINE_SAID, UNDO } from "./words.ts";
 
 /**
  * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
@@ -41,6 +41,9 @@ export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore"
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export type { RunNote };
+
+/** A run Run now started, as the engine answered. */
+type RunStarted = Extract<RoutineRunNow, { status: "started" }>;
 
 function assign<T>(all: Record<string, T>, id: string, value: T | null): Record<string, T> {
   const next = { ...all };
@@ -65,6 +68,7 @@ export function useRoutineActions(
 ) {
   const { gatewayId, target, connectedAt } = shown;
   const bridge = useBridge();
+  const { bots } = useClawtrateState();
   /** A switch turned and not yet confirmed: the value it shows meanwhile. */
   const [pending, setPending] = useState<Record<string, boolean>>({});
   /** A pause or resume that failed, said under its row and on its page. */
@@ -83,9 +87,10 @@ export function useRoutineActions(
       const routine = routines.find((each) => each.id === id);
       if (!routine) continue;
       queued.current.delete(id);
-      if (routine.runningAt !== null) announce(`Running ${routine.name}`);
+      if (routine.runningAt !== null)
+        announce(`Running ${routine.name} for ${ownerOf(bots, routine.botId).name}`);
     }
-  }, [routines, announce]);
+  }, [routines, announce, bots]);
   useEffect(() => {
     const all = timers.current;
     return () => all.forEach((timer) => clearTimeout(timer));
@@ -109,6 +114,8 @@ export function useRoutineActions(
       if (!undoing) haptic("align");
       putNote(routine.id, null);
       const word = confirmation !== undefined ? "confirm the team" : enabled ? "resume" : "pause";
+      const bot = ownerOf(bots, routine.botId).name;
+      const subject = undoing ? ofBot(routine.name, bot) : undefined;
       // An Undo can come from Calendar or History, where no row shows a note: it says so in the
       // notice. A switch's own failure stays under its row.
       const failed = (text: string | null) =>
@@ -136,22 +143,24 @@ export function useRoutineActions(
                 listedOn,
                 stamp,
               });
-        if (result.status !== "saved") failed(switchNote(word, result));
+        if (result.status !== "saved") failed(switchNote(word, result, subject));
         else if (confirmation !== undefined)
           tell({
             tone: "info",
             text: result.routine.enabled
-              ? ROUTINE_SAID.resumed(routine.name)
+              ? ROUTINE_SAID.resumed(routine.name, bot)
               : "Team confirmed. The routine is still paused.",
           });
         else if (undoing) {
           // Put back: the trackpad says so only once the engine has.
           haptic("return");
-          announce(ROUTINE_SAID.putBack(routine.name));
+          announce(ROUTINE_SAID.putBack(routine.name, bot));
         } else
           tell({
             tone: "info",
-            text: enabled ? ROUTINE_SAID.resumed(routine.name) : ROUTINE_SAID.paused(routine.name),
+            text: enabled
+              ? ROUTINE_SAID.resumed(routine.name, bot)
+              : ROUTINE_SAID.paused(routine.name, bot),
             action: {
               label: UNDO,
               undo: true,
@@ -161,18 +170,18 @@ export function useRoutineActions(
           });
         return result.status === "saved";
       } catch (error) {
-        failed(`Couldn't ${word}: ${errorText(error)}`);
+        failed(switchNote(word, { status: "refused", error: errorText(error) }, subject));
         return false;
       } finally {
         putPending(routine.id, null);
       }
     },
-    [bridge, announce, tell, listedOn, gatewayId, target, connectedAt],
+    [bridge, bots, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
-  /** Whether the run started. */
+  /** The run it started, or null when none did. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false): Promise<boolean> => {
+    async (routine: Routine, pastWeek = false): Promise<RunStarted | null> => {
       const press = (presses.current.get(routine.id) ?? 0) + 1;
       presses.current.set(routine.id, press);
       clearTimeout(timers.current.get(routine.id));
@@ -190,12 +199,12 @@ export function useRoutineActions(
         result = { status: "unknown", error: errorText(error) };
       }
       // A press from the menu can come while an earlier one waits: that one's answer says nothing.
-      if (presses.current.get(routine.id) !== press) return false;
+      if (presses.current.get(routine.id) !== press) return null;
       if (result.status === "started") {
         putRun(routine.id, null);
         queued.current.add(routine.id);
-        announce(`Queued ${routine.name}`);
-        return true;
+        announce(`Queued ${routine.name} for ${ownerOf(bots, routine.botId).name}`);
+        return result;
       }
       putRun(
         routine.id,
@@ -216,9 +225,9 @@ export function useRoutineActions(
           setTimeout(() => putRun(routine.id, null), 4000),
         );
       }
-      return false;
+      return null;
     },
-    [bridge, announce, listedOn, gatewayId, target, connectedAt],
+    [bridge, bots, announce, listedOn, gatewayId, target, connectedAt],
   );
 
   const clearRun = useCallback((id: string) => putRun(id, null), []);
@@ -229,7 +238,16 @@ export function useRoutineActions(
 export type RoutineActions = ReturnType<typeof useRoutineActions>;
 
 /** The row's switch: on runs on schedule, off pauses (section 5). */
-export function RoutineSwitch({ routine, actions }: { routine: Routine; actions: RoutineActions }) {
+export function RoutineSwitch({
+  routine,
+  bot,
+  actions,
+}: {
+  routine: Routine;
+  /** Its bot's name. */
+  bot: string;
+  actions: RoutineActions;
+}) {
   const shown = actions.pending[routine.id] ?? routine.enabled;
   return (
     <button
@@ -238,7 +256,7 @@ export function RoutineSwitch({ routine, actions }: { routine: Routine; actions:
       role="switch"
       aria-checked={shown}
       aria-busy={routine.id in actions.pending || undefined}
-      aria-label={`${routine.name} runs on schedule`}
+      aria-label={`${routine.name}, ${bot}, runs on schedule`}
       data-testid="routine-switch"
       onClick={() => {
         if (!(routine.id in actions.pending)) void actions.setEnabled(routine, !shown);
@@ -379,7 +397,7 @@ export function DeleteRoutine({
   onDeleted: (routine: Routine, restorable: boolean, change?: string) => void;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const { bots, connection } = useClawtrateState();
   // The machine the routine is on.
   const who = atStart(machineName(connection));
   const [opened] = useState(shown);
@@ -456,7 +474,9 @@ export function DeleteRoutine({
             <p role="alert">{DELETE_CHANGED}</p>
           </Note>
         )}
-        <h2 id="r-delete-title">Delete {asked.name}?</h2>
+        <h2 id="r-delete-title">
+          Delete {asked.name} for {ownerOf(bots, asked.botId).name}?
+        </h2>
         <p id="r-delete-text">
           It won&apos;t run again, and Clawtrate can&apos;t show its runs afterwards. {last}
         </p>

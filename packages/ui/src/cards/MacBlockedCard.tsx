@@ -5,7 +5,12 @@ import { useState, type FocusEvent, type RefObject } from "react";
 import { availableMac, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { useCardEnv } from "./context.tsx";
-import { macAwayLine, macBlockedWords, type MacBlock } from "./mac-blocked-words.ts";
+import {
+  MAC_LAST_FOUND,
+  macAwayLine,
+  macBlockedWords,
+  type MacBlock,
+} from "./mac-blocked-words.ts";
 import { whoAllows } from "./model.ts";
 
 export function MacBlockedCard({
@@ -87,7 +92,7 @@ export function MacBlockedCard({
       </header>
       <InfoCard id={`${domId}-about`}>{words.about}</InfoCard>
       <p className="request-summary mac-away">
-        {env.connected || here ? words.line : macAwayLine(mac)}
+        {env.connected ? words.line : here ? MAC_LAST_FOUND : macAwayLine(mac)}
       </p>
       {!checks && (
         <p className="request-ended">
@@ -97,7 +102,7 @@ export function MacBlockedCard({
         </p>
       )}
       {(checks || declines) && (
-        <div className="request-actions">
+        <div className="request-actions" data-row={checks ? "main" : undefined}>
           {checks && (
             <button
               type="button"

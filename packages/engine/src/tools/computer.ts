@@ -4,7 +4,7 @@ import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { macLevelOf } from "../bots/mac-access.ts";
-import { ALLOW_RUN, type MacBlock, type MacLevel } from "../wire/frames.ts";
+import { ALLOW_RUN, CHECK_AGAIN, type MacBlock, type MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
@@ -29,6 +29,8 @@ const LOOK_FIRST = "Take a fresh screenshot before continuing.";
 /** How often the Mac is asked whether the person has stopped using it, and for how long at most. */
 const ASK_PERSON_MS = 1000;
 const PERSON_MS = 2 * 60_000;
+/** How long the Mac has to say that the bot's input ended, once someone takes control. */
+const HALT_MS = 3000;
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
@@ -212,7 +214,7 @@ const fromPerson = ({ record }: Pick<ToolContext, "record">, messageId: string):
 
 /**
  * Keeps the call open on why the Mac can't be used yet. True once the person asks for one more look:
- * nothing looks again by itself, and the yes gives the bot no access.
+ * nothing looks again by itself, and the press gives the bot no access.
  */
 async function askToCheck(
   context: ToolContext,
@@ -229,7 +231,7 @@ async function askToCheck(
     action: { kind: "access", macBlocked: block },
     prompt: macBlockedPrompt(block, host),
     options: [
-      { id: "allow_once", label: "Check again" },
+      { id: CHECK_AGAIN, label: "Check again" },
       { id: DECLINE, label: "Not now" },
     ],
   };
@@ -245,7 +247,7 @@ async function askToCheck(
     !signal.aborted &&
     answer !== undefined &&
     "optionId" in answer &&
-    answer.optionId === "allow_once"
+    answer.optionId === CHECK_AGAIN
   );
 }
 
@@ -373,11 +375,22 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         saw?: true;
         /** While its call waits for macOS to give this. */
         needs?: Permission | undefined;
+        /** While its call waits for control of the Mac to come back. */
+        waits?: boolean;
         stopReason?: string;
       }
     | undefined;
   let waiting: Waiting | undefined;
+  /** The last thing asked of the Mac, until it answers. */
   let dispatch: Promise<ComputerResult> | undefined;
+  /** Ends the input on its way to the Mac, also in the middle of a text, for Take control. */
+  let inFlight: AbortController | undefined;
+  /**
+   * An input was given up without the Mac's own answer: until it answers something asked later, the
+   * Mac may not have heard of it and still be typing.
+   */
+  let unconfirmed = false;
+  let halting: Promise<void> | undefined;
   /** The task whose bot waits while the person uses the Mac. Never in the record. */
   const person = keptTask();
   /** The task whose bot has the Mac: from its first use a run may make until that is stopped. */
@@ -398,6 +411,11 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     return {
       ...(run?.saw && { sawMac: run.saw }),
       ...(run?.needs && { macNeeds: run.needs }),
+      ...(run &&
+        view.paused() && {
+          macPaused: true as const,
+          ...(run.waits && { macWaits: true as const }),
+        }),
     };
   };
   const stopUse = () => {
@@ -408,14 +426,60 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     host?.close();
   };
   const activity = computerActivity(host, stopUse);
+  async function follow(asked: Promise<ComputerResult>, sends: boolean): Promise<ComputerResult> {
+    let answer: ComputerResult | undefined;
+    try {
+      return (answer = await asked);
+    } finally {
+      if (sends && (!answer || answer.status === "failed")) unconfirmed = true;
+      else if (answer && answer.status !== "failed") unconfirmed = false;
+    }
+  }
+  /** Asks the Mac for one thing. While Take control waits for it to stop, the next one waits too. */
+  function askMac(go: () => Promise<ComputerResult>, sends = false): Promise<ComputerResult> {
+    const asked = follow(halting ? halting.then(go) : go(), sends);
+    dispatch = asked;
+    const done = () => {
+      if (dispatch === asked) dispatch = undefined;
+    };
+    asked.then(done, done);
+    return asked;
+  }
+  /**
+   * Ends the bot's input, and resolves once the Mac has said so or can't act for the bot any more.
+   * What is sent to the Mac arrives in order, so any answer to a question asked after the stop is
+   * that: the app of an earlier release gives it too. A Mac that doesn't answer in time loses the
+   * session, as by Stop computer use.
+   */
+  async function halt(): Promise<void> {
+    const late = new AbortController();
+    const confirm = async () => {
+      await dispatch?.catch(() => undefined);
+      if (!host || !unconfirmed) return;
+      await host.perform({ action: "check" }, late.signal).catch(() => undefined);
+      if (!late.signal.aborted) unconfirmed = false;
+    };
+    const timer = setTimeout(() => {
+      // Something that sends no input, as a picture, is no reason to end the session.
+      if (inFlight || unconfirmed) (activity?.stop ?? stopUse)();
+      late.abort();
+    }, HALT_MS);
+    const over = new Promise<void>((resolve) =>
+      late.signal.addEventListener("abort", () => resolve(), { once: true }),
+    );
+    await Promise.race([confirm(), over]);
+    clearTimeout(timer);
+  }
   const view = computerView(
     host,
     () => {
       if (owner) owner.needsPicture = "control";
-      return dispatch;
+      inFlight?.abort();
+      return (halting ??= halt().finally(() => (halting = undefined)));
     },
     activity,
     name,
+    session.tell,
   );
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
@@ -453,7 +517,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           ? { action: "settings", permission }
           : { action: "check" };
         pending.open = false;
-        state = await host.perform(action, signal);
+        state = await askMac(() => host.perform(action, signal));
       }
       return state;
     } finally {
@@ -484,10 +548,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         await pause(ASK_PERSON_MS, signal).catch(() => undefined);
         // Whoever took control has it now. The bot waits for them as it does at any other time.
         if (signal.aborted || view.held() || !host) return { status: "ready" };
-        const asked = (dispatch = host.perform({ action: "quiet" }, signal));
-        const result = await asked.finally(() => {
-          if (dispatch === asked) dispatch = undefined;
-        });
+        const result = await askMac(() => host.perform({ action: "quiet" }, signal));
         if (view.held()) return { status: "ready" };
         if (result.status !== "person" || macTime() >= end) return result;
       }
@@ -603,7 +664,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             // a closed link uses the passive probe and cannot launch the desktop.
             const state =
               !installation || (!missingApp && host.prepareCapture)
-                ? await host.perform({ action: "check" }, signal)
+                ? await askMac(() => host.perform({ action: "check" }, signal))
                 : undefined;
             if (signal.aborted) return refuse(cutOff());
             if (
@@ -691,6 +752,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         };
         let missing = await permitted();
         let result: ComputerResult = { status: "ready" };
+        /** What to say of its input once control is back, where Take control ended it part-way. */
+        let partly = "";
         run.inspected = true;
         // Until its first picture a run starts nothing on the Mac, neither the app nor its driver.
         if (run.needsPicture === "setup" && action.action !== "screenshot" && !missing) {
@@ -705,7 +768,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         }
         // Only the active app can confirm the grant and take the discarded setup frame.
         if (missing && !signal.aborted && allowed())
-          result = await host.perform({ action: "check" }, signal);
+          result = await askMac(() => host.perform({ action: "check" }, signal));
         while (!signal.aborted) {
           if (!allowed()) {
             // Its level went up while this waited: the yes it had was for looking, so it asks again.
@@ -716,10 +779,14 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           if (result.status === "ready") {
             const held = view.held();
             if (held) {
+              run.waits = true;
+              session.tell();
               const resume = AbortSignal.any([signal, held]);
               await new Promise<void>((resolve) =>
                 resume.addEventListener("abort", () => resolve(), { once: true }),
               );
+              run.waits = false;
+              session.tell();
               continue;
             }
             // Either grant can change focus. Only a newly granted Screen Recording
@@ -730,24 +797,39 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
               if (run.needsPicture === "setup") return LOOK_FIRST;
               if (run.needsPicture === "person") return refuse(`${words.meanwhile} ${LOOK_FIRST}`);
-              return refuse("Control returned. Take a fresh screenshot before continuing.");
+              return refuse(
+                `${partly}Control returned. Take a fresh screenshot before continuing.`,
+              );
             }
             // A rule can come while the person sets the Mac up, or holds it.
             if (context.ruledOut?.()) return refuse(RULED_OUT);
             // The level as it is as this goes out: nothing is awaited between the two.
             if (tooMuch()) return refuse(words.viewOnly);
-            const sent: Promise<ComputerResult> = (dispatch = prepare
-              ? prepare(signal)
-              : host.perform(action, signal));
+            const mine = (inFlight =
+              prepare || action.action === "screenshot" ? undefined : new AbortController());
+            const until = mine ? AbortSignal.any([signal, mine.signal]) : signal;
             try {
-              result = await sent;
+              result = await askMac(
+                () => (prepare ? prepare(signal) : host.perform(action, until)),
+                mine !== undefined,
+              );
               if (result.status === "picture" && !view.held()) run.needsPicture = undefined;
             } finally {
-              if (dispatch === sent) dispatch = undefined;
+              if (inFlight === mine) inFlight = undefined;
+            }
+            if (mine?.signal.aborted && !signal.aborted && result.status === "failed") {
+              // The app may not say how far it got. It is never sent again: the bot looks first.
+              partly =
+                typedSoFar(action, { typed: { count: 0, unsure: true }, ...result }) ||
+                "Your last input may not have arrived. ";
+              result = { status: "ready" };
+              continue;
             }
             if (prepare) {
               if (result.status === "ready") continue;
-              break;
+              if (result.status !== "locked" && result.status !== "display") break;
+              // The setup frame never came, so it is still due once the Mac is there again.
+              missing = "recording";
             }
             if (result.status === "person") {
               const typed = typedSoFar(action, result);
@@ -773,13 +855,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           // Asking again after a grant would type the first part twice.
           if (result.typed) break;
           // Before its first picture nothing was done on the Mac, so the call can wait for it.
-          if (
-            waits &&
-            run.needsPicture === "setup" &&
-            (result.status === "locked" || result.status === "display")
-          ) {
+          if (waits && !run.saw && (result.status === "locked" || result.status === "display")) {
             await blocked(result.status, words[result.status]);
-            result = await host.perform({ action: "check" }, signal);
+            result = await askMac(() => host.perform({ action: "check" }, signal));
             continue;
           }
           if (result.status !== "accessibility" && result.status !== "recording") break;

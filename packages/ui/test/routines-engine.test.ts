@@ -169,8 +169,8 @@ describe("the Routines page on the engine", () => {
     const engine = draw();
     expect(engine).toContain("New routine");
     expect(rows(engine)).toEqual([
-      "Morning check runs on schedule: true",
-      "Brought over runs on schedule: false",
+      "Morning check, Otto, runs on schedule: true",
+      "Brought over, Otto, runs on schedule: false",
     ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
   });
@@ -318,6 +318,34 @@ describe("the Routines page on the engine", () => {
     const gone = page(one("task-9"));
     expect(gone).toContain("Runs in one task.");
     expect(gone).not.toContain("task-9");
+  });
+
+  it("#6709: a new task is explained while runs load, without linking a skipped or missing chat", () => {
+    const on = LISTED[0]!;
+    const tasks = [{ key: "old", botId: "otto", title: "Garden" } as Task];
+    const page = (each: Routine) => view(stateOf([each], { tasks }), { routine: each.id });
+    const next = "The next answer will be in a new task under Otto.";
+    expect(page(on)).toContain(next);
+    const skipped = run({ status: "skipped", sessionKey: "old", error: "Busy." });
+    answer([skipped]);
+    expect(page(on)).not.toContain("Open latest chat");
+    // Never substitute an older chat for a latest one that is gone.
+    answer([
+      run({ runId: "gone", turnId: "turn-2", sessionKey: "gone" }),
+      run({ runId: "old", turnId: "turn-1", sessionKey: "old" }),
+    ]);
+    expect(page(on)).toContain(next);
+    expect(page(on)).not.toContain("Open latest chat");
+    const theirs = { ...on, cantReword: true as const };
+    expect(page({ ...theirs, whose: { name: "Sam" } })).toContain(
+      "The next answer will be in a new task for Sam.",
+    );
+    expect(page(theirs)).toContain("The next answer will be in a new task.");
+    // Not on an engine, which is said by its absence.
+    const here = stateOf([on], { tasks });
+    const { engine: _, ...connection } = here.connection;
+    expect(view({ ...here, connection }, { routine: on.id })).not.toContain("The next answer");
+    expect(page({ ...on, enabled: false, pausedReason: "team" })).not.toContain("The next answer");
   });
 
   /** Noon on Wed, Dec 16, 2026 here, a one-time routine due at 9:00 that day, and its bot's folder. */

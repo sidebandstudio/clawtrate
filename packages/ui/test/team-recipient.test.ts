@@ -10,6 +10,8 @@ import type { BotTeam } from "@clawtrate/core";
 import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
+import { teamReceives } from "../src/team-chat/TeamStart.tsx";
+import { TeamHeading } from "../src/TeamChat.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import {
   act,
@@ -98,15 +100,17 @@ async function shop(route: Route) {
 type Shop = Awaited<ReturnType<typeof shop>>;
 
 /** The team chat's message box as the conversation draws it. */
-function boxOf({ me, key, teamId, lark }: Shop, more: { inTeam?: false } = {}) {
+function boxOf({ me, key, teamId }: Shop, more: { inTeam?: false } = {}) {
   const said: string[] = [];
   const how: Partial<ComponentProps<typeof Composer>> = {};
   const Here = () => {
     const state = useClawtrateState();
     const team = state.botTeams!.find((each) => each.id === teamId)!;
-    const { teamChat } = state.tasksByBot[lark]!.find((task) => task.key === key)!;
+    const { teamChat, botId } = Object.values(state.tasksByBot)
+      .flat()
+      .find((task) => task.key === key)!;
     const composer = createElement(Composer, {
-      bot: state.bots.find((each) => each.id === lark)!,
+      bot: state.bots.find((each) => each.id === botId)!,
       gateway: `engine:${key}`,
       gatewayId: state.connection.gatewayId,
       taskKey: key,
@@ -130,6 +134,7 @@ function boxOf({ me, key, teamId, lark }: Shop, more: { inTeam?: false } = {}) {
               ...{ name: team.name, atWork: teamChat!.atWork },
               members: team.members.map((member) => member.botId),
               open: teamChat!.route === "open" ? { botIds: teamChat!.botIds, empty: false } : null,
+              receives: teamReceives(team, teamChat!, state.bots),
             },
       ...how,
     });
@@ -158,6 +163,8 @@ function boxOf({ me, key, teamId, lark }: Shop, more: { inTeam?: false } = {}) {
       return [field().placeholder, field()["aria-label"], send, title];
     },
     line: () => (byId("hand-to") ? readAs(byId("hand-to")!) : null),
+    /** Who gets what is written there, where the team has changed since. */
+    receives: () => (byId("team-receives") ? readAs(byId("team-receives")!) : null),
     type: (value: string) =>
       act(() =>
         (field().onChange as (event: unknown) => void)({
@@ -267,6 +274,68 @@ describe('which bots "@" says are outside the team (#6678)', () => {
     await box.choose("Reed");
     expect(box.line()).toContain("Only this message goes to Reed.");
     expect(box.line()).not.toContain("in this team");
+    await box.leave();
+  });
+});
+
+describe("who may see a Team chat whose helper was replaced (#6676)", () => {
+  /** What the sheet behind the chat's heading says of who may see it. */
+  async function sheet({ me, key, teamId, lark }: Shop) {
+    const { bots, botTeams, tasksByBot } = me.client.state;
+    const heading = createElement(TeamHeading, {
+      team: botTeams!.find((each) => each.id === teamId)!,
+      chat: tasksByBot[lark]!.find((task) => task.key === key)!.teamChat!,
+      lead: bots.find((each) => each.id === lark)!,
+      ...{ machine: undefined, savedAt: null },
+    });
+    let tree!: Renderer;
+    await act(() => {
+      tree = create(createElement(BridgeProvider, { bridge: bridgeFor(me), children: heading }));
+    });
+    const byId = (id: string) => {
+      const matches = tree.root.findAllByProps({ "data-testid": id });
+      expect(matches).toHaveLength(1);
+      return matches[0]!;
+    };
+    const click = byId("team-heading").props.onClick;
+    if (typeof click !== "function") throw new Error("Expected a team heading button");
+    await act(() => void click());
+    const words = readAs(byId("who-can-see"));
+    await act(() => tree.unmount());
+    return words;
+  }
+  const TEAM = "Any bot on the team may see messages here";
+  const HERE = "Any bot in this chat may see messages here";
+
+  it("#6676: its own bots may see it, the former helper named with @ among them, never the team's new one", async () => {
+    const world = await shop("open");
+    const box = boxOf(world);
+    await box.open();
+    await box.choose("Moss");
+    expect(box.line()).toBe(`Only Moss answers. ${TEAM}.`);
+    await box.clear();
+    await box.leave();
+    expect(await sheet(world)).toContain(TEAM);
+
+    await world.now([world.lark, world.reed]);
+    await box.open();
+    expect(box.receives()).toBe(
+      "Messages here go to Lark, or the bot you name with @. Moss may still see them.",
+    );
+    await box.choose("Moss");
+    expect(box.receives()).toBeNull();
+    const line = `Moss isn't in this team. Only Moss answers. ${HERE}.`;
+    expect([box.line(), box.said.at(-1)]).toEqual([line, line]);
+    const words = await sheet(world);
+    expect(words).toContain(`${HERE}, including details from your accounts.`);
+    expect(words).not.toContain(TEAM);
+    expect([words.includes("Moss"), words.includes("Reed")]).toEqual([true, false]);
+    // It is as they say: Moss answers with what was said there, and Reed gets nothing.
+    await box.type(WORDS);
+    await box.press("Enter");
+    await waitUntil(() => world.given[world.moss] !== undefined, "Moss's run");
+    expect(world.given[world.moss]![0]).toContain("QX-7731");
+    expect(world.given[world.reed]).toBeUndefined();
     await box.leave();
   });
 });

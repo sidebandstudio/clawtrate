@@ -460,6 +460,7 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      ...(typeof payload.app === "string" && { app: payload.app }),
       ...(Array.isArray(payload.quotes) && {
         quotes: payload.quotes as NonNullable<Message["quotes"]>,
       }),
@@ -528,6 +529,19 @@ export const PROJECT: Record<string, Projector> = {
       ordinal: Number(payload.ordinal),
     };
     return { ...record, messages: [...record.messages, message].sort(byOrdinal) };
+  },
+  "file.app"(record, { payload: { fileId, app } }) {
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.file !== null && message.file.id === fileId,
+        (message) => {
+          const { app: _, ...file } = message.file!;
+          return { ...message, file: typeof app === "string" ? { ...file, app } : file };
+        },
+      ),
+    };
   },
   /** A page of an imported chat: finished turns, their messages and work items, as stored. */
   "import.messages"(record, event) {

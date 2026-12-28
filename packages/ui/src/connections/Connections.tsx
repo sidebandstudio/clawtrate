@@ -55,7 +55,13 @@ import { botsToldApart, BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { BotPage, RemoveAllConfirm } from "./BotPage.tsx";
 import { botPage, ByBot, ByChoice, type By } from "./ByBot.tsx";
 import { connectionPage, ConnectionsList, NoConnections } from "./ConnectionsList.tsx";
-import { AddAppDialog, DisconnectConfirm, SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
+import {
+  AddAppDialog,
+  DisconnectConfirm,
+  NO_OFFER,
+  SignInDialog,
+  type SignInFor,
+} from "./ConnectGoogle.tsx";
 import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
@@ -775,11 +781,11 @@ export function useConnectionsSection({
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
     else removalCame(account, "failed");
   };
-  const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
+  const signInCard = over !== null && typeof over === "object" && "signIn" in over && (
     <SignInDialog
       key={JSON.stringify(over.signIn)}
       of={over.signIn}
-      offer={offer}
+      offer={offer ?? NO_OFFER}
       accounts={accounts}
       reviewed={reviewed}
       stamp={stamp}

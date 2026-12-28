@@ -350,7 +350,10 @@ export function App({
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere, keepsSend);
-  const openUpdates = useCallback(() => openSettings("updates"), [openSettings]);
+  const openUpdates = useCallback(
+    (row?: "update-changes") => openSettings("updates", false, row),
+    [openSettings],
+  );
   const railTop = useMemo(
     () => (
       <>

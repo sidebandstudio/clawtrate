@@ -44,7 +44,7 @@ async function drawn() {
         ? new Promise((resolve) => answers.push(resolve))
         : Promise.resolve(null),
   } as unknown as ClawtrateBridge;
-  let runNow!: (routine: Routine) => Promise<boolean>;
+  let runNow!: ReturnType<typeof useRoutineActions>["runNow"];
   const nothing = () => {};
   function Routines() {
     const actions = useRoutineActions((text) => void said.push(text), [tides], 1, {
@@ -94,7 +94,7 @@ it("#6426: a start is said aloud; a press that finds it running says so on its p
   const view = await drawn();
   await view.press();
   await view.answer({ status: "started", runId: null });
-  expect(view.said).toEqual(["Queued Tide check"]);
+  expect(view.said).toEqual(["Queued Tide check for otto"]);
   expect([...view.page(), ...view.row()]).toEqual([]);
   await view.press();
   await view.answer({ status: "already-running" });
@@ -104,7 +104,7 @@ it("#6426: a start is said aloud; a press that finds it running says so on its p
   await view.answer(UNCONFIRMED);
   expect(view.page()).toEqual(["Not confirmed. The engine didn't confirm it."]);
   expect(view.row()).toEqual(["Not confirmed. The engine didn't confirm it."]);
-  expect(view.said).toEqual(["Queued Tide check"]);
+  expect(view.said).toEqual(["Queued Tide check for otto"]);
 });
 
 it("#6426: a press that starts no run says why on its page and its row", async () => {

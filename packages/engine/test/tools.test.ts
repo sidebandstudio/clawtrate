@@ -85,6 +85,7 @@ import {
   LATE_REPLIES_INTRO,
   replyTurnText,
 } from "../src/turns/handoff.ts";
+import { EXAMPLE } from "../src/tools/app-guide.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
 import { setMessagesFrom } from "../src/tools/access-settings.ts";
 import {
@@ -2193,6 +2194,64 @@ if (process.argv[2] === "serve") {
     expect(typed()).toEqual(["The garden opens"]);
   });
 
+  it.each(["direct", "linked"])(
+    "#6835: Take control in the middle of a text ends it there, and nothing more goes in until the bot has looked again (%s)",
+    async (path) => {
+      const { e, mac, taskId, call, type, typed } = await typing(path);
+      const calls = e.tools.computer!;
+      const socket = new AbortController().signal;
+      const control = (take: boolean) =>
+        (calls["computer.control"] as DirectCall)({ take }, socket);
+      let taking: ReturnType<typeof control> | undefined;
+      mac.typing = (count) => {
+        if (count === 2) taking = control(true);
+        return new Promise((resolve) => setTimeout(resolve, 5));
+      };
+      const cut = type(LINE.repeat(4));
+      await vi.waitFor(() => expect(taking).toBeDefined());
+      expect(await taking).toEqual({ value: true });
+      const before = typed();
+      expect(before).toHaveLength(2);
+      // The bot's call stays open, and none of what it had planned goes in meanwhile.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(typed()).toEqual(before);
+      expect(e.record.snapshot(taskId).turns[0]?.status).toBe("running");
+      expect(await control(false)).toEqual({ value: false });
+      const { error, text } = await cut;
+      expect(error).toBe(true);
+      expect(text).toMatch(
+        /^(Typed the first \d+ of 240 characters|Part of the text may have been)/,
+      );
+      expect(text).toMatch(/Control returned\. Take a fresh screenshot before continuing\.$/);
+      expect((await type("more")).error).toBe(true);
+      expect(typed()).toEqual(before);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await type("more")).error).toBe(false);
+      expect(typed()).toEqual([...before, "more"]);
+    },
+  );
+
+  it("#6835: a click on its way when control is taken never arrives, and the bot is told it may not have", async () => {
+    const { e, mac, call, typed } = await typing();
+    const socket = new AbortController().signal;
+    const control = (take: boolean) =>
+      (e.tools.computer!["computer.control"] as DirectCall)({ take }, socket);
+    let taking: ReturnType<typeof control> | undefined;
+    // The Mac is still being checked, so the click hasn't gone to the driver yet.
+    mac.checking = () => (taking ??= control(true));
+    const click = call("computer", { action: "click", x: 120, y: 40 });
+    await vi.waitFor(() => expect(taking).toBeDefined());
+    expect(await taking).toEqual({ value: true });
+    await control(false);
+    expect(await click).toEqual({
+      error: true,
+      text:
+        "Your last input may not have arrived. " +
+        "Control returned. Take a fresh screenshot before continuing.",
+    });
+    expect(typed()).toEqual([]);
+  });
+
   // The Mac's clock is the test's, and each second a waiting bot waits passes at once: `second` runs
   // as it does, with how many have.
   async function atTheMac(path = "direct") {
@@ -2726,6 +2785,12 @@ if (process.argv[2] === "serve") {
       "change_routine_schedule",
       "change_routine_message",
       "remove_routine",
+      "list_apps",
+      "read_app",
+      "read_app_records",
+      "change_app_records",
+      "make_app",
+      "revise_app",
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",
@@ -3960,6 +4025,19 @@ if (process.argv[2] === "serve") {
     expect(e.record.snapshot(taskId).messages).toHaveLength(lines);
   });
 
+  it.skipIf(!browserPath())(
+    "#6634: the guide's complete example passes make_app in a browser",
+    { timeout: 60_000 },
+    async () => {
+      const e = await engine();
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      const result = await call("make_app", EXAMPLE);
+      expect(result.text).toContain("It passed the check.");
+      expect(result.error).toBe(false);
+    },
+  );
+
   it("F-065 a private preview returns a screenshot and an interaction report without sending a file", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
@@ -4130,6 +4208,40 @@ if (process.argv[2] === "serve") {
     e.commit("message.send", { taskId, text: "Thanks", replyTo: notes.id });
     await vi.waitFor(() => expect(e.given).toHaveLength(3));
     expect(e.given[2]).toBe("Thanks");
+  });
+
+  it("#6634: a message written from inside an app gives its bot that app's name and id", async () => {
+    const e = await engine();
+    const { taskId } = await e.working();
+    const make = (botId: string, inTask: string) =>
+      e.commit("app.make", {
+        ...{
+          botId,
+          taskId: inTask,
+          name: 'The "big" one',
+          icon: "box",
+          tint: "blue",
+          collections: [],
+          kind: "jsx",
+        },
+        source: "export default () => null",
+      }).receipt.made[0]!;
+    const app = make("ada", taskId);
+    await vi.waitFor(() => expect(e.held).toHaveLength(1));
+    e.held.shift()!();
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[0]?.status).toBe("finished"));
+    e.commit("message.send", { taskId, text: "Add a notes field", app });
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    expect(e.given[1]).toBe(`> About the app "The 'big' one" (id ${app})\n\nAdd a notes field`);
+    expect(e.record.snapshot(taskId).messages.at(-1)).toMatchObject({
+      ...{ text: "Add a notes field", app },
+    });
+    // One that is gone, and one its bot can't use.
+    const bos = String(e.commit("task.create", { botId: "bo" }).events[0]?.taskId);
+    for (const other of ["gone", make("bo", bos)])
+      expect(e.commit("message.send", { taskId, text: "And this", app: other }).receipt.error).toBe(
+        "That app is no longer available.",
+      );
   });
 
   it("#3866 a command that replies to a page reaches the program as written, in a turn of its own or mid-turn", async () => {

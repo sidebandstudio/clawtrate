@@ -1,5 +1,6 @@
 // The way from a message between bots to the other bot's task (#6717): on the card's first row, the
-// first thing the keyboard comes to under its heading, however long the messages are. Made-up bots.
+// first thing the keyboard comes to under its heading, however long the messages are. Beside the folded
+// line once that bot replied (#6763). Made-up bots.
 import {
   initialState,
   type Bot,
@@ -86,8 +87,8 @@ const words = (node: Instance | string): string =>
     ? node
     : (node as Instance & { children: Array<Instance | string> }).children.map(words).join("");
 
-/** The card opened, with Moss's task in the list unless `listed` says otherwise. */
-async function opened(card: ReactElement, listed = true) {
+/** The card opened, or `folded`, with Moss's task in the list unless `listed` says otherwise. */
+async function opened(card: ReactElement, listed = true, folded = false) {
   const went: string[] = [];
   const state = {
     ...initialState,
@@ -121,15 +122,19 @@ async function opened(card: ReactElement, listed = true) {
   const details = tree.root.findAll(({ type }) => type === "details")[0]!;
   await act(async () => {
     const onToggle = details.props.onToggle as ((event: unknown) => void) | undefined;
-    if (onToggle) onToggle({ currentTarget: { open: true } });
-    else setOpen(page, true);
+    if (onToggle) onToggle({ currentTarget: { open: !folded } });
+    else setOpen(page, !folded);
   });
   /** Where the keyboard stops in the card, in order: its heading first. */
   const stops = details.findAll(({ type, props }) =>
     type === "a" ? props.href !== undefined : type === "button" || type === "summary",
   );
-  const ways = stops.filter((each) => each.type === "button" && words(each) === "Open in Moss");
-  return { details, stops, ways, went };
+  const waysIn = (from: Instance) =>
+    from.findAll((each) => each.type === "button" && words(each) === "Open in Moss");
+  const ways = waysIn(details);
+  /** Outside what the card opens to: what a folded one offers. */
+  const beside = waysIn(tree.root).filter((each) => !ways.includes(each));
+  return { details, stops, ways, beside, went };
 }
 const press = (button: Instance) =>
   act(async () =>
@@ -183,4 +188,38 @@ it("#6717: a task that is gone, archived or not in this person's list keeps the 
     expect(words(details).includes("Counted shelf")).toBe(true);
     expect(ways).toEqual([]);
   }
+});
+
+const REPLIED: [string, ReactElement, RegExp, string | null][] = [
+  ["a bot's message", sent(), /c1/u, "moss-run"],
+  ["a person's message", handed, /^card-handed-m1$/u, null],
+];
+for (const [name, card, from, run] of REPLIED)
+  it(`#6763: ${name} that was answered opens the other bot's task from its folded line, and the way back is to this card`, async () => {
+    const { details, beside, went } = await opened(card, true, true);
+    expect(details.props.open).toBe(false);
+    expect(words(details.findAll(({ type }) => type === "summary")[0]!)).toContain("Replied");
+    expect(beside).toHaveLength(1);
+    await press(beside[0]!);
+    expect(went).toEqual([`moss/${THEIRS}`]);
+    expect(takeArrival(THEIRS)).toBe(run);
+    const back: string[] = [];
+    expect(goBack(THEIRS, (botId, key) => back.push(`${botId}/${key}`))).toBe(true);
+    expect(back).toEqual([`lark/${HERE}`]);
+    expect(takeReturnPoint(HERE)?.domId).toMatch(from);
+    // Opened, the way there is in the card alone.
+    const unfolded = await opened(card);
+    expect(unfolded.ways).toHaveLength(1);
+    expect(unfolded.beside).toEqual([]);
+  });
+
+it("#6763: a folded line offers no way to a task that can't be opened, or before a person's message is answered", async () => {
+  for (const unavailable of ["gone", "archived", "unlisted"])
+    expect((await opened(sent({ unavailable }), true, true)).beside).toEqual([]);
+  // No run to arrive at: the opened card alone has the task.
+  expect((await opened(sent({ recipientRunId: null }), true, true)).beside).toEqual([]);
+  expect((await opened(handed, false, true)).beside).toEqual([]);
+  const { answer: _, ...unanswered } = item.handedTo!;
+  const working = createElement(HandedCard, { item, handed: { ...unanswered, state: "open" } });
+  expect((await opened(working, true, true)).beside).toEqual([]);
 });

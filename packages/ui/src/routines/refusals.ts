@@ -3,7 +3,7 @@
 // connection that changed since the screen was opened; only `admin` is about access.
 
 import type { RoutineKeep, RoutineRestore, RoutineWrite, WeekLimitRefused } from "@clawtrate/core";
-import { ROUTINE_SAID } from "./words.ts";
+import { ofBot, ROUTINE_SAID } from "./words.ts";
 
 export type NotSentReason = "admin" | "offline" | "gateway" | "changed";
 
@@ -28,34 +28,38 @@ export function notSentDelete(reason: NotSentReason): string {
 export function switchNote(
   word: "pause" | "resume" | "confirm the team",
   result: RoutineWrite,
+  subject?: string,
 ): string | null {
+  const action = subject ? `${word} ${subject}` : word;
   switch (result.status) {
     case "saved":
       return null;
     case "unknown":
-      return `Not confirmed. ${result.error}`;
+      return subject
+        ? `Undo for ${subject} not confirmed. ${result.error}`
+        : `Not confirmed. ${result.error}`;
     case "refused":
-      return `Couldn't ${word}: ${result.error}`;
+      return `Couldn't ${action}: ${result.error}`;
     case "deleted":
-      return `Couldn't ${word}: it was deleted.`;
+      return `Couldn't ${action}: it was deleted.`;
     case "not-sent":
-      return `Couldn't ${word}: ${notSentNote(result.reason)}`;
+      return `Couldn't ${action}: ${notSentNote(result.reason)}`;
     case "conflict":
-      return `Couldn't ${word}: it changed meanwhile.`;
+      return `Couldn't ${action}: it changed meanwhile.`;
   }
 }
 
 /** Keeping a routine nobody reads as it is, in the view's notice; null once it is kept. */
-export function keepNote(name: string, result: RoutineKeep): string | null {
+export function keepNote(name: string, bot: string, result: RoutineKeep): string | null {
   switch (result.status) {
     case "kept":
       return null;
     case "unknown":
-      return `Not confirmed. ${result.error}`;
+      return `${ofBot(name, bot)}: Not confirmed. ${result.error}`;
     case "refused":
-      return `Couldn't keep “${name}”: ${result.error}`;
+      return `Couldn't keep ${ofBot(name, bot)}: ${result.error}`;
     case "not-sent":
-      return `Couldn't keep “${name}”: ${notSentNote(result.reason)}`;
+      return `Couldn't keep ${ofBot(name, bot)}: ${notSentNote(result.reason)}`;
   }
 }
 
@@ -82,21 +86,21 @@ export function runNoteWords(note: RunNote, paused: boolean): string {
 }
 
 /** Undo of a delete that didn't put it back, in the view's notice; null once it was put back. */
-export function restoreNote(name: string, result: RoutineRestore): string | null {
+export function restoreNote(name: string, bot: string, result: RoutineRestore): string | null {
   switch (result.status) {
     case "restored":
       return null;
     case "unsupported":
-      return ROUTINE_SAID.cantRestore;
+      return ROUTINE_SAID.cantRestore(name, bot);
     case "gone":
-      return ROUTINE_SAID.gone(name);
+      return ROUTINE_SAID.gone(name, bot);
     case "conflict":
-      return `Couldn't put back “${name}”: it changed meanwhile.`;
+      return `Couldn't put back ${ofBot(name, bot)}: it changed meanwhile.`;
     case "unknown":
-      return `Not confirmed. ${result.error}`;
+      return `Undo for ${ofBot(name, bot)} not confirmed. ${result.error}`;
     case "refused":
-      return `Couldn't put back “${name}”: ${result.error}`;
+      return `Couldn't put back ${ofBot(name, bot)}: ${result.error}`;
     case "not-sent":
-      return `Couldn't put back “${name}”: ${notSentNote(result.reason)}`;
+      return `Couldn't put back ${ofBot(name, bot)}: ${notSentNote(result.reason)}`;
   }
 }

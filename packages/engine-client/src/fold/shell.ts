@@ -8,6 +8,7 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  JobsOn,
   ReadStamp,
   Task,
   TaskAsking,
@@ -19,6 +20,7 @@ import type {
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
+import { appsOf } from "./apps.ts";
 import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
@@ -334,6 +336,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
       macNeeds: task.macNeeds,
     }),
+    ...(task.macPaused === true && { macPaused: true as const }),
+    ...(task.macWaits === true && { macWaits: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const, createdAt: task.createdAt }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
@@ -453,6 +457,20 @@ const importOf = (shell: Shell): EngineImport | undefined => {
 export const shownBots = (shell: Shell): Shell["bots"] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
+/** Where each bot's running tasks run: a subscription once a bot, not on each of its tasks. */
+function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
+  const byBot = new Map<string, JobsOn[]>();
+  for (const { id, botId, runsOn } of tasks) {
+    if (runsOn === undefined) continue;
+    const jobs = byBot.get(botId) ?? [];
+    byBot.set(botId, jobs);
+    const there = jobs.find((each) => each.id === runsOn.id);
+    if (there) there.tasks.push(id);
+    else jobs.push({ ...runsOn, tasks: [id] });
+  }
+  return byBot;
+}
+
 export function foldShell(
   state: ClawtrateState,
   shell: Shell & { changed?: ShellChanges },
@@ -467,7 +485,11 @@ export function foldShell(
   /** It names the Slack workspace of each (`EngineClientOptions.showsWorkspaces`). */
   showsWorkspaces = false,
 ): ClawtrateState {
-  const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
+  const jobs = jobsOf(shell.tasks);
+  const shown = shownBots(shell).map((bot) => {
+    const jobsOn = jobs.get(bot.id);
+    return { ...botOf(bot, pictureOf(bot)), ...(jobsOn && { jobsOn }) };
+  });
   const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
@@ -593,6 +615,8 @@ export function foldShell(
   const serviceLinks = serviceLinksOf(state, shell);
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
+  const apps = appsOf(shell);
+  const sameApps = JSON.stringify(apps) === JSON.stringify(state.apps);
   const taskNews = shell.changed?.news;
   if (
     taskNews === undefined &&
@@ -600,6 +624,7 @@ export function foldShell(
     connections === state.connections &&
     people === state.people &&
     sameTeams &&
+    sameApps &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -628,7 +653,7 @@ export function foldShell(
     reviewsStarts: _reviews,
     ...known
   } = others;
-  const { people: _people, freeModelChoice: _choice, ...rest } = known;
+  const { people: _people, apps: _apps, freeModelChoice: _choice, ...rest } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -645,6 +670,7 @@ export function foldShell(
     ...(connections && { connections }),
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
+    ...(apps && { apps: sameApps ? state.apps! : apps }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),

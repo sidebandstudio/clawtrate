@@ -1,3 +1,5 @@
+import { BesideAppContext } from "./apps/AppCard.tsx";
+import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
 import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
@@ -43,6 +45,7 @@ import {
   saidErrorRows,
   serviceWaitId,
   starterAsk,
+  stoppedOnNoWords,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
@@ -88,6 +91,7 @@ import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
+import { byItselfLine } from "./bots/by-itself.ts";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NeedsSubscriptionLine } from "./bots/WorksOn.tsx";
 import { NOT_NOW, offerScope } from "./bots/setup-offers.ts";
@@ -117,7 +121,7 @@ import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
-import { TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
+import { teamReceives, TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
 import { askedFrom, waitsElsewhere } from "./team-chat/reads.ts";
 import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
 import { OPEN_CHAT_WORDS } from "./team-chat/words.ts";
@@ -176,6 +180,7 @@ import {
   resentCopies,
   sendingLineFor,
   shelfMessages,
+  pausedOn,
   statusLineFor,
   steersOutside,
   stopNotice,
@@ -218,7 +223,7 @@ import {
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
 import { HeldLines } from "./routines/HeldLine.tsx";
-import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
+import { ArrowDownIcon, ArrowLeftIcon, BackIcon, CloseIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RoutineMadeLine } from "./routines/RoutineMade.tsx";
@@ -356,6 +361,7 @@ const Turn = memo(function Turn({
       }
       data-testid={live ? "live-turn" : "transcript-turn"}
     >
+      {item.app && <AppTag id={item.app} />}
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
       {(named || item.via) && by !== null && (
@@ -848,6 +854,7 @@ const TranscriptView = memo(function TranscriptView({
   // change any runs. Keep their feeds and the messages that read them intact.
   // A step that ended at once keeps its running words for a moment, in its card and in this line.
   const quick = useQuickSteps(transcript.runs, liveOptions.current);
+  const waitsOn = pausedOn(task, bot, connection);
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
@@ -860,6 +867,7 @@ const TranscriptView = memo(function TranscriptView({
         thinking: thinkingShown,
         nothingNewFor,
         personAtMac: task.personAtMac,
+        pausedOn: waitsOn,
         loadsTools: task.loadsTools,
         team: teamQuiet,
       }),
@@ -870,6 +878,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions,
       leaving,
       connection.engine,
+      waitsOn,
       reading,
       commandsShown,
       thinkingShown,
@@ -1799,11 +1808,10 @@ const TranscriptView = memo(function TranscriptView({
                     <VoiceKeyLines taskId={task.key} />
                     <HeldLines taskKey={task.key} />
                     {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
-                    {teamView ? (
+                    {teamView && (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />
-                    ) : (
-                      task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />
                     )}
+                    {task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />}
                   </QuoteNavigation>
                 </MessageFilesProvider>
               </FollowingContext.Provider>
@@ -1907,12 +1915,14 @@ const TranscriptView = memo(function TranscriptView({
  * A main conversation with nothing in it. A starter's (F-676) says what to ask it for, while its
  * job is still the starter's own; any other bot's, or one whose job isn't read yet, says what all do.
  * The job is the one `JobLine` takes: read on each connection, or saved since in Settings. A bot
- * nobody has written to offers an example of a first message (`onExample`).
+ * nobody has written to (`fresh`) says what it does by itself and when it asks, and offers an example
+ * of a first message (`onExample`).
  */
 function MainEmpty({
   bot,
   connection,
   first,
+  fresh,
   fieldEmpty,
   onExample,
 }: {
@@ -1920,6 +1930,8 @@ function MainEmpty({
   connection: ConnectionState;
   /** The conversation first setup has just opened. */
   first: boolean;
+  /** Nobody has written to the bot, in any of its tasks. */
+  fresh: boolean;
   /** While the message field holds words, the example keeps its place unseen, so nothing moves. */
   fieldEmpty: boolean;
   /** Puts the words in the message field, unsent; null where no example is offered. */
@@ -1946,6 +1958,7 @@ function MainEmpty({
   const shown = read?.botId === bot.id && read.at === at ? read : undefined;
   const savedJob = useSavedJob(bot.id, offerScope(shown?.stamp), shown?.since ?? 0);
   const job = savedJob ?? shown?.job;
+  const byItself = useClawtrateSelector((s) => (fresh ? byItselfLine(s, bot) : null));
   return (
     <EmptyState
       under
@@ -1957,6 +1970,7 @@ function MainEmpty({
           : ((job && starterAsk(job, bot.name)) ??
             `Ask ${bot.name} anything. Bigger work can go in its own task.`)
       }
+      does={byItself}
     >
       {onExample && (
         <button
@@ -1981,6 +1995,7 @@ function EmptyState({
   bot,
   title,
   body,
+  does = null,
   busy = false,
   children,
   job,
@@ -1994,6 +2009,8 @@ function EmptyState({
   title: string;
   under?: boolean;
   body: string | null;
+  /** What the bot does by itself and when it asks, under the body. */
+  does?: string | null;
   busy?: boolean;
   children?: ReactNode;
   /** A bot's whole job, as written, above its action: "What it's for". */
@@ -2007,6 +2024,11 @@ function EmptyState({
         {figure ?? (bot && <Avatar bot={bot} />)}
         {under ? <h2 className="empty-title">{title}</h2> : <h1 tabIndex={-1}>{title}</h1>}
         {body && <p>{body}</p>}
+        {does && (
+          <p className="empty-does" data-testid="does-by-itself">
+            {does}
+          </p>
+        )}
         {job && (
           <section className="empty-job" aria-label={JOB_ROW} data-testid="setup-ask-job">
             <h2>{JOB_ROW}</h2>
@@ -2073,6 +2095,15 @@ function NoReplyLine({ bot }: { bot: Bot }) {
   );
 }
 
+/** In its place under a run that ended on a no to what it asked to do: what to do next. */
+function StoppedOnNoLine({ bot, by }: { bot: Bot; by: NonNullable<Run["endedOnNo"]> }) {
+  return (
+    <div className="event-line" data-tone="text" data-testid="stopped-on-no">
+      {stoppedOnNoWords(bot.name, by)}
+    </div>
+  );
+}
+
 /** What the engine holds beyond history, laid out for the transcript. */
 type LiveParts = {
   bot: Bot;
@@ -2118,6 +2149,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
+  /** The computer the bot waits for while someone has control of it. */
+  pausedOn?: string | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
@@ -2238,9 +2271,14 @@ export function buildLive(
           taskKey={task.key}
         />
       ),
-      ...(!quiet && unansweredMessage(run, transcript) !== null
-        ? [<NoReplyLine key={`no-reply-${run.id}`} bot={bot} />]
-        : []),
+      !quiet &&
+        (run.endedOnNo !== undefined ? (
+          <StoppedOnNoLine key={`stopped-on-no-${run.id}`} bot={bot} by={run.endedOnNo} />
+        ) : (
+          unansweredMessage(run, transcript) !== null && (
+            <NoReplyLine key={`no-reply-${run.id}`} bot={bot} />
+          )
+        )),
       <RunLine
         key={`line-${run.id}`}
         run={run}
@@ -2399,7 +2437,11 @@ export function buildLive(
     // In a bot team's open chat the team's line says who works. With commands shown, what the lead
     // does is still under a line of its own.
     const phrase =
-      !options.team || !!status.thought || !!options.personAtMac || !!options.loadsTools;
+      !options.team ||
+      !!status.thought ||
+      !!options.pausedOn ||
+      !!options.personAtMac ||
+      !!options.loadsTools;
     if (phrase || !options.quiet)
       statusRows.push(
         <WorkingLine
@@ -2590,6 +2632,7 @@ export function Conversation({
   onTogglePanel,
   onOpenPanel,
   onBack,
+  beside,
   onReload,
   onDeleteBot,
   onNewChat,
@@ -2665,6 +2708,8 @@ export function Conversation({
   onTogglePanel: () => void;
   onOpenPanel: () => void;
   onBack: () => void;
+  /** The chat is with an open app, not a place of its own: its bar closes it. */
+  beside?: { id: string; close: () => void; over: boolean } | undefined;
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
@@ -3336,6 +3381,7 @@ export function Conversation({
 
   const hasComposer =
     !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
+  const receives = team && task?.teamChat ? teamReceives(team, task.teamChat, bots) : null;
   const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
@@ -3504,22 +3550,21 @@ export function Conversation({
         )}
       </EmptyState>
     );
-  } else if (itemCount === 0 && !hasLive && openTeam && team) {
-    body = <TeamStart team={team} chat={task.teamChat!} />;
+  } else if (itemCount === 0 && !hasLive && team && (openTeam || receives)) {
+    body = <TeamStart team={team} chat={task.teamChat!} lead={bot} />;
   } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
   } else if (itemCount === 0 && !hasLive && task.isMain === true) {
-    // Offered while nobody has written to the bot, in any of its tasks.
-    const offersExample =
-      hasComposer &&
-      setupAsk === null &&
-      !bot.archivedTasks &&
-      (tasksByBot[bot.id] ?? []).every((each) => each.key === task.key);
+    // Nobody has written to the bot, in any of its tasks.
+    const fresh =
+      !bot.archivedTasks && (tasksByBot[bot.id] ?? []).every((each) => each.key === task.key);
+    const offersExample = hasComposer && setupAsk === null && fresh;
     body = (
       <MainEmpty
         bot={bot}
         connection={connection}
         first={firstConversation}
+        fresh={fresh}
         fieldEmpty={fieldEmpty}
         onExample={offersExample ? (words) => addDraft.current?.(words, []) : null}
       />
@@ -3580,7 +3625,9 @@ export function Conversation({
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           <ServiceWaitsContext.Provider value={serviceWaits}>
-            <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+            <BesideAppContext.Provider value={beside && !beside.over ? beside.id : null}>
+              <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+            </BesideAppContext.Provider>
           </ServiceWaitsContext.Provider>
           {connection.engine && (
             <WaitingSends
@@ -3693,6 +3740,7 @@ export function Conversation({
     <section
       ref={sectionRef}
       className="conversation"
+      id={beside && "app-chat"}
       aria-label="Conversation"
       inert={inert}
       data-strip={strip ? "true" : undefined}
@@ -3767,18 +3815,30 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
-          {bot && (
+          {beside ? (
             <button
-              ref={toggleRef}
               type="button"
               className="icon-button"
-              aria-pressed={panelOpen}
-              aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
-              title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
-              onClick={onTogglePanel}
+              aria-label="Close chat"
+              title="Close chat"
+              onClick={beside.close}
             >
-              <PanelIcon />
+              <CloseIcon />
             </button>
+          ) : (
+            bot && (
+              <button
+                ref={toggleRef}
+                type="button"
+                className="icon-button"
+                aria-pressed={panelOpen}
+                aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
+                title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
+                onClick={onTogglePanel}
+              >
+                <PanelIcon />
+              </button>
+            )
           )}
         </div>
       </header>
@@ -3822,6 +3882,7 @@ export function Conversation({
             <Composer
               key={`composer:${draftScope ?? ""}:${drawn.composer}`}
               bot={bot}
+              appId={beside?.id}
               notesHost={notesHost}
               quoteWrap={connection.replyQuotes ? transcriptWrap : null}
               gateway={draftScope}
@@ -3840,6 +3901,7 @@ export function Conversation({
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,
+                      receives,
                     }
                   : null
               }

@@ -1062,7 +1062,7 @@ export const sentFor = (db: DatabaseSync, turnId: string): SentFor | undefined =
 };
 const asksNoMore = (db: DatabaseSync, turnId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(ASKS_TURN + turnId);
-const dropSentFor = (db: DatabaseSync, turnId: string): void => {
+export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
   db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
 };
@@ -1135,7 +1135,7 @@ export const steerSentFor = (db: DatabaseSync, messageId: string): SentFor | und
     .get(messageId);
   return row?.sent == null ? undefined : (JSON.parse(String(row.sent)) as SentFor);
 };
-const keepSentFor = (db: DatabaseSync, turnId: string, sent: SentFor | undefined): void => {
+export const keepSentFor = (db: DatabaseSync, turnId: string, sent: SentFor | undefined): void => {
   if (sent !== undefined) writeMeta(db, SENT_TURN + turnId, JSON.stringify(sent));
 };
 
@@ -1151,7 +1151,8 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
  * A turn for the message, waiting in its task's lane. Sent for a machine bots work on, it is bound
  * to that machine and to the subscription its bot runs on now. One sent `held` starts only while
  * its bot still works there, on that subscription. A person's keeps all its bot runs on now (`byClient`),
- * and one that comes back from a run it was sent into what its bot ran on then (`steerSentFor`).
+ * and one that comes back from a run it was sent into what its bot ran on then (`steerSentFor`). One
+ * that waited for its limit's reset keeps what was kept for the turn that stopped (`waitedAs`).
  */
 export function queueTurn(
   db: DatabaseSync,
@@ -1180,7 +1181,10 @@ export function queueTurn(
     worksOn === null ? null : subscription,
   );
   if (event.payload.held === true) writeMeta(db, HELD_TURN + turnId, String(bot?.subscription));
-  keepSentFor(db, turnId, event.payload.byClient === true ? sendsFor(db, event.taskId!) : steered);
+  const { byClient, waitedAs } = event.payload;
+  const waited = typeof waitedAs === "string" ? sentFor(db, waitedAs) : undefined;
+  keepSentFor(db, turnId, waited ?? (byClient === true ? sendsFor(db, event.taskId!) : steered));
+  if (waited !== undefined) dropSentFor(db, String(waitedAs));
   // A message that could not steer the turn it was sent to gets a turn of its own.
   db.prepare(
     `UPDATE messages SET status = 'sent', turn_id = NULL, calls_before = NULL

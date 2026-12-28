@@ -80,6 +80,9 @@ export const WRITES: ReadonlySet<string> = new Set([
   "queued.take-back",
   "call.start",
   "file.put.begin",
+  "app.save-page",
+  "app.restore",
+  "app.purge",
 ]);
 /** What starts a chat, or a routine with words of its own: anyone's but a device's that is nobody's. */
 export const STARTS: ReadonlySet<string> = new Set([
@@ -128,7 +131,10 @@ export function notWritten(
     if (typeof payload.taskId !== "string") return undefined;
     return cantWrite(state, viewer, payload.taskId, computer);
   }
-  if (WRITES.has(kind)) {
+  if (kind === "app.purge" || kind === "app.restore") {
+    const app = state.removedApp(payload.appId);
+    if (app?.fileId && app.taskId) return cantWrite(state, viewer, app.taskId, computer);
+  } else if (WRITES.has(kind)) {
     const taskId = MESSAGE_KINDS.has(kind)
       ? state.message(String(payload.messageId))?.taskId
       : String(payload.taskId);

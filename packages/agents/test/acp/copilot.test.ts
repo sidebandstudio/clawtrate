@@ -184,14 +184,14 @@ describe("a Copilot session", () => {
         kind: "approval",
         options: [
           { id: "allow_once", label: "Allow once" },
-          { id: "reject_once", label: "Deny" },
+          { id: "decline", label: "Don't allow" },
         ],
       },
     ]);
     await expect(
       session.respond({ requestId: "acp:7", answer: { optionId: "allow_always" } }),
     ).rejects.toThrow("does not take that answer");
-    await session.respond({ requestId: "acp:7", answer: { optionId: "reject_once" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
     expect((await answered).result).toEqual({
       outcome: { outcome: "selected", optionId: "reject_once" },
     });

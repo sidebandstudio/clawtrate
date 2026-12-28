@@ -568,7 +568,10 @@ export function resolvedView(
             ? `${grant.routine ? `The routine ${grant.routine}` : "The routine"} may run this command without asking.`
             : card.kind === "exec"
               ? `Added to ${machine ? possessive(machine) : "the host's"} allowlist. The gateway decides what it covers. Seeing that list needs admin access.`
-              : remembers(on),
+              : on === undefined
+                ? remembers()
+                : // It may have been taken back since: what the answer was, never that it holds.
+                  "This answer also covered later requests of the same kind.",
           winner,
         };
       }

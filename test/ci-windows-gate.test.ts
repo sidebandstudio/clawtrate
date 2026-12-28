@@ -464,7 +464,7 @@ describe("the windows job's gate", () => {
     expect(step.run).toBe(
       [
         `$files = @(git ls-files -- ":(glob)**/*.windows.test.*")`,
-        `pnpm exec vitest run .windows.test. --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\windows-files.json"`,
+        `pnpm exec vitest run .windows.test. --maxWorkers=1 --testTimeout=60000 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\windows-files.json"`,
         `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\windows-files.json" | ConvertFrom-Json`,
         `if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {`,
         `  throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."`,
