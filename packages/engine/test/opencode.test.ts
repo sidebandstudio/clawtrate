@@ -345,6 +345,30 @@ describe("OpenCode, offered", () => {
     expect(opened).toEqual([]);
   });
 
+  it("#6461: once its model is free, a Create sent again answers with the bot it made, and one that never came makes none", async () => {
+    const priced = (free: boolean): AgentLook => ({
+      ...{ found: true, signedIn: true },
+      models: [{ ...MODELS[0]!, id: "opencode/large", name: "Large", isDefault: true, free }],
+    });
+    let current = priced(false);
+    const { adapter, opened } = openCode(current, []);
+    const { peer } = await engineWith({ ...adapter, look: async () => current });
+    await shellWith(peer, settled);
+    const create = (id: string, name: string) => {
+      const payload = { name, job: "Keep time.", agent: "opencode", model: "opencode/large" };
+      peer.send({ t: "command", id, kind: "bot.create", payload });
+      return until(peer, (frame) => frame.t === "result" && frame.id === id);
+    };
+    const made = await create("came", "River");
+    expect(made).toMatchObject({ ok: true });
+    current = priced(true);
+    expect(await send(peer, "call", "agents.look", { fresh: true })).toMatchObject({ ok: true });
+    await shellWith(peer, (f) => rowOf(f)?.models?.[0]?.note !== undefined);
+    expect(await create("came", "River")).toMatchObject({ ok: true, made: made.made });
+    expect(await create("never-came", "Brook")).toMatchObject(needsFreeChoice);
+    expect(opened).toEqual([]);
+  });
+
   it("#6461: a listed free model beside a connected provider also needs a choice by name", async () => {
     const { peer } = await engineWith(openCode(mixed(false), []).adapter);
     await shellWith(peer, settled);
