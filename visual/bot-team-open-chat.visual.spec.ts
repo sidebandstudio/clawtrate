@@ -34,6 +34,8 @@ import { SCENES, SIX, sixClosing, sixWorking, type SceneName } from "./open-chat
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 const HERE = { bots: SIX, team: SIX.map(({ id }) => id) };
+/** Back through the places opened, by the system's own keys (F-625). */
+const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
 
 const open = (page: Page, name: SceneName, options?: ShowOptions) =>
   openTeamChat(page, SCENES[name]().scene(), options);
@@ -130,8 +132,8 @@ const change = (page: Page, what: "other-route" | "older") =>
  * The task Pip's request opened for a bot: the run of that request, with its `answer`, then a later
  * run of the person's, so the end of the task is not the answer.
  */
-function theirTask(botId: string, request: string, answer: string) {
-  const taskId = taskIdOf(botId);
+function theirTask(botId: string, request: string, answer: string, nth = 1) {
+  const taskId = taskIdOf(botId, nth);
   const at = NOW.getTime() - 30 * 60_000;
   const task: Task = {
     ...{ id: taskId, botId, title: "Asked in Real estate", status: "idle", waitingFor: null },
@@ -451,6 +453,107 @@ for (const [size, theme] of [
         await pictureOnly(page).toHaveScreenshot(`bot-team-request-dark-${size.name}.png`);
         await expect(said(page, "Otto")).toContainText("$608,000 to $624,000 is a fair range.");
         await expect(said(page, "Marlow")).toContainText("Friday is taken all day.");
+      });
+
+    if (theme === "dark")
+      test("#6683: two short answers of one bot each open their own task, and the way back is to this chat and its draft", async ({
+        page,
+      }) => {
+        const BLUE = { nth: 1, ask: "How many blue labels are left?", answer: "42 blue labels." };
+        const GREEN = {
+          nth: 2,
+          ask: "How many green labels are left?",
+          answer: "61 green labels.",
+        };
+        const DRAFT = "Order more of the blue ones.";
+        const play = new TeamPlay(PLAY_BOTS)
+          .you("How many labels are left?")
+          .wait(20)
+          .asks({ otto: BLUE.ask })
+          .asks({ otto: GREEN.ask })
+          .ends()
+          .wait(30)
+          .answers("otto", GREEN.answer)
+          .ends();
+        const theirs = Object.fromEntries(
+          [BLUE, GREEN].map(({ nth, ask, answer }) => [
+            taskIdOf("otto", nth),
+            theirTask("otto", ask, answer, nth),
+          ]),
+        );
+        await openTeamChat(page, { ...play.scene(), theirs }, { theme });
+        const rows = said(page, "Otto");
+        const wayFrom = (row: number) =>
+          rows.nth(row).getByRole("button", { name: "Open in Otto", exact: true });
+        await expect(rows).toHaveCount(1);
+        await box(page).fill(DRAFT);
+        // The other answer comes with the keyboard on this one's link, which keeps it.
+        await wayFrom(0).focus();
+        play.wait(30).answers("otto", BLUE.answer, { nth: BLUE.nth });
+        play.wait(10).says("There are enough for this week.");
+        await showScene(page, { ...play.scene(), theirs }, { theme });
+        await expect(rows).toHaveCount(2);
+        await expect(wayFrom(0)).toBeFocused();
+        await expect(box(page)).toHaveValue(DRAFT);
+        await box(page).focus();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`bot-team-short-answers-dark-${size.name}.png`);
+
+        // The second request was answered first.
+        for (const [by, back] of [
+          ["click", "ControlOrMeta+BracketLeft"],
+          ["Enter", BACK],
+          ["Enter", "the card"],
+        ] as const)
+          for (const [row, mine, other] of [
+            [0, GREEN, BLUE],
+            [1, BLUE, GREEN],
+          ] as const) {
+            await expect(rows.nth(row)).toContainText(mine.answer);
+            if (by === "click") await wayFrom(row).click();
+            else await wayFrom(row).press("Enter");
+            const arrival = page.getByTestId("received-card");
+            await expect(arrival).toContainText(mine.ask);
+            await expect(chat(page)).toContainText(mine.answer);
+            await expect(chat(page)).not.toContainText(other.answer);
+            await expect(box(page)).toHaveValue("");
+            if (back === "the card") {
+              await arrival.locator("summary").click();
+              await arrival
+                .getByRole("button", { name: "Open this message in Pip's task" })
+                .click();
+            } else await page.keyboard.press(back);
+            await expect(rows).toHaveCount(2);
+            await expect(box(page)).toHaveValue(DRAFT);
+            // On the link of that very answer, not the other's with the same words.
+            await expect(wayFrom(row)).toBeFocused();
+            await expect(wayFrom(row)).toBeInViewport({ ratio: 1 });
+          }
+
+        // Once a task is gone its answer stays, with no way there; the other's still has one.
+        await page.evaluate(
+          (gone) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              tasksByBot: {
+                ...state.tasksByBot,
+                otto: state.tasksByBot.otto!.filter((task) => task.key !== gone),
+              },
+            }));
+          },
+          taskIdOf("otto", BLUE.nth),
+        );
+        await expect(wayFrom(1)).toHaveCount(0);
+        await expect(rows.nth(1)).toContainText(BLUE.answer);
+        await expect(wayFrom(0)).toHaveCount(1);
+
+        // The lead's closing answer still leads to the answer in this chat.
+        const jump = said(page, "Pip").getByRole("button", { name: "Go to Otto's answer" });
+        await jump.last().press("Enter");
+        await expect(rows.getByRole("heading").and(page.locator(":focus"))).toHaveCount(1);
+        await expect(box(page)).toHaveValue(DRAFT);
       });
 
     test("#4322: a message that names a bot goes to that bot alone, and the box says so first", async ({
