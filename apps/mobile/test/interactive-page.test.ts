@@ -5,10 +5,20 @@
 // (simulator/ios.test.ts, "#3227:"). #4229: a page the bot revised is drawn in the earlier one's
 // place, by the desktop's rules (packages/ui/src/work/page-edits.ts).
 
-import type { ChatFile } from "@clawtrate/core";
+import {
+  createStore,
+  initialState,
+  type AppSummary,
+  type ChatFile,
+  type BridgeCommand,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
+import AppFrame from "../src/components/AppFrame.tsx";
+import { createOpenApps } from "../src/open-apps.ts";
+import type { Runtime } from "../src/runtime.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { isInteractivePage } from "../src/presentation/bot-files.ts";
 import { ShowPageContext } from "../src/file-links.ts";
 import InteractivePage, { PAGE_WORDS } from "../src/components/InteractivePage.tsx";
@@ -68,17 +78,43 @@ vi.mock("../src/bot-files.ts", () => ({
         };
   },
 }));
+const store = createStore({
+  ...initialState,
+  apps: [{ id: "counter", changed: 0 } as AppSummary],
+  connection: {
+    ...initialState.connection,
+    status: "connected" as const,
+    canManage: true,
+    gatewayId: "engine",
+    target: 1,
+  },
+});
+const client = { store } as Runtime["client"];
+const send = vi.fn(async (command: BridgeCommand) => {
+  if (command.type === "readAppSource")
+    return { source: "<p>Start</p>", n: command.n, collections: [] };
+  if (command.type === "readAppRecords") return { records: [], next: null, changed: 0 };
+  if (command.type === "readAppChanges") return { records: [], removed: [], changed: 0 };
+  return {};
+});
+const runtime = {
+  redact: chat.redact,
+  client,
+  send,
+  openApps: createOpenApps(memoryStorage(), client, send as Runtime["send"]),
+};
 vi.mock("../src/runtime.ts", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
-    useRuntime: () => ({
-      redact: chat.redact,
-      send: async () => {},
-      client: { store: { get: () => ({ connection: {} }), subscribe: () => () => {} } },
+    useRuntime: () => runtime,
+    useClawtrateState: () => ({
+      ...store.get(),
+      ...useSyncExternalStore(chat.subscribe, chat.get),
     }),
-    useClawtrateState: () => useSyncExternalStore(chat.subscribe, chat.get),
   };
 });
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 20 }) }));
+vi.mock("react-native-keyboard-controller", () => ({ useKeyboardState: () => false }));
 vi.mock("../src/presentation/document-previews.ts", () => ({ samePreviewConnection: () => true }));
 vi.mock("../src/theme/index.ts", () => ({
   useTheme: () => ({
@@ -95,6 +131,8 @@ vi.mock("../src/components/ScreenFrame.tsx", () => ({
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Txt: "Txt", SHEET_TURNS: [] }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: () => {} },
+  ActivityIndicator: "ActivityIndicator",
+  useWindowDimensions: () => ({ fontScale: 1 }),
   Modal: "Modal",
   View: "View",
 }));
@@ -103,6 +141,7 @@ const renders: ReactTestRenderer[] = [];
 afterEach(async () => {
   await act(() => renders.splice(0).forEach((drawn) => drawn.unmount()));
   Object.assign(web, { mounts: 0, unmounts: 0, injected: [], reloads: 0 });
+  send.mockClear();
   chat.read = [];
   chat.unreadable.clear();
   chat.contents.clear();
@@ -163,6 +202,10 @@ async function mount(
     );
     renders.push(drawn);
   });
+  return controls(drawn!);
+}
+
+function controls(drawn: ReactTestRenderer) {
   const view = () => drawn.root.find((node) => String(node.type) === "WebView");
   const say = (data: object, url = "about:blank") =>
     act(async () =>
@@ -172,7 +215,7 @@ async function mount(
     );
   const button = (id: string) => drawn.root.findByProps({ testID: id });
   const height = () => button("interactive-page-box").props.style.height;
-  return { drawn: drawn!, view, say, button, height };
+  return { drawn, view, say, button, height };
 }
 
 it("#3227: a page published with render_page runs in place, and every other file keeps its row", () => {
@@ -555,4 +598,44 @@ it("#4229: a revision that was only slow is tried again when its chat is opened 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("#6634: Save as app takes the current values from the displayed page", async () => {
+  const { say, button } = await mount();
+  await say({ ready: true });
+  await say({ started: true });
+  await say({ height: 200, controls: true });
+  await act(async () => button("interactive-page-save-app").props.onPress());
+  expect(web.injected.at(-1)).toBe("window.page?.keep(); true;");
+  expect(send).not.toHaveBeenCalled();
+  await say({ kept: [["count", "2"]] });
+  expect(send).toHaveBeenCalledWith({
+    type: "savePageAsApp",
+    key: "task-1",
+    artifactId: PAGE.artifactId,
+    values: [["count", "2"]],
+    stamp: { gatewayId: "engine", target: 1 },
+  });
+});
+
+it("#6634: a stopped app starts again with its draft and ignores the old page", async () => {
+  await act(async () => {
+    renders.push(
+      create(createElement(AppFrame, { appId: "counter", version: 2, title: "Counter" })),
+    );
+  });
+  const { say, button, drawn } = controls(renders[0]!);
+  await say({ ready: true });
+  expect(lastOpened()).toBe("2.0");
+  await say({ opened: true });
+  await say({ started: true });
+  await say({ kept: [["name", "Gro"]] });
+  await say({ error: true });
+  await act(async () => button("app-page-retry").props.onPress());
+  expect(lastOpened()).toBe("2.1");
+  expect(opens().at(-1)).toContain('"kept":[["name","Gro"]]');
+  await say({ started: true });
+  await say({ version: "2.0", error: true });
+  expect(drawn.root.findAllByProps({ testID: "app-page-retry" })).toHaveLength(0);
+  expect(web.mounts).toBe(1);
 });

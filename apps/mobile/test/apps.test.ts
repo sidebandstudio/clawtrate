@@ -4,6 +4,7 @@
 import "./row-gestures.ts";
 import {
   APP_ICONS,
+  createStore,
   initialState,
   type AppSummary,
   type Bot,
@@ -15,6 +16,11 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppActions } from "../src/app-actions.ts";
 import { APP_SYMBOLS, appLine, APPS_WORDS as W, keptApps } from "../src/presentation/apps.ts";
+import { AppCard } from "../src/components/AppCard.tsx";
+import { OpenAppContext } from "../src/file-links.ts";
+import { createOpenApps } from "../src/open-apps.ts";
+import type { Runtime } from "../src/runtime.ts";
+import { memoryStorage, until } from "./fixtures/waits.ts";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
 import { AppPage } from "../src/screens/AppPage.tsx";
 import { Apps } from "../src/screens/Apps.tsx";
@@ -57,7 +63,7 @@ vi.mock("../src/runtime.ts", () => {
     redact: (text: string) => text,
     engine: true,
   };
-  return { useRuntime: () => runtime };
+  return { useRuntime: () => runtime, useClawtrateState: () => latest };
 });
 
 const alerts = vi.hoisted(() => [] as string[]);
@@ -115,7 +121,7 @@ const actions = {
   forget: vi.fn(),
 } satisfies AppActions;
 afterEach(async () => {
-  await act(async () => view.unmount());
+  await act(async () => view?.unmount());
   vi.clearAllMocks();
   alerts.length = 0;
 });
@@ -289,4 +295,84 @@ it("#6634: pinned apps keep the order they were pinned in, whatever changed sinc
   expect(appLine(app("x", { botId: "gone", proposed: 2 }), [otto], NOW, (text) => text)).toBe(
     W.newDesign,
   );
+});
+
+it("#6634: a chat and its app share a draft and finish an offline entry after both close", async () => {
+  const keychain = memoryStorage();
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const client = { store } as Runtime["client"];
+  const write = vi.fn(async ({ type }: BridgeCommand) => {
+    if (type === "readApp") return {};
+    if (type === "readAppRecords") return { records: [], next: null, changed: 0 };
+    if (type === "readAppChanges") return { records: [], removed: [], changed: 0 };
+    return { outcome: "taken" };
+  });
+  const open = createOpenApps(keychain, client, write as Runtime["send"]);
+  const chat = open.hold("sets");
+  const page = open.hold("sets");
+  const trial = open.hold("sets", []);
+  const shared = await page.opened;
+  expect(await chat.opened).toBe(shared);
+  shared.keep([["name", "Squ"]]);
+  expect((await trial.opened).values()).toEqual([]);
+  trial.release();
+  const frame = shared.session.open(() => {});
+  await until(() => shared.session.state.status === "ready");
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  frame.receive({
+    appWrite: { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] },
+  });
+  expect(shared.session.state.unsaved).toBe(1);
+  frame.close();
+  page.release();
+  chat.release();
+  store.set(state);
+  const retry = open.hold("sets");
+  expect(await retry.opened).toBe(shared);
+  shared.session.retry();
+  retry.release();
+  await until(() => shared.session.state.status === "closed");
+  expect(write.mock.calls.filter(([command]) => command.type === "writeApp")).toHaveLength(1);
+  const again = createOpenApps(keychain, client, write as Runtime["send"]);
+  const reopened = again.hold("sets");
+  expect((await reopened.opened).values()).toEqual([["name", "Squ"]]);
+  reopened.release();
+  await again.forget();
+  expect(await keychain.get("engine.apps.")).toBeNull();
+});
+
+it("#6634: a live app in a chat can be saved, then opened from that message", async () => {
+  const open = vi.fn();
+  const file = {
+    name: "Sets.html",
+    app: "sets",
+    artifactId: "file",
+    sizeBytes: 24,
+    mimeType: "application/vnd.clawtrate.page",
+  };
+  const card = () =>
+    createElement(
+      OpenAppContext.Provider,
+      { value: open },
+      createElement(AppCard, { taskKey: "task", file, onScreen: true }),
+    );
+  await draw(withApps([app("sets", { saved: false })]), card());
+  expect(view.root.findAll(ofType("AppFrame"))[0]!.props).toMatchObject({
+    appId: "sets",
+    inline: true,
+  });
+  await act(async () => byId("app-card-save")[0]!.props.onPress());
+  expect(send).toHaveBeenCalledWith({
+    type: "saveApp",
+    appId: "sets",
+    stamp: { gatewayId: "garden", target: 2 },
+  });
+  latest = withApps([app("sets")]);
+  await act(async () =>
+    view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, card())),
+  );
+  expect(byId("app-card-save")).toHaveLength(0);
+  act(() => byId("app-card-open")[0]!.props.onPress());
+  expect(open).toHaveBeenCalledWith("sets");
 });
