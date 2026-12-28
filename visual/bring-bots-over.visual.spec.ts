@@ -1006,12 +1006,24 @@ for (const theme of ["dark", "light"] as const) {
           await picture(page, name("unread-again"));
 
           // Readable by now: it comes, and nothing at the bot says it is missing.
+          const retry: EngineImport = {
+            ...RUNNING,
+            id: "i2",
+            bots: { done: 0, total: 1 },
+            chats: { done: 0, total: 0 },
+            messages: { done: 0 },
+          };
+          await answers(page, {
+            importStart: { importId: retry.id },
+            importResult: { id: retry.id, status: "running", bots: [] },
+          });
           await opened.getByRole("button", { name: "Bring over what's new" }).click();
-          await running(page, { ...RUNNING, bots: { done: 0, total: 1 } });
+          await running(page, retry);
           await expect(opened.getByRole("heading", { name: "Bringing 1 bot over" })).toBeVisible();
           await answers(page, {
             importResult: {
               ...DONE,
+              id: retry.id,
               bots: [
                 {
                   source: juniper.source,
