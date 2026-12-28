@@ -10,17 +10,20 @@ import {
 } from "./schedule.ts";
 import { atStart } from "../format.ts";
 
+/** A routine in a notice or a question, with its bot: two bots can have one of the same name. */
+export const ofBot = (name: string, bot: string) => `“${name}” for ${bot}`;
+
 /** What a pause, a resume or a delete says in the view's notice, as Settle does, and its Undo. */
 export const ROUTINE_SAID = {
-  paused: (name: string) => `Paused “${name}”`,
-  resumed: (name: string) => `Resumed “${name}”`,
-  deleted: (name: string) => `Deleted “${name}”`,
+  paused: (name: string, bot: string) => `Paused ${ofBot(name, bot)}`,
+  resumed: (name: string, bot: string) => `Resumed ${ofBot(name, bot)}`,
+  deleted: (name: string, bot: string) => `Deleted ${ofBot(name, bot)}`,
   /** Said once Undo has put it back, as the engine confirmed. */
-  putBack: (name: string) => `Put back “${name}”`,
+  putBack: (name: string, bot: string) => `Put back ${ofBot(name, bot)}`,
   /** Undo of a delete an engine turned out not to know: only on an unexpected answer. */
-  cantRestore: "This engine can't bring it back.",
+  cantRestore: (name: string, bot: string) => `This engine can't bring back ${ofBot(name, bot)}.`,
   /** Undo of a delete after it was purged, an hour on. */
-  gone: (name: string) => `Couldn't put back “${name}”: it's gone for good.`,
+  gone: (name: string, bot: string) => `Couldn't put back ${ofBot(name, bot)}: it's gone for good.`,
 } as const;
 
 /** The files a routine keeps, in its editor and on its page. */
@@ -78,7 +81,7 @@ export function ordered(routines: Routine[]): Routine[] {
 
 /** The schedule as a row and the page say it, with its zone: "Weekdays at 8:00 AM, New York". */
 export function scheduleLine(
-  routine: Routine,
+  routine: Pick<Routine, "schedule">,
   /** On the engine, the machine the routine runs on. */
   on?: string,
 ): { text: string; written: boolean } {
@@ -88,11 +91,26 @@ export function scheduleLine(
 }
 
 /** The zone a routine's times are said in: its own, else the viewer's. */
-export const zoneOf = (routine: Routine) => routineZone(routine.schedule) ?? viewerZone();
+export const zoneOf = (routine: Pick<Routine, "schedule">) =>
+  routineZone(routine.schedule) ?? viewerZone();
 
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/**
+ * When a routine runs next, for a list or a sentence that says no schedule: "tomorrow at 8:15 AM",
+ * and whose time it is where that isn't the viewer's. Null for one with no next run.
+ */
+export function dueWords(
+  routine: Pick<Routine, "schedule" | "nextRunAt">,
+  now: number,
+): string | null {
+  if (routine.nextRunAt === null) return null;
+  const tz = zoneOf(routine);
+  const due = whenAt(routine.nextRunAt, now, tz);
+  return tz === viewerZone() ? due : `${due} ${zoneCity(tz)} time`;
+}
 
 /**
  * When a one-time routine was due, while it waits for its bot's folder: the engine keeps it due and
@@ -116,6 +134,35 @@ export function waitingSince(
 /** What Routines says of it, with `since` as `waitingSince` gives it. */
 export const folderWaitWords = (since: string, bot: string) =>
   `Was due ${since}. It runs once ${bot}'s folder is back.`;
+
+/**
+ * Why the engine holds a routine made for a bot team's chat, by its kind alone: its row says `why`,
+ * and its page `next` too, where the run it stopped recorded no words of its own.
+ */
+export const TEAM_HOLD = {
+  team: {
+    why: "The team or its chat changed.",
+    next: "Check the original team chat before running this routine again.",
+  },
+  "team-lost": {
+    why: "Its original team chat is gone or couldn't be confirmed.",
+    next: "Make a new routine in the team chat you want.",
+  },
+} as const;
+
+/** Which of those a routine is held for; null for one that is on, or paused for anything else. */
+export const teamHold = ({ enabled, pausedReason }: Routine): keyof typeof TEAM_HOLD | null =>
+  !enabled && (pausedReason === "team" || pausedReason === "team-lost") ? pausedReason : null;
+
+/**
+ * What a held routine's page says: the engine's own words for the run it stopped. That run started
+ * no turn, so the words of any other last run are never given as why it is paused.
+ */
+export function teamHoldWords(routine: Routine, hold: keyof typeof TEAM_HOLD): string {
+  const { why, next } = TEAM_HOLD[hold];
+  const stopped = routine.lastStatus === "error" && routine.lastFailure === "not-started";
+  return `Paused. ${(stopped && routine.lastError) || `${why} ${next}`}`;
+}
 
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {

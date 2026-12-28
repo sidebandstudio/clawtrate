@@ -22,6 +22,7 @@ import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
+import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
@@ -40,6 +41,7 @@ import {
 } from "./speaker.ts";
 import { personPastWeek } from "./week-limit.ts";
 import {
+  cancelled,
   cancelRetriesForMessage,
   deleteAttempts,
   folderHolds,
@@ -93,6 +95,7 @@ import {
   type RequestAction,
   isReaction,
   type TaskLine,
+  runReport,
   folderAsksEachText,
   folderSettingsOffText,
   folderToolsOffText,
@@ -101,8 +104,10 @@ import {
 import { missingFolderLine, type BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import {
+  inputWaits,
   mayGoAgain,
   movedReasons,
+  orphaned,
   recoverable,
   restartReasons,
   restartSummary,
@@ -110,6 +115,7 @@ import {
   whyNotResumed,
   waitsUntil,
 } from "./recovery.ts";
+import { runsOnOf } from "./runs-on.ts";
 import type {
   AgentRequest,
   Command,
@@ -121,6 +127,7 @@ import type {
   NewEffect,
   NewEvent,
   Payload,
+  SentFor,
   StateView,
   Task,
   TaskLink,
@@ -136,6 +143,7 @@ import {
   NOT_OFFERED_LINE,
   RECOVERY_REASONS,
   serviceOfCall,
+  type MeantFor,
   type RecoveryReason,
   type StopReason,
 } from "../wire/frames.ts";
@@ -309,7 +317,8 @@ const startOf = (taskId: string, turnId: string, messageId: string): NewEffect =
 /**
  * A turn for the message, waiting in its task's lane. `handed`: whether the message was given to
  * the agent's program already, which a new turn with no item or request has from its message.
- * `botId`: the task's bot, for a task the same write makes.
+ * `botId`: the task's bot, for a task the same write makes. One that comes back from a run it was
+ * sent into is bound as it was sent then (`steerSentFor`).
  */
 export function queueTurn(
   state: StateView,
@@ -321,8 +330,13 @@ export function queueTurn(
 ): Decided {
   const turnId = newId();
   // The machine it is bound to as its projector binds it, so a client shows what it waits for.
-  const worksOn = state.bot(botId ?? "")?.worksOn ?? null;
-  const payload = { turnId, messageId, handed, ...(worksOn !== null && { worksOn }) };
+  const steered = state.steerSentFor(messageId);
+  const worksOn = (steered ?? state.bot(botId ?? ""))?.worksOn ?? null;
+  const payload = {
+    ...{ turnId, messageId, handed },
+    ...(worksOn !== null && { worksOn }),
+    ...(steered && { runsOn: runsOnOf(taskId, steered) }),
+  };
   return {
     events: [{ kind: "turn.queued", taskId, payload }],
     effects: [startOf(taskId, turnId, messageId)],
@@ -380,6 +394,8 @@ export function sendToTask(
   const { botId, ...carried } = from;
   const { effects, events } = queueTurn(state, taskId, messageId, newId, false, botId);
   const { turnId: startsTurn, worksOn } = events[0]!.payload;
+  // A person's runs on what its bot has now, whatever the bot has by the time it starts.
+  const sentFor = from.byClient === true ? state.sendsFor(taskId, botId) : undefined;
   const sent = {
     messageId,
     role: "person",
@@ -387,6 +403,7 @@ export function sendToTask(
     ordinal,
     startsTurn,
     ...(worksOn !== undefined && { worksOn }),
+    ...(sentFor && { runsOn: runsOnOf(taskId, sentFor) }),
     ...carried,
     ...ownFiles(from.files, newId),
   };
@@ -570,30 +587,54 @@ export const lineIn = (
 export const LEFT_ITS_MACHINE =
   "This bot no longer works where this message was for, so it wasn't run. Send it again to run it where the bot works now.";
 
-/** Why Try again on a run that ended signed out sends nothing: never which plan, or which computer. */
+/** Why Try again on a run held to where it ran sends nothing: never which plan, or which computer. */
 export const NOT_AS_IT_RAN =
   "This bot's setup changed since that run, so it wasn't tried again. Send your message again to run it now.";
 
+/** Why the answer to where a waiting message goes sends nothing: its bot moved since it was asked. */
+export const NOT_AS_SHOWN =
+  "This bot's setup changed again, so your message wasn't sent. Check where it goes now.";
+
+/** Why a waiting message isn't told to a run on another subscription, model, effort or speed. */
+export const NOT_THIS_RUN =
+  "This message was sent for another setup than this run's, so it waits for a run of its own.";
+
+/**
+ * Whether the bot of `turn` works anywhere but where its message was sent for: on another
+ * subscription or computer. Only then is there somewhere else to ask the person about.
+ */
+export function movedSince(state: StateView, turn: Pick<Turn, "id" | "taskId">): boolean {
+  const sent = state.sentFor(turn.id);
+  const bot = state.bot(state.task(turn.taskId)?.botId ?? "");
+  if (sent === undefined || bot === undefined) return false;
+  return bot.subscription !== sent.subscription || bot.worksOn !== sent.worksOn;
+}
+
 /**
  * Whether the bot of `taskId` still works where its failed turn `turnId` ran, on the subscription
- * that one ran on: what a message sent `asRun` that turn needs.
+ * that one ran on: what a message sent `asRun` that turn needs. For one held itself that never
+ * reached its agent, stopped or failed: where it was held to.
  */
 function runsAsItRan(state: StateView, taskId: string, turnId: unknown): boolean {
   const turn = typeof turnId === "string" ? state.turn(turnId) : undefined;
-  if (turn?.taskId !== taskId || turn.status !== "failed" || turn.subscriptionId === undefined)
-    return false;
+  if (turn?.taskId !== taskId) return false;
+  const held = state.heldTo(turn.id);
+  const ended = turn.status === "failed" || (turn.status === "stopped" && held !== undefined);
+  const subscription = held ?? turn.subscriptionId;
+  if (!ended || subscription === undefined) return false;
   const bot = state.bot(state.task(taskId)?.botId ?? "");
-  return bot?.subscription === turn.subscriptionId && bot.worksOn === (turn.worksOn ?? null);
+  return bot?.subscription === subscription && bot.worksOn === (turn.worksOn ?? null);
 }
 
 /**
  * Whether the turn ran on a machine, and its bot no longer works there on the same subscription:
- * what was meant for it goes nowhere else, and on no other sign-in.
+ * what was meant for it goes nowhere else, and on no other sign-in. `sent`: for a message that keeps
+ * what it was sent for, that in place of where its bot works now.
  */
-function leftItsMachine(state: StateView, turnId: string | null): boolean {
+function leftItsMachine(state: StateView, turnId: string | null, sent?: SentFor): boolean {
   const turn = turnId === null ? undefined : state.turn(turnId);
   if (turn?.worksOn === undefined) return false;
-  const bot = state.bot(state.task(turn.taskId)?.botId ?? "");
+  const bot = sent ?? state.bot(state.task(turn.taskId)?.botId ?? "");
   return bot?.worksOn !== turn.worksOn || bot.subscription !== turn.subscriptionId;
 }
 
@@ -667,14 +708,24 @@ export function answersInWords(payload: Payload, request: AgentRequest): boolean
 const diesOnMachine = (state: StateView, turnId: string) =>
   state.turn(turnId)?.worksOn === undefined ? {} : { diesWithAgent: true };
 
-/** Gives the answer to the turn that is waiting for it. */
+/**
+ * Gives the answer to the turn that is waiting for it. `said`: the person's words it is kept as, with
+ * what they were sent for, for a turn of their own should this one no longer take them.
+ */
 const respond = (
   state: StateView,
   request: Pick<AgentRequest, "taskId" | "turnId" | "id">,
   answer: Answer,
+  said: Payload = {},
 ): NewEffect => ({
   kind: "request.respond",
-  payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  payload: {
+    taskId: request.taskId,
+    turnId: request.turnId,
+    requestId: request.id,
+    answer,
+    ...said,
+  },
   ...diesOnMachine(state, request.turnId),
 });
 
@@ -714,6 +765,27 @@ function refusedForWork(
   if (person !== work.person) return ONLY_THEIRS;
   return always === undefined ? undefined : NOT_FOR_GOOD;
 }
+
+/** Whether an answer says no, or skips. Any other lets the run go on with what it asked. */
+export const saysNo = (answer: unknown): boolean =>
+  DECLINES.has(String((answer as { optionId?: unknown } | null)?.optionId));
+
+/**
+ * Why an answer isn't taken in a routine's run whose team chat is no longer the one it was made for
+ * (`teamRunRefusal`), or as a new turn once that run has ended. A no is, and an approval whose run
+ * ended only closes.
+ */
+function refusedForTeam(
+  state: StateView,
+  { payload }: Command,
+  request: AgentRequest,
+): string | undefined {
+  if (request.kind === "approval" && saysNo(payload.answer)) return undefined;
+  const running = state.turn(request.turnId)?.status === "running";
+  if (!running && request.kind !== "question") return undefined;
+  return teamRunRefusal(state, request.turnId);
+}
+
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
@@ -1376,6 +1448,8 @@ export function replyRun(
   });
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
   if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
+  // The routine that asked may not go on in that chat.
+  if (teamRunRefusal(state, turn.id) !== undefined) return late();
   if (state.bot(source.botId)?.failure === "missing") return late();
   if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
   const answer = cutAtWord(
@@ -1528,6 +1602,13 @@ function mayJoin(
 const filesWait = (running: Turn, files: readonly unknown[] = []): boolean =>
   running.worksOn !== undefined && files.length > 0;
 
+/** Whether what a message is `sent` for isn't what `running` began on, model and effort included. */
+const forAnother = (state: StateView, running: Turn, sent: SentFor | undefined): boolean => {
+  const began = state.beganOn(running.id);
+  if (sent === undefined || began === undefined) return false;
+  return runsOnOf(running.taskId, sent) !== runsOnOf(running.taskId, began);
+};
+
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
   "message.send"(state, command, newId) {
@@ -1539,10 +1620,13 @@ const PERSON: Record<string, Decider> = {
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    // Tried again only as that run ran: a client can press before it hears its bot moved.
-    const held = command.payload.asRun !== undefined;
-    if (held && !runsAsItRan(state, taskId, command.payload.asRun))
-      return { refused: NOT_AS_IT_RAN };
+    // Tried again only as that run ran: a client can press before it hears its bot moved. A retry
+    // that was refused as it started is still held when it is itself sent again, whoever asks.
+    const as = [command.payload.asRun, state.heldRun(taskId, command.id)].filter(
+      (each) => each !== undefined,
+    );
+    const held = as.length > 0;
+    if (!as.every((each) => runsAsItRan(state, taskId, each))) return { refused: NOT_AS_IT_RAN };
     const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
@@ -1563,11 +1647,14 @@ const PERSON: Record<string, Decider> = {
     };
     const running = state.runningTurn(taskId);
     // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So
-    // does one sent `asRun`: the running turn may be on another subscription.
+    // does one sent `asRun`: the running turn may be on another subscription. So does one sent once
+    // the bot was changed: it is for what the bot runs on now, and that turn ends as it started.
+    const sentFor = state.sendsFor(taskId);
     if (
       running === undefined ||
       command.payload.queue === true ||
       held ||
+      forAnother(state, running, sentFor) ||
       !running.canSteer ||
       running.stopRequested ||
       filesWait(running, carries.files) ||
@@ -1599,7 +1686,8 @@ const PERSON: Record<string, Decider> = {
       effects: [
         {
           kind: "turn.steer",
-          payload: { taskId, turnId, messageId, text: body },
+          // `sentFor`: for a turn of its own, should the running one not take it.
+          payload: { taskId, turnId, messageId, text: body, ...(sentFor && { sentFor }) },
           ...diesOnMachine(state, turnId),
         },
       ],
@@ -1760,6 +1848,8 @@ const PERSON: Record<string, Decider> = {
     if (message.role !== "person" || message.checkInId !== null || message.via !== undefined) {
       return { refused: "Only a message you wrote can be sent now." };
     }
+    // It asks where to go: only its answer says (`queued.send-with`).
+    if (turn.meantFor !== undefined) return { refused: "This message waits for your answer." };
     const unrunnable = whyTaskNotRunnable(state, turn);
     if (unrunnable !== undefined) return { refused: unrunnable };
     const { taskId } = turn;
@@ -1772,6 +1862,9 @@ const PERSON: Record<string, Decider> = {
     if (elsewhere) {
       return { refused: "This message waits for the machine it was sent for." };
     }
+    const sentFor = state.sentFor(turn.id);
+    if (running !== undefined && forAnother(state, running, sentFor))
+      return { refused: NOT_THIS_RUN };
     if (running !== undefined) {
       const joins =
         state.heldTo(turn.id) === undefined &&
@@ -1803,6 +1896,8 @@ const PERSON: Record<string, Decider> = {
               text: message.text,
               now: true,
               ...(given && { given }),
+              // Told to the running turn, it keeps this, should that not take it.
+              ...(sentFor && { sentFor }),
             },
             ...diesOnMachine(state, running.id),
           },
@@ -1829,6 +1924,33 @@ const PERSON: Record<string, Decider> = {
     };
   },
 
+  /**
+   * A waiting message that asks where to go (`Turn.meantFor`), sent with what its bot runs on now:
+   * `subscriptionId` and `worksOn` (null: this engine) are what the person was shown, and nothing
+   * goes once the bot is on another. `worksOn` is left out by an app that isn't told of computers.
+   */
+  "queued.send-with"(state, command) {
+    const turn = state.turnOfMessage(text(command, "messageId") ?? "");
+    if (turn?.status !== "queued" || turn.meantFor === undefined) return { refused: NOT_WAITING };
+    const unrunnable = whyTaskNotRunnable(state, turn);
+    if (unrunnable !== undefined) return { refused: unrunnable };
+    const { taskId, messageId } = turn;
+    const { subscriptionId, worksOn } = command.payload;
+    const bot = state.bot(state.task(taskId)!.botId)!;
+    if (bot.subscription !== subscriptionId || (worksOn !== undefined && bot.worksOn !== worksOn))
+      return { refused: NOT_AS_SHOWN };
+    const payload = {
+      turnId: turn.id,
+      messageId,
+      ...(bot.worksOn !== null && { worksOn: bot.worksOn }),
+      runsOn: runsOnOf(taskId, state.sendsFor(taskId)!),
+    };
+    return {
+      events: [{ kind: "turn.rebound", taskId, payload }],
+      effects: [startOf(taskId, turn.id, messageId)],
+    };
+  },
+
   "request.answer"(state, command, newId) {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };
@@ -1844,7 +1966,8 @@ const PERSON: Record<string, Decider> = {
         return { refused: "That question is no longer open." };
     }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
-    const refused = refusedForWork(state, command, request);
+    const refused =
+      refusedForWork(state, command, request) ?? refusedForTeam(state, command, request);
     if (refused !== undefined) return { refused };
     if (request.stopAsking !== undefined) {
       const given = answerOf(command.payload, request);
@@ -1895,6 +2018,8 @@ const PERSON: Record<string, Decider> = {
       // A question's answer is the person's message too; an approval's decision is the card's.
       const said: NewEvent[] =
         request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
+      const messageId = said[0]?.payload.messageId;
+      const kept = messageId ? { messageId, sentFor: state.sendsFor(request.taskId) } : {};
       // An email approved is sending from that moment, in the record; one declined is declined.
       if (mail !== undefined && "optionId" in answer) {
         const next = answer.optionId === MAIL_SEND ? "sending" : "declined";
@@ -1914,7 +2039,7 @@ const PERSON: Record<string, Decider> = {
       }
       return {
         events: [answered, ...forGood.events, ...said],
-        effects: [respond(state, request, answer)],
+        effects: [respond(state, request, answer, kept)],
       };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
@@ -1981,13 +2106,17 @@ export const runsWithoutModel = (agent: BotAgent): boolean => !CHOICE_REQUIRED[a
 export function whyNotRunnable(
   state: StateView,
   task: Pick<Task, "botId" | "model">,
+  sent?: SentFor,
 ): string | undefined {
   const bot = state.bot(task.botId);
   if (bot === undefined) return undefined;
   if (bot.failure === "missing") return "That bot is not ready.";
-  if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
-  if (needsSubscription(bot)) return noSubscriptionLine(bot.name);
-  if (runsWithoutModel(bot.agent) || task.model !== null) return undefined;
+  const agent = sent?.agent ?? bot.agent;
+  // Of a bot a newer build put on an agent this one doesn't offer, nothing runs.
+  if (!isOffered(bot.agent) || !isOffered(agent)) return NOT_OFFERED_LINE;
+  if (sent === undefined && needsSubscription(bot)) return noSubscriptionLine(bot.name);
+  if (runsWithoutModel(agent) || (sent ?? task).model !== null) return undefined;
+  if (sent !== undefined) return CHOICE_NEEDED_LINE;
   const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
   return chosen ? undefined : CHOICE_NEEDED_LINE;
 }
@@ -2016,25 +2145,110 @@ export function whyCommandRefused(
   return line;
 }
 
-/** `whyNotRunnable` for the task something is in, with that task's own model. */
+/** `whyNotRunnable` for the task something is in, with that task's own model, or as it was `sent`. */
 export const whyTaskNotRunnable = (
   state: StateView,
   of: { taskId: string },
+  sent?: SentFor,
 ): string | undefined => {
   const task = state.task(of.taskId);
   if (task === undefined) return undefined;
-  return missingFolderLine(state.bot(task.botId)) ?? whyNotRunnable(state, task);
+  return missingFolderLine(state.bot(task.botId)) ?? whyNotRunnable(state, task, sent);
 };
 
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
 const ranOn = (turn: Turn): { subscriptionId?: string } =>
   turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
 
+/**
+ * A turn that may not go on, as a routine's run (`teamRunRefusal`), ended failed with that reason,
+ * or as stopped once a Stop was asked.
+ */
+const failedWith = (
+  state: StateView,
+  command: Command,
+  turn: Turn,
+  failureMessage: string,
+  newId: () => string,
+): ReturnType<Decider> => {
+  const payload = turn.stopRequested
+    ? { turnId: turn.id, status: "stopped" }
+    : { turnId: turn.id, status: "failed", failureKind: "other", failureMessage };
+  return RUNNER["turn.end"]!(state, { ...command, payload }, newId);
+};
+
+/** For several runs ended in one write: two can be told of in one task, each line in its own place. */
+function placing(): (event: NewEvent) => NewEvent {
+  /** How many messages these ends write in each task. */
+  const told = new Map<string | undefined, number>();
+  return (event) => {
+    const { ordinal } = event.payload;
+    if (typeof ordinal !== "number") return event;
+    const before = told.get(event.taskId) ?? 0;
+    told.set(event.taskId, before + 1);
+    return { ...event, payload: { ...event.payload, ordinal: ordinal + before } };
+  };
+}
+
+/**
+ * Every run that waits and `why` says a reason for, ended with it in this write: each whose input its
+ * agent wasn't given (`inputWaits`), and each retry whose time hasn't come, so neither a restart,
+ * their computer nor that time starts them later.
+ */
+function endWaiting(
+  state: StateView,
+  command: Command,
+  why: (turn: Turn) => string | undefined,
+  newId: () => string,
+): Decided {
+  const all: Decided = { events: [], effects: [] };
+  const placed = placing();
+  for (const taskId of state.tasksAtWork()) {
+    for (const turn of state.activeTurns(taskId)) {
+      const reason = inputWaits(state, turn) ? why(turn) : undefined;
+      if (reason === undefined) continue;
+      const ended = failedWith(state, command, turn, reason, newId);
+      if ("refused" in ended) continue;
+      all.events.push(...ended.events.map(placed));
+      all.effects.push(...ended.effects);
+      // What opens its session now is told, so the task's next run doesn't wait for that.
+      if (turn.status === "running")
+        all.effects.push({ kind: "turn.interrupt", payload: { taskId, turnId: turn.id } });
+    }
+    for (const retry of state.pendingRetries({ taskId })) {
+      const failed = retry.state === "scheduled" ? state.turn(retry.turnId) : undefined;
+      if (failed && why(failed) !== undefined) all.events.push(cancelled(retry, "not-runnable"));
+    }
+  }
+  return all;
+}
+
+/**
+ * What a routine held for its team still has waiting, in its chat and its helpers' tasks, ended in
+ * the write that records the hold: its team can be confirmed or put back later, and none of it then
+ * starts. A run given its input goes on, held to the team as it is (`teamRunRefusal`).
+ */
+export const endWaitingRuns = (
+  state: StateView,
+  command: Command,
+  checkInId: string,
+  why: string,
+  newId: () => string,
+): Decided =>
+  endWaiting(
+    state,
+    command,
+    ({ id }) => (scheduledTeamOf(state, id)?.id === checkInId ? why : undefined),
+    newId,
+  );
+
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
   "turn.begin"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
+    const stale = teamRunRefusal(state, turn.id);
+    if (stale !== undefined) return failedWith(state, command, turn, stale, newId);
     const subscriptionId = text(command, "subscriptionId");
     // A retry runs on the subscription it was asked for, never one its bot was moved to since, and
     // only in the folder it may run in.
@@ -2056,8 +2270,10 @@ const RUNNER: Record<string, Decider> = {
     }
     const model = text(command, "model");
     const folder = text(command, "folder");
+    const on = state.startsOn(turn.id, command.payload);
     const payload = {
       turnId: turn.id,
+      ...(on && { runsOn: runsOnOf(turn.taskId, on) }),
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
       ...(subscriptionId === undefined ? {} : { subscriptionId }),
@@ -2083,6 +2299,8 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const attempt = state.attempt(turn.id);
     if (attempt?.phase !== "queued" || attempt.recoveredAt === null) return NOTHING;
+    const stale = turn.stopRequested ? undefined : teamRunRefusal(state, turn.id);
+    if (stale !== undefined) return failedWith(state, command, turn, stale, newId);
     const on = {
       subscriptionId: text(command, "subscriptionId") ?? "",
       model: text(command, "model") ?? null,
@@ -2167,10 +2385,15 @@ const RUNNER: Record<string, Decider> = {
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
-    const { usage, ranModel } = command.payload;
+    const { usage, ranModel, ranEffort } = command.payload;
+    const report =
+      turn.handed && failureKind !== "model-refused" ? runReport(ranModel, ranEffort) : {};
     if (command.payload.delegated && status === "finished") {
       // Its program was ended as the task it started took over, so its last call may be cut.
-      const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
+      const events = finishedDelegation(state, turn, {
+        ...runUsed(state, turn, usage, false, ranModel),
+        ...report,
+      });
       if (events) {
         const delegated = { events, effects: [] };
         restoreSteers(state, turn, newId, delegated);
@@ -2250,6 +2473,7 @@ const RUNNER: Record<string, Decider> = {
             ...reply,
             handed: turn.handed,
             ...runUsed(state, turn, usage, status === "finished", ranModel),
+            ...report,
           },
         },
         ...(status === "finished" ? [] : waitsLeft(state, turn)),
@@ -2426,7 +2650,7 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
-    const { address } = command.payload;
+    const { address, toBot } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2498,10 +2722,12 @@ const RUNNER: Record<string, Decider> = {
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),
       ...(Array.isArray(files) && { files }),
+      ...(typeof toBot === "object" && toBot !== null && { toBot }),
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {
-      // A routine has one question open at most: asking anew closes what an earlier run asked.
+      // Asking anew closes what an earlier run of the routine asked, unless that run is still under
+      // way beside this one, as one by hand can be.
       const older = kind === "question" && status === "open" ? state.routineQuestions(turn.id) : [];
       const closed = older.map((each): NewEvent => ({
         kind: "request.closed",
@@ -2745,9 +2971,12 @@ const RUNNER: Record<string, Decider> = {
     if (request.stopAsking !== undefined) return NOTHING;
     // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
     // nothing is sent again. An archived task's is set aside for its next turn (`answerAsMessage`).
+    const sent = state.steerSentFor(answerOfTurn(state, request)?.id ?? "");
     if (
       request.kind === "question" &&
-      (whyTaskNotRunnable(state, request) !== undefined || leftItsMachine(state, request.turnId))
+      (whyTaskNotRunnable(state, request, sent) !== undefined ||
+        leftItsMachine(state, request.turnId, sent) ||
+        teamRunRefusal(state, request.turnId) !== undefined)
     ) {
       return NOTHING;
     }
@@ -2775,6 +3004,10 @@ const RUNNER: Record<string, Decider> = {
     return endedByRestart(state, turn, command.at, newId, reasons);
   },
 
+  /** At the first start of an update: what waits for a bot or task that is gone ends (`orphaned`). */
+  "turns.orphaned": (state, command, newId) =>
+    endWaiting(state, command, (turn) => orphaned(state, turn), newId),
+
   /**
    * At start: a turn the last process left with its input never given to its agent goes again,
    * its start back where it was in its lane (`turns/recovery.ts`). A committed handoff already
@@ -2786,22 +3019,15 @@ const RUNNER: Record<string, Decider> = {
     // A turn waiting for its machine goes again: the runner runs it there once it is linked.
     const recovered = woken(
       state,
-      (turn) => turn.status === "queued" && turn.worksOn !== undefined,
+      (turn) => turn.status === "queued" && turn.worksOn !== undefined && !turn.meantFor,
     );
     const { events } = recovered;
-    /** How many messages these ends write in each task. */
-    const told = new Map<string | undefined, number>();
-    /** Two bots' runs can be told of in one task: each line there has a place of its own. */
-    const placed = (event: NewEvent): NewEvent => {
-      const { ordinal } = event.payload;
-      if (typeof ordinal !== "number") return event;
-      const before = told.get(event.taskId) ?? 0;
-      told.set(event.taskId, before + 1);
-      return { ...event, payload: { ...event.payload, ordinal: ordinal + before } };
-    };
+    const placed = placing();
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
       if (turn.status === "queued" && turn.worksOn !== undefined) continue;
+      // It asks the person where to go: it still does.
+      if (turn.status === "queued" && turn.meantFor !== undefined) continue;
       const finished = finishedDelegation(state, turn);
       if (finished) {
         events.push(...finished);
@@ -2827,10 +3053,44 @@ const RUNNER: Record<string, Decider> = {
     return recovered;
   },
 
+  /**
+   * The runner's, as a waiting turn would start: what its message was sent for can't run it, and its
+   * bot runs on something else now. It asks the person, and what was sent after it goes ahead.
+   */
+  "turn.hold"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn === undefined || turn.meantFor || !movedSince(state, turn)) return NOTHING;
+    // One a restart put back as it ran, its message never given, waits as if it hadn't begun.
+    const attempt = state.attempt(turn.id);
+    const putBack =
+      turn.status === "running" && attempt?.phase === "queued" && attempt.recoveredAt !== null;
+    if (turn.status !== "queued" && (!putBack || turn.stopRequested)) return NOTHING;
+    const { agent, subscription: subscriptionId, name, worksOn } = state.sentFor(turn.id)!;
+    const meantFor: MeantFor = {
+      ...{ agent, subscriptionId, name },
+      ...(worksOn !== null && { worksOn }),
+    };
+    const payload = { turnId: turn.id, messageId: turn.messageId, meantFor };
+    const { taskId } = turn;
+    const back = { kind: "turn.requeued", taskId, payload: { turnId: turn.id } };
+    const held = { kind: "turn.held", taskId, payload };
+    return { events: putBack ? [back, held] : [held], effects: [] };
+  },
+
+  /** The runner's: what a turn that asks was sent for can run it again, so it goes there. */
+  "turn.unhold"(state, command) {
+    const turnId = text(command, "turnId");
+    return woken(state, (turn) => turn.id === turnId && turn.meantFor !== undefined);
+  },
+
   /** The runner's: a machine linked and said what its agents can do. What waits for it runs. */
   "machine.back"(state, command) {
     const machineId = text(command, "machineId");
-    return woken(state, (turn) => turn.status === "queued" && turn.worksOn === machineId);
+    // One that asks where to go still does, until that machine says its agent is signed in.
+    return woken(
+      state,
+      (turn) => turn.status === "queued" && turn.worksOn === machineId && !turn.meantFor,
+    );
   },
 
   /**
@@ -2848,7 +3108,10 @@ const RUNNER: Record<string, Decider> = {
       state,
       (each) =>
         each.id === turn.id ||
-        (each.taskId === turn.taskId && each.status === "queued" && each.worksOn === turn.worksOn),
+        (each.taskId === turn.taskId &&
+          each.status === "queued" &&
+          each.worksOn === turn.worksOn &&
+          !each.meantFor),
     );
     const payload = { turnId: turn.id };
     again.events.unshift({ kind: "turn.requeued", taskId: turn.taskId, payload });
@@ -3061,11 +3324,12 @@ function requeued(
   givenBefore: boolean,
   failed?: ReturnType<typeof withLine>,
 ): Decided {
+  const sent = state.steerSentFor(message.id);
   // The message shows as not run rather than staying steered.
   const unrunnable =
     (state.task(message.taskId)?.archivedAt !== null ? ARCHIVED : undefined) ??
-    whyTaskNotRunnable(state, message) ??
-    (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
+    whyTaskNotRunnable(state, message, sent) ??
+    (leftItsMachine(state, message.turnId, sent) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;
   const queued = queueTurn(state, message.taskId, message.id, newId, given);
   if (unrunnable === undefined && failed === undefined) {
@@ -3093,7 +3357,7 @@ function requeued(
 function finishedDelegation(
   state: StateView,
   turn: Turn,
-  used: { used?: RunUsed } = {},
+  used: { used?: RunUsed } & Pick<Turn, "ranModel" | "ranEffort"> = {},
 ): NewEvent[] | undefined {
   if (turn.status !== "running" || turn.stopRequested) return undefined;
   const started = state.delegation(turn.id);

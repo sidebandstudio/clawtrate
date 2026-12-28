@@ -26,6 +26,10 @@
         - radio "Claude Code, Not on this Mac" [disabled]: Claude Code Not on this Mac
       - listitem:
         - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - text: First request
   - button "Fill in an example"
   - textbox "First request":
@@ -47,6 +51,7 @@
         - checkbox "Keeper Ask it about its computer’s disks, logs and backups"
         - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
+    - paragraph: It can change or delete files and run commands on this Mac without checking with you.
     - button "Create bot"
   - status
 - status

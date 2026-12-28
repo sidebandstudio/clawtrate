@@ -88,7 +88,7 @@ async function readTo(page: Page, n: number) {
 }
 
 /** The words at the top of what is read, and where their line is drawn in the window. */
-const reading = (page: Page) =>
+const sampleReading = (page: Page) =>
   transcript(page).evaluate((scroller) => {
     const band = Number.parseFloat(getComputedStyle(scroller.firstElementChild!).paddingTop);
     const top = scroller.getBoundingClientRect().top + band;
@@ -96,13 +96,22 @@ const reading = (page: Page) =>
       (each) => each.getBoundingClientRect().bottom > top + 1,
     )!;
     const box = block.getBoundingClientRect();
-    const at = document.caretPositionFromPoint(box.left + 2, Math.max(top + 2, box.top + 2))!;
+    const at = document.caretPositionFromPoint(box.left + 2, Math.max(top + 2, box.top + 2));
+    // While earlier messages appear, hit testing can still return the history section.
+    // Ending a range outside this paragraph can collapse it to a false offset of zero.
+    if (!at || !block.contains(at.offsetNode)) return null;
     const range = document.createRange();
     range.setStart(block, 0);
     range.setEnd(at.offsetNode, at.offset);
     const from = range.toString().length;
     return { shelf: block.textContent!.slice(0, 9), from, y: Math.round(box.top) };
   });
+
+async function reading(page: Page) {
+  let sample: Awaited<ReturnType<typeof sampleReading>>;
+  await expect.poll(async () => (sample = await sampleReading(page))).not.toBeNull();
+  return sample!;
+}
 
 /** Those words are where they were, give or take the pixel a scroll is rounded to. */
 async function isReading(page: Page, was: Awaited<ReturnType<typeof reading>>) {
@@ -443,16 +452,21 @@ test.describe("beside the sidebar", () => {
     await open(page, 6, "&notify=on");
     await readTo(page, 9);
     await away(page);
-    await page.evaluate((taskKey) => {
-      const { clawtrateFixture, clawtrateNotifications } = window as unknown as Fixture;
-      const { connection, tasksByBot } = clawtrateFixture.getState();
-      const { sessionId } = tasksByBot.otto!.find((each) => each.key === taskKey)!;
-      const target = { botId: "otto", taskKey, sessionId: sessionId!, card: null };
-      clawtrateNotifications.choose({ ...target, gatewayId: connection.gatewayId! });
-    }, DISK);
+    await chooseNotice(page);
     await expect(transcript(page).getByText(ENDING)).toBeInViewport();
     await settle(page);
     expect(await short(page)).toBeLessThanOrEqual(1);
+  });
+
+  test("#6600: a notification chosen in its open chat keeps the reply in view when earlier messages come late", async ({
+    page,
+  }) => {
+    await open(page, 40, "&notify=on");
+    await readTo(page, 9);
+    await away(page);
+    await readAgain(page);
+    await task(page, "Disk almost full").click();
+    await staysAtReply(page);
   });
 
   test("#6476: a link to the task shows its latest message, not the line left there", async ({
@@ -585,6 +599,19 @@ test.describe("one pane at a time", () => {
     await settle(page);
     await isReading(page, before);
   });
+
+  test("#6600: through the list, a notification chosen in its open chat keeps the reply in view when earlier messages come late", async ({
+    page,
+  }) => {
+    await open(page, 40, "&notify=on");
+    await readTo(page, 9);
+    await showList(page);
+    await away(page);
+    await readAgain(page);
+    await showList(page);
+    await task(page, "Disk almost full").click();
+    await staysAtReply(page);
+  });
 });
 
 type Chat = ClawtrateState["transcripts"][string];
@@ -652,6 +679,55 @@ const readAgain = (page: Page) =>
       put((chat) => ({ items: [...held, ...chat.items], hasMore: false }));
     };
   }, DISK);
+
+/** The person chooses the notification of a reply in Otto's disk task. */
+const chooseNotice = (page: Page) =>
+  page.evaluate((taskKey) => {
+    const { clawtrateFixture, clawtrateNotifications } = window as unknown as Fixture;
+    const { connection, tasksByBot } = clawtrateFixture.getState();
+    const { sessionId } = tasksByBot.otto!.find((each) => each.key === taskKey)!;
+    const target = { botId: "otto", taskKey, sessionId: sessionId!, card: null };
+    clawtrateNotifications.choose({ ...target, gatewayId: connection.gatewayId! });
+  }, DISK);
+
+/**
+ * Otto's disk task, just reopened with its earlier page held back (`readAgain`): a reply comes, its
+ * notification is chosen, and then the page is let through.
+ */
+async function staysAtReply(page: Page) {
+  const said = (text: string) => transcript(page).getByText(text);
+  await expect(said("Later 60 is filed.")).toBeInViewport();
+  await expect.poll(() => asked(page)).toBe(1);
+  await replies(page, "The shelves fit.");
+  await chooseNotice(page);
+  await expect(said("The shelves fit.")).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => (window as unknown as Fixture).readEarlier!());
+  await expect(said(ENDING)).toHaveCount(1);
+  await settle(page);
+  await expect(said("The shelves fit.")).toBeInViewport({ ratio: 1 });
+  expect(await short(page)).toBeLessThanOrEqual(1);
+  // The chat still follows what comes next.
+  await replies(page, "The cart fits too.");
+  await settle(page);
+  await expect(said("The cart fits too.")).toBeInViewport({ ratio: 1 });
+  expect(await short(page)).toBeLessThanOrEqual(1);
+}
+
+/** Otto says `text` in his disk task while it is open. */
+const replies = (page: Page, text: string) =>
+  page.evaluate(
+    ({ key, text }) =>
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+        const chat = state.transcripts[key]!;
+        const reply = {
+          ...{ ...chat.items.at(-1)!, id: text, messageId: text, role: "assistant" as const },
+          blocks: [{ kind: "text" as const, text, messageId: text }],
+        };
+        const next = { ...chat, items: [...chat.items, reply] };
+        return { ...state, transcripts: { ...state.transcripts, [key]: next } };
+      }),
+    { key: DISK, text },
+  );
 
 /** Another engine in use, with bots, tasks and messages of the same ids. */
 async function toEngine(page: Page, id: string) {

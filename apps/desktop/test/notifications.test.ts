@@ -38,6 +38,7 @@ import {
   readNotificationFile,
   readOff,
   TASK_CHOICES_FULL,
+  type DeliveredNotification,
   type NotificationSettings,
   serveNotifications,
   startNotifications,
@@ -306,18 +307,21 @@ it("#3721: a background approval opens only its own home even when the same bot 
   });
   app.notifications.showing("marlow");
   app.notifications.update(here, false);
-  clients.get("there")!.state = { ...state([asking(key)], "other"), botHomeId: "there" };
-  app.notifications.update(here, false);
-  expect(app.shown).toHaveLength(1);
+  // It asks three times: each notification is chosen once.
+  for (const each of [asking(key), task(key), asking(key), task(key), asking(key)]) {
+    clients.get("there")!.state = { ...state([each], "other"), botHomeId: "there" };
+    app.notifications.update(here, false);
+  }
+  expect(app.shown).toHaveLength(3);
   app.shown[0]!.events.chosen();
   expect(focused).toEqual(["there"]);
   expect(app.notifications.take()).toMatchObject({ taskKey: key, gatewayId: "other" });
-  app.shown[0]!.events.chosen();
+  app.shown[1]!.events.chosen();
   app.engineNow({ ...there, botHomeId: "replaced" });
   expect(app.notifications.take()).toBeNull();
   clients.delete("there");
   app.notifications.update(here, false);
-  app.shown[0]!.events.chosen();
+  app.shown[2]!.events.chosen();
   expect(focused).toEqual(["there", "there"]);
   expect(app.notifications.take()).toBeNull();
 });
@@ -3033,4 +3037,321 @@ it("#3873: one about the app itself follows this device's switch and quiet hours
   left.notifications.showOwn("Left", chosen);
   left.notifications.stop();
   expect(left.shown[0]!.closed).toBe(true);
+});
+
+describe("#6466: a notification has one choice", () => {
+  const A = "agent:marlow:a";
+  const B = "agent:pip:b";
+  type Events = Parameters<SystemNotifier["show"]>[1];
+  /**
+   * A system that says only what a test has it say, in any order, a click after a close included:
+   * nothing shows that macOS or Windows does.
+   */
+  const anyOrder = () => {
+    const shown: { id: string | undefined; events: Events; closes: number }[] = [];
+    let answer: (delivered: DeliveredNotification[]) => void = () => {};
+    return {
+      shown,
+      system: {
+        show(text, events) {
+          const entry = { id: text.id, events, closes: 0 };
+          shown.push(entry);
+          return {
+            close() {
+              entry.closes += 1;
+              events.closed();
+            },
+          };
+        },
+        delivered: () => new Promise((resolve) => (answer = resolve)),
+        remove: () => {},
+      } satisfies SystemNotifier,
+      /** Notification Center answers the launch's look with these; gives each one's click. */
+      async found(ids: string[]) {
+        const clicks: (() => void)[] = [];
+        answer(ids.map((id) => ({ id, onChosen: (hear) => void clicks.push(hear), close() {} })));
+        await new Promise((resolve) => setImmediate(resolve));
+        return clicks;
+      },
+    };
+  };
+  const opened = (requestId?: string, key = A) =>
+    expect.objectContaining({ taskKey: key, ...(requestId !== undefined && { requestId }) });
+
+  it.each(["darwin", "win32"])(
+    "#6466: a second click on one already chosen opens nothing, and the task's next question opens on its first (%s)",
+    async (platform) => {
+      const { shown, system } = anyOrder();
+      const app = await host({ platform, system });
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), task(B, { status: "failed" })]), true);
+      for (const each of shown) each.events.shown();
+      const [question, failure] = shown;
+      question!.events.chosen();
+      expect(app.notifications.take()).toEqual(opened("q1"));
+      failure!.events.chosen();
+      expect(app.notifications.take()).toEqual(opened(undefined, B));
+      // Again while the question waits, once it is answered, and with the next one asked.
+      const again = () => {
+        for (const each of [question, failure]) each!.events.chosen();
+        expect([app.chosen(), app.notifications.take()]).toEqual([2, null]);
+      };
+      again();
+      app.notifications.update(state([ended(A), task(B)]), true);
+      again();
+      app.notifications.update(state([askingFor(A, "q2"), task(B)]), true);
+      again();
+      expect(shown).toHaveLength(3);
+      shown[2]!.events.shown();
+      shown[2]!.events.chosen();
+      expect([app.chosen(), app.notifications.take()]).toEqual([3, opened("q2")]);
+    },
+  );
+
+  it.each([
+    ["darwin", "after"],
+    ["darwin", "before"],
+    ["win32", "after"],
+    ["win32", "before"],
+  ])(
+    "#6466: a late click on one withdrawn opens nothing, and it still closes once (%s, withdrawn %s it is made)",
+    async (platform, when) => {
+      const { shown, system } = anyOrder();
+      const app = await host({ platform, system });
+      app.notifications.update(state([task(A)]), false);
+      app.notifications.update(state([askingFor(A, "q1")]), true);
+      const [first] = shown;
+      if (when === "after") first!.events.shown();
+      app.notifications.update(state([ended(A)]), true);
+      first!.events.chosen();
+      if (when === "before") {
+        expect(first!.closes).toBe(0);
+        first!.events.shown();
+        first!.events.chosen();
+      }
+      expect(first!.closes).toBe(1);
+      expect([app.chosen(), app.notifications.take()]).toEqual([0, null]);
+      // The next question of the same task is one of its own.
+      app.notifications.update(state([askingFor(A, "q2")]), true);
+      first!.events.chosen();
+      expect(app.chosen()).toBe(0);
+      shown[1]!.events.shown();
+      shown[1]!.events.chosen();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, opened("q2")]);
+    },
+  );
+
+  it.each(["darwin", "win32"])(
+    "#6466: a click that comes after the system's own close opens its task, once (%s)",
+    async (platform) => {
+      const { shown, system } = anyOrder();
+      const app = await host({ platform, system });
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), task(B, { status: "failed" })]), true);
+      for (const [at, { events }] of shown.entries()) {
+        events.shown();
+        events.closed();
+        events.chosen();
+        expect(app.notifications.take()).toEqual(at === 0 ? opened("q1") : opened(undefined, B));
+        events.closed();
+        events.chosen();
+        expect([app.chosen(), app.notifications.take()]).toEqual([at + 1, null]);
+      }
+    },
+  );
+
+  it.each(["darwin", "win32"])(
+    "#6466: a click after the system's own close opens nothing once its question was answered (%s)",
+    async (platform) => {
+      const { shown, system } = anyOrder();
+      const app = await host({ platform, system });
+      app.notifications.update(state([task(A)]), false);
+      app.notifications.update(state([askingFor(A, "q1")]), true);
+      shown[0]!.events.shown();
+      shown[0]!.events.closed();
+      app.notifications.update(state([ended(A)]), true);
+      shown[0]!.events.chosen();
+      expect([app.chosen(), app.notifications.take()]).toEqual([0, null]);
+    },
+  );
+
+  it("#6466: one closed to make room opens nothing, and those kept still open", async () => {
+    const { shown, system } = anyOrder();
+    const app = await host({ system });
+    const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, i) => `agent:marlow:${i}`);
+    app.notifications.update(state(keys.map((key) => task(key))), false);
+    app.notifications.update(state(keys.map((key) => task(key, { status: "failed" }))), true);
+    expect(shown.map((each) => each.closes)).toEqual([1, ...Array(MAX_NOTICES_SHOWN).fill(0)]);
+    shown[0]!.events.chosen();
+    expect(app.chosen()).toBe(0);
+    shown[1]!.events.chosen();
+    expect(app.notifications.take()).toEqual(opened(undefined, keys[1]));
+  });
+
+  it.each(["still up", "chosen", "closed by the system", "withdrawn"])(
+    "#6466: one heard from both as shown and from Notification Center opens at most once (%s as it is found)",
+    async (when) => {
+      const { shown, system, found } = anyOrder();
+      const app = await host({ system });
+      app.notifications.update(state([task(A)]), false);
+      app.notifications.update(state([askingFor(A, "q1")]), true);
+      const [{ id, events }] = shown as [(typeof shown)[number]];
+      events.shown();
+      if (when === "chosen") events.chosen();
+      if (when === "closed by the system") events.closed();
+      if (when === "withdrawn") app.notifications.update(state([ended(A)]), true);
+      const [click] = await found([id!]);
+      click!();
+      events.chosen();
+      click!();
+      expect(app.chosen()).toBe(when === "withdrawn" ? 0 : 1);
+    },
+  );
+
+  it("#6466: one an earlier launch left opens on its first click alone, and not once a new one took its place", async () => {
+    const earlier = async () => {
+      const last = anyOrder();
+      const app = await host({ system: last.system });
+      app.notifications.update(state([task(A)]), false);
+      app.notifications.update(state([askingFor(A, "q1")]), true);
+      last.shown[0]!.events.shown();
+      expect(app.notifications.stop()).toEqual([last.shown[0]!.id]);
+      return last.shown[0]!.id!;
+    };
+    const id = await earlier();
+    const next = anyOrder();
+    const app = await host({ system: next.system });
+    app.notifications.update(state([askingFor(A, "q1")]), false);
+    const [click] = await next.found([id]);
+    click!();
+    expect(app.notifications.take()).toEqual(opened("q1"));
+    click!();
+    expect([app.chosen(), app.notifications.take()]).toEqual([1, null]);
+
+    // Asked again, the question has a new notification, and the old one is over.
+    const other = anyOrder();
+    const again = await host({ system: other.system });
+    again.notifications.update(state([askingFor(A, "q1")]), false);
+    const [old] = await other.found([id]);
+    again.notifications.update(state([task(A)]), true);
+    again.notifications.update(state([askingFor(A, "q1")]), true);
+    old!();
+    expect(again.chosen()).toBe(0);
+    other.shown[0]!.events.shown();
+    other.shown[0]!.events.chosen();
+    expect([again.chosen(), again.notifications.take()]).toEqual([1, opened("q1")]);
+
+    // It opened the app, and its click is heard again from Notification Center.
+    const third = anyOrder();
+    const started = await host({ system: third.system, openedWith: id });
+    started.notifications.update(state([askingFor(A, "q1")]), false);
+    expect([started.chosen(), started.notifications.take()]).toEqual([1, opened("q1")]);
+    const [twice] = await third.found([id]);
+    twice!();
+    expect([started.chosen(), started.notifications.take()]).toEqual([1, null]);
+  });
+
+  /** Each of these tasks asks, and its notification is withdrawn as it is answered; A still waits. */
+  const withdrawOthers = (
+    app: Awaited<ReturnType<typeof host>>,
+    shown: ReturnType<typeof anyOrder>["shown"],
+    count: number,
+  ) => {
+    const waits = [askingFor(A, "q1"), task(B)];
+    for (let at = 0; at < count; at += 1) {
+      const key = `agent:pip:other-${at}`;
+      app.notifications.update(state([...waits, task(key)]), true);
+      app.notifications.update(state([...waits, askingFor(key, `other-${at}`)]), true);
+      shown.at(-1)!.events.shown();
+      app.notifications.update(state([...waits, ended(key)]), true);
+    }
+  };
+
+  it.each(
+    [62, 63, MAX_REQUESTS_KEPT, 2 * MAX_REQUESTS_KEPT].flatMap((count) =>
+      ["as shown", "from Notification Center"].map((first) => [count, first] as const),
+    ),
+  )(
+    "#6597: after %i other notifications were withdrawn, the second click on one the system closed and gave back leaves the chat on screen (first clicked %s)",
+    async (count, first) => {
+      const { shown, system, found } = anyOrder();
+      const app = await host({ system });
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), task(B)]), true);
+      const { id, events } = shown[0]!;
+      events.shown();
+      events.closed();
+      const [restored] = await found([id!]);
+      const clicks = [events.chosen, restored!];
+      if (first === "from Notification Center") clicks.reverse();
+      clicks[0]!();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, opened("q1")]);
+      // The person goes to B and writes there.
+      app.notifications.showing("pip");
+      withdrawOthers(app, shown, count);
+      expect(shown.slice(1).map((each) => each.closes)).toEqual(Array(count).fill(1));
+      for (const click of [...clicks].reverse()) click();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, null]);
+    },
+  );
+
+  it.each(["withdrawn", "closed by the system"])(
+    "#6597: one clicked before many others were %s opens nothing as Notification Center gives it back after them",
+    async (how) => {
+      const { shown, system, found } = anyOrder();
+      const app = await host({ system });
+      const keys = Array.from({ length: 2 * MAX_REQUESTS_KEPT }, (_, at) => `agent:pip:${at}`);
+      const others = (each: (key: string) => Task) =>
+        state([askingFor(A, "q1"), ...keys.map((key) => each(key))]);
+      app.notifications.update(state([task(A), ...keys.map((key) => task(key))]), false);
+      app.notifications.update(others(task), true);
+      const { id, events } = shown[0]!;
+      events.shown();
+      events.closed();
+      events.chosen();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, opened("q1")]);
+      app.notifications.update(
+        others((key) => askingFor(key, key)),
+        true,
+      );
+      for (const each of shown.slice(1)) {
+        each.events.shown();
+        if (how === "closed by the system") each.events.closed();
+      }
+      if (how === "withdrawn") app.notifications.update(others(ended), true);
+      const [restored] = await found([id!]);
+      restored!();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, null]);
+    },
+  );
+
+  it.each(["as shown", "from Notification Center"])(
+    "#6597: the first click on one the system closed and gave back still opens its question after many others were withdrawn (%s)",
+    async (first) => {
+      const { shown, system, found } = anyOrder();
+      const app = await host({ system });
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), task(B)]), true);
+      const { id, events } = shown[0]!;
+      events.shown();
+      events.closed();
+      const [restored] = await found([id!]);
+      withdrawOthers(app, shown, 2 * MAX_REQUESTS_KEPT);
+      (first === "as shown" ? events.chosen : restored!)();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, opened("q1")]);
+    },
+  );
+
+  it("#6466: one about the app itself is chosen once, also after the system's own close", async () => {
+    const chosen = vi.fn();
+    const { shown, system } = anyOrder();
+    const app = await host({ system });
+    app.notifications.showOwn("Two things wait", chosen);
+    const [{ events }] = shown as [(typeof shown)[number]];
+    events.shown();
+    events.closed();
+    events.chosen();
+    events.chosen();
+    expect(chosen).toHaveBeenCalledTimes(1);
+  });
 });

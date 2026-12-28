@@ -262,3 +262,20 @@ it("#6507: a named plan's own look after the failure restores retry with no chec
   assert.equal(seen({}, { ...at.row, lookedAt: 101 }), "unchecked");
   assert.equal(seen({ ownLookedAt: 101, id: "codex:other" }), "unchecked");
 });
+
+it("#6731: only a look newer than the one a check opened on makes its named plan ready", async () => {
+  const at = card("work");
+  // Found ready after the run failed, then signed out by the check, whose own look is told late.
+  Object.assign(at.account, { ownLookedAt: 101 });
+  await at.press(Promise.resolve({ subscription: "work", agent: "codex", state: "not-signed-in" }));
+  const seen = (change: object) =>
+    signInState(at.plan, at.row, { ...at.account, ...change }, at.read());
+  for (const closed of [false, true]) {
+    if (closed) at.back();
+    assert.equal(seen({}), "not-signed-in");
+    assert.equal(seen({ ownLookedAt: 102, ownSignIn: "not-signed-in" }), "not-signed-in");
+    assert.equal(seen({ ownLookedAt: 102, ownSignIn: "unknown" }), "not-signed-in");
+    assert.equal(seen({ ownLookedAt: 103, id: "codex:other" }), "unchecked");
+    assert.equal(seen({ ownLookedAt: 103 }), "ready");
+  }
+});

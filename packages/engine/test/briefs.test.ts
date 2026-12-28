@@ -1382,6 +1382,26 @@ function desk() {
   };
 }
 
+describe("#6494: which finished turns posted no brief", () => {
+  const missing = (e: ReturnType<typeof desk>, turnId: string) =>
+    e.record().view((state) => state.noBriefTurns([turnId]).has(turnId));
+
+  it("#6494: a refused brief is missing until one is posted in the same run, also after a restart", () => {
+    const e = desk();
+    const unknown = [{ kind: "routine", id: "unknown" }];
+    const [refused, posted] = [e.run(e.routine()), e.run(e.routine())];
+    for (const run of [refused, posted]) expect(e.cite(run, unknown).error).not.toBeNull();
+    // Still going, it isn't said to have posted none.
+    expect(missing(e, refused.turnId)).toBe(false);
+    e.publish(posted);
+    e.end(refused);
+    e.end(posted);
+    e.reopen();
+    expect(missing(e, refused.turnId)).toBe(true);
+    expect(missing(e, posted.turnId)).toBe(false);
+  });
+});
+
 describe("what a brief's run reads, on the record", () => {
   it("#2531: home and remote briefs each start at their own last published brief", () => {
     const e = desk();

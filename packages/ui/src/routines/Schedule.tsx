@@ -15,7 +15,7 @@ import { AT_A_TIME, draftOf } from "./draft.ts";
 import { ENGINE_RUN, lastCutOff, lastFailed, scheduleWords, viewerZone, when } from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
-import { folderWaitWords, ordered, waitingSince, zoneOf } from "./words.ts";
+import { folderWaitWords, ordered, TEAM_HOLD, teamHold, waitingSince, zoneOf } from "./words.ts";
 
 const DAY = 86_400_000;
 
@@ -150,6 +150,7 @@ function RowLine({
       {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
       {runningNow(routine) && ` · ${wait ?? "Running now"}`}
       {routine.enabled && lastCutOff(routine) && " · Last run disconnected"}
+      {routine.enabled && routine.lastTurn === "no-brief" && " · Last run posted no brief"}
       {routine.enabled && lastFailed(routine) && (
         <>
           {" · "}
@@ -217,10 +218,12 @@ function Mark({ routine, wait }: { routine: Routine; wait: string | undefined })
  */
 function RowRun({
   routine,
+  bot,
   admin,
   actions,
 }: {
   routine: Routine;
+  bot: string;
   admin: boolean;
   actions: RoutineActions;
 }) {
@@ -251,7 +254,7 @@ function RowRun({
           type="button"
           className="button"
           data-size="sm"
-          aria-label={`Run ${routine.name} now`}
+          aria-label={`Run ${routine.name} now for ${bot}`}
           disabled={note?.status === "starting"}
           onClick={() => void actions.runNow(routine)}
         >
@@ -271,6 +274,7 @@ export function ScheduleList({
   admin,
   actions,
   onOpen,
+  onDetails,
   onOpenTask,
   onOpenBot,
   unreadLine,
@@ -287,6 +291,8 @@ export function ScheduleList({
   admin: boolean;
   actions: RoutineActions;
   onOpen: (id: string) => void;
+  /** The routine's page, with its runs. */
+  onDetails: (id: string) => void;
   onOpenTask: (botId: string, key: string) => void;
   /** The bot's main chat. */
   onOpenBot: (botId: string) => void;
@@ -317,6 +323,7 @@ export function ScheduleList({
               const owner = ownerOf(routine.botId);
               const time = rowTime(routine, now);
               const since = waitingSince(routine, owner, now);
+              const hold = teamHold(routine);
               const wait = awayWait(machines, routine);
               return (
                 <li key={routine.id} data-testid="routine-row">
@@ -370,11 +377,11 @@ export function ScheduleList({
                     </button>
                     {admin && (
                       <div className="r-row-actions">
-                        <RoutineSwitch routine={routine} actions={actions} />
+                        <RoutineSwitch routine={routine} bot={owner.name} actions={actions} />
                         <button
                           type="button"
                           className="icon-button r-more"
-                          aria-label={`More for ${routine.name}`}
+                          aria-label={`More for ${routine.name}, ${owner.name}`}
                           aria-haspopup="menu"
                           onClick={(event) => {
                             const rect = event.currentTarget.getBoundingClientRect();
@@ -404,6 +411,24 @@ export function ScheduleList({
                       </button>
                     </div>
                   )}
+                  {hold !== null && (
+                    <div
+                      className="r-row-note r-run-status r-held"
+                      role="status"
+                      data-testid="routine-held"
+                    >
+                      <span>{TEAM_HOLD[hold].why}</span>
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        aria-label={`Runs and details for ${routine.name}, ${owner.name}`}
+                        onClick={() => onDetails(routine.id)}
+                      >
+                        Runs and details
+                      </button>
+                    </div>
+                  )}
                   {since !== null && (
                     <div
                       className="r-row-note r-run-status"
@@ -421,7 +446,7 @@ export function ScheduleList({
                       </button>
                     </div>
                   )}
-                  <RowRun routine={routine} admin={admin} actions={actions} />
+                  <RowRun routine={routine} bot={owner.name} admin={admin} actions={actions} />
                   {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
                     <p className="r-row-note" role="alert" data-testid="row-note">

@@ -33,7 +33,15 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { allowedOn, availableMac, availableScreen, machineName } from "../format.ts";
+import {
+  allowedOn,
+  availableMac,
+  availableScreen,
+  exactDate,
+  fullDate,
+  machineName,
+  sentence,
+} from "../format.ts";
 import { ALLOWED_LABEL } from "../bots/rule-words.ts";
 import { DOCS_URL } from "../help-prompt.ts";
 import {
@@ -51,8 +59,11 @@ import { addLinkWords } from "../link-words.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
 import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
+import { liveRead } from "../task-model.ts";
 import mark from "../assets/logo-mark.png";
+import type { OpenTask } from "./BotTeams.tsx";
 import { InfoSheet } from "./InfoSheet.tsx";
+import { useMacWaited } from "./mac-waited.ts";
 import {
   RowState,
   SettingsCard,
@@ -143,10 +154,15 @@ export const computerUseWords = {
   allowed: ALLOWED_LABEL,
   // The tasks whose own yes stands (“Allow for this task”), each with the way to end it.
   tasks: "Tasks allowed without asking",
-  taskLine: (bot: string, mac: string, looks: boolean) =>
-    `${bot} may ${looks ? "see" : "use"} ${mac} in this task.`,
+  taskLine: (bot: string, mac: string, looks: boolean, apart = "") =>
+    sentence(`${bot} may ${looks ? "see" : "use"} ${mac} in this task${apart && `, ${apart}`}`),
+  // What tells it from another of its bot with the same title.
+  started: (when: string) => `started ${when}`,
+  nth: (n: number, of: number) => `${n} of ${of}`,
   remove: "Remove",
   removeFrom: (task: string) => `Remove access from ${task}`,
+  // To see first which chat it is.
+  openThe: (task: string) => `Open task ${task}`,
   removed: "The bot asks again in that task.",
   tasksOlder: (mac: string) => `To remove one here, update the engine on ${mac}.`,
   // Said where this device may not change the switches: who can, and where.
@@ -163,8 +179,15 @@ export const computerUseWords = {
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
   // The session that is running, above the rest: whose it is, in which chat, and what to do.
-  using: (bot: string, looks: boolean) => `${bot} is ${looks ? "viewing" : "using"} this Mac`,
-  waits: "Waiting while you use the Mac",
+  using: (bot: string, looks: boolean, mac: string) =>
+    `${bot} is ${looks ? "viewing" : "using"} ${mac}`,
+  // Before its first picture: what is known then is only what it may do.
+  mayUse: (bot: string, looks: boolean, mac: string) =>
+    `${bot} may ${looks ? "see" : "use"} ${mac}`,
+  needs: (bot: string, permission: string, mac: string) =>
+    `${bot} is waiting for ${permission} on ${mac}`,
+  waits: (mac: string) =>
+    mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`,
   watchIt: "Watch",
   stopIt: "Stop",
   stopped: "Computer use stopped.",
@@ -193,9 +216,14 @@ export const computerUseWords = {
     "Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.",
   unknown: (permission: string) => `Clawtrate can’t tell right now whether ${permission} is on.`,
   tryIt: "Try it",
+  // In its place where a task waited for this Mac while the page was open.
+  back: "Go back to the task",
+  backLine: (bot: string, task: string) =>
+    `${bot} asked to use this Mac in “${task}”. Going back sends nothing.`,
+  openTask: "Open task",
   // `already` is what the bot may do in that chat without asking, by the chat's own yes.
   tryLine: (bot: string, asks: boolean, already?: "use" | "see") =>
-    `Opens a chat with ${bot}. ${already ? `${bot} may already ${already} this Mac in that chat. ` : asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
+    `Opens ${bot}’s main chat with an example. ${already ? `${bot} may already ${already} this Mac in that chat. ` : asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
   makeBotFirst: "Make a bot first, then try it here.",
   makeBotHere: "Make a bot on this Mac first, then try it here.",
   tryWords: "Take a screenshot and tell me what you see.",
@@ -498,7 +526,9 @@ function SetUpMac({
   first,
   mac,
   read,
+  waited,
   openBot,
+  openTask,
   onClose,
   fallbackFocus,
 }: {
@@ -507,7 +537,10 @@ function SetUpMac({
   first: string | undefined;
   mac: string | undefined;
   read: MacPermissions;
+  /** The task that waited for this Mac: the second step leads back to it, with no example. */
+  waited: { bot: Bot; task: Task } | null;
   openBot: ((botId: string) => void) | null;
+  openTask: OpenTask | null;
   onClose: () => void;
   fallbackFocus: RefObject<HTMLElement | null>;
 }) {
@@ -609,23 +642,42 @@ function SetUpMac({
               ))}
               {!given && <p>{W.turnOn}</p>}
             </Step>
-            <Step
-              n={2}
-              title={W.tryIt}
-              line={chosen ? W.tryLine(chosen.name, asks, already) : first}
-              testId="computer-use-setup-try"
-            >
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                data-testid="computer-use-try"
-                disabled={!given || !chosen || !openBot}
-                onClick={() => chosen && openBot && tryMac(state, chosen.id, openBot)}
+            {waited && openTask ? (
+              <Step
+                n={2}
+                title={W.back}
+                line={W.backLine(waited.bot.name, railTaskTitle(waited.task))}
+                testId="computer-use-setup-try"
               >
-                {W.tryIt}
-              </button>
-            </Step>
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  data-testid="computer-use-back"
+                  onClick={() => openTask(waited.bot.id, waited.task.key)}
+                >
+                  {W.openTask}
+                </button>
+              </Step>
+            ) : (
+              <Step
+                n={2}
+                title={W.tryIt}
+                line={chosen ? W.tryLine(chosen.name, asks, already) : first}
+                testId="computer-use-setup-try"
+              >
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  data-testid="computer-use-try"
+                  disabled={!given || !chosen || !openBot}
+                  onClick={() => chosen && openBot && tryMac(state, chosen.id, openBot)}
+                >
+                  {W.tryIt}
+                </button>
+              </Step>
+            )}
             {bots.length > 0 && (
               <Step
                 n="optional"
@@ -659,11 +711,12 @@ function SetUpMac({
 
 /** The chat whose bot has this Mac now, as the engine says it to who may watch; none otherwise. */
 export function macSession(
-  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot">,
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">,
 ): { bot: Bot; task: Task } | null {
-  const { connection, bots, tasksByBot } = state;
-  // What is running is known only while the engine answers. An added Mac's is never shown here.
-  if (connection.status !== "connected" || connection.otherComputer?.current) return null;
+  const { connection, discovery, bots, tasksByBot } = state;
+  // What is running is known only once the engine has given its chats on this very connection: after
+  // a reconnect those from before stay in the list. An added Mac's is never shown here.
+  if (!liveRead(discovery.tasksRead, connection) || connection.otherComputer?.current) return null;
   for (const bot of bots) {
     const task = tasksByBot[bot.id]?.find((each) => each.usesMac);
     if (task) return { bot, task };
@@ -684,17 +737,54 @@ export const macTasks = (
         .map((task) => ({ bot, task })),
     );
 
+/**
+ * What tells each of those tasks from another with its title and its bot's name, by key: when it was
+ * started, to the second where the minute is the same, and where even that is, its number, the oldest
+ * first. The order of the rows changes none of it. A task that only one row could mean has none.
+ */
+function macTasksApart(tasks: ReturnType<typeof macTasks>): Map<string, string> {
+  const apart = new Map<string, string>();
+  const madeAt = (row: { task: Task }) => row.task.createdAt ?? null;
+  const named = Map.groupBy(tasks, ({ bot, task }) =>
+    JSON.stringify([bot.name, railTaskTitle(task)]),
+  );
+  for (const alike of named.values()) {
+    if (alike.length === 1) continue;
+    const minutes = Map.groupBy(alike, (row) => fullDate(madeAt(row)));
+    const times = Map.groupBy(alike, (row) => {
+      const minute = fullDate(madeAt(row));
+      return minutes.get(minute)!.length > 1 ? exactDate(madeAt(row)) : minute;
+    });
+    for (const [time, rows] of times) {
+      const keys = rows
+        .toSorted((a, b) => madeAt(a)! - madeAt(b)! || (a.task.key < b.task.key ? -1 : 1))
+        .map(({ task }) => task.key);
+      for (const [index, key] of keys.entries()) {
+        const number = keys.length > 1 && W.nth(index + 1, keys.length);
+        apart.set(key, [time && W.started(time), number].filter(Boolean).join(", "));
+      }
+    }
+  }
+  return apart;
+}
+
 /** One of those tasks, and Remove, which leaves the bot's switch and its other tasks as they are. */
 function TaskAccessRow({
   bot,
   task,
+  apart = "",
   mac,
   announce,
+  onOpen,
   heading,
 }: {
   bot: Bot;
   task: Task;
+  /** What tells it from another of its title (`macTasksApart`): it then has a way to its chat too. */
+  apart?: string | undefined;
   mac: string;
+  /** Null where this window has no chat to show. */
+  onOpen: OpenTask | null;
   announce: (text: string) => void;
   /** The bots' heading, which takes the keyboard when the row goes with it. */
   heading: RefObject<HTMLHeadingElement | null>;
@@ -727,20 +817,35 @@ function TaskAccessRow({
       .finally(() => setBusy(false));
   };
   const title = railTaskTitle(task);
+  const which = [title, bot.name, apart].filter(Boolean).join(", ");
+  const failure = apart
+    ? `${W.failed} ${sentence(apart[0]!.toUpperCase() + apart.slice(1))}`
+    : W.failed;
   return (
     <SettingsRow
       icon={<Avatar bot={bot} />}
       title={title}
-      line={failed ? W.failed : W.taskLine(bot.name, mac, bot.macLevel === "view")}
+      line={failed ? failure : W.taskLine(bot.name, mac, bot.macLevel === "view", apart)}
       testId={`computer-use-task-${task.key}`}
     >
       {connection.macTaskAccess === true && (
-        <span className="cu-running" ref={row}>
+        <span className="cu-running" data-apart={apart ? "" : undefined} ref={row}>
+          {apart && onOpen && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-label={W.openThe(which)}
+              onClick={() => onOpen(bot.id, task.key)}
+            >
+              {W.openTask}
+            </button>
+          )}
           <button
             type="button"
             className="button"
             data-size="sm"
-            aria-label={W.removeFrom(title)}
+            aria-label={W.removeFrom(which)}
             aria-busy={busy || undefined}
             onClick={remove}
           >
@@ -751,6 +856,15 @@ function TaskAccessRow({
     </SettingsRow>
   );
 }
+
+/**
+ * What the running session is called: the permission it waits for, and that the bot is at the Mac only
+ * once the engine says a picture reached it.
+ */
+const sessionTitle = (bot: Bot, task: Task, mac: string): string =>
+  task.macNeeds
+    ? W.needs(bot.name, W[task.macNeeds], mac)
+    : (task.sawMac ? W.using : W.mayUse)(bot.name, bot.macLevel === "view", mac);
 
 /** The session that is running: whose, in which chat, and Watch and Stop. */
 function RunningRow({
@@ -770,6 +884,7 @@ function RunningRow({
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
+  const mac = macOf(connection);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const id = useId();
@@ -801,8 +916,8 @@ function RunningRow({
   return (
     <SettingsRow
       icon={<Avatar bot={bot} />}
-      title={<span id={id}>{W.using(bot.name, bot.macLevel === "view")}</span>}
-      line={failed ? W.stopFailed : task.personAtMac ? W.waits : railTaskTitle(task)}
+      title={<span id={id}>{sessionTitle(bot, task, mac)}</span>}
+      line={failed ? W.stopFailed : task.personAtMac ? W.waits(mac) : railTaskTitle(task)}
       testId="computer-use-running"
     >
       <span className="cu-running" ref={row}>
@@ -837,6 +952,7 @@ function RunningRow({
 export function ComputerUsePage({
   announce,
   openBot = null,
+  openTask = null,
   onWatch = null,
 }: {
   announce: (text: string) => void;
@@ -844,14 +960,18 @@ export function ComputerUsePage({
   onWatch?: ((botId: string, key: string) => void) | null;
   /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
   openBot?: ((botId: string) => void) | null;
+  /** The same for one of its tasks. */
+  openTask?: OpenTask | null;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const { connection, bots } = state;
   const running = macSession(state);
+  const waited = useMacWaited(state);
   const session = useRef<HTMLHeadingElement>(null);
   const botsHead = useRef<HTMLHeadingElement>(null);
   const allowedTasks = macTasks(bots, state.tasksByBot);
+  const apart = macTasksApart(allowedTasks);
   const mac = availableMac(connection);
   const shown = macOf(connection);
   const listed = macBots(bots);
@@ -967,8 +1087,10 @@ export function ComputerUsePage({
                   key={task.key}
                   bot={bot}
                   task={task}
+                  apart={apart.get(task.key)}
                   mac={shown}
                   announce={announce}
+                  onOpen={openTask}
                   heading={botsHead}
                 />
               ))}
@@ -1025,7 +1147,9 @@ export function ComputerUsePage({
           first={none?.first}
           mac={mac}
           read={read ?? {}}
+          waited={waited}
           openBot={openBot}
+          openTask={openTask}
           onClose={() => setSettingUp(null)}
           fallbackFocus={guide}
         />

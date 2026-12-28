@@ -11,7 +11,15 @@
 // The app's host serves the built renderer on it, as the desktop app on this
 // computer.
 
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,11 +84,15 @@ export type OpenCodeState = "not-found" | "signed-out" | "only-free" | "ready";
 
 export const startOpenCodeEngine = (state: OpenCodeState) => startAcpEngine("opencode", state);
 
-export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
+export async function startAcpEngine(
+  agent: AcpKind,
+  state: OpenCodeState,
+  models = MODELS_OF[agent],
+) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `${agent}-engine-`)));
   const path = join(dir, "path");
   mkdirSync(path);
-  const opencode = { state };
+  const opencode = { state, models };
   /** Ends each sign-in under way, as its program does once the person is done on its page. */
   const signedIn: (() => void)[] = [];
   /** A sign-in under way; one that starts once the check has said it is done ends at once. */
@@ -100,11 +112,13 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
     if (kind === "claude" || kind === "codex") return { found: true, signedIn: true };
     if (kind !== agent || opencode.state === "not-found") return { found: false };
     if (opencode.state === "only-free")
-      return { found: true, onlyFree: true, models: MODELS_OF[agent] };
-    return { found: true, signedIn: opencode.state === "ready", models: MODELS_OF[agent] };
+      return { found: true, onlyFree: true, models: opencode.models };
+    return { found: true, signedIn: opencode.state === "ready", models: opencode.models };
   };
   /** Each session opened: its agent, model and mode. */
   const opened: { agent: string; model?: string; permissionMode?: string }[] = [];
+  /** Each turn started: its agent, the person's words, and its files as the agent can read them. */
+  const turns: { agent: string; text: string; files: string[] }[] = [];
   /** Kiro's sign-in, by a code alone; GitHub Copilot's, by its page here or by a code. */
   const signInsOf = (kind: string): Partial<AgentAdapter> => ({
     ...(kind === "kiro" || kind === "copilot"
@@ -161,10 +175,17 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
         ...(input.model === undefined ? {} : { model: input.model }),
         ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
       });
-      const turns = Array.from({ length: 10 }, () => [
+      const says = Array.from({ length: 10 }, () => [
         { type: "say" as const, pieces: ["Hello ", "from ", `${NAMES[agent]}.`] },
       ]);
-      return new ScriptedAgent({ turns }).openSession(input);
+      const session = await new ScriptedAgent({ turns: says }).openSession(input);
+      const start = session.startTurn.bind(session);
+      session.startTurn = (turn) => {
+        const files = turn.files.map((file) => readFileSync(file.path, "utf8"));
+        turns.push({ agent: kind, text: turn.text, files });
+        return start(turn);
+      };
+      return session;
     },
   });
 
@@ -218,6 +239,7 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
     return {
       opencode,
       opened,
+      turns,
       asked,
       /** The agent installed or signed in since: the next look finds it so. */
       set(next: OpenCodeState) {
@@ -225,7 +247,7 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
         if (next === "ready") for (const end of signedIn.splice(0)) end();
         if (next !== "not-found") place(program);
       },
-      /** The desktop app on this engine, as its owner. */
+      /** The desktop app on this engine, as its owner; the host's startup link. */
       async open(page: Page) {
         const runtime = (await startHostRuntime({
           kind: "web",
@@ -250,7 +272,10 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
         stops.unshift(() => host.close());
         await new Promise((listening) => host.server.once("listening", listening));
         const { port } = host.server.address() as AddressInfo;
+        // The page takes the link's token out of its address.
+        const opening = page.waitForRequest((request) => request.isNavigationRequest());
         await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+        return (await opening).url();
       },
       close,
     };

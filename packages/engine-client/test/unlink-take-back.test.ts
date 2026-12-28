@@ -132,7 +132,7 @@ describe("taking a queued message back on the engine", () => {
     const edit = { type: "takeBackMessage", key, messageId, settling } as const;
     await expect(session.apply({ ...edit, key: bed })).rejects.toThrow("not waiting");
     const looked = await session.apply({ ...edit, look: true });
-    expect(looked).toMatchObject({ text: "Then this", links: [bed] });
+    expect(looked).toMatchObject({ text: "Then this", links: [bed], at: queued.createdAt });
     expect(sent(me, "queued.take-back")).toHaveLength(0);
     expect(await session.apply(edit)).toMatchObject({
       text: "Then this",

@@ -37,6 +37,7 @@ import {
   onceChosen,
   STARTS_ON_AGENT,
 } from "./bots/record.ts";
+import { asReviewed, type ReviewedAt } from "./bots/reviewed.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -716,7 +717,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const whereItAsks = heldWhereItAsks(cantAskYet);
     // A bot's change of its own list is held to the same as a person's.
     const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
-    const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
+    const reviewedAt: ReviewedAt = {
+      engine: () => record!.engineId,
+      signedOut: (subscription) => programs?.foundSignedOut(subscription) === true,
+    };
+    const updateBot = asReviewed(
+      keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree)),
+      reviewedAt,
+    );
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders: Record<string, Decider> = {
@@ -725,9 +733,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
       ...Object.fromEntries(
-        STARTS_ON_AGENT.map((kind) => [kind, onceChosen(DECIDERS[kind]!, onlyFree)]),
+        STARTS_ON_AGENT.map((kind) => {
+          const decide = onceChosen(DECIDERS[kind]!, onlyFree);
+          const reviews = kind === "import.start" || kind === "import.bot";
+          return [kind, reviews ? asReviewed(decide, reviewedAt) : decide];
+        }),
       ),
-      "bot.create": onceChosen(botCreate(asksFirst), onlyFree),
+      "bot.create": asReviewed(onceChosen(botCreate(asksFirst), onlyFree), reviewedAt),
       "bot.update": updateBot,
       "bot.relocate": keepsAsking(onceChosen(DECIDERS["bot.relocate"]!, onlyFree)),
       "bot.runs-on.undo": keepsAsking(onceChosen(DECIDERS["bot.runs-on.undo"]!, onlyFree)),
@@ -998,6 +1010,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             // The record was closed first: the next start's `turns.recover` starts them.
           }
         },
+        saidSignIns: () => runner?.lookAtHeld(),
         lost: (machineId) => lostAt.set(machineId, clock.now()),
         twoConnected: (machineId) => joinRows.twoConnected(machineId),
         foundTwo: (machineId) => joinRows.setTwoConnected(machineId),
@@ -1296,6 +1309,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         limitReads,
         hasOnlyFree: (agent) => programs?.foundOnlyFree(agent) === true,
         agents,
+        signIns: {
+          isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
+          lookAt: async (id) => programs?.lookAt(id),
+        },
         resolveBot,
         live,
         loading,
@@ -1338,6 +1355,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         log?.(ANEW_LEFT_LINE);
       }
       if (!options.chat?.work) endWork(opened.db, clock.now());
+      programs?.subscribe(runner.lookAtHeld);
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {

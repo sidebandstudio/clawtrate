@@ -316,6 +316,7 @@ describe("a place on another computer", () => {
         // A name read out of a command's text may be no computer's.
         const words = tool === "Bash" ? "may be" : "is";
         expect(action?.reason).toBe(`This ${words} on another computer: nas.example`);
+        expect(action).not.toHaveProperty("botReason");
         expect(action).not.toHaveProperty("exact");
         disk.yes = ["nas.example"];
         asks.answer(card().id, { optionId: "allow_once" });
@@ -858,6 +859,7 @@ describe("a question of Codex's", () => {
   ])("#6050: names the other computer, for this one alone: %s", async (method, params, words) => {
     const { parts, reply } = asked(method, params);
     expect(parts[0]!.action?.reason).toBe(`This ${words} on another computer: nas.example`);
+    expect(parts[0]!.action).not.toHaveProperty("botReason");
     expect(parts[0]!.prompt).not.toMatch(/your own notes/u);
     expect(parts[0]!.action).not.toHaveProperty("exact");
     expect(parts[0]!.options.map(({ id }) => id)).not.toContain("acceptForSession");

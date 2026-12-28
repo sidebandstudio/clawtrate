@@ -13,7 +13,10 @@ import type { Scope } from "../src/wire/frames.ts";
 /** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
 export const BEFORE_ROUTINE_FILES =
   "DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;";
-const BEFORE_SAVED_ANSWERS = `${BEFORE_ROUTINE_FILES} DROP TABLE saved_answers;`;
+/** No app was kept before its migration (`APPS_MIGRATION`). */
+const BEFORE_APPS = `${BEFORE_ROUTINE_FILES} DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_removed_records; DROP TABLE app_records;
+  DROP TABLE app_versions; DROP TABLE apps;`;
+const BEFORE_SAVED_ANSWERS = `${BEFORE_APPS} DROP TABLE saved_answers;`;
 /** Before team chat receipts could be found by task id. */
 export const BEFORE_TEAM_CHAT_RECEIPT = `${BEFORE_SAVED_ANSWERS} DROP INDEX receipts_by_team_chat;`;
 /** Before a routine kept its original team destination. */

@@ -585,6 +585,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`What a bot runs on, on the engine, at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    test("#6461: Providers lets the owner ask again on this computer and retry a refused change", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      const choice = settings.getByTestId("free-models-choice");
+      const ask = choice.getByRole("button", { name: "Ask again for new bots" });
+      await expect(choice).toHaveCount(0);
+      const saved = (value: "chosen" | "legacy" | null) =>
+        page.evaluate((value) => {
+          (window as unknown as Removals).clawtrateFixture.setState((state) => {
+            const { freeModelChoice: _previous, ...rest } = state;
+            return { ...rest, ...(value && { freeModelChoice: value }) };
+          });
+        }, value);
+      await saved("legacy");
+      await expect(choice).toContainText("Update Clawtrate on this Mac");
+      await expect(ask).toHaveCount(0);
+      await saved("chosen");
+      await expect(ask).toBeEnabled();
+      await ask.scrollIntoViewIfNeeded();
+      await picture(page, `providers-free-models-dark-${size.name}.png`);
+      await holdCommands(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as Removals;
+        Object.assign(fixture, { send: fixture.invoke });
+      });
+      await ask.click();
+      await expect(ask).toBeDisabled();
+      await expect
+        .poll(() => commands(page))
+        .toMatchObject([{ type: "resetFreeModels", stamp: expect.any(Object) }]);
+      await refuseHeld(page, 0, "Disconnected");
+      await expect(settings.getByRole("alert")).toContainText("Try again");
+      await expect(ask).toBeEnabled();
+
+      await keepEveryCommand(page);
+      await ask.click();
+      await expect.poll(() => commands(page)).toMatchObject([{ type: "resetFreeModels" }]);
+      await saved(null);
+      await expect(choice).toHaveCount(0);
+      await expect(settings.getByTestId("providers")).toBeVisible();
+    });
+
     test("a bot's Runs on row: its agent, its subscription and the tightest limit", async ({
       page,
     }) => {
@@ -607,7 +650,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-runs-on-dark-${size.name}.png`);
     });
 
-    test("the sheet: every subscription with what's left; one press moves the bot", async ({
+    test("the sheet: every subscription with what's left; a yes moves the bot", async ({
       page,
     }) => {
       await openFixture(page, PANE);
@@ -623,7 +666,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(
         sheet.getByText(
-          "Otto moves from its next task. A task that's running finishes where it started.",
+          "Otto moves from your next message. Messages you already sent finish where they started.",
         ),
       ).toBeVisible();
       await expect(sheet.getByText("Add a subscription")).toHaveCount(0);
@@ -631,8 +674,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       await keepCommands(page);
       await sheet.getByRole("radio", { name: /^Claude Code\s·\sWork/ }).click();
+      // Said before anything is written: where the open chat's next message goes, and what with it.
+      const change = page.getByRole("alertdialog", { name: /^Change to Claude Code\s·\sWork\?$/ });
+      await expect(change).toContainText(
+        /Your next message in this chat uses Claude Code\s·\sWork\. The conversation so far goes along\./,
+      );
+      expect(await commands(page)).toEqual([]);
+      await change.getByRole("button", { name: "Change", exact: true }).click();
       await expect(sheet).toHaveCount(0);
-      // One press, one write: the subscription chosen, with the bot's model kept.
+      // One write: the subscription chosen, with the bot's model kept.
       expect(await commands(page)).toEqual([
         expect.objectContaining({
           type: "changeBotAccount",
@@ -1570,6 +1620,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `used-up-dark-${size.name}.png`);
     });
 
+    test("#6730: the move and its chat notice follow the same replacement subscription", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      const move = card.getByTestId("move-to");
+      await expect(move).toHaveText("Move to Claude Code · Work");
+      await expect(move).toHaveAccessibleDescription(/in this chat uses Claude Code\s·\sWork\./);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work"
+                ? { ...each, id: "claude:studio", subscription: "studio", label: "Studio" }
+                : each,
+            ),
+          },
+        }));
+      });
+      await expect(move).toHaveText("Move to Claude Code · Studio");
+      await expect(move).toHaveAccessibleDescription(/in this chat uses Claude Code\s·\sStudio\./);
+      await expect(card).not.toContainText("Work");
+      await keepCommands(page, true);
+      await move.click();
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({ type: "changeBotAccount", account: "claude:studio" }),
+      ]);
+    });
+
     test("F-480: used up, the agent's other one signed out by its own look: no Move to", async ({
       page,
     }) => {
@@ -1595,6 +1679,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "View in Providers",
         "Get help",
       ]);
+      await expect(card).not.toContainText("Your next message in this chat");
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 
@@ -1758,12 +1843,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:claude");
       const settings = settingsPage(page);
-      // Settings opened the usual way opens on Usage first, whose read is its own.
-      const kinds = async () =>
-        (await commands(page))
-          .map((each) => each.type)
-          .filter((type) => type !== "readUsageHistory")
-          .sort();
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
@@ -1772,12 +1852,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      // One pane shows the list first, so Usage isn't opened and asks nothing.
-      if (!size.phone) await expect.poll(kinds).toContain("readUsageLimits");
-      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
-      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
-      await expect.poll(own).not.toEqual([]);
-      const settingsOwn = await own();
+      // General, where it opens, looks at no account: the one look is Providers' own.
+      await expect.poll(kinds).toContain("refreshAccounts");
+      const settingsOwn = await kinds();
       await escapeSettings(page);
       await frames(page);
 
@@ -1810,12 +1887,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
       const settings = settingsPage(page);
-      // Settings opened the usual way opens on Usage first, whose read is its own.
-      const kinds = async () =>
-        (await commands(page))
-          .map((each) => each.type)
-          .filter((type) => type !== "readUsageHistory")
-          .sort();
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
@@ -1824,10 +1896,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
-      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
-      await expect.poll(own).not.toEqual([]);
-      const settingsOwn = await own();
+      // General, where it opens, looks at no account: the one look is Providers' own.
+      await expect.poll(kinds).toContain("refreshAccounts");
+      const settingsOwn = await kinds();
       await escapeSettings(page);
       await frames(page);
 
@@ -2426,7 +2497,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await remove.click();
       const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Claude Code. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
+        "Marlow moves to Claude Code. If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
@@ -2807,7 +2878,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         name: "Remove Codex · Side project?",
       });
       await expect(ask).toHaveAccessibleDescription(
-        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
+        "If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);

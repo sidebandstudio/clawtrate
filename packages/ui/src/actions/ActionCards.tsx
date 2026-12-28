@@ -26,7 +26,6 @@ import {
   type ActionLine,
   type FoldLine,
   type FeedMember,
-  type MemoryEntry,
   type ReadingContext,
   type Run,
   type RunLine,
@@ -53,19 +52,13 @@ import {
   useRawDisclosure,
 } from "../cards/parts.tsx";
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
-import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { CardEnvContext, OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
-import {
-  asRunning,
-  clawtrateToolName,
-  clawtrateToolRow,
-  elapsed,
-  engineToolOf,
-  ownToolWords,
-} from "../live.ts";
-import { rememberedItem } from "../memory/memory-groups.ts";
+import { asRunning, clawtrateToolName, clawtrateToolRow, elapsed, ownToolWords } from "../live.ts";
+import { noteMemoryChanged } from "../memory/memory-changes.ts";
+import { RememberedRow } from "../memory/RememberedRow.tsx";
 import { OwnLine } from "../OwnLine.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { ClawtrateMark } from "./ClawtrateMark.tsx";
@@ -472,7 +465,10 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
         () => setSaid(FORGOTTEN_PUT_BACK),
         (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
       )
-      .finally(() => setBusy(false));
+      .finally(() => {
+        setBusy(false);
+        noteMemoryChanged();
+      });
   };
   return (
     <p className="action-help">
@@ -491,80 +487,6 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
       ) : (
         <span role="status">{said}</span>
       )}
-    </p>
-  );
-}
-
-/**
- * A `remember` row's Forget, while the item it saved is still there: never on one that found its
- * item already there (`existed`), whose item isn't the call's. Once pressed, the row says it forgot.
- */
-function ForgetMemory({ call, env }: { call: ActionCall; env: ActionEnv }) {
-  const bridge = useBridgeIfAny();
-  const state = bridge?.getState?.();
-  const title = call.engineTitle;
-  const botId = Object.entries(state?.tasksByBot ?? {}).find(([, tasks]) =>
-    tasks.some((task) => task.key === env.taskKey),
-  )?.[0];
-  const offered =
-    env.on !== undefined &&
-    engineToolOf(call) === "remember" &&
-    call.existed !== true &&
-    call.status === "returned" &&
-    !call.isError &&
-    title !== undefined &&
-    botId !== undefined &&
-    state?.connection.canManage === true;
-  const [item, setItem] = useState<MemoryEntry | null>(null);
-  const [forgot, setForgot] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!offered || !bridge) return;
-    let active = true;
-    bridge.invoke({ type: "listMemoryItems", botId }).then(
-      ({ items }) => {
-        if (active) setItem(rememberedItem(items, title, env.taskKey));
-      },
-      // Not read: nothing is offered.
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [offered, bridge, botId, title, env.taskKey]);
-  if (forgot) return <p className="action-help" role="status">{`Forgot “${title}”.`}</p>;
-  if (!offered || !item || !bridge || !state) return null;
-  return (
-    <p className="action-help">
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        disabled={busy}
-        aria-label={`Forget “${title}”`}
-        onClick={() => {
-          setBusy(true);
-          setError(null);
-          bridge
-            .invoke({
-              type: "changeMemoryItem",
-              botId,
-              id: item.id,
-              text: null,
-              stamp: gatewayStamp(state.connection),
-            })
-            .then(
-              () => setForgot(true),
-              (failure: unknown) =>
-                setError(failure instanceof Error ? failure.message : String(failure)),
-            )
-            .finally(() => setBusy(false));
-        }}
-      >
-        Forget
-      </button>
-      {error && <span role="alert"> {error}</span>}
     </p>
   );
 }
@@ -595,13 +517,19 @@ function changedAlone(step: Step): boolean {
  * does to what the bot said it did and its Forget or Undo where it has one. With commands shown, the
  * run's line holds their rows instead, so each shows once. A remember or a schedule has its line
  * unless the engine recorded that it found the item already there (`existed: true`, kept since
- * schema 62), as Forget reads it.
+ * schema 62), as Forget reads it. A routine the engine's own line tells of (`RoutineMadeLine`) has
+ * that line alone.
  */
 export function ChangeLines({ run }: { run: Run }) {
   const env = useActionEnv();
+  const told = useContext(CardEnvContext)?.transcript.items.some(
+    (item) => item.routineMade !== undefined && item.routineMade.runId === run.id,
+  );
+  const alone = (step: Step) =>
+    changedAlone(step) && !(told && step.engineTool === "schedule_check_in");
   return (
     <>
-      {run.steps.filter(changedAlone).map((step) => {
+      {run.steps.filter(alone).map((step) => {
         const call = seen(callFromStep(step, run), env);
         const memory = step.engineTool === "remember" || step.engineTool === "forget";
         return (
@@ -611,6 +539,7 @@ export function ChangeLines({ run }: { run: Run }) {
             testId={memory ? "memory-line" : "change-line"}
             // How many others a draft is to comes last: never cut off.
             wraps={step.engineTool === "save_gmail_draft"}
+            holds={step.engineTool !== "schedule_check_in" || !!call.text}
           >
             {(open) =>
               open && (
@@ -618,7 +547,7 @@ export function ChangeLines({ run }: { run: Run }) {
                   <div className="skill-note">
                     {call.text && <p className="skill-note-text">{call.text}</p>}
                     <ForgotUndo call={call} env={env} />
-                    <ForgetMemory call={call} env={env} />
+                    <RememberedRow call={call} env={env} />
                   </div>
                 </div>
               )
@@ -670,7 +599,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
       <div className="step-body" data-view="readable">
         <MainChatButton call={call} env={env} />
         <ForgotUndo call={call} env={env} />
-        <ForgetMemory call={call} env={env} />
+        <RememberedRow call={call} env={env} />
         <StepFileLinks call={call} />
         <Readable call={call} env={env} />
       </div>
@@ -693,7 +622,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
     <div className="step-body">
       <MainChatButton call={call} env={env} />
       <ForgotUndo call={call} env={env} />
-      <ForgetMemory call={call} env={env} />
+      <RememberedRow call={call} env={env} />
       <div className="step-tools">
         <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>
           {tab("readable", RAW_WORDS.readable)}
@@ -1143,6 +1072,7 @@ export function RunLineView({
   runId,
   line,
   model,
+  reportedEffort,
   children,
   fold = false,
   single,
@@ -1150,6 +1080,7 @@ export function RunLineView({
   runId: string;
   line: RunLine;
   model: string | null;
+  reportedEffort?: string | null | undefined;
   /**
    * The run called a Clawtrate tool: the line is its fold, the actions and the time it worked in a
    * pill with the chevron (the count from the second action), opening to the run's actions.
@@ -1162,7 +1093,6 @@ export function RunLineView({
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
-  const record = recordOf(env, runId, model);
   const named = [
     line.label,
     actionWords.RUN_LINE.actions(line.actions),
@@ -1184,7 +1114,6 @@ export function RunLineView({
     <summary
       className="event-line tool-fold"
       data-single=""
-      title={record || undefined}
       aria-label={[`${row.object} · Clawtrate`, time, ...line.problems].filter(Boolean).join(" · ")}
     >
       <ClawtrateMark hidden />
@@ -1198,7 +1127,6 @@ export function RunLineView({
   ) : fold ? (
     <summary
       className="event-line tool-fold"
-      title={record || undefined}
       aria-label={[
         `${line.actions} ${line.actions === 1 ? "action" : "actions"}`,
         time,
@@ -1230,7 +1158,7 @@ export function RunLineView({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       {summary ?? (
-        <summary className="event-line" title={record || undefined} aria-label={named}>
+        <summary className="event-line" aria-label={named}>
           <span className="run-label">{line.label}</span>
           <span aria-hidden="true">·</span>
           <span className="run-count">
@@ -1252,21 +1180,33 @@ export function RunLineView({
         </summary>
       )}
       {children && <div className="run-actions">{children}</div>}
-      <RunRecord runId={runId} model={model} />
+      <RunRecord runId={runId} model={model} reportedEffort={reportedEffort} />
     </details>
   );
 }
 
-/** The model a run ran on, with the effort it asked for. */
-function recordOf(env: ActionEnv, runId: string, model: string | null) {
+/** Older transcripts keep the effort the task asked for separately. */
+function legacyRecordOf(env: ActionEnv, runId: string, model: string | null) {
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
   return model && actionWords.RUN_LINE.record(model, effort);
 }
 
 /** What an opened run line ends with: the run's model and effort, and its id to copy. */
-export function RunRecord({ runId, model }: { runId: string; model: string | null }) {
-  const record = recordOf(useActionEnv(), runId, model);
+export function RunRecord({
+  runId,
+  model,
+  reportedEffort,
+}: {
+  runId: string;
+  model: string | null;
+  reportedEffort?: string | null | undefined;
+}) {
+  const env = useActionEnv();
+  const record =
+    reportedEffort === undefined
+      ? legacyRecordOf(env, runId, model)
+      : [model, reportedEffort && `${reportedEffort} effort`].filter(Boolean).join(" · ");
   return (
     // The id is copied whole and kept on the line for what reads it, never drawn.
     <p className="run-record" data-run-id={runId}>

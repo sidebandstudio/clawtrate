@@ -5,7 +5,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
+import { teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
@@ -44,6 +46,7 @@ import {
   MAX_TASK_FILE_BYTES,
   reachesComputer,
   SAME_NAME_MAX,
+  type RoutineMade,
 } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
@@ -53,7 +56,7 @@ import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { namedFiles, type KnownFile, type SameName } from "../checkins/files.ts";
 import { copyFiles, FILE_NOT_HERE, newFiles, type NamedFile } from "./put.ts";
-import { chatNoteEvents } from "../turns/chat-note.ts";
+import { type ChatApproved, chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { chatPerson, NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { carried, chatOfTurn, forRoutine, speakerColumns, turnPerson } from "../turns/speaker.ts";
@@ -212,13 +215,18 @@ function shortestGap(schedule: Schedule): number | undefined {
   return gap === Infinity ? undefined : gap * 60_000;
 }
 
-/** How a line says when a check-in runs. */
+/**
+ * How a line says when a check-in runs, in the words of its card and of Routines. A cron expression
+ * they have no words for is said as written.
+ */
 function howOften(schedule: Schedule): string {
   if (schedule.kind === "once") return "once";
-  if (schedule.kind === "cron") return `on the cron schedule ${schedule.expression}`;
-  const minutes = schedule.ms / 60_000;
-  if (minutes % 60 !== 0) return `every ${minutes} minutes`;
-  return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
+  if (schedule.kind === "every") return everyWords(schedule.ms);
+  const said = cronWords(schedule.expression);
+  const zone = zoneCity(schedule.timeZone);
+  return said === null
+    ? `on the cron schedule ${schedule.expression} (${zone})`
+    : `${said} ${zone}`;
 }
 
 /** A check-in's name as its bot gives it, else one made from its text. */
@@ -650,6 +658,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         return { refused: "A started task names the turn that started it." };
       }
       if (source.status !== "running" || source.stopRequested) return { refused: TURN_STOPPED };
+      const why = teamRunRefusal(state, source.id, tool === "message_bot" ? botId : undefined);
+      if (why) return { refused: why };
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
     const handoff = command.payload.handoff;
@@ -716,7 +726,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const named = words(title);
     // A handoff carries the files the person gave the turn so far, from the record alone. The
     // caller cannot supply ids or extend another task's linked-task access.
-    const checked = checkedMessage(state, taskId, { text: body });
+    // Keep the indentation of a helper's brief. Validation above still refuses blank requests.
+    const checked = checkedMessage(state, taskId, { text: tool === "message_bot" ? text : body });
     if ("refused" in checked) return checked;
     const { files, left } =
       handoff !== undefined && source
@@ -763,6 +774,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
               ordinal: Number(message.payload.ordinal) + 1,
               chatOrdinal: nextOrdinal(state, parent.id),
               request: message.payload.speaker as Payload | undefined,
+              // Asked about first: nothing of the chat goes that the card didn't say.
+              ...(command.payload.chatApproved !== undefined && {
+                approved: command.payload.chatApproved as ChatApproved,
+              }),
             },
             newId,
           );
@@ -827,6 +842,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "A message names the turn that sent it." };
     }
     if (state.task(source.taskId)?.botId !== botId) return { refused: "That task is not yours." };
+    const stale = teamRunRefusal(state, source.id);
+    if (stale) return { refused: stale };
     if (target === undefined) return { refused: WRITE_REFUSED.gone };
     if (target.botId !== botId) return { refused: WRITE_REFUSED.otherBot };
     if (target.id === source.taskId) return { refused: WRITE_REFUSED.here };
@@ -882,6 +899,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const turn = state.runningTurn(task.id);
     if (turn?.worksOn !== undefined && turn.worksOn !== bot.worksOn)
       return { refused: MOVED_DURING_RUN };
+    const stale =
+      (turn && teamRunRefusal(state, turn.id)) ??
+      (target === "one-task" ? teamChatRefusal(state, task.id) : undefined);
+    if (stale) return { refused: stale };
     // The tasks its runs make are started by this one, and held to the same chain.
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
@@ -966,11 +987,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.` +
       (files.length === 0 ? "" : ` Uses ${filesText(files, inChat)}.`);
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
-    events.push({
-      kind: "message.sent",
-      taskId: task.id,
-      payload: { messageId: newId(), role: "system", text: line, status: "whole", ordinal },
-    });
+    const routineMade = {
+      checkInId: checkIn.id,
+      ...(turn && { turnId: turn.id }),
+      ...{ name: checkIn.name, schedule, text: body },
+      ...(checkIn.target === "new-task" && { newTask: true as const }),
+      firstRunAt: Number(checkIn.nextRunAt),
+    } satisfies RoutineMade;
+    const said = { messageId: newId(), role: "system", text: line, status: "whole", ordinal };
+    events.push({ kind: "message.sent", taskId: task.id, payload: { ...said, routineMade } });
     return { events, effects: [] };
   },
 

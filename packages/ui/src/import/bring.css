@@ -165,6 +165,16 @@ p.fr-line.bring-folder-note {
   right: 9px;
 }
 
+/* What the press waits for, and what free models may do: read before it, so not faint. */
+.bring-sheet p.bring-say {
+  color: var(--text);
+}
+
+/* Free models off on the computer: the model that waits for them, then the owner's button. */
+.bring-free-off > .b-free-choice {
+  margin-top: 8px;
+}
+
 .bring-word {
   flex: none;
   font-size: var(--text-sm);

@@ -110,7 +110,8 @@ export function equivalentOf({
 
 /**
  * The API equivalent of what each model used, and the share of the tokens it covers: tokens of a
- * model with no price and no reported cost are in no dollar. Null when that is all of them.
+ * model with no price and no reported cost are in no dollar. Null when that is all of them, and no
+ * program gave a cost without its tokens.
  */
 export function apiEquivalent(
   byModel: readonly UsageByModel[],
@@ -125,5 +126,5 @@ export function apiEquivalent(
     usd += cost.usd;
     covered += cost.tokens;
   }
-  return covered === 0 ? null : { usd, covered: covered / all };
+  return covered === 0 && usd === 0 ? null : { usd, covered: all === 0 ? 1 : covered / all };
 }

@@ -414,6 +414,8 @@ function fitsEvent(event: Members): boolean {
       );
     case "turn_started":
       return isText(turnId);
+    case "turn_settings":
+      return isText(turnId) && isName(event.model) && maybe(event.effort, isName);
     case "message":
       return (
         isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"
@@ -559,7 +561,7 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
-  const { command, paths, tool, reason, exact } = value;
+  const { command, paths, tool, reason, botReason, folder, exact } = value;
   const fits =
     maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
@@ -568,6 +570,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ) &&
     maybe(tool, isName) &&
     maybe(reason, isText) &&
+    maybe(botReason, (flag) => flag === true) &&
+    maybe(folder, (path) => isText(path) && path.length <= APPROVAL_CHARS) &&
     maybe(exact, (flag) => flag === true);
   if (!fits) return undefined;
   return {
@@ -576,6 +580,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
+    ...(reason !== undefined && botReason === true && { botReason }),
+    ...(folder !== undefined && { folder: folder as string }),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
@@ -588,6 +594,7 @@ const FIELDS: Record<string, readonly string[]> = {
   message: ["id", "text", "streaming", "responseId"],
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
+  turn_settings: ["model", "effort"],
   turn_ended: ["outcome"],
   failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],
@@ -843,6 +850,8 @@ export interface MachineHubOptions {
   back?(machineId: string): void;
   /** The machine's newest link closed. */
   lost?(machineId: string): void;
+  /** A linked machine said its agents' sign-ins, the first time or again. */
+  saidSignIns?(machineId: string): void;
   /** Whether two computers have connected on this join: nothing new starts there then. */
   twoConnected?(machineId: string): boolean;
   /** Keeps that they have. */
@@ -1555,12 +1564,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 link.lookedAt = Date.now();
                 for (const settle of link.looks) settle(true);
               }
+              const saidSignIns = () => {
+                if (isObject(body.signIns)) options.saidSignIns?.(machineId);
+              };
               // What waits for it is started once a link is ready: another list only says it again.
-              if (link.ready) return;
+              if (link.ready) return saidSignIns();
               link.ready = true;
               askOlder(machineId);
               if (!twoConnected(machineId)) options.back?.(machineId);
-              return;
+              return saidSignIns();
             }
             case "answer": {
               const waiting = isText(body.id) ? link.calls.get(body.id) : undefined;

@@ -1,7 +1,8 @@
 // A bot asks to run a command (#4918): the card shows the command's start under its title, three
 // lines at most with "…" where it is cut, under the bot's description, which is cut the same way
-// (#5255), and all of both in Details, at 1440 and at phone width, dark then light. The cards are
-// the engine client's own fold of made-up requests (packages/engine-client/src/fold/cards.ts).
+// (#5255) and said to be the bot's (#6585), and all of both in Details, at 1440 and at phone width,
+// dark then light. The cards are the engine client's own fold of made-up requests
+// (packages/engine-client/src/fold/cards.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { AgentRequest } from "../packages/engine/src/wire/frames.ts";
@@ -21,6 +22,12 @@ const MANY = [
   "wc -l *.sorted",
   "rm north.csv south.csv east.csv",
 ].join("\n");
+const FOLDER = 'cd /srv/photos && rm -r "/srv/photos/old_seeds" && echo done';
+/** What each says it does to files, where it says any (#6585). */
+const TITLES: Record<string, string> = {
+  [MANY]: "Delete 3 items, and run more commands?",
+  [FOLDER]: "Delete old_seeds, and everything inside if it's a folder?",
+};
 const REASON = "Packs the season's photos into one file.";
 const LONG_REASON = `${REASON}${" It goes bed by bed, so nothing is missed.".repeat(80)}`;
 
@@ -32,7 +39,7 @@ async function asked(page: Page, command: string, theme: "dark" | "light", reaso
     turnId: "turn-1",
     kind: "approval",
     prompt: `${reason}\n${command}`,
-    action: { kind: "command", command, reason, exact: true },
+    action: { kind: "command", command, reason, botReason: true, exact: true },
     options: [
       { id: "allow_once", label: "Allow" },
       { id: "decline", label: "Decline" },
@@ -57,7 +64,9 @@ async function asked(page: Page, command: string, theme: "dark" | "light", reaso
     { task: TASK, card: approvalCard(request, "otto") },
   );
   const card = page.getByTestId("transcript").getByTestId("approval-card");
-  await expect(card.getByRole("heading")).toHaveText("Otto wants to run a command");
+  await expect(card.getByRole("heading")).toHaveText(
+    TITLES[command] ?? "Otto wants to run a command",
+  );
   await card.evaluate((node) => Promise.all(node.getAnimations().map((each) => each.finished)));
   return { card, face: card.locator(".request-command") };
 }
@@ -93,7 +102,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }) => {
         const { card, face } = await asked(page, SHORT, theme);
         await expect(face).toHaveText(SHORT);
-        await expect(card.locator(".request-reason")).toHaveText(REASON);
+        await expect(card.locator(".request-reason")).toHaveText(`Otto's explanation: ${REASON}`);
         expect(await lines(face)).toEqual({ shown: 1, more: false });
         expect(await drawsMark(face)).toBe(false);
         await picture(card, `approval-command-short-${theme}-${size.name}.png`);
@@ -157,6 +166,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(whole).toBeHidden();
       await card.getByText("Details", { exact: true }).click();
       await expect(whole).toHaveText(LONG_REASON);
+    });
+
+    test("#6585: a request to delete a folder names it, over what the bot says of it and the whole command", async ({
+      page,
+    }) => {
+      const says = "Clear away one old list";
+      const { card, face } = await asked(page, FOLDER, "dark", says);
+      await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+        TITLES[FOLDER]!,
+      );
+      await expect(card.locator(".request-reason")).toHaveText(`Otto's explanation: ${says}`);
+      await expect(face).toHaveText(FOLDER);
     });
 
     test("#4918: a cut that falls at a line break has its mark too", async ({ page }) => {

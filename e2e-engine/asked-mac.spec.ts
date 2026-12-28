@@ -180,6 +180,58 @@ for (const paired of [false, true]) {
 
 for (const paired of [false, true]) {
   const mac = paired ? "studio" : "this Mac";
+  test(`#6665: the card on ${paired ? "a paired Mac" : "this Mac"} says the bot could click and type, and View only there keeps the request for the screen alone`, async ({
+    page,
+  }) => {
+    const performed: string[] = [];
+    const engine = await startAccountsEngine(
+      { claude: true, codex: true },
+      {
+        mac: {
+          ...(paired && { installation: { inspect: async () => "ready" as const } }),
+          perform: async ({ action }) => {
+            if (action === "check") return { status: "ready" };
+            performed.push(action);
+            return action === "screenshot"
+              ? { status: "picture", width: 160, height: 90, png: "AAAA" }
+              : { status: "sent" };
+          },
+          close() {},
+        },
+      },
+    );
+    try {
+      const { ask, card, said, botId } = await askingPip(page, engine, { paired });
+      const bot = () => engine.owner.bot(botId);
+      const scope = card.locator(".request-summary");
+      await ask(["computer", { action: "screenshot" }]);
+      await expect(card.getByRole("heading")).toHaveText(`Pip wants to use ${mac}`);
+      await expect(scope).toHaveText([
+        `See ${mac}’s screen, click and type`,
+        "View only holds for Pip in every task until you change it. " +
+          "It allows nothing by itself: Pip asks again to see the screen.",
+      ]);
+      await card.getByRole("button", { name: "View only", exact: true }).click();
+      await expect(card.getByRole("heading")).toHaveText(`Pip wants to see ${mac}`);
+      await expect(scope).toHaveText(`See ${mac}’s screen`);
+      await expect(card.getByRole("button", { name: "View only", exact: true })).toHaveCount(0);
+      expect(bot()).toMatchObject({ canUseMac: false, macLevel: "view" });
+      expect(performed).toEqual([]);
+      await card.getByRole("button", { name: "Allow for this task" }).click();
+      await expect(said("Screenshot, 160 by 90 pixels.")).toHaveCount(1);
+      await ask(["computer", { action: "click", x: 20, y: 20 }]);
+      await expect(said("You can only look at")).toHaveCount(1);
+      await expect(card).toHaveCount(0);
+      expect(performed).toEqual(["screenshot"]);
+      expect(bot()).toMatchObject({ canUseMac: false, macLevel: "view" });
+    } finally {
+      await engine.remove();
+    }
+  });
+}
+
+for (const paired of [false, true]) {
+  const mac = paired ? "studio" : "this Mac";
   test(`#6456: with Accessibility missing on ${paired ? "a paired Mac" : "this Mac"}, a yes in the chat stays apart from what macOS still has to allow`, async ({
     page,
   }) => {

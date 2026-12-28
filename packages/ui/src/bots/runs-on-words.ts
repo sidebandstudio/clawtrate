@@ -3,7 +3,15 @@
 // program and the name a person gave it ("Claude Code · Work", `providerName`), with its plan in the
 // grey line; the iPhone by the plan a person pays for ("Your Claude plan · Work", `subscriptionName`).
 
-import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
+import type {
+  Bot,
+  BotBinding,
+  ClawtrateState,
+  GatewayAccount,
+  JobsOn,
+  ProviderLimit,
+  Task,
+} from "@clawtrate/core";
 import {
   DEFAULT_NAME,
   ownPart,
@@ -16,6 +24,7 @@ import { clockTime, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
+  ownSignedOut,
   PLAN_SERVICES,
   PROVIDER_ROW_WORDS as R,
   stateWord,
@@ -25,8 +34,19 @@ import {
 export const RUNS_ON_WORDS = {
   row: "Runs on",
   sheetTitle: (bot: string) => `${bot} runs on`,
-  moves: (bot: string) =>
-    `${bot} moves from its next task. A task that's running finishes where it started.`,
+  /** `kept`: what waits runs as it was sent (`waitsAsSent`). Unless it does, nothing is said of it. */
+  moves: (bot: string, kept: boolean) =>
+    kept
+      ? `${bot} moves from your next message. Messages you already sent finish where they started.`
+      : `${bot} moves from its next run. A run that's going finishes where it started.`,
+  /** Before a switch, in a chat with something said in it. */
+  nextHere: (name: string) =>
+    `Your next message in this chat uses ${name}. The conversation so far goes along.`,
+  changeTitle: (name: string) => `Change to ${name}?`,
+  change: "Change",
+  /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
+  startsOn: (agent: string) => `${agent} · Model`,
+  move: "Move",
   /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",
@@ -38,6 +58,12 @@ export const RUNS_ON_WORDS = {
   remove: "Remove",
   removeAsk: "Remove…",
   removeTitle: (name: string) => `Remove ${name}?`,
+  /**
+   * Asked before a subscription is removed, on an engine that keeps what waits as it was sent
+   * (`waitsAsSent`): the rule, since a chat that isn't open may have a message this app hasn't seen.
+   */
+  waitingAsks:
+    "If a message is waiting for this subscription, the chat will ask before sending it with another one.",
   /** Asked before a subscription is removed: what it leaves on the machine its folder is on. */
   keepsFolders: (machine: string) =>
     `Clawtrate keeps folders that may contain your files. Sign-in data may stay on ${machine}.`,
@@ -92,6 +118,14 @@ export const RUNS_ON_WORDS = {
   /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
     `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
+  /** The same while a job still runs on the one removed. */
+  newWorkTo: (bots: readonly string[], to: string) =>
+    `New work for ${namesInLine(bots)} goes to ${to}.`,
+  /** "Moss's main task and task “Plan” keep running on Codex · Work until they end." */
+  keepsRunning: (bot: string, tasks: readonly JobTask[], subscription: string) =>
+    `${bot}'s ${namesInLine(tasks.map((task) => (task.isMain ? "main task" : `task “${task.title}”`)))} ${
+      tasks.length === 1 ? "keeps" : "keep"
+    } running on ${subscription} until ${tasks.length === 1 ? "it ends" : "they end"}.`,
   done: "Done",
   noSubscriptions: "No subscriptions yet.",
   /** The row under the list that opens the page adding a named subscription. */
@@ -107,6 +141,40 @@ export const RUNS_ON_WORDS = {
   nameEmpty: "Give it a name.",
   nameLong: (max: number) => `Up to ${max} characters.`,
 } as const;
+
+type JobTask = Pick<Task, "key" | "isMain" | "title">;
+
+/** Of a bot's `tasks`, those that run on one of its `jobsOn`. */
+export const jobsThere = <T extends JobTask>(tasks: readonly T[], on: JobsOn | undefined): T[] =>
+  on === undefined ? [] : tasks.filter((task) => on.tasks.includes(task.key));
+
+/**
+ * Of a bot's `tasks`, those still running on another subscription than `account`, the one its new
+ * work goes to: "Main task still running on Codex · Work (removed)". Null for none.
+ */
+export function stillRunning(
+  jobsOn: Bot["jobsOn"],
+  tasks: readonly JobTask[],
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): string | null {
+  const jobs = new Map<string, JobTask[]>();
+  for (const on of jobsOn ?? []) {
+    if (on.id === account.subscription) continue;
+    const { removed } = on;
+    const there = accounts.find((each) => each.subscription === on.id);
+    const name = removed
+      ? `${titled(ENGINE_AGENT_NAMES[removed.agent] ?? removed.agent, removed.name)} (removed)`
+      : there && providerName(there, accounts);
+    const here = jobsThere(tasks, on);
+    if (name && here.length > 0) jobs.set(name, [...(jobs.get(name) ?? []), ...here]);
+  }
+  const lines = [...jobs].map(([name, [first, ...more]]) => {
+    const what = first!.isMain ? "Main task" : `“${first!.title}”`;
+    return `${more.length > 0 ? `${more.length + 1} tasks` : what} still running on ${name}`;
+  });
+  return lines.length === 0 ? null : lines.join(" · ");
+}
 
 /** "Marlow, Otto"; past three, "Marlow, Otto, Pip and 2 more"; "None yet" for none. */
 export function botNames(names: readonly string[]): string {
@@ -227,6 +295,23 @@ export function programNames(accounts: readonly GatewayAccount[]) {
   };
 }
 
+/**
+ * What a switch to `name` does in the chat `chat`, said before it. Null in one with nothing said yet,
+ * where nothing goes along, and beside a run an older engine puts the next message into.
+ */
+export function nextHereLine(
+  { transcripts, connection }: Pick<ClawtrateState, "transcripts" | "connection">,
+  chat: string | undefined,
+  name: string,
+): string | null {
+  const said = chat === undefined ? undefined : transcripts[chat];
+  if (!said?.items.length) return null;
+  const joins =
+    connection.waitsAsSent !== true &&
+    said.runs.some(({ state }) => ["running", "waiting", "stopping"].includes(state));
+  return joins ? null : RUNS_ON_WORDS.nextHere(name);
+}
+
 /** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */
 export function providerPlan(account: GatewayAccount): string | null {
   const plan = planWord(account);
@@ -325,10 +410,7 @@ export function usedUpOf(
 export function canStartOn(account: GatewayAccount, now: number): boolean {
   const usedUp =
     account.out !== undefined && (account.out.until === null || account.out.until > now);
-  const ownOut =
-    account.ownSignIn === "not-found" ||
-    (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
-  return !usedUp && !signedOut(account) && !ownOut && !account.homeChanged;
+  return !usedUp && !signedOut(account) && !ownSignedOut(account) && !account.homeChanged;
 }
 
 /**

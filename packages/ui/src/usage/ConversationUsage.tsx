@@ -4,7 +4,13 @@
 // limit. Each is a warning: none says a run or a send was stopped, held or
 // refused. A system notification waits for the notifications design.
 
-import { BUDGET_WARN_PERCENT, LIMIT_NOTE_PERCENT, type Bot } from "@clawtrate/core";
+import {
+  BUDGET_WARN_PERCENT,
+  LIMIT_NOTE_PERCENT,
+  type Bot,
+  type LimitWindow,
+  type ProviderLimit,
+} from "@clawtrate/core";
 import { memo, useState } from "react";
 import { providerName } from "../bots/runs-on-words.ts";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
@@ -49,34 +55,38 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
   // Each closed note's window and the figure it was closed at.
   const [closed, setClosed] = useState<ReadonlyMap<string, number>>(new Map());
   const own = budgetOf(usage, bot.id, now);
-  const provider = bindings.find((each) => each.botId === bot.id)?.provider ?? providerOf(bot);
+  const binding = bindings.find((each) => each.botId === bot.id);
+  const provider = binding?.provider ?? providerOf(bot);
+  // On the engine, only the subscription this bot's next message uses. The limits are of those on
+  // the engine's computer: a bot on another machine, or with none chosen, uses none of them.
+  const uses = bot.worksOn || bot.needsSubscription ? undefined : binding?.account;
   const limits = usage?.limits;
+  // Every subscription's, so a closed note is still closed after the bot moves away and back.
   const near =
-    provider && limits?.status === "ok"
-      ? limits.providers
-          .filter((each) => each.provider === provider)
-          .flatMap((each) =>
-            each.windows
-              .filter((window) => window.usedPercent >= LIMIT_NOTE_PERCENT)
-              .map((window) => ({ provider: each, window })),
-          )
+    limits?.status === "ok"
+      ? limits.providers.flatMap((each) =>
+          each.windows
+            .filter((window) => window.usedPercent >= LIMIT_NOTE_PERCENT)
+            .map((window) => ({ provider: each, window })),
+        )
       : [];
-  const windowKey = (provider: string, label: string, resetAt: number | null) =>
-    JSON.stringify([provider, label, resetAt]);
+  // On the engine, one subscription's window: another of the same agent can reset at the same time.
+  const windowKey = (each: ProviderLimit, { label, resetAt }: LimitWindow) =>
+    JSON.stringify([each.account ?? each.provider, label, resetAt]);
   // Closed until the figure changes, and only for the windows reported now.
   const kept = stillClosed(
     closed,
     new Map(
-      near.map(({ provider: each, window }) => [
-        windowKey(each.provider, window.label, window.resetAt),
-        window.usedPercent,
-      ]),
+      near.map(({ provider: each, window }) => [windowKey(each, window), window.usedPercent]),
     ),
   );
   if (kept !== closed) setClosed(kept);
   const notes = near
+    .filter(({ provider: each }) =>
+      each.account === undefined ? each.provider === provider : each.account === uses,
+    )
     .map(({ provider: each, window }) => {
-      const key = windowKey(each.provider, window.label, window.resetAt);
+      const key = windowKey(each, window);
       // The window in the app's words ("its weekly limit"), never the gateway's label.
       const account = accounts.find((one) => one.id === each.account);
       const words = limitNoteWords(

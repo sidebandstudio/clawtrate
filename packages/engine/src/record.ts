@@ -4,6 +4,8 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { shellApps } from "./apps/apps.ts";
+import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
@@ -30,6 +32,7 @@ import * as access from "./connections/log.ts";
 import {
   bindConnectionSubject,
   connectionHash,
+  draftAccessEnded,
   localPerson,
   LOCAL_PERSON,
   shellConnections,
@@ -46,6 +49,7 @@ import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
@@ -144,7 +148,8 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
-    row.refused_kind === "week-limit"
+    row.refused_kind === "week-limit" ||
+    row.refused_kind === "app-record-changed"
       ? row.refused_kind
       : null,
   refusedDetail:
@@ -166,6 +171,8 @@ export type MarkTurn = (
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
+  readonly movingBots = new Set<string>();
   /** Only while a send call lives. No connection or device identity on the card or in its answer. */
   readonly pendingMail = new Map<
     string,
@@ -177,6 +184,11 @@ export class EngineRecord {
       /** Ends the call's wait once the record closed its card: see `googleAccounts`. */
       stop?: () => void;
     }
+  >();
+  /** The bot and account of each draft whose card a live call waits on, by its request's id. */
+  readonly pendingDrafts = new Map<
+    string,
+    { turnId: string; botId: string; connectionId: string }
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
@@ -347,7 +359,7 @@ export class EngineRecord {
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false): Shell {
+  shell(at = Date.now(), computer = false, apps = false): Shell {
     return transaction(
       this.#db,
       () => ({
@@ -374,6 +386,7 @@ export class EngineRecord {
           ),
         ),
         botTeams: shellBotTeams(this.#db),
+        ...(apps && { apps: shellApps(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -392,6 +405,12 @@ export class EngineRecord {
           transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
+  }
+
+  /** A read of apps (`apps/reads.ts`), which goes by who asks. */
+  readApp(kind: string, payload: Payload, who: AppReadFor): ReturnType<Reader> {
+    const db = this.#db;
+    return transaction(db, () => readApp(db, this.#state(db), kind, payload, who), "DEFERRED");
   }
 
   // These marks never enter the events or receipts that another device can follow.
@@ -619,7 +638,8 @@ export class EngineRecord {
   /**
    * Whether a turn is running or queued that an engine's restart would stop. Not one that only asks
    * a question, which a restart keeps open, nor one queued for a linked computer, which goes there
-   * after it. One with an approval or an email card open counts: a restart closes those. `but`: a
+   * after it, nor one that asks where to go (`turn.held`), which a restart leaves asking. One with
+   * an approval or an email card open counts: a restart closes those. `but`: a
    * turn left out, for whether another one is.
    */
   turnsRunning(but = ""): boolean {
@@ -627,7 +647,8 @@ export class EngineRecord {
       this.#db
         .prepare(
           `SELECT 1 FROM turns WHERE status IN ('queued', 'running') AND id <> ?
-             AND NOT (status = 'queued' AND works_on IS NOT NULL)
+             AND NOT (status = 'queued' AND (works_on IS NOT NULL
+               OR EXISTS (SELECT 1 FROM meta WHERE key = 'asks-turn:' || turns.id)))
              AND NOT (
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
                  AND kind = 'question')
@@ -1013,6 +1034,11 @@ export class EngineRecord {
     this.#retries.add(timer);
   }
 
+  /** Whether its database can still be read: not once `close` was called. */
+  get isOpen(): boolean {
+    return this.#db.isOpen;
+  }
+
   /** Stops the worker, without waiting for a handler in flight, then closes the database. */
   close(): void {
     this.#accessExpiry.close();
@@ -1024,7 +1050,14 @@ export class EngineRecord {
 
   /** The rows of `db` to read, with what only a running engine knows. */
   #state(db: DatabaseSync): StateView {
-    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere);
+    return stateView(
+      db,
+      this.#botsRoot,
+      this.pendingMail,
+      this.modelsThere,
+      this.pendingDrafts,
+      this.movingBots,
+    );
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
@@ -1042,7 +1075,10 @@ export class EngineRecord {
 
   #write(command: Command): { result: CommitResult; queued: boolean } {
     const db = this.#db;
-    const fingerprint = connectionHash(command.kind, command.payload);
+    const fingerprint =
+      command.kind === "checkin.confirmTeam"
+        ? teamCreateHash(command)
+        : connectionHash(command.kind, command.payload);
     const reserved = db
       .prepare(
         `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, connection_hash)
@@ -1134,6 +1170,11 @@ export class EngineRecord {
       events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
     }
     events.push(...accountsClosedOn(state, cards).map((event) => this.#append(command, event)));
+    // Whatever ended a bot's access to save drafts closes the cards that wait on it, in the same
+    // commit: no yes is taken from here, whatever is granted later. One answered already is not open.
+    events.push(
+      ...state.draftsWithoutAccess().map((card) => this.#append(command, draftAccessEnded(card))),
+    );
     // An email's card that ended without its email going keeps no files, in the same commit.
     events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
@@ -1186,7 +1227,7 @@ export class EngineRecord {
         String(command.payload.removedBy ?? "owner"),
       );
     if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
-    project(this.#db, stored);
+    project(this.#db, stored, event.beside ?? {});
     return stored;
   }
 

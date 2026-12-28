@@ -30,6 +30,8 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 const MINUTE = 60_000;
 const START = NOW.getTime() - 30 * MINUTE;
 const NAME = "Real estate";
+/** What the sidebar calls its chat. */
+const CHAT_NAME = "Otto, Marlow and Pip";
 /** The tasks Otto's messages opened. */
 const MARLOW_TASK = "agent:marlow:nearby-sales";
 const PIP_TASK = "agent:pip:tour-times";
@@ -342,7 +344,7 @@ test.describe("the team’s earlier conversation in the sidebar", () => {
     await open(page, "stopped");
     const shared = "agent:otto:shared";
     const row = (key: string) => page.locator(`[data-testid="task"][data-key="${key}"]`);
-    await expect(row(TASK).locator(".task-title")).toHaveText(NAME);
+    await expect(row(TASK).locator(".task-title")).toHaveText(CHAT_NAME);
     await page.evaluate(
       ({ key, shared }) => {
         const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -378,7 +380,7 @@ test.describe("the team’s earlier conversation in the sidebar", () => {
       [TASK, "Through the lead"],
       [shared, "Team chat"],
     ] as const) {
-      const label = `${route} · ${NAME}`;
+      const label = `${route} · ${CHAT_NAME}`;
       await expect(row(key).locator(".task-title")).toHaveText(label);
       await expect(row(key)).toHaveAccessibleName(label);
     }
@@ -549,7 +551,7 @@ test.describe("a bot team's chat", () => {
     await tasks.getByRole("button", { name: /^Weekly backup check/ }).click();
     await expect(heading(page)).toHaveCount(0);
     await expect(page.locator(".title-pill")).toContainText("Weekly backup check");
-    await tasks.getByRole("button", { name: /^Real estate/ }).click();
+    await tasks.getByRole("button", { name: new RegExp(`^${CHAT_NAME}`) }).click();
     await expect(heading(page)).toBeVisible();
   });
 

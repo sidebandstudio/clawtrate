@@ -267,7 +267,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const [action, title] of [
       [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change plan.md"],
-      [{ kind: "command", command: COMMAND }, "Otto wants to run a command"],
+      [{ kind: "command", command: COMMAND }, "Run cat AGENTS.md?"],
       [undefined, "Otto asks for approval"],
     ] satisfies [RequestAction | undefined, string][]) {
       test(`F-721 the approval line above the composer for ${action?.kind ?? "an unknown action"}`, async ({
@@ -482,7 +482,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(card, `approval-engine-connector-dark-${size.name}.png`);
     });
 
-    test("#3705: after Always allow the card is one line that says what the bot now does, with Rules", async ({
+    test("#3705: after Always allow the card is one line that says what was allowed, with Rules", async ({
       page,
     }) => {
       const held = record(false);
@@ -494,7 +494,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await turnIs(page, held);
       const line = transcript(page).getByTestId("approval-card");
       await expect(line).toHaveText(
-        `Always allowed. Otto runs ${EXACT.command} without asking. Rules`,
+        `Otto was allowed to run ${EXACT.command} without asking. Rules`,
       );
       await expect(line.getByRole("button", { name: "Rules" })).toBeVisible();
       await picture(line, `approval-engine-always-dark-${size.name}.png`);
@@ -540,16 +540,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       const card = transcript(page).getByTestId("approval-card");
-      const info = card.getByRole("button", { name: "About installing Clawtrate" });
+      const info = card.getByRole("button", { name: "About this access" });
       for (const mac of ["this Mac", "Studio Mac"]) {
         const where = mac === "this Mac" ? "local" : "paired";
         if (where === "paired") await pairedMac(page);
         await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
+        // Said with the "i" closed: what it could do, and that a yes installs the app there.
+        await expect(card.locator(".request-summary")).toHaveText([
+          `See ${mac}’s screen, click and type`,
+          `Allow installs Clawtrate on ${mac}.`,
+        ]);
         await expect(card.getByRole("note")).toHaveCount(0);
         await picture(card, `mac-${where}-install-dark-${size.name}.png`);
         await info.click();
         await expect(card.getByRole("note")).toHaveText(
-          `Allowing access also installs Clawtrate on ${mac}. It runs without opening a window.`,
+          "Clawtrate runs without opening a window. Allow for this run ends when Otto is done. " +
+            "Allow for this task and Always allow last until you turn them off in " +
+            "Settings › Computer use.",
         );
         await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
         await page.keyboard.press("Escape");
@@ -559,7 +566,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("button")).toHaveCount(0);
       await pairedMac(page, "manager", "A".repeat(100));
       await info.click();
-      await expect(card.getByRole("note")).toContainText("A".repeat(100));
+      await expect(card.getByRole("note")).toBeVisible();
+      await expect(card.locator(".request-summary").last()).toContainText("A".repeat(100));
       expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await page.keyboard.press("Escape");
       await pairedMac(page);
@@ -712,7 +720,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await show({});
         await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
         await expect(card).toContainText(
-          `Otto can already use ${mac}. Allow installs Clawtrate on it again.`,
+          `Otto can already see ${mac}’s screen, click and type. Allow installs Clawtrate on it again.`,
         );
         await expect(card.locator(".request-actions button")).toHaveText(["Allow", "Stop"]);
         await picture(card, `mac-${where}-reinstall-dark-${size.name}.png`);
@@ -816,7 +824,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await turnIs(page, held);
         const card = transcript(page).getByTestId("approval-card");
         await expect(card.getByRole("heading")).toHaveText(prompt);
-        await expect(card.getByRole("button")).toHaveText(
+        await expect(card.locator(".request-actions button")).toHaveText(
           consent
             ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
             : ["Open System Settings"],
@@ -830,7 +838,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card.getByRole("heading")).toHaveText(
           consent ? "Otto wants to use Studio Mac" : prompt,
         );
-        await expect(card.getByRole("button")).toHaveText(
+        if (consent)
+          await expect(card.locator(".request-summary")).toHaveText(
+            "See Studio Mac’s screen, click and type",
+          );
+        await expect(card.locator(".request-actions button")).toHaveText(
           consent
             ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
             : ["Open Settings on Studio Mac"],
@@ -862,7 +874,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             },
           }));
         });
-        await card.getByRole("button").first().press("Enter");
+        await card.locator(".request-actions button").first().press("Enter");
         await expect
           .poll(() =>
             page.evaluate(() =>
@@ -896,7 +908,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         answer: null,
         action: { kind: "access" as const, macBlocked },
         options: [
-          { id: "allow_once", label: "Check again" },
+          { id: "check_again", label: "Check again" },
           { id: "decline", label: "Not now" },
         ],
       });
@@ -919,6 +931,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("heading")).toHaveText("This Mac is locked");
       await expect(line).toHaveText("Unlock it, then check again.");
       await picture(card, `mac-local-locked-dark-${size.name}.png`);
+
+      // #6631: going to the request puts the keyboard on Check again, not on the "i" before it.
+      await page.keyboard.press("ControlOrMeta+j");
+      await expect(check).toBeFocused();
+      // On the Mac itself a lost connection is said too, and coming back checks nothing.
+      await connection({ status: "reconnecting" });
+      await expect(line).toHaveText(
+        "Clawtrate isn't connected, so this shows the last it found on this Mac.",
+      );
+      await expect(check).toBeDisabled();
+      await picture(card, `mac-local-locked-away-dark-${size.name}.png`);
+      await connection({ status: "connected" });
+      await expect(line).toHaveText("Unlock it, then check again.");
 
       await pairedMac(page);
       for (const [block, title, does] of [
@@ -964,7 +989,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // Installing the app is never said to be the last step.
       await expect(card.getByRole("note")).toHaveText(
         "Otto's request waits here. Check again only looks at Studio Mac and allows nothing. " +
-          "macOS may then ask there for Accessibility and Screen Recording, and Otto may need your OK.",
+          "macOS may then ask there for Accessibility and Screen Recording. " +
+          "If Otto still needs your OK, it asks separately.",
       );
       await picture(card, `mac-paired-absent-info-dark-${size.name}.png`);
       await page.keyboard.press("Escape");
@@ -1000,7 +1026,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .toMatchObject([{ approvalId: "turn-1:absent", decision: "allow-once" }]);
       await turnIs(page, {
         ...held,
-        requests: [{ ...absent, status: "answered", answer: { optionId: "allow_once" } }],
+        requests: [{ ...absent, status: "answered", answer: { optionId: "check_again" } }],
       });
       const settled = transcript(page).getByText(
         "Clawtrate wasn't installed on Studio Mac when Otto asked to use it.",

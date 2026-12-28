@@ -102,7 +102,7 @@ describe("memory provenance", () => {
     // The first look at a file: whatever it holds was there before anyone recorded it.
     rows.seen("bot/a/MEMORY.md", "- Likes tea.\n", 1000, { source: PLANNER, at: 5000 });
     expect([...rows.kept("bot/a/MEMORY.md")]).toEqual([
-      ["Likes tea.", { source: { by: "earlier" }, updatedAt: 1000 }],
+      ["Likes tea.", { source: { by: "earlier" }, updatedAt: 1000, entryId: expect.any(String) }],
     ]);
     // A new item is its saver's; the one there keeps its own.
     rows.seen("bot/a/MEMORY.md", "- Likes tea.\n- Runs on Fridays.\n", 2000, {
@@ -111,7 +111,7 @@ describe("memory provenance", () => {
     });
     // An item changed is a new item, the old one gone; with no saver, it is earlier.
     rows.seen("bot/a/MEMORY.md", "- Likes green tea.\n- Runs on Fridays.\n", 3000);
-    expect(Object.fromEntries(rows.kept("bot/a/MEMORY.md"))).toEqual({
+    expect(Object.fromEntries(rows.kept("bot/a/MEMORY.md"))).toMatchObject({
       "Likes green tea.": { source: { by: "earlier" }, updatedAt: 3000 },
       "Runs on Fridays.": { source: PLANNER, updatedAt: 6000 },
     });
@@ -595,6 +595,8 @@ describe("the archive of what a bot forgot", () => {
     seeMemory(place, id, TASK, { source: { ...PLANNER, botId: id }, at: 1000 });
     const before = listMemory(place, id).items;
     expect(before[1]).toMatchObject({ source: { by: "bot", turnId: "turn-1" }, updatedAt: 1000 });
+    // As the next turn begins.
+    seeMemory(place, id, TASK);
     for (const note of [before[1]!, before[2]!]) {
       forget(place, id, TASK, "bot", note.text, { ...READER, botId: id }, 2000);
       expect(readFileSync(file, "utf8")).toBe(first + (note === before[1] ? last : link));
@@ -633,11 +635,11 @@ describe("the archive of what a bot forgot", () => {
       };
       reset();
       // As it is listed, as its file has it, and by its id.
-      const listed = listMemory(place, id).items.find((each) => each.text.includes("\n"))!;
-      for (const named of [listed.text, "Oak shelf.\r\n  Left side.", listed.id]) {
-        expect(forget(place, id, TASK, "bot", named, by, 2000)?.text).toBe(
-          "Oak shelf.\nLeft side.",
-        );
+      const listed = () => listMemory(place, id).items.find((each) => each.text.includes("\n"))!;
+      for (const named of [listed().text, "Oak shelf.\r\n  Left side.", null]) {
+        // Written again it is another item, with an id of its own (#6687).
+        const name = named ?? listed().id;
+        expect(forget(place, id, TASK, "bot", name, by, 2000)?.text).toBe("Oak shelf.\nLeft side.");
         expect(read()).toBe(`${one}\n`);
         reset();
       }
@@ -994,6 +996,8 @@ describe("the archive of what a bot forgot", () => {
     remember(place, id, TASK, "personal", "Lives in Lisbon.", saver, 1000);
     remember(place, id, TASK, "bot", "Keeps a weekly plan.", saver, 1000);
     remember(place, id, TASK, "task", "Draft the cover letter.", saver, 1000);
+    // As the next turn begins.
+    seeMemory(place, id, TASK);
     const before = listMemory(place, id).items;
     for (const [scope, text] of [
       ["personal", "Lives in Lisbon."],
@@ -1580,7 +1584,9 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
       2000,
     );
     const listed = listMemory(place, id).items[0]!;
-    editItem(place, id, listed.id, "[Tickets](https://example.com/autumn)", 3000, listed.revision);
+    editItem(place, id, listed.id, "[Tickets](https://example.com/autumn)", 3000, {
+      revision: listed.revision!,
+    });
     const before = readFileSync(file, "utf8");
     expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Tickets" });
     expect(() => undo(place, id, receipt, 4000)).toThrow(
@@ -1598,7 +1604,7 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
       const receipt = correct(place, id, "bot", "Go by train.", link, "turn-2", 2000);
       const edit = (text: string, at: number) => {
         const listed = listMemory(place, id).items[0]!;
-        return editItem(place, id, listed.id, text, at, listed.revision);
+        return editItem(place, id, listed.id, text, at, { revision: listed.revision! });
       };
       const before = readFileSync(file, "utf8");
       const archive = join(botsRoot, id, "archive/memory.md");

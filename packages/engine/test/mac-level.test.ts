@@ -2,6 +2,7 @@
 // engine, its socket and its tools; the agent program and the Mac are stand-ins.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
@@ -680,6 +681,98 @@ describe("#4657: the engine's rules for View only", () => {
         ok: false,
       });
     expect(await e.now()).toEqual([false, "control"]);
+  });
+});
+
+describe("#6665: View only, chosen while the bot's card for control is open", () => {
+  /** A picture asked for, its card for control, and the one that takes its place on View only. */
+  const narrowed = async () => {
+    const host = mac();
+    const e = await engineOn(host);
+    const work = await e.working();
+    const calling = work.use(LOOK);
+    const first = await e.card(work.taskId);
+    expect(first.prompt).toBe("Ada wants to use this Mac");
+    expect(await e.level("view")).toMatchObject(OK);
+    const second = await e.card(work.taskId, first);
+    expect(second).toMatchObject({
+      turnId: first.turnId,
+      prompt: "Ada wants to see this Mac",
+      action: { computer: "consent", macLevel: "view" },
+    });
+    // Nothing was allowed by choosing it, and nothing was looked at.
+    expect(await e.now()).toEqual([false, "view"]);
+    expect(performed(host)).toEqual([]);
+    return { host, e, work, calling, first, second };
+  };
+
+  it.each([
+    ["allow_run", false, true],
+    ["allow_once", false, false],
+    ["always_allow", true, false],
+  ] as const)(
+    "#6665: the same request goes on, and its yes (%s) lets the bot look for that long and never click or type",
+    async (option, always, asksNext) => {
+      const { host, e, work, calling, second } = await narrowed();
+      await e.answer(second, option);
+      expect(await calling).toMatchObject({ error: false });
+      for (const act of [CLICK, { action: "type", text: "Hello" }])
+        expect(await work.use(act)).toEqual({ said: viewOnly, error: true });
+      expect(performed(host)).toEqual(["screenshot"]);
+      expect(await e.now()).toEqual([always, "view"]);
+      // The task's next run.
+      await e.stop(work.taskId);
+      const index = e.opened.length;
+      await send(e.me, "command", "message.send", { taskId: work.taskId, text: "Again" });
+      const next = e.opened.length > index ? await e.session(index) : work;
+      await waitFor(async () =>
+        expect((await e.shown(work.taskId)).turns).toContainEqual(
+          expect.objectContaining({ status: "running" }),
+        ),
+      );
+      const again = next.use(LOOK);
+      if (asksNext) {
+        const third = await e.card(work.taskId, second);
+        expect(third.prompt).toBe("Ada wants to see this Mac");
+        await e.skip(third);
+        expect(await again).toMatchObject({ error: true });
+      } else expect(await again).toMatchObject({ error: false });
+      // A yes to look is none to control.
+      await e.level("control");
+      expect(await e.now()).toEqual([false, "control"]);
+    },
+  );
+
+  it("#6665: a no to it gives nothing, and the bot stays on View only", async () => {
+    const { host, e, work, calling, second } = await narrowed();
+    await e.skip(second);
+    expect(await calling).toMatchObject({ error: true });
+    expect(await work.use(LOOK)).toMatchObject({ error: true });
+    expect(performed(host)).toEqual([]);
+    expect(await e.now()).toEqual([false, "view"]);
+  });
+
+  it.each(["allow_run", "allow_once", "always_allow"])(
+    "#6665: a late yes (%s) to the card for control is refused, and the open one still waits",
+    async (option) => {
+      const { host, e, work, calling, first, second } = await narrowed();
+      expect(await e.answer(first, option)).toMatchObject({ ok: false });
+      expect(await e.status(work.taskId, second)).toBe("open");
+      expect(await e.now()).toEqual([false, "view"]);
+      expect(performed(host)).toEqual([]);
+      await e.skip(second);
+      expect(await calling).toMatchObject({ error: true });
+    },
+  );
+
+  it("#6665: View only pressed on a card that another device just allowed still takes clicking and typing away", async () => {
+    const host = mac();
+    const e = await engineOn(host);
+    const work = await e.working();
+    expect(await e.allowed(work, LOOK, "always_allow")).toMatchObject({ error: false });
+    expect(await e.level("view")).toMatchObject(OK);
+    expect(await work.use(CLICK)).toEqual({ said: viewOnly, error: true });
+    expect(performed(host)).toEqual(["screenshot"]);
   });
 });
 
@@ -1516,6 +1609,263 @@ describe("#4657: the session that uses the Mac", () => {
     );
     await stop(taskId);
     expect(await waiting).toEqual({ said: STOPPED, error: true });
+  });
+});
+
+describe("#6666: what the session that uses the Mac has seen, and what it waits for", () => {
+  const preview = async () => ({ status: "frame", jpeg: "screen" }) as const;
+  type MacState = "ready" | "accessibility" | "recording";
+  /** A Mac that says `now` until it is ready, and only then gives a picture. */
+  function setUpLater(now: MacState) {
+    const host = mac({ preview });
+    const state = { now };
+    host.perform.mockImplementation(async ({ action }) =>
+      state.now === "ready" && action === "screenshot" ? PICTURE : { status: state.now },
+    );
+    return { host, state };
+  }
+  /** Its bot goes ahead without asking, at `level`. */
+  async function using(host: ComputerHost, level = "control") {
+    const e = await engineOn(host);
+    await e.level(level);
+    await e.set(true);
+    const work = await e.working();
+    const session = (shell: Frame) => {
+      const task = (shell.tasks as Frame[]).find(({ id }) => id === work.taskId)!;
+      const { usesMac, sawMac, macNeeds } = task;
+      return { usesMac, sawMac, macNeeds };
+    };
+    /** What a device that connects now is sent of the task's session, so no earlier frame of it. */
+    const said = async (peer?: Peer) =>
+      session(await e.shell(peer ?? (await owner(e.engine.port))));
+    /** A device that follows from now on: resolves once it is told exactly `match`. */
+    const follower = async () => {
+      const peer = await owner(e.engine.port);
+      peer.send({ t: "follow", stream: "shell" });
+      return (match: Frame) =>
+        until(peer, (frame) => frame.t === "shell" && isDeepStrictEqual(session(frame), match));
+    };
+    return { e, said, follower, ...work };
+  }
+  const NONE = { usesMac: undefined, sawMac: undefined, macNeeds: undefined };
+  const HAS = { ...NONE, usesMac: true };
+
+  it.each(["view", "control"])(
+    "#6666: names each permission macOS still withholds, and has seen the Mac only once a picture came (%s)",
+    async (level) => {
+      const { host, state } = setUpLater("accessibility");
+      const { said, follower, use } = await using(host, level);
+      const told = await follower();
+      const looking = use(LOOK);
+      await told({ ...HAS, macNeeds: "accessibility" });
+      expect(await said()).toEqual({ ...HAS, macNeeds: "accessibility" });
+      state.now = "recording";
+      await told({ ...HAS, macNeeds: "recording" });
+      expect(await said()).toEqual({ ...HAS, macNeeds: "recording" });
+      state.now = "ready";
+      await told({ ...HAS, sawMac: true });
+      expect(await looking).toMatchObject({ error: false });
+      expect(await said()).toEqual({ ...HAS, sawMac: true });
+    },
+  );
+
+  it("#6666: the discarded frame of a new permission is no picture, nor is one still on its way", async () => {
+    let arrive = (_: ComputerResult) => {};
+    const prepareCapture = vi.fn(async () => ({ status: "ready" }) as const);
+    const { host, state } = setUpLater("recording");
+    const { said, use } = await using({ ...host, prepareCapture });
+    const looking = use(LOOK);
+    await waitFor(async () => expect(await said()).toEqual({ ...HAS, macNeeds: "recording" }));
+    host.perform.mockImplementation(async ({ action }) =>
+      action === "screenshot"
+        ? new Promise<ComputerResult>((resolve) => (arrive = resolve))
+        : { status: "ready" },
+    );
+    // The look macOS refused was one too.
+    host.perform.mockClear();
+    state.now = "ready";
+    await waitFor(() => expect(performed(host)).toEqual(["screenshot"]));
+    expect(prepareCapture).toHaveBeenCalledOnce();
+    expect(await said()).toEqual(HAS);
+    arrive(PICTURE);
+    expect(await looking).toMatchObject({ error: false });
+    expect(await said()).toEqual({ ...HAS, sawMac: true });
+  });
+
+  it("#6666: a first picture that failed is none, and the next one that comes is", async () => {
+    const host = mac({ preview });
+    const { said, use } = await using(host);
+    host.perform.mockResolvedValue({ status: "failed" });
+    expect(await use(LOOK)).toMatchObject({ error: true });
+    expect(await said()).toEqual(HAS);
+    host.perform.mockResolvedValue(PICTURE);
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    expect(await said()).toEqual({ ...HAS, sawMac: true });
+  });
+
+  it("#6666: a first picture macOS refused ends the session", async () => {
+    const host = mac({ preview });
+    const { said, use } = await using(host);
+    host.perform.mockResolvedValue({ status: "capture-failed" });
+    await use(LOOK);
+    expect(await said()).toEqual(NONE);
+  });
+
+  it("#6666: Stop while it waits ends it, and the permission given afterwards does nothing", async () => {
+    const { host, state } = setUpLater("recording");
+    const { e, said, use, taskId } = await using(host);
+    const looking = use(LOOK);
+    await waitFor(async () => expect(await said()).toEqual({ ...HAS, macNeeds: "recording" }));
+    expect(await send(e.me, "call", "computer.stop", { taskId })).toMatchObject({ value: true });
+    expect(await said()).toEqual(NONE);
+    host.perform.mockClear();
+    state.now = "ready";
+    expect(await looking).toEqual({ said: STOPPED, error: true });
+    expect(await use(LOOK)).toEqual({ said: STOPPED, error: true });
+    expect(performed(host)).toEqual([]);
+    expect(await said()).toEqual(NONE);
+  });
+
+  it("#6666: Stop as the first picture is on its way leaves nothing seen", async () => {
+    let arrive = (_: ComputerResult) => {};
+    const host = mac({ preview });
+    const { e, said, use, taskId } = await using(host);
+    host.perform.mockImplementation(async ({ action }) =>
+      action === "screenshot"
+        ? new Promise<ComputerResult>((resolve) => (arrive = resolve))
+        : { status: "ready" },
+    );
+    const looking = use(LOOK);
+    await waitFor(() => expect(performed(host)).toEqual(["screenshot"]));
+    await send(e.me, "call", "computer.stop", { taskId });
+    arrive(PICTURE);
+    expect(await looking).toEqual({ said: STOPPED, error: true });
+    expect(await said()).toEqual(NONE);
+  });
+
+  it("#6666: the next run in the same chat starts with nothing seen", async () => {
+    const { host, state } = setUpLater("ready");
+    const { e, said, use, taskId } = await using(host);
+    await use(LOOK);
+    expect(await said()).toEqual({ ...HAS, sawMac: true });
+    await e.stop(taskId);
+    expect(await said()).toEqual(NONE);
+    state.now = "recording";
+    const index = e.opened.length;
+    await send(e.me, "command", "message.send", { taskId, text: "Look again" });
+    // The chat's session may go on: its tools then stay the ones it has.
+    await waitFor(async () =>
+      expect((await e.shown(taskId)).turns).toContainEqual(
+        expect.objectContaining({ status: "running" }),
+      ),
+    );
+    const again = e.opened.length > index ? (await e.session(index)).use : use;
+    const looking = again(LOOK);
+    await waitFor(async () => expect(await said()).toEqual({ ...HAS, macNeeds: "recording" }));
+    state.now = "ready";
+    expect(await looking).toMatchObject({ error: false });
+    expect(await said()).toEqual({ ...HAS, sawMac: true });
+  });
+
+  it("#6666: a permission taken away after a picture is named again, to who may watch alone", async () => {
+    const { host, state } = setUpLater("ready");
+    const { e, said, use } = await using(host);
+    const other = await e.operator();
+    await use(LOOK);
+    state.now = "recording";
+    const looking = use(LOOK);
+    await waitFor(async () =>
+      expect(await said()).toEqual({ usesMac: true, sawMac: true, macNeeds: "recording" }),
+    );
+    expect(await said(other)).toEqual(NONE);
+    state.now = "ready";
+    expect(await looking).toMatchObject({ error: false });
+  });
+
+  /** Ada on View only, allowed to look, on a Mac whose pictures come once `arrive` is called. */
+  async function looking() {
+    const host = mac({ preview: async () => ({ status: "frame", jpeg: "screen" }) as const });
+    const state = { now: "ready" as "ready" | "recording", arrive: () => {} };
+    host.perform.mockImplementation(async ({ action }) => {
+      if (state.now !== "ready" || action !== "screenshot") return { status: state.now };
+      await new Promise<void>((resolve) => (state.arrive = resolve));
+      return PICTURE;
+    });
+    const work = await using(host, "view");
+    const told = await work.follower();
+    /** The Mac is asked for a picture, which then comes. */
+    const arrives = async (before: number) => {
+      await waitFor(() => expect(performed(host).length).toBeGreaterThan(before));
+      state.arrive();
+    };
+    return { ...work, host, state, told, arrives };
+  }
+
+  it.each(["allow_run", "allow_once", "always_allow"])(
+    "#6666: once Screen Recording is given, nothing is said while the new card waits, and all of it again after %s",
+    async (yes) => {
+      const { e, host, state, said, told, arrives, use, taskId } = await looking();
+      state.now = "recording";
+      const calling = use(LOOK);
+      await told({ ...HAS, macNeeds: "recording" });
+      const settings = await e.card(taskId);
+      await e.level("control");
+      // It still waits for macOS, and Stop is there for that.
+      expect(await said()).toEqual({ ...HAS, macNeeds: "recording" });
+      host.perform.mockClear();
+      state.now = "ready";
+      const consent = await e.card(taskId, settings);
+      expect(consent.action).toMatchObject({ computer: "consent" });
+      await told(NONE);
+      expect(await said()).toEqual(NONE);
+      expect(performed(host)).toEqual([]);
+      await e.answer(consent, yes);
+      await told(HAS);
+      expect(await said()).toEqual(HAS);
+      await arrives(0);
+      expect(await calling).toMatchObject({ error: false });
+      await told({ ...HAS, sawMac: true });
+    },
+  );
+
+  it.each(["skipped", "stopped"])(
+    "#6666: nothing is said after the new card was %s",
+    async (how) => {
+      const { e, state, said, told, use, taskId } = await looking();
+      state.now = "recording";
+      const calling = use(LOOK);
+      await told({ ...HAS, macNeeds: "recording" });
+      const settings = await e.card(taskId);
+      await e.level("control");
+      state.now = "ready";
+      const consent = await e.card(taskId, settings);
+      // A page drawn just before may still send its Stop.
+      if (how === "stopped")
+        expect(await send(e.me, "call", "computer.stop", { taskId })).toMatchObject({
+          value: true,
+        });
+      else await e.skip(consent);
+      expect(await calling).toMatchObject({ error: true });
+      expect(await said()).toEqual(NONE);
+    },
+  );
+
+  it("#6666: a level that goes up between two uses ends what is said, until the next use is allowed", async () => {
+    const { e, host, said, told, arrives, use, taskId } = await looking();
+    const first = use(LOOK);
+    await arrives(0);
+    expect(await first).toMatchObject({ error: false });
+    await told({ ...HAS, sawMac: true });
+    await e.level("control");
+    await told(NONE);
+    const next = use(LOOK);
+    const consent = await e.card(taskId);
+    expect(await said()).toEqual(NONE);
+    const before = performed(host).length;
+    await e.answer(consent, "allow_run");
+    await arrives(before);
+    expect(await next).toMatchObject({ error: false });
+    expect(await said()).toEqual({ ...HAS, sawMac: true });
   });
 });
 

@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import {
   ALLOW_RUN,
+  CHECK_AGAIN,
   type AgentRequest,
   type AskedFile,
   type RequestAction,
@@ -92,12 +93,13 @@ export function questionCard(request: AgentRequest): QuestionCard {
  * What each approval option the agents give means on the screen, by the option's id: Codex's
  * (`accept`, `acceptForSession`, `decline`) and its older ones (`approved`, `approved_for_session`,
  * `denied`), Claude Code's (`allow_once`, `always_allow`, `decline`). The engine's options carry an
- * id and a label only, so the id is what tells.
+ * id and a label only, so the id is what tells. Its own `CHECK_AGAIN` goes ahead and allows nothing.
  */
 const DECISIONS: Readonly<Record<string, ApprovalDecision>> = {
   accept: "allow-once",
   approved: "allow-once",
   allow_once: "allow-once",
+  [CHECK_AGAIN]: "allow-once",
   acceptForSession: "allow-always",
   approved_for_session: "allow-always",
   always_allow: "allow-always",
@@ -296,13 +298,17 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
       ...sentFilesOf(request.files),
+      ...(request.toBot !== undefined && { toBot: request.toBot }),
       severity: null,
       pluginId: null,
       toolName: null,
     },
     // A draft is what its card shows; the request is any engine tool's otherwise, with no action.
     ...(request.action?.draft !== undefined
-      ? { draft: request.action.draft }
+      ? {
+          draft: request.action.draft,
+          ...(request.action.accessEnded === true && { accessEnded: true as const }),
+        }
       : request.action && {
           action: { ...shownAction(request, request.action), ...givenOn(request) },
         }),

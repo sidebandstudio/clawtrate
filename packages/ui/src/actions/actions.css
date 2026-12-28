@@ -382,6 +382,13 @@
   margin: 0 0 10px;
 }
 
+.memory-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .action-note {
   margin: 0 0 10px;
   font-size: var(--text-sm);
@@ -570,6 +577,10 @@
   padding: 0 6px;
   font-size: var(--text-xs);
   color: var(--text-faint);
+}
+
+.run-record > span {
+  overflow-wrap: anywhere;
 }
 
 /* "Copy run id": quiet words at the line's own size. Pulled back by their padding, the words start

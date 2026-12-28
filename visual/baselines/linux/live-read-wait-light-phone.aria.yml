@@ -73,8 +73,8 @@
     - toolbar "Actions for your message":
       - button "More for your message"
     - group: Wants to run a command Waiting for approval
-    - region "Otto wants to run a command. Needs approval.":
-      - heading "Otto wants to run a command" [level=2]
+    - region "Delete thumbs, and everything inside if it's a folder? Needs your answer.":
+      - heading "Delete thumbs, and everything inside if it's a folder?" [level=2]
       - paragraph:
         - code: rm -rf /srv/media/cache/thumbs
       - group: Details

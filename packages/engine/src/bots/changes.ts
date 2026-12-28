@@ -808,7 +808,7 @@ function toldBy(team: KeptBotTeam | undefined, botId: string): string | undefine
   if (team === undefined || own === undefined) return undefined;
   const others = team.members.filter((member) => member !== own);
   const { goal, leadBotId: lead } = team;
-  return JSON.stringify(lead === botId ? { goal, others } : { goal, lead, role: own.role });
+  return JSON.stringify({ goal, role: own.role, ...(lead === botId ? { others } : { lead }) });
 }
 
 /** The bots that a bot team's event tells something else than before: a goal, a role or a lead. */

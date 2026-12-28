@@ -169,8 +169,8 @@ describe("the Routines page on the engine", () => {
     const engine = draw();
     expect(engine).toContain("New routine");
     expect(rows(engine)).toEqual([
-      "Morning check runs on schedule: true",
-      "Brought over runs on schedule: false",
+      "Morning check, Otto, runs on schedule: true",
+      "Brought over, Otto, runs on schedule: false",
     ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
   });
@@ -196,6 +196,28 @@ describe("the Routines page on the engine", () => {
     const ran = { ...LISTED[0]!, lastRunAt: Date.now() - 60_000, lastStatus: "ok" as const };
     const label = view(stateOf([ran])).match(/aria-label="(Morning check[^"]*)"/)?.[1];
     expect(label).toMatch(/started$/);
+  });
+
+  it("#6494: a brief routine's run that posted no brief says so in the list, its runs and History", () => {
+    const ran = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "ok" as const,
+      lastTurn: "no-brief" as const,
+    };
+    const list = view(stateOf([ran]));
+    expect(list).toContain("Otto · Every hour · Last run posted no brief");
+    expect(list).toMatch(/aria-label="Morning check[^"]*, no brief posted"/);
+    expect(list).not.toMatch(/failed/);
+    // A run that sent words and no brief keeps them beside it.
+    const worded = { turn: "no-brief", summary: "Your brief is ready." } as const;
+    const runs = [run({ turn: "no-brief" }), run({ ...worded, runId: "run-2", runAt: 1 })];
+    answer(runs.map((each) => ({ ...each, name: "Morning check", botId: "otto" })));
+    expect(view(stateOf([ran]), { routine: "r1" }).match(/>No brief posted</g)).toHaveLength(2);
+    const history = view(stateOf([ran]), { mode: "history" });
+    expect(history).toContain(">No brief posted<");
+    expect(history).toContain(">No brief posted · Your brief is ready.<");
+    expect(history).not.toContain("Done");
   });
 
   it("#2532: a run whose computer disconnected says so, and isn't said to have failed", () => {
@@ -296,6 +318,34 @@ describe("the Routines page on the engine", () => {
     const gone = page(one("task-9"));
     expect(gone).toContain("Runs in one task.");
     expect(gone).not.toContain("task-9");
+  });
+
+  it("#6709: a new task is explained while runs load, without linking a skipped or missing chat", () => {
+    const on = LISTED[0]!;
+    const tasks = [{ key: "old", botId: "otto", title: "Garden" } as Task];
+    const page = (each: Routine) => view(stateOf([each], { tasks }), { routine: each.id });
+    const next = "The next answer will be in a new task under Otto.";
+    expect(page(on)).toContain(next);
+    const skipped = run({ status: "skipped", sessionKey: "old", error: "Busy." });
+    answer([skipped]);
+    expect(page(on)).not.toContain("Open latest chat");
+    // Never substitute an older chat for a latest one that is gone.
+    answer([
+      run({ runId: "gone", turnId: "turn-2", sessionKey: "gone" }),
+      run({ runId: "old", turnId: "turn-1", sessionKey: "old" }),
+    ]);
+    expect(page(on)).toContain(next);
+    expect(page(on)).not.toContain("Open latest chat");
+    const theirs = { ...on, cantReword: true as const };
+    expect(page({ ...theirs, whose: { name: "Sam" } })).toContain(
+      "The next answer will be in a new task for Sam.",
+    );
+    expect(page(theirs)).toContain("The next answer will be in a new task.");
+    // Not on an engine, which is said by its absence.
+    const here = stateOf([on], { tasks });
+    const { engine: _, ...connection } = here.connection;
+    expect(view({ ...here, connection }, { routine: on.id })).not.toContain("The next answer");
+    expect(page({ ...on, enabled: false, pausedReason: "team" })).not.toContain("The next answer");
   });
 
   /** Noon on Wed, Dec 16, 2026 here, a one-time routine due at 9:00 that day, and its bot's folder. */

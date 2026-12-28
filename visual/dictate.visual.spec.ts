@@ -241,6 +241,68 @@ test("#3471: Done puts the words at the caret of a draft already there", async (
   );
 });
 
+test("#6740: Undo takes back dictated words in one step and restores what they replaced", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  const draft = "Wrap them in grey paper.";
+  const said = `Wrap them in ${SAID} paper.`;
+  await field(page).fill(draft);
+  await field(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(13, 17));
+  await mic(page).click();
+  await run(page, 120 + 3 * 700 + 100);
+  await done(page).click();
+  await run(page, SETTLE_MS);
+  await expect(field(page)).toHaveValue(said);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(draft);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(field(page)).toHaveValue(said);
+  // One more character is a step of its own.
+  await page.keyboard.type("!");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(said);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(draft);
+  expect(await sentMessages(page)).toEqual([]);
+});
+
+for (const [how, end, heard] of [
+  [
+    "Done",
+    async (page: Page) => {
+      await done(page).click();
+      await run(page, SETTLE_MS);
+    },
+    "Clear the transcode cache",
+  ],
+  ["the window is hidden", (page: Page) => hide(page), "Clear the"],
+] as const)
+  test(`#6740: what is typed right after ${how} follows the dictated words, and Undo takes back each`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await pressAt(page, "Tonight:", 8);
+    await run(page, 120 + 700);
+    await expect(words(page)).toHaveText("Clear the");
+    await end(page);
+    // Nothing moves the page's clock before the keys: a later drawing would hide a caret left behind.
+    await page.keyboard.type(" now");
+    const said = `Tonight: ${heard}`;
+    // Each is looked at whatever the one before showed.
+    await expect.soft(field(page)).toHaveValue(`${said} now`);
+    const caret = await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart);
+    expect.soft(caret).toBe(`${said} now`.length);
+    // How many letters one Undo takes back is the browser's own. The dictated words are one step.
+    for (let left = " now".length; left > 0 && (await field(page).inputValue()) !== said; left -= 1)
+      await page.keyboard.press("ControlOrMeta+z");
+    await expect.soft(field(page)).toHaveValue(said);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.soft(field(page)).toHaveValue("Tonight:");
+    expect(await sentMessages(page)).toEqual([]);
+  });
+
 test("#3471: Discard drops the words and brings back the draft as it was; nothing comes later", async ({
   page,
 }) => {

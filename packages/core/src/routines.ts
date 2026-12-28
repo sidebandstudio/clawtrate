@@ -182,17 +182,23 @@ export type Routine = {
   lastError: string | null;
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
-   * `lastStatus: "error"` with the engine's sentence.
+   * `lastStatus: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
    */
-  lastTurn?: "running" | "done" | "stopped";
+  lastTurn?: "running" | "done" | "no-brief" | "stopped";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
   /** The task of the turn waiting for an answer, even across later skipped runs. */
   waitingSessionKey?: string;
   /** On the engine: its own bot made it, with its tool. */
   madeBy?: "bot";
-  /** On the engine: paused because it came over with its bot, until the person turns it on. */
-  pausedReason?: "imported";
+  /**
+   * On the engine, why it is paused, where that isn't the person's own pause. `imported`: it came
+   * over with its bot, until the person turns it on. Read only: `team`, the bot team or the chat it
+   * was made for changed; `team-lost`, that chat is gone or couldn't be confirmed.
+   */
+  pausedReason?: "imported" | "team" | "team-lost";
+  /** The person paused it and the engine still needs to check the original team. */
+  unconfirmedTeam?: true;
   /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */
   importedFrom?: "openclaw" | "hermes";
   /**
@@ -283,9 +289,9 @@ export type RoutineRun = {
   manual: boolean;
   /**
    * On the engine: how the turn this run started went, while that turn is kept. A failed one is
-   * `status: "error"` with the engine's sentence.
+   * `status: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
    */
-  turn?: "running" | "done" | "stopped";
+  turn?: "running" | "done" | "no-brief" | "stopped";
   waiting?: true;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
@@ -738,6 +744,32 @@ export function savedAs(routine: Routine, text: string, sent: SentRoutine): Rout
 
 /** A routine whose last `runs` runs nobody opened, and its last change then (`Routine.change`). */
 export type UnreadRoutine = { id: string; change?: string; runs: number };
+
+/** What isn't as it was when a team routine was scheduled, with the bot it is about. */
+export type RoutineTeamChange =
+  | { kind: "removed" | "goal" | "route" }
+  | { kind: "lead" | "joined" | "left" | "job"; botId: string };
+
+/** What the engine says now of a routine it holds for its bot team's chat (`readRoutineTeam`). */
+export type RoutineTeamCheck =
+  /** An engine from before it could say. */
+  | { status: "unsupported" }
+  /** It isn't held any more. */
+  | { status: "not-held" }
+  | {
+      status: "read";
+      /** What keeps it from running, in the engine's words; null once its chat can be used again. */
+      hold: { kind: "team" | "team-lost"; reason: string } | null;
+      changes: RoutineTeamChange[];
+      /** Only for a proven original chat this person may confirm now. */
+      confirmation?: { proof: string; chat: string; lead: string };
+      /** The very chat it was scheduled in, while that is known and there. */
+      chat: { key: string; botId: string; settled: boolean; mayReopen: boolean } | null;
+      /** When Resume would run it next, or why this person's Resume is refused. */
+      resume: { at: number } | { refused: string };
+      /** Run now would start a run. */
+      mayRun: boolean;
+    };
 
 /** How keeping one on ended (`keepRoutine`). */
 export type RoutineKeep =

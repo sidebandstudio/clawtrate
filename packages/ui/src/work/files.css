@@ -333,6 +333,10 @@
   color: var(--text-muted);
 }
 
+.library-pin-note {
+  overflow-wrap: anywhere;
+}
+
 .files-alert .glyph {
   margin: 0;
 }

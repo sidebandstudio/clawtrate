@@ -31,7 +31,8 @@ import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
-import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
+import { useUsedUpClock } from "./used-up-clock.ts";
+import { FreeModelChoice, PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
   BackTo,
   PAGE_TITLE,
@@ -45,6 +46,7 @@ import {
   botNames,
   botsOn,
   isAgentsOwn,
+  jobsThere,
   movesTo,
   nameProblem,
   planWord,
@@ -104,7 +106,7 @@ export function useProvidersSection({
     void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
-  const { engineAgents, usage, botHomes } = useClawtrateState();
+  const { engineAgents, usage, botHomes, tasksByBot } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
   // The ask this page was last opened for, once; its way back holds until the page is left.
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -387,6 +389,7 @@ export function useProvidersSection({
               ))}
             </SettingsCard>
           </SettingsGroup>
+          <FreeModelChoice key={connection.target} announce={announce} />
         </SettingsPage>
       ) : (
         <p className="b-hint" data-testid="no-subscriptions">
@@ -591,6 +594,17 @@ export function useProvidersSection({
     };
     // Its bots move where new bots start, named before the press, in the same write as the removal.
     const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
+    // The jobs that began on it finish there, also of a bot that has moved off it since.
+    const running = bots.flatMap((bot) => {
+      const there = bot.jobsOn?.find((each) => each.id === account.subscription);
+      const tasks = jobsThere(tasksByBot[bot.id] ?? [], there);
+      return tasks.length === 0
+        ? []
+        : W.keepsRunning(bot.name, tasks, providerName(account, accounts.accounts));
+    });
+    const moves =
+      to && (running.length > 0 ? W.newWorkTo : W.movesTo)(on, providerName(to, accounts.accounts));
+    const becomes = [...running, ...(moves ? [moves] : [])];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);
@@ -819,7 +833,7 @@ export function useProvidersSection({
             <div className="settings-card-row">
               <span className="settings-card-text">
                 <small id="b-subscription-moves" className="b-subscription-moves">
-                  {W.movesTo(on, providerName(to, accounts.accounts))}
+                  {becomes.join(" ")}
                 </small>
               </span>
               {removeButton("b-subscription-moves")}
@@ -829,11 +843,11 @@ export function useProvidersSection({
         {asking && (
           <Confirm
             title={W.removeTitle(providerName(account, accounts.accounts))}
-            text={
-              to === undefined
-                ? W.keepsFolders(where)
-                : `${W.movesTo(on, providerName(to, accounts.accounts))} ${W.keepsFolders(where)}`
-            }
+            text={[
+              ...becomes,
+              ...(connection.waitsAsSent === true ? [W.waitingAsks] : []),
+              W.keepsFolders(where),
+            ].join(" ")}
             action={W.remove}
             busy={busy}
             fallbackFocus={PAGE_TITLE}
@@ -900,25 +914,3 @@ const samePlace = (a: Place, b: Place) =>
 
 /** A removal's answer: its folder, the machine's name when it was pressed, and its engine. */
 type Removal = { folder: FolderRemoval; machine: string; place: Place };
-
-/**
- * The time the rows' used-up marks are judged at: now, and again the moment the nearest of their
- * resets comes, so each mark ends on its own clock. Nothing is written when one does.
- */
-function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
-  const [now, setNow] = useState(() => Date.now());
-  const next = Math.min(
-    ...accounts.flatMap((each) =>
-      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
-        ? [each.out.until]
-        : [],
-    ),
-  );
-  useEffect(() => {
-    if (next === Infinity) return;
-    // No longer than a timer can hold: a far reset is waited for in steps.
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1));
-    return () => clearTimeout(timer);
-  }, [next, now]);
-  return now;
-}

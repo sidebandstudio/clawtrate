@@ -122,6 +122,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                 attachments: AttachmentInfo[];
                 links?: string[];
                 quotes?: ReplyQuote[];
+                at?: number;
               }
             : C extends { type: "createTask" }
               ? { key: string }
@@ -293,6 +294,7 @@ type TypeBefore =
   | "deleteMessage"
   | "cancelQueued"
   | "sendQueuedNow"
+  | "sendQueuedWith"
   | "takeBackMessage"
   | "unlinkThread"
   | "sendAgain"

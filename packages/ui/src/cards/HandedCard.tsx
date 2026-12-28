@@ -97,6 +97,17 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
     rememberReturn(env.taskKey, env.bot?.id ?? null, domId, from);
     env.openTask!(to.id, handed.taskKey);
   };
+  const openButton = canOpen && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      title={HANDED_WORDS.open(to.name)}
+      onClick={(event) => openTheirs(event.currentTarget)}
+    >
+      {HANDED_WORDS.open(to.name)}
+    </button>
+  );
   const shownWord = lost && key === "working" ? `Last seen ${word.toLowerCase()}` : word;
 
   let cameBack: ReactNode;
@@ -154,7 +165,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
     );
   }
 
-  return (
+  const receipt = (
     <details
       ref={ref}
       className="peer-line"
@@ -179,6 +190,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
         onLanded={landed.end}
       />
       <div className="card peer-line-body">
+        {openButton && <div className="card-actions">{openButton}</div>}
         <ol className="exchange">
           <li className="exchange-item">
             <span className="exchange-you" aria-hidden="true" />
@@ -209,20 +221,15 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
           </li>
           {cameBack}
         </ol>
-        {canOpen && (
-          <div className="card-actions">
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={(event) => openTheirs(event.currentTarget)}
-            >
-              {HANDED_WORDS.open(to.name)}
-            </button>
-          </div>
-        )}
       </div>
     </details>
+  );
+  // The disclosure stays mounted as the answer comes: once it has, its task opens from the folded line.
+  return (
+    <div className="peer-line peer-send">
+      {receipt}
+      {!open && key === "replied" && openButton}
+    </div>
   );
 }
 

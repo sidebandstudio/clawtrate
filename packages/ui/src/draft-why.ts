@@ -1,9 +1,18 @@
 // Why a message is back in its box (#5864), kept with the draft it became: also while its chat isn't
 // drawn (Routines, another computer) and across a restart, until its words are sent or changed or
 // the person dismisses it.
+import { DICTATION_WORDS } from "./dictation.ts";
 import { holdsKept, isSecretDraft, onDropped, readDraft, storage } from "./kept-drafts.ts";
 
-export type Why = { id: string; title: string; reason: string | null };
+export type Why = {
+  id: string;
+  title: string;
+  reason: string | null;
+  /** Something to look at, where nothing went wrong. */
+  tone?: "warn";
+  /** The draft's words before what is said of it, where they can be put back. */
+  original?: string;
+};
 /** What is said, and the words of the draft it is said of. */
 type Said = { words: string; lines: readonly Why[] };
 
@@ -42,6 +51,11 @@ const OF_SEVERAL = [
   },
 ];
 type Line = Omit<Why, "id">;
+/** Said of a draft whose dictated words were never settled; `original`, where they replaced some. */
+export const checkDictated = (original: string | null): Omit<Why, "id"> => ({
+  ...{ title: DICTATION_WORDS.left.title, reason: DICTATION_WORDS.left.reason, tone: "warn" },
+  ...(original !== null && { original }),
+});
 const same = (a: Line, b: Line) => a.title === b.title && a.reason === b.reason;
 /** `lines` with `line`, the latest last: the same twice is one, that speaks of all where it can. */
 function withLine(lines: readonly Why[], line: Why): Why[] {
@@ -94,11 +108,22 @@ export function whyBack(key: string): readonly Why[] {
   const now = at(key);
   return now !== null && now.words === readDraft(key) ? now.lines : NONE;
 }
+/** What is said at `key`, for a draft that is `words` now: beside others, the original would end those. */
+function linesFor(key: string, words: string): readonly Why[] {
+  const now = at(key);
+  if (now === null || now.words === words) return now?.lines ?? NONE;
+  return now.lines.map(({ original: _, ...line }) => line);
+}
 /** Says it of the draft as it is now, beside what is said of what else came back to it. */
-export function sayWhy(key: string, { title, reason }: Line): void {
+export function sayWhy(key: string, { title, reason, tone, original }: Line): void {
   const id = `why:${Date.now()}:${Math.random()}`;
-  const lines = withLine(at(key)?.lines ?? NONE, { id, title, reason });
-  put(key, { words: readDraft(key), lines });
+  const words = readDraft(key);
+  const lines = withLine(linesFor(key, words), {
+    ...{ id, title, reason },
+    ...(tone && { tone }),
+    ...(original !== undefined && { original }),
+  });
+  put(key, { words, lines });
 }
 /** The person dismissed `id`; without one, all of it: the draft was sent, or its words changed. */
 export function endWhy(key: string, id?: string): void {
@@ -109,9 +134,10 @@ export function endWhy(key: string, id?: string): void {
 }
 /** The draft of `from` went to `to` (`followDraft`), as part of what is there. */
 export function moveWhy(from: string, to: string): void {
-  const lines = (at(from)?.lines ?? NONE).reduce(withLine, at(to)?.lines ?? NONE);
+  const words = readDraft(to);
+  const lines = linesFor(from, words).reduce(withLine, linesFor(to, words));
   endWhy(from);
-  if (lines.length > 0) put(to, { words: readDraft(to), lines });
+  if (lines.length > 0) put(to, { words, lines });
 }
 
 onDropped((which) => {

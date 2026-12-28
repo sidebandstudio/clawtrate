@@ -172,7 +172,7 @@
               - radio "Codex ChatGPT Plus · 12% left, resets in 38 min"
             - listitem:
               - radio "Codex · Side project for the spring catalogue and the shop"
-        - paragraph: Otto moves from its next task. A task that's running finishes where it started.
+        - paragraph: Otto moves from your next message. Messages you already sent finish where they started.
       - 'button "Model: Claude Code picks"': Claude Code picks
     - region "Routines":
       - button "Routines"

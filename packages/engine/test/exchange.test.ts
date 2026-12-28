@@ -2,9 +2,16 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { EXCHANGE_PAGE, EXCHANGE_PAGE_BYTES, type Exchange } from "../src/wire/frames.ts";
+import { z } from "zod";
+import {
+  EXCHANGE_PAGE,
+  EXCHANGE_PAGE_BYTES,
+  MAX_ASKED_CHARS,
+  type Exchange,
+} from "../src/wire/frames.ts";
 import { ENGINE_PROTOCOL, READ_SCOPES } from "../src/index.ts";
 import { REQUESTS } from "../src/tools/exchange.ts";
+import { messageBot } from "../src/tools/message-bot.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { connect, SECRET, serve } from "./socket.ts";
@@ -354,6 +361,43 @@ describe("task.exchange", () => {
         [undefined, undefined],
       ]);
     });
+
+  it("#6522: deleting a helper task keeps the cut flag without splitting a Unicode character", () => {
+    const prefix = "a".repeat(MAX_ASKED_CHARS - 1);
+    for (const [text, preview, cut] of [
+      [prefix + "🏠", prefix, true],
+      [prefix + "b", prefix + "b", true],
+      [prefix, prefix, undefined],
+    ] as const) {
+      const input = { bot: "fern", message: text };
+      expect(z.object(messageBot.input).parse(input)).toEqual(input);
+      const e = exchange();
+      const otto = e.source();
+      const asked = e.ask(otto, input.bot, input.message);
+      const page = () => e.page(otto.taskId, { startedTaskId: asked.taskId }).messages[0]!;
+      expect(page().text).toBe(text);
+      expect(e.record.snapshot(otto.taskId).items[0]).toMatchObject({
+        messagedBotId: "fern",
+        asked: preview,
+      });
+      e.commit("task.delete", { taskId: asked.taskId });
+      const kept = page();
+      expect(kept.text).toBe(preview);
+      expect(kept.cut).toBe(cut);
+    }
+  });
+
+  it("#6522: a request keeps its indentation and last line break, before and after its task is deleted", () => {
+    const e = exchange();
+    const otto = e.source();
+    const text = "    if ready:\n        run()\n";
+    const asked = e.ask(otto, "fern", text);
+    e.answer(asked, " Done. \n");
+    const shown = () => e.page(otto.taskId).messages.map((each) => each.text);
+    expect(shown()).toEqual([text, "Done."]);
+    e.commit("task.delete", { taskId: asked.taskId });
+    expect(shown()[0]).toBe(text);
+  });
 
   it("#4325: once the other bot's task is deleted, a message still names the files that went with it", () => {
     const e = exchange();

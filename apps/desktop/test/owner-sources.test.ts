@@ -172,6 +172,29 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/action-words.ts:MEDIA.music_generate": "static, three words for one medium",
   "packages/core/src/action-words.ts:SCHEDULE.weekdays": "static, the seven weekday names",
   "packages/core/src/actions.ts:ARG_KEYS": "static, the argument keys the reading reads",
+  "packages/core/src/command-title.ts:BEFORE": "static, ten shell words that can precede a command",
+  "packages/core/src/command-title.ts:AFTER": "static, four shell words that close a group",
+  "packages/core/src/command-title.ts:WRAPPERS":
+    "static, eight programs that introduce another command",
+  "packages/core/src/command-title.ts:SHELLS":
+    "static, five shells whose command strings the parser reads",
+  "packages/core/src/command-title.ts:DELETES": "static, eight names for deletion commands",
+  "packages/core/src/command-title.ts:MOVES": "static, three names for move commands",
+  "packages/core/src/command-title.ts:QUIET": "static, 22 commands omitted beside a deletion",
+  "packages/core/src/command-title.ts:READS":
+    "static, the allowed flags and arguments for eleven read commands",
+  "packages/core/src/command-title.ts:SAYS":
+    "static, four commands that only print or return success",
+  "packages/core/src/command-title.ts:commandsIn>commands":
+    "one parse, bounded by the command segments in its input",
+  "packages/core/src/command-title.ts:commandsIn>command.words":
+    "one command, at most its words in the input",
+  "packages/core/src/command-title.ts:commandsIn>command.writes":
+    "one command, at most its output redirections",
+  "packages/core/src/command-title.ts:commandsIn>command.given":
+    "one command, at most its here-document bodies",
+  "packages/core/src/command-title.ts:commandsIn>givens":
+    "one parse, at most one pending delimiter per here-document in the input",
   "packages/core/src/file-paths.ts:filePathsOf>paths":
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
@@ -263,6 +286,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
     "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, oldest released first. Each leaves when made and closed, failed or chosen. Kept through stop on both platforms and through computer removal on Windows",
+  "apps/desktop/src/main/notifications.ts:startNotifications>choices":
+    "on macOS, whether each of the last `MAX_REQUESTS_KEPT` notifications with an id was chosen or taken away, the oldest let go first",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>several":

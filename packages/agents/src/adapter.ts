@@ -612,6 +612,14 @@ export interface TurnStartedEvent {
   readonly turnId: string;
 }
 
+/** Settings confirmed by the program at dispatch, after any per-turn changes. */
+export interface TurnSettingsEvent {
+  readonly type: "turn_settings";
+  readonly turnId: string;
+  readonly model: string;
+  readonly effort?: string;
+}
+
 export interface MessageEvent {
   readonly type: "message";
   readonly turnId: string;
@@ -705,9 +713,16 @@ export interface RequestAction {
   readonly tool?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
-   * Claude Code a command's description.
+   * Claude Code a command's description. Or the engine's words in their place (`botReason`).
    */
   readonly reason?: string;
+  /** `reason` is the program's own words, none of the engine's. */
+  readonly botReason?: true;
+  /**
+   * On a command that starts in the bot's folder: that folder, where the command names it, else "."
+   * with a `botReason`. Left out where it starts elsewhere, or where that isn't known.
+   */
+  readonly folder?: string;
   /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.
@@ -1019,6 +1034,7 @@ export const STOP_TASKS_WAIT_MS = 15_000;
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
+  | TurnSettingsEvent
   | MessageEvent
   | WorkItemEvent
   | RequestEvent

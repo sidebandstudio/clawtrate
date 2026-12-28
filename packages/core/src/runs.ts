@@ -558,6 +558,8 @@ export type Run = {
   /** True once the gateway has named this run. */
   bound: boolean;
   state: RunState;
+  /** The engine says this finished run received a routine brief and posted none. */
+  noBrief?: true;
   /** Who started it: this client, another client or the gateway, or only known from history. */
   origin: "local" | "gateway" | "history";
   /** The outgoing message that started it, while it is in the outbox. */
@@ -589,6 +591,8 @@ export type Run = {
   /** Latest preparation phase from `chat` status or `agent` run_status events. */
   phase: string | null;
   model: string | null;
+  /** An engine run's own effort. Null when the program gave none, absent on legacy runs. */
+  reportedEffort?: string | null;
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */
@@ -912,6 +916,17 @@ export type OutgoingStatus =
   | "failed"
   | "cancelled";
 
+/**
+ * What a waiting message was sent for: its agent's subscription, with the name the person had given
+ * it (null for the agent's own), and the machine, not there for the engine's own computer.
+ */
+export interface MeantFor {
+  agent: string;
+  subscriptionId: string;
+  name: string | null;
+  worksOn?: string;
+}
+
 export type OutgoingMessage = {
   /** Also the `idempotencyKey`, so a retry can never deliver it twice. */
   id: string;
@@ -969,6 +984,13 @@ export type OutgoingMessage = {
    * runs there or nowhere, and waits while that machine isn't connected.
    */
   waitsFor?: string;
+  /**
+   * On the engine, what a queued message was sent for and can't run on any more, while its bot runs
+   * on something else: it stays until the person sends it with that (`sendQueuedWith`).
+   */
+  meantFor?: MeantFor;
+  /** On the engine, a queued message the running turn can't be told: it was sent for another setup. */
+  apart?: true;
   /** On the engine, with a team, a waiting message's: who sent it (`TranscriptItem.from`). */
   from?: TranscriptItem["from"];
   /** On the engine, the service a waiting message came through (`TranscriptItem.via`). */

@@ -10,6 +10,7 @@ import {
   MAX_SERVICE_NAME_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
+  runReport,
   serviceOfCall,
   type AgentRequest,
   type AskedFile,
@@ -30,6 +31,7 @@ import {
   type T3Watch,
   type TaskChange,
   type TaskLink,
+  type MeantFor,
   type Turn,
   type TurnRetry,
   type WorkItem,
@@ -248,7 +250,16 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     handed: event.payload.handed === true,
     // Bound as it was queued: what it waits for, whatever its bot moves to since.
     ...(typeof event.payload.worksOn === "string" && { worksOn: event.payload.worksOn }),
+    ...runsOnOf(event.payload),
   };
+}
+
+/** The word for what a turn runs on (`Turn.runsOn`), when the engine gives it. */
+const runsOnOf = ({ runsOn }: Payload) => (typeof runsOn === "string" ? { runsOn } : {});
+
+/** A waiting turn that no longer asks where to go. */
+function asksNoMore({ meantFor: _, ...turn }: Turn): Turn {
+  return turn;
 }
 
 /** Where a message came into its turn among the calls (`Message.callsBefore`), when the engine says. */
@@ -315,6 +326,17 @@ const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): T
   ...record,
   turns: change(record.turns, (turn) => turn.id === id, edit),
 });
+
+/** A new attempt replaces the previous request, even when it asks for the default. */
+function attempt(
+  { model: _model, ranModel: _ran, ranEffort: _effort, ...turn }: Turn,
+  payload: Payload,
+): Turn {
+  return {
+    ...turn,
+    ...(typeof payload.model === "string" && { model: payload.model }),
+  };
+}
 
 /** A failed turn's retry as it stands from here on. */
 const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<TurnRetry>) =>
@@ -412,6 +434,9 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
       ...(payload.missedRun != null && {
         missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
+      }),
+      ...(payload.routineMade != null && {
+        routineMade: payload.routineMade as NonNullable<Message["routineMade"]>,
       }),
       ...(typeof payload.runsUsed === "number" && { runsUsed: payload.runsUsed }),
       ...(payload.limitLowered != null && {
@@ -720,16 +745,36 @@ export const PROJECT: Record<string, Projector> = {
   },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
-  "turn.began": (record, event) =>
+  // It can't run on what it was sent for, so it asks (`Turn.meantFor`).
+  "turn.held": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({
       ...turn,
-      status: "running",
-      startedAt: event.occurredAt,
-      canSteer: event.payload.canSteer === true,
-      ...ranOn(event.payload, turn),
-      ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
-      handed: handedBy(event.payload, turn),
+      meantFor: event.payload.meantFor as MeantFor,
     })),
+  // Sent with what its bot runs on now: that computer is the one it waits for.
+  "turn.rebound": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => {
+      const { worksOn: _, ...rest } = asksNoMore(turn);
+      const { worksOn } = event.payload;
+      const now = { ...rest, ...runsOnOf(event.payload) };
+      return typeof worksOn === "string" ? { ...now, worksOn } : now;
+    }),
+  "turns.woken": (record, event) =>
+    (event.payload.turnIds as string[]).reduce((now, id) => editTurn(now, id, asksNoMore), record),
+  "turn.began": (record, event) =>
+    editTurn(
+      record,
+      text(event.payload, "turnId"),
+      ({ subscriptionId: _subscription, ...turn }) => ({
+        ...attempt(asksNoMore(turn), event.payload),
+        ...runsOnOf(event.payload),
+        status: "running",
+        startedAt: event.occurredAt,
+        canSteer: event.payload.canSteer === true,
+        ...ranOn(event.payload, turn),
+        handed: handedBy(event.payload, turn),
+      }),
+    ),
   // Begun on a machine whose link went before its message was given: it waits for that machine
   // again, as a message sent while it was away does, and nothing of it ran.
   "turn.requeued": (record, event) =>
@@ -749,10 +794,11 @@ export const PROJECT: Record<string, Projector> = {
     const earlier = Object.values(record.live).filter(
       (piece) => piece.turnId === turnId && !piece.messageId.startsWith(own),
     );
-    if (earlier.length === 0) return record;
+    const resumed = editTurn(record, turnId, (turn) => attempt(turn, event.payload));
+    if (earlier.length === 0) return resumed;
     const live = { ...record.live };
     for (const piece of earlier) delete live[piece.messageId];
-    return { ...record, live };
+    return { ...resumed, live };
   },
   // What a restart did to the turn, told on its own: a put-back turn its agent took again.
   "turn.recovery": (record, event) =>
@@ -828,9 +874,11 @@ export const PROJECT: Record<string, Projector> = {
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
+    const over = ({ ranModel: _model, ranEffort: _effort, runsOn: _on, ...turn }: Turn) => turn;
     const ended = editTurn(record, turnId, (turn) => ({
-      ...turn,
+      ...over(asksNoMore(turn)),
       status: payload.status as Turn["status"],
+      ...(payload.status === "finished" && payload.noBrief === true && { noBrief: true as const }),
       endedAt: event.occurredAt,
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),
@@ -842,6 +890,7 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
+      ...runReport(payload.ranModel, payload.ranEffort),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),
@@ -1153,6 +1202,9 @@ export const PROJECT: Record<string, Projector> = {
           ? { t3Code: payload.t3Code }
           : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.toBot == null
+          ? {}
+          : { toBot: payload.toBot as NonNullable<AgentRequest["toBot"]> }),
         ...(payload.you === undefined
           ? {}
           : { you: payload.you as NonNullable<AgentRequest["you"]> }),
@@ -1166,6 +1218,11 @@ export const PROJECT: Record<string, Projector> = {
     } else if (action?.mail !== undefined) {
       // What became of an email a bot asked to send, as the engine recorded it.
       next = editRequest(record, payload, (request) => ({ ...request, action }));
+    } else if (action?.accessEnded === true) {
+      // The bot's access ended under the card of a draft, which closed it.
+      next = editRequest(record, payload, (request) =>
+        request.status === "open" ? { ...request, action } : request,
+      );
     } else if (payload.stopAsking === "changed") {
       // The setting it asks about was changed elsewhere, which closed it.
       next = editRequest(record, payload, (request) => ({ ...request, stopAsking: "changed" }));

@@ -129,7 +129,7 @@ import {
   useAllBots,
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
-import { takeBackBeforeSettling } from "./settle-waiting.ts";
+import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
 import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
@@ -703,7 +703,16 @@ function TaskRows({
     isUnread(task, away ? {} : selection.unreadSeen);
   const place = rowKey(bot, home);
   const all = selection.showAll.has(place);
-  const titleOf = useMemo(() => railTaskTitles(tasks), [tasks]);
+  const here = useClawtrateSelector((state) => state.bots);
+  const botTeams = useClawtrateSelector((state) => state.botTeams);
+  // Another computer's teams aren't read, only its bots.
+  const titleOf = useMemo(
+    () =>
+      home && !home.current
+        ? railTaskTitles(tasks, home.bots, undefined)
+        : railTaskTitles(tasks, here, botTeams),
+    [home, tasks, here, botTeams],
+  );
   const underRow = routinesUnder(tasks);
   const waits = (each: readonly Task[]) => each.some(waitsForPerson);
   const ofRoutine = (row: RoutineGroup) => routines.find((each) => each.id === row.id);
@@ -1779,6 +1788,8 @@ export const Rail = memo(function Rail({
           // The task that was open opens again.
           onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }, wasOpen),
         },
+        // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
+        still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
       });
       await afterRemoval(bot, task, remaining, next);
     };
@@ -1787,7 +1798,8 @@ export const Rail = memo(function Rail({
       const waiting = connection.engine
         ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
         : { count: 0, last: null };
-      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count);
+      const apart = draftGoesElsewhere(stamp, task.key);
+      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count, apart);
       setDialog({
         botId: bot.id,
         title: question.title,
@@ -3670,10 +3682,10 @@ export const Rail = memo(function Rail({
             <NeedsYou
               bots={bots}
               tasksByBot={tasksByBot}
-              place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
               asked={needsAsked}
               onOpen={openTask}
+              onLeft={() => focusBot(selection.bot?.id ?? "")}
             />
           )}
           {!pinnedFirst && botsHead}
@@ -3815,7 +3827,7 @@ export const Rail = memo(function Rail({
       </OnscreenContext.Provider>
       {settingsSlot && <div className="rail-settings" ref={settingsSlot} />}
       {!linkFloats && announcer}
-      {runner.notice && (
+      {runner.notice && runner.notice.still?.() !== false && (
         <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
       )}
       {linkFloats

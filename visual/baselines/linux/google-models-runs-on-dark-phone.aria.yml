@@ -123,7 +123,7 @@
           - list:
             - listitem:
               - radio "Kiro Turn off Otto's Google access first. Kiro may use chats to improve its AI." [disabled]
-        - paragraph: Otto moves from its next task. A task that's running finishes where it started.
+        - paragraph: Otto moves from your next message. Messages you already sent finish where they started.
       - 'button "Model: Fern"': Fern
     - region "Routines":
       - button "Routines"

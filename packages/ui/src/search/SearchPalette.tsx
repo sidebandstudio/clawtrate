@@ -37,7 +37,8 @@ import { appearanceStore, useAppearance } from "../appearance/store.ts";
 import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
 import { Avatar } from "../Avatar.tsx";
-import { letsPhonesIn } from "../access.ts";
+import { isMembers, letsPhonesIn } from "../access.ts";
+import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
@@ -49,13 +50,17 @@ import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import {
+  CLAWTRATE_HELP,
   sectionNameOn,
   sectionsOn,
   type SettingsSection,
   type SettingsShown,
 } from "../settings-meta.ts";
+import { ZOOM_FOUND } from "../Shortcuts.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { offersBringOver } from "../import/door.ts";
+import { BRING_WORDS } from "../import/words.ts";
 import { t3CodeListed, useT3Code } from "../connections/T3Code.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
@@ -107,13 +112,17 @@ import "./search.css";
 
 /** Where an opened result goes; the shell takes it there. */
 export type SearchTarget =
+  /** The list of keyboard shortcuts, at the keys that zoom. */
+  | { kind: "zoom-shortcuts" }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string; latest?: true }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
-  | { kind: "setting"; section: SettingsSection; row?: string };
+  | { kind: "setting"; section: SettingsSection; row?: string }
+  /** Bring your bots over, on the machine searched. */
+  | { kind: "bring-over" };
 
 /** Bots whose files one batch searches. */
 const FILE_BATCH = 8;
@@ -267,6 +276,10 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", YOUR_PHONE],
   ["your iPhone", "gateway", YOUR_PHONE],
+  [CLAWTRATE_HELP.title, "advanced", CLAWTRATE_HELP.row],
+  [CLAWTRATE_HELP.link, "advanced", CLAWTRATE_HELP.row],
+  ["docs", "advanced", CLAWTRATE_HELP.row],
+  ["documentation", "advanced", CLAWTRATE_HELP.row],
 ];
 
 /**
@@ -292,6 +305,9 @@ const PAGE_AT: typeof FOUND_AT = [
   ["by bot", "usage", null],
   ["invite someone", "people", "invite-someone"],
   ["connected apps", "access", null],
+  ["Gmail", "access", null],
+  ["email", "access", null],
+  ["Google Calendar", "access", null],
   ["let bots use this Mac", "computer-use", null],
   ["bots on this Mac", "computer-use", null],
   ["Mac permissions", "computer-use", null],
@@ -343,6 +359,12 @@ export function settingRow(
     ...LANGUAGE_AT,
     ...SERVICES_AT,
   ].find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  // A partial match such as “Ad” or “Clawtrate” still finds the page by its own words.
+  if (
+    row === CLAWTRATE_HELP.row &&
+    (findIn(section, query) || PAGE_AT.some(([word, at]) => at === section && findIn(word, query)))
+  )
+    return null;
   return dictationOff && row === "dictate-switch" ? "voice-transcribe" : row;
 }
 
@@ -1251,9 +1273,13 @@ export function SearchPalette({
 
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);
+  const member = isMembers(state.connection);
+  // Listed on this Mac's background bots too, to say why it has no accounts.
+  const accessNotYet = notYetOf(state.connection, state.botHomes).google;
   const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const runs = runsBots(state);
+  const bringsOver = connected && offersBringOver(state.connection);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1482,12 +1508,35 @@ export function SearchPalette({
     if (routinesAsked) out.push(routinesGroup());
 
     const engineHere = state.connection.engine === true;
+    // Text size is no page of Settings: its keys are in the list of shortcuts.
+    const zoomRows: Row[] =
+      query.length >= 2 &&
+      [ZOOM_FOUND.title, ...ZOOM_FOUND.foundBy].some((word) => findIn(word, query))
+        ? [
+            {
+              key: "setting:zoom-shortcuts",
+              kind: "setting",
+              name: `Setting ${ZOOM_FOUND.title}`,
+              lead: (
+                <span className="s-icon">
+                  <SettingsIcon />
+                </span>
+              ),
+              first: <Marked text={ZOOM_FOUND.title} query={query} />,
+              second: ZOOM_FOUND.line,
+              hint: "Open",
+              open: () => onOpen({ kind: "zoom-shortcuts" }),
+            },
+          ]
+        : [];
     const settingRows: Row[] = settingEntries(
       engineHere,
       {
         people: state.people !== undefined,
         access:
           t3CodeShown ||
+          member ||
+          accessNotYet ||
           connectionsListed(
             engineHere,
             state.connection.google,
@@ -1513,29 +1562,52 @@ export function SearchPalette({
           (line !== null && findIn(line, query)) ||
           also.some((word) => findIn(word, query)),
       )
-      .map(([section, name, line]) => ({
-        key: `setting:${section}`,
+      .map(([section, name, line]) => {
+        const row = settingRow(engineHere, section, query, dictationOff);
+        const title = row === CLAWTRATE_HELP.row ? CLAWTRATE_HELP.title : name;
+        const detail = row === CLAWTRATE_HELP.row ? name : line;
+        return {
+          key: `setting:${section}`,
+          kind: "setting",
+          name: `Setting ${title}`,
+          lead: (
+            <span className="s-icon">
+              <SettingsIcon />
+            </span>
+          ),
+          first: <Marked text={title} query={query} />,
+          ...(detail === null ? {} : { second: detail }),
+          hint: "Open",
+          open: () => onOpen({ kind: "setting", section, ...(row ? { row } : {}) }),
+        };
+      });
+    // Its row is a page down in Computers: found here, it opens the sheet that row opens.
+    if (
+      engineHere &&
+      bringsOver &&
+      query.length >= 2 &&
+      BRING_WORDS.foundBy.some((word) => findIn(word, query)?.[0] === 0)
+    )
+      settingRows.push({
+        key: "setting:bring-over",
         kind: "setting",
-        name: `Setting ${name}`,
+        name: `Setting ${BRING_WORDS.title}, ${where}`,
         lead: (
           <span className="s-icon">
             <SettingsIcon />
           </span>
         ),
-        first: <Marked text={name} query={query} />,
-        ...(line === null ? {} : { second: line }),
+        first: <Marked text={BRING_WORDS.title} query={query} />,
+        second: `${MACHINES_WORDS.name} · ${where}`,
         hint: "Open",
-        open: () => {
-          const row = settingRow(engineHere, section, query, dictationOff);
-          onOpen({ kind: "setting", section, ...(row ? { row } : {}) });
-        },
-      }));
+        open: () => onOpen({ kind: "bring-over" }),
+      });
     out.push({
       id: "settings",
       name: "Settings",
-      count: settingRows.length,
+      count: settingRows.length + zoomRows.length,
       lines: [],
-      sections: [{ line: null, rows: settingRows }],
+      sections: [{ line: null, rows: [...settingRows, ...zoomRows] }],
       actions: [],
       searching: false,
     });
@@ -1879,7 +1951,10 @@ export function SearchPalette({
     state.serviceLinks?.offered,
     computerUse,
     runs,
+    bringsOver,
     t3CodeShown,
+    member,
+    accessNotYet,
     phones,
     aboutYou,
     bridge.notifications,

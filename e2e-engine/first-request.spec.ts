@@ -593,9 +593,8 @@ const DEEP: AgentModel = {
 };
 
 /**
- * An engine whose Claude Code lists Steady and Deep, with two subscriptions of it, Home and Work,
- * and the app on it with Ostrel made last on Work: New bot starts on Work. Each Create of Wrenna
- * is answered as `answer` says; every other goes as it is.
+ * Claude Code lists Steady and Deep on Home and Work. Work is the default for new bots.
+ * Ostrel uses Work. Only Wrenna's Create gets the response chosen by `answer`.
  */
 async function onTwoPlans(page: Page, answer: (turn: number) => Answer) {
   const models = { claude: [STEADY, DEEP] };
@@ -607,6 +606,15 @@ async function onTwoPlans(page: Page, answer: (turn: number) => Answer) {
     await expect.poll(() => named()?.id).toBeDefined();
     added[name] = named()!.id;
   }
+  // A new folder is treated as never signed in until the agent checks it.
+  await engine.owner.call("agents.look", { subscription: added.Work });
+  await engine.owner.command("subscription.default.set", {
+    agent: "claude",
+    subscription: added.Work,
+  });
+  await expect
+    .poll(() => engine.owner.subscriptions()?.find((each) => each.id === added.Work))
+    .toMatchObject({ state: "ready", startsHere: true });
   const creates = await routeCreates(page, (turn, name) =>
     name === "Wrenna" ? answer(turn) : { as: "go" },
   );
@@ -642,7 +650,7 @@ async function lostOnHome(page: Page, home: string, work: string) {
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
-  // Work, which Ostrel was made on, is where New bot starts; Home is chosen over it.
+  // Make a real change from the default so a retry on Work would be caught.
   await expect(subscription(page, "Subscriptions", work)).toHaveAttribute("aria-checked", "true");
   await subscription(page, "Subscriptions", home).click();
   await expect(subscription(page, "Subscriptions", home)).toHaveAttribute("aria-checked", "true");
@@ -668,6 +676,7 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
     const dialog = await lostOnHome(page, home, work);
     const pressed = creates.sent[0]!;
     expect(pressed).toMatchObject({ account: home, provider: "claude", model: DEEP.id });
+    expect(pressed.permissions).toBe("full");
 
     // The connection drops and comes back to the same engine, on the same target: the Create goes
     // again by itself, as its press sent it, not on Work, where New bot starts.
@@ -904,7 +913,7 @@ for (const first of [false, true])
     }
   });
 
-test("#3931: no other subscription can be picked while a Create is on its way, and its late answer still opens the bot and sends its request once", async ({
+test("#3931: a Create that reaches the engine after sign-out keeps the request for a new press on the chosen subscription", async ({
   page,
 }) => {
   const engine = await startAccountsEngine({ claude: true, codex: true });
@@ -933,15 +942,77 @@ test("#3931: no other subscription can be picked while a Create is on its way, a
     await expect(codex).toHaveAttribute("aria-checked", "false");
     await expect(dialog.getByTestId("create")).toBeDisabled();
 
-    // Its answer comes: the bot it made opens, and its request goes, with nothing made again.
+    // The engine sees the sign-out before the Create. The reopened dialog holds the same
+    // id until it can ask for the answer again. Signing back in cannot undo that refusal.
     creates.release();
+    await expect(codex).not.toHaveAttribute("aria-disabled", "true");
+    await expect(request(page)).toHaveValue(ASKED);
+    expect(engine.owner.state.bots.map((bot) => bot.name)).toEqual(["Ostrel"]);
+    expect(engine.turns).toEqual([]);
+    await signClaude(engine, true);
+    await expect(dialog.getByTestId("create-not-sent")).toContainText(
+      "Claude Code isn't signed in any more on the subscription that was chosen. Look again before you choose.",
+    );
+    await expect(request(page)).toHaveValue(ASKED);
+    await expect(subscription(page)).toHaveAttribute("aria-checked", "true");
+    expect(creates.ids[0]).toEqual(expect.any(String));
+    expect(creates.ids[1]).toBe(creates.ids[0]);
+    expect(engine.owner.state.bots.map((bot) => bot.name)).toEqual(["Ostrel"]);
+    expect(engine.turns).toEqual([]);
+
+    await dialog.getByRole("button", { name: "Create and ask" }).click();
+    await expect(dialog).toHaveCount(0);
+    const botId = await madeOnClaude(engine, "Tamsin");
+    await inItsChat(page, "Tamsin");
+    await chatHolds(page, engine, botId, ASKED);
+    expect(creates.sent.map((each) => each.account)).toEqual([CLAUDE, CLAUDE, CLAUDE]);
+    expect(creates.ids[2]).not.toBe(creates.ids[0]);
+    await engine.close();
+    recordHolds(engine, "Tamsin", botId, ASKED);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3931: a Create accepted before sign-out holds its subscription and its late answer opens the bot and sends its request once", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    const botId = await madeOnClaude(engine, "Tamsin");
+    await expect.poll(answers.held).toBe(true);
+    // Only the answer is in flight. The bot is already on Claude when that account signs out.
+    await signClaude(engine, false);
+    await expect(subscription(page)).toHaveAttribute("data-state", "unready");
+    await closeWhileCreating(dialog);
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(choiceGoneWords("Tamsin"));
+    const codex = subscription(page, "Subscriptions", CODEX);
+    await expect(codex).toHaveAttribute("aria-disabled", "true");
+    await codex.dispatchEvent("click");
+    await expect(codex).toHaveAttribute("aria-checked", "false");
+    await expect(dialog.getByTestId("create")).toBeDisabled();
+    expect(answers.asks).toEqual([]);
+    answers.release();
     await expect(dialog).toHaveCount(0);
     await inItsChat(page, "Tamsin");
     await expect(page.getByTestId("transcript").locator('.msg[data-role="user"]')).toHaveText([
       ASKED,
     ]);
-    expect(creates.names.filter((each) => each === "Tamsin")).toHaveLength(1);
-    expect(engine.owner.state.bots.filter((each) => each.name === "Tamsin")).toHaveLength(1);
+    // The chat shows the request before it leaves this window. Wait for the engine's
+    // answer before closing it to count the stored messages and turns.
+    await expect.poll(() => answers.accepted).toEqual([ASKED]);
+    expect(answers.asks).toEqual([ASKED]);
+    expect(answers.ids).toHaveLength(1);
+    expect(await madeOnClaude(engine, "Tamsin")).toBe(botId);
+    await engine.close();
+    recordHolds(engine, "Tamsin", botId, ASKED);
   } finally {
     await engine.remove();
   }
@@ -1639,11 +1710,13 @@ test("#4436: a first request kept after its bot is asked to set up goes for good
 async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
   const ids: { name: string; id: string | undefined }[] = [];
   const asks: string[] = [];
+  const accepted: string[] = [];
   let release: (() => void) | undefined;
   let changes: (() => void)[] | null = null;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
     const server = ws.connectToServer();
     const creates = new Set<string>();
+    const sending = new Map<string, string>();
     ws.onMessage((message) => {
       const sent = JSON.parse(String(message)) as BridgeClientMessage;
       if (sent.command.type === "createBot") {
@@ -1652,6 +1725,7 @@ async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
       }
       if (sent.command.type === "sendSetupMessage") {
         asks.push(sent.command.text);
+        sending.set(sent.id, sent.command.text);
         if (refuseAsk && asks.length === 1) {
           const refused: BridgeServerMessage = {
             type: "result",
@@ -1666,6 +1740,10 @@ async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
     });
     server.onMessage((message) => {
       const answered = JSON.parse(String(message)) as BridgeServerMessage;
+      if (answered.type === "result" && answered.ok) {
+        const text = sending.get(answered.id);
+        if (text !== undefined) accepted.push(text);
+      }
       if (answered.type === "result" && creates.has(answered.id) && release === undefined) {
         release = () => ws.send(message);
         return;
@@ -1677,6 +1755,7 @@ async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
   return {
     ids,
     asks,
+    accepted,
     held: () => release !== undefined,
     release: () => release!(),
     holdList: () => void (changes = []),

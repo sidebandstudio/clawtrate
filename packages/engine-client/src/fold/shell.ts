@@ -8,6 +8,7 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  JobsOn,
   ReadStamp,
   Task,
   TaskAsking,
@@ -212,11 +213,14 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
             ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
             ...(words(action.macBlocked) ? { macBlocked: action.macBlocked } : {}),
-            ...(words(action.command) ? { command: action.command } : {}),
-            ...(Array.isArray(action.paths) && action.paths.every(words)
+            // The one call of its kind: `state-bounds.ts` keeps room for no other.
+            ...(kind === "command" && words(action.command) ? { command: action.command } : {}),
+            ...((kind === "file_change" || kind === "access") &&
+            Array.isArray(action.paths) &&
+            action.paths.every(words)
               ? { paths: [...action.paths] }
               : {}),
-            ...(words(action.tool) ? { tool: action.tool } : {}),
+            ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
@@ -225,6 +229,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
+    ...(words(asking.title) && { title: asking.title }),
   };
 }
 
@@ -326,7 +331,11 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.loadsTools === true && { loadsTools: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
-    ...(task.mayUseMac === true && { mayUseMac: true as const }),
+    ...(task.sawMac === true && { sawMac: true as const }),
+    ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
+      macNeeds: task.macNeeds,
+    }),
+    ...(task.mayUseMac === true && { mayUseMac: true as const, createdAt: task.createdAt }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
     ...(task.cantWrite === true && { cantWrite: true as const }),
@@ -376,6 +385,9 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installCommand: agent.installCommand,
   ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,
+  ...(agent.installStep === undefined ? {} : { installStep: agent.installStep }),
+  ...(agent.installSize === undefined ? {} : { installSize: agent.installSize }),
+  ...(agent.installSlow === true && { installSlow: true }),
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.version === undefined ? {} : { version: agent.version }),
@@ -442,6 +454,20 @@ const importOf = (shell: Shell): EngineImport | undefined => {
 export const shownBots = (shell: Shell): Shell["bots"] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
+/** Where each bot's running tasks run: a subscription once a bot, not on each of its tasks. */
+function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
+  const byBot = new Map<string, JobsOn[]>();
+  for (const { id, botId, runsOn } of tasks) {
+    if (runsOn === undefined) continue;
+    const jobs = byBot.get(botId) ?? [];
+    byBot.set(botId, jobs);
+    const there = jobs.find((each) => each.id === runsOn.id);
+    if (there) there.tasks.push(id);
+    else jobs.push({ ...runsOn, tasks: [id] });
+  }
+  return byBot;
+}
+
 export function foldShell(
   state: ClawtrateState,
   shell: Shell & { changed?: ShellChanges },
@@ -456,7 +482,11 @@ export function foldShell(
   /** It names the Slack workspace of each (`EngineClientOptions.showsWorkspaces`). */
   showsWorkspaces = false,
 ): ClawtrateState {
-  const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
+  const jobs = jobsOf(shell.tasks);
+  const shown = shownBots(shell).map((bot) => {
+    const jobsOn = jobs.get(bot.id);
+    return { ...botOf(bot, pictureOf(bot)), ...(jobsOn && { jobsOn }) };
+  });
   const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
@@ -493,6 +523,12 @@ export function foldShell(
     held.botsRead != null &&
     same(held.botsRead, read);
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
+  const freeModelChoice =
+    shell.settings?.freeModels !== true
+      ? undefined
+      : shell.settings.canResetFreeModels === true
+        ? "chosen"
+        : "legacy";
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
   // Whether the bots may use T3 Code. An engine from before the switch says nothing, as one with it off.
@@ -552,6 +588,7 @@ export function foldShell(
   const ownersDevice = shell.ownersDevice === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
+  const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
@@ -586,6 +623,7 @@ export function foldShell(
     sameTasks &&
     sameDiscovery &&
     sameLimit &&
+    state.freeModelChoice === freeModelChoice &&
     sameAgents &&
     sameImport &&
     sameLan &&
@@ -594,6 +632,7 @@ export function foldShell(
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
+    reviews === (state.reviewsStarts === true) &&
     sameWork &&
     sameJoining
   )
@@ -601,8 +640,14 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
-  const { people: _people, ...rest } = known;
+  const {
+    botTeams: _teams,
+    botsElsewhere: _elsewhere,
+    cantMakeBots: _none,
+    reviewsStarts: _reviews,
+    ...known
+  } = others;
+  const { people: _people, freeModelChoice: _choice, ...rest } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -622,11 +667,13 @@ export function foldShell(
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
+    ...(reviews && { reviewsStarts: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     ...(taskNews && { taskNews }),
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
+    ...(freeModelChoice !== undefined && { freeModelChoice }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),

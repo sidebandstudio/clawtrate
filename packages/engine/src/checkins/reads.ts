@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { headSequence, prunedThrough } from "../log.ts";
 import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
-import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
+import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
@@ -11,6 +11,7 @@ import {
   FILES_TO_CHOOSE_MAX,
   NAMED_FILES_MAX,
   SAME_NAME_MAX,
+  routineRunReason,
 } from "../wire/frames.ts";
 import { CHECKIN_TEXT_MAX_BYTES } from "./commands.ts";
 import { chatFiles, namedFiles, type KnownFile } from "./files.ts";
@@ -43,6 +44,7 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
   const from = checkIn.madeBy === "import" ? IMPORTED_FROM.exec(checkIn.sourceId ?? "") : null;
   return {
     ...checkIn,
+    lastError: routineRunReason(checkIn.lastError),
     ...(checkIn.enabled ? {} : { nextRunAt: null }),
     ...(from === null ? {} : { importedFrom: from[1] as "openclaw" | "hermes" }),
   };
@@ -81,6 +83,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
+         ${noBriefSql} AS no_brief,
          (SELECT substr(text, 1, ${REPLY_READ_CHARS}) FROM messages
            WHERE task_id = turns.task_id AND turn_id = turns.id AND role = 'bot'
            ORDER BY ordinal DESC LIMIT 1) AS reply
@@ -99,9 +102,12 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
         ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
-        ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
+        ...(row.failure_message === null
+          ? {}
+          : { failureMessage: routineRunReason(String(row.failure_message))! }),
         startedAt: number(row.started_at),
         endedAt: number(row.ended_at),
+        ...(row.no_brief === 1 ? { noBrief: true } : {}),
         ...(replyOf(row.reply) === "" ? {} : { reply: replyOf(row.reply) }),
       },
     ]),
@@ -119,6 +125,7 @@ function withTurns<T extends CheckInRun>(
   );
   return page.map((run) => ({
     ...run,
+    reason: routineRunReason(run.reason),
     turn: run.turnId === null ? null : (turns.get(run.turnId) ?? null),
   }));
 }

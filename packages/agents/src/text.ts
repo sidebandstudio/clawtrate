@@ -60,6 +60,20 @@ export function shownPath(path: unknown, max = APPROVAL_PATH_MAX_CHARS): string 
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 
+/**
+ * What an approval says of where its command starts (`RequestAction.folder`): the bot's `folder` when
+ * `cwd` is that folder, and only where the command names it or the bot's own words stand beside it.
+ */
+export function startsIn(
+  { command, botReason }: { readonly command?: string; readonly botReason?: true },
+  folder: string | undefined,
+  cwd: string | null | undefined,
+): { readonly folder?: string } {
+  if (command === undefined || folder === undefined || cwd !== folder) return {};
+  if (command.includes(folder)) return { folder };
+  return botReason ? { folder: "." } : {};
+}
+
 /** Text that shows as it is on one line: nothing hidden in it, and one space at a time inside it. */
 export const ONE_SPACED = /^[^\s\p{C}]+(?: [^\s\p{C}]+)*$/u;
 

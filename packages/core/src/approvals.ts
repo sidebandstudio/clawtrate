@@ -66,6 +66,11 @@ export type PluginApprovalDetail = {
   detailCut?: true;
   /** On the engine, the files a yes would send, by name and size. */
   files?: MessageFile[];
+  /**
+   * On the engine, the card is for a message to another bot. `chat`: how much of the conversation it
+   * is sent from goes with it, `part` when not all of it does; none of it without.
+   */
+  toBot?: { chat?: { messages: number; part?: true } };
   severity: string | null;
   pluginId: string | null;
   toolName: string | null;
@@ -137,7 +142,7 @@ export type ApprovalAction = {
    * it may: an answer alone doesn't.
    */
   macControl?: "asked" | "given";
-  /** Why the bot couldn't start using its Mac. A yes looks once more and allows nothing. */
+  /** Why the bot couldn't start using its Mac. Its `allow-once` looks once more and allows nothing. */
   macBlocked?:
     | "locked"
     | "display"
@@ -155,8 +160,12 @@ export type ApprovalAction = {
   command?: string;
   paths?: string[];
   tool?: string;
-  /** Why the agent says it asks, in its own words: one grey line under the call. */
+  /** Why it asks: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
+  /** The reason is the bot's own account of the call, which may not be all that the call does. */
+  botReason?: true;
+  /** The bot's folder, which its command starts in: its path where the command names it, else ".". */
+  folder?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
   /** Answered with "Always allow" on another computer than the engine's own: that one's id. */
@@ -465,6 +474,8 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, the draft a yes saves, when that is what is asked. It has no `action`. */
   draft?: ApprovalDraft;
+  /** With `draft`: the bot's access to save it ended first, which closed this unanswered. */
+  accessEnded?: true;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /** On the engine, the person's connected accounts were closed for its chat while it was open. */

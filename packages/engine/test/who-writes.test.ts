@@ -281,6 +281,31 @@ describe("#3617: each person writes only in their own chats", () => {
     }
   });
 
+  it("#6634: only the chat's writer can attach or clear a page's app", async () => {
+    const e = await engine();
+    e.team();
+    const taskId = e.chat(FROM.kit);
+    const { events } = e.done("file.send", {
+      taskId,
+      name: "Page.html",
+      type: "application/vnd.clawtrate.page",
+      size: 3,
+      hash: "a".repeat(64),
+      caption: "",
+    });
+    const fileId = (events[0]!.payload.file as Frame).id;
+    const page = { taskId, fileId };
+    const { me, kit } = e.peers;
+    expect(await request(me, "app.save-page", page)).toMatchObject(chatOf("kit"));
+    const appId = e.done("app.save-page", { ...page, source: "<p>" }, FROM.kit).receipt.made[0];
+    e.done("app.remove", { appId }, FROM.kit);
+    for (const kind of ["app.restore", "app.purge"])
+      expect(await request(me, kind, { appId, taskId: e.chat(FROM.me) })).toMatchObject(
+        chatOf("kit"),
+      );
+    expect(await request(kit, "app.purge", { appId })).toMatchObject({ ok: true });
+  });
+
   it("#3617: a new name of the owner's or a person's is in whose chat it is", async () => {
     const e = await engine();
     e.team();
@@ -412,12 +437,16 @@ const WRITES_NOT = [
   ...["tasks.archive", "tasks.restore"],
   ...["task.present"],
   ...["task.restore", "task.delete", "task.model.set"],
+  // The app's own records, settings and versions leave its chat alone.
+  ...["app.save", "app.rename", "app.pin", "app.opened", "app.remove", "app.write", "app.undo"],
+  ...["app.values.set", "app.version.use", "app.version.setAside", "app.access.set"],
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
   // A call on from its start.
   ...["call.settle", "call.end", "call.heard", "call.feedback"],
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
-  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.keep", "checkin.claim"],
+  ...["checkin.update", "checkin.line.undo", "checkin.run"],
+  ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
   ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
   ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
@@ -522,6 +551,7 @@ describe("#3617: a device nobody marked, with a team", () => {
       "limits.read",
       "machine.models",
       "queued.send-now",
+      "queued.send-with",
       "queued.take-back",
       "request.answer",
       "task.present",

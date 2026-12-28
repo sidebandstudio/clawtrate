@@ -14,6 +14,7 @@ import {
   sameStamp,
   type BotDeleteOutcome,
   type BotDeleteRead,
+  type BotRoutinesNow,
   type ChangedReason,
 } from "@clawtrate/core";
 import type { BotTeamLeft, ShellBot } from "@clawtrate/engine/wire";
@@ -21,8 +22,10 @@ import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
 import { EngineRefusal } from "../requests.ts";
+import { scheduleOf } from "../schedule.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo, pictureOf, untilBot } from "./bots.ts";
+import { listAll } from "./routines.ts";
 
 export const NOT_CONFIRMED = "What was typed isn't the bot's name, so nothing was deleted.";
 
@@ -97,6 +100,31 @@ async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<Bot
   return { ...read, leads: leads.map(({ name, chats }) => ({ team: name, chats })) };
 }
 
+/** The bot's routines as the engine has them now. One whose only run is over is neither. */
+async function routinesNow(client: EngineClient, botId: string): Promise<BotRoutinesNow> {
+  const listed = await listAll(client, botId);
+  return {
+    on: listed
+      .filter((each) => each.enabled)
+      .map(({ id, name, schedule, nextRunAt }) => ({
+        ...{ id, name, nextRunAt },
+        schedule: scheduleOf(schedule),
+      }))
+      .sort((a, b) => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)),
+    paused: listed.filter((each) => !each.enabled && each.pausedReason !== null).length,
+  };
+}
+
+/** All the dialog shows of a bot: the shell's part, its teams and its routines. */
+async function wholeRead(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
+  if (!read.listed) return read;
+  const [whole, routines] = await Promise.all([
+    withTeams(client, read),
+    routinesNow(client, read.botId),
+  ]);
+  return { ...whole, routines };
+}
+
 /** Nothing was sent: the bot isn't as the dialog showed it, which shows it again. */
 async function changed(
   client: EngineClient,
@@ -104,7 +132,7 @@ async function changed(
   read: BotDeleteRead,
 ): Promise<BotDeleteOutcome> {
   try {
-    return { kind: "changed", reason, read: await withTeams(client, read) };
+    return { kind: "changed", reason, read: await wholeRead(client, read) };
   } catch (error) {
     return { kind: "unread", message: error instanceof Error ? error.message : String(error) };
   }
@@ -148,7 +176,7 @@ async function removal(
 
 export const BOT_ADMIN_COMMANDS = {
   async readBotDelete(command, { client }) {
-    return withTeams(client, deleteRead(client, command.botId));
+    return wholeRead(client, deleteRead(client, command.botId));
   },
   async deleteBot(command, { client }) {
     const { botId, deleteFiles, reviewed } = command;

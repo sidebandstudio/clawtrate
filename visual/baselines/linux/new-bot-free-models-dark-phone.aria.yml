@@ -101,17 +101,18 @@
     - menuitemradio "opencode/three": opencode/three Free. Its maker may use your chats. Don't send anything private.
     - menuitem "Refresh": Refresh Look for new models
     - menuitem "Use another model…": Use another model… Type its id
-  - paragraph: Free. The model's maker may use your chats.
   - heading "Ask before changes" [level=4]
   - radiogroup "Ask before changes":
-    - radio "Ask me first" [checked]
-    - radio "Let it work without asking"
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - text: First request
   - button "Fill in an example"
   - textbox "First request":
     - /placeholder: Something for Viral to do now
   - paragraph: Optional. Leave it empty and Create just opens Viral's chat.
   - contentinfo:
+    - paragraph: Free. The model's maker may use your chats.
+    - paragraph: It can change or delete files and run commands on this Mac without checking with you.
     - button "Create"
   - status
 - status

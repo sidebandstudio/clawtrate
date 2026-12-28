@@ -427,6 +427,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
         clawtrateFixture.setState((state) => ({
           ...state,
+          freeModelChoice: "chosen",
           accounts: {
             ...state.accounts,
             accounts: [
@@ -477,7 +478,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-free-models-dark-${size.name}.png`);
-      // Chosen, its line stays under the select, which it describes.
+      // Chosen, its line stands over Create and describes the select.
       await row("opencode/two").click();
       const line = "Free. Its maker may use your chats.";
       await expect(newBot(page).getByTestId("model-note")).toHaveText(line);
@@ -485,6 +486,75 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-free-model-chosen-dark-${size.name}.png`);
+    });
+
+    test("#6461: the model stays put when OpenCode changes its pick and a free model waits for permission", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await freeModelsOffered(page, true);
+      const look = (pick: string) =>
+        page.evaluate((pick) => {
+          const fixture = (window as unknown as HomesFixture).clawtrateFixture;
+          fixture.setState((state) => {
+            const standard = {
+              ...state.accounts.models[0]!,
+              provider: "opencode",
+              name: "Studio Standard",
+              id: "studio/standard",
+            };
+            const free = {
+              ...standard,
+              id: "opencode/demo-free",
+              name: "Demo Free",
+              note: "Free. Its maker may use your chats.",
+            };
+            return {
+              ...state,
+              accounts: {
+                ...state.accounts,
+                accounts: state.accounts.accounts.map((row) => {
+                  if (row.provider !== "opencode") return row;
+                  const { freeModels: _offered, ...other } = row;
+                  return { ...other, status: "ok" as const };
+                }),
+                models: [
+                  ...state.accounts.models.filter((row) => row.provider !== "opencode"),
+                  { ...standard, id: "default", name: "OpenCode picks", startingModelId: pick },
+                  standard,
+                  free,
+                ],
+              },
+            };
+          });
+        }, pick);
+      await look("studio/standard");
+      await choices.locator('[data-value="opencode:opencode"]').click();
+      const form = newBot(page);
+      const model = form.getByTestId("model-select");
+      const request = form.getByRole("textbox", { name: "First request" });
+      await request.fill("Plan a walk.");
+      await expect(model).toHaveAccessibleName("Model: Studio Standard");
+      await look("opencode/demo-free");
+      await expect(model).toHaveAccessibleName("Model: Studio Standard");
+      await expect(form.getByTestId("create")).toBeEnabled();
+      await model.click();
+      await page.getByRole("menuitemradio", { name: "Demo Free", exact: true }).click();
+      await expect(form.getByTestId("create")).toBeDisabled();
+      await expect(form.getByTestId("create-only")).toBeDisabled();
+      await expect(form.getByRole("button", { name: "Enable free models" })).toBeVisible();
+      await expect(form.getByTestId("model-note")).toContainText("may use your chats");
+      await expect(request).toHaveValue("Plan a walk.");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-consent-dark-${size.name}.png`);
+      await model.click();
+      await page.getByRole("menuitemradio", { name: "Studio Standard", exact: true }).click();
+      await expect(form.getByTestId("create")).toBeEnabled();
+      await expect(form.getByTestId("create-only")).toBeEnabled();
+      await expect(request).toHaveValue("Plan a walk.");
+      expect(
+        (await commands(page)).filter((c) => c.type === "useFreeModels" || c.type === "createBot"),
+      ).toEqual([]);
     });
 
     test("New bot's Runs on step with no accounts", async ({ page }) => {
@@ -538,7 +608,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await choices.getByRole("button", { name: "Set up OpenCode" }).click();
       const firstRun = page.getByTestId("first-run");
       await expect(newBot(page)).toHaveCount(0);
-      await expect(firstRun.getByRole("button", { name: "Use free models" })).toBeVisible();
+      await expect(firstRun.getByRole("button", { name: "Enable free models" })).toBeVisible();
+      await expect(firstRun).toContainText(
+        "To use one for this bot, choose OpenCode when you return to Runs on.",
+      );
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
     });
@@ -589,6 +662,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const choices = await accountStep(page);
       await openCodeThat(page, { programNeeds: "asks" });
       await choices.getByRole("radio", { name: "OpenCode" }).click();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
+      await newBot(page).getByRole("radio", { name: "Ask me first" }).click();
       const line = newBot(page).getByRole("status").filter({
         hasText: "Update OpenCode on this Mac to use Ask before changes.",
       });

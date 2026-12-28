@@ -1,6 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
+import { commandTitle, pastFolder } from "@clawtrate/core";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
+import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
@@ -195,7 +198,8 @@ const asksInLines = (
 
 /**
  * A request's words, cut. The address in a request to open a web page keeps its site and its end:
- * its middle is cut, unless its site alone leaves no room for that.
+ * its middle is cut, unless its site alone leaves no room for that. A command starts at what it
+ * does, not at the folder it goes to first.
  */
 function askedPrompt(prompt: string, action: RequestAction | undefined): string {
   const name = `${WEB_PAGE_TOOL}: `;
@@ -207,7 +211,12 @@ function askedPrompt(prompt: string, action: RequestAction | undefined): string 
     const line = oneLine(name + shortAddress(address, ASKING_PROMPT_MAX_CHARS - name.length));
     if (line.length <= ASKING_PROMPT_MAX_CHARS) return line;
   }
-  return cutLine(prompt, ASKING_PROMPT_MAX_CHARS);
+  const command = action?.command;
+  const asks =
+    command && prompt.endsWith(command)
+      ? prompt.slice(0, -command.length) + pastFolder(command)
+      : prompt;
+  return cutLine(asks, ASKING_PROMPT_MAX_CHARS);
 }
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
@@ -312,6 +321,10 @@ function askingOf(row: Row, running: boolean): ShellAsking {
   const action = askedAction(kept);
   const approval = row.kind === "approval";
   const prompt = String(row.prompt);
+  const title =
+    approval && action?.kind === "command" && kept?.command
+      ? commandTitle(kept.command, kept)?.asks
+      : undefined;
   return {
     requestId: String(row.id),
     turnId: String(row.turn_id),
@@ -320,7 +333,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     prompt: asksInLines(String(row.id), kept, prompt)
       ? ownersQuestion(prompt)
       : approval
-        ? askedPrompt(prompt, action)
+        ? askedPrompt(prompt, action && kept)
         : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
     ...(!approval && { inWords: true }),
     createdAt: Number(row.created_at),
@@ -329,6 +342,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     ...(kept?.byOwner === true && { byOwner: true }),
     ...(running && { live: true }),
     ...(kept?.stopAsking !== undefined && { stopAsking: true }),
+    ...(title !== undefined && { title }),
   };
 }
 
@@ -408,6 +422,16 @@ const ACTIVITY_AT = `COALESCE(
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
 /**
+ * Whether a turn finished, was handed a routine's brief and stored none, as SQL on the turns row.
+ */
+export const noBriefSql = `(turns.status = 'finished' AND EXISTS (
+    SELECT 1 FROM brief_handoffs WHERE turn_id = turns.id AND check_in_id IS NOT NULL
+  ) AND NOT EXISTS (
+    SELECT 1 FROM messages
+    WHERE task_id = turns.task_id AND turn_id = turns.id AND brief_json IS NOT NULL
+  ))`;
+
+/**
  * How each routine's last run went, by the chat it ended in, for the chats someone hasn't read: a
  * notification counts no other. Read from the routines, so the many chats their runs made cost
  * nothing. Runs that were skipped or missed have no turn. After the run's own turn, only one that
@@ -474,6 +498,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
+         (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -507,6 +533,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+      ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
@@ -514,6 +541,16 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
+}
+
+/** The subscription a running turn began on, with what it was once it is removed. */
+function runsOn(db: DatabaseSync, id: string): NonNullable<ShellTask["runsOn"]> {
+  const gone = stmt(
+    db,
+    "SELECT agent, name FROM subscription_removals WHERE subscription_id = ?",
+  ).get(id);
+  if (gone === undefined) return { id };
+  return { id, removed: { agent: gone.agent as BotAgent, name: String(gone.name) } };
 }
 
 /** A task's open requests while it is at work, left out when there are too many to list. */
@@ -638,6 +675,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
+    leaveTaskApps(db, taskId);
     forgetGoogleReadIn(db, taskId);
   },
 };
@@ -844,8 +882,8 @@ export const TASK_READERS: Record<string, Reader> = {
     const last = waiting[0] ?? null;
     const summary = { count: waiting.length, last };
     if (last === null || last !== messageId) return { value: summary };
-    const { id, text, files, links, quotes } = state.message(last)!;
-    return { value: { ...summary, message: { id, text, files, links, quotes } } };
+    const { id, text, files, links, quotes, createdAt } = state.message(last)!;
+    return { value: { ...summary, message: { id, text, files, links, quotes, createdAt } } };
   },
 
   "task.history"(db, payload) {
