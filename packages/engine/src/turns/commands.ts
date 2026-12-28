@@ -2613,7 +2613,8 @@ const RUNNER: Record<string, Decider> = {
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {
-      // A routine has one question open at most: asking anew closes what an earlier run asked.
+      // Asking anew closes what an earlier run of the routine asked, unless that run is still under
+      // way beside this one, as one by hand can be.
       const older = kind === "question" && status === "open" ? state.routineQuestions(turn.id) : [];
       const closed = older.map((each): NewEvent => ({
         kind: "request.closed",
