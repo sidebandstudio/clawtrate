@@ -26,7 +26,9 @@ import {
   frame,
   ignoreSafeArea,
   listRowBackground,
+  listRowInsets,
   listStyle,
+  padding,
   scrollContentBackground,
   shapes,
   tint,
@@ -247,7 +249,13 @@ function AppRow({
     />
   );
   return (
-    <SwipeActions modifiers={[listRowBackground(selected ? c["bg-inset"] : c["bg-bubble"])]}>
+    <SwipeActions
+      modifiers={[
+        listRowBackground(c["bg-bubble"]),
+        // The translucent selection goes over the row fill and covers its insets too.
+        ...(selected ? [listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 })] : []),
+      ]}
+    >
       <ContextMenu>
         <ContextMenu.Items>
           {pin}
@@ -268,6 +276,9 @@ function AppRow({
               spacing={12}
               modifiers={[
                 frame({ maxWidth: Infinity, alignment: "leading" }),
+                ...(selected
+                  ? [padding({ horizontal: 20, vertical: 15 }), background(c["bg-selected"])]
+                  : []),
                 contentShape(shapes.rectangle()),
               ]}
             >

@@ -180,6 +180,17 @@ describe("the list of apps", () => {
     expect(onOpen).toHaveBeenCalledWith("Reading");
   });
 
+  it("#6634: only the app open beside the list is selected", async () => {
+    await list(withApps([app("Sets", { pinnedAt: 1 }), app("Books")]), {
+      pane: "list",
+      openId: "Books",
+    });
+    expect(rows().map((row) => modifierOf(row.props, "accessibilityAddTraits"))).toEqual([
+      undefined,
+      ["isSelected"],
+    ]);
+  });
+
   it("#6634: a row pins on one side, and deletes and renames on the other", async () => {
     const kept = app("Workouts");
     await list(withApps([kept]));

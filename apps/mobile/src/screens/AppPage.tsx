@@ -5,6 +5,7 @@ import { gatewayStamp, type AppSummary, type ClawtrateState } from "@clawtrate/c
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import type { AppActions } from "../app-actions.ts";
+import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
 import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { ComposeIcon } from "../components/icons.tsx";
@@ -274,6 +275,11 @@ export function AppPage({
               </View>
             )}
           </Suspense>
+          {!navBar && (
+            <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
+              <ChatBackdrop />
+            </View>
+          )}
         </View>
       </KeyboardPadding>
     </ScreenFrame>
