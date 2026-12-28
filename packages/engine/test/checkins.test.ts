@@ -2119,17 +2119,20 @@ describe("skipping one run of a repeating routine", () => {
     expect(asked.mock.calls.length).toBeLessThan(100);
   });
 
-  it.each(["30 1 * * *", "30 2 * * *", "*/15 * * * *"])(
+  it.each([
+    ["30 1 * * *", 30],
+    ["30 2 * * *", 30],
+    ["*/15 * * * *", 2],
+  ])(
     "#6513: the last run of %s is the one before the next, across both clock changes",
-    (expression) => {
+    (expression, hours) => {
       const schedule = { kind: "cron", expression, timeZone: "America/New_York" } as const;
-      for (const day of [Date.UTC(2026, 2, 8), Date.UTC(2026, 10, 1)]) {
-        let last = nextRun(schedule, day - 2 * 24 * HOUR)!;
-        for (let at = last; at < day + 12 * HOUR; at += 5 * MINUTE) {
-          for (let next = nextRun(schedule, last)!; next <= at; next = nextRun(schedule, last)!)
-            last = next;
-          expect(lastRun(schedule, at)).toBe(last);
-        }
+      for (const change of [Date.UTC(2026, 2, 8, 7), Date.UTC(2026, 10, 1, 6)]) {
+        const runs = [nextRun(schedule, change - hours * HOUR)!];
+        while (runs.at(-1)! < change + hours * HOUR) runs.push(nextRun(schedule, runs.at(-1)!)!);
+        const around = runs.slice(1).flatMap((run) => [run - 1, run, run + 1]);
+        for (const at of [...around, change - 1, change, change + HOUR])
+          expect(lastRun(schedule, at)).toBe(runs.findLast((run) => run <= at));
       }
     },
   );
