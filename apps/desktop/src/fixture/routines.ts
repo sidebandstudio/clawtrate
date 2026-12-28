@@ -530,7 +530,7 @@ export function outsideList(now: number, params: RoutineParams) {
   };
 }
 
-// As for the engine's reviewed run, bind the work and its destination, not past runs or the clock.
+// As for the engine's reviewed run, bind the work, its destination and its last run that wasn't skipped.
 function runGuard(row: Routine) {
   if (row.textCut || row.cantReword || utf8Length(row.text) > MAX_ENGINE_ROUTINE_TEXT_BYTES)
     return undefined;
@@ -538,6 +538,7 @@ function runGuard(row: Routine) {
     ...[row.id, row.botId, row.name, row.text, row.schedule, row.payload],
     ...[row.target, row.sharedSessionKey, row.delivery, row.deliveryChannel],
     ...[row.purpose, row.reads, row.deliver, row.madeBy],
+    row.lastStatus === "skipped" ? null : row.lastRunAt,
   ];
   return sha256Hex(utf8Bytes(JSON.stringify(work)));
 }

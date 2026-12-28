@@ -177,6 +177,20 @@ it("#6501: edits from another window, before and during a press, start nothing u
   expect((await page.runs(page.twin)).map(({ status }) => status)).toEqual(["skipped"]);
 });
 
+it("#6501: a press on its way while another window runs the missed routine to its end starts no second run", async () => {
+  const page = await windows();
+  await page.shows(() => expect(page.labels()).toEqual(["Run now"]));
+  const release = page.holdPress();
+  await page.press("Run now");
+  await page.runThere();
+  release();
+  await page.shows(() =>
+    expect(page.said("run-note")).toBe("Couldn't start a run: the routine has changed since."),
+  );
+  await page.shows(() => expect(page.labels()).toEqual([]));
+  expect(ok(await page.runs())).toHaveLength(1);
+});
+
 it("#6501: once another window has run a missed routine, its line here offers no second run", async () => {
   const page = await windows();
   await page.shows(() => expect(page.labels()).toEqual(["Run now"]));

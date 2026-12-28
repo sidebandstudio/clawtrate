@@ -101,7 +101,7 @@ function openTask(state: StateView, checkIn: CheckIn, taskId: string | null): Ta
 
 /** What the person reviewed for Run now or team confirmation. A claim changes the speaker
  * without changing the edit id. An unusable chat must never be replaced by a new one here. */
-export function runGuard(state: StateView, checkIn: CheckIn): string | undefined {
+function runGuard(state: StateView, checkIn: CheckIn): string | undefined {
   const { id, botId, name, text, schedule, target } = checkIn;
   const { purpose = null, reads = null, deliver = null } = checkIn;
   const { person, of = null, unproven = null } = state.checkInSpeaker(id);
@@ -113,6 +113,15 @@ export function runGuard(state: StateView, checkIn: CheckIn): string | undefined
       ...[person, of, unproven, kept],
     ]),
   );
+}
+
+/**
+ * `runGuard` as a person reviews it for Run now. A run since, from another window or by its schedule,
+ * needs another review: it may be the very work this one was for. A run that was skipped is none.
+ */
+export function reviewGuard(state: StateView, checkIn: CheckIn): string | undefined {
+  const guard = runGuard(state, checkIn);
+  return guard && hashText(JSON.stringify([guard, state.lastSentRun(checkIn.id)?.id ?? null]));
 }
 
 /**
@@ -733,7 +742,7 @@ export function teamConfirmation(
   return { proof, chat: task.title, lead: lead.name, next };
 }
 
-/** Run now; with `reviewed`, only while the routine is as its `runGuard` was made from. */
+/** Run now; with `reviewed`, only while the routine is as its `reviewGuard` was made from. */
 function runNow(
   state: StateView,
   command: Command,
@@ -746,7 +755,7 @@ function runNow(
   const held = teamTargetRefusal(state, checkIn, command.at);
   if (held !== undefined) return { refused: held };
   if (reviewed) {
-    const guard = runGuard(state, checkIn);
+    const guard = reviewGuard(state, checkIn);
     if (guard === undefined) return { refused: "The chat this routine runs in can't be used now." };
     if (command.payload.runGuard !== guard) return CHANGED;
   }

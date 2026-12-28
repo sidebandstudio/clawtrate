@@ -135,7 +135,10 @@ it("#6501: an unchanged routine runs once with the words that were reviewed", as
   );
   const { checkInId } = e;
   expect(await ask(e.me, "command", "checkin.run", { checkInId }, "press")).toMatchObject(conflict);
-  expect(await run(e.me, payload)).toMatchObject({ ok: true, runOutcome: "skipped-busy" });
+  // Neither does another press on that review, nor on a new one while the run goes on.
+  await e.refused(payload, CHANGED);
+  const again = await review(e.me, checkInId);
+  expect(await run(e.me, again)).toMatchObject({ ok: true, runOutcome: "skipped-busy" });
   expect(next()).toBe(scheduled);
   expect(e.said()).toHaveLength(1);
 });
@@ -153,6 +156,20 @@ it("#6501: an edit on another device stops the reviewed run, and a new review ru
   e.finish();
   const plain = await ask(e.me, "command", "checkin.run", { checkInId: e.checkInId });
   expect(plain).toMatchObject({ ok: true });
+  expect(e.said()).toHaveLength(2);
+});
+
+it("#6501: a review ends once another window has run the routine, also when that run is over", async () => {
+  const e = await served();
+  const payload = await review(e.me, e.checkInId);
+  const other = await owner(e.port);
+  expect(await run(other, await review(other, e.checkInId))).toMatchObject({ runOutcome: "sent" });
+  await e.refused(payload, CHANGED);
+  e.finish();
+  await e.refused(payload, CHANGED);
+  expect(e.said()).toHaveLength(1);
+  // Someone who sees that it ran can still run it again.
+  expect(await run(e.me, await review(e.me, e.checkInId))).toMatchObject({ runOutcome: "sent" });
   expect(e.said()).toHaveLength(2);
 });
 

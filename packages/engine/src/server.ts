@@ -19,7 +19,7 @@ import {
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
-import { runGuard } from "./checkins/commands.ts";
+import { reviewGuard } from "./checkins/commands.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
 import {
   createDevices,
@@ -1001,7 +1001,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const read = recordReads["checkin.get"]!(payload);
       if ("refused" in read || payload.review !== true) return read;
       const routine = read.value as ShownCheckIn;
-      const guard = record.view((state) => runGuard(state, routine));
+      const guard = record.view((state) => reviewGuard(state, routine));
       return guard === undefined ? read : { value: { ...routine, runGuard: guard } };
     },
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({

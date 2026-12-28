@@ -158,7 +158,7 @@ export type ShownCheckIn = CheckIn & {
   /** Whose it is, with `cantReword`; none on a device that is nobody's. */
   whose?: PersonShown;
   /**
-   * With `review` alone: what `checkin.run.reviewed` holds a run to (`runGuard`). None beside
+   * With `review` alone: what `checkin.run.reviewed` holds a run to (`reviewGuard`). None beside
    * `cantReword`, or while the chat it keeps can't be used.
    */
   runGuard?: string;
