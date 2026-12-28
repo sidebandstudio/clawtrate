@@ -1620,6 +1620,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `used-up-dark-${size.name}.png`);
     });
 
+    test("#6730: the move and its chat notice follow the same replacement subscription", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      const move = card.getByTestId("move-to");
+      await expect(move).toHaveText("Move to Claude Code · Work");
+      await expect(move).toHaveAccessibleDescription(/in this chat uses Claude Code\s·\sWork\./);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work"
+                ? { ...each, id: "claude:studio", subscription: "studio", label: "Studio" }
+                : each,
+            ),
+          },
+        }));
+      });
+      await expect(move).toHaveText("Move to Claude Code · Studio");
+      await expect(move).toHaveAccessibleDescription(/in this chat uses Claude Code\s·\sStudio\./);
+      await expect(card).not.toContainText("Work");
+      await keepCommands(page, true);
+      await move.click();
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({ type: "changeBotAccount", account: "claude:studio" }),
+      ]);
+    });
+
     test("F-480: used up, the agent's other one signed out by its own look: no Move to", async ({
       page,
     }) => {
@@ -1645,6 +1679,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "View in Providers",
         "Get help",
       ]);
+      await expect(card).not.toContainText("Your next message in this chat");
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 

@@ -193,10 +193,11 @@ export function UsedUp({
   // The level it moves with is said beside the press, which sends that one.
   const effort = other === undefined ? null : movedEffort(accounts, other, binding);
   const effortId = useId();
-  // What the move does here is said beside its press, which makes it at once.
-  const here = useClawtrateSelector((state) =>
-    other ? nextHereLine(state, chat, providerName(other, accounts.accounts)) : null,
-  );
+  // The selector caches by state. Use the same current destination as the button on each render.
+  const transcripts = useClawtrateSelector((state) => state.transcripts);
+  const here = other
+    ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
+    : null;
   const hereId = useId();
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
