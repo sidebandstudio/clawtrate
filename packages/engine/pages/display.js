@@ -523,7 +523,6 @@
     "change",
     "keydown",
     "keyup",
-    "submit",
     "mousedown",
     "mouseup",
     "mousemove",

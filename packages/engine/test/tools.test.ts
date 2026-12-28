@@ -2726,6 +2726,12 @@ if (process.argv[2] === "serve") {
       "change_routine_schedule",
       "change_routine_message",
       "remove_routine",
+      "list_apps",
+      "read_app",
+      "read_app_records",
+      "change_app_records",
+      "make_app",
+      "revise_app",
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",
@@ -4114,6 +4120,40 @@ if (process.argv[2] === "serve") {
     e.commit("message.send", { taskId, text: "Thanks", replyTo: notes.id });
     await vi.waitFor(() => expect(e.given).toHaveLength(3));
     expect(e.given[2]).toBe("Thanks");
+  });
+
+  it("#6634: a message written from inside an app gives its bot that app's name and id", async () => {
+    const e = await engine();
+    const { taskId } = await e.working();
+    const make = (botId: string, inTask: string) =>
+      e.commit("app.make", {
+        ...{
+          botId,
+          taskId: inTask,
+          name: 'The "big" one',
+          icon: "box",
+          tint: "blue",
+          collections: [],
+          kind: "jsx",
+        },
+        source: "export default () => null",
+      }).receipt.made[0]!;
+    const app = make("ada", taskId);
+    await vi.waitFor(() => expect(e.held).toHaveLength(1));
+    e.held.shift()!();
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[0]?.status).toBe("finished"));
+    e.commit("message.send", { taskId, text: "Add a notes field", app });
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    expect(e.given[1]).toBe(`> About the app "The 'big' one" (id ${app})\n\nAdd a notes field`);
+    expect(e.record.snapshot(taskId).messages.at(-1)).toMatchObject({
+      ...{ text: "Add a notes field", app },
+    });
+    // One that is gone, and one its bot can't use.
+    const bos = String(e.commit("task.create", { botId: "bo" }).events[0]?.taskId);
+    for (const other of ["gone", make("bo", bos)])
+      expect(e.commit("message.send", { taskId, text: "And this", app: other }).receipt.error).toBe(
+        "That app is no longer available.",
+      );
   });
 
   it("#3866 a command that replies to a page reaches the program as written, in a turn of its own or mid-turn", async () => {
