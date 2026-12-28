@@ -4476,7 +4476,9 @@ export function Composer({
                   {linksGoneNote}
                 </p>
               )}
-              {tooMuch && <p className="attachments-note">{refusalReason}</p>}
+              {tooMuch && (
+                <p className="attachments-note">{linksGoneNote ? whole : refusalReason}</p>
+              )}
             </div>
           )}
           {batchRefusal?.limit === fileLimit && (

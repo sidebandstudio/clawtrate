@@ -255,7 +255,8 @@ describe("a refused link, on the engine", () => {
     me.clock.advance(1);
     me.client.retry();
     await until(me.client, (state) => state.connection.status === "connected");
-    const read = { type: "linkTasks", keys: [made], refuseUnlisted: true } as const;
+    const keys = [made];
+    const read = { type: "linkTasks", keys, refuseUnlisted: true } as const;
     const early = await me.apply(read).catch((error: unknown) => error);
     expect(early).toMatchObject({ message: LINKS_NOT_READ });
     expect(refusedTaskId(early)).toBeNull();

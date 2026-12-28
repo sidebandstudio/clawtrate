@@ -6,6 +6,7 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type SendLimits,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -51,7 +52,7 @@ const ORDER: Row = { key: "old", title: "Order" };
 const NAMESAKE: Row = { key: "new", title: "Order" };
 
 /** The chat `t1`, its draft linking the tasks `links`, on an engine whose list holds `tasks`. */
-async function box(links: string[], tasks: Row[]) {
+async function box(links: string[], tasks: Row[], limits: SendLimits | null = null) {
   const engine = crypto.randomUUID();
   kept.set(`clawtrate.draft.engine:${engine}|t1`, WORDS);
   kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(links));
@@ -105,7 +106,7 @@ async function box(links: string[], tasks: Row[]) {
       children: createElement(Composer, {
         ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}`, gatewayId: engine },
         ...{ taskKey: "t1", transcript, connected: true, canAnswer: true, newTasks: true },
-        ...{ notesHost: {}, quoteWrap: {}, notices: [], limits: null },
+        ...{ notesHost: {}, quoteWrap: {}, notices: [], limits },
         ...{ focusRef: { current: null }, onAnnounce: none, onReview: none },
         ...{ onNotice: (notice: Omit<Notice, "id">) => void host.said.push(notice) },
         ...{ onDismissNotice: none, onClearNotices: none },
@@ -136,6 +137,8 @@ async function box(links: string[], tasks: Row[]) {
         .filter(({ props }) => props["data-tone"] === "danger")
         .map(face),
     notes: () => tree.root.findAllByProps({ role: "status" }).map(textOf),
+    /** Every line under the draft, the one about its links included. */
+    lines: () => tree.root.findAllByProps({ className: "attachments-note" }).map(textOf),
     async change(next: (state: ClawtrateState) => ClawtrateState) {
       state = next(state);
       await act(() => listeners.forEach((listener) => listener()));
@@ -261,5 +264,18 @@ it("#6482: with the connection lost a missing link says nothing, and several gon
   expect(at.marked()).toEqual([]);
   await as("connected");
   expect(at.marked()).toHaveLength(2);
+  await at.close();
+});
+
+it("#6482: a draft with a missing link that is also too large says both, each once", async () => {
+  const small = { imageBytes: 1000, fileBytes: 1000, payloadBytes: 40, files: 4 };
+  const at = await box(["old"], [PLAN], small);
+  expect(at.lines()).toEqual([
+    NOTE,
+    expect.stringMatching(/ to send with its files\. A message can carry up to 40 bytes\.$/),
+  ]);
+  await at.press();
+  expect(at.lines()).toHaveLength(2);
+  expect(at.host.sent).toEqual([]);
   await at.close();
 });

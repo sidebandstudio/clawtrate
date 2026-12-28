@@ -57,7 +57,7 @@ async function archived(client: EngineClient, botId: string | undefined, key: st
   } catch (error) {
     // The engine's own no: it is not there to link.
     if (!(error instanceof EngineRefusal || error instanceof NotAvailable))
-      throw new Error(LINKS_NOT_READ);
+      throw new Error(LINKS_NOT_READ, { cause: error });
   }
   return false;
 }
