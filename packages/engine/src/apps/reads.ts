@@ -217,8 +217,8 @@ const READS: Record<string, AppReader> = {
       const { change, at, by, op, before: was, after } = toChange(row);
       const record = (after ?? was)!;
       const collection = collectionOf(app.collections, record);
-      const prior = was && after && filled(collection, was.values);
-      const values = prior ? filled(collection, record.values) : record.values;
+      const prior = was && after && filled(collection, was.values, was.defaulted);
+      const values = prior ? filled(collection, record.values, record.defaulted) : record.values;
       const title = titleField(collection, values);
       const fields: AppChange["fields"] = [];
       for (const field of collection.fields) {

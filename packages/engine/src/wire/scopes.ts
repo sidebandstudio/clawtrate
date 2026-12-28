@@ -181,6 +181,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.unread": "read",
   // Whether the team chat a held routine was made for can be used again, and what may be done.
   "checkin.teamRecovery": "read",
+  // The same of any routine whose next run would be held for its team.
+  "checkin.nextTeam": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
   // What runs used by hour or day, by bot, subscription and model: as their programs reported it.

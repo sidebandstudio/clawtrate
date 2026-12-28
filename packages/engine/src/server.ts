@@ -1185,7 +1185,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
     const askStatus = options.askStatus?.();
-    const listed = all.map((bot) => {
+    const mac = changesMac(connection);
+    const listed = (mac ? all : all.map(({ settledMac: _, ...bot }) => bot)).map((bot) => {
       const held = bot.status === "removed" ? undefined : askStatus?.(bot);
       return held === undefined ? bot : { ...bot, askStatus: held };
     });
@@ -1205,7 +1206,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
           }));
-    const told = changesMac(connection) ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
+    const told = mac ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
     return shellForKinds(
       {
         t: "shell" as const,
@@ -2722,13 +2723,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  /** `checkin.teamRecovery`: what each press comes to goes by the rules `command` holds this viewer to. */
+  /**
+   * `checkin.teamRecovery`, and `checkin.nextTeam` with `next`: what each press comes to goes by the
+   * rules `command` holds this viewer to.
+   */
   const heldTeam = (
     { checkInId }: Payload,
     scopes: readonly Scope[],
     role: Standing | undefined,
     viewer: Viewer,
     from: From | undefined,
+    next: boolean,
   ): Answered => {
     if (typeof checkInId !== "string") return { refused: "Bad read." };
     const own = names.own();
@@ -2744,6 +2749,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               (role === "member" ? notTheirs(state, viewer.person, kind, payload) : undefined))
             : "not allowed",
         from,
+        next,
       ),
     );
     return value === undefined ? { refused: "That routine does not exist." } : { value };
@@ -2844,7 +2850,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   ...(machines && { lookThere: (id: string) => machines.look(id) }),
                 }),
               })
-          : frame.t === "read" && kind === "checkin.teamRecovery"
+          : frame.t === "read" && (kind === "checkin.teamRecovery" || kind === "checkin.nextTeam")
             ? (given: Payload) =>
                 heldTeam(
                   given,
@@ -2852,6 +2858,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   role,
                   viewerOf(connection),
                   fromOf(scopes, connection.deviceId),
+                  kind === "checkin.nextTeam",
                 )
             : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
               ? (given: Payload) => deviceCallTable[kind]!(given, caller)

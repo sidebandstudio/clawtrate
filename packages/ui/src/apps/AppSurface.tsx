@@ -140,11 +140,11 @@ function Running({
     () => session.state,
     () => session.state,
   );
-  const { status, connected, unsaved, why } = state;
+  const { status, connected, pending, unsaved, why } = state;
   useEffect(() => {
-    onUnsaved?.(unsaved);
+    onUnsaved?.(pending);
     return () => onUnsaved?.(0);
-  }, [onUnsaved, unsaved]);
+  }, [onUnsaved, pending]);
   const waiting = !connected && why === null;
   const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
   const line = waiting ? `${count} waiting` : `${count} not saved`;

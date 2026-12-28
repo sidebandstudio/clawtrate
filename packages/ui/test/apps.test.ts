@@ -1,5 +1,6 @@
 import type { AppSummary, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { clockWithSeconds, listDay } from "../src/format.ts";
 import { appTask, keptApps, railApps } from "../src/apps/nav.ts";
 import { activityValue, deleteBody, entryFacts } from "../src/apps/words.ts";
 
@@ -82,7 +83,7 @@ it("#6634: Delete says how many entries go, and says so without a number it coul
 });
 
 it("#6634: the activity uses local days, choice words and yes or no for the appâ€™s fields", () => {
-  expect(activityValue("date", "2019-01-02")).toBe("Jan 2, 2019");
+  expect(activityValue("date", "2019-01-02")).toBe(listDay(new Date(2019, 0, 2, 12).getTime()));
   expect(activityValue("yesno", false)).toBe("No");
   expect(activityValue("number", null)).toBe("Empty");
   expect(
@@ -96,8 +97,8 @@ it("#6634: the activity uses local days, choice words and yes or no for the appâ
 it("#6634: changed times show seconds only when the day and minute would look the same", () => {
   const start = new Date(2019, 0, 2, 10, 15, 5).getTime();
   const end = start + 12_000;
-  expect(activityValue("time", start, end)).toContain("10:15:05");
-  expect(activityValue("time", end, start)).toContain("10:15:17");
+  expect(activityValue("time", start, end)).toContain(clockWithSeconds(start));
+  expect(activityValue("time", end, start)).toContain(clockWithSeconds(end));
   for (const other of [start + 60_000, start + 86_400_000, null]) {
     expect(activityValue("time", start, other)).toBe(activityValue("time", start));
   }

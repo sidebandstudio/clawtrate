@@ -233,6 +233,7 @@
 
 .r-recovery p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .r-recovery [role="status"] p:first-child {
@@ -1664,9 +1665,29 @@
 
 .r-editor-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+/* The fields scroll first. Leave room to scroll even the longest roster at high zoom. */
+.r-editor-foot .r-next-answer {
+  flex: 0 0 100%;
+  margin: 0;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+
+.r-next-answer .link-button + .link-button {
+  margin-left: 6px;
+}
+
+/* A link's touch area is taller than its line: with room for it under the last one, a line that
+   fits doesn't scroll. */
+[data-input="touch"] .r-editor-foot .r-next-answer {
+  margin-bottom: -10px;
+  padding-bottom: 14px;
 }
 
 .r-editor-foot .b-actions {
@@ -1674,6 +1695,7 @@
 }
 
 .r-foot-hint {
+  flex: 1 1 90px;
   font-size: 12.5px;
   color: var(--text-faint);
   text-wrap: balance;
@@ -1994,10 +2016,6 @@
 @media (max-width: 576px) {
   .r-pair.r-ident {
     grid-template-columns: minmax(0, 1fr) minmax(110px, 40%);
-  }
-
-  .r-editor-foot {
-    flex-wrap: wrap;
   }
 }
 

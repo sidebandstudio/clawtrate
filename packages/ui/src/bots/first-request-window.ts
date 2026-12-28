@@ -15,7 +15,7 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { recall, remember } from "./memory.ts";
-import { engineState, modelsOf } from "./words.ts";
+import { modelsOf, newBotState } from "./words.ts";
 import { keepRequest, requestIdOf, requestKept } from "./request-kept.ts";
 import { endForm, freeForm, saveForm, takeForm, type FormDraft } from "./bot-forms.ts";
 import type { SetupAsk } from "./setup-ask.ts";
@@ -186,7 +186,7 @@ export function choicesUsable(
 ): boolean {
   if (accounts.status !== "ready") return false;
   const account = accounts.accounts.find((each) => each.id === choices.account);
-  if (!account || account.provider !== choices.provider || engineState(account, computer) !== null)
+  if (!account || account.provider !== choices.provider || newBotState(account, computer) !== null)
     return false;
   const models = modelsOf(withModelsOf(accounts, choices.account), choices.provider);
   return (
