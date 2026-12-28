@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { FastSwitch } from "./FastModeSwitch.tsx";
-import { ASK_FIRST_LABEL, askFirstLine, ruleAsksLine } from "./words.ts";
+import { ASK_FIRST_LABEL, askFirstLine, neverAsksLine, ruleAsksLine } from "./words.ts";
 
 export function BotAskFirst({
   name,
@@ -47,7 +47,9 @@ export function BotAskFirst({
       line={
         error ??
         [
-          notYet ?? cant ?? (free ? ruleAsksLine(name) : askFirstLine(name)),
+          notYet ??
+            cant ??
+            (on ? askFirstLine(name) : free ? ruleAsksLine(name) : neverAsksLine(name)),
           ...(without === null || (notYet ?? cant) !== null || going === false || free
             ? []
             : [without]),

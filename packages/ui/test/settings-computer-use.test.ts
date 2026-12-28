@@ -499,6 +499,29 @@ describe("#4657: Settings › Computer use's Set up this Mac", () => {
       }
   });
 
+  it("#6668: with a bot on View only, setup and the page say that Accessibility is needed for it too, and Try it waits for both", async () => {
+    const VIEW = bot("june", "June", { canUseMac: false, macLevel: "view" });
+    const why = "Clawtrate needs it for View only bots too. They still can’t click or type.";
+    const mac = macOf([ONE, BOTH]);
+    const page = await mount(stateOf([PIP_OFF, VIEW]), mac, { openBot: () => {}, covered: "june" });
+    expect(said(page, "computer-use-accessibility")).toContain(`${W.accessibilityLine} ${why}`);
+    expect(said(page, "computer-use-recording")).not.toContain(why);
+    await page.press("computer-use-set-up");
+    expect(said(page, "computer-use-setup-accessibility")).toContain(
+      `${W.accessibilityLine} ${why}`,
+    );
+    expect(said(page, "computer-use-setup-recording")).not.toContain(why);
+    expect(canTry(page)).toBe(false);
+    await page.focus();
+    expect(canTry(page)).toBe(true);
+    // The sentence on commands stays, and no bot was changed.
+    expect(said(page, "computer-use")).toContain("A bot that may run commands without asking");
+    expect(page.calls).toEqual([]);
+    // It goes with the last bot on View only.
+    await page.set(stateOf([PIP_OFF, { ...VIEW, macLevel: "control" }]));
+    expect(said(page, "computer-use")).not.toContain(why);
+  });
+
   it("#4657: setup is offered only where the Mac permissions show", async () => {
     for (const [state, read] of [
       [stateOf([PIP_OFF]), {}],

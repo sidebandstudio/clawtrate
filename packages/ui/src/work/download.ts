@@ -45,6 +45,14 @@ export function saveHandedFile(
   return hostSave(file.name, () => bridge.saveHanded!(file));
 }
 
+/** Save a file of a bot's folder on the engine, the same way. */
+export function saveWorkFile(
+  bridge: ClawtrateBridge,
+  file: Parameters<NonNullable<ClawtrateBridge["saveWorkFile"]>>[0],
+): Promise<DownloadOutcome | null> {
+  return hostSave(file.name, () => bridge.saveWorkFile!(file));
+}
+
 /** How a save the host made ended, in words; null when its dialog was closed. */
 export async function hostSave(
   name: string,

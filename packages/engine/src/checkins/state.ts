@@ -161,10 +161,15 @@ export type ShownCheckIn = CheckIn & {
   cantReword?: true;
   /** Whose it is, with `cantReword`; none on a device that is nobody's. */
   whose?: PersonShown;
+  /**
+   * With `review` alone: what `checkin.run.reviewed` holds a run to (`reviewGuard`). None beside
+   * `cantReword`, or while the chat it keeps can't be used.
+   */
+  runGuard?: string;
 };
 
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
-export type ListedCheckIn = Omit<ShownCheckIn, "text"> & { preview: string };
+export type ListedCheckIn = Omit<ShownCheckIn, "text" | "runGuard"> & { preview: string };
 
 export type { BotCheckIns };
 

@@ -1,11 +1,22 @@
 // What every Node host starts on: the engine, in this process or in a process of its own, and
 // this checkout's run folder for a development instance.
 
-import type { BridgePolicy, BridgeSession, GatewayStamp, HostInfo } from "@clawtrate/core";
+import type {
+  BridgePolicy,
+  BridgeSession,
+  GatewayStamp,
+  HostInfo,
+  WorkFilePlace,
+} from "@clawtrate/core";
 import type { googleHost } from "./google.ts";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "@clawtrate/engine";
-import type { EngineClient, HostClient, StartRecovery } from "@clawtrate/engine-client";
+import type {
+  EngineClient,
+  HostClient,
+  StartRecovery,
+  workFileForSave,
+} from "@clawtrate/engine-client";
 import { join } from "node:path";
 import { validateInstanceName } from "./instance.ts";
 
@@ -81,6 +92,8 @@ export type EngineHostRuntime = {
     taskId: string,
     fileId: string,
   ): { name: string; size: number; pieces(): AsyncGenerator<Uint8Array> };
+  /** The same for a file of a bot's folder, as it is there now (`workFileForSave`). */
+  workFile(stamp: GatewayStamp, file: WorkFilePlace): ReturnType<typeof workFileForSave>;
   /**
    * The engine listens again, after its process restarted: the client goes there now, with the
    * secret of its new start, and is let in only by that engine. Rejects when another engine

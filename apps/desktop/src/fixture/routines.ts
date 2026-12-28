@@ -29,8 +29,13 @@ import { nextBriefAt, routineBlocked } from "./briefs.ts";
 import {
   changedFields,
   gatewayStamp,
+  isRoutineRunGuard,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   sameStamp,
   savedAs,
+  sha256Hex,
+  utf8Bytes,
+  utf8Length,
   type GatewayStamp,
 } from "@clawtrate/core";
 import type {
@@ -525,6 +530,19 @@ export function outsideList(now: number, params: RoutineParams) {
   };
 }
 
+// As for the engine's reviewed run, bind the work, its destination and its last run that wasn't skipped.
+function runGuard(row: Routine) {
+  if (row.textCut || row.cantReword || utf8Length(row.text) > MAX_ENGINE_ROUTINE_TEXT_BYTES)
+    return undefined;
+  const work = [
+    ...[row.id, row.botId, row.name, row.text, row.schedule, row.payload],
+    ...[row.target, row.sharedSessionKey, row.delivery, row.deliveryChannel],
+    ...[row.purpose, row.reads, row.deliver, row.madeBy],
+    row.lastStatus === "skipped" ? null : row.lastRunAt,
+  ];
+  return sha256Hex(utf8Bytes(JSON.stringify(work)));
+}
+
 /** One fixture bridge's answers to the routine commands, or undefined for any other command. */
 export function routineCommands(
   now: number,
@@ -572,8 +590,9 @@ export function routineCommands(
     set: (state: ClawtrateState) => void,
   ): Promise<unknown> | undefined => {
     const { connection } = get();
+    const reviewed = command.type === "runRoutineNow" && "runGuard" in command;
     if (
-      connection.briefs &&
+      (connection.briefs || reviewed) &&
       (command.type === "setRoutineEnabled" ||
         command.type === "runRoutineNow" ||
         command.type === "removeRoutine" ||
@@ -687,20 +706,31 @@ export function routineCommands(
           const routine = kept(command.id);
           return routine ? savedAs(routine, routine.text, command) : { status: "missing" };
         });
-      case "readRoutine":
+      case "readRoutine": {
+        const detail = () =>
+          kept(command.id) ??
+          outside.pending.find((row) => row.id === command.id) ??
+          outside.samples.find((row) => row.id === command.id) ??
+          null;
+        if (command.review === true) {
+          const press = { type: "runRoutineNow", stamp: command.stamp, listedOn: connection.hello };
+          if (routineBlocked(connection, press)) return Promise.resolve(null);
+          return answer(command.id, () => {
+            if (routineBlocked(get().connection, press)) return null;
+            const row = detail();
+            const guard = row && runGuard(row);
+            return guard ? { ...row, runGuard: guard } : row;
+          });
+        }
         // As the engine does: a read-back answered on another gateway is refused.
         return answer(command.id, () => null)
           .then(() => later(300, () => null))
           .then(() => {
             if (command.stamp !== undefined && !bound(command.stamp))
               throw new Error("Another gateway is connected now.");
-            return (
-              kept(command.id) ??
-              outside.pending.find((row) => row.id === command.id) ??
-              outside.samples.find((row) => row.id === command.id) ??
-              null
-            );
+            return detail();
           });
+      }
       case "updateRoutine": {
         if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (!bound(command.stamp))
@@ -791,7 +821,10 @@ export function routineCommands(
       }
       case "runRoutineNow": {
         const routine = kept(command.id);
-        if ((!connection.briefs && !admin()) || !routine)
+        const guard = command.runGuard;
+        if (reviewed && !isRoutineRunGuard(guard))
+          return Promise.resolve({ status: "not-sent", reason: "changed" });
+        if ((!reviewed && !connection.briefs && !admin()) || !routine)
           return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (params.run === "already") return later(300, () => ({ status: "already-running" }));
         const notFound = () => ({
@@ -804,6 +837,12 @@ export function routineCommands(
           // Deleted before the request reached it: the gateway has no such job to run.
           const current = kept(routine.id);
           if (!current || removals.get(routine.id) !== removed) return notFound();
+          if (reviewed) {
+            const blocked = routineBlocked(get().connection, command);
+            if (blocked) return blocked;
+            if (guard !== runGuard(current))
+              return { status: "refused", error: "the routine has changed since." };
+          }
           const startedAt = Date.now();
           // Counted, as the gateway does, so two runs in one millisecond (a frozen clock) differ.
           const n = (manualRuns += 1);

@@ -561,6 +561,24 @@ describe("a question whose computer can't be reached", () => {
     expect((await connects()).events).toEqual(["e1"]);
   });
 
+  it("#6548: a new chat deleted while its engine says nothing tells that the question before it is over", async () => {
+    const { connects, kept, passes, room, told } = createRoom();
+    await room.deliver(question("e1"));
+    await passes(SAY_MS);
+    expect(told).toEqual([["e1", "held"]]);
+    // It has the question, and says no more.
+    const { events } = await connects(() => null);
+    const sentAt = Date.now() + 1;
+    const reset = room.deliver(question("e2", { sentAt, text: "new chat", files: [] }));
+    await room.takeBack("link-1", { sentAt });
+    await passes(CHAT_GOT_MS);
+    expect(await reset).toBe("taken-back");
+    expect(events).toEqual(["e1", "e2"]);
+    expect(kept.has("held")).toBe(false);
+    await passes(0);
+    expect(told.slice(1)).toEqual([["e1", "ended"]]);
+  });
+
   it("#5896: a deletion during handoff keeps the question out of the waiting list", async () => {
     const { room, kept } = createRoom();
     const one = question("e1");

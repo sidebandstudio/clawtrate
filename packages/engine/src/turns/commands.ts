@@ -712,22 +712,39 @@ const diesOnMachine = (state: StateView, turnId: string) =>
 /**
  * Gives the answer to the turn that is waiting for it. `said`: the person's words it is kept as, with
  * what they were sent for, for a turn of their own should this one no longer take them.
+ * `isPrivate`: the answer goes from memory alone, never in what is queued.
  */
 const respond = (
   state: StateView,
   request: Pick<AgentRequest, "taskId" | "turnId" | "id">,
   answer: Answer,
   said: Payload = {},
+  isPrivate = false,
 ): NewEffect => ({
   kind: "request.respond",
   payload: {
     taskId: request.taskId,
     turnId: request.turnId,
     requestId: request.id,
-    answer,
+    answer: isPrivate ? null : answer,
     ...said,
   },
+  ...(isPrivate && { privateAnswer: answer }),
   ...diesOnMachine(state, request.turnId),
+});
+
+/** What became of a private answer. `reopened`: its question is open again, as before it. */
+const deliveryOf = (
+  { taskId, turnId, id }: Pick<AgentRequest, "taskId" | "turnId" | "id">,
+  delivery: NonNullable<AgentRequest["delivery"]>,
+  reopened = false,
+): NewEvent => ({
+  kind: "request.delivery",
+  taskId,
+  payload: {
+    ...{ turnId, requestId: id, delivery },
+    ...(reopened && { reopened }),
+  },
 });
 
 /** The answer to a bot's card asking to turn its Ask before changes off, given to its call too. */
@@ -1966,7 +1983,9 @@ const PERSON: Record<string, Decider> = {
     const sends =
       mail !== undefined &&
       (command.payload.answer as { optionId?: unknown } | null)?.optionId === MAIL_SEND;
-    if (request.action?.installClawtrate || sends) {
+    // A private answer is for the program that waits for it alone: never a message to another run.
+    const isPrivate = request.kind === "question" && request.secret === true;
+    if (request.action?.installClawtrate || sends || isPrivate) {
       const turn = state.turn(request.turnId);
       if (turn?.status !== "running" || turn.stopRequested)
         return { refused: "That question is no longer open." };
@@ -2017,13 +2036,22 @@ const PERSON: Record<string, Decider> = {
       payload: {
         turnId: request.turnId,
         requestId: request.id,
-        answer: always ? { ...answer, always: true, ...givenOn(state, request.turnId) } : answer,
+        // A private answer goes to the program alone: the record keeps what became of it.
+        ...(isPrivate && { delivery: "sending" }),
+        answer: isPrivate
+          ? null
+          : always
+            ? { ...answer, always: true, ...givenOn(state, request.turnId) }
+            : answer,
       },
     };
     if (state.turn(request.turnId)?.status === "running") {
-      // A question's answer is the person's message too; an approval's decision is the card's.
+      // A question's answer is the person's message too, but for a private one; an approval's
+      // decision is the card's.
       const said: NewEvent[] =
-        request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
+        request.kind === "question" && !isPrivate
+          ? answerInTurn(state, request, answer, newId)
+          : [];
       const messageId = said[0]?.payload.messageId;
       const kept = messageId ? { messageId, sentFor: state.sendsFor(request.taskId) } : {};
       // An email approved is sending from that moment, in the record; one declined is declined.
@@ -2045,7 +2073,7 @@ const PERSON: Record<string, Decider> = {
       }
       return {
         events: [answered, ...forGood.events, ...said],
-        effects: [respond(state, request, answer, kept)],
+        effects: [respond(state, request, answer, kept, isPrivate)],
       };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
@@ -2973,11 +3001,47 @@ const RUNNER: Record<string, Decider> = {
     return { events: [back, queued!, { kind: "turn.ended", taskId, payload: ended }], effects: [] };
   },
 
-  /** An answer the turn was no longer there to take. */
+  /** The runner's: what became of the private answers to `requestIds`, given together. */
+  "request.delivered"(state, command) {
+    const { turnId, requestIds, delivery } = command.payload as {
+      turnId: string;
+      requestIds: readonly string[];
+      delivery: "given" | "unsure";
+    };
+    const sent = state
+      .requestsOf(turnId)
+      .filter(({ id, delivery: now }) => now === "sending" && requestIds.includes(id));
+    return { events: sent.map((request) => deliveryOf(request, delivery)), effects: [] };
+  },
+
+  /**
+   * An answer the turn was no longer there to take. `stillAsks`: a private one its program never
+   * had, and which it waits for still.
+   */
   "request.forward"(state, command, newId) {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
-    if (request?.status !== "answered" || answer == null) return NOTHING;
+    if (request?.status !== "answered") return NOTHING;
+    // A private one is never a message to another run.
+    if (request.delivery !== undefined) {
+      // A restart may have said already what became of it.
+      if (request.delivery !== "sending") return NOTHING;
+      const turn = state.turn(request.turnId);
+      const waits = turn?.status === "running" && !turn.stopRequested;
+      if (command.payload.stillAsks === true && waits)
+        return { events: [deliveryOf(request, "not-given", true)], effects: [] };
+      const bot = state.bot(state.task(request.taskId)?.botId ?? "")?.name ?? "The bot";
+      const payload = {
+        messageId: newId(),
+        role: "system",
+        status: "whole",
+        ordinal: nextOrdinal(state, request.taskId),
+        text: `The answer didn't reach ${bot}. ${bot} has to ask the question again.`,
+      };
+      const line = { kind: "message.sent", taskId: request.taskId, payload };
+      return { events: [deliveryOf(request, "not-given"), line], effects: [] };
+    }
+    if (answer == null) return NOTHING;
     // It has a turn of its own already: a restart left it to the person (`maybeGiven`).
     const { taskId, turnId } = request;
     const own = ({ answers, turnId: at }: Message) =>
@@ -3065,7 +3129,7 @@ const RUNNER: Record<string, Decider> = {
       recovered.effects.push(...ended.effects);
       restoreSteers(state, turn, newId, recovered);
     }
-    events.push(...maybeGiven(state, newId).map(placed));
+    events.push(...maybeGiven(state, newId).map(placed), ...privateLeft(state));
     return recovered;
   },
 
@@ -3264,6 +3328,18 @@ function maybeGiven(state: StateView, newId: () => string): NewEvent[] {
     ];
   });
 }
+
+/**
+ * At start: the private answers the last process took and wrote no end of. It alone had them, so
+ * none is given again: one the program never got opens its question, and one it may have got stays
+ * closed, as one nobody can tell of.
+ */
+const privateLeft = (state: StateView): NewEvent[] =>
+  state
+    .privateAtStop()
+    .map(({ requestId: id, maybe, ...at }) =>
+      deliveryOf({ ...at, id }, maybe ? "unsure" : "not-given", !maybe),
+    );
 
 /** A turn's end as `failed` with `line`, which each app shows itself: it is the detail too. */
 const withLine = (line: string) => ({

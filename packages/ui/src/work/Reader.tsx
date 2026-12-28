@@ -26,6 +26,7 @@ import { runStepKey } from "../cards/raw-reads.ts";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
+import { screenStamp, shownStamp } from "../stamp.ts";
 import {
   ARTIFACT_WORDS,
   contentDigest,
@@ -38,7 +39,7 @@ import { useCopyForm } from "./copy-form.ts";
 import { useExactCopy } from "./exact-copy.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
-import { downloadBytes } from "./download.ts";
+import { downloadBytes, saveWorkFile } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import {
   elsewhereSentence,
@@ -48,6 +49,7 @@ import {
   limitSentence,
   outsideSentence,
   shownFolder,
+  wholeFileSentence,
 } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
@@ -211,6 +213,8 @@ export function Reader({
     shownRef.current = shown;
   }, [shown]);
   const generation = useRef(0);
+  // The engine the file was last read from, which a save of the whole file is held to.
+  const readOn = useRef(shownStamp(bridge.getState().connection));
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   // A preview that goes while it has focus (a PDF that fails after it was drawn): focus to Back.
@@ -223,6 +227,7 @@ export function Reader({
     (then?: (changed: boolean | null) => void) => {
       generation.current += 1;
       const mine = generation.current;
+      readOn.current = shownStamp(bridge.getState().connection);
       setLoading(true);
       const source = sourceRef.current;
       const command =
@@ -535,9 +540,25 @@ export function Reader({
     }
   };
   const bytes = shown?.data ?? held?.data ?? null;
+  // A file too large to show is saved by the host from where it is, as it is now, where it can.
+  const tooLarge =
+    engine && outcome?.status === "cannot-show" && outcome.limit.code === "text-too-large"
+      ? outcome.limit
+      : null;
+  const savesWhole = tooLarge?.savable === true && bridge.saveWorkFile !== undefined;
   const save = async () => {
-    if (!bytes) return;
-    const result = await downloadBytes(bridge, name, bytes);
+    if (!bytes && !savesWhole) return;
+    const { path } = source;
+    const result = bytes
+      ? await downloadBytes(bridge, name, bytes)
+      : await saveWorkFile(bridge, {
+          file:
+            source.kind === "task"
+              ? { kind: "task", key: source.key, path }
+              : { kind: "workspace", botId: source.botId, path },
+          name,
+          stamp: await screenStamp(bridge, readOn.current),
+        });
     if (!result) return;
     setActionNote(
       result.ok
@@ -622,7 +643,7 @@ export function Reader({
             ) : (
               <>
                 {tools.button}
-                {bytes && <SaveButton name={name} onSave={() => void save()} />}
+                {(bytes || savesWhole) && <SaveButton name={name} onSave={() => void save()} />}
                 {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
             )}
@@ -719,7 +740,12 @@ export function Reader({
         facts={facts}
         folder={folder}
         engine={engine}
-        onSave={bytes ? () => void save() : null}
+        onSave={bytes || savesWhole ? () => void save() : null}
+        whole={
+          tooLarge && !savesWhole
+            ? wholeFileSentence(bot, machineName(bridge.getState().connection))
+            : null
+        }
       />
       {outside && (
         <OutsideFile
@@ -923,6 +949,7 @@ function Outcome({
   folder,
   engine,
   onSave,
+  whole,
 }: {
   outcome: FileRead | null;
   /** Why a file it sent whole can't be shown (`useOffice`); null when it is only its kind. */
@@ -945,8 +972,10 @@ function Outcome({
   folder: string | null;
   /** The limits' sentences name a gateway's readers: the engine has its own. */
   engine: boolean;
-  /** Saves the bytes the reader sent, when it sent them. */
+  /** Saves the bytes the reader sent, when it sent them, or the whole file by where it is. */
   onSave: (() => void) | null;
+  /** Where the whole of a file too large to show is, when it can't be saved from here. */
+  whole: string | null;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
@@ -975,11 +1004,12 @@ function Outcome({
   }
   if (outcome.status !== "cannot-show") return null;
   const { mimeType } = facts ?? outcome.facts;
+  const tooLarge = outcome.limit.code === "text-too-large";
   return (
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">
-        {onSave
+        {onSave && !tooLarge
           ? (why ??
             (isPreviewedPicture(name, mimeType)
               ? ARTIFACT_WORDS.pictureNotDrawn
@@ -987,7 +1017,7 @@ function Outcome({
                 ? ARTIFACT_WORDS.pdfNotShown
                 : ARTIFACT_WORDS.noPreview))
           : engine
-            ? engineLimitSentence(name, outcome.limit)
+            ? [engineLimitSentence(name, outcome.limit), whole].filter(Boolean).join(" ")
             : limitSentence(name, outcome.limit, bot)}
       </p>
       {onSave && (
