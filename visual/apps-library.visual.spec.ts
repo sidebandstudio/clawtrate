@@ -144,6 +144,9 @@ const SCENES: Scene[] = [
         ...state,
         connection: { ...state.connection, status: "disconnected" },
       }));
+      await expect(view(page).getByText("Not connected")).toBeVisible();
+      await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
+      await expect(view(page).getByRole("group", { name: "1 entry waiting" })).toBeVisible();
     },
   },
   { name: "read-only", query: "apps=proposed&access=read", ready: open("Workouts") },
