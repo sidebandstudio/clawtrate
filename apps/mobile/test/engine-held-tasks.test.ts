@@ -22,13 +22,14 @@ import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import { draftKey } from "../src/drafts.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASK_ACTION_WORDS as W } from "../src/presentation/task-actions.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
+import { NOT_KEPT } from "../src/take-out.ts";
 import {
   drawOver,
   engineChat,
@@ -37,6 +38,7 @@ import {
   type EngineChat,
   type ScriptStep,
 } from "./fixtures/engine-chat.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: {
@@ -187,6 +189,8 @@ async function listed(
     /** How the bot's agent names a task (`nameTask`); without it, it has none. */
     nameTask?: () => Promise<string>;
     shape?: WindowShape;
+    /** What keeps the drafts. */
+    storage?: ReturnType<typeof memoryStorage>;
   } = {},
 ) {
   const { send } = options;
@@ -199,6 +203,7 @@ async function listed(
   const runtime = chat.runtime({
     redact: (text: string) => text.replaceAll(CREDENTIAL, REDACTED),
     ...(send ? { send: send(chat) } : {}),
+    ...(options.storage && { drafts: createDrafts(options.storage, chat.me.client.store) }),
   });
   const renderer = await drawOver(
     chat,
@@ -750,7 +755,8 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
    */
   async function waiting(...texts: string[]) {
     const pace = paced();
-    const at = await listed({ turns: [REPLY, WORKING, [], [], [], []], pace });
+    const storage = memoryStorage();
+    const at = await listed({ turns: [REPLY, WORKING, [], [], [], []], pace, storage });
     const { chat, runtime } = at;
     const { session, botId, key } = chat;
     await talk(chat);
@@ -783,7 +789,7 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
     });
     const engineFile = () =>
       chat.me.client.record(key)?.messages.find((each) => each.text === texts[0])?.files[0]?.id;
-    return { ...at, other, box, engineFile: engineFile() };
+    return { ...at, other, box, draft, storage, engineFile: engineFile() };
   }
   /** One of the person's own messages, waiting behind the run. */
   async function queue(chat: EngineChat, text: string, more: object = {}) {
@@ -871,6 +877,41 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
     await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(box().text).toBe("First of all\nOne more thing\nTyped since");
+  });
+
+  it("#6319: with the answer to a take-back lost, nothing is settled, and its copy stays with its file, linked task and quote for the chat to ask for", async () => {
+    const { chat, runtime, renderer, other, box, draft, engineFile } =
+      await waiting("First of all");
+    await stopAndSettle(renderer, chat.key);
+    chat.held.hold((frame) => frame.t === "result");
+    await answer("Stop and settle");
+    await settle(() => chat.held.waiting().length === 1);
+    chat.held.drop();
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => runtime.drafts.lostEdits(draft).length === 1);
+    expect(runtime.drafts.lostEdits(draft)).toMatchObject([
+      {
+        text: "First of all",
+        taskKeys: [other.key],
+        files: [{ copy: engineFile, name: "notes.txt" }],
+        quotes: [{ text: "About 40 GB", comment: "Is it enough?" }],
+      },
+    ]);
+    expect(box().text).toBe("Typed since");
+    expect(chat.sent("task.archive")).toEqual([]);
+  });
+
+  it("#6319: with no room to keep a copy, nothing is taken out or settled, and the line says why", async () => {
+    const { chat, renderer, storage } = await waiting("First of all");
+    const { set } = storage;
+    storage.set = (key, value) =>
+      value.includes('"edits"') ? Promise.reject(new Error("full")) : set(key, value);
+    await stopAndSettle(renderer, chat.key);
+    await answer("Stop and settle");
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(`Couldn't settle Disk space. ${NOT_KEPT}`);
+    expect(chat.sent("queued.take-back")).toEqual([]);
+    expect(chat.sent("task.archive")).toEqual([]);
   });
 
   /** An engine from before the read. */

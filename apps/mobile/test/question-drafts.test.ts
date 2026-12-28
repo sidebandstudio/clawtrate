@@ -99,11 +99,49 @@ it("#6526: an Edit's words landing in an emptied answer leave what it set aside"
   await drafts.ready;
   const key = `gw-1|${TASK}`;
   drafts.set(key, "", null, [], { answer: "ask_1", aside: "Earlier" });
-  const edit = { id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] };
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
   expect(await drafts.keepEdit(key, edit)).toBe(true);
-  expect(drafts.editEnded("e1", true)).toBe(true);
+  expect(drafts.editEnded("e1", true)).toEqual(edit);
   expect(drafts.get(key)).toBe("Later");
   expect(drafts.aside(key)).toBe("Earlier");
+});
+
+it("#6319: a message taken out with a file lands with it in the write that ends its copy, also over words typed for a secret", async () => {
+  for (const question of [null, { answer: "ask_1", secret: true } as const]) {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    const key = `gw-1|${TASK}`;
+    drafts.set(key, "hunter2", null, [], question);
+    const file = { copy: "f-1", name: "notes.txt", mimeType: "text/plain", bytes: 5, at: 1 };
+    const edit = {
+      ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+      files: [{ ...file, engine: true as const }],
+      quotes: [{ messageId: "m0", at: 0, text: "About 40 GB", comment: "Enough?" }],
+    };
+    await drafts.keepEdit(key, edit);
+    // The app ends before it is over, or right after its next write.
+    const during = createDrafts(memoryStorage(Object.fromEntries(storage.data)));
+    await during.ready;
+    expect(during.lostEdits(key)).toEqual([edit]);
+    const written: string[] = [];
+    const { set } = storage;
+    storage.set = (at, value) => {
+      written.push(value);
+      return set(at, value);
+    };
+    drafts.editEnded("e1", true);
+    const after = createDrafts(memoryStorage({ [[...storage.data.keys()][0]!]: written[0]! }));
+    await after.ready;
+    expect(after.lostEdits(key)).toEqual([]);
+    expect(question ? after.aside(key) : after.get(key)).toBe(
+      question ? "Later" : "Later\nhunter2",
+    );
+    expect(after.files()?.get(key)).toEqual(edit.files);
+  }
 });
 
 it("F-704: closing the preview survives a relaunch even with no words, only for that question", async () => {

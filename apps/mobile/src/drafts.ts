@@ -27,14 +27,20 @@
 // Linked tasks live alongside the words as ordered keys. A send holds only the keys it included,
 // and brings those keys back with its words if it is refused or interrupted.
 // The reply each send was pressed with is kept with it in memory only, while it is held, so Edit
-// puts back exactly what Send was pressed with (`pressed`). What Edit takes out of a chat on the
-// engine is kept, across launches too, until its words are in the box or it stays in the chat
-// (`keepEdit`, #5884).
+// puts back exactly what Send was pressed with (`pressed`). What Edit, or Stop and settle, takes out
+// of a chat on the engine is kept, across launches too, until its words are in the box or it stays
+// in the chat (`keepEdit`, #5884).
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one. It keeps them in the order they changed,
 // words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
 
-import type { ClawtrateState, ConnectionState, KeyValueStore, MenuRow } from "@clawtrate/core";
+import type {
+  ClawtrateState,
+  ConnectionState,
+  KeyValueStore,
+  MenuRow,
+  ReplyQuote,
+} from "@clawtrate/core";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
 
@@ -118,8 +124,8 @@ export type Pressed = {
 };
 
 /**
- * What Edit takes out of its chat (#5884), as it comes back to the box: `message` is the message's
- * id, `id` the one it is taken out under.
+ * What Edit, or Stop and settle, takes out of its chat (#5884), as it comes back to the box:
+ * `message` is the message's id, `id` the one it is taken out under. Its `files` stay on the engine.
  */
 export type KeptEdit = {
   id: string;
@@ -127,6 +133,8 @@ export type KeptEdit = {
   text: string;
   chip: MenuRow | null;
   taskKeys: readonly string[];
+  files: readonly KeptFile[];
+  quotes: readonly ReplyQuote[];
 };
 
 /**
@@ -214,10 +222,11 @@ export type Drafts = {
   /** Those of the draft `key` whose answer was lost, here or before iOS ended the app. */
   lostEdits(key: string): readonly KeptEdit[];
   /**
-   * The Edit `id` is over; `back`, its words come back first in its draft, in the same change. False
-   * when it was over already.
+   * The Edit `id` is over; `back`, its words and files come back first in its draft, in the same
+   * change. What was kept, for its chips and quotes (`putEditBack`), or null when it was over
+   * already.
    */
-  editEnded(id: string, back?: boolean): boolean;
+  editEnded(id: string, back?: boolean): KeptEdit | null;
   /**
    * The files kept with each draft (`KeptFile`), as an earlier launch left them and changed since;
    * null until the kept drafts have been read.
@@ -227,11 +236,6 @@ export type Drafts = {
   setFiles(key: string, files: readonly KeptFile[]): void;
   /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
   pressed(id: string): Pressed | null;
-  /**
-   * A message taken back from the engine, as a send that came back: its words first in the draft,
-   * and the tasks it links ahead of the draft's own.
-   */
-  putBack(key: string, text: string, taskKeys: readonly string[]): void;
   /**
    * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
    * on a later launch.
@@ -337,6 +341,25 @@ const keptFileOf = (value: unknown): KeptFile[] => {
     : [];
 };
 
+const quotesOf = (value: unknown): ReplyQuote[] =>
+  (Array.isArray(value) ? value : []).filter(
+    (each) =>
+      record(each) &&
+      words(each.messageId) &&
+      typeof each.at === "number" &&
+      words(each.text) &&
+      typeof each.comment === "string",
+  );
+/** A kept file as it is stored (`keptFileOf`). */
+const fileRow = ({ copy, name, mimeType, bytes, at, engine }: KeptFile) => [
+  copy,
+  name,
+  mimeType,
+  bytes,
+  at,
+  ...(engine ? [1] : []),
+];
+
 function parse(value: string | null): Kept {
   try {
     const kept: unknown = value === null ? null : JSON.parse(value);
@@ -375,10 +398,16 @@ function parse(value: string | null): Kept {
           : [];
       }),
       edits: (Array.isArray(kept.edits) ? kept.edits : []).flatMap((each): Kept["edits"] => {
-        const [key, id, message, text, chip, taskKeys] = Array.isArray(each) ? each : [];
-        return words(key) && words(id) && words(message) && typeof text === "string"
-          ? [[key, { id, message, text, chip: chipOf(chip), taskKeys: keysOf(taskKeys) }]]
+        const [key, id, message, text, chip, taskKeys, files, quotes] = Array.isArray(each)
+          ? each
           : [];
+        if (!words(key) || !words(id) || !words(message) || typeof text !== "string") return [];
+        const kept = {
+          ...{ id, message, text, chip: chipOf(chip), taskKeys: keysOf(taskKeys) },
+          files: Array.isArray(files) ? files.flatMap(keptFileOf) : [],
+          quotes: quotesOf(quotes),
+        };
+        return [[key, kept]];
       }),
       returned: (Array.isArray(kept.returned) ? kept.returned : []).filter(words),
       lost: (Array.isArray(kept.lost) ? kept.lost : []).filter(words),
@@ -539,8 +568,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     const keptAnswers = [...kept].flatMap(([key, [, question]]) =>
       question === null ? [] : [[key, question] as const],
     );
-    // And the files in their box with them.
-    const keptFiles = [...files].filter(([key]) => !answerOf(answers.get(key))?.secret);
+    // And the files in their box with them, but for those of a message taken back over them.
+    const keptFiles = [...files].flatMap(([key, list]): [string, readonly KeptFile[]][] => {
+      const kept = answerOf(answers.get(key))?.secret ? list.filter((file) => file.engine) : list;
+      return kept.length > 0 ? [[key, kept]] : [];
+    });
     const done =
       last ||
       order.size > 0 ||
@@ -566,6 +598,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
                   edit.text,
                   edit.chip,
                   edit.taskKeys,
+                  edit.files.map(fileRow),
+                  edit.quotes,
                 ]),
               }),
               // How many files went with them once the engine has those: until then the files are
@@ -587,17 +621,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
               ...(keptFiles.length > 0
                 ? {
                     files: Object.fromEntries(
-                      keptFiles.map(([key, list]) => [
-                        key,
-                        list.map(({ copy, name, mimeType, bytes, at, engine }) => [
-                          copy,
-                          name,
-                          mimeType,
-                          bytes,
-                          at,
-                          ...(engine ? [1] : []),
-                        ]),
-                      ]),
+                      keptFiles.map(([key, list]) => [key, list.map(fileRow)]),
                     ),
                   }
                 : {}),
@@ -1069,11 +1093,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         ...(each.taskKeys.length > 0 ? { taskKeys: each.taskKeys } : {}),
       };
     },
-    putBack: (key, text, taskKeys) => {
-      bringBack({ text, chip: null, taskKeys, drafted: NO_TASKS }, key);
-      if (named(key)) void write();
-      notify();
-    },
     lostFiles: (key) => lost.has(key),
     files: () => (read ? files : null),
     setFiles: (key, list) => {
@@ -1186,16 +1205,18 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       [...edits.values()].flatMap((each) => (each.lost && each.key === key ? [each.edit] : [])),
     editEnded: (id, back = false) => {
       const each = edits.get(id);
-      if (!each) return false;
+      if (!each) return null;
       edits.delete(id);
       if (back) {
         // Its row may still be in the chat: held too, a launch would bring the words back twice.
         held = held.filter((other) => other.id !== each.edit.message);
         bringBack({ ...each.edit, drafted: NO_TASKS }, each.key);
+        if (each.edit.files.length > 0)
+          files.set(each.key, [...each.edit.files, ...(files.get(each.key) ?? [])]);
       }
       void write();
       notify();
-      return true;
+      return each.edit;
     },
     drop: (key) => {
       if (!read) dropped.add(key);

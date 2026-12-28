@@ -57,7 +57,6 @@ import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
-import { bringBack } from "../../../../packages/ui/src/quotes.ts";
 import { takeBackWaiting } from "../../../../packages/ui/src/take-back-waiting.ts";
 import {
   deleteQuestion,
@@ -110,6 +109,7 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
+import { putEditBack, takeOut } from "../take-out.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon, SettleIcon } from "./icons.tsx";
@@ -614,15 +614,11 @@ export function useTaskActions({
     at: GatewayStamp,
     waiting: BridgeResultByType["waitingToSettle"],
   ) => {
-    // Read first: else that read would put the drafts an earlier launch kept over these.
-    await drafts.ready;
     const draft = draftKey(at, key);
+    const place = { gatewayId: at.gatewayId, taskKey: key };
     await takeBackWaiting({ invoke: send }, key, at, waiting, async (command) => {
-      const back = await send(command);
-      drafts.putBack(draft, back.text, back.links ?? []);
-      attached.putBack(draft, back.attachments);
-      // Passages of work stay in its words: the phone sends only quotes of replies.
-      bringBack({ gatewayId: at.gatewayId, taskKey: key }, [], back.quotes);
+      const { editId } = await takeOut({ send, drafts }, draft, command);
+      putEditBack({ drafts, attached }, draft, place, editId);
     });
   };
 
