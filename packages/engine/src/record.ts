@@ -169,6 +169,8 @@ export type MarkTurn = (
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
+  readonly movingBots = new Set<string>();
   /** Only while a send call lives. No connection or device identity on the card or in its answer. */
   readonly pendingMail = new Map<
     string,
@@ -1034,7 +1036,7 @@ export class EngineRecord {
 
   /** The rows of `db` to read, with what only a running engine knows. */
   #state(db: DatabaseSync): StateView {
-    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere);
+    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere, this.movingBots);
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {

@@ -1,18 +1,25 @@
 // What an app's `check` has to work with: the page as the person uses it, by the words they read.
 /* oxlint-disable no-unused-vars -- the bot's own check, put after this, calls them. */
-const lower = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
+const compact = (text) => String(text).replace(/\s+/g, "").toLowerCase();
 const calledOf = (el) => {
   const label = el.closest("label") ?? (el.id && document.querySelector(`label[for="${el.id}"]`));
   const own = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? "" : el.textContent;
-  return lower(el.getAttribute("aria-label") ?? (own || label?.textContent || ""));
+  return el.getAttribute("aria-label") ?? (own || label?.textContent || "");
 };
 const called = (name, selector) => {
   const all = Array.from(document.querySelectorAll(selector));
+  const wanted = compact(name);
   const found =
-    all.find((el) => calledOf(el) === lower(name)) ??
-    all.find((el) => calledOf(el).includes(lower(name)));
+    all.find((el) => compact(calledOf(el)) === wanted) ??
+    all.find((el) => compact(calledOf(el)).includes(wanted));
   if (found) return found;
-  const there = all.map(calledOf).filter(Boolean).slice(0, 20).join(", ");
+  const there = all
+    .map(calledOf)
+    .filter(Boolean)
+    .slice(0, 20)
+    .join(", ")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
   throw new Error(`check: nothing is called "${name}". There is: ${there || "nothing"}.`);
 };
 const after = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -44,7 +51,7 @@ const wrote = () => console.log("app-check-wrote");
 const shows = (text) => {
   const body = document.body.cloneNode(true);
   for (const el of body.querySelectorAll("input,textarea,select,script,style")) el.remove();
-  return lower(body.textContent).includes(lower(text));
+  return compact(body.textContent).includes(compact(text));
 };
 const see = async (text) => {
   for (let tries = 0; !shows(text); tries += 1) {

@@ -1,7 +1,7 @@
 // The apps open in a window (packages/ui/src/apps/open-apps.ts): which places share a session, when
 // one is made anew, and what lasts when the last place goes.
 import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { drawApp, openAlready, openApp } from "../src/apps/open-apps.ts";
 
 const kept = new Map<string, string>();
@@ -25,7 +25,7 @@ const listeners = new Set<(state: ClawtrateState) => void>();
 const state = (connected = true) =>
   ({
     connection: { status: connected ? "connected" : "reconnecting", gatewayId: "eng", target: 1 },
-    apps: Array.from({ length: 20 }, (_, n) => ({ id: `app-${n}`, changed: 0 })),
+    apps: Array.from({ length: 30 }, (_, n) => ({ id: `app-${n}`, changed: 0 })),
   }) as unknown as ClawtrateState;
 let now = state();
 const go = (connected: boolean) => {
@@ -47,8 +47,14 @@ const bridge = {
         return { ...(values && { values }) };
       case "readAppRecords":
         return { records: [], next: null, changed: 0 };
-      case "readAppChanges":
-        return { records: [], removed: [], changed: 0 };
+      case "readAppChanges": {
+        const records = sent.flatMap((write) =>
+          write.type === "writeApp" && write.appId === command.appId
+            ? write.ops.map((op) => ({ ...op, updatedBy: { kind: "person", you: true } }))
+            : [],
+        );
+        return { records: records.slice(command.after), removed: [], changed: records.length };
+      }
       default:
         return { outcome: "taken" };
     }
@@ -104,7 +110,6 @@ describe("the apps open in a window", () => {
     app.session.open(() => {}).receive({ appWrite: add });
     leave();
     const mine = id;
-    go(true);
     for (let n = 0; n < 8; n++) {
       id = `app-${apps++}`;
       drawApp(await open(), "eng", id)();
@@ -116,6 +121,50 @@ describe("the apps open in a window", () => {
     expect(key).toMatch(`clawtrate.app-writes.eng.${mine}:`);
     app.session.discard();
     expect(kept.size).toBe(0);
+  });
+
+  it("#6634: a reopened app sends its offline entries in order even if storage returns them backwards", async () => {
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ appWrite: add });
+    frame.receive({ appWrite: { n: 2, ops: [{ ...add.ops[0], values: { reps: 7 } }] } });
+    app.stop();
+    const [first, second] = [...kept];
+    kept.clear();
+    for (const [key, value] of [second!, first!]) kept.set(key, value);
+    go(true);
+    await open();
+    await settled();
+    expect(sent.filter(({ type }) => type === "writeApp")).toMatchObject([
+      { ops: [{ values: { reps: 5 } }] },
+      { ops: [{ values: { reps: 7 } }] },
+    ]);
+    expect(kept.size).toBe(0);
+  });
+
+  it("#6634: a replacement that cannot fit leaves no stale value to send on a restart", async () => {
+    values = [["a", "1"]];
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ kept: [["a", "2"]] });
+    expect(kept.size).toBe(1);
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    frame.receive({ kept: [["a", "3"]] });
+    full.mockRestore();
+    expect(kept.size).toBe(0);
+    app.stop();
+    go(true);
+    await open();
+    await settled();
+    expect(sent.filter(({ type }) => type === "setAppValues")).toMatchObject([
+      { values: [["a", "3"]] },
+    ]);
   });
 
   it("#6634: only the apps drawn last stay open", async () => {

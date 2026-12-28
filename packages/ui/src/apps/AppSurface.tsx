@@ -65,6 +65,19 @@ function Surface({ app, trial, height, onHeight }: SurfaceProps) {
   }, [running, engine, app.id]);
   return (
     <div className="app-surface" data-testid="app-surface" style={height ? {} : FILLS}>
+      {running && failed && (
+        <div className="app-surface-bar">
+          <p role="status">The new version didn’t load. You’re using the previous version.</p>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => setAttempt((count) => count + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      )}
       {running ? (
         <Running
           key={`${running.key}:${shown.n}`}
@@ -124,7 +137,9 @@ function Running({
     () => session.state,
   );
   const { status, connected, unsaved, why } = state;
-  const line = unsaved === 1 ? "1 entry not saved" : `${unsaved} entries not saved`;
+  const waiting = !connected && why === null;
+  const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
+  const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
       <div className="app-surface-wait">
@@ -135,6 +150,7 @@ function Running({
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
         <PageSurface
+          key={state.valuesVersion}
           title={name}
           source={source}
           app={session}
@@ -148,7 +164,7 @@ function Running({
         <div className="app-surface-bar" role="group" aria-label={line}>
           <p role="status">
             <b>{line}</b>
-            {(why ?? !connected) && <span>{why ?? NOT_CONNECTED}</span>}
+            {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
           </p>
           <button
             type="button"
@@ -159,16 +175,17 @@ function Running({
           >
             Discard
           </button>
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            data-size="sm"
-            disabled={!connected}
-            onClick={() => session.retry()}
-          >
-            Try again
-          </button>
+          {connected && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              onClick={() => session.retry()}
+            >
+              Try again
+            </button>
+          )}
         </div>
       ) : status === "failed" ? (
         <div className="app-surface-bar">

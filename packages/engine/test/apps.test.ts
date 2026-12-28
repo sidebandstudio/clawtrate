@@ -2,6 +2,7 @@
 // not at all, that nothing a person kept is lost by a new version, and what goes with what.
 import { describe, expect, it } from "vitest";
 import {
+  APP_BOT_MOVING,
   APP_ENTRY_CHANGED,
   APP_ENTRY_REMOVED,
   APP_ENTRY_THERE,
@@ -49,6 +50,20 @@ const revise = (s: AppSetUp, appId: string, more: Record<string, unknown> = {}) 
   s.send("app.revise", { botId: "pip", appId, kind: "jsx", source: JSX, note: "New.", ...more });
 
 describe("an app", () => {
+  it("#6634: saving and restoring wait only for the app's own bot to finish moving", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    const moving = s.record().movingBots;
+    moving.add("pip");
+    expect(s.send("app.save", { appId }).error).toBe(APP_BOT_MOVING);
+    s.ok("app.remove", { appId });
+    expect(s.send("app.restore", { appId }).error).toBe(APP_BOT_MOVING);
+    moving.delete("pip");
+    moving.add("june");
+    s.ok("app.restore", { appId });
+    s.ok("app.save", { appId });
+  });
+
   it("#6634: is made in a chat of its bot, and the shell and app.get carry it", async () => {
     const s = await appSetUp();
     const id = s.make({ name: "  Lifts " });

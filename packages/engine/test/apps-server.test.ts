@@ -4,9 +4,15 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { APP_GONE, APP_NO_PAGE, APP_WRITE_LARGE, PAGE_TYPE } from "../src/apps/apps.ts";
+import {
+  APP_BOT_MOVING,
+  APP_GONE,
+  APP_NO_PAGE,
+  APP_WRITE_LARGE,
+  PAGE_TYPE,
+} from "../src/apps/apps.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
-import { HAS_APPS } from "../src/move.ts";
+import { HAS_APPS, MOVED_LIMITS, MOVE_LOST, moveOut, ownBots } from "../src/move.ts";
 import { createFileStore, taskFileReader } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { MAX_APP_OPS, MAX_APP_WRITE_BYTES } from "../src/wire/frames.ts";
@@ -316,10 +322,11 @@ it("#6634: a removed app goes for good after 30 days, and so does an older chang
   expect(s.records(kept).records).toHaveLength(1);
 });
 
-it("#6634: a bot with an app stays where it is, and moves once its apps are deleted", async () => {
+it("#6634: a bot moves only after its apps, including pages from chats, are deleted for good", async () => {
   const from = await otherComputer();
+  const taskId = from.chat("Lifts");
   const { receipt } = from.commit("app.make", {
-    ...{ botId: from.botId, taskId: from.chat("Lifts"), name: "Lifts", icon: "box" },
+    ...{ botId: from.botId, taskId, name: "Lifts", icon: "box" },
     ...{ tint: "blue", kind: "html", source: "<p>" },
   });
   const home = { record: testRecord(recordPath()), botsRoot: tempDir("moved-home-") };
@@ -331,6 +338,61 @@ it("#6634: a bot with an app stays where it is, and moves once its apps are dele
     }).receipt.error;
   expect(drop()).toBe(HAS_APPS);
   expect(from.record.view((state) => state.bot(from.botId)?.status)).toBe("ready");
-  from.commit("app.remove", { appId: receipt.made[0] });
-  expect((await moveTo({ ...home, working: true }, from)).botId).toBeTruthy();
+  const move = () => moveTo({ ...home, working: true }, from);
+  const remove = async (appId: string) => {
+    from.commit("app.remove", { appId });
+    await expect(move()).rejects.toThrow(HAS_APPS);
+    expect(drop()).toBe(HAS_APPS);
+    from.commit("app.purge", { appId });
+  };
+  await remove(receipt.made[0]!);
+  const { events } = from.commit("file.send", {
+    taskId,
+    name: "Plan.html",
+    type: PAGE_TYPE,
+    size: 3,
+    hash: "a".repeat(64),
+  });
+  const fileId = (events[0]!.payload.file as { id: string }).id;
+  const page = from.commit("app.save-page", { taskId, fileId, source: "<p>" });
+  await remove(page.receipt.made[0]!);
+  expect((await move()).botId).toBeTruthy();
+});
+
+it("#6634: a bot takes no new apps while moving and can make them again after a lost link", async () => {
+  const s = await appSetUp();
+  const record = s.record();
+  const own = ownBots({ record, botsRoot: s.botsRoot, closeBot: async () => {} });
+  const page = { taskId: s.taskId, fileId: s.page(), source: "<p>" };
+  const app = {
+    botId: "pip",
+    taskId: s.taskId,
+    name: "Lifts",
+    icon: "box",
+    tint: "blue",
+    kind: "html",
+    source: "<p>",
+  };
+  const lost = async () => {
+    expect(record.view((state) => state.bot("pip")?.arrivalJoin)).toBe("home/join");
+    expect(s.send("app.make", app).error).toBe(APP_BOT_MOVING);
+    expect(s.send("app.save-page", page).error).toBe(APP_BOT_MOVING);
+    throw new Error(MOVE_LOST);
+  };
+  await expect(
+    moveOut(
+      own,
+      lost,
+      tempDir("moving-"),
+      "home/join",
+      ["pip"],
+      undefined,
+      true,
+      true,
+      MOVED_LIMITS,
+    ),
+  ).rejects.toThrow(MOVE_LOST);
+  expect(record.view((state) => state.bot("pip")?.arrivalJoin)).toBe("home/join");
+  s.ok("app.make", app);
+  s.ok("app.save-page", page);
 });
