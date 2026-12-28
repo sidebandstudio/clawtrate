@@ -1,15 +1,19 @@
 // The app's second copy of unsent messages (#6853), from the page's storage to the file and back.
 // Each start here is a page and a main process of its own, over the storage and folder it is given.
-import { writeDraft, forgetWords } from "../../../packages/ui/src/kept-drafts.ts";
-import { draftCopy } from "../../../packages/ui/src/draft-copy.ts";
-import { followStorageWrites } from "../../../packages/ui/src/storage-writes.ts";
+import { writeDraft, forgetWords } from "../src/kept-drafts.ts";
+import { draftCopy } from "../src/draft-copy.ts";
+import { followStorageWrites } from "../src/storage-writes.ts";
 import { isCopiedDraft, type DraftCopyHost } from "@clawtrate/core";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { draftChangesOf, draftCopyOf, unsentWords } from "../src/main/unsent-words.ts";
+import {
+  draftChangesOf,
+  draftCopyOf,
+  unsentWords,
+} from "../../../apps/desktop/src/main/unsent-words.ts";
 
 /** `full`: the disk takes no more bytes. `held`: how another program keeps the copy from being used. */
 const disk = vi.hoisted(() => ({ full: false, held: [] as string[] }));
@@ -224,7 +228,7 @@ it("#6853: every kind of entry a draft is kept under is in the copy, or named he
     // Which drafts of an old version were looked at, and no words.
     "clawtrate.draft-decided.",
   ];
-  const src = new URL("../../../packages/ui/src/", import.meta.url);
+  const src = new URL("../src/", import.meta.url);
   const kinds = new Set(
     readdirSync(src, { recursive: true, encoding: "utf8" })
       .filter((name) => /\.tsx?$/.test(name))

@@ -151,7 +151,6 @@ export function unsentWords(dir: string, full: (is: boolean) => void) {
       const now = ["ENOSPC", "EDQUOT"].includes(codeOf(error));
       if (now !== isFull) full((isFull = now));
       again = setTimeout(write, AGAIN_MS);
-      again.unref?.();
     }
   };
   const later = typedOnDisk(write);
