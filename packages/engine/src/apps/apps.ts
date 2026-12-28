@@ -383,7 +383,7 @@ function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: 
         // The same entry sent again under another command's id: it is there once.
         const same =
           before.collection === key &&
-          isDeepStrictEqual(filled(collection, before.values), made.values);
+          isDeepStrictEqual(filled(collection, before.values), filled(collection, made.values));
         if (same) continue;
         return conflict(APP_ENTRY_THERE);
       }
@@ -412,7 +412,7 @@ function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: 
       if (changed !== undefined)
         return conflict(`${changed.label} was changed since. Look at it again.`);
       if (Object.keys(values).every((each) => is[each] === values[each])) continue;
-      const after = whole(collection, { ...is, ...values });
+      const after = whole(collection, { ...before.values, ...values });
       if ("refused" in after) return after;
       const revision = before.revision + 1;
       put("update", {
@@ -449,6 +449,22 @@ export const shapeWith = (app: KeptApp, version: KeptAppVersion): ReturnType<typ
   version.state === "used"
     ? { collections: app.collections }
     : grown(app.collections, version.adds);
+
+function useVersion(app: KeptApp, n: number, collections: AppCollection[]): NewEvent {
+  // Collections, fields and choices only append. A new label alone changes no record.
+  const grew = collections.some(({ fields }, i) =>
+    fields.some((field, j) => {
+      const was = app.collections[i]?.fields[j];
+      return (
+        !was ||
+        field.required !== was.required ||
+        field.default !== was.default ||
+        field.options?.length !== was.options?.length
+      );
+    }),
+  );
+  return { kind: "app.version.used", payload: { appId: app.id, n }, beside: { collections, grew } };
+}
 
 export const APP_DECIDERS: Record<string, Decider> = {
   /**
@@ -543,8 +559,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
       beside: { by, version: made, adds },
     };
     if (app.saved) return only(revised);
-    const used = { appId: app.id, n };
-    return only(revised, { kind: "app.version.used", payload: used, beside: { collections } });
+    return only(revised, useVersion(app, n, collections));
   },
 
   "app.save"(state, { payload }) {
@@ -666,8 +681,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (version.n === app.version) return NOTHING;
     const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
-    const used = { appId: app.id, n: version.n };
-    return only({ kind: "app.version.used", payload: used, beside: { ...shape } });
+    return only(useVersion(app, version.n, shape.collections));
   },
 
   "app.version.setAside"(state, { payload }) {
@@ -712,7 +726,7 @@ function addVersion(
   );
 }
 
-/** The changes up to `through` go, so those kept never have a gap (`app.changes`). */
+/** Expire through the last old change even if the clock moved back. */
 const dropChanges = (db: DatabaseSync, appId: string, through: number): void =>
   void stmt(db, "DELETE FROM app_changes WHERE app_id = ? AND change <= ?").run(appId, through);
 
@@ -767,8 +781,9 @@ export const APP_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE app_versions SET state = 'used' WHERE app_id = ? AND n = ?").run(appId, n);
     db.prepare(
       `UPDATE apps SET version = ?1, proposed = NULLIF(proposed, ?1), collections_json = ?2,
-         updated_at = ?3 WHERE id = ?4`,
-    ).run(n, JSON.stringify(beside.collections), occurredAt, appId);
+         updated_at = ?3, changed = changed + ?4,
+         shape_changed = CASE WHEN ?4 THEN changed + 1 ELSE shape_changed END WHERE id = ?5`,
+    ).run(n, JSON.stringify(beside.collections), occurredAt, beside.grew ? 1 : 0, appId);
   },
   "app.version.setAside"(db, { payload }) {
     const appId = appIdOf(payload);
@@ -856,7 +871,12 @@ export const APP_PROJECTORS: Record<string, Projector> = {
     stmt(db, "UPDATE apps SET changed = ?, record_count = ?, updated_at = ? WHERE id = ?").run(
       ...[changed, count, now, appId],
     );
-    dropChanges(db, appId, changed - MAX_APP_CHANGES);
+    if (changed > MAX_APP_CHANGES)
+      stmt(
+        db,
+        `DELETE FROM app_changes WHERE app_id = ?1 AND change <= (
+        SELECT change FROM app_changes WHERE app_id = ?1 ORDER BY change DESC LIMIT 1 OFFSET ?2)`,
+      ).run(appId, MAX_APP_CHANGES);
   },
   "app.valued"(db, { payload, occurredAt }, beside) {
     db.prepare("UPDATE apps SET values_json = ?, updated_at = ? WHERE id = ?").run(

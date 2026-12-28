@@ -2627,6 +2627,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         version INTEGER NOT NULL,
         proposed INTEGER,
         changed INTEGER NOT NULL DEFAULT 0,
+        shape_changed INTEGER NOT NULL DEFAULT 0,
         record_count INTEGER NOT NULL DEFAULT 0,
         made_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,

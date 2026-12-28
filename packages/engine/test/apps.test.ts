@@ -450,15 +450,83 @@ describe("a version", () => {
     expect(s.records(appId).records.at(-1)!.values).toMatchObject({ unit: "kg", effort: 7 });
   });
 
-  it("#6634: that ran before can always be used again, also once a later one asks for less", async () => {
+  it("#6634: renaming a required field or widening a required choice keeps it required", async () => {
+    const s = await appSetUp();
+    const side = { key: "side", type: "choice", label: "Side", options: ["Left"], required: true };
+    const appId = s.make({ collections: [{ ...SETS, fields: [SETS.fields[0], side] }] });
+    const fields = [
+      { key: "exercise", label: "Name" },
+      { key: "side", options: ["Right"] },
+    ];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    expect(s.write(appId, add("a", { exercise: null, side: "Left" })).error).toBe(
+      "Name is needed.",
+    );
+    expect(s.write(appId, add("a")).error).toBe("Side is needed.");
+    s.add(appId, "a", { side: "Right" });
+  });
+
+  it("#6634: defaults stay on the shape and never crowd out writes to an entry", async () => {
     const s = await appSetUp();
     const appId = s.make();
-    revise(s, appId, { adds: [{ key: "sets", fields: [{ key: "exercise", label: "Name" }] }] });
-    expect(s.write(appId, add("a", { exercise: null })).error).toBeNull();
-    s.ok("app.version.use", { appId, n: 1 });
-    expect(s.get(appId).version).toBe(1);
-    expect(s.records(appId).records[0]!.values.exercise).toBeNull();
-    expect(s.answer("app.source", { appId, n: 1 })).toHaveProperty("value");
+    s.add(appId, "a", { reps: 1 });
+    const fields = Array.from({ length: 5 }, (_, i) => ({
+      key: "note" + i,
+      label: "Note",
+      type: "text",
+      default: "x".repeat(4000),
+    }));
+    const change = (given: unknown[]) =>
+      revise(s, appId, { adds: [{ key: "sets", fields: given }] });
+    expect(change(fields).error).toBeNull();
+    expect(s.write(appId, set("a", { reps: 2 }, { reps: 1 })).error).toBeNull();
+    s.add(appId, "b", { reps: 2 });
+    for (const id of ["a", "b"])
+      expect(s.record().view((state) => state.appRecord(appId, id)?.values)).toEqual({
+        exercise: "Squat",
+        reps: 2,
+      });
+    expect(change([{ key: "note0", label: "First" }]).error).toBeNull();
+    for (const value of ["different", null])
+      expect(change([{ key: "note0", default: value }]).error).toContain("has a default already");
+    expect(s.records(appId).records[0]!.values.note0).toBe(fields[0]!.default);
+    expect(
+      s.write(appId, set("a", { note0: "ok" }, { note0: fields[0]!.default })).error,
+    ).toBeNull();
+  });
+
+  it("#6634: catching up across shape growth starts over only when the new version runs", async () => {
+    const s = await appSetUp();
+    for (const saved of [false, true]) {
+      const appId = s.make();
+      for (const id of ["a", "b"]) s.add(appId, id);
+      if (saved) s.ok("app.save", { appId });
+      const first = s.records(appId, { limit: 1 });
+      const fields = [{ key: "unit", label: "Unit", type: "text", default: "kg" }];
+      const adds = [{ key: "sets", fields }];
+      expect(revise(s, appId, { adds }).error).toBeNull();
+      if (saved) {
+        expect(s.changes(appId, first.changed)).toEqual({
+          records: [],
+          removed: [],
+          changed: first.changed,
+        });
+        s.ok("app.version.use", { appId, n: 2 });
+      }
+      const page = s.records(appId, { after: first.next });
+      expect(page.records[0]!.values.unit).toBe("kg");
+      expect(s.changes(appId, first.changed)).toEqual({ reset: true });
+      expect(page.changed).toBe(first.changed + 1);
+      expect(s.activity(appId).changes).toHaveLength(2);
+      fields[0]!.label = "Units";
+      expect(revise(s, appId, { adds }).error).toBeNull();
+      if (saved) s.ok("app.version.use", { appId, n: 3 });
+      expect(s.changes(appId, page.changed)).toEqual({
+        records: [],
+        removed: [],
+        changed: page.changed,
+      });
+    }
   });
 
   it("#6634: that leaves a field out keeps its values, and can widen a choice", async () => {

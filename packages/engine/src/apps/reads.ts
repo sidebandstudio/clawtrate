@@ -186,12 +186,13 @@ const READS: Record<string, AppReader> = {
   "app.changes"(db, state, app, { after }, who) {
     if (!count(after)) return BAD_READ;
     const changesRead = (value: AppChangesRead) => ({ value });
-    const oldest = stmt(db, "SELECT MIN(change) AS n FROM app_changes WHERE app_id = ?").get(
-      app.id,
-    )?.n;
-    // The changes kept have no gap, so those after `after` are all there or the first ones went.
-    const kept = oldest == null ? app.changed : Number(oldest) - 1;
-    if (after < kept || after > app.changed) return changesRead({ reset: true });
+    const kept = stmt(
+      db,
+      `SELECT MAX(shape_changed, COALESCE(
+      (SELECT MIN(change) - 1 FROM app_changes WHERE app_id = apps.id), changed
+    )) AS since FROM apps WHERE id = ?`,
+    ).get(app.id);
+    if (after < Number(kept?.since) || after > app.changed) return changesRead({ reset: true });
     const rows = stmt(
       db,
       `SELECT record_id, MAX(change) AS last FROM app_changes WHERE app_id = ? AND change > ?

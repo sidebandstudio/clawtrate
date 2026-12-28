@@ -142,7 +142,7 @@ export interface AppSummary {
   version: number;
   /** A version its bot proposes, which waits for a person. */
   proposed: number | null;
-  /** Goes up with each change of a record: another number says there is something to read. */
+  /** Goes up when a record changes or the shape grows: another number says there is something to read. */
   changed: number;
   updatedAt: number;
 }
@@ -200,7 +200,7 @@ export interface AppRecordsPage {
 /**
  * What `app.changes` answers: the records changed since, as they are now, and the ids of those
  * removed. `changed` is how far it reads, which can be short of the app's: the rest is asked for
- * after it. `reset`: further back than the changes kept, so every record is read again.
+ * after it. `reset`: before the latest shape growth or the changes kept. Read every record again.
  */
 export type AppChangesRead =
   | { reset: true }
