@@ -1,7 +1,7 @@
 // Several computers at once: machines reached over SSH, each over a made-up transport in front of
 // a real engine in this process, and computers paired by setup code, each a real engine here. Each
 // is its own entry: adding one never replaces another, and what one does leaves the others alone.
-import type { ClawtrateState } from "@clawtrate/core";
+import { initialState, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import {
@@ -340,6 +340,19 @@ describe("several computers", () => {
     const away = { ...state, connection: { ...state.connection, status: "reconnecting" as const } };
     expect(botHome("box", "box", "ssh", false, state).engineVersion).toBe(said.box);
     expect(botHome("box", "box", "ssh", false, away).engineVersion).toBeUndefined();
+  });
+
+  it("#6441: a computer's entry says that it restarts only while a try still waits for it", () => {
+    const at = (status: "reconnecting" | "error"): ClawtrateState => ({
+      ...initialState,
+      connection: { ...initialState.connection, status },
+      engineUpdate: { phase: "restarting" },
+    });
+    const said = (status: "reconnecting" | "error", gaveUp: boolean) =>
+      botHome("box", "box", "ssh", false, at(status), gaveUp).engineUpdate?.phase;
+    expect(said("reconnecting", false)).toBe("restarting");
+    expect(said("reconnecting", true)).toBeUndefined();
+    expect(said("error", false)).toBeUndefined();
   });
 
   it("#4658: a computer's entry says where its own engine's update stands, and follows it", async () => {

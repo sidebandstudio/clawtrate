@@ -87,6 +87,13 @@ const SHELL = {
   ],
 } as unknown as Shell;
 
+it("#6441: the state says that the engine holds its runs for as long as its shell does", () => {
+  const held = foldShell(initialState, { ...SHELL, runsHeld: true }, READ);
+  expect(held.runsHeld).toBe(true);
+  expect(foldShell(held, { ...SHELL, runsHeld: true }, READ).runsHeld).toBe(true);
+  expect(foldShell(held, SHELL, READ)).not.toHaveProperty("runsHeld");
+});
+
 const folded = (): ClawtrateState => {
   const start: ClawtrateState = {
     ...initialState,

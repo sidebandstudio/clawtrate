@@ -4291,6 +4291,12 @@ export interface Shell {
    */
   updateWaits?: true;
   /**
+   * While this start was made by an update that still watches it, and runs nothing until that ends
+   * (`activation.ts`): a message sent meanwhile waits in the record. Absent otherwise, and from an
+   * engine from before it.
+   */
+  runsHeld?: true;
+  /**
    * To a device its owner marked as theirs, while it is marked: what only the owner may do, the
    * engine takes from it. Absent on their own app, which holds `owner`.
    */

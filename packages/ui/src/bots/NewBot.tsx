@@ -46,7 +46,9 @@ import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { homeInside } from "../computer-title.ts";
+import { restarts } from "../engine-update.ts";
 import { homeLabel } from "../format.ts";
+import { OTHER_WORDS } from "../OtherComputer.tsx";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
@@ -1558,7 +1560,9 @@ export function NewBot({
                 none="Choose a machine"
                 choices={machines.map((each) => ({
                   value: each.id,
-                  label: each.connected ? homeLabel(each) : `${homeLabel(each)} · Offline`,
+                  label: each.connected
+                    ? homeLabel(each)
+                    : `${homeLabel(each)} · ${"engineUpdate" in each && restarts(each) ? OTHER_WORDS.restartingWord : "Offline"}`,
                 }))}
                 onChoose={(id) => void chooseHome(id)}
                 disabled={preparing || held}
