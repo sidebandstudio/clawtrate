@@ -1045,6 +1045,34 @@ describe("a new task on the engine (F-282)", () => {
     expect(field(drawn).props.value).toBe("Track my workouts");
   });
 
+  it.each(["Make me an app: ", "Track runs"])(
+    "#6634: switching New app with %s protects another bot’s draft",
+    async (words) => {
+      const chat = await engineChat([]);
+      const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+      await drafts.ready;
+      const where = draftKey(chat.me.client.state.connection, "app:pip");
+      drafts.set(where, "Grow herbs");
+      const drawn = await drawOn(
+        chat,
+        {
+          newTask: true,
+          starts: "Make me an app: ",
+          state: (state) => ({ ...state, bots: [BOT, { ...BOT, id: "pip", name: "Pip" }] }),
+        },
+        drafts,
+      );
+      await type(drawn, words);
+      await press(one(drawn, "new-task-bot"));
+      await press(one(drawn, "choose-pip"));
+      expect(drafts.get(where)).toBe("Grow herbs");
+      await act(async () => drawn.renderer.unmount());
+      expect(drafts.get(where)).toBe(
+        words === "Track runs" ? "Grow herbs\n\nTrack runs" : "Grow herbs",
+      );
+    },
+  );
+
   it("#6634: an unavailable app leaves the tag and the person's own words in either composer", async () => {
     for (const newTask of [false, true]) {
       const chat = await engineChat([]);
@@ -1062,7 +1090,7 @@ describe("a new task on the engine (F-282)", () => {
       });
       expect(drawn.commands.some((c) => c.type === "newTask")).toBe(newTask);
       expect(edit.remove).not.toHaveBeenCalled();
-      await act(async () => one(drawn, "composer-app").props.onPress());
+      await press(one(drawn, "composer-app"));
       expect(edit.remove).toHaveBeenCalledOnce();
     }
   });
