@@ -2760,6 +2760,8 @@ export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
 /** Why `bot.update` with `effortWas` is refused: the effort is no longer the one the menu showed. */
 export const BOT_EFFORT_CHANGED = "That bot's effort changed since it was read.";
+/** Why `bot.update` with `madeAt` is refused: the bot with that id now was made at another time. */
+export const BOT_REPLACED = "That bot was replaced since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
 export const MAC_OWN_WINDOW = "Clawtrate can't be used through the screen. Use it on this device.";
 
@@ -3280,6 +3282,12 @@ export interface SubscriptionSignIn {
   lastSignIn: SignInEnd | null;
   /** With `lastSignIn`, that sign-in's own mark, as its start gave it (#4119). */
   lastSignInId?: string | null;
+  /**
+   * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
+   * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
+   * shell, as there.
+   */
+  lookedAt?: number;
 }
 
 /**
@@ -4917,6 +4925,12 @@ export type ServerFrame =
        * offers to queue beside such a turn only after this.
        */
       queueSends?: true;
+      /**
+       * `message.send` takes `asRun`, a failed turn of the task: sent only while the bot works where
+       * that turn ran, on its subscription. An engine without it ignores `asRun` and runs the message
+       * wherever the bot is now, so an app that needs that held sends it nothing.
+       */
+      sendsAsRun?: true;
       /**
        * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
        * words and links. An app offers that only after this; an engine without it refuses the

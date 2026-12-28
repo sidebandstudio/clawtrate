@@ -10,6 +10,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type RefObject,
   type ReactNode,
 } from "react";
@@ -224,7 +225,8 @@ export function Confirm({
   text: ReactNode;
   details?: string;
   action: string;
-  onAction: () => void;
+  /** Its press, for an answer that must not be the second one of a double press. */
+  onAction: (event: MouseEvent<HTMLButtonElement>) => void;
   onCancel: () => void;
   busy?: boolean;
   fallbackFocus?: RefObject<HTMLElement | null>;

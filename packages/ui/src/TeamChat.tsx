@@ -27,7 +27,7 @@ export const TEAM_CHAT_WORDS = {
       `Your messages go to ${lead}, or to the bot you name with @.`,
       route === "lead"
         ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
-        : "Everyone on the team reads what is said here, including what a bot found in your accounts.",
+        : "Any bot on the team may see messages here, including details from your accounts. Helpers may get only part of the chat.",
       "Joining shares no logins, accounts, memory or other chats.",
     ]
       .filter(Boolean)
@@ -174,7 +174,7 @@ function WhoCanSee({
                 className="button"
                 onClick={() => {
                   onClose();
-                  openSettings("teams");
+                  openSettings("teams", false, team.id);
                 }}
               >
                 Bot teams

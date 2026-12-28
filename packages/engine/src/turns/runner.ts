@@ -133,7 +133,12 @@ import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
-import { personCanSendAgain, stoppedUnsaidLine, whyNotRunnable } from "./commands.ts";
+import {
+  NOT_AS_IT_RAN,
+  personCanSendAgain,
+  stoppedUnsaidLine,
+  whyNotRunnable,
+} from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -3490,6 +3495,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (tries >= RESOLVE_TRIES) {
         return finish(turn, "failed", { kind: "other" }, settingsChangedLine(canSendAgain(turn)));
       }
+    }
+    // Sent again as a run that ended signed out: on that run's subscription and computer, or not at
+    // all. Another computer's default goes by the same name as the one here.
+    const { heldTo, worksOn } = record.view((state) => ({
+      heldTo: state.heldTo(turn.id),
+      worksOn: state.bot(task.botId)?.worksOn ?? undefined,
+    }));
+    const asHeld = heldTo === (bot.subscription ?? bot.agent) && worksOn === machine;
+    if (!resuming && heldTo !== undefined && !asHeld) {
+      return finish(turn, "failed", { kind: "other" }, NOT_AS_IT_RAN);
     }
     // An agent this engine doesn't offer, or one that needs a chosen model and has none for this
     // subscription: never started, and never on another agent's program.

@@ -224,6 +224,11 @@ export type ConnectionState = {
    */
   queueSends?: boolean;
   /**
+   * The engine can hold a message sent again to the plan and computer its failed run had (its
+   * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
+   */
+  sendsAsRun?: boolean;
+  /**
    * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
    * connection that may operate. False on a gateway and on an engine from before: "@" only names a
    * bot in the message.
@@ -337,6 +342,8 @@ export type ConnectionState = {
    * changes nothing else. `canManage` is false with it.
    */
   onlyReads?: true;
+  /** An older engine counts a chat held out of sight as read. The window marks new replies there. */
+  needsUnreadMark?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */

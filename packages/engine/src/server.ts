@@ -3701,6 +3701,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
+      sendsAsRun: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
       shellChanges: true,

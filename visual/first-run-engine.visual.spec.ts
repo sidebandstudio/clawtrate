@@ -4,6 +4,7 @@
 // as the engine last looked at them, and the engine's answers to the page's calls are the test's.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
+import { signedOutRun } from "./engine-subscriptions.ts";
 import {
   contextFor,
   expect,
@@ -1142,42 +1143,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     ) => {
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await expect(page.getByTestId("turn-error")).toBeVisible();
-      await answers(page, { signInAgent: "hold" });
-      await page.evaluate(
-        ({ rows, provider, kind }) => {
-          const { clawtrateFixture } = window as unknown as {
-            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-          };
-          clawtrateFixture.setState((state) => ({
-            ...state,
-            connection: {
-              ...state.connection,
-              engine: true,
-              computer: "this Mac",
-              scopes: ["read", "operate", "manage", "owner"],
-            },
-            engineAgents: rows,
-            accounts: {
-              ...state.accounts,
-              bindings: state.accounts.bindings.map((each) =>
-                each.botId === "otto" ? { ...each, provider } : each,
-              ),
-            },
-            transcripts: Object.fromEntries(
-              Object.entries(state.transcripts).map(([key, transcript]) => [
-                key,
-                {
-                  ...transcript,
-                  runs: transcript.runs.map((run) =>
-                    run.error ? { ...run, error: { message: "", kind } } : run,
-                  ),
-                },
-              ]),
-            ),
-          }));
-        },
-        { rows, provider: rows[0]!.agent, kind },
-      );
+      await answers(page, { signInAgent: "hold", refreshAccounts: undefined });
+      await signedOutRun(page, rows, kind);
       return page.getByTestId("agent-missing");
     };
 
@@ -1188,17 +1155,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card).toContainText("Claude Code isn't signed in on this Mac.");
       await picture(page, "from-a-chat", size.name);
       await card.getByRole("button", { name: "Sign in" }).click();
-      await expect(agentRow(page, "claude")).toContainText("Step 2 of 2");
-      expect(await calls(page)).toEqual([]);
+      const dialog = page.getByTestId("run-sign-in");
+      await expect(dialog.getByRole("heading")).toHaveText("Claude Code");
+      await expect(dialog.getByRole("button", { name: "Sign in" })).toBeEnabled();
+      expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
+      await picture(page, "check-chat-plan", size.name);
     });
 
     test("a turn Kiro refused for want of a sign-in has Sign in, which opens its row", async ({
       page,
     }) => {
-      test.skip(
-        size.name !== "1440",
-        "The same card as the test above, which takes both pictures.",
-      );
       const signIn = {
         canSignIn: false,
         signsInBy: "code",
@@ -1208,7 +1174,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = await notRun(page, rows, "auth-required");
       await expect(card).toContainText("Kiro isn't signed in on this Mac.");
       await card.getByRole("button", { name: "Sign in" }).click();
-      await expect(agentRow(page, "kiro")).toContainText("Step 2 of 2");
+      const dialog = page.getByTestId("run-sign-in");
+      await expect(dialog.getByRole("heading")).toHaveText("Kiro");
+      await expect(dialog.getByRole("button", { name: "Sign in" })).toBeEnabled();
+      expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
     });
 
     test("Settings' row opens the page again, which ends with Done", async ({ page }) => {

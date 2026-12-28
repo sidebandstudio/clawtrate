@@ -83,6 +83,17 @@ describe("a subscription row's own state on the engine", () => {
     ]);
   });
 
+  it("#6507: a named one carries when its own look ended; from an engine that gives none, nothing", () => {
+    const signIn = { state: "ready" as const, signingIn: false, lastSignIn: null };
+    const rows = fold([
+      { ...own("claude"), ...signIn },
+      named("work", { ...signIn, lookedAt: 7 }),
+      named("home", signIn),
+    ]);
+    expect(rows.map((each) => each.ownLookedAt)).toEqual([undefined, 7, undefined]);
+    expect(rows[2]).not.toHaveProperty("ownLookedAt");
+  });
+
   it("a named one's unreachable sign-in carries its reason; a confirmed one none", () => {
     const signIn = { signingIn: false, lastSignIn: null };
     const rows = fold([
