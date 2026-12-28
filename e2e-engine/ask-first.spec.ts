@@ -1,8 +1,11 @@
-// "Ask before changes" over the engine: on for a new bot; a press turns it off in the bot's
-// record, which a second window reads; a press turns it on again. A bot made in New bot as it
-// opens asks before its first change, on an approval card.
+// "Ask before changes" over the engine: on for a bot made with no choice sent; a press turns it off
+// in the bot's record, which a second window reads; a press turns it on again. A bot made in New bot
+// or first setup as it opens works without asking, and one made with "Ask me first" asks.
 
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test, type Page } from "@playwright/test";
+import type { BridgeClientMessage, BridgeCommand } from "../packages/core/src/index.ts";
 import { briefWords } from "./brief-words.ts";
 import { answerFileChange } from "./handed.ts";
 import { seedBot } from "./seed.ts";
@@ -24,7 +27,7 @@ async function askFirst(page: Page, name: string, url = URL) {
   return pane.getByTestId("bot-settings").getByRole("switch", { name: "Ask before changes" });
 }
 
-test("Ask before changes: on for a new bot, off from the record in a second window", async ({
+test("Ask before changes: on for a bot made with no choice sent, off from the record in a second window", async ({
   page,
   context,
 }) => {
@@ -47,42 +50,138 @@ test("Ask before changes: on for a new bot, off from the record in a second wind
   await expect(second).toBeChecked();
 });
 
-test("#3747: a bot made in New bot as it opens asks before its first change, on an approval card", async ({
+type Create = Extract<BridgeCommand, { type: "createBot" }>;
+
+/** Every Create the page sends from here on, as it goes to the host. */
+function creates(page: Page): Create[] {
+  const sent: Create[] = [];
+  page.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => {
+      const { command } = JSON.parse(String(payload)) as Partial<BridgeClientMessage>;
+      if (command?.type === "createBot") sent.push(command);
+    }),
+  );
+  return sent;
+}
+
+/** Each bot's setting, by its name, as the engine's record keeps it. Read once it has stopped. */
+function kept(home: string): Record<string, string> {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT name, permissions FROM bots").all();
+    return Object.fromEntries(rows.map((row) => [String(row.name), String(row.permissions)]));
+  } finally {
+    db.close();
+  }
+}
+
+// "this Mac" on a Mac; Linux isn't named, so neither is the computer.
+const FREE =
+  /^It can change or delete files and run commands on (this Mac|the computer this bot runs on) without checking with you\.$/;
+
+for (const first of [false, true])
+  for (const asks of [false, true])
+    test(`#6564: a bot made in ${first ? "first setup, its starter with it," : "New bot"} ${asks ? 'with "Ask me first" chosen asks before it changes a file and messages a teammate' : "as it opens changes a file and messages a teammate with no approval card"}`, async ({
+      page,
+    }) => {
+      const own = await startScriptEngine();
+      try {
+        // A bot already there, so New bot opens as itself and not as first-bot setup.
+        if (!first) await seedBot(own.url, "Kestrel");
+        const sent = creates(page);
+        await page.goto(own.url);
+        await expect(page.getByTestId("plus")).toBeVisible();
+        await page.keyboard.press("ControlOrMeta+n");
+        const dialog = page.getByTestId("new-bot");
+        await expect(
+          dialog.getByRole("heading", { name: first ? "Make your first bot" : "New bot" }),
+        ).toBeVisible();
+        await dialog.getByRole("textbox", { name: "Name" }).fill("Wren");
+        await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the plan.");
+        if (!first) await dialog.getByRole("button", { name: "Next" }).click();
+        await dialog
+          .getByRole("radiogroup", { name: first ? "Subscription" : "Subscriptions" })
+          .getByRole("radio")
+          .first()
+          .click();
+        const asking = dialog.getByRole("radiogroup", { name: "Ask before changes" });
+        const ask = asking.getByRole("radio", { name: "Ask me first" });
+        const free = asking.getByRole("radio", { name: "Let it work without asking" });
+        await expect(free).toBeChecked();
+        await expect(ask).not.toBeChecked();
+        await expect(dialog.getByText(FREE)).toBeVisible();
+        if (asks) {
+          await ask.click();
+          await expect(ask).toBeChecked();
+          await expect(dialog.getByText(FREE)).toHaveCount(0);
+        }
+        if (first)
+          await dialog
+            .getByRole("group", { name: "Add starter bots too" })
+            .getByRole("checkbox", { name: /^Sol\b/ })
+            .check();
+        // The first request goes as the bot's first message (#3734).
+        await dialog.getByRole("textbox", { name: "First request" }).fill("Tidy the plan.");
+        await dialog.getByTestId("create").click();
+        await expect(dialog).toHaveCount(0);
+
+        // The choice shown is sent in words, for the starter too.
+        const permissions = asks ? "ask" : "full";
+        expect(sent.map(({ name, permissions }) => [name, permissions])).toEqual(
+          (first ? ["Wren", "Sol"] : ["Wren"]).map((name) => [name, permissions]),
+        );
+
+        const transcript = page.getByTestId("transcript");
+        const approval = page.getByTestId("approval-card");
+        if (asks) {
+          await expect(approval).toContainText("plan.md");
+          await expect(transcript.getByText(SAID.tidied)).toHaveCount(0);
+          await answerFileChange(page, "Allow");
+        }
+        await expect(transcript.getByText(SAID.tidied)).toBeVisible();
+
+        if (first) await seedBot(own.url, "Kestrel");
+        const field = page.getByTestId("composer-input");
+        await field.fill("Message the harbour crew.");
+        await field.press("Enter");
+        const got = () => own.turns.filter((turn) => briefWords(turn) === CREW.message).length;
+        if (asks) {
+          const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
+          await expect(card).toContainText(CREW.prompt);
+          expect(got()).toBe(0);
+          await card.getByRole("button", { name: "Allow", exact: true }).click();
+        }
+        await expect.poll(got).toBe(1);
+        await expect(page.getByTestId("messaged-card")).toHaveCount(1);
+        if (!asks) await expect(approval).toHaveCount(0);
+
+        // The record keeps it, and the bot that was made with no choice still asks.
+        await own.drop();
+        expect(kept(own.home)).toEqual({
+          Kestrel: "ask",
+          Wren: permissions,
+          ...(first && { Sol: permissions }),
+        });
+      } finally {
+        await own.stop();
+      }
+    });
+
+test("#6564: bots that are there keep their setting when the engine starts again and another bot is made", async ({
   page,
 }) => {
   const own = await startScriptEngine();
   try {
-    // A bot already there, so New bot opens as itself and not as first-bot setup.
     await seedBot(own.url, "Heron");
-    await page.goto(own.url);
-    await expect(page.getByTestId("plus")).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+n");
-    const dialog = page.getByTestId("new-bot");
-    await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
-    await dialog.getByRole("textbox", { name: "Name" }).fill("Wren");
-    await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the plan.");
-    await dialog.getByRole("button", { name: "Next" }).click();
-    await dialog
-      .getByRole("radiogroup", { name: "Subscriptions" })
-      .getByRole("radio")
-      .first()
-      .click();
-    const asking = dialog.getByRole("radiogroup", { name: "Ask before changes" });
-    await expect(asking.getByRole("radio", { name: "Ask me first" })).toBeChecked();
-    await expect(
-      asking.getByRole("radio", { name: "Let it work without asking" }),
-    ).not.toBeChecked();
-    // Create and ask sends the first request as the bot's first message (#3734).
-    await dialog.getByRole("textbox", { name: "First request" }).fill("Tidy the plan.");
-    await dialog.getByRole("button", { name: "Create and ask" }).click();
-    await expect(dialog).toHaveCount(0);
-
-    const transcript = page.getByTestId("transcript");
-    const approval = page.getByTestId("approval-card");
-    await expect(approval).toContainText("plan.md");
-    await expect(transcript.getByText(SAID.tidied)).toHaveCount(0);
-    await answerFileChange(page, "Allow");
-    await expect(transcript.getByText(SAID.tidied)).toBeVisible();
+    await seedBot(own.url, "Kestrel", "full");
+    await own.drop();
+    expect(kept(own.home)).toEqual({ Heron: "ask", Kestrel: "full" });
+    await own.back();
+    await seedBot(own.url, "Wren", "full");
+    await expect(await askFirst(page, "Heron", own.url)).toBeChecked();
+    await expect(await askFirst(page, "Kestrel", own.url)).not.toBeChecked();
+    await own.drop();
+    expect(kept(own.home)).toEqual({ Heron: "ask", Kestrel: "full", Wren: "full" });
   } finally {
     await own.stop();
   }

@@ -45,8 +45,10 @@ export const RUNS_IN_TASK = "A routine here runs in a new task each run or in th
 /** Where a run's answer goes here: nowhere but its task. */
 export const NOT_DELIVERED = "A routine here keeps its runs in its task; it doesn't send them on.";
 const NO_SUCH_SCHEDULE = "This schedule can't be kept here.";
-// The engine's refusal of a check-in that is gone; its wire exports no constant for it.
+// The engine's refusals of a check-in that is gone, and of a write held to a change since; its
+// wire exports no constant for either.
 const GONE = "That routine does not exist.";
+const CHANGED = "the routine has changed since.";
 /** How long a run's conversation is waited for, as long as the editor waits for a save. */
 const RECORD_WAIT_MS = 30_000;
 const NO_ANSWER = "No answer in 30 seconds.";
@@ -189,22 +191,28 @@ function failureOf(
   return status === "failed" ? { lastFailure: "not-started" } : {};
 }
 
+/** When a run was due, only when its slot is a time. */
+function dueOf(run: CheckInRun | undefined): number | undefined {
+  const slot: unknown = run?.slot;
+  return typeof slot === "number" && Number.isFinite(new Date(slot).getTime()) && slot > 0
+    ? slot
+    : undefined;
+}
+
 /**
  * The routine with when its last run was due: that run's slot, only for the run its last status is
  * of, and only a time. Unchanged for any other.
  */
 export function withDue(routine: Routine, status: string, run: CheckInRun | undefined): Routine {
-  const slot: unknown = run?.slot;
+  const due = dueOf(run);
   if (
     run?.status !== status ||
     run.checkInId !== routine.id ||
     run.firedAt !== routine.lastRunAt ||
-    typeof slot !== "number" ||
-    !Number.isFinite(new Date(slot).getTime()) ||
-    slot <= 0
+    due === undefined
   )
     return routine;
-  return { ...routine, lastDueAt: slot };
+  return { ...routine, lastDueAt: due };
 }
 
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
@@ -269,10 +277,12 @@ export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
+  const due = dueOf(run);
   return {
     jobId: run.checkInId,
     runId: run.id,
     runAt: run.firedAt,
+    ...(due === undefined ? {} : { dueAt: due }),
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     ...(skip === undefined ? {} : { skip }),
@@ -553,6 +563,13 @@ async function saved(client: EngineClient, id: string) {
 
 const sameFields = (a: RoutineFields, b: RoutineFields) => changedFields(a, b).length === 0;
 
+/**
+ * A write the engine refused as held to a change since: the routine as it reads now. Nothing was
+ * written, so a read that fails says nothing was sent, for the person to look again.
+ */
+const changedNow = (client: EngineClient, id: string): Promise<RoutineWrite> =>
+  saved(client, id).then(changedSince, () => ({ status: "not-sent", reason: "gateway" }));
+
 type TaskRecord = NonNullable<ReturnType<EngineClient["record"]>>;
 
 /**
@@ -651,22 +668,32 @@ export const ROUTINE_COMMANDS = {
     byStart.set(key(nextOffset), page.next);
     return { runs, nextOffset };
   },
-  // The engine reads runs a check-in at a time: each listed routine's, newest first, back to `from`.
+  // The engine reads runs a check-in at a time: each routine's, newest fired first, back to `from`.
+  // A run is placed when it was due. One decided late fired after `to`, maybe days later, and slots
+  // needn't keep the order runs fired in, so only a run fired before `from` ends the walk.
   async readCalendarRuns(command, { client }) {
+    const { botId } = command;
+    const listed: readonly { id: string }[] =
+      botId === undefined ? client.state.routines.routines : await listAll(client, botId);
+    const ids = listed.slice(0, MAX_ROUTINES).map((each) => each.id);
+    const partial =
+      botId === undefined ? client.state.routines.omitted > 0 : listed.length > ids.length;
     const runs: RoutineRun[] = [];
-    for (const routine of client.state.routines.routines) {
+    for (const id of ids) {
       let after: Cursor | null = null;
       do {
-        const page = await runsPage(client, routine.id, after, 200);
+        const page = await runsPage(client, id, after, 200);
         for (const run of page.runs) {
-          if (run.firedAt >= command.from && run.firedAt < command.to) runs.push(runOf(run));
-          if (runs.length >= MAX_CALENDAR_RUNS) return { runs, partial: true };
+          const shown = runOf(run);
+          const at = shown.dueAt ?? shown.runAt;
+          if (at >= command.from && at < command.to) runs.push(shown);
+          if (runs.length >= MAX_CALENDAR_RUNS) return { runs, partial: true, ids };
         }
         const oldest = page.runs.at(-1);
         after = oldest !== undefined && oldest.firedAt >= command.from ? page.next : null;
       } while (after !== null);
     }
-    return { runs, partial: false };
+    return { runs, partial, ids };
   },
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
@@ -730,7 +757,7 @@ export const ROUTINE_COMMANDS = {
       items,
       waiting: turn?.state === "waiting" && !onlyOthers(turn, transcript),
       actions,
-      ...(readsChat && { readsChat }),
+      ...(readsChat && { readThrough: record.sequence }),
       omitted: 0,
     };
   },
@@ -858,23 +885,40 @@ export const ROUTINE_COMMANDS = {
     return savedAs(routineOf(checkIn), checkIn.text, { original, edit, expected });
   },
   // Only what differs from what the editor opened with is written, and only while the routine
-  // still reads as it did then.
+  // still reads as it did then: on an engine that keeps guards, only while the version shown is
+  // still its last change, which the engine holds the write to.
   async updateRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
+    const { expected } = command;
+    // Asked again after each read: one can end on a later welcome, from an engine without guards.
+    const guards = () => client.state.connection.routineGuards === true;
+    let mine = expected.change;
     try {
       const current = await readOne(client, command.id);
+      const moved = notSent(client, command.stamp, "canManage");
+      if (moved !== null) return moved;
       if (current === null) return { status: "deleted" };
       const routine = routineOf(current);
-      if (!sameFields(fieldsOf(routine), command.expected))
+      if (!sameFields(fieldsOf(routine), expected) || (guards() && routine.change !== mine))
         return { status: "conflict", current: routine };
       const payload = checkInFields(command.edit, changedFields(command.original, command.edit));
+      // A routine the engine named no change for takes no guard: it would refuse any.
+      const guard = guards() && mine !== undefined ? { ifChange: mine } : {};
       if (Object.keys(payload).length > 0)
-        await client.command("checkin.update", { checkInId: command.id, ...payload });
+        [mine] = (
+          await client.command("checkin.update", { checkInId: command.id, ...payload, ...guard })
+        ).made;
     } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === CHANGED)
+        return changedNow(client, command.id);
       return failed(error);
     }
-    return readBack(client, command.id);
+    const back = await readBack(client, command.id);
+    // Changed again since this write: theirs is newer, and not what was saved.
+    return guards() && back.status === "saved" && back.routine.change !== mine
+      ? changedSince(back)
+      : back;
   },
   async setRoutineEnabled(command, { client }) {
     const held = notSent(client, command.stamp, "canManage", command.listedOn);
@@ -923,12 +967,17 @@ export const ROUTINE_COMMANDS = {
       return { status: "refused", error: "Too many routine starts are still unconfirmed." };
     const start = async (id?: string): Promise<RoutineRunNow> => {
       try {
-        if (id) await client.commandOnce("checkin.run", payload, id);
-        else await client.command("checkin.run", payload);
+        const { runOutcome } = id
+          ? await client.commandOnce("checkin.run", payload, id)
+          : await client.command("checkin.run", payload);
         // A remounted phone row can still show the old skip. Keep its start or retry
         // pending in the session until a read begun after confirmation finishes.
         await refresh(client, routineStarts !== undefined);
         routineStarts?.delete(key);
+        // Taken either way: an engine that doesn't say what became of it is never asked again.
+        if (runOutcome === "skipped-busy") return { status: "already-running" };
+        if (runOutcome !== "sent")
+          return { status: "unknown", error: new OutcomeUnknownError().message };
         return { status: "started", runId: null, ...(previous && { retried: true }) };
       } catch (error) {
         const result = failed(error);
@@ -977,6 +1026,12 @@ export const ROUTINE_COMMANDS = {
         ? { status: "removed", restorable: true }
         : { status: "removed", restorable: true, change };
     } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === CHANGED) {
+        // Kept: as it reads now, to be asked about again. Gone since, as without a guard.
+        const now = await changedNow(client, command.id);
+        if (now.status === "conflict") return now;
+        if (now.status === "deleted") return { status: "refused", error: GONE };
+      }
       return failed(error);
     }
   },

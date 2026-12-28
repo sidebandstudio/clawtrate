@@ -536,6 +536,13 @@ const covers = (list: readonly string[], pattern: string): boolean =>
       (kindOf(pattern) === "tool" && sameAs(each) === sameAs(`mcp__${partsOf(pattern).server}`)),
   );
 
+/** What the bot's rules make of messaging another bot, if anything: off, or asked about each time. */
+export const messagingRule = ({ rules, askFirst }: Pick<Bot, "rules" | "askFirst">) => {
+  const message = `${OWN}message_bot`;
+  if (covers(rules?.deny ?? [], message)) return "off";
+  return covers(askFirst ?? [], message) ? "asks" : null;
+};
+
 /** A tool by what it does: "Message another bot", "Use mail to send"; `deny` is what is off. */
 function toolLine(pattern: string, deny: readonly string[]): Omit<ToolLine, "patterns" | "asks"> {
   const own = ownOf(pattern);

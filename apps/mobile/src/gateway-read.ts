@@ -30,6 +30,7 @@ import {
 import { AppState } from "react-native";
 import type { Route } from "./navigation.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
+import { createKept } from "./presentation/kept.ts";
 
 const onAppState = (changed: () => void) => {
   const subscription = AppState.addEventListener("change", changed);
@@ -57,15 +58,22 @@ export function useOpenedOn(
   return opened;
 }
 
-// A reconnect can remount the chat. Only navigating to the task again starts a new visit.
-export function useTaskVisit(route: Route) {
-  return useMemo(
-    () =>
-      route.name === "task" || route.name === "new"
-        ? { key: route.key, keptUnread: createRef<boolean>() }
-        : null,
-    [route],
-  );
+type Opening = { marker: number | null; read: boolean; through?: number | undefined };
+
+// Back uncovers the same route. Opening that task again creates a new one.
+export function useTaskVisit(shown: Route) {
+  const [opening] = useState(() => createKept<Route, Opening>());
+  const profile =
+    shown.name === "profile" ? shown : shown.name === "routines" ? shown.profile : null;
+  const route = profile?.fromChat ?? shown;
+  return useMemo(() => {
+    if (route.name !== "task" && route.name !== "new") return null;
+    return {
+      key: route.key,
+      keptUnread: createRef<boolean>(),
+      open: (marker: number | null) => opening(route, null, [], () => ({ marker, read: false })),
+    };
+  }, [opening, route]);
 }
 
 export const TaskVisit = createContext<ReturnType<typeof useTaskVisit>>(null);
@@ -75,16 +83,19 @@ export function useGatewayRead(
   task: Task,
   ready: boolean,
   send: (command: BridgeCommand) => Promise<unknown>,
+  onRead?: (task: Task) => void,
 ): void {
   const visit = useContext(TaskVisit);
   const foreground = useSyncExternalStore(onAppState, inForeground);
   const openedOn = useOpenedOn(connection);
-  const may =
+  const readingHere =
     ready &&
     foreground &&
-    gatewayOwnsUnread(connection) &&
+    connection.status === "connected" &&
     sameStamp(openedOn, gatewayStamp(connection));
-  const opened = useRef(false);
+  const may = readingHere && gatewayOwnsUnread(connection);
+  const marker = task.unreadMarker ?? null;
+  const local = useRef<Opening>({ marker, read: false });
   // The task list can show the read before the engine answers the request.
   const reading = useRef(false);
   // The task as it is now, and whether it may be read, for a read that lands later.
@@ -94,23 +105,37 @@ export function useGatewayRead(
     return () => void (now.current = { task, may: false });
   });
   const unread = task.unread === true;
-  const marker = task.unreadMarker ?? null;
   useEffect(() => {
-    if (!may || reading.current || (opened.current && !(unread && marker === null))) return;
+    // History can still be loading when another device marks the task unread.
+    const opened = visit?.key === task.key ? visit.open(marker) : local.current;
+    if (!readingHere || (marker !== null && marker !== opened.marker)) return;
+    onRead?.(task);
+    if (!may || reading.current) return;
+    if (opened.read && (!unread || (marker !== null && task.readThrough === opened.through)))
+      return;
     const read = (asked: Task) => {
       if (visit?.key === asked.key && visit.keptUnread.current) return;
       reading.current = true;
-      void send({ type: "markTask", key: asked.key, unread: false, opened: true }).then(
+      void send({
+        type: "markTask",
+        key: asked.key,
+        unread: false,
+        opened: true,
+        ...(asked.unreadMarker != null && { unreadMarker: asked.unreadMarker }),
+        ...(asked.readThrough !== undefined && { readThrough: asked.readThrough }),
+      }).then(
         () => {
           reading.current = false;
-          opened.current = true;
+          opened.read = true;
+          opened.through = asked.readThrough;
           const { task: latest, may: still } = now.current;
           if (
             still &&
             latest.key === asked.key &&
-            (latest.updatedAt ?? 0) > (asked.updatedAt ?? 0) &&
             latest.unread &&
-            (latest.unreadMarker ?? null) === null
+            (latest.unreadMarker == null || latest.unreadMarker === asked.unreadMarker) &&
+            ((latest.readThrough ?? 0) > (asked.readThrough ?? 0) ||
+              (latest.updatedAt ?? 0) > (asked.updatedAt ?? 0))
           )
             read(latest);
         },
@@ -120,5 +145,5 @@ export function useGatewayRead(
       );
     };
     read(now.current.task);
-  }, [may, unread, marker, task.key, send, visit]);
+  }, [readingHere, may, unread, marker, task, send, visit, onRead]);
 }

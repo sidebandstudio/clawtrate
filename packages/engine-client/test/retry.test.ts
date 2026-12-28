@@ -305,6 +305,8 @@ describe("Try again on a turn that failed, on the engine", () => {
     for (const each of [me, other]) {
       await until(each.client, () => runOf(each, key, messageId)?.sentAgain);
       expect(persons(each, key)).toHaveLength(2);
+      // The copy can come before its turn starts, and until then it waits in the outbox.
+      await answered(each, key);
       expect(each.client.state.transcripts[key]!.outbox).toEqual([]);
     }
   });

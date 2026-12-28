@@ -142,6 +142,15 @@ describe("#4187: what waits from Slack and Discord", () => {
     expect(kept(many)).toHaveLength(MAX_SERVICE_WAITS);
   });
 
+  it("#6454: the state keeps the workspace of what waits", () => {
+    const named = { ...post, workspace: "Harbour Press" };
+    const state = {
+      ...initialState,
+      tasksByBot: { otto: [task({ serviceWaits: [named, post] })] },
+    };
+    expect(enforceState(state).tasksByBot.otto?.[0]?.serviceWaits).toEqual([named, post]);
+  });
+
   it("#4187: a choice names one thing that waits, and only Post names what it was pressed under", () => {
     const stamp = { gatewayId: "engine", target: 1, hello: 2 };
     const read = { type: "readServiceWaits", key: "t-1", stamp };

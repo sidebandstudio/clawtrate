@@ -51,7 +51,7 @@ import {
   type TrashPlace,
 } from "../../src/index.ts";
 import { checkInstructions, findBots, repairBot } from "../../src/bots/index.ts";
-import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED } from "../../src/wire/frames.ts";
+import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED, BOT_REPLACED } from "../../src/wire/frames.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
   BEFORE_CLOSED_TO,
@@ -349,6 +349,20 @@ describe("F-026, F-038, F-039: a name or label held to the one its field opened 
     expect(await e.settle("notes")).toMatchObject({ label: "Mine" });
     expect(await label("Mine", null)).toMatchObject({ ok: true });
     expect(await e.settle("notes")).toMatchObject({ label: null });
+  });
+
+  it("#6490: refuses a setting chosen for a bot made at another time, and writes nothing", async () => {
+    const e = await engine();
+    await e.ready();
+    const bot = () => e.record.shell().bots.find((each) => each.id === "notes")!;
+    const { createdAt, permissions } = bot();
+    const to = permissions === "ask" ? "full" : "ask";
+    const choose = (madeAt: number) =>
+      e.command("bot.update", { botId: "notes", permissions: to, madeAt });
+    expect(await choose(createdAt - 1)).toMatchObject({ ok: false, reason: BOT_REPLACED });
+    expect(bot().permissions).toBe(permissions);
+    expect(await choose(createdAt)).toMatchObject({ ok: true });
+    expect(bot().permissions).toBe(to);
   });
 
   it("holds each field to its own: a name and a label changed apart are both kept", async () => {

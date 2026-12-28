@@ -87,6 +87,7 @@ import {
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
+  ALLOW_RUN,
   FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type RequestAction,
@@ -619,7 +620,9 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
     if (
       request.action.computer !== "consent" ||
       payload.installClawtrate !== true ||
-      (optionId !== "allow_once" && optionId !== "always_allow")
+      (optionId !== "allow_once" &&
+        optionId !== "always_allow" &&
+        !(optionId === ALLOW_RUN && offered(ALLOW_RUN)))
     )
       return undefined;
   } else if (payload.installClawtrate !== undefined) return undefined;

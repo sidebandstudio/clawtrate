@@ -34,6 +34,7 @@ import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./work/download.ts";
+import type { FileSender } from "./work/file-sender.ts";
 import { formatSize } from "./work/files-format.ts";
 import { FormatMark, formatWord, SentIcon } from "./work/format-mark.tsx";
 import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
@@ -152,10 +153,12 @@ export const openName = (file: ChatFile) =>
 function BotFile({
   taskKey,
   file,
+  sender,
   sentAt,
 }: {
   taskKey: string;
   file: ChatFile;
+  sender: FileSender | null | undefined;
   sentAt: number | null;
 }) {
   const bridge = useBridge();
@@ -252,7 +255,7 @@ function BotFile({
             type="button"
             className="bot-file-open"
             aria-label={openName(file)}
-            onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
+            onClick={() => open({ taskKey, file, sender, sentAt, shown, rowId })}
           >
             {text}
             <span className="bot-file-view" data-preview={preview || undefined} aria-hidden="true">
@@ -285,7 +288,7 @@ function BotFile({
         (isPageFile(file) ? (
           <HandedPage taskKey={taskKey} file={file} onRun={() => setRunning(true)} />
         ) : isCodeFile(file) ? (
-          <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
+          <HandedCode taskKey={taskKey} file={file} sender={sender} sentAt={sentAt} />
         ) : null)}
     </>
   );
@@ -301,11 +304,13 @@ function BotDocument({
   taskKey,
   name,
   files,
+  sender,
   sentAt,
 }: {
   taskKey: string;
   name: string;
   files: readonly ChatFile[];
+  sender: FileSender | null | undefined;
   sentAt: number | null;
 }) {
   const bridge = useBridge();
@@ -320,7 +325,7 @@ function BotDocument({
   // One cover: from its PDF, else its Word file.
   const from = coverFormat(files);
   const icon = <SentIcon file={first} />;
-  const show = (file: ChatFile) => open?.({ taskKey, file, sentAt, shown, rowId });
+  const show = (file: ChatFile) => open?.({ taskKey, file, sender, sentAt, shown, rowId });
   return (
     <div
       className="bot-document artifact"
@@ -401,10 +406,13 @@ export function ChatDocuments({
 export function BotFiles({
   taskKey,
   files,
+  sender,
   sentAt = null,
 }: {
   taskKey: string;
   files: readonly ChatFile[];
+  /** Who sent them; absent when the task's own bot did (`ArtifactRequest.sender`). */
+  sender?: FileSender | null;
   /** When the message that carried them was sent, when the conversation knows. */
   sentAt?: number | null;
 }) {
@@ -426,6 +434,7 @@ export function BotFiles({
             taskKey={taskKey}
             name={part.document.name}
             files={part.files}
+            sender={sender}
             sentAt={sentAt}
           />
         ) : (
@@ -433,6 +442,7 @@ export function BotFiles({
             key={`${part.file.artifactId ?? "none"}:${index}`}
             taskKey={taskKey}
             file={part.file}
+            sender={sender}
             sentAt={sentAt}
           />
         ),

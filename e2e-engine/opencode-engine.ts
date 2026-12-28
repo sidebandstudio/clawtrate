@@ -76,7 +76,11 @@ export type OpenCodeState = "not-found" | "signed-out" | "only-free" | "ready";
 
 export const startOpenCodeEngine = (state: OpenCodeState) => startAcpEngine("opencode", state);
 
-export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
+export async function startAcpEngine(
+  agent: AcpKind,
+  state: OpenCodeState,
+  models = MODELS_OF[agent],
+) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `${agent}-engine-`)));
   const path = join(dir, "path");
   mkdirSync(path);
@@ -99,9 +103,8 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
   const looks = (kind: string): AgentLook => {
     if (kind === "claude" || kind === "codex") return { found: true, signedIn: true };
     if (kind !== agent || opencode.state === "not-found") return { found: false };
-    if (opencode.state === "only-free")
-      return { found: true, onlyFree: true, models: MODELS_OF[agent] };
-    return { found: true, signedIn: opencode.state === "ready", models: MODELS_OF[agent] };
+    if (opencode.state === "only-free") return { found: true, onlyFree: true, models };
+    return { found: true, signedIn: opencode.state === "ready", models };
   };
   /** Each session opened: its agent, model and mode. */
   const opened: { agent: string; model?: string; permissionMode?: string }[] = [];

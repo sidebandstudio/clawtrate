@@ -123,7 +123,7 @@ test.describe("A routine nobody opens, by keyboard", () => {
       // The newest run is all its chat holds, as the engine's client says it.
       clawtrateFixture.invoke = async (command) => {
         const answer = await invoke(command);
-        return command.type === "readRunConversation" ? { ...answer, readsChat: true } : answer;
+        return command.type === "readRunConversation" ? { ...answer, readThrough: 12 } : answer;
       };
     });
     await expect(line).toHaveCount(1);

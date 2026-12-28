@@ -64,6 +64,8 @@ function stateOf(bots: Bot[], scopes = OWNER, more: Partial<ClawtrateState["conn
       computer: "this Mac",
       scopes,
       canManage: scopes.includes("manage"),
+      // The engine says which tasks have a yes of their own, to who may change it.
+      macTaskAccess: scopes.includes("manage"),
       ...more,
     },
   } as ClawtrateState;
@@ -508,6 +510,25 @@ describe("#4657: Settings › Computer use's Set up this Mac", () => {
     }
   });
 
+  it("#4657: setup explains the Mac app and display requirements before opening System Settings", async () => {
+    const mac = macOf([NONE]);
+    const page = await mount(stateOf([JUNE]), mac, { openBot: () => {} });
+    await page.press("computer-use-set-up");
+    const step = said(page, "computer-use-setup-permissions");
+    expect(step).toMatch(
+      /Mac app.*Apple silicon and Intel Macs with macOS 13 or later.*Screen Recording/u,
+    );
+    expect(said(page, "computer-use-setup-recording")).toContain(
+      "See the main display while it’s awake and the Mac is unlocked.",
+    );
+    expect(said(page, "computer-use-setup-accessibility")).toContain(
+      "Move the pointer, click and type.",
+    );
+    expect(mac.opened).toEqual([]);
+    expect(page.calls).toEqual([]);
+    expect(canTry(page)).toBe(false);
+  });
+
   it("#4657: the permissions come first, then Try it, and letting a bot go ahead is optional and last", async () => {
     const mac = macOf([ONE]);
     const page = await mount(stateOf([PIP, JUNE]), mac, { openBot: () => {} });
@@ -840,5 +861,108 @@ describe("#4657: Try it and what that chat already allows", () => {
         expect(await line({ canUseMac: true, macLevel }, tasks)).toContain(
           "Opens a chat with June. Nothing is sent until you press Send.",
         );
+  });
+});
+
+describe("#6463: Settings › Computer use says where a task still has access", () => {
+  const task = (id: string, more: Partial<Task> = {}) =>
+    ({ key: id, botId: "june", title: id, ...more }) as Task;
+  const NOTE = task("Note", { mayUseMac: true });
+  const TRIP = task("Trip", { mayUseMac: true });
+  const PLAN = task("Plan");
+  /** June asks, and Pip doesn't. */
+  const withTasks = (
+    tasks: Task[],
+    more: Partial<ClawtrateState["connection"]> = {},
+    june: Partial<Bot> = {},
+  ): ClawtrateState => ({
+    ...stateOf([PIP, { ...JUNE, ...june }], more === ADDED ? MANAGER : OWNER, more),
+    tasksByBot: { june: tasks, pip: [task("Mail", { botId: "pip", mayUseMac: true })] },
+  });
+  const page = (state: ClawtrateState, invoke?: ClawtrateBridge["invoke"]) =>
+    mount(state, macOf([{ recording: true, accessibility: true }]), invoke && { invoke });
+  type Page = Awaited<ReturnType<typeof page>>;
+  const line = (shown: Page) => shown.text(shown.find("computer-use")[0]!);
+  const remove = (shown: Page, key: string) =>
+    (
+      shown.find(`computer-use-task-${key}`)[0] as unknown as {
+        findAll(test: (node: Node & { type: unknown }) => boolean): Node[];
+      }
+    ).findAll((node) => node.type === "button");
+
+  it.each([
+    ["this Mac", {}],
+    ["studio", ADDED],
+  ])(
+    "#6463: on %s each task allowed without asking is listed, and its bot no longer says it asks every time",
+    async (mac, more) => {
+      const shown = await page(withTasks([NOTE, PLAN, TRIP], more));
+      const text = line(shown);
+      expect(text).toContain("Asks, except in 2 tasks");
+      expect(text).not.toContain(W.asks);
+      expect(text).toContain(W.tasks);
+      expect(shown.text(shown.find("computer-use-tasks")[0]!)).toBe(
+        [NOTE, TRIP].map(({ title }) => `${title}June may use ${mac} in this task.Remove`).join(""),
+      );
+      expect(line(await page(withTasks([NOTE], more)))).toContain("Asks, except in 1 task");
+    },
+  );
+
+  it("#6463: Remove ends that one task's access and writes nothing else", async () => {
+    const shown = await page(withTasks([NOTE, TRIP]));
+    await act(async () => {
+      (remove(shown, "Trip")[0]!.props.onClick as () => void)();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(shown.calls).toEqual([
+      {
+        type: "endTaskMac",
+        key: "Trip",
+        stamp: { gatewayId: "engine-1", target: initialState.connection.target },
+      },
+    ]);
+    // The engine's answer is what the page goes by.
+    await shown.set(withTasks([NOTE]));
+    expect(shown.find("computer-use-task-Trip")).toEqual([]);
+    expect(line(shown)).toContain("Asks, except in 1 task");
+    await shown.set(withTasks([PLAN]));
+    expect(shown.find("computer-use-tasks")).toEqual([]);
+    expect(line(shown)).toContain(W.asks);
+  });
+
+  it("#6463: access that couldn't be removed stays listed and says so", async () => {
+    const shown = await page(withTasks([NOTE]), (() =>
+      Promise.reject(new Error("refused"))) as ClawtrateBridge["invoke"]);
+    await act(async () => {
+      (remove(shown, "Note")[0]!.props.onClick as () => void)();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(shown.text(shown.find("computer-use-task-Note")[0]!)).toBe(`Note${W.failed}Remove`);
+  });
+
+  it("#6463: a View only bot's task may see the Mac, and one allowed everywhere has no exception", async () => {
+    expect(line(await page(withTasks([NOTE], {}, { macLevel: "view" })))).toContain(
+      "June may see this Mac in this task.",
+    );
+    const everywhere = await page(withTasks([NOTE], {}, { canUseMac: true }));
+    expect(everywhere.find("computer-use-tasks")).toEqual([]);
+  });
+
+  it("#6463: an engine that can't end one task's access is shown with what it says and no Remove", async () => {
+    const shown = await page(withTasks([NOTE], { macTaskAccess: false }));
+    expect(shown.text(shown.find("computer-use-tasks")[0]!)).toBe(
+      "NoteJune may use this Mac in this task.",
+    );
+    expect(line(shown)).toContain(W.tasksOlder("this Mac"));
+    // One that says nothing of any task is never said to ask every time.
+    const silent = line(await page(withTasks([PLAN], { macTaskAccess: false })));
+    expect(silent).toContain(W.asksUntold);
+    expect(silent).not.toContain(W.asks);
+  });
+
+  it("#6463: a device that may not change Mac access isn't told that a bot asks every time", () => {
+    const html = draw(stateOf([JUNE], ["read", "operate"], { computer: "studio" }));
+    expect(html).toContain(W.asksUntold);
+    expect(html).not.toContain(W.asks);
   });
 });

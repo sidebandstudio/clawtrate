@@ -131,7 +131,7 @@ import { BotFiles } from "../components/BotFiles.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { Composer, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -245,7 +245,7 @@ import {
   type SyncPhase,
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { liveFlags, taskInSync } from "../../../../packages/ui/src/live-flags.ts";
 import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
 import { currentRun, goesUnsaid, STILL_SENDING_MS } from "../../../../packages/ui/src/live.ts";
 import { useNothingNew } from "../../../../packages/ui/src/nothing-new.ts";
@@ -1328,19 +1328,20 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
-  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
-  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
-  // way first, so the engine never sees it unfollowed.
+  // Under Task info, another screen or Control Center, the engine must leave replies unread.
+  // Follow the other way first so the engine never sees the task unfollowed.
+  const foreground = useInFront(true);
+  const unseen = obscured || !foreground;
   const { work } = runtime;
   useEffect(() => {
-    if (!work || !taskOpen || !obscured) return;
+    if (!work || !taskOpen || !unseen) return;
     work.follow(task.key, true);
     work.unfollow(task.key);
     return () => {
       work.follow(task.key);
       work.unfollow(task.key, true);
     };
-  }, [work, taskOpen, obscured, task.key]);
+  }, [work, taskOpen, unseen, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -1353,10 +1354,13 @@ export function Chat({
       setAtEnd(true);
     }
   }, [obscured, unseenAt, transcriptFits, keyboardInset]);
-  useEffect(() => {
-    if (ready && !obscured) onRead(task);
-  }, [ready, task, onRead, obscured]);
-  useGatewayRead(state.connection, task, ready && !obscured, send);
+  useGatewayRead(
+    state.connection,
+    task,
+    taskOpen && !obscured && taskInSync(state, task.key),
+    send,
+    onRead,
+  );
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.
   const quick = useQuickSteps(transcript?.runs ?? [], current);
@@ -1502,6 +1506,9 @@ export function Chat({
     targetId ? questions.subscribe : drafts.subscribe,
     () => !!targetId && questions.get(questionKey(draftKey, targetId)).sending,
   );
+  // The card Answer or Own answer was pressed on: it comes into view once the keyboard leaves it
+  // room (`revealAnswered`), unless the reader drags first or the box no longer answers it.
+  const answerAsked = useRef<string | null>(null);
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
     // Words typed for a secret go as nothing else until the box is empty (#5923).
@@ -1523,7 +1530,9 @@ export function Chat({
       undefined,
       active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
     );
-    if (active) setFocusAt((count) => count + 1);
+    answerAsked.current = active ? id : null;
+    if (!active) return;
+    setFocusAt((count) => count + 1);
   };
   const shelf = useShelf({
     taskKey: task.key,
@@ -2138,30 +2147,47 @@ export function Chat({
     revealField();
   };
   // Risen at the chat's end while the composer answers a card, the keyboard leaves only the card's
-  // foot in view on a short screen: its question and choices come into view instead (#3824).
+  // foot in view on a short screen: its question and choices come into view instead (#3824), as
+  // they do on Answer or Own answer.
   const revealAnswered = () => {
-    const box = answering ? boxOf(`question:${answering.id}`) : undefined;
-    if (!box) return;
-    const y = revealOffset(box, {
-      scrollY: scrollY.current,
-      view: visibleHeight(),
-      content: extent.current.content,
-      band: readingTop,
-      gap: S["space-2"],
+    const key = answering ? `question:${answering.id}` : null;
+    const list = scroller.current?.getNativeScrollRef() as ComponentRef<typeof View> | undefined;
+    if (!key || !list) return;
+    // The list as drawn now: the answer bar that comes with the field's focus takes its room before
+    // the list's layout says so (#6442).
+    list.measureInWindow((_x, _y, _width, height) => {
+      const box = boxOf(key);
+      if (!box || height <= 0) return;
+      const y = revealOffset(box, {
+        scrollY: scrollY.current,
+        view: Math.max(0, height - keyboardInset),
+        content: extent.current.content,
+        band: readingTop,
+        gap: S["space-2"],
+      });
+      if (y === scrollY.current) return;
+      rewrap.current.place = null;
+      void scroller.current?.scrollToOffset({ offset: y, animated: true });
+      scrollY.current = y;
     });
-    if (y === scrollY.current) return;
-    rewrap.current.place = null;
-    void scroller.current?.scrollToOffset({ offset: y, animated: true });
-    scrollY.current = y;
+  };
+  const takeAsked = () => {
+    const asked = answerAsked.current === answering?.id;
+    answerAsked.current = null;
+    return asked;
   };
   // Once the keyboard has risen, and the list's foot with it.
   const revealNow = useRef<(atEnd: boolean) => void>(revealField);
   useLayoutEffect(() => {
     revealNow.current = (atEnd) => {
       revealField();
-      if (atEnd) revealAnswered();
+      if (takeAsked() || atEnd) revealAnswered();
     };
   });
+  // With the keyboard already up no keyboardDidShow comes: the card comes into view as pressed.
+  useEffect(() => {
+    if (keyboardHeight > 0 && takeAsked()) revealAnswered();
+  }, [focusAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // The new inset can put the old end off screen before the keyboard finishes rising.
     let followed: number | null = null;
@@ -3087,6 +3113,7 @@ export function Chat({
               setHolding(false);
               bringCard.current = false;
               brought.current = null;
+              answerAsked.current = null;
               if (resumeAt.current) endRestore();
               // A message opened from Search that hasn't been brought in yet stays where it is.
               cancelJump();
