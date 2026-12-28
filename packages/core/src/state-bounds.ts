@@ -2420,12 +2420,12 @@ const routine = object<Routine>()({
   files: list(
     MAX_ROUTINE_FILES,
     object<RoutineFile>()({
-      id: ID,
+      id: BRIEF_ID,
       name: text(MAX_FILE_NAME_CHARS),
-      type: text(MAX_FILE_NAME_CHARS),
+      type: NAME,
       size: NUMBER,
       lost: FLAG,
-      from: ID,
+      from: BRIEF_ID,
     }),
   ),
   cantReword: FLAG,
