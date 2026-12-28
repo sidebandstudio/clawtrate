@@ -47,6 +47,7 @@ async function launch(dir: string, store: Store = storageOf()) {
     ...(await import("../src/bots/bot-forms.ts")),
     ...(await import("../src/cards/kept-answers.ts")),
     ...(await import("../src/quotes.ts")),
+    ...(await import("../src/bots/Instructions.tsx")),
   };
   const { draftCopy } = await import("../src/draft-copy.ts");
   const { followStorageWrites } = await import("../src/storage-writes.ts");
@@ -141,6 +142,25 @@ it("#6853: a new bot's form, a question's answers and a quote's comment come bac
   const next = await launch(dir);
   expect([next.takeForm("e1"), answersOf(next).get(`${HOME}|q1`)]).toEqual([null, undefined]);
   expect(next.quoteComment(place, quote)).toBe("");
+});
+
+it("#6853: changes to a bot's instructions come back from a lost storage, for its own engine and file", async () => {
+  const dir = tempDir("kept-words-");
+  const base = { name: "AGENTS.md", text: "Check the notes." };
+  const typed = JSON.stringify({ "AGENTS.md": { text: "Check the notes twice.", base } });
+  const first = await launch(dir);
+  // As the page in Settings writes it (`Instructions.tsx`), which is drawn for that.
+  localStorage.setItem("clawtrate.instructions-draft.e1\nwren", typed);
+  await first.quit();
+  const lost = await launch(dir);
+  expect(lost.store.items.get("clawtrate.instructions-draft.e1\nwren")).toBe(typed);
+  expect(lost.hasUnsaved("e1", "wren", "AGENTS.md")).toBe(true);
+  expect(lost.hasUnsaved("e1", "wren", "SOUL.md")).toBe(false);
+  expect(lost.hasUnsaved("e2", "wren")).toBe(false);
+  // The bot is deleted, and what was typed for it goes.
+  lost.forgetInstructions("e1", "wren");
+  await lost.quit();
+  expect((await launch(dir)).hasUnsaved("e1", "wren")).toBe(false);
 });
 
 it("#6853: no part of the app reads what was typed as it loads, before the copy could give it back", async () => {

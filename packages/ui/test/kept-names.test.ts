@@ -16,7 +16,7 @@ const sources = readdirSync(src, { recursive: true, encoding: "utf8" })
   });
 
 const WRITES =
-  /(?<!function )(?:[\w$.?]+(?:\(\))?\??\.setItem|\bhost\.write|\bwritePreference|\bwriteIdSet|\bkeepWords|\busePageDraft|\bdeviceSwitch|\bindexedDB\.open)\(\s*[^,()]*(?:\([^()]*\))?/g;
+  /(?<!function )(?:[\w$.?]+(?:\(\))?\??\.setItem|\bhost\.write|\bwritePreference|\bwriteIdSet|\bkeepWords|\bkeptAnswers|\bwriteDraft|\busePageDraft|\bdeviceSwitch|\bindexedDB\.open)(?:<[^()]*>)?\(\s*[^,()]*(?:\([^()]*\))?/g;
 /** Each call that keeps something, as its file, what it calls and the name it gives. */
 const writes = sources.flatMap(({ file, code }) =>
   (code.match(WRITES) ?? []).map((call) => `${file} ${call.replace(/\(\s+/, "(").trim()}`),
@@ -31,9 +31,23 @@ const COPIED = [
   "bots/bot-forms.ts keepWords(keyOf(on, draft.id)",
   "bots/bot-forms.ts keepWords(keyOf(on, form.id)",
   "bots/bot-forms.ts keepWords(keyOf(on, id)",
+  "bots/forget-typed.ts writeDraft(key",
+  "bots/page-drafts.ts writeDraft(key",
+  'cards/LateQuestionCard.tsx keptAnswers<Answers>("late-question"',
+  'cards/QuestionCard.tsx keptAnswers<Drafts>("question"',
   "cards/kept-answers.ts keepWords(at(key)",
   "draft-answers.ts storage().setItem(keptAt(key)",
   "draft-chips.ts localStorage.setItem(keptAt(key)",
+  "kept-drafts.ts writeDraft(WORDS + key",
+  "secret-draft.ts writeDraft(key",
+  "Composer.tsx writeDraft(now",
+  "Composer.tsx writeDraft(was",
+  "Messages.tsx writeDraft(draftKey",
+  "work/InteractivePage.tsx writeDraft(version",
+  // These read which question a draft answers, by a name that two modules use.
+  "Composer.tsx keptAnswers(now",
+  "Composer.tsx keptAnswers(was",
+  "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
   "hand-to.ts localStorage.setItem(keptAt(key)",
   "kept-drafts.ts storage().setItem(`clawtrate.draft.${key}`",
