@@ -24,8 +24,8 @@ export type StarterUse = {
   provider: string;
   model: string;
   effort: string | null;
-  /** `full` where the person chose that for all of them; else they ask first where they can. */
-  permissions?: "full";
+  /** Whether they ask before changes, as the first bot was made. Left out, the engine's own: ask. */
+  permissions?: "full" | "ask";
   stamp: GatewayStamp;
 };
 
