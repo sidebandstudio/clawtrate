@@ -2290,7 +2290,7 @@ const RUNNER: Record<string, Decider> = {
     const on = state.startsOn(turn.id, command.payload);
     // A retry's message stays: the answer of the try before stands below it.
     const message = turn.retryOf === undefined ? state.message(turn.messageId) : undefined;
-    const place = message ? placeNow(state, message) : {};
+    const place: { ordinal?: number } = message ? placeNow(state, message) : {};
     const payload = {
       turnId: turn.id,
       ...(on && { runsOn: runsOnOf(turn.taskId, on) }),

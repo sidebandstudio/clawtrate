@@ -249,7 +249,7 @@ describe("#6307: the order of a chat after Tell it now", () => {
     let slept = 0;
     const { address } = await engine(
       [
-        [say("Looking"), { type: "pause", ms: 1 }],
+        [say("Looking"), { type: "pause", ms: 1 }, say("Looked")],
         [say("Reading"), { type: "pause", ms: 1 }],
         [say("Answer two")],
         [say("Answer three")],
@@ -294,7 +294,17 @@ describe("#6307: the order of a chat after Tell it now", () => {
     expect(await three).toBe("went");
     gates[1]!.resolve();
     expect(words(await settled(me, key, "Answer three"))).toEqual([
-      ...["Start", "Looking", "One", "Reading", "Two", "Answer two", "Three", "Answer three"],
+      ...[
+        "Start",
+        "Looking",
+        "Looked",
+        "One",
+        "Reading",
+        "Two",
+        "Answer two",
+        "Three",
+        "Answer three",
+      ],
     ]);
   });
 });
