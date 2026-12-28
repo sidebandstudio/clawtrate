@@ -196,7 +196,7 @@ it.each<[string, Parameters<typeof record>[0]]>([
   ["was allowed", { request: { ...asked, ...refused, answer: { optionId: "allow_once" } } }],
   ["was closed unanswered", { request: { ...asked, status: "closed" } }],
   ["is the engine's own card", { request: { ...unnamed, ...refused, id: "tool-1" } }],
-  ["was in a run that was stopped", { turn: { status: "stopped", stopReason: "person" } }],
+  ["was in a run that was stopped", { turn: { status: "stopped", stopRequested: true } }],
   ["was in a run that failed", { turn: { status: "failed", failureKind: "other" } }],
 ])("#6832: no such line for one that %s", (_, more) => {
   expect(ending(record(more))).not.toContain("so Juniper stopped");

@@ -126,7 +126,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A no to a bot on OpenCode, at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#6832: the card and the line above the message box ask for approval", async ({ page }) => {
+    test("#6832: the card and the line above the message box ask for approval", async ({
+      page,
+    }) => {
       const card = (await show(page, record({}))).getByTestId("approval-card");
       await expect(card.getByRole("heading")).toHaveText("Otto wants to run a command");
       await expect(card.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
