@@ -2690,6 +2690,8 @@ export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
 /** Why `bot.update` with `effortWas` is refused: the effort is no longer the one the menu showed. */
 export const BOT_EFFORT_CHANGED = "That bot's effort changed since it was read.";
+/** Why `bot.update` with `madeAt` is refused: the bot with that id now was made at another time. */
+export const BOT_REPLACED = "That bot was replaced since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
 export const MAC_OWN_WINDOW = "Clawtrate can't be used through the screen. Use it on this device.";
 

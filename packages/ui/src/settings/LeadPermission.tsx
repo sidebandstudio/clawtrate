@@ -83,14 +83,19 @@ type Props = {
 export function LeadPermission(props: Props) {
   const { target } = useClawtrateState().connection;
   if (props.lead.permissions === undefined) return null;
-  // Another lead, or another computer, whose bot may have the same id: no question or error stays.
-  return (
-    <LeadRow key={`${target} ${props.lead.id}`} {...props} permissions={props.lead.permissions} />
-  );
+  const { id, createdAt, permissions } = props.lead;
+  // Another lead, one remade under its id, or another computer, whose bot may have the same id: no
+  // question or error stays.
+  return <LeadRow key={`${target} ${id} ${createdAt}`} {...props} permissions={permissions} />;
 }
 
-/** What was asked, of the bot as it was and where its screen was read. */
-type Asked = { to: Permissions; from: Permissions; at: ShownStamp };
+/** What was asked, of the bot as it was, by when it was made, and where its screen was read. */
+type Asked = {
+  to: Permissions;
+  from: Permissions;
+  createdAt: number | undefined;
+  at: ShownStamp;
+};
 
 function LeadRow({
   lead,
@@ -120,16 +125,23 @@ function LeadRow({
     }
   }
 
-  const change = async ({ to, from, at }: Asked) => {
+  const change = async ({ to, from, createdAt, at }: Asked) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
       const now = bridge.getState();
       const stamp = editStamp(now, at);
-      if (now.bots.find((bot) => bot.id === lead.id)?.permissions !== from)
+      const bot = now.bots.find((each) => each.id === lead.id);
+      if (bot?.permissions !== from || bot.createdAt !== createdAt)
         throw new Error(CHANGED_WHILE_CHOOSING);
-      await bridge.invoke({ type: "setBotPermissions", botId: lead.id, permissions: to, stamp });
+      await bridge.invoke({
+        type: "setBotPermissions",
+        botId: lead.id,
+        permissions: to,
+        ...(createdAt !== undefined && { createdAt }),
+        stamp,
+      });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
@@ -193,7 +205,7 @@ function LeadRow({
               onChoose={(to) => {
                 if (to === permissions || shown === null || busy) return;
                 setError(null);
-                setAsked({ to, from: permissions, at: shown });
+                setAsked({ to, from: permissions, createdAt: lead.createdAt, at: shown });
               }}
             />
           ) : undefined

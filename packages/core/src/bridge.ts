@@ -1444,7 +1444,14 @@ export type BridgeCommand =
   /** On the engine: takes the `index`th of them out, held to the `hash` they were listed with. */
   | { type: "removeKeptRule"; botId: string; index: number; hash: string; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
-  | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
+  /** `createdAt`: when the bot shown was made. Another made under its id since is left alone. */
+  | {
+      type: "setBotPermissions";
+      botId: string;
+      permissions: "full" | "ask";
+      createdAt?: number;
+      stamp: GatewayStamp;
+    }
   /** On the engine: how many runs the bot may have in a day; null for no limit. */
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
@@ -4691,10 +4698,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setBotPermissions":
       if (command.permissions !== "full" && command.permissions !== "ask")
         throw new Error("invalid permissions");
+      if (command.createdAt !== undefined && !Number.isFinite(command.createdAt))
+        throw new Error("invalid creation time");
       return {
         type: "setBotPermissions",
         botId: botId(command.botId),
         permissions: command.permissions,
+        ...(command.createdAt !== undefined && { createdAt: command.createdAt as number }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotRunLimit":

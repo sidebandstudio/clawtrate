@@ -335,6 +335,34 @@ it("#6490: a question goes when the setting changes elsewhere, and its old butto
   expect(page.sent).toEqual([]);
 });
 
+it.each(["on the team's page", "in Set roles of a new team"])(
+  "#6490: a question about a lead never lets another bot made under its id work on its own, %s",
+  async (where) => {
+    const fresh = where !== "on the team's page";
+    const page = await show([{ ...PIP, createdAt: 1 }, JUNE], {
+      more: fresh ? { botTeams: [] } : {},
+    });
+    if (fresh) {
+      await page.button("New team");
+      await page.nameTeam("Trips");
+      await page.button("Select all");
+      await page.submit();
+    }
+    await page.press(page.option(OWN));
+    const stale = page.held();
+    // The same id, name and setting, on the same connection.
+    await page.now(setTo("pip", { createdAt: 2 }));
+    expect(page.question()).toBeUndefined();
+    await stale();
+    expect(page.sent).toEqual([]);
+    await page.press(page.option(OWN));
+    await page.answer(OWN);
+    expect(page.sent).toEqual([
+      { type: "setBotPermissions", botId: "pip", permissions: "full", createdAt: 2, stamp: STAMP },
+    ]);
+  },
+);
+
 it("#6490: the second press of a double one never answers the question", async () => {
   const page = await show([PIP, JUNE]);
   await page.press(page.option(OWN));
