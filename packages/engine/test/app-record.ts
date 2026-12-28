@@ -85,6 +85,7 @@ export async function appSetUp() {
     ).toBeNull();
   return {
     record: () => record,
+    shell: () => record.shell(clock.now, false, true),
     ...{ path, db, botsRoot, clock, send, ok, settled, task, taskId, make, answer, read },
     ...{ write, add },
     get: (appId: string) => read<AppDetail>("app.get", { appId }),

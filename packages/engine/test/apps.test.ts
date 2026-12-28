@@ -57,7 +57,7 @@ describe("an app", () => {
       ...{ taskId: s.taskId, pinnedAt: null, openedAt: null, version: 1, proposed: null },
       ...{ changed: 0, updatedAt: s.clock.now },
     };
-    expect(s.record().shell().apps).toEqual([summary]);
+    expect(s.shell().apps).toEqual([summary]);
     expect(s.get(id)).toEqual({
       ...summary,
       ...{ collections: [SETS], recordCount: 0, access: [] },
@@ -92,7 +92,7 @@ describe("an app", () => {
       expect(s.send("app.make", { ...good, ...bad }).error).toBe(APP_SOURCE_BAD);
     for (const bad of [{ botId: "june" }, { botId: "nobody" }, { taskId: "none" }])
       expect(s.send("app.make", { ...good, ...bad }).error).toBe(APP_NOT_HERE);
-    expect(s.record().shell().apps).toEqual([]);
+    expect(s.shell().apps).toEqual([]);
   });
 
   it("#6634: is saved, renamed, pinned and opened", async () => {
@@ -117,7 +117,7 @@ describe("an app", () => {
     s.add(appId, "a");
     s.ok("app.remove", { appId });
     const removedAt = s.clock.now;
-    expect(s.record().shell().apps).toEqual([]);
+    expect(s.shell().apps).toEqual([]);
     for (const kind of ["app.get", "app.records", "app.source", "app.export", "app.activity"])
       expect(s.answer(kind, { appId })).toEqual({ refused: APP_GONE });
     expect(s.write(appId, add("b")).error).toBe(APP_GONE);
@@ -139,8 +139,8 @@ describe("an app", () => {
     const first = s.make();
     s.db.exec(
       `WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_APPS})
-       INSERT INTO apps (id, bot_id, name, icon, tint, saved, collections_json, version, made_at,
-         updated_at) SELECT 'x' || i, 'pip', 'X', 'box', 'blue', 1, '[]', 1, 0, 0 FROM n`,
+       INSERT INTO apps (id, bot_id, name, icon, tint, saved, collections_json, version, updated_at)
+       SELECT 'x' || i, 'pip', 'X', 'box', 'blue', 1, '[]', 1, 0 FROM n`,
     );
     const more = { botId: "pip", taskId: s.taskId, name: "X", icon: "box", tint: "blue" };
     const made = () => s.send("app.make", { ...more, kind: "html", source: "<p>" }).error;
@@ -380,7 +380,7 @@ describe("a write", () => {
       expect(JSON.stringify(s.db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(
         secret,
       );
-    expect(JSON.stringify(s.record().shell())).not.toContain(secret);
+    expect(JSON.stringify(s.shell())).not.toContain(secret);
   });
 });
 
@@ -823,11 +823,7 @@ describe("what goes with an app's chat and bot", () => {
     s.ok("app.save", { appId: saved });
     s.add(saved, "a");
     s.ok("task.archive", { taskId: s.taskId });
-    const ids = () =>
-      s
-        .record()
-        .shell()
-        .apps!.map(({ id }) => id);
+    const ids = () => s.shell().apps!.map(({ id }) => id);
     expect(ids()).toEqual([unsaved, saved]);
     s.ok("task.delete", { taskId: s.taskId });
     expect(ids()).toEqual([saved]);
@@ -840,7 +836,7 @@ describe("what goes with an app's chat and bot", () => {
     s.ok("app.save", { appId });
     s.add(appId, "a");
     await s.settled("bot.remove", { botId: "pip" });
-    expect(s.record().shell().apps).toEqual([]);
+    expect(s.shell().apps).toEqual([]);
     expect(s.answer("app.records", { appId })).toEqual({ refused: APP_GONE });
     expect(s.write(appId, add("b")).error).toBe(APP_GONE);
     await s.settled("bot.restore", { botId: "pip" });
@@ -855,8 +851,8 @@ describe("what goes with an app's chat and bot", () => {
     const s = await appSetUp();
     s.ok("app.save", { appId: s.make() });
     await s.settled("bot.duplicate", { botId: "pip", name: "Pip two" });
-    expect(s.record().shell().bots).toHaveLength(3);
-    expect(s.record().shell().apps).toMatchObject([{ botId: "pip" }]);
+    expect(s.shell().bots).toHaveLength(3);
+    expect(s.shell().apps).toMatchObject([{ botId: "pip" }]);
   });
 });
 
@@ -984,7 +980,7 @@ it("#6634: a record from before apps opens, and takes one", async () => {
   const s = await appSetUp();
   recordAt(s.db, APPS_MIGRATION - 1);
   s.reopen();
-  expect(s.record().shell().apps).toEqual([]);
+  expect(s.shell().apps).toEqual([]);
   s.add(s.make(), "a");
 });
 

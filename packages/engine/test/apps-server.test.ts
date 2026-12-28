@@ -1,7 +1,8 @@
 // Apps on the wire (`server.ts`): who is sent them, what a refused write is answered with, a page
 // kept as an app from its own file, a source compiled as it is read, and what clears old ones.
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { APP_GONE, APP_NO_PAGE, PAGE_TYPE } from "../src/apps/apps.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
@@ -71,6 +72,28 @@ describe("apps on the wire", () => {
     other.send({ t: "follow", stream: "shell", apps: true });
     expect(await nextOf(other, "shell")).toMatchObject({ bots: [], apps: [] });
     expect(await read(other, "app.get", { appId })).toMatchObject({ ok: false, reason: APP_GONE });
+  });
+
+  it("#6634: only followers asking for apps read summaries, without shapes or page values", async () => {
+    const s = await served();
+    const appId = s.make();
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    onTestFinished(() => prepare.mockRestore());
+    const queries = () =>
+      prepare.mock.calls.map(([sql]) => sql).filter((sql) => /FROM apps\b/i.test(sql));
+    const peer = await owner(s.port);
+    peer.send({ t: "follow", stream: "shell" });
+    await nextOf(peer, "shell");
+    s.task("pip");
+    await nextOf(peer, "shell");
+    expect(queries()).toEqual([]);
+    peer.send({ t: "follow", stream: "shell", apps: true });
+    expect(await nextOf(peer, "shell")).toMatchObject({ apps: [{ id: appId }] });
+    s.read("apps.removed", {});
+    expect(queries()).toHaveLength(2);
+    expect(s.record().view((state) => state.pageKept("unused"))).toBe(false);
+    expect(queries().at(-1)).toMatch(/^SELECT 1 FROM apps/);
+    for (const sql of queries()) expect(sql).not.toMatch(/\*|collections_json|values_json/);
   });
 
   it("#6634: the welcome says this engine keeps them", async () => {

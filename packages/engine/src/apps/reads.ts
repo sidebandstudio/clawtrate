@@ -94,8 +94,6 @@ function titleOf(app: KeptApp, record: KeptRecord): string {
   return cutAtWord((said ?? collection.one).replace(/\s+/g, " "), TITLE_CHARS);
 }
 
-const sourceOf = (state: StateView, app: KeptApp, n: unknown) => state.appVersion(app.id, n);
-
 const pageValues = (db: DatabaseSync, { id, fileId }: KeptApp): { values?: AppPageValues } => {
   if (fileId === null) return {};
   const row = stmt(db, "SELECT values_json FROM apps WHERE id = ?").get(id);
@@ -171,7 +169,7 @@ const READS: Record<string, AppReader> = {
 
   /** `{ appId, n? }`: version `n`, or the one it runs, as its bot wrote it. */
   "app.source"(_db, state, app, { n = app.version }) {
-    const version = sourceOf(state, app, n);
+    const version = state.appVersion(app.id, n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
     const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
@@ -244,7 +242,7 @@ const READS: Record<string, AppReader> = {
     const page = records(db, state, app, payload, who);
     if ("refused" in page || payload.after !== undefined) return page;
     const { name, icon, tint, version, collections } = app;
-    const { source, kind } = sourceOf(state, app, version)!;
+    const { source, kind } = state.appVersion(app.id, version)!;
     const about = { name, icon, tint, version, collections, source, kind, ...pageValues(db, app) };
     return { value: { app: about, ...page.value } satisfies AppExport };
   },

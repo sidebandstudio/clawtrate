@@ -1156,7 +1156,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const shellFrame = (
     connection: Connection,
-    shell = record.shell(clock.now(), tools?.computer !== undefined),
+    shell = record.shell(clock.now(), tools?.computer !== undefined, connection.apps),
   ): ShellFrame => {
     if (isUnclaimed(connection))
       return {
@@ -2248,7 +2248,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (followers.length === 0 || closing !== undefined) return;
       const texts: string[] = [];
       try {
-        const shell = record.shell(clock.now(), tools?.computer !== undefined);
+        const shell = record.shell(
+          clock.now(),
+          tools?.computer !== undefined,
+          followers.some((each) => each.apps),
+        );
         for (const connection of followers) texts.push(nextShell(connection, shell));
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
