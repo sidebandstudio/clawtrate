@@ -147,24 +147,27 @@ const done = ({ receipt }: CommitResult) =>
 
 const VALUE = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const VALUES = z.record(z.string(), VALUE);
-const APP = z.string().describe("Its id, from list_apps.");
-const COLLECTIONS = z.array(
-  z.object({
-    key: z.string().describe("Such as sets."),
-    label: z.string().optional(),
-    one: z.string().optional().describe("What one entry is called, such as set."),
-    fields: z.array(
-      z.object({
-        key: z.string(),
-        label: z.string().optional().describe('With its unit: "Weight, lb".'),
-        type: z.enum(APP_FIELD_TYPES).optional(),
-        required: z.boolean().optional(),
-        options: z.array(z.string()).optional().describe("For choice."),
-        default: VALUE.optional(),
-      }),
-    ),
-  }),
-);
+const APP = z.string();
+// Keep checking the whole shape. Only a bot making or revising an app needs it in its prompt.
+const COLLECTIONS = z
+  .array(
+    z.object({
+      key: z.string(),
+      label: z.string().optional(),
+      one: z.string().optional(),
+      fields: z.array(
+        z.object({
+          key: z.string(),
+          label: z.string().optional(),
+          type: z.enum(APP_FIELD_TYPES).optional(),
+          required: z.boolean().optional(),
+          options: z.array(z.string()).optional(),
+          default: VALUE.optional(),
+        }),
+      ),
+    }),
+  )
+  .meta({ items: { type: "object" } });
 type Given = z.infer<typeof COLLECTIONS>;
 
 const wordsOf = (key: string): string => {
@@ -199,7 +202,7 @@ const shapeText = (collections: readonly AppCollection[]) =>
 export const listApps = defineTool({
   name: "list_apps",
   description:
-    "Lists the apps you can use, with what an entry in each holds (* is required). Call it when the person tells you something an app may keep, such as a set they did or money they spent, and before you make an app. Before make_app, give making: it also returns how to write one.",
+    "Find app ids and fields (* required) before logging entries. For the make_app guide pass making:true.",
   input: { making: z.boolean().optional() },
   run({ making }, context) {
     askerOf(context);
@@ -227,8 +230,7 @@ const newest = (app: KeptApp): number => app.proposed ?? app.version;
 
 export const readAppTool = defineTool({
   name: "read_app",
-  description:
-    "An app's fields and versions and, of one you made, its newest source. Read it before revise_app.",
+  description: "Fields, versions and your latest source. Read before revise_app.",
   input: { app: APP },
   run({ app: appId }, context) {
     const { app } = reach(context, appId, "read");
@@ -279,17 +281,17 @@ const compare = (a: AppValue, b: AppValue): number =>
 export const readAppRecords = defineTool({
   name: "read_app_records",
   description:
-    "Reads entries of an app, newest first, as rows under their columns. id, revision and the values are what change_app_records needs to change one.",
+    "Rows with id and revision, newest first. Filter by value or {from,to}, order by field or -field. Page after last id.",
   input: {
     app: APP,
     collection: z.string(),
     where: z
-      .record(z.string(), z.union([VALUE, z.object({ from: VALUE, to: VALUE }).partial()]))
-      .optional()
-      .describe('Values, or from and to: {"exercise":"Squat","day":{"from":"2027-01-01"}}'),
-    order: z.string().optional().describe("A field, or -field for the highest first."),
+      .looseObject({})
+      .pipe(z.record(z.string(), z.union([VALUE, z.object({ from: VALUE, to: VALUE }).partial()])))
+      .optional(),
+    order: z.string().optional(),
     limit: z.number().int().min(1).max(ROWS).default(30),
-    after: z.string().optional().describe("The last id you were given, for those after it."),
+    after: z.string().optional(),
   },
   run({ app: appId, collection: key, where = {}, order = "-createdAt", limit, after }, context) {
     const found = reach(context, appId, "read");
@@ -377,7 +379,7 @@ function changeWords(app: KeptApp, changes: readonly Done[]): string {
 export const changeAppRecords = defineTool({
   name: "change_app_records",
   description:
-    'Adds, changes or removes entries of an app, all of them or none. What the person tells you goes in here: "I benched 185 for 6" is an add, never a new version of the app. Say what is there now in a few words.',
+    "Log entries together, never revise the app to log. Each op: {op:'add',collection,values} (dates YYYY-MM-DD), {op:'update',id,set,was} (old values of just those fields), or {op:'remove',id,revision}.",
   input: {
     app: APP,
     ops: z
@@ -385,27 +387,23 @@ export const changeAppRecords = defineTool({
         z.object({
           op: z.enum(["add", "update", "remove"]),
           collection: z.string().optional(),
-          values: VALUES.optional().describe("add: with collection. A date is YYYY-MM-DD."),
+          values: VALUES.optional(),
           id: z.string().optional(),
-          set: VALUES.optional().describe("update: the fields to change."),
-          was: VALUES.optional().describe("update: what you read in those fields."),
-          revision: z.number().int().optional().describe("remove: as you read it."),
+          set: VALUES.optional(),
+          was: VALUES.optional(),
+          revision: z.number().int().optional(),
         }),
       )
       .min(1)
-      .max(MAX_APP_OPS),
-    again: z.boolean().optional(),
+      .max(MAX_APP_OPS)
+      .meta({ items: { type: "object" } }),
   },
   run(input, context): ToolResult {
     const { app: appId, ops } = input;
     const { app, person } = reach(context, appId, "change");
     const { record, botId, taskId } = context;
     const { before, id: commandId } = repeated(context, "change_app_records", input);
-    if (before !== undefined)
-      return {
-        text: "This very change was made already in this run, and nothing was changed again. If the person wants it once more, call it with again: true.",
-        existed: true,
-      };
+    if (before !== undefined) return { text: "Already changed in this run.", existed: true };
     const stem = createHash("sha256")
       .update(commandId ?? crypto.randomUUID())
       .digest("hex")
@@ -459,25 +457,16 @@ export const changeAppRecords = defineTool({
 });
 
 const SOURCE = {
-  jsx: z
-    .string()
-    .optional()
-    .describe("The React component, as list_apps with making describes it."),
-  html: z.string().optional().describe("Instead of jsx: plain HTML, with app.records(key)."),
-  path: z.string().optional().describe("Instead: a .jsx, .tsx or .html file in your folder."),
-  edits: z
-    .array(z.object({ find: z.string().min(1), replace: z.string() }))
-    .optional()
-    .describe("Instead: changes to the source as it was last, each find in it once."),
+  jsx: z.string().optional(),
+  html: z.string().optional(),
+  path: z.string().optional(),
+  edits: z.array(z.object({ find: z.string().min(1), replace: z.string() })).optional(),
+  sample: z
+    .looseObject({})
+    .pipe(z.record(z.string(), z.array(VALUES)))
+    .optional(),
+  check: z.string().max(4096).optional(),
 };
-const SAMPLE = z.record(z.string(), z.array(VALUES));
-const CHECK = z
-  .string()
-  .max(4096)
-  .optional()
-  .describe(
-    'Uses the app once: await fill("Weight", 190); await press("Log set"); await see("190");',
-  );
 
 type SourceGiven = z.infer<z.ZodObject<typeof SOURCE>>;
 interface Source {
@@ -589,15 +578,13 @@ function show(context: ToolContext, app: Pick<KeptApp, "id" | "name">, page: str
 export const makeApp = defineTool({
   name: "make_app",
   description:
-    "Makes an app the person uses in this chat and can save: a small tool that keeps entries, such as a workout log, a budget or a packing list. First list_apps with making. One call writes, checks and shows it; do not preview or publish it otherwise. After a refusal give only what changes. Then say in a sentence what it does.",
+    "Make, check and show a reusable app in chat. First call list_apps with making:true. After refusal send only edits and changed inputs.",
   input: {
-    name: z.string().max(APP_NAME_MAX_CHARS).optional().describe('Such as "Workout tracker".'),
-    icon: z.enum(APP_ICONS).optional().describe("Needed, as tint is."),
-    tint: z.enum(APP_TINTS).optional(),
-    collections: COLLECTIONS.optional().describe("What it keeps."),
+    name: z.string().max(APP_NAME_MAX_CHARS).optional(),
+    icon: z.string().pipe(z.enum(APP_ICONS)).optional(),
+    tint: z.string().pipe(z.enum(APP_TINTS)).optional(),
+    collections: COLLECTIONS.optional(),
     ...SOURCE,
-    sample: SAMPLE.optional().describe("Made-up entries by collection, for the check only."),
-    check: CHECK,
   },
   async run(input, context) {
     askerOf(context);
@@ -642,20 +629,12 @@ export const makeApp = defineTool({
 export const reviseApp = defineTool({
   name: "revise_app",
   description:
-    "A new version of an app you made, when the person wants the app itself changed. Read it with read_app first, and send edits. It keeps every entry. An app the person saved runs it once they accept.",
+    "Change your app with edits and a note. Entries stay. Saved apps wait for acceptance.",
   input: {
     app: APP,
-    note: z
-      .string()
-      .max(APP_NOTE_MAX_CHARS)
-      .optional()
-      .describe('What changes for the person: "Adds notes to each set."'),
+    note: z.string().max(APP_NOTE_MAX_CHARS).optional(),
+    adds: COLLECTIONS.optional(),
     ...SOURCE,
-    adds: COLLECTIONS.optional().describe(
-      "New collections, or new fields under a collection's key. A required one needs a default.",
-    ),
-    sample: SAMPLE.optional(),
-    check: CHECK,
   },
   async run(input, context) {
     const { app } = reach(context, input.app, "own");

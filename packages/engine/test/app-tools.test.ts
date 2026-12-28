@@ -221,7 +221,7 @@ describe("#6634: a bot uses an app", () => {
     expect(e.rows(app)[0]!.values.weight).toBe(190);
   });
 
-  it("#6634: a call made again lands once, until the person speaks or it says again", async () => {
+  it("#6634: a call made again lands once, until the person speaks", async () => {
     const e = await tools();
     const app = e.make();
     const run = e.asked();
@@ -229,17 +229,15 @@ describe("#6634: a bot uses an app", () => {
     await e.call(run, changeAppRecords, input);
     expect(await e.call(run, changeAppRecords, input)).toMatchObject({ existed: true });
     expect(e.rows(app)).toHaveLength(1);
-    await e.call(run, changeAppRecords, { ...input, again: true });
-    expect(e.rows(app)).toHaveLength(2);
     const card = { kind: "question", prompt: "Again?", options: [], status: "open" };
     const asks = { turnId: run.turnId, requestId: "q1" };
     e.commit("turn.request", { ...asks, ...card });
     e.commit("request.answer", { ...asks, answer: { text: "Yes, once more" } }, OWNERS);
     await e.call(run, changeAppRecords, input);
-    expect(e.rows(app)).toHaveLength(3);
+    expect(e.rows(app)).toHaveLength(2);
     // Another run is another day's set.
     await e.call(e.asked(), changeAppRecords, input);
-    expect(e.rows(app)).toHaveLength(4);
+    expect(e.rows(app)).toHaveLength(3);
   });
 });
 
