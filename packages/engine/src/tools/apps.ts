@@ -200,8 +200,7 @@ const shapeText = (collections: readonly AppCollection[]) =>
 
 export const listApps = defineTool({
   name: "list_apps",
-  description:
-    "Find app ids and fields (* required) before logging entries. For the make_app guide pass making:true.",
+  description: "App ids and fields (* required). For the make_app guide pass making:true.",
   input: { making: z.boolean().optional() },
   run({ making }, context) {
     askerOf(context);
@@ -479,7 +478,10 @@ const SOURCE = {
   jsx: z.string().optional(),
   html: z.string().optional(),
   path: z.string().optional(),
-  edits: z.array(z.object({ find: z.string().min(1), replace: z.string() })).optional(),
+  edits: z
+    .array(z.object({ find: z.string().min(1), replace: z.string() }))
+    .meta({ items: { type: "object" } })
+    .optional(),
   sample: z
     .looseObject({})
     .pipe(z.record(z.string(), z.array(VALUES)))
@@ -594,8 +596,7 @@ function show(context: ToolContext, app: Pick<KeptApp, "id" | "name">, page: str
 
 export const makeApp = defineTool({
   name: "make_app",
-  description:
-    "Make, check and show a reusable app in chat. First call list_apps with making:true. After refusal send only edits and changed inputs.",
+  description: "Make, check and show an app in chat. First call list_apps with making:true.",
   input: {
     name: z.string().max(APP_NAME_MAX_CHARS).optional(),
     icon: z.string().pipe(z.enum(APP_ICONS)).optional(),

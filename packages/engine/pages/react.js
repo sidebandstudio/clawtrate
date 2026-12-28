@@ -1,8 +1,26 @@
 // Bundle these two modules once at build time. A downloaded page has no CDN dependency.
 import React from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { Stepper, Pills, Trend, today, dayText } from "./app-controls.jsx";
 globalThis.React = React;
-globalThis.ReactDOM = { createRoot };
+globalThis.ReactDOM = {
+  createRoot,
+  mount(component, options) {
+    const root = createRoot(document.getElementById("root"), options);
+    const render = () => root.render(React.createElement(component));
+    render();
+    if (!globalThis.pageApp) return;
+    let day = today();
+    globalThis.pageApp.checkDay = () => {
+      const now = today();
+      if (now === day) return;
+      day = now;
+      // The first tap after waking can arrive before the next heartbeat.
+      flushSync(render);
+    };
+  },
+};
 // `clawtrate/app`, for a page that is an app (#6634): its records as worker.js holds them.
 const pageApp = () => {
   if (!globalThis.pageApp) throw new Error("Records are only in a page that is an app.");
@@ -10,6 +28,11 @@ const pageApp = () => {
 };
 const useView = () => React.useSyncExternalStore(pageApp().subscribe, pageApp().view);
 globalThis.ClawtrateApp = {
+  Stepper,
+  Pills,
+  Trend,
+  today,
+  dayText,
   useRecords(collection) {
     useView();
     return pageApp().records(collection);

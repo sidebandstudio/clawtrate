@@ -27,6 +27,8 @@ async function mount(
             "*",
           );
         if (event.data.height) child.style.height = event.data.height + "px";
+        if (typeof event.data.controls === "boolean")
+          document.body.dataset.controls = String(event.data.controls);
         if (event.data.error) document.body.dataset.error = event.data.error;
         if (event.data.log) document.body.dataset.log = event.data.log;
         if (event.data.appWrite) {
@@ -876,6 +878,39 @@ test("#6634: an older paint from another device leaves each new control edit in 
   await expect(fields.nth(4)).toHaveValue("b");
   await fields.nth(1).dispatchEvent("keydown", { key: "Enter", isComposing: true });
   await expect(frame.locator("output")).toHaveText("茶");
+});
+
+test("#6634: an old paint cannot uncheck the radio just chosen", async ({ page }) => {
+  const frame = await mount(page, {
+    html: `<input type="radio" name="lift" checked><input type="radio" name="lift">
+    <output></output><script>
+      document.addEventListener("keydown", () => document.querySelector("output").textContent = "paint");
+    </script>`,
+  });
+  const radios = frame.getByRole("radio");
+  await expect(radios.first()).toBeChecked();
+  await radios.last().evaluate((node: HTMLInputElement) => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = () => {};
+    node.checked = true;
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+    Worker.prototype.postMessage = post;
+  });
+  await frame.locator("output").dispatchEvent("keydown", { key: "x" });
+  await expect(frame.locator("output")).toHaveText("paint");
+  await expect(radios.last()).toBeChecked();
+});
+
+test("#6634: a control that appears without a resize makes a page saveable", async ({ page }) => {
+  const frame = await mount(page, {
+    html: `<main style="height:200px">Start</main><script>
+      document.addEventListener("click", () => document.querySelector("main").innerHTML = "<button>Go</button>");
+    </script>`,
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-controls", "false");
+  await frame.locator("main").click();
+  await expect(frame.getByRole("button")).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-controls", "true");
 });
 
 test("#6634: a page that isn't an app has no records, and nothing it sends asks for any", async ({

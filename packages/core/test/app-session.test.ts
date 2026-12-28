@@ -319,6 +319,11 @@ describe("the records of an open app", () => {
     ).toEqual([0, 500, 500, 200]);
   });
 
+  it("#6634: reading ordinary records reuses the values the engine sent", async () => {
+    const { page: here, engine } = await opened({ a: { reps: 3 } });
+    expect(here.seen.items.get("a")!.values).toBe(engine.records.get("a")!.values);
+  });
+
   it("#6634: a page is told who changed a record by name alone", async () => {
     const { engine, follow, page: here } = await opened({ a: { reps: 1 } });
     engine.records.set("a", {
@@ -346,6 +351,21 @@ describe("what a page writes", () => {
       (each) => "appRecords" in each && each.appRecords.changed.length > 0,
     );
     expect(record).toBeLessThan(reply);
+  });
+
+  it("#6634: an accepted add waits for a failed refresh to be retried without writing again", async () => {
+    const { page: here, engine, session } = await opened();
+    engine.next.changes = () => Promise.reject(new Error("Too slow."));
+    const n = here.write(add(8));
+    await settled();
+    expect(session.state.status).toBe("failed");
+    expect(here.seen.replies.has(n)).toBe(false);
+    session.retry();
+    await settled();
+    expect(session.state.status).toBe("ready");
+    expect(here.reps()).toEqual([8]);
+    expect(here.seen.replies.get(n)).toEqual([...engine.records.keys()]);
+    expect(engine.writes).toHaveLength(1);
   });
 
   it("#6634: the change can arrive before its write's own answer, and the entry shows once", async () => {
@@ -382,6 +402,29 @@ describe("what a page writes", () => {
     ]);
     expect([engine.records.size, session.state.unsaved]).toEqual([0, 0]);
   });
+
+  it.each(["unchanged", "already shown"])(
+    "#6634: a remove after an %s edit cannot delete a later change from another device",
+    async (kind) => {
+      const { page: here, engine, follow, session } = await opened({ a: { reps: 1, kg: 50 } });
+      let answer = (_: AppWriteOutcome) => {};
+      engine.next.write = () => new Promise((resolve) => (answer = resolve));
+      const reps = kind === "unchanged" ? 1 : 2;
+      here.write({ op: "update", id: "a", set: { reps } });
+      if (kind === "already shown") {
+        engine.take({ op: "update", id: "a", set: { reps }, was: { reps: 1 } });
+        follow();
+        await settled();
+      }
+      expect(here.reps()).toEqual([reps]);
+      here.write({ op: "remove", id: "a" });
+      engine.take({ op: "update", id: "a", set: { kg: 55 }, was: { kg: 50 } });
+      answer({ outcome: "taken" });
+      await settled();
+      expect(engine.records.get("a")?.values.kg).toBe(55);
+      expect(session.state.why).toBe("It changed.");
+    },
+  );
 
   it("#6634: a refused change is held, the page has the record as it is now, and Try again is on that one", async () => {
     const { page: here, engine, session } = await opened({ a: { reps: 1, kg: 50 } });
@@ -446,17 +489,13 @@ describe("what a page writes", () => {
   });
 
   it("#6634: one that is lost twice waits for the person, and still goes under its first id", async () => {
-    const { page: here, engine, session, follow } = await opened();
+    const { page: here, engine, session } = await opened();
     const unknown = () => Promise.resolve({ outcome: "unknown" });
     engine.next.write = () => {
       engine.next.write = unknown;
       return unknown();
     };
     here.write(add(8));
-    await settled();
-    expect([engine.writes.length, session.state.unsaved]).toEqual([2, 1]);
-    follow(false);
-    follow();
     await settled();
     expect([engine.writes.length, session.state.unsaved]).toEqual([2, 1]);
     session.retry();
@@ -466,19 +505,50 @@ describe("what a page writes", () => {
     expect(here.reps()).toEqual([8]);
   });
 
-  it("#6634: one made with no connection is held, and only the person sends it", async () => {
+  it("#6634: offline sets go in once in order, even if the connection drops during the first send", async () => {
     const { page: here, engine, session, follow } = await opened();
     follow(false);
-    const n = here.write(add(8));
-    await settled();
-    expect(session.state).toMatchObject({ connected: false, unsaved: 1 });
+    const first = here.write(add(8));
+    const second = here.write(add(6));
+    expect(session.state.unsaved).toBe(2);
+    expect(engine.writes).toEqual([]);
+    const cut = () => {
+      follow(false);
+      return Promise.resolve({ outcome: "unknown" });
+    };
+    for (let n = 0; n < 2; n++) {
+      engine.next.write = cut;
+      follow();
+      await settled();
+      expect(session.state).toMatchObject({ connected: false, unsaved: 2 });
+    }
     follow();
     await settled();
-    expect([engine.writes.length, session.state.unsaved]).toEqual([0, 1]);
+    const [one, two, three] = engine.writes;
+    expect([two, three]).toEqual([one, one]);
+    expect(engine.writes).toHaveLength(4);
+    expect([here.reps(), session.state.unsaved]).toEqual([[8, 6], 0]);
+    expect([...here.seen.replies.keys()]).toEqual([first, second]);
+  });
+
+  it("#6634: a conflicting offline edit waits for the person even through another reconnect", async () => {
+    const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } });
+    follow(false);
+    const n = here.write({ op: "update", id: "a", set: { reps: 2 } });
+    engine.take({ op: "update", id: "a", was: { reps: 1 }, set: { reps: 5 } });
+    follow();
+    await settled();
+    follow(false);
+    follow();
+    await settled();
+    expect(session.state).toMatchObject({ unsaved: 1, why: "It changed." });
+    expect(engine.writes).toHaveLength(1);
+    expect(here.reps()).toEqual([5]);
+    expect(here.seen.replies.has(n)).toBe(false);
     session.retry();
     await settled();
-    expect([here.reps(), session.state.unsaved]).toEqual([[8], 0]);
-    expect(here.seen.replies.get(n)).toHaveLength(1);
+    expect(here.reps()).toEqual([2]);
+    expect(engine.writes[1]!.id).not.toBe(engine.writes[0]!.id);
   });
 
   it("#6634: discarding lets go of what is held alone, and its page hears of it", async () => {
@@ -567,9 +637,13 @@ describe("what a page writes", () => {
     expect(held).not.toBeNull();
     const again = createAppSession({ appId: "app", gatewayId: "g", link, store });
     expect(again.state.unsaved).toBe(1);
-    again.follow(known(0));
-    again.retry();
+    again.follow(known(0, false));
     await settled();
+    expect(engine.writes).toEqual([]);
+    const [{ id, change }] = JSON.parse(held!);
+    again.follow(known(0));
+    await settled();
+    expect(engine.writes).toEqual([{ id, change }]);
     expect([engine.records.size, held]).toEqual([1, null]);
     for (const wrong of ["{", "7", '[{"id":"w","change":{"ops":[{"op":"drop"}]}}]']) {
       held = wrong;
@@ -644,9 +718,18 @@ describe("an app that was a page", () => {
     here.frame.receive({ kept: [] });
     expect(session.state.unsaved).toBe(1);
     follow();
-    session.retry();
     await settled();
     expect([engine.values, session.values(), session.state.unsaved]).toEqual([[], [], 0]);
+  });
+
+  it("#6634: discarding returns the page to the last values the engine took", async () => {
+    const { page: here, session, follow } = await opened({}, { values: [["a", "1"]] });
+    here.frame.receive({ kept: [["a", "2"]] });
+    await settled();
+    follow(false);
+    here.frame.receive({ kept: [["a", "3"]] });
+    session.discard();
+    expect(session.values()).toEqual([["a", "2"]]);
   });
 
   it("#6634: any other app keeps nothing there", async () => {

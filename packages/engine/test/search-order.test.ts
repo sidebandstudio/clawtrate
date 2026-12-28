@@ -74,7 +74,7 @@ describe("#5362: the messages by when they were sent", () => {
     expect(version()).toBe(SEARCH_ORDER_MIGRATION - 1);
     expect(ids(path)).toEqual(["m-today", "m-week", "m-year"]);
     expect(version()).toBe(SCHEMA_VERSION);
-    expect(messages()).toEqual(kept);
+    expect(messages()).toEqual(kept.map((row) => ({ ...row, app_id: null })));
     // A page at a time, in the same order.
     const first = found(path, { limit: 2 });
     expect(first.hits.map(({ messageId }) => messageId)).toEqual(["m-today", "m-week"]);
@@ -109,7 +109,7 @@ describe("#5362: the messages by when they were sent", () => {
     expect(indexes()).toEqual([]);
     expect(ids(path)).toEqual(["m-today", "m-week", "m-year"]);
     expect([version(), indexes().length]).toEqual([SCHEMA_VERSION, 1]);
-    expect(messages()).toEqual(kept);
+    expect(messages()).toEqual(kept.map((row) => ({ ...row, app_id: null })));
   });
 
   it("#5362: a page of a search is read in that order, never by going through every message or sorting them", () => {

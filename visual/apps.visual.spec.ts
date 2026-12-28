@@ -83,7 +83,7 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
 test.describe("Apps, what isn't in", () => {
   test.use(contextFor(SIZES[0]!));
 
-  test("#6634: a set logged with no connection is held, and goes in once on Try again", async ({
+  test("#6634: a set logged offline goes in once on reconnect without a press", async ({
     page,
   }) => {
     await openFixture(page, ALONE("filled"));
@@ -94,14 +94,14 @@ test.describe("Apps, what isn't in", () => {
     await expect(surface(page).getByText("Not connected")).toBeVisible();
     await expect(reps).toHaveValue("3");
     await inside(page).getByRole("button", { name: "Log set" }).click();
-    const bar = page.getByRole("group", { name: "1 entry not saved" });
-    await expect(bar.getByRole("button", { name: "Try again" })).toBeDisabled();
+    const bar = page.getByRole("group", { name: "1 entry waiting" });
+    await expect(bar.getByText("Saves when you’re back online")).toBeVisible();
+    await expect(bar.getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(inside(page).getByRole("button", { name: "Not saved yet" })).toBeDisabled();
     await expect(page).toHaveScreenshot("app-held-dark-1440.png");
     expect(await sent(page)).toEqual([]);
 
     await connected(page, true);
-    await bar.getByRole("button", { name: "Try again" }).click();
     await expect(bar).toHaveCount(0);
     await expect(
       inside(page).getByRole("button", { name: "Remove Squat 102.5 kg × 3" }),
@@ -118,22 +118,23 @@ test.describe("Apps, what isn't in", () => {
     const item = inside(page).getByLabel("Item", { exact: true });
     await item.fill("Tea");
     await item.press("Enter");
-    await expect(page.getByRole("group", { name: "1 entry not saved" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "1 entry waiting" })).toBeVisible();
     await item.fill("Rice");
     await connected(page, true);
-    await page.getByRole("button", { name: "Try again" }).click();
     await expect(inside(page).getByRole("button", { name: "Add", exact: true })).toBeEnabled();
     await expect(item).toHaveValue("Rice");
   });
 
-  test("#6634: an entry from before a restart waits for the person, who can let it go", async ({
-    page,
-  }) => {
+  test("#6634: an entry that fails while connected offers retry and discard", async ({ page }) => {
     await openFixture(page, ALONE("unsaved"));
     const bar = page.getByRole("group", { name: "1 entry not saved" });
+    await expect(bar.getByRole("button", { name: "Try again" })).toBeEnabled();
     await bar.getByRole("button", { name: "Discard" }).click();
     await expect(bar).toHaveCount(0);
-    expect(await sent(page)).toEqual([]);
+    expect(await sent(page)).toMatchObject([
+      { type: "writeApp", writeId: "write-waiting" },
+      { type: "writeApp", writeId: "write-waiting" },
+    ]);
     expect(
       await page.evaluate(() => Object.keys(localStorage).filter((key) => /app-writes/.test(key))),
     ).toEqual([]);
@@ -150,13 +151,17 @@ test.describe("Apps, what isn't in", () => {
     }
     for (const tab of [page, other]) {
       await inside(tab).getByRole("button", { name: "Log set" }).click();
-      await expect(tab.getByRole("group", { name: "1 entry not saved" })).toBeVisible();
+      await expect(tab.getByRole("group", { name: "1 entry waiting" })).toBeVisible();
     }
     await page.getByRole("button", { name: "Discard" }).click();
     await other.close();
     await page.reload();
-    await page.getByRole("button", { name: "Discard" }).click();
-    await expect(page.getByRole("group", { name: "1 entry not saved" })).toHaveCount(0);
+    const waiting = page.getByRole("group", { name: "1 entry waiting" });
+    await expect(waiting).toBeVisible();
+    expect(await sent(page)).toEqual([]);
+    await connected(page, true);
+    await expect(waiting).toHaveCount(0);
+    await expect.poll(() => sent(page)).toMatchObject([{ type: "writeApp" }]);
   });
 
   test("#6634: a refused entry says why and Try again sends the set it kept", async ({ page }) => {
@@ -175,6 +180,59 @@ test.describe("Apps, what isn't in", () => {
     await expect(surface(page).getByRole("status")).toHaveText("The app didn’t load.");
     await surface(page).getByRole("button", { name: "Try again" }).click();
     await expect(inside(page).getByRole("button", { name: "Log set" })).toBeEnabled();
+  });
+
+  test("#6634: a failed version leaves the old page running and retries on request or reconnect", async ({
+    page,
+  }) => {
+    await openFixture(page, `${CHAT}&apps=chat`);
+    const log = inside(page).getByRole("button", { name: "Log set" });
+    await expect(log).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture: bridge } = window as unknown as {
+        clawtrateFixture: ClawtrateBridge & {
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      };
+      const invoke = bridge.invoke.bind(bridge);
+      let misses = 2;
+      bridge.invoke = (async (command: BridgeCommand) => {
+        if (command.type === "readAppSource" && command.n === 2) {
+          if (misses-- > 0) throw new Error("Unavailable");
+          return { n: 2, source: "<p>New workout</p>", collections: [] };
+        }
+        return invoke(command as never);
+      }) as ClawtrateBridge["invoke"];
+      bridge.setState((state) => ({
+        ...state,
+        apps: state.apps!.map((app) => ({ ...app, version: 2 })),
+      }));
+    });
+    const retry = surface(page).getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await log.click();
+    await expect(
+      inside(page).getByRole("button", { name: "Remove Squat 60 kg × 5" }),
+    ).toBeVisible();
+    await retry.click();
+    await expect(retry).toBeVisible();
+    await connected(page, false);
+    await expect(surface(page).getByText("Not connected")).toBeVisible();
+    await connected(page, true);
+    await expect(inside(page).getByText("New workout")).toBeVisible();
+    await expect(retry).toHaveCount(0);
+  });
+
+  test("#6634: discarding a saved page change puts the switch back too", async ({ page }) => {
+    await openFixture(page, ALONE("offline", "app-budget"));
+    const toggle = inside(page).getByRole("switch", { name: BUDGET.toggle });
+    await expect(toggle).toBeChecked();
+    await toggle.uncheck();
+    await surface(page).getByRole("button", { name: "Discard" }).click();
+    await expect(toggle).toBeChecked();
+    await expect(inside(page).locator("#left")).toHaveText(BUDGET.left.on);
+    await connected(page, true);
+    expect(await sent(page)).toEqual([]);
   });
 
   test("#6634: a version being tried takes entries on its own copy", async ({ page }) => {

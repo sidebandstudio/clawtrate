@@ -24,6 +24,7 @@ import {
 } from "../packages/agents/src/index.ts";
 import { startEngine, type Engine } from "../packages/engine/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { WORKOUT_COLLECTIONS, workoutsHtml } from "../tools/sample-apps.ts";
 
 /** What the scripts say, for the checks that look for it. */
 export const SAID = {
@@ -201,6 +202,37 @@ const work = (
  */
 function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
+  if (text === "Make a workout tracker")
+    return [
+      {
+        type: "tool",
+        id: "make-workouts",
+        tool: "make_app",
+        input: {
+          name: "Workouts",
+          icon: "dumbbell",
+          tint: "green",
+          collections: WORKOUT_COLLECTIONS,
+          html: workoutsHtml(),
+        },
+      },
+      { type: "say", pieces: ["Here’s your tracker."] },
+    ];
+  const app = /^> About the app "Workouts" \(id (\S+)\)\n\nCall it Add set$/.exec(text)?.[1];
+  if (app)
+    return [
+      {
+        type: "tool",
+        id: "revise-workouts",
+        tool: "revise_app",
+        input: {
+          app,
+          note: "Call it Add set.",
+          html: workoutsHtml().replaceAll("Log set", "Add set"),
+        },
+      },
+      { type: "say", pieces: ["You can try the new design now."] },
+    ];
   // "Routine tool <tool> <input as JSON>": the bot calls its routine tool with that input, then
   // says what the call read back, as an agent tells the person what it found.
   const routine = /^Routine tool (\w+) (\{.*\})$/.exec(text);

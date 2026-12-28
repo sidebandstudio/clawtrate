@@ -60,8 +60,8 @@ function storeOf(id: string) {
       for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
         next.set(prefix + entry.id, JSON.stringify(entry));
       try {
-        for (const [key, value] of next) if (seen.get(key) !== value) storage().setItem(key, value);
         for (const key of seen.keys()) if (!next.has(key)) storage().removeItem(key);
+        for (const [key, value] of next) if (seen.get(key) !== value) storage().setItem(key, value);
         seen = next;
         unsaved.delete(id);
       } catch {

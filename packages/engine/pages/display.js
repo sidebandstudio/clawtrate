@@ -205,6 +205,7 @@
   let lastHeight = 0;
   let sentBoxes = "";
   let lastWide = false;
+  let lastControls = false;
   let resizes = 0;
   let moving;
   let wasMoving = false;
@@ -217,13 +218,18 @@
     document.documentElement.style.overflowY = fills || full > 16000 ? "auto" : "";
     const height = Math.min(16000, Math.max(80, full));
     const wide = document.documentElement.scrollWidth > innerWidth + 1;
-    if ((height !== lastHeight && !fills) || lastWide !== wide || !ready) {
+    const controls = body.querySelector("button,input,select,textarea") !== null;
+    if (
+      (height !== lastHeight && !fills) ||
+      lastWide !== wide ||
+      lastControls !== controls ||
+      !ready
+    ) {
       if (++resizes > 45) return stop("Avoid viewport-relative or animated page heights.");
       lastWide = wide;
       lastHeight = height;
       ready = true;
-      // Whether a person can do something on it, so whether it can be saved as an app.
-      const controls = body.querySelector("button,input,select,textarea") !== null;
+      lastControls = controls;
       tell({ height, wide, controls });
     }
     // Every element's box, so the page can ask where anything is, whether it takes the pointer,
@@ -582,7 +588,14 @@
           "deltaMode",
         ])
           if (key in event) props[key] = event[key];
-        if (type === "input") edits.set(target, (edits.get(target) ?? 0) + 1);
+        if (type === "input") {
+          const edit = (edits.get(target) ?? 0) + 1;
+          edits.set(target, edit);
+          // Checking any other member in an older paint would uncheck the new selection.
+          if (target.type === "radio" && target.name)
+            for (const other of body.querySelectorAll('input[type="radio"]'))
+              if (other.name === target.name) edits.set(other, edit);
+        }
         worker.postMessage({
           type,
           id,
@@ -838,6 +851,10 @@
       }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
+      if (asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
+        nodes.get(msg.scrollIntoView)?.scrollIntoView();
+        measure();
+      }
       if (Array.isArray(msg.scrollTo)) {
         const [id, top, left] = msg.scrollTo;
         const el = nodes.get(id);
@@ -874,6 +891,9 @@
       else worker?.postMessage({ ping: true });
     }, 1000);
   }
+  document.addEventListener("visibilitychange", () => {
+    if (asApp && !document.hidden) worker?.postMessage({ ping: true });
+  });
   let started = false;
   window.addEventListener("message", (event) => {
     if (event.source !== parent || !event.data?.openPage) return;
