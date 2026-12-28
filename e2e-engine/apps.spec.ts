@@ -1,19 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { stopChild } from "../e2e/global-setup.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { openTask } from "./handed.ts";
+import { startScriptEngine } from "./script-engine.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 
 test("#6634: a saved app shares entries with its chat and keeps them through a redesign, Undo and an engine restart", async ({
   page,
-  context,
 }) => {
-  const run = engineRecord();
-  const dir = process.env.CLAWTRATE_E2E_STATIC!;
-  let host = await startEngineHost(run, dir);
+  const engine = await startScriptEngine();
   try {
-    const { url } = host;
+    const { url } = engine;
     const bot = await seedBot(url, "Pip", "full");
     const other = await seedBot(url, "June");
     await seedTask(url, bot, "Exercises");
@@ -89,13 +85,16 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await page.getByRole("button", { name: "Training", exact: true }).click();
     await expect(logged).toBeVisible();
 
-    await stopChild(host.child);
+    await engine.drop();
     await expect(view.getByText("Not connected")).toBeVisible();
-    host = await startEngineHost(run, dir, { port: Number(new URL(url).port) });
-    const next = new URL(host.url);
-    await context.addCookies([
-      { name: "clawtrate_access", value: next.searchParams.get("token")!, url: next.origin },
-    ]);
+    await inside.getByLabel("Reps", { exact: true }).fill("3");
+    await inside.getByRole("button", { name: "Add set" }).click();
+    const waiting = view.getByRole("group", { name: "1 entry waiting" });
+    await expect(waiting).toContainText("Saves when you’re back online");
+    await expect(waiting.getByRole("button")).toHaveText("Discard");
+    await engine.back();
+    await expect(waiting).toHaveCount(0);
+    await expect(inside.getByRole("button", { name: "Remove Squat 60 kg × 3" })).toBeVisible();
     await expect(pin).toHaveAttribute("aria-pressed", "true", { timeout: 30000 });
     await expect(logged).toBeVisible();
     await more("Training", "Who can use it…");
@@ -103,7 +102,7 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await access.getByRole("button", { name: "Close" }).click();
     await view.getByTestId("app-edit").click();
     await field.fill("Add a timer");
-    await seedCommand(host.url, (stamp, state) => ({
+    await seedCommand(url, (stamp, state) => ({
       type: "removeApp",
       appId: state.apps![0]!.id,
       stamp,
@@ -113,7 +112,6 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await page.getByRole("button", { name: "Remove app", exact: true }).click();
     await expect(field).toHaveValue("Add a timer");
   } finally {
-    await stopChild(host.child);
-    cleanUpEngine(run);
+    await engine.stop();
   }
 });
