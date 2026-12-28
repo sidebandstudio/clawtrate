@@ -129,6 +129,7 @@ import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
+import { usePlanStops } from "./plan-stops.ts";
 import { agentWord } from "./works-on-words.ts";
 import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
 import {
@@ -1030,31 +1031,9 @@ export function NewBot({
       : null;
   if (preset !== null && preset !== draft.account) choose(preset, true);
 
-  // Only the list scrolls to the chosen plan, and it stops with a whole row or heading at its top.
-  // `--plan-rest` is the room under the last plan that lets the end of the list stop so too.
+  // Only the plan list scrolls to the chosen plan.
   const options = useRef<HTMLDivElement>(null);
-  const chosenPlan = first ? firstPick : draft.account;
-  useLayoutEffect(() => {
-    const list = options.current?.querySelector<HTMLElement>('[data-testid="account-choices"]');
-    if (!list?.lastElementChild) return;
-    const height = list.clientHeight;
-    const start = list.getBoundingClientRect().top - list.scrollTop;
-    const at = (element: Element) => {
-      const { top, bottom } = element.getBoundingClientRect();
-      return { top: top - start, bottom: bottom - start };
-    };
-    const tops = [...list.querySelectorAll(".b-group, .b-choices > li")].map(
-      (each) => at(each).top,
-    );
-    /** Where the list stops with everything down to `bottom` in it. */
-    const stop = (bottom: number) => tops.find((top) => top >= bottom - height) ?? bottom - height;
-    const end = at(list.lastElementChild).bottom;
-    list.style.setProperty("--plan-rest", `${end <= height ? 0 : stop(end) + height - end}px`);
-    const row = list.querySelector('[aria-checked="true"]');
-    if (!row || end <= height) return;
-    const { top, bottom } = at(row);
-    if (top < list.scrollTop || bottom > list.scrollTop + height) list.scrollTop = stop(bottom);
-  }, [chosenPlan, step, ready, accounts.accounts]);
+  usePlanStops(options, first ? firstPick : draft.account, step, ready, accounts.accounts);
 
   // A choice counts only while the list as it stands shows it and its account can answer: one
   // the last read lost cannot be created on.

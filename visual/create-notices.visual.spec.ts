@@ -223,3 +223,62 @@ for (const size of [
         await pictureOnly(page).toHaveScreenshot(`bot-${kind}-ask-first-${size.name}.png`);
       });
   });
+
+test.describe("the plan list in a narrow window", () => {
+  test.use(contextFor({ name: "wide", width: 1280, height: 720 }));
+
+  test("#6764: a chosen plan stays in view as the window narrows, also one taller than the list", async ({
+    page,
+  }) => {
+    const dialog = await form(page, true);
+    /** Codex with a long plan and one after it. Called again, it is the same plans read again. */
+    const read = () =>
+      page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const [codex, ...rest] = state.accounts.accounts.filter(
+            ({ id }) => !["codex:long", "codex:next"].includes(id),
+          );
+          const plan = (id: string, title: string) => ({ ...codex!, id, title, label: title });
+          const long = plan("codex:long", "The plan for the spring catalogue ".repeat(8).trim());
+          const accounts = [codex!, long, plan("codex:next", "Next"), ...rest];
+          return { ...state, accounts: { ...state.accounts, accounts } };
+        });
+      });
+    await read();
+    const plans = dialog.getByTestId("account-choices");
+    const long = plans.locator('[data-value="codex:long"]');
+    const next = plans.locator('[data-value="codex:next"]');
+    /** How far the plan's top is from the list's, and whether all of it is in the list. */
+    const seen = async (plan: Locator) => {
+      const [list, row] = [(await plans.boundingBox())!, (await plan.boundingBox())!];
+      const top = row.y - list.y;
+      return {
+        atTop: Math.abs(top) <= 1,
+        whole: top >= -1 && top + row.height <= list.height + 1,
+        tall: row.height > list.height,
+      };
+    };
+    const narrow = { width: 480, height: 844 };
+    await long.click();
+    await expect(long).toBeChecked();
+    await page.setViewportSize(narrow);
+    await expect.poll(() => seen(long)).toEqual({ atTop: true, whole: false, tall: true });
+    await next.click();
+    await expect(next).toBeChecked();
+    await expect.poll(() => seen(next)).toMatchObject({ whole: true, tall: false });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect.poll(() => plans.evaluate((list) => list.scrollTop)).toBe(0);
+    await page.setViewportSize(narrow);
+    await expect.poll(() => seen(next)).toMatchObject({ whole: true, tall: false });
+    // The plans read again leave the list where the person scrolled it.
+    await plans.evaluate((list) => void (list.scrollTop = 0));
+    await settle(page);
+    await read();
+    await settle(page);
+    expect(await plans.evaluate((list) => list.scrollTop)).toBe(0);
+    await expect(next).toBeChecked();
+  });
+});

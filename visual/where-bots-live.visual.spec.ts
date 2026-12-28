@@ -433,7 +433,7 @@ for (const size of SIZES) {
       await expect(agentRow("copilot")).toContainText(
         "Needs a GitHub account with Copilot, free or paid.",
       );
-      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
       expect(await calls(page)).toEqual([]);
       await picture(page, `engine-first-run-setup-choices-dark-${size.name}.png`);
     });
