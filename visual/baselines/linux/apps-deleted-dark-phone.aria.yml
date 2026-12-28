@@ -2,6 +2,7 @@
 - main "Apps":
   - button "Back to bots"
   - heading "Apps" [level=1]
+  - button "Recently deleted"
   - button "New app"
   - status:
     - text: Deleted Workouts

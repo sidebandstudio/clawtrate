@@ -62,6 +62,7 @@
 - main "Apps":
   - button "Back to conversation"
   - heading "Apps" [level=1]
+  - button "Recently deleted"
   - button "New app"
   - status:
     - text: Deleted Workouts

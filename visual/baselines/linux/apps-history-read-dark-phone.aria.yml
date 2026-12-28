@@ -1,0 +1,121 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "More for Workouts"
+  - iframe
+  - status
+  - dialog "What changed":
+    - heading "What changed" [level=2]
+    - button "Back"
+    - heading "Nov 16" [level=3]
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - heading "Nov 14" [level=3]
+    - strong: Added Press
+    - text: You · 5:03 PM
+    - strong: Added Press
+    - text: You · 5:03 PM
+    - strong: Added Press
+    - text: You · 5:03 PM
+    - strong: Added Deadlift
+    - text: You · 5:03 PM
+    - strong: Added Deadlift
+    - text: You · 5:03 PM
+    - heading "Nov 12" [level=3]
+    - strong: Added Row
+    - text: You · 5:03 PM
+    - strong: Added Row
+    - text: You · 5:03 PM
+    - strong: Added Row
+    - text: You · 5:03 PM
+    - strong: Added Bench
+    - text: You · 5:03 PM
+    - strong: Added Bench
+    - text: You · 5:03 PM
+    - strong: Added Bench
+    - text: You · 5:03 PM
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - heading "Nov 9" [level=3]
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - heading "Nov 7" [level=3]
+    - strong: Added Press
+    - text: You · 5:02 PM
+    - strong: Added Press
+    - text: You · 5:02 PM
+    - strong: Added Press
+    - text: You · 5:02 PM
+    - strong: Added Deadlift
+    - text: You · 5:02 PM
+    - strong: Added Deadlift
+    - text: You · 5:02 PM
+    - heading "Nov 5" [level=3]
+    - strong: Added Row
+    - text: You · 5:02 PM
+    - strong: Added Row
+    - text: You · 5:02 PM
+    - strong: Added Row
+    - text: You · 5:02 PM
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - heading "Nov 2" [level=3]
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - heading "Oct 31" [level=3]
+    - strong: Added Press
+    - text: You · 6:02 PM
+    - strong: Added Press
+    - text: You · 6:02 PM
+    - strong: Added Press
+    - text: You · 6:02 PM
+    - strong: Added Deadlift
+    - text: You · 6:02 PM
+    - strong: Added Deadlift
+    - text: You · 6:02 PM
+    - heading "Oct 29" [level=3]
+    - strong: Added Row
+    - text: You · 6:02 PM
+    - strong: Added Row
+    - text: You · 6:02 PM
+    - strong: Added Row
+    - text: You · 6:02 PM
+    - button "Show earlier changes"
+- status

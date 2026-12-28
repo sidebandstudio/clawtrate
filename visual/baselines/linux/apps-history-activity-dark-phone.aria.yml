@@ -1,0 +1,171 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - status
+  - dialog "What changed":
+    - heading "What changed" [level=2]
+    - button "Back"
+    - heading "Nov 16" [level=3]
+    - strong: Removed Squat
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Changed Squat
+    - text: Pip · 5:03 PM
+    - button "Undo"
+    - heading "Nov 14" [level=3]
+    - strong: Added Press
+    - text: You · 5:03 PM
+    - strong: Added Press
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: You · 5:03 PM
+    - button "Undo"
+    - heading "Nov 12" [level=3]
+    - strong: Added Row
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:03 PM
+    - button "Undo"
+    - heading "Nov 9" [level=3]
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - heading "Nov 7" [level=3]
+    - strong: Added Press
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: You · 5:02 PM
+    - button "Undo"
+    - heading "Nov 5" [level=3]
+    - strong: Added Row
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - heading "Nov 2" [level=3]
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Bench
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - strong: Added Squat
+    - text: You · 5:02 PM
+    - button "Undo"
+    - heading "Oct 31" [level=3]
+    - strong: Added Press
+    - text: You · 6:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: You · 6:02 PM
+    - button "Undo"
+    - strong: Added Press
+    - text: You · 6:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: You · 6:02 PM
+    - button "Undo"
+    - strong: Added Deadlift
+    - text: You · 6:02 PM
+    - button "Undo"
+    - heading "Oct 29" [level=3]
+    - strong: Added Row
+    - text: You · 6:02 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: You · 6:02 PM
+    - button "Undo"
+    - strong: Added Row
+    - text: You · 6:02 PM
+    - button "Undo"
+    - button "Show earlier changes"
+- status
