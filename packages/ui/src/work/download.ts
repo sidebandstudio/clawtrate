@@ -3,37 +3,14 @@
 // process; a browser downloads. On the engine, the desktop app saves a file a
 // bot handed over by its ids alone, and reads its bytes itself.
 
-import {
-  appExportParts,
-  type AppExportFile,
-  type ClawtrateBridge,
-  type HandedSaveResult,
-} from "@clawtrate/core";
+import type { ClawtrateBridge, HandedSaveResult } from "@clawtrate/core";
 
 export type DownloadOutcome =
   | { ok: true; announcement: string }
   /** `busy`: the host is still saving this file from an earlier press; `announcement` says so, alone. */
   | { ok: false; announcement: string; detail: string | null; busy?: true };
 
-export async function downloadApp(
-  bridge: ClawtrateBridge,
-  file: AppExportFile,
-): Promise<DownloadOutcome | null> {
-  const { name, appId, stamp, collection } = file;
-  if (bridge.saveAppExport) return hostSave(name, () => bridge.saveAppExport!(file));
-  const pages = appExportParts(collection, (after) =>
-    bridge.invoke({ type: "exportApp", appId, stamp, ...(after !== undefined && { after }) }),
-  );
-  const parts: Blob[] = [];
-  for await (const page of pages) parts.push(new Blob([page]));
-  browserDownload(
-    name,
-    new Blob(parts, { type: collection === null ? "application/json" : "text/csv;charset=utf-8" }),
-  );
-  return { ok: true, announcement: `Downloaded ${name}` };
-}
-
-function browserDownload(name: string, blob: Blob): void {
+export function browserDownload(name: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -69,7 +46,7 @@ export function saveHandedFile(
 }
 
 /** How a save the host made ended, in words; null when its dialog was closed. */
-async function hostSave(
+export async function hostSave(
   name: string,
   save: () => Promise<HandedSaveResult>,
 ): Promise<DownloadOutcome | null> {

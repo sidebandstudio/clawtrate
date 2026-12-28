@@ -1,4 +1,5 @@
 import {
+  appExportParts,
   cleanFileName,
   type AppActivity,
   type AppActor,
@@ -11,7 +12,7 @@ import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
-import { downloadApp } from "../work/download.ts";
+import { browserDownload, hostSave } from "../work/download.ts";
 import { AppTile } from "./AppTile.tsx";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
@@ -107,7 +108,21 @@ export function AppHistory({
         collection ? `${app.name} - ${collection}.csv` : `${app.name}.json`,
       );
       setNotice("Exporting…");
-      const result = await downloadApp(bridge, { appId: app.id, stamp, name, collection });
+      const appId = app.id;
+      if (!bridge.saveAppExport) {
+        const pages = appExportParts(collection, (after) =>
+          bridge.invoke({ type: "exportApp", appId, stamp, ...(after !== undefined && { after }) }),
+        );
+        const parts: Blob[] = [];
+        for await (const page of pages) parts.push(new Blob([page]));
+        const type = collection === null ? "application/json" : "text/csv;charset=utf-8";
+        browserDownload(name, new Blob(parts, { type }));
+        setNotice(`Downloaded ${name}`);
+        return;
+      }
+      const result = await hostSave(name, () =>
+        bridge.saveAppExport!({ appId, stamp, name, collection }),
+      );
       if (result && !result.ok)
         throw new Error([result.announcement, result.detail].filter(Boolean).join(" "));
       setNotice(result?.announcement ?? "");
