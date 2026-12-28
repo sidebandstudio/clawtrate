@@ -3810,6 +3810,12 @@ export interface ShellTask extends Task {
    */
   waitsFor?: string;
   /**
+   * While a turn of it runs on the engine's own computer: the subscription that turn began on, where
+   * it finishes though its bot has moved since. `removed`: that one is gone, and was this agent's,
+   * by this name. Absent while none runs, and from an engine before it.
+   */
+  runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
+  /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.

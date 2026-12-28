@@ -2497,7 +2497,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await remove.click();
       const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Claude Code. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
+        "Marlow moves to Claude Code. If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
@@ -2878,7 +2878,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         name: "Remove Codex · Side project?",
       });
       await expect(ask).toHaveAccessibleDescription(
-        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
+        "If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);
