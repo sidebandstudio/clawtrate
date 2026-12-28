@@ -112,7 +112,7 @@ import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
-import { draftChangesOf, draftCopyOf, unsentWords } from "./unsent-words.ts";
+import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -1465,11 +1465,13 @@ async function startInterface(): Promise<void> {
     powerMonitor.on("shutdown", ending);
   }
   ipcMain.handle("clawtrate:draft-copy", async (event) => {
+    // The page asks as it starts, before its window is the app's.
+    await ready.promise;
     if (!fromAppPage(event)) throw new NotAvailable();
-    return { copy: await words.copy(), state: words.state() };
+    return words.copy();
   });
   ipcMain.on("clawtrate:drafts-are", (event, raw: unknown) => {
-    const all = fromAppPage(event) ? draftCopyOf(raw) : null;
+    const all = fromAppPage(event) ? allDraftsOf(raw) : null;
     if (all) words.replace(all);
   });
   ipcMain.on("clawtrate:drafts-changed", (event, raw: unknown, atOnce: unknown) => {

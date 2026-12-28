@@ -1021,9 +1021,10 @@ it.each([
     const change = (value: string, by: object = own) =>
       recorded.handlers.get("clawtrate:drafts-changed")!(
         by,
-        [{ name: "clawtrate.draft.engine:e1|t1", value, count: 1 }],
+        [{ name: "clawtrate.draft.engine:e1|t1", value }],
         false,
       );
+    recorded.handlers.get("clawtrate:drafts-are")!(own, { id: null, drafts: [], aside: false });
     change("Water the beds");
     // Another page has no say in it, and isn't told what is there.
     const other = { ...own, senderFrame: { ...own.senderFrame } };
@@ -1035,7 +1036,9 @@ it.each([
     const text = readFileSync(join(dataDir, "unsent-words", "words"), "utf8");
     expect(text).toContain("Water the beds");
     expect(text).not.toContain("Not the app's");
-    expect(await ask(own)).toMatchObject({ copy: { count: 1 }, state: { full: false } });
+    expect(await ask(own)).toMatchObject({
+      drafts: [["clawtrate.draft.engine:e1|t1", "Water the beds"]],
+    });
   },
 );
 
@@ -1502,6 +1505,11 @@ describe("Clawtrate links at startup", () => {
     const hello = vi.fn();
     const reply = recorded.handlers.get("clawtrate:hello")!({ sender: first.webContents });
     const answered = Promise.resolve(reply).then(hello);
+    // So does the second copy of unsent messages (#6853): the page asks for it first of all.
+    const copy = recorded.handlers.get("clawtrate:draft-copy")!({
+      sender: first.webContents,
+      senderFrame: first.webContents.mainFrame,
+    });
     emit("second-instance", {}, []);
     await Promise.resolve();
     expect(recorded.windows).toHaveLength(1);
@@ -1509,6 +1517,7 @@ describe("Clawtrate links at startup", () => {
     expect(recorded.calls).not.toContain("show");
     engineReady();
     await Promise.all([shown, answered]);
+    await expect(copy).resolves.toBeNull();
     expect(recorded.calls).toContain("show");
     expect(hello).toHaveBeenCalledWith(expect.objectContaining({ state: expect.any(Object) }));
     expect(fromPage(first)).toEqual(valid(1, "Early"));

@@ -3,24 +3,25 @@
 // Nothing is in them that isn't in that storage: a secret answer never is. Each is copied and given
 // back whole, whatever it says.
 
-/** One entry changed, null for gone. `count`: how many changes the page's storage has had by then. */
-export type DraftChange = { name: string; value: string | null; count: number };
-/** All of them, and the count they stand at. */
-export type DraftCopy = { drafts: [name: string, value: string][]; count: number };
-/**
- * `full`: the disk has no room for the copy. `stale`: the copy holds something that was sent,
- * emptied or deleted since, and could neither be written nor removed.
- */
-export type DraftCopyState = { full: boolean; stale: boolean };
+/** One entry as it is now, null for gone. */
+export type DraftChange = { name: string; value: string | null };
+/** All of them, under the id that the page's storage they are a copy of has too. */
+export type DraftCopy = { id: string; drafts: [name: string, value: string][] };
+/** `id`: the one the copy on the disk has. `full`: the disk has no room for what is newer. */
+export type DraftCopyState = { id: string | null; full: boolean };
 
 /** What the app's host does for its page. */
 export type DraftCopyHost = {
   /** The copy as it stands, null for none. */
-  draftCopy(): Promise<{ copy: DraftCopy | null; state: DraftCopyState }>;
-  /** The page has these and no others. */
-  draftsAre(all: DraftCopy): void;
+  draftCopy(): Promise<DraftCopy | null>;
+  /**
+   * The page has these and no others. Without an id they get a new one. `aside`: what is on the
+   * disk is put aside first, as the page couldn't take it.
+   */
+  draftsAre(all: { id: string | null; drafts: DraftCopy["drafts"]; aside: boolean }): void;
   /** All that one step of the page changed: a draft that moved is never told as gone alone. */
   draftsChanged(changes: DraftChange[], atOnce: boolean): void;
+  /** Hears the state once the page said what it has, and as it changes. */
   onDraftCopyState(listener: (state: DraftCopyState) => void): () => void;
 };
 

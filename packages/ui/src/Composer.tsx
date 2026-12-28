@@ -67,7 +67,7 @@ import {
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
-import { useDraftsUnkept } from "./draft-copy.ts";
+import { useDraftsFull } from "./draft-copy.ts";
 import {
   givenBack,
   HAND_TO_WORDS,
@@ -1098,7 +1098,7 @@ export function Composer({
     return home;
   }, []);
   const [text, setTextState] = useState(() => readDraft(draftKey));
-  const unkeptWords = useDraftsUnkept();
+  const diskFull = useDraftsFull();
   // The words in the box, for the words still being heard as it goes.
   const boxNow = useRef(text);
   useLayoutEffect(() => {
@@ -4437,9 +4437,9 @@ export function Composer({
             </p>
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
-          {unkeptWords && text !== "" && secret === null && (
+          {diskFull && text !== "" && secret === null && (
             <p className="attachments-note" role="status">
-              {unkeptNote(unkeptWords)}
+              {unkeptNote("full")}
             </p>
           )}
           {dictating.phase !== "off" && (
