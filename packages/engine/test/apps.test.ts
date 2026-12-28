@@ -126,6 +126,20 @@ describe("an app", () => {
     expect(s.get(appId).pinnedAt).toBeNull();
   });
 
+  it("#6634: an earlier confirmation cannot purge an app removed again with new entries", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.remove", { appId });
+    const removedAt = s.clock.now;
+    s.ok("app.restore", { appId });
+    s.add(appId, "new");
+    s.ok("app.remove", { appId });
+    expect(s.send("app.purge", { appId, removedAt }).status).toBe("refused");
+    expect(s.send("app.purge", { appId }).status).toBe("refused");
+    s.ok("app.restore", { appId });
+    expect(s.records(appId).records[0]!.id).toBe("new");
+  });
+
   it("#6634: comes back from its removal with all it had, until it is deleted for good", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -136,14 +150,16 @@ describe("an app", () => {
     for (const kind of ["app.get", "app.records", "app.source", "app.export", "app.activity"])
       expect(s.answer(kind, { appId })).toEqual({ refused: APP_GONE });
     expect(s.write(appId, add("b")).error).toBe(APP_GONE);
-    expect(s.read("apps.removed", {})).toMatchObject({ apps: [{ id: appId, removedAt }] });
+    expect(s.read("apps.removed", {})).toMatchObject({
+      apps: [{ id: appId, removedAt, purgedAt: removedAt + 30 * 86_400_000, recordCount: 1 }],
+    });
 
     s.ok("app.restore", { appId });
     expect(s.records(appId).records).toHaveLength(1);
     expect(s.send("app.purge", { appId }).error).toBe(APP_GONE);
 
     s.ok("app.remove", { appId });
-    s.ok("app.purge", { appId });
+    s.ok("app.purge", { appId, removedAt: s.clock.now });
     expect(s.read("apps.removed", {})).toEqual({ apps: [] });
     for (const table of ["app_versions", "app_records", "app_changes", "app_access"])
       expect(s.db.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([]);
@@ -161,8 +177,9 @@ describe("an app", () => {
     const made = () => s.send("app.make", { ...more, kind: "html", source: "<p>" }).error;
     expect(made()).toBe(APPS_FULL);
     s.ok("app.remove", { appId: first });
+    const removedAt = s.clock.now;
     expect(made()).toBe(APPS_FULL_REMOVED);
-    s.ok("app.purge", { appId: first });
+    s.ok("app.purge", { appId: first, removedAt });
     expect(made()).toBeNull();
   });
 });
@@ -698,6 +715,40 @@ describe("undo", () => {
     expect(s.activity(appId).changes.map(({ title }) => title)).toEqual(["Rest", "set", "Squat"]);
   });
 
+  it("#6634: activity names the leading values and shows the reverse change after Undo", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a", { weight: 100, reps: 5, done: false, side: "Left" });
+    s.write(appId, set("a", { weight: 102.5, done: true }, { weight: 100, done: false }));
+    s.ok("app.undo", { appId, change: 2 });
+    expect(s.activity(appId).changes).toMatchObject([
+      {
+        op: "update",
+        undoable: true,
+        fields: [
+          { label: "Weight", before: 102.5, value: 100 },
+          { label: "Done", before: true, value: false },
+        ],
+      },
+      {
+        op: "update",
+        undoable: false,
+        fields: [
+          { label: "Weight", before: 100, value: 102.5 },
+          { label: "Done", before: false, value: true },
+        ],
+      },
+      {
+        title: "Squat",
+        fields: [
+          { label: "Weight", value: 100 },
+          { label: "Reps", value: 5 },
+          { type: "yesno", value: false },
+        ],
+      },
+    ]);
+  });
+
   it("#6634: is offered in the activity only for the last change of an entry", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -826,7 +877,7 @@ describe("catching up", () => {
     expect(s.write(appId, add("a")).error).toBe(APP_ENTRY_REMOVED);
     s.add(s.make(), "a");
     s.ok("app.remove", { appId });
-    s.ok("app.purge", { appId });
+    s.ok("app.purge", { appId, removedAt: s.clock.now });
     expect(s.db.prepare("SELECT * FROM app_removed_records").all()).toEqual([]);
   });
 
@@ -979,7 +1030,11 @@ describe("a page kept as an app", () => {
 
     // Deleted for good, the page can be kept again.
     s.ok("app.remove", { appId });
-    s.ok("app.purge", { appId });
+    addPerson(s.db, "sam");
+    expect(s.read("apps.removed", {}, { viewer: { owner: false, person: "sam" } })).toMatchObject({
+      apps: [{ id: appId, readOnly: true }],
+    });
+    s.ok("app.purge", { appId, removedAt: s.clock.now });
     expect(file()).not.toHaveProperty("app");
     expect(s.send("app.save-page", page).error).toBeNull();
   });
@@ -989,9 +1044,10 @@ describe("a page kept as an app", () => {
     const page = { taskId: s.taskId, fileId: s.page(), source: "<p>" };
     const first = s.ok("app.save-page", page);
     s.ok("app.remove", { appId: first });
+    const removedAt = s.clock.now;
     const second = s.ok("app.save-page", page);
     const before = s.record().snapshot(s.taskId).sequence;
-    s.ok("app.purge", { appId: first });
+    s.ok("app.purge", { appId: first, removedAt });
     expect(s.record().eventsAfter(before, { taskId: s.taskId })).toEqual([]);
     expect(s.record().snapshot(s.taskId).messages.at(-1)!.file?.app).toBe(second);
     s.ok("app.remove", { appId: second });

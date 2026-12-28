@@ -1,0 +1,430 @@
+import {
+  appExportParts,
+  cleanFileName,
+  fitFileName,
+  type AppActivity,
+  type AppActor,
+  type AppDetail,
+  type GatewayStamp,
+  type RemovedApp,
+} from "@clawtrate/core";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { Confirm, Dialog } from "../bots/Dialog.tsx";
+import { clockTime, daysAgo, listDay } from "../format.ts";
+import { BackIcon, CloseIcon } from "../icons.tsx";
+import { browserDownload, hostSave } from "../work/download.ts";
+import { AppTile } from "./AppTile.tsx";
+import { activityValue, entryFacts } from "./words.ts";
+
+export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
+const who = (actor: AppActor) =>
+  actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");
+const verb = { add: "Added", update: "Changed", remove: "Removed" };
+const undone = { add: "Removed", update: "Reverted changes to", remove: "Restored" };
+
+export function AppHistory({
+  page,
+  unsaved,
+  appId,
+  stamp,
+  interactive,
+  manages,
+  phone,
+  version,
+  onPreview,
+  onClose,
+}: {
+  page: HistoryPage;
+  unsaved: number;
+  appId: string | null;
+  stamp: GatewayStamp;
+  interactive: boolean;
+  manages: boolean;
+  phone: boolean;
+  version: number | undefined;
+  onPreview: (n: number) => void;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const connected = useClawtrateSelector((state) => state.connection.status === "connected");
+  const [data, setData] = useState<AppDetail | AppActivity | RemovedApp[] | null>(null);
+  const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<{ change: number; message: string } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [purge, setPurge] = useState<RemovedApp | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const title = useRef<HTMLHeadingElement>(null);
+  const { gatewayId, target } = stamp;
+  const refresh = () => setAttempt((n) => n + 1);
+  useEffect(() => {
+    setData(null);
+    setPurge(null);
+    setRefusal(null);
+    if (!connected) {
+      setError("");
+      setNotice("");
+      return;
+    }
+    let here = true;
+    const stamp = { gatewayId, target };
+    const read =
+      appId === null
+        ? bridge.invoke({ type: "listRemovedApps", stamp })
+        : page === "What changed"
+          ? bridge.invoke({ type: "readAppActivity", appId, stamp })
+          : bridge.invoke({ type: "readApp", appId, stamp });
+    void read.then(
+      (result) => {
+        if (here) setData(result);
+      },
+      () => {
+        if (here) setError("Couldn’t load this list.");
+      },
+    );
+    return () => void (here = false);
+  }, [bridge, connected, gatewayId, target, page, appId, version, attempt]);
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+    } catch (failure) {
+      setNotice("");
+      setError(failure instanceof Error ? failure.message : String(failure));
+      title.current?.focus();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const recover = (app: RemovedApp, remove: boolean) =>
+    void run(async () => {
+      setPurge(null);
+      try {
+        await bridge.invoke(
+          remove
+            ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
+            : { type: "restoreApp", appId: app.id, stamp },
+        );
+        setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
+      } finally {
+        refresh();
+      }
+      requestAnimationFrame(() => title.current?.focus());
+    });
+  const save = (app: AppDetail, collection: string | null) =>
+    void run(async () => {
+      const stem = cleanFileName(app.name);
+      const name = fitFileName(collection ? `${stem} - ${collection}.csv` : `${stem}.json`);
+      setNotice("Exporting…");
+      const appId = app.id;
+      if (!bridge.saveAppExport) {
+        const pages = appExportParts(collection, (after) =>
+          bridge.invoke({ type: "exportApp", appId, stamp, ...(after !== undefined && { after }) }),
+        );
+        const parts: Blob[] = [];
+        for await (const page of pages) parts.push(new Blob([page]));
+        const type = collection === null ? "application/json" : "text/csv;charset=utf-8";
+        browserDownload(name, new Blob(parts, { type }));
+        setNotice(`Downloaded ${name}`);
+        return;
+      }
+      const result = await hostSave(name, () =>
+        bridge.saveAppExport!({ appId, stamp, name, collection }),
+      );
+      if (result && !result.ok)
+        throw new Error([result.announcement, result.detail].filter(Boolean).join(" "));
+      setNotice(result?.announcement ?? "");
+    });
+
+  const content = () => {
+    if (!connected)
+      return (
+        <p className="a-access-line" role="status">
+          Not connected
+        </p>
+      );
+    if (!data)
+      return error ? null : (
+        <p className="a-access-line" role="status">
+          Loading…
+        </p>
+      );
+    if (Array.isArray(data))
+      return data.length === 0 ? (
+        <p className="a-access-line">No recently deleted apps</p>
+      ) : (
+        data.map((app) => (
+          <div className="a-event" key={app.id}>
+            <AppTile icon={app.icon} tint={app.tint} />
+            <div id={`removed-${app.id}`}>
+              <strong>{app.name}</strong>
+              <span>Goes for good on {listDay(app.purgedAt)}</span>
+            </div>
+            {manages && !app.readOnly && (
+              <div className="a-recover">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={busy}
+                  aria-describedby={`removed-${app.id}`}
+                  onClick={() => recover(app, false)}
+                >
+                  Restore
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="quiet"
+                  data-tone="danger"
+                  data-size="sm"
+                  disabled={busy}
+                  aria-describedby={`removed-${app.id}`}
+                  onClick={() => setPurge(app)}
+                >
+                  Delete for good…
+                </button>
+              </div>
+            )}
+          </div>
+        ))
+      );
+    if ("changes" in data) {
+      const { changes, next } = data;
+      if (!changes.length) return <p className="a-access-line">No recent changes</p>;
+      return (
+        <>
+          {changes.map(({ change, at, by, op, title: entry, fields, undoable }, i) => (
+            <Fragment key={change}>
+              {(!i || daysAgo(at, changes[i - 1]!.at) !== 0) && <h3>{listDay(at)}</h3>}
+              <div className="a-event">
+                <div id={`change-${change}`} tabIndex={-1}>
+                  <strong>
+                    {verb[op]} {entry}
+                  </strong>
+                  {op === "update"
+                    ? fields.map(({ type, label, before, value }, index) => (
+                        <div className="a-facts" key={index}>
+                          {label}
+                          <span className="visually-hidden"> from </span>{" "}
+                          {activityValue(type, before!, value)}
+                          <span aria-hidden="true"> → </span>
+                          <span className="visually-hidden"> to </span>
+                          {activityValue(type, value, before)}
+                        </div>
+                      ))
+                    : fields.length > 0 && <div className="a-facts">{entryFacts(fields)}</div>}
+                  <span>
+                    {who(by)} · {clockTime(at)}
+                  </span>
+                  {refusal?.change === change && (
+                    <p className="form-error" role="alert">
+                      {refusal.message}
+                    </p>
+                  )}
+                </div>
+                {interactive && undoable && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    disabled={busy}
+                    aria-describedby={`change-${change}`}
+                    onClick={() =>
+                      void run(async () => {
+                        setRefusal(null);
+                        try {
+                          await bridge.invoke({
+                            type: "undoAppChange",
+                            appId: appId!,
+                            change,
+                            stamp,
+                          });
+                        } catch (failure) {
+                          const message =
+                            failure instanceof Error ? failure.message : String(failure);
+                          setRefusal({ change, message });
+                          const latest = await bridge
+                            .invoke({ type: "readAppActivity", appId: appId!, stamp })
+                            .catch(() => null);
+                          if (latest?.changes.some((row) => row.change === change)) setData(latest);
+                          requestAnimationFrame(() =>
+                            document.getElementById(`change-${change}`)?.focus(),
+                          );
+                          return;
+                        }
+                        setNotice(`${undone[op]} ${entry}`);
+                        refresh();
+                        title.current?.focus();
+                      })
+                    }
+                  >
+                    Undo
+                  </button>
+                )}
+              </div>
+            </Fragment>
+          ))}
+          {next !== null && (
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const more = await bridge.invoke({
+                    type: "readAppActivity",
+                    appId: appId!,
+                    before: next,
+                    stamp,
+                  });
+                  setData({ changes: [...changes, ...more.changes], next: more.next });
+                  requestAnimationFrame(() => {
+                    const first = more.changes[0];
+                    if (first) document.getElementById(`change-${first.change}`)?.focus();
+                    else title.current?.focus();
+                  });
+                })
+              }
+            >
+              Show earlier changes
+            </button>
+          )}
+        </>
+      );
+    }
+    if (page === "Export")
+      return (
+        <>
+          <div className="a-event">
+            <div>
+              <strong>{data.name}</strong>
+              <span>Whole app and entries</span>
+            </div>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={busy}
+              onClick={() => save(data, null)}
+            >
+              Save JSON
+            </button>
+          </div>
+          {data.collections.map(({ key, label }) => (
+            <div className="a-event" key={key}>
+              <strong id={`export-${key}`}>{label}</strong>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={busy}
+                aria-describedby={`export-${key}`}
+                onClick={() => save(data, key)}
+              >
+                Save CSV
+              </button>
+            </div>
+          ))}
+        </>
+      );
+    const used = data.versions.filter((v) => v.state === "used");
+    return (
+      <>
+        {used.map(({ n, note, madeAt, madeBy, current }) => (
+          <div className="a-event" key={n}>
+            <div id={`design-${n}`}>
+              <strong>{note || (n === 1 ? "Original design" : `Design ${n}`)}</strong>
+              <span>
+                {who(madeBy)} · {listDay(madeAt)}, {clockTime(madeAt)}
+              </span>
+            </div>
+            {current ? (
+              <span>Current</span>
+            ) : (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                aria-describedby={`design-${n}`}
+                onClick={() => onPreview(n)}
+              >
+                Preview
+              </button>
+            )}
+          </div>
+        ))}
+        {used.length < 2 && <p className="a-access-line">No other designs yet</p>}
+      </>
+    );
+  };
+  return (
+    <>
+      <Dialog kind="create" labelledBy="a-history-title" onClose={onClose} testId="app-history">
+        <div className="b-sheet a-history">
+          <header className="b-head">
+            <h2 ref={title} id="a-history-title" tabIndex={-1}>
+              {page}
+            </h2>
+            <button
+              type="button"
+              className={phone ? "icon-button b-back" : "icon-button b-close"}
+              data-variant="quiet"
+              aria-label={phone ? "Back" : "Close"}
+              onClick={onClose}
+            >
+              {phone ? <BackIcon /> : <CloseIcon />}
+            </button>
+          </header>
+          <div className="b-body">
+            {connected && error && (
+              <div className="a-event" role="alert">
+                <p className="form-error">{error}</p>
+                {!data && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    onClick={() => {
+                      title.current?.focus();
+                      setError("");
+                      refresh();
+                    }}
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+            {connected && !error && notice && (
+              <p className="a-access-line" role="status">
+                {notice}
+              </p>
+            )}
+            {page === "Export" && unsaved > 0 && (
+              <p className="a-access-line" role="status">
+                {unsaved === 1
+                  ? "1 change on this device isn’t saved yet, so it won’t be in the file."
+                  : `${unsaved} changes on this device aren’t saved yet, so they won’t be in the file.`}
+              </p>
+            )}
+            {content()}
+          </div>
+        </div>
+      </Dialog>
+      {purge && manages && connected && (
+        <Confirm
+          title={`Delete “${purge.name}” for good?`}
+          text={`The app and its ${purge.recordCount.toLocaleString()} ${purge.recordCount === 1 ? "entry" : "entries"} will be lost. This can’t be undone.`}
+          action="Delete for good"
+          onCancel={() => setPurge(null)}
+          onAction={() => recover(purge, true)}
+        />
+      )}
+    </>
+  );
+}

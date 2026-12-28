@@ -1134,6 +1134,46 @@ test.describe("bot teams, one size", () => {
     }
   });
 
+  test("#6595: with Ask me first turned off, the keyboard reaches Work on its own, which asks and is canceled", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "asks");
+    // Pip's agent can't ask where it runs.
+    await page.evaluate(() => {
+      type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const agent = state.accounts.bindings.find((each) => each.botId === "pip")!.provider;
+        const accounts = state.accounts.accounts.map((each) =>
+          each.provider === agent ? { ...each, asksNotYet: true as const } : each,
+        );
+        return { ...state, accounts: { ...state.accounts, accounts } };
+      });
+    });
+    const choice = settings.getByTestId("lead-permission");
+    const ask = choice.getByRole("radio", { name: "Ask me first" });
+    const own = choice.getByRole("radio", { name: "Work on its own" });
+    await expect(ask).toBeDisabled();
+    await expect(ask).toBeChecked();
+    await settings.getByTestId("edit-team").focus();
+    const inChoice = () => choice.evaluate((node) => node.contains(document.activeElement));
+    for (let presses = 0; presses < 12 && !(await inChoice()); presses++)
+      await page.keyboard.press("Tab");
+    await expect(own).toBeFocused();
+    const question = page.getByRole("alertdialog", { name: "Let Pip work on its own?" });
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await expect(own).toBeFocused();
+    await expect(question).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toHaveCount(0);
+    await expect(own).toBeFocused();
+    await expect(own).not.toBeChecked();
+    await expect(ask).toBeChecked();
+  });
+
   test("#4322: an engine that keeps no teams lists no Bot teams page", async ({ page }) => {
     await openFixture(page, ENGINE, "dark");
     await page.keyboard.press("ControlOrMeta+,");

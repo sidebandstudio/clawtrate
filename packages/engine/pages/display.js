@@ -274,6 +274,14 @@
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
+    // On iPhone the keyboard can cover the field before the frame resizes.
+    const field = document.activeElement;
+    if (
+      fills &&
+      field?.matches("input,textarea") &&
+      field.getBoundingClientRect().bottom > innerHeight
+    )
+      field.scrollIntoView({ block: "center" });
     worker?.postMessage({ width: innerWidth, height: innerHeight });
     measure();
   });
@@ -762,11 +770,12 @@
     asApp = typeof data.app === "object" && data.app !== null;
     fills = data.fills === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
-    // they have to show. A rule of the page's own wins.
+    // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
+    // over the foot of the place (`--inset-bottom`, from the host).
     if (fills) {
       const fill = document.createElement("style");
       fill.textContent =
-        ":where(body,#root>:only-child,#root>style:first-child+:last-child){min-height:100vh}";
+        "html{padding-bottom:var(--inset-bottom,0)}:where(body,#root>:only-child,#root>style:first-child+:last-child){min-height:calc(100vh - var(--inset-bottom,0px))}";
       document.head.prepend(fill);
     }
     // A previously sent HTML file can be a fragment with no document shell.

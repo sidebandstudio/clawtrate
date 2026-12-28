@@ -49,17 +49,28 @@ import {
   shownHome,
   type ChosenNote,
 } from "./run.ts";
-import { BRING_WORDS as W, countsWords, homeName, leftGroups } from "./words.ts";
+import { BRING_WORDS as W, countsWords, homeName, leftGroups, notReadOf } from "./words.ts";
 import "../setup/first-run.css";
 import "./bring.css";
 
-/** A bot's line in the list: what it holds, or, brought over before, what is new since. */
+/**
+ * A bot's line in the list: what it holds, or, brought over before, what is new since; then what of
+ * it can't be read, on every look until it can.
+ */
 export function chooseLine(bot: ImportBotPreview, anyBefore: boolean): string {
-  const counts = countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
-  if (!bot.before) return anyBefore ? [W.isNew, counts].filter(Boolean).join(" · ") : counts;
-  const since = bot.new;
-  if (since === undefined || !tickedAtFirst(bot)) return `${W.alreadyHere} · ${W.nothingNew}`;
-  return since.chats > 0 ? `${W.alreadyHere} · ${W.newChats(since.chats)}` : W.alreadyHere;
+  const unread = bot.left.filesUnreadable ?? 0;
+  const parts = bot.before
+    ? [
+        W.alreadyHere,
+        tickedAtFirst(bot)
+          ? bot.new!.chats > 0 && W.newChats(bot.new!.chats)
+          : unread === 0 && W.nothingNew,
+      ]
+    : [
+        anyBefore && W.isNew,
+        countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills }),
+      ];
+  return [...parts, unread > 0 && W.cantBeRead(unread)].filter(Boolean).join(" · ");
 }
 
 /** The press: how many bots go over, or only what is new when one was brought before. */
@@ -797,7 +808,7 @@ function Landed({
   run: BringRun;
   bots: readonly Bot[];
   onOpen: (botId: string) => void;
-  /** Chooses again for one bot that wasn't made, alone. */
+  /** Chooses again for one bot that wasn't made, or came without a file, alone. */
   onTryAgain: (source: string) => void;
   onLeft: () => void;
   onUndo: () => void;
@@ -848,8 +859,15 @@ function Landed({
             const botId = ids.get(bot.source)!;
             const unconfirmed = unsure.includes(bot.source);
             const openable = !unconfirmed;
+            const result = counted.find((each) => each.source === bot.source);
+            const unread = result === undefined || run.undoing ? 0 : notReadOf(result.left);
             return (
-              <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
+              <li
+                key={bot.source}
+                className="fr-row bring-row"
+                data-not-read={unread > 0 && !owesUndo(run) ? "" : undefined}
+                data-testid="bring-here"
+              >
                 <Face listed={bot} bot={bots.find((each) => each.id === botId)} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
@@ -860,7 +878,19 @@ function Landed({
                         : W.removalUnconfirmed
                       : cameLine(run, bot.source, bot)}
                   </p>
+                  {unread > 0 && !owesUndo(run) && <p className="fr-line">{W.notRead(unread)}</p>}
                 </div>
+                {unread > 0 && !owesUndo(run) && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    aria-label={`${W.tryAgain}, ${bot.name}`}
+                    onClick={() => onTryAgain(bot.source)}
+                  >
+                    {W.tryAgain}
+                  </button>
+                )}
                 {!run.undoing && openable && (
                   <button
                     type="button"
@@ -998,8 +1028,8 @@ function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
 
 export type View =
   | { at: "sources"; removed?: string }
-  /** `only`: the one bot ticked, chosen for again. */
-  | { at: "choose"; home: string; only?: string }
+  /** `only`: the one bot ticked, chosen for again, once a new look gives another home than `was`. */
+  | { at: "choose"; home: string; only?: string; was?: FoundHome | undefined }
   | { at: "left" }
   | { at: "items" };
 
@@ -1055,8 +1085,19 @@ export function BringBotsOver({
   // What Undo removed, said under the sources' title until the sheet closes.
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
   const { run } = over;
-  const choosing =
+  const named =
     view.at === "choose" ? found.homes.find((home) => home.id === view.home) : undefined;
+  // Trying again for one bot waits for a new look, which one that failed isn't: the list from before
+  // the import would call a bot new that is here by now.
+  const waits =
+    view.at === "choose" &&
+    view.only !== undefined &&
+    (found.status === "looking" || named === view.was);
+  const choosing = waits ? undefined : named;
+  const showHome = (home: string) => {
+    if (waits && home === view.home) onAgain();
+    else setView({ at: "choose", home });
+  };
   // A run under way, or ended and not closed, is what the sheet shows.
   const ended = run !== null && runEnded(run);
   const landed = run === null ? 0 : botIds(run).size;
@@ -1117,7 +1158,8 @@ export function BringBotsOver({
         }}
         onTryAgain={(source) => {
           // The others are here: only this one is ticked, to be chosen for anew and brought over.
-          setView({ at: "choose", home: run.home, only: source });
+          const was = found.homes.find((home) => home.id === run.home);
+          setView({ at: "choose", home: run.home, only: source, was });
           over.clear();
           onAgain();
         }}
@@ -1167,18 +1209,18 @@ export function BringBotsOver({
         ready={found.status === "ready" && found.failed !== true}
         failed={found.failed === true}
         removed={removed}
-        onChoose={(home) => setView({ at: "choose", home: home.id })}
+        onChoose={(home) => showHome(home.id)}
         onAgain={onAgain}
         folderNote={folderNote}
         onChooseFolder={
           onChooseFolder &&
           (() =>
             void onChooseFolder().then((home) => {
-              if (home !== null) setView({ at: "choose", home });
+              if (home !== null) showHome(home);
             }))
         }
         onTypeFolder={onTypeFolder}
-        onFolderHome={(home) => setView({ at: "choose", home })}
+        onFolderHome={showHome}
       />
     );
   }

@@ -2,12 +2,7 @@
 // Queued, with no note, until its own turn starts; then Working, then Completed. Drawn from the
 // engine client's fold of the task's events. Every name and text is invented.
 
-import {
-  initialConnectionState,
-  type Bot,
-  type ClawtrateBridge,
-  type Transcript,
-} from "@clawtrate/core";
+import { initialConnectionState, initialState, type Bot, type Transcript } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -141,7 +136,7 @@ function row(transcript: Transcript, connected = true) {
       : createElement(ReceivedCardView, { message: incoming!, run });
   const markup = renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge: {} as ClawtrateBridge,
+      bridge: { getState: () => initialState, subscribe: () => () => {} } as never,
       children: createElement(CardEnvContext.Provider, { value: env, children: card }),
     }),
   );

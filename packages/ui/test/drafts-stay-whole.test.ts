@@ -52,6 +52,26 @@ const arrive = (window: Window) => window.followDraft(SCOPE, ENGINE, STAND_IN, L
 /** What the arrived chat's box shows as it is drawn. */
 const shown = (window: Window) => window.readDraft(window.draftHome(TO));
 
+it("#6634: settling two messages for different apps keeps the words without either tag", async () => {
+  const window = await openWindow();
+  const place = { gatewayId: ENGINE, taskKey: LISTED };
+  for (const app of ["garden", "workouts"])
+    window.keepTakenBack(SCOPE, place, { id: app }, { text: app, app, attachments: [] });
+  expect(shown(window)).toBe("workouts\n\ngarden");
+  expect(window.readDraftApp(TO)).toBe("");
+});
+
+it("#6634: an app tag kept only in memory follows the words to the listed chat", async () => {
+  const window = await openWindow();
+  window.writeDraft(FROM, "Add a chart");
+  room = used();
+  window.writeDraftApp(FROM, "garden");
+  room = Infinity;
+  arrive(window);
+  expect(shown(window)).toBe("Add a chart");
+  expect(window.readDraftApp(TO)).toBe("garden");
+});
+
 describe("#3877: a new bot's draft with two windows open", () => {
   it("#3877: the words of both windows are one draft, the shown one first, and clearing it brings neither back", async () => {
     const [a, b] = [await openWindow(), await openWindow()];
