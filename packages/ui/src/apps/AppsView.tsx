@@ -2,6 +2,7 @@
 import {
   gatewayStamp,
   listedBots,
+  type AppDetail,
   type AppSummary,
   type Bot,
   type ClawtrateState,
@@ -77,19 +78,16 @@ export function AppsView({
   const bridge = useBridge();
   const [announcer, announce] = useAnnouncer();
   const runner = useActionRunner(announce);
-  const [menu, setMenu] = useState<{
-    app: string;
-    trigger: HTMLElement;
-    left: number;
-    top: number;
-  } | null>(null);
-  const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [access, setAccess] = useState<string | null>(null);
-  const [look, setLook] = useState<string | null>(null);
-  const [history, setHistory] = useState<HistoryPage | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const [action, setAction] = useState<
+    | { kind: "history"; page: HistoryPage; app: string | null }
+    | { kind: "menu"; app: string; trigger: HTMLElement; left: number; top: number }
+    | { kind: "access" | "look" | "delete"; app: string; trigger: HTMLElement }
+    | null
+  >(null);
   const [making, setMaking] = useState(false);
-  // What was typed for a new app stays when its sheet is closed.
+  // Closing the sheet keeps the draft with the bot it was meant for.
+  const [chosen, setChosen] = useState<string | null>(null);
   const [asked, setAsked] = useState("");
   const [query, setQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -114,7 +112,7 @@ export function AppsView({
   }, [nav.app]);
 
   useEffect(() => {
-    setHistory(null);
+    setAction(null);
     setPreview(null);
     if (nav.app && !app) heading.current?.focus();
   }, [nav.app, app?.id]);
@@ -129,14 +127,41 @@ export function AppsView({
       });
       announce(each.pinnedAt === null ? `Pinned ${each.name}` : `Unpinned ${each.name}`);
     });
-  const remove = async (each: AppSummary, returnTo: HTMLElement) => {
-    const records = await bridge.invoke({ type: "readApp", appId: each.id, stamp }).then(
-      (detail) => (detail.values === undefined ? detail.recordCount : ("page" as const)),
-      () => null,
+  const selected = action && all.find((each) => each.id === action.app);
+  if (state.apps && action?.app && !selected) setAction(null);
+  const history = action?.kind === "history" ? action.page : null;
+  const menu = action?.kind === "menu" ? action : null;
+  const deleting = action?.kind === "delete" ? selected : null;
+  const [detail, setDetail] = useState<AppDetail | null>();
+  const { gatewayId, target } = stamp;
+  const deletingId = deleting?.id;
+  useEffect(() => {
+    if (!deletingId) {
+      setDetail(undefined);
+      return;
+    }
+    let shown = true;
+    bridge.invoke({ type: "readApp", appId: deletingId, stamp: { gatewayId, target } }).then(
+      (next) => {
+        if (shown) setDetail(next);
+      },
+      () => {
+        if (shown) setDetail(null);
+      },
     );
-    setDialog({
+    return () => void (shown = false);
+  }, [bridge, deletingId, deleting?.changed, gatewayId, target]);
+
+  const remove = (each: AppSummary, returnTo: HTMLElement): DialogSpec => {
+    const count =
+      detail?.changed !== each.changed
+        ? null
+        : detail.values === undefined
+          ? detail.recordCount
+          : "page";
+    return {
       title: deleteTitle(each.name),
-      body: <p>{deleteBody(records)}</p>,
+      body: <p>{deleteBody(count)}</p>,
       confirm: { label: "Delete", tone: "danger" },
       returnTo,
       onConfirm: async () => {
@@ -157,7 +182,7 @@ export function AppsView({
           },
         });
       },
-    });
+    };
   };
 
   const entries = (each: AppSummary, trigger: HTMLElement): MenuEntry[] => {
@@ -168,10 +193,13 @@ export function AppsView({
       ...(tone && { tone }),
       onSelect: () => {
         trigger.focus();
-        setMenu(null);
+        setAction(null);
         act();
       },
     });
+    const show = (kind: "access" | "look" | "delete") => () =>
+      setAction({ kind, app: each.id, trigger });
+    const past = (page: HistoryPage) => () => setAction({ kind: "history", app: each.id, page });
     const open = app !== null;
     return [
       ...(interactive && (!open || narrow)
@@ -179,36 +207,32 @@ export function AppsView({
         : []),
       ...(open
         ? [
-            item("Designs…", <PaletteIcon />, () => setHistory("Designs")),
-            item("What changed…", <HistoryIcon />, () => setHistory("What changed")),
-            item("Export…", <DownloadIcon />, () => setHistory("Export")),
+            item("Designs…", <PaletteIcon />, past("Designs")),
+            item("What changed…", <HistoryIcon />, past("What changed")),
+            item("Export…", <DownloadIcon />, past("Export")),
           ]
         : []),
-      ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, () => setLook(each.id))] : []),
+      ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, show("look"))] : []),
       ...(open ? [] : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
       ...(manages
         ? [
-            ...(open
-              ? [item(`${APP_WORDS.access}…`, <PeopleIcon />, () => setAccess(each.id))]
-              : []),
-            item("Delete…", <TrashIcon />, () => void remove(each, trigger), "danger"),
+            ...(open ? [item(`${APP_WORDS.access}…`, <PeopleIcon />, show("access"))] : []),
+            item("Delete…", <TrashIcon />, show("delete"), "danger"),
           ]
         : []),
     ];
   };
   const openMenu = (each: AppSummary, trigger: HTMLElement, at?: MouseEvent) => {
-    if (menu && !at) return setMenu(null);
+    if (menu && !at) return setAction(null);
     const rect = trigger.getBoundingClientRect();
-    setMenu({
+    setAction({
+      kind: "menu",
       app: each.id,
       trigger,
       left: at ? at.clientX : rect.right - 220,
       top: at ? at.clientY : rect.bottom + 6,
     });
   };
-  const ofMenu = menu && all.find((each) => each.id === menu.app);
-  const ofLook = look && all.find((each) => each.id === look);
-  const ofAccess = access && all.find((each) => each.id === access);
 
   const back = nav.app === null ? onClose : () => onNav(APPS_HOME);
   const backLabel =
@@ -232,7 +256,6 @@ export function AppsView({
   const loading = state.apps === undefined;
   const [hasRemoved, setHasRemoved] = useState(false);
   const deletedButton = useRef<HTMLButtonElement>(null);
-  const { gatewayId, target } = stamp;
   useEffect(() => {
     if (nav.app || history || !state.apps || state.connection.status !== "connected") return;
     let here = true;
@@ -255,7 +278,7 @@ export function AppsView({
       data-variant="quiet"
       onClick={() => {
         runner.dismiss();
-        setHistory("Recently deleted");
+        setAction({ kind: "history", app: null, page: "Recently deleted" });
       }}
     >
       <TrashIcon /> Recently deleted
@@ -267,7 +290,15 @@ export function AppsView({
       className="button"
       data-variant="primary"
       data-testid="new-app"
-      onClick={() => setMaking(true)}
+      onClick={() => {
+        setChosen(
+          chosen ??
+            makers.find((bot) => bot.id === openBot)?.id ??
+            makers.find((bot) => bot.isDefault)?.id ??
+            makers[0]!.id,
+        );
+        setMaking(true);
+      }}
     >
       <PlusIcon />
       {NEW_APP.title}
@@ -390,17 +421,17 @@ export function AppsView({
     >
       {page}
       {announcer}
-      {menu && ofMenu && (
+      {menu && selected && (
         <Menu
-          label={ofMenu.name}
+          label={selected.name}
           className="rail-menu r-menu"
           style={{ left: menu.left, top: menu.top }}
           trigger={menu.trigger}
-          entries={entries(ofMenu, menu.trigger)}
+          entries={entries(selected, menu.trigger)}
           fitWindow
           onClose={(refocus) => {
             if (refocus) menu.trigger.focus();
-            setMenu(null);
+            setAction(null);
           }}
         />
       )}
@@ -414,38 +445,44 @@ export function AppsView({
           manages={manages}
           phone={phone}
           onPreview={(n) => {
-            setHistory(null);
+            setAction(null);
             setPreview(n);
           }}
-          onClose={() => setHistory(null)}
+          onClose={() => setAction(null)}
         />
       )}
-      {dialog && <RailDialog spec={dialog} onClose={() => setDialog(null)} />}
-      {ofAccess && (
+      {action?.kind === "delete" && deleting && detail !== undefined && (
+        <RailDialog spec={remove(deleting, action.trigger)} onClose={() => setAction(null)} />
+      )}
+      {action?.kind === "access" && selected && (
         <AppAccessSheet
-          app={ofAccess}
+          app={selected}
           bots={state.bots}
           stamp={stamp}
-          onClose={() => setAccess(null)}
+          onClose={() => setAction(null)}
         />
       )}
-      {ofLook && (
+      {action?.kind === "look" && selected && (
         <AppLookSheet
-          app={ofLook}
-          onSave={(next) => bridge.invoke({ type: "renameApp", appId: ofLook.id, ...next, stamp })}
-          onClose={() => setLook(null)}
+          app={selected}
+          onSave={(next) =>
+            bridge.invoke({ type: "renameApp", appId: selected.id, ...next, stamp })
+          }
+          onClose={() => setAction(null)}
         />
       )}
-      {making && makers.length > 0 && (
+      {making && chosen !== null && (
         <NewApp
           bots={makers}
-          first={openBot}
+          chosen={chosen}
+          onChoose={setChosen}
           asked={asked}
           onAsked={setAsked}
           onClose={() => setMaking(false)}
           onMade={(botId, key) => {
             setMaking(false);
             setAsked("");
+            setChosen(null);
             onMade(botId, key);
           }}
         />

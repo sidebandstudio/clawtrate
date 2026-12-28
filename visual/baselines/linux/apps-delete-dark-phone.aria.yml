@@ -24,6 +24,6 @@
 - button "Cancel"
 - dialog "Delete “Workouts”?":
   - heading "Delete “Workouts”?" [level=2]
-  - paragraph: Its 196 records go for good after 30 days.
+  - paragraph: Its 196 entries go for good after 30 days.
   - button "Cancel"
   - button "Delete"

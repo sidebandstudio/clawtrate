@@ -29,6 +29,8 @@ export const APP_WORDS = {
 export const NEW_APP = {
   title: "New app",
   bot: "Bot",
+  choose: "Choose a bot",
+  unavailable: "That bot isn’t available. Choose another bot.",
   field: "What should it do?",
   hint: "Keep track of…",
   start: "Start",
@@ -52,18 +54,18 @@ export const NEW_APP = {
 export const newAppRequest = (what: string) => `Make me an app: ${what.trim()}`;
 
 export const deleteTitle = (name: string) => `Delete “${name}”?`;
-/** `records`: null when their number couldn't be read. */
-export const deleteBody = (records: number | "page" | null) =>
+/** `entries`: null when their number couldn't be read. */
+export const deleteBody = (entries: number | "page" | null) =>
   `${
-    records === "page"
+    entries === "page"
       ? "What you set on this page goes"
-      : records === null
+      : entries === null
         ? "What you keep in it goes"
-        : records === 0
-          ? "It holds no records. It goes"
-          : records === 1
-            ? "Its 1 record goes"
-            : `Its ${records.toLocaleString("en-US")} records go`
+        : entries === 0
+          ? "It holds no entries. It goes"
+          : entries === 1
+            ? "Its 1 entry goes"
+            : `Its ${entries.toLocaleString("en-US")} entries go`
   } for good after 30 days.`;
 
 export function activityValue(type: AppFieldType, value: AppValue): string {

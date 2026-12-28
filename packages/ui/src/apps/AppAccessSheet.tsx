@@ -30,6 +30,7 @@ export function AppAccessSheet({
   const bridge = useBridge();
   const connected = useClawtrateSelector((state) => state.connection.status === "connected");
   const [levels, setLevels] = useState<Record<string, Level> | null>(null);
+  const [saving, setSaving] = useState<string[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const { gatewayId, target } = stamp;
@@ -55,10 +56,16 @@ export function AppAccessSheet({
   }, [bridge, app.id, app.updatedAt, connected, gatewayId, target, tries]);
   const choose = async (botId: string, level: Level) => {
     setFailed(null);
+    setSaving((ids) => [...ids, botId]);
     try {
       await bridge.invoke({ type: "setAppAccess", appId: app.id, botId, level, stamp });
+      // A read started before this save can still have the previous choice.
+      setLevels((now) => now && { ...now, [botId]: level });
+      setTries((n) => n + 1);
     } catch (failure) {
       setFailed(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSaving((ids) => ids.filter((id) => id !== botId));
     }
   };
   const own = bots.find((bot) => bot.id === app.botId);
@@ -115,6 +122,7 @@ export function AppAccessSheet({
                       label={bot.name}
                       labelShown={false}
                       value={levels[bot.id] ?? "none"}
+                      disabled={saving.includes(bot.id)}
                       choices={LEVELS}
                       onChoose={(level) => void choose(bot.id, level as Level)}
                     />

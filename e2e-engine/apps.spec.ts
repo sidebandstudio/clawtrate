@@ -81,7 +81,7 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await access.getByRole("button", { name: "Close" }).click();
     await more("Training", "Delete…");
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("1 record");
+    await expect(dialog).toContainText("1 entry");
     await dialog.getByRole("button", { name: "Delete" }).click();
     await view.getByRole("button", { name: "Undo" }).click();
     await page.getByRole("button", { name: "Training", exact: true }).click();
