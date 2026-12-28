@@ -857,6 +857,11 @@ export interface FilesForRoutine {
   uses: ChatFile[];
   choose: { name: string; files: ChatFile[]; more?: number }[];
   more?: number;
+  /**
+   * Those of these files and the ones the read names that may hold what was read of a Google account,
+   * where the bot can't run with that on what it runs on now, and `why`, as a run there would say.
+   */
+  held?: { why: string; files: string[] };
 }
 
 /** `task.exchange` answers at most this many messages a page, and this many when none is asked. */

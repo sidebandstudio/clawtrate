@@ -96,6 +96,25 @@ test.describe("1440", () => {
     expect(await sent(page, "createRoutine")).toEqual(["file-delivery"]);
   });
 
+  test("#6571: a file its bot can't run with says why beside it, until it is removed", async ({
+    page,
+  }) => {
+    await newRoutine(page, "Send the total of Invoice.pdf.");
+    const why =
+      "This bot may have seen your Gmail, so it can't run on Free One. Choose another model.";
+    await expect(files(page).getByText(why)).toHaveCount(1);
+    await save(page).click();
+    await expect(files(page)).toBeFocused();
+    await expect(files(page)).toHaveAccessibleDescription(why);
+    await expect(files(page).getByText(why)).toHaveCount(1);
+    expect(await sent(page, "createRoutine")).toBeNull();
+    await files(page).getByRole("button", { name: "Remove Invoice.pdf" }).click();
+    await expect(files(page).getByText(why)).toHaveCount(0);
+    await save(page).click();
+    await expect(editor(page)).toHaveCount(0);
+    expect(await sent(page, "createRoutine")).toEqual([]);
+  });
+
   test("#6571: a routine whose file is gone names it once, with one way to choose it again", async ({
     page,
   }) => {

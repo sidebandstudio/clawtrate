@@ -663,13 +663,14 @@ const lostFilesOf = (given: unknown, newId: () => string): RoutineFile[] =>
 /**
  * A check-in from a command's payload, made by `by`; one with a `source` is the import's. Only the
  * engine says who made one: `checkin.create` is a person's, or the import's when the import
- * commits it, and a bot's own comes from its tool.
+ * commits it, and a bot's own comes from its tool, which says the chat it `runsIn`, if one.
  */
 export function createCheckIn(
   state: StateView,
   command: Command,
   newId: () => string,
   by: "person" | "bot",
+  runsIn: string | null = null,
 ): Decision {
   const { payload, at } = command;
   const botId = text(payload, "botId");
@@ -717,7 +718,10 @@ export function createCheckIn(
   const files =
     payload.files === undefined
       ? undefined
-      : chosenFiles(state, botId, payload.files, newId, { from: command.from });
+      : chosenFiles(state, botId, payload.files, newId, {
+          from: command.from,
+          runsIn: chat ?? runsIn,
+        });
   if (files !== undefined && "refused" in files) return files;
   if (files?.files.length && chat !== null && state.teamDestination(chat) !== undefined)
     return { refused: NO_TEAM_FILES };
@@ -861,6 +865,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
         : chosenFiles(state, checkIn.botId, command.payload.files, newId, {
             from: command.from,
             current: checkIn.files,
+            runsIn: target === "one-task" ? checkIn.taskId : null,
           });
     if (chosen !== undefined && "refused" in chosen) return chosen;
     // A team's routine takes no file: not in place of a missing one either. It can only let one go.

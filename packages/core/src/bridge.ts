@@ -1086,8 +1086,19 @@ export type BridgeCommand =
    * by the draft's key, against `input`. Refused when any other gateway answers.
    */
   | { type: "checkRoutineCreate"; key: string; input: RoutineFields; stamp: GatewayStamp }
-  /** The files of the chat `key` that a routine's instruction names, before it is saved; reads only. */
-  | { type: "readRoutineFiles"; key: string; text: string; stamp: GatewayStamp }
+  /**
+   * The files of the chat `key` that a routine's instruction names, before it is saved; reads only.
+   * `files`: the ids chosen for it so far, to be told if its bot can't run with one; `routineId`: the
+   * routine they are for, when it is already made.
+   */
+  | {
+      type: "readRoutineFiles";
+      key: string;
+      text: string;
+      files?: string[];
+      routineId?: string;
+      stamp: GatewayStamp;
+    }
   /** A file the host holds, sent up for a routine: the save that names it keeps it. */
   | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
@@ -4331,6 +4342,12 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
   };
 }
 
+function routineFileIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_ROUTINE_FILES)
+    throw new Error("invalid routine files");
+  return value.map((each) => id(each, "file id"));
+}
+
 function routineFiles(value: unknown): RoutineFile[] {
   if (!Array.isArray(value) || value.length > MAX_ROUTINE_FILES)
     throw new Error("invalid routine files");
@@ -4540,6 +4557,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readRoutineFiles",
         key: sessionKey(command.key),
         text: shortText(command.text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction"),
+        ...(command.files === undefined ? {} : { files: routineFileIds(command.files) }),
+        ...(command.routineId === undefined
+          ? {}
+          : { routineId: id(command.routineId, "routine id") }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "addRoutineFile":

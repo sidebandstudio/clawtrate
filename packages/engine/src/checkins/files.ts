@@ -4,6 +4,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { statSync } from "node:fs";
 import { shownName } from "../bots/index.ts";
+import { googleStartRefused, passGoogleRead } from "../connections/google-models.ts";
 import { isTheirs, routinePerson, writesIn } from "../devices/writes.ts";
 import { FILE_NOT_HERE, waitsFor } from "../tools/put.ts";
 import { servedType } from "../tools/send-file.ts";
@@ -13,6 +14,7 @@ import {
   MAX_MESSAGE_FILES,
   MAX_TASK_FILE_BYTES,
   type ChatFile,
+  type FilesForRoutine,
   type RoutineFile,
 } from "../wire/frames.ts";
 
@@ -105,6 +107,25 @@ export const routineFileView = (db: DatabaseSync): RoutineFileView => ({
   chatFiles: (taskId) => chatFiles(db, taskId),
 });
 
+/**
+ * Those of the files `ids` from a chat, or another routine, that may have seen a Google account, and
+ * why the bot, on what it runs on now, can't have them (`googleStartRefused`); undefined when it can.
+ * `runsIn`: the one chat the routine runs in, if it has one.
+ */
+export function heldFiles(
+  state: StateView,
+  botId: string,
+  ids: readonly string[],
+  runsIn: string | null = null,
+): FilesForRoutine["held"] {
+  const files = ids.filter((id) => {
+    const from = state.storedFile(id)?.taskId ?? state.keptFile(id)?.checkInId;
+    return from !== undefined && state.googleReadIn(from).length > 0;
+  });
+  const why = files.length === 0 ? undefined : googleStartRefused(state, botId, runsIn);
+  return why === undefined ? undefined : { why, files };
+}
+
 /** Files of one name in a chat that aren't the same file. */
 export interface SameName<T> {
   name: string;
@@ -159,21 +180,26 @@ export function namedFiles<T extends { name: string }>(
  * (`current`), one of another routine of the bot's, one sent in a chat of the bot's, or one put there
  * for a routine (`forRoutine`). One that waits for a message, or went back to a draft with one taken
  * back since it was chosen, stays there: it is named, to be chosen again. With a team, the chat or the routine must be the sender's own. A chat from
- * Slack or Discord gives none, as no routine runs there. `drops` lets go of what was put for this alone.
+ * Slack or Discord gives none, as no routine runs there. Nor is one the bot couldn't run with taken
+ * (`heldFiles`, with `runsIn`). `drops` lets go of what was put for this alone.
  */
 export function chosenFiles(
   state: StateView,
   botId: string,
   ids: unknown,
   newId: () => string,
-  sender: { from?: From | undefined; current?: readonly RoutineFile[] | undefined } = {},
+  sender: {
+    from?: From | undefined;
+    current?: readonly RoutineFile[] | undefined;
+    runsIn?: string | null | undefined;
+  } = {},
 ): { files: Chosen[]; drops: NewEvent[] } | { refused: string } {
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string"))
     return { refused: "A routine's files are named by their ids." };
   if (ids.length > MAX_MESSAGE_FILES)
     return { refused: `A routine keeps at most ${MAX_MESSAGE_FILES} files.` };
   if (new Set(ids).size !== ids.length) return { refused: "A file is named twice." };
-  const { from, current = [] } = sender;
+  const { from, current = [], runsIn } = sender;
   const person = from?.person ?? null;
   const writer = { owner: from?.owner === true, person };
   // The engine's own command, a bot's, has no sender: its caller holds it to the task it is in.
@@ -212,7 +238,9 @@ export function chosenFiles(
   }
   if (bytes > MAX_TASK_FILE_BYTES)
     return { refused: `A routine's files are at most ${MAX_TASK_FILE_BYTES / 1024 / 1024} MB.` };
-  return { files, drops };
+  const chosen = files.flatMap(({ id, from: source }) => (id === source ? [] : [source]));
+  const held = heldFiles(state, botId, chosen, runsIn);
+  return held === undefined ? { files, drops } : { refused: held.why };
 }
 
 const goneBack = (name: string): string =>
@@ -247,7 +275,10 @@ export function newlyLost(files: readonly KeptFile[], path: (hash: string) => st
   return files.filter((file) => !file.lost && gone(file)).map((file) => file.id);
 }
 
-/** What an event says of a routine's files, kept: those it has from now on, and those found gone. */
+/**
+ * What an event says of a routine's files, kept: those it has from now on, and those found gone. What
+ * was read of a Google account where a file is from counts as read in the routine, for good.
+ */
 export function keepFiles(db: DatabaseSync, checkInId: string, payload: Payload, at: number): void {
   const { files, lostFiles, lost } = payload as {
     files?: Chosen[];
@@ -264,6 +295,7 @@ export function keepFiles(db: DatabaseSync, checkInId: string, payload: Payload,
         db.prepare("SELECT * FROM check_in_files WHERE id = ?").get(from) ??
         db.prepare("SELECT * FROM files WHERE id = ?").get(from);
       if (row === undefined) throw new Error("A routine keeps no such file");
+      passGoogleRead(db, row.task_id ?? row.check_in_id, checkInId);
       return [id, row, id === from ? (row.from_id as string | null) : from] as const;
     });
     db.prepare("DELETE FROM check_in_files WHERE check_in_id = ?").run(checkInId);

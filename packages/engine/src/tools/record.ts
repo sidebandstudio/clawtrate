@@ -961,7 +961,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (unsure !== undefined) return { refused: whichFile(unsure, lineZone(schedule)) };
     const files = [...new Set([...named.uses.map(({ id }) => id), ...ids])];
     const payload = { botId: bot.id, name, text: body, schedule, target, files };
-    const created = createCheckIn(state, { ...command, payload }, newId, "bot");
+    const runsIn = target === "one-task" ? task.id : null;
+    const created = createCheckIn(state, { ...command, payload }, newId, "bot", runsIn);
     if ("refused" in created) return created;
     const made = created.events[0]?.payload.checkIn as CheckIn;
     const checkIn = {

@@ -3,18 +3,20 @@ import { headSequence, prunedThrough } from "../log.ts";
 import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
-import type { Payload, Reader } from "../types.ts";
+import { chatPerson, routinePerson } from "../devices/writes.ts";
+import type { Payload, Reader, StateView } from "../types.ts";
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
   type ChatFile,
   type FilesForRoutine,
   FILES_TO_CHOOSE_MAX,
+  MAX_MESSAGE_FILES,
   NAMED_FILES_MAX,
   SAME_NAME_MAX,
   routineRunReason,
 } from "../wire/frames.ts";
 import { CHECKIN_TEXT_MAX_BYTES } from "./commands.ts";
-import { chatFiles, namedFiles, type KnownFile } from "./files.ts";
+import { chatFiles, heldFiles, namedFiles, type KnownFile } from "./files.ts";
 import {
   REMOVED_KEEP_MS,
   toRun,
@@ -130,15 +132,27 @@ function withTurns<T extends CheckInRun>(
   }));
 }
 
+/** Whether the file is of the same bot and person as the chat, which is the asker's own. */
+function givenAlike(state: StateView, fileId: string, taskId: string): boolean {
+  const from = state.storedFile(fileId)?.taskId;
+  const routine = state.keptFile(fileId)?.checkInId ?? "";
+  const made = state.checkIn(routine) ?? state.removedCheckIn(routine);
+  const of = from === undefined ? made : state.task(from);
+  if (of === undefined || of.botId !== state.task(taskId)?.botId) return false;
+  const person = from === undefined ? routinePerson(state, of) : chatPerson(state, from);
+  return !state.team() || person === chatPerson(state, taskId);
+}
+
 const inChat = ({ hash: _, ...file }: KnownFile): ChatFile => file;
 
 export const CHECKIN_READERS: Record<string, Reader> = {
   /**
    * The files of the chat `taskId` that a routine saying `text` would be given, and those it could
    * be: the person confirms them, and `checkin.create` names them by id. None of a chat from Slack
-   * or Discord.
+   * or Discord. `held` also looks at `files`, those chosen so far, for the routine `checkInId` or a
+   * new one.
    */
-  "checkin.files"(db, payload) {
+  "checkin.files"(db, payload, state) {
     const taskId = text(payload, "taskId");
     const words = payload.text ?? "";
     if (taskId === undefined || typeof words !== "string") return { refused: "Bad read." };
@@ -160,6 +174,14 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     }
     const more = uses.length + choose.length - value.uses.length - value.choose.length;
     if (more > 0) value.more = more;
+    const asked = Array.isArray(payload.files) ? payload.files.slice(0, MAX_MESSAGE_FILES) : [];
+    const given = asked.map(String).filter((id) => givenAlike(state, id, taskId));
+    const shown = [...value.uses, ...value.choose.flatMap((each) => each.files)];
+    const ids = new Set([...shown.map(({ id }) => id), ...given]);
+    const routine = state.checkIn(text(payload, "checkInId") ?? "");
+    const runsIn = routine?.target === "one-task" ? routine.taskId : null;
+    const held = heldFiles(state, state.task(taskId)!.botId, [...ids], runsIn);
+    if (held !== undefined) value.held = held;
     return { value };
   },
 

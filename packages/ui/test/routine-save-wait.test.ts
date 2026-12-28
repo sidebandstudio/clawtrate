@@ -5,6 +5,7 @@ import {
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
+  type RoutineFile,
   type RoutineFilesNamed,
   type Task,
 } from "@clawtrate/core";
@@ -76,14 +77,19 @@ function stateOf(over: Partial<ClawtrateState["connection"]> = {}): ClawtrateSta
 }
 
 /** The editor with a draft the person edited, whose files are looked at until `answer`. */
-async function opened(saved?: object, chats: { open?: Task; main?: Task } = {}) {
+async function opened(
+  saved?: object,
+  chats: { open?: Task; main?: Task; files?: RoutineFile[] } = {},
+) {
   const looks: ((found: RoutineFilesNamed) => void)[] = [];
   const looked: string[] = [];
+  const asked: unknown[] = [];
   const created = vi.fn();
   const closed = vi.fn();
   const invoke = (command: { type: string; input?: unknown; key?: string }) => {
     if (command.type === "readRoutineFiles") {
       looked.push(command.key!);
+      asked.push(command);
       return new Promise((resolve) => looks.push(resolve as never));
     }
     if (command.type === "createRoutine") {
@@ -101,7 +107,10 @@ async function opened(saved?: object, chats: { open?: Task; main?: Task } = {}) 
     send: invoke,
     invoke,
   } as unknown as ClawtrateBridge;
-  const from = { ...newDraft("otto", [], 0), name: "Stock", text: "Count the delivery." };
+  const from = {
+    ...{ ...newDraft("otto", [], 0), name: "Stock", text: "Count the delivery." },
+    ...(chats.files && { files: chats.files }),
+  };
   const element = () =>
     createElement(BridgeProvider, {
       bridge,
@@ -142,7 +151,15 @@ async function opened(saved?: object, chats: { open?: Task; main?: Task } = {}) 
   if (chats.main === undefined) expect(looks).toHaveLength(1);
   const files = () => made.root.findAll((each) => each.props["data-testid"] === "files").length;
   return {
-    ...{ press, type, pause, answer, created, closed, looks, looked, files },
+    ...{ press, type, pause, answer, created, closed, looks, looked, asked, files },
+    /** How often the sentence is drawn. */
+    times: (said: string) =>
+      made.root.findAll((each) => each.type === "p" && words(each) === said).length,
+    runsOn: (model: string) =>
+      act(() => {
+        state = { ...state, bots: [{ ...bot, model }] };
+        made.update(element());
+      }),
     reconnect: (over: Partial<ClawtrateState["connection"]>) =>
       act(() => {
         state = stateOf(over);
@@ -223,6 +240,37 @@ it("#6571: a save refused for a file that left the chat looks again, and only a 
   await e.press("Create routine");
   expect(e.created).toHaveBeenCalledTimes(2);
   expect(e.created.mock.calls[1]![0]).not.toHaveProperty("files");
+});
+
+const HELD = "Otto may have seen your Gmail, so it can't run on Free One. Choose another model.";
+const chosen = { id: "f-1", name: "Delivery.xlsx", type: "", size: 5 };
+
+it("#6571: a file the bot can't run with is said once as it is chosen, and no save goes until it is out", async () => {
+  const e = await opened();
+  const found = { uses: [{ ...chosen, at: 1, by: "person" as const }], choose: [] };
+  await e.answer({ ...found, held: { why: HELD, files: ["f-1"] } });
+  expect(e.times(HELD)).toBe(1);
+  await e.press("Create routine");
+  expect([e.created.mock.calls.length, e.times(HELD)]).toEqual([0, 1]);
+  await e.press("Remove");
+  expect(e.times(HELD)).toBe(0);
+  await e.press("Create routine");
+  expect(e.created).toHaveBeenCalledTimes(1);
+  expect(e.created.mock.calls[0]![0]).not.toHaveProperty("files");
+});
+
+it("#6571: a duplicate's file is asked about too, and again once its bot runs on something else", async () => {
+  const e = await opened(undefined, { files: [chosen] });
+  expect(e.asked[0]).toMatchObject({ files: ["f-1"] });
+  await e.answer({ ...NOTHING, held: { why: HELD, files: ["f-1"] } });
+  expect(e.times(HELD)).toBe(1);
+  await e.runsOn("paid");
+  await e.pause();
+  expect(e.looks).toHaveLength(2);
+  await e.answer();
+  expect(e.times(HELD)).toBe(0);
+  await e.press("Create routine");
+  expect(e.created.mock.calls[0]![0]).toMatchObject({ files: [{ id: "f-1" }] });
 });
 
 it("#6571: files come from a chat the person may write in, never one that is someone else's", async () => {

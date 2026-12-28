@@ -33,14 +33,25 @@ const asFile = ({ id, name, type, size }: RoutineChatFile): RoutineFile => ({
 /**
  * What an instruction names in the chat `chat`, read once the person stops typing; the last answer
  * stays until the next. `settled`: the answer is for these words. Nothing is read with no `chat`.
- * `again` reads it once more, as after a save the engine refused for a file no longer there.
+ * `again` reads it once more, as after a save the engine refused for a file no longer there. `chosen`:
+ * the ids of the files newly chosen for the routine `routineId`, asked about too, and `on`, what its bot
+ * runs on, which changes the answer.
  */
-export function useNamedFiles(chat: string | null, text: string, stamp: GatewayStamp) {
+export function useNamedFiles(
+  chat: string | null,
+  text: string,
+  stamp: GatewayStamp,
+  { chosen, routineId, on }: { chosen: string[]; routineId: string | null; on: string },
+) {
   const bridge = useBridge();
-  const asked = chat === null || !text.trim() ? null : text;
+  const files = chosen.slice(0, MAX_ROUTINE_FILES);
+  const asked =
+    chat === null || (!text.trim() && files.length === 0)
+      ? null
+      : JSON.stringify([text, files, routineId, on]);
   const [answer, setAnswer] = useState<{
     chat: string;
-    text: string;
+    asked: string;
     look: number;
     found: RoutineFilesNamed | null;
   } | null>(null);
@@ -49,11 +60,16 @@ export function useNamedFiles(chat: string | null, text: string, stamp: GatewayS
     if (chat === null || asked === null) return;
     let live = true;
     const settle = (found: RoutineFilesNamed | null) => {
-      if (live) setAnswer({ chat, text: asked, look, found });
+      if (live) setAnswer({ chat, asked, look, found });
+    };
+    const read = {
+      ...({ type: "readRoutineFiles", key: chat, text, stamp } as const),
+      ...(files.length > 0 && { files }),
+      ...(routineId !== null && { routineId }),
     };
     const timer = setTimeout(
       () =>
-        void bridge.invoke({ type: "readRoutineFiles", key: chat, text: asked, stamp }).then(
+        void bridge.invoke(read).then(
           (found) => settle(found),
           () => settle(null),
         ),
@@ -63,37 +79,39 @@ export function useNamedFiles(chat: string | null, text: string, stamp: GatewayS
       live = false;
       clearTimeout(timer);
     };
-    // `stamp` is made each render; the editor closes when what it names changes.
+    // `asked` holds what is read. `stamp` is made each render; the editor closes when what it names changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat, asked, look, bridge]);
   const current = asked !== null && answer?.chat === chat ? answer : null;
   return {
     found: current?.found ?? NONE,
     failed: current !== null && current.found === null,
-    settled: asked === null || (current?.text === asked && current.look === look),
+    settled: asked === null || (current?.asked === asked && current.look === look),
     again: useCallback(() => setLook((each) => each + 1), []),
   };
 }
 
 /**
  * The files a save of the draft would keep, `files`, and what it can't yet: names in the chat only
- * the person can tell apart. A name the draft has a file of already, or was told to leave out, is
+ * the person can tell apart, and `held`, why its bot can't run with one of them. A name the draft has a file of already, or was told to leave out, is
  * not looked at again.
  */
 export function draftFiles(draft: Pick<Draft, "files" | "without">, found: RoutineFilesNamed) {
   const own = draft.files ?? [];
   const settled = new Set([...own.map((file) => nameKey(file.name)), ...(draft.without ?? [])]);
   const open = ({ name }: { name: string }) => !settled.has(nameKey(name));
+  const files = [...own, ...found.uses.filter(open).map(asFile)];
   return {
-    files: [...own, ...found.uses.filter(open).map(asFile)],
+    files,
     choose: found.choose.filter(open),
     more: found.more ?? 0,
+    held: files.some(({ id }) => found.held?.files.includes(id)) ? found.held?.why : undefined,
   };
 }
 
 /** What of the files stops a save, before any request; `asNew`: it makes a routine. */
 export function filesProblem(
-  { files, choose, more }: ReturnType<typeof draftFiles>,
+  { files, choose, more, held }: ReturnType<typeof draftFiles>,
   asNew: boolean,
 ): string | undefined {
   if (choose[0]) return `Choose which ${choose[0].name} to use.`;
@@ -101,6 +119,7 @@ export function filesProblem(
   const lost = asNew ? files.find((file) => file.lost) : undefined;
   if (lost) return `Choose ${lost.name} again, or remove it.`;
   if (more > 0) return ROUTINE_FILES.more(more);
+  if (held !== undefined) return held;
   return files.length > MAX_ROUTINE_FILES
     ? `A routine keeps at most ${MAX_ROUTINE_FILES} files. Remove ${files.length - MAX_ROUTINE_FILES}.`
     : undefined;
@@ -156,7 +175,8 @@ export function Files({
       live.current = false;
     };
   }, []);
-  const { files, choose } = draftFiles(draft, found);
+  const { files, choose, held } = draftFiles(draft, found);
+  const described = [held && "e-files-held", error && "e-files-error"].filter(Boolean).join(" ");
 
   const pick = (lost: string | null) => {
     replaces.current = lost;
@@ -215,7 +235,7 @@ export function Files({
       className="r-field r-files"
       role="group"
       aria-labelledby="e-files"
-      {...(error ? { "aria-describedby": "e-files-error" } : {})}
+      {...(described ? { "aria-describedby": described } : {})}
       tabIndex={-1}
       data-field="files"
       data-testid="files"
@@ -270,6 +290,11 @@ export function Files({
               </li>
             ))}
           </ul>
+        )}
+        {held && (
+          <p className="r-error" id="e-files-held">
+            {held}
+          </p>
         )}
         {!readOnly &&
           choose.map(({ name, files: same, more }) => (

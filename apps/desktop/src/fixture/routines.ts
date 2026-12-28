@@ -259,10 +259,21 @@ function chatFilesNamed(now: number, text: string): RoutineFilesNamed {
     file("file-plan-2", "Plan.pdf", 82_000, 20),
     file("file-plan-1", "Plan.pdf", 91_000, 180),
   ];
+  // One from a chat that read Gmail, for a bot on a model that can't have it.
+  const held = text.includes("Invoice.pdf");
   return {
-    uses: text.includes("Delivery.xlsx")
-      ? [file("file-delivery", "Delivery.xlsx", 23_400, 90)]
-      : [],
+    uses: [
+      ...(text.includes("Delivery.xlsx")
+        ? [file("file-delivery", "Delivery.xlsx", 23_400, 90)]
+        : []),
+      ...(held ? [file("file-invoice", "Invoice.pdf", 48_000, 20)] : []),
+    ],
+    ...(held && {
+      held: {
+        why: "This bot may have seen your Gmail, so it can't run on Free One. Choose another model.",
+        files: ["file-invoice"],
+      },
+    }),
     choose: text.includes("Plan.pdf") ? [{ name: "Plan.pdf", files: plans }] : [],
   };
 }

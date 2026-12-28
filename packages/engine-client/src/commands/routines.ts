@@ -947,7 +947,8 @@ export const ROUTINE_COMMANDS = {
   async readRoutineFiles(command, { client }) {
     heldTo(client, command.stamp);
     if (!keepsFiles(client)) return { uses: [], choose: [] };
-    const read = { taskId: command.key, text: command.text };
+    const { key: taskId, text, files, routineId } = command;
+    const read = { taskId, text, files, ...(routineId !== undefined && { checkInId: routineId }) };
     return (await client.readNow("checkin.files", read)) as RoutineFilesNamed;
   },
   async addRoutineFile(command, viewer) {

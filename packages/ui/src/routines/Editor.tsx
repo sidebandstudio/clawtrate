@@ -254,10 +254,17 @@ export function Editor({
   const noFiles = kept !== undefined && inTeamChat(state, kept);
   const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
   const named = useNamedFiles(
+    fileChat,
     // An instruction left as it was adds nothing to a routine that is already made.
-    mode.mode === "new" || draft.text !== original?.text ? fileChat : null,
-    draft.text,
+    mode.mode === "new" || draft.text !== original?.text ? draft.text : "",
     stamp,
+    {
+      chosen: (draft.files ?? [])
+        .map((file) => file.id)
+        .filter((each) => !original?.files?.some((file) => file.id === each)),
+      routineId: id,
+      on: JSON.stringify([bot?.model, bot?.google]),
+    },
   );
   const files = draftFiles(draft, named.found);
   const filesShown = JSON.stringify([files, named.failed]);
@@ -271,7 +278,15 @@ export function Editor({
     return { ...problems(draft, at), ...(file === undefined ? {} : { files: file }) };
   };
   const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, mode.mode === "new");
-  const filesError = errors.files ?? (pressed === "look" ? ROUTINE_FILES.look : undefined);
+  // Why its bot can't run with a file is said with the files as it is chosen, and only there.
+  const filesError =
+    errors.files === undefined
+      ? pressed === "look" && files.held === undefined
+        ? ROUTINE_FILES.look
+        : undefined
+      : errors.files === files.held
+        ? undefined
+        : errors.files;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
