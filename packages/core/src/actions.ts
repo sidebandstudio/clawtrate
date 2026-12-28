@@ -36,6 +36,7 @@ import {
   whatOffers,
   type VerbForms,
 } from "./action-words.ts";
+import { pastFolder } from "./past-folder.ts";
 import { cutMiddle } from "./web-address.ts";
 import { firstWaits, insideWords } from "./who-answers.ts";
 
@@ -1587,7 +1588,8 @@ function wordsOf(call: ActionCall, kind: ActionKind, ctx: ReadingContext): Words
     case "command": {
       if (call.name === "code_execution") return three(VERBS.run, OBJECTS.code, str(a.task));
       const exit = num(d.exitCode);
-      return three(VERBS.run, programOf(a.command) || OBJECTS.aCommand, str(a.command), {
+      const does = pastFolder(str(a.command));
+      return three(VERBS.run, programOf(does) || OBJECTS.aCommand, does, {
         mono: true,
         exit: exit ? FORMS.exit(exit) : "",
       });
@@ -2202,15 +2204,17 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   let detail = w.detail;
   let uncut: string | null = null;
   let mono = Boolean(w.mono);
+  // A line has room for little: a command's starts at what it does, not at the folder it goes to.
+  const does = info.kind === "command" ? pastFolder(str(call.args.command)) : "";
   // A blocked command keeps its command line as the detail (8.4).
-  if (o.outcome === "blocked" && info.kind === "command") detail = str(call.args.command);
+  if (o.outcome === "blocked" && info.kind === "command") detail = does;
   // A command past its own limit, or cut off by the run's (8.4).
   const timedOut =
     o.outcome === "failed" && o.word === STATE_WORDS.timedOut && info.kind === "command";
   const cutOff = call.status === "cut-off" && info.kind === "command";
   if (timedOut || cutOff) {
     verb = timedOut ? FORMS.timedOut : FORMS.cutOff;
-    object = programOf(call.args.command) || OBJECTS.aCommand;
+    object = programOf(does) || OBJECTS.aCommand;
     detail = timedOut
       ? FORMS.itsLimit(num(call.args.timeoutSeconds) ?? num(call.args.timeout))
       : FORMS.runLimit;
@@ -2262,10 +2266,10 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   // A command line that starts with its program names it once: "Ran cat AGENTS.md", not
   // "Ran cat cat AGENTS.md". A path, a wrapper or anything else before it keeps the whole line.
   // Only the command line itself: a refusal's reason or a warning in its place is left whole.
-  const line = mono && info.kind === "command" && detail === str(call.args.command);
+  const line = mono && info.kind === "command" && detail === does;
   const head = line ? /^\s*(\S+)\s*([\s\S]*)$/.exec(detail) : null;
   const once = head !== null && object !== "" && head[1] === object;
-  const command = line ? detail : null;
+  const command = line ? str(call.args.command) : null;
   if (once) detail = head[2]!;
   const mark = stateMark(call, info, o);
   const words = [verb, object].filter(Boolean).join(" ");
@@ -2458,8 +2462,9 @@ function foldObjects(kind: ActionKind, calls: ActionCall[], lines: ActionLine[])
       );
   }
   if (kind === "command") {
-    const programs = [...new Set(calls.map((c) => programOf(c.args.command) || OBJECTS.aCommand))];
-    return programs.length === 1 ? str(calls.at(-1)!.args.command) : programs.join(", ");
+    const does = calls.map((c) => pastFolder(str(c.args.command)));
+    const programs = [...new Set(does.map((each) => programOf(each) || OBJECTS.aCommand))];
+    return programs.length === 1 ? does.at(-1)! : programs.join(", ");
   }
   if (kind === "memory")
     return [...new Set(calls.map((c) => baseName(str(c.args.path))))].join(", ");
@@ -2977,7 +2982,8 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       // Nor is it where the card's line shows it already, whole once opened (rule 16).
       if (!ctx.quiet) {
         const shown = lineOf(given, ctx);
-        if ((shown.command ?? shown.detail) !== (a.command ?? a.task))
+        const whole = pastFolder(str(a.command)) === str(a.command);
+        if (!whole || (shown.command ?? shown.detail) !== (a.command ?? a.task))
           add(LABELS.command, a.command ?? a.task, true);
       }
       if (call.name !== "code_execution")

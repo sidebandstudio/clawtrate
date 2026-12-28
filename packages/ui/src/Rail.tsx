@@ -82,6 +82,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
+  ChatsIcon,
   ChevronIcon,
   ClockIcon,
   CloseIcon,
@@ -153,6 +154,7 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
+import { TEAMS_NAME } from "./settings-meta.ts";
 import { backgroundFoot, backgroundUpdating } from "./background-engine.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
@@ -191,6 +193,8 @@ import {
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
+import { draftScopeOf } from "./legacy-drafts.ts";
+import { chatOn, forgetLastRead } from "./return-place.ts";
 import { dropQuotes } from "./quotes.ts";
 import { taskDeleted } from "./unsent-here.ts";
 import { forgetWords } from "./kept-drafts.ts";
@@ -200,7 +204,7 @@ import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
 import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
-import { railTaskTitle } from "./rail-task-title.ts";
+import { railTaskTitles } from "./rail-task-title.ts";
 
 /** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
@@ -699,6 +703,7 @@ function TaskRows({
     isUnread(task, away ? {} : selection.unreadSeen);
   const place = rowKey(bot, home);
   const all = selection.showAll.has(place);
+  const titleOf = useMemo(() => railTaskTitles(tasks), [tasks]);
   const underRow = routinesUnder(tasks);
   const waits = (each: readonly Task[]) => each.some(waitsForPerson);
   const ofRoutine = (row: RoutineGroup) => routines.find((each) => each.id === row.id);
@@ -921,7 +926,7 @@ function TaskRows({
       task.routine?.named &&
       !under?.runs.some((run) => run.key !== task.key && run.title === task.title);
     const run = under && !own ? stampTime(task.routine!.at, now) : null;
-    const title = run ?? railTaskTitle(task);
+    const title = run ?? titleOf(task);
     const name = run === null ? title : `${under!.name}, ${run}`;
     const spoken =
       name + (task.pinned ? ", pinned" : "") + (state ? SPOKEN[state] : unread ? ", unread" : "");
@@ -3128,6 +3133,8 @@ export const Rail = memo(function Rail({
         ...(waited && { stays: true as const }),
       });
     const { link, bot, task } = target;
+    // Opened for its link, at its latest message, not where it was left.
+    forgetLastRead(chatOn(draftScopeOf({ ...connection, gatewayId: link.gateway }), task.key));
     if (request(bot, { task, words: link.text })) return;
     if (task.isMain) openMain(bot);
     else openTask(bot.id, task.key);
@@ -3828,6 +3835,17 @@ export const Rail = memo(function Rail({
       {notice}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">
+          {connection.engine === true && connection.botTeams === true && (
+            <button
+              type="button"
+              aria-label={TEAMS_NAME}
+              title={TEAMS_NAME}
+              onClick={() => onOpenSettings("teams")}
+            >
+              <ChatsIcon />
+              {!pictures && <span aria-hidden="true">{TEAMS_NAME}</span>}
+            </button>
+          )}
           <button
             type="button"
             aria-label="Routines"

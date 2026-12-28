@@ -329,7 +329,9 @@ export function nextAskId(context: ToolContext, tool: string, same: unknown): st
  * The task an earlier attempt of `turn` started already for the same request, when `turn` retries a
  * turn that stopped on a usage limit: from the failed turns it retries, oldest first, each in the
  * order it made them, the first task started with the same tool, for the same bot, from exactly the
- * same text with the same files, by their names and bytes, that `found` does not hold yet. The text
+ * same text with the same files, by their names and bytes, that `found` does not hold yet. With no
+ * such task, one whose text is otherwise the same (`sameWords`), while every one like it was asked
+ * in the same text: of two that differ, neither is taken for the other. The text
  * is the message the task's first turn was started with, never a later one. A `start_task` that
  * hands the work over is never found: its turn ends handed off, not on a usage limit. Nor is a task
  * whose first turn stopped on a usage limit itself, or was cancelled, its message with it.
@@ -350,11 +352,12 @@ export function askedBefore(
   if (ask.tool === "start_task" && ask.handoff !== undefined) return undefined;
   const body = typeof ask.text === "string" ? ask.text.trim() : "";
   if (body === "") return undefined;
+  // `message_bot` sends its text as given, `start_task` without the blanks at its ends.
+  const text = ask.tool === "message_bot" ? String(ask.text) : body;
   const files = ask.files ?? [];
+  const alike: { handoff: Handoff; ran: Turn; text: string }[] = [];
   for (const handoff of retriedTurns(state, turn).flatMap((id) => state.handoffsOf(id))) {
-    if (found.has(handoff.taskId) || handoff.tool !== ask.tool || handoff.botId !== ask.botId) {
-      continue;
-    }
+    if (handoff.tool !== ask.tool || handoff.botId !== ask.botId) continue;
     if (handoff.tool === "start_task" && (handoff.replyBack || handoff.taskOnly)) continue;
     const ran = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (ran === undefined) continue;
@@ -367,12 +370,27 @@ export function askedBefore(
       asked.files.every(
         ({ id, name }, at) => name === files[at]!.name && state.fileHash(id) === files[at]!.hash,
       );
-    if (!same || asked.text !== body) continue;
-    // A retry must neither read a reply from another computer nor repeat the request.
-    if (turn.worksOn !== undefined && ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
-    return handoff;
+    if (same && sameWords(asked.text) === sameWords(text)) {
+      alike.push({ handoff, ran, text: asked.text });
+    }
   }
-  return undefined;
+  const left = alike.filter(({ handoff }) => !found.has(handoff.taskId));
+  const first =
+    left.find((each) => each.text === text) ??
+    (new Set(alike.map((each) => each.text)).size === 1 ? left[0] : undefined);
+  if (first === undefined) return undefined;
+  // A retry must neither read a reply from another computer nor repeat the request.
+  if (turn.worksOn !== undefined && first.ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
+  return first.handoff;
+}
+
+/**
+ * `text` without the blanks at its ends that change nothing it says. The first line of several
+ * keeps its indentation: in code or YAML that is part of what was asked.
+ */
+function sameWords(text: string): string {
+  const body = text.trim();
+  return body.includes("\n") ? text.trimEnd().replace(/^(?:[^\S\n]*\n)+/, "") : body;
 }
 
 /** A task a call started, or found started already by an earlier attempt of its turn. */

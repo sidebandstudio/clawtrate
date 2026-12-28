@@ -185,6 +185,10 @@ describe("an earlier page too large to send", () => {
     expect(shown(me, key)).toEqual([...ids.slice(0, 19), ...ids.slice(20)]);
     const { items } = me.client.state.transcripts[key]!;
     expect(wordsOf(items.slice(18, 21))).toEqual(["Note 10", MESSAGES, "Note 11"]);
+    // Find uses the system marker even once the engine has reached the start of the chat.
+    expect(items[19]).toMatchObject({ role: "system", id: `too-large-messages:${ids[19]}` });
+    expect(me.client.state.transcripts[key]!.hasMore).toBe(false);
+    expect(me.client.state.transcripts[key]!.earlierLimit).toBeUndefined();
     expect(wordsOf(items).filter((words) => words === MESSAGES || words === STEPS)).toHaveLength(1);
   }, 60_000);
 

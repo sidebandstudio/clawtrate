@@ -49,6 +49,7 @@ function render(phase: ArtifactPhase, f: ChatFile, view: "preview" | "source" = 
     createElement(ArtifactView, {
       file: f,
       bot: "Pip",
+      sender: "Pip",
       sentAt: null,
       phase,
       view,

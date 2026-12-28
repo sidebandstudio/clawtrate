@@ -1,0 +1,294 @@
+// A routine the engine holds because the bot team or the chat it was made for changed: its row under
+// Routines says why, with the way to its page, and its page gives the engine's own words and the
+// chat to check, while that chat is among the person's. Here the engine can't check that chat; what
+// the page says where it can is in `team-recovery.test.ts`. Made-up routines.
+import {
+  initialState,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
+  type Routine,
+  type RoutineRun,
+  type Task,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
+import { TEAM_HOLD } from "../src/routines/words.ts";
+import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
+
+// No page here: a dialog is drawn in place.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+setUpRailWorld();
+
+const CHANGED =
+  "The team or its chat changed. Check the original team chat before running this routine again.";
+const GONE = "The original team chat is gone. Make a new routine in the team chat you want.";
+const UNKNOWN =
+  "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.";
+const ran = Date.now() - 60_000;
+const held: Routine = {
+  id: "r1",
+  botId: "otto",
+  name: "Morning check",
+  enabled: false,
+  pausedReason: "team",
+  schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
+  payload: "agentTurn",
+  text: "Look at the garden beds.",
+  textCut: false,
+  canRecreate: false,
+  target: "other",
+  sharedSessionKey: "garden",
+  delivery: "none",
+  deliveryChannel: null,
+  nextRunAt: null,
+  lastRunAt: ran,
+  lastStatus: "error",
+  lastFailure: "not-started",
+  lastError: CHANGED,
+  runningAt: null,
+  deleteAfterRun: false,
+  gated: false,
+  updatedAt: null,
+};
+const { pausedReason: _, ...paused } = held;
+const stopped = {
+  jobId: "r1",
+  runId: "run-1",
+  runAt: ran,
+  status: "error",
+  error: CHANGED,
+  sessionKey: null,
+  manual: false,
+} as RoutineRun;
+const garden = { botId: "otto", key: "garden", title: "Private garden plans" } as Task;
+
+function stateOf(routines: Routine[], tasks: Task[] = [garden], admin = true): ClawtrateState {
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...{ status: "connected", canOperate: true, canManage: admin, engine: true },
+      ...{ scopes: [], gatewayId: "engine-1", computer: "this Mac" },
+    } as ConnectionState,
+    bots: [{ id: "otto", name: "Otto", role: "", status: "idle" } as unknown as Bot],
+    tasksByBot: { otto: tasks },
+    routines: { ...initialState.routines, status: "loaded", schedulerOn: true, routines },
+  };
+}
+
+/** Routines over a host that has `runs` of any routine. */
+async function shown(
+  first: ClawtrateState,
+  { nav: at = {}, phone = false }: { nav?: Partial<RoutinesNav>; phone?: boolean } = {},
+  runs: RoutineRun[] = [stopped],
+) {
+  let state = first;
+  let nav: RoutinesNav = { ...ROUTINES_HOME, ...at };
+  const sent: BridgeCommand[] = [];
+  const chats: string[] = [];
+  const focused: string[] = [];
+  const bridge = {
+    info: { kind: "desktop", version: "0.1.0" },
+    getState: () => state,
+    subscribe: () => () => {},
+    invoke: async (command: BridgeCommand) => {
+      sent.push(command);
+      if (command.type === "readUnreadRoutines") return [];
+      if (command.type === "setRoutineEnabled") return { status: "refused", error: CHANGED };
+      if (command.type === "readRoutineRuns") return { runs, nextOffset: null };
+      // An engine from before it could check: the page is as it was then.
+      if (command.type === "readRoutineTeam") return { status: "unsupported" };
+      // Nothing else is known here: a read of it stays out.
+      return new Promise(() => {});
+    },
+  } as unknown as ClawtrateBridge;
+  const element = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(RoutinesView, {
+        ...{ state, nav, owner: "engine-1", narrow: phone, phone },
+        onNav: (next: RoutinesNav) => void (nav = next),
+        onClose: () => {},
+        onOpenTask: (botId: string, key: string) => void chats.push(`${botId}:${key}`),
+        reading: { shown: true, kept: new Set<string>(), read: () => {} },
+      }),
+    });
+  const createNodeMock = ({ type }: { type: string }) => ({
+    ...{ focus: () => void focused.push(type), contains: () => false, style: {}, dataset: {} },
+    ...{ querySelector: () => null, querySelectorAll: () => [] },
+    ...{ addEventListener: () => {}, removeEventListener: () => {} },
+    ...{ showModal: () => {}, close: () => {}, hasAttribute: () => false },
+    getClientRects: () => [],
+  });
+  let tree!: ReturnType<typeof create>;
+  await act(async () => void (tree = create(element(), { createNodeMock })));
+  const draw = () => act(async () => tree.update(element()));
+  const all = (id: string) =>
+    tree.root.findAll((node) => typeof node.type === "string" && node.props["data-testid"] === id);
+  const buttons = (within: Instance = tree.root) => within.findAll(({ type }) => type === "button");
+  const nameOf = (button: Instance) => String(button.props["aria-label"] ?? textOf(button));
+  return {
+    ...{ sent, chats, focused, all, buttons, nameOf, draw },
+    nav: () => nav,
+    text: () => textOf(tree.root),
+    said: (id: string) => all(id).map(textOf),
+    press: async (button: Instance) => {
+      await act(async () => (button.props.onClick as (event: unknown) => void)({}));
+      await draw();
+    },
+    named: (name: string, within?: Instance) =>
+      buttons(within).find((each) => nameOf(each) === name)!,
+    fields: () => tree.root.findAll(({ type }) => type === "input" || type === "textarea"),
+    become: (next: ClawtrateState) => {
+      state = next;
+      return draw();
+    },
+  };
+}
+const WRITES = /^(?:set|create|update|remove|restore|run|keep)Routine/u;
+const page = { nav: { routine: "r1" } };
+
+describe("a routine held for its bot team's chat, under Routines", () => {
+  it("#6496: its row says why by kind, and Runs and details opens its page, not a chat or the editor", async () => {
+    for (const [hold, admin, phone] of [
+      ["team", true, false],
+      ["team", false, true],
+      ["team-lost", true, true],
+      ["team-lost", false, false],
+    ] as const) {
+      const lost = { ...held, pausedReason: hold };
+      const view = await shown(stateOf([lost], [garden], admin), { phone });
+      const [row] = view.all("routine-held");
+      expect(textOf(row!)).toBe(`${TEAM_HOLD[hold].why}Runs and details`);
+      const button = view.named("Runs and details for Morning check", row);
+      expect(button.props).toMatchObject({ type: "button" });
+      expect([button.props.disabled, button.props.tabIndex]).toEqual([undefined, undefined]);
+      await view.press(button);
+      expect(view.nav()).toMatchObject({ routine: "r1", run: null });
+      expect(view.said("routine-state")[0]).toContain(CHANGED);
+      // The keyboard starts at the page's heading, as for any routine.
+      expect(view.focused.at(-1)).toBe("h1");
+      expect(view.chats).toEqual([]);
+      expect(view.text()).not.toContain("Save");
+      expect(view.sent.filter(({ type }) => WRITES.test(type))).toEqual([]);
+    }
+  });
+
+  it("#6496: two of the same name keep their own controls, and each opens its own page", async () => {
+    const view = await shown(stateOf([held, { ...held, id: "r2" }]));
+    const rows = view.all("routine-row");
+    expect(rows).toHaveLength(2);
+    for (const row of rows)
+      expect(view.buttons(row).map(view.nameOf).slice(1)).toEqual([
+        "Morning check runs on schedule",
+        "More for Morning check",
+        "Runs and details for Morning check",
+      ]);
+    await view.press(view.named("Runs and details for Morning check", rows[1]));
+    expect(view.nav().routine).toBe("r2");
+  });
+
+  it("#6496: its page gives the engine's own words, on it and in its runs", async () => {
+    for (const [pausedReason, words] of [
+      ["team", CHANGED],
+      ["team-lost", GONE],
+      ["team-lost", UNKNOWN],
+    ] as const) {
+      const run = { ...stopped, error: words };
+      const state = stateOf([{ ...held, pausedReason, lastError: words }]);
+      const view = await shown(state, page, [run]);
+      expect(view.said("routine-state")[0]).toContain(`Paused. ${words}`);
+      expect(view.said("run-row")[0]).toContain(`Failed: ${words}`);
+      expect(
+        (await shown(state, { nav: { routine: "r1", run } }, [run])).said("run-summary"),
+      ).toEqual([words]);
+    }
+  });
+
+  it("#6496: the way to the chat to check is there only while that chat is among the person's", async () => {
+    const view = await shown(stateOf([held]), page);
+    const state = () => view.all("routine-state")[0]!;
+    await view.press(view.named("Open chat", state()));
+    expect(view.chats).toEqual(["otto:garden"]);
+    // Neither the chat's name nor another way to it stands beside the words.
+    expect(view.text()).not.toContain(garden.title);
+    expect(view.said("routine-task")).toEqual([]);
+    await view.become(stateOf([held], [{ ...garden, key: "other" }]));
+    expect(view.buttons(state())).toEqual([]);
+    expect(view.text()).not.toContain(garden.title);
+    // One whose chat is gone, or isn't the one confirmed, leads to none.
+    await view.become(stateOf([{ ...held, pausedReason: "team-lost", lastError: GONE }]));
+    expect(view.buttons(state())).toEqual([]);
+    expect(view.text()).not.toContain(garden.title);
+  });
+
+  it("#6496: another last run's words are never given as why it is paused, nor any on its row", async () => {
+    const OTHER = "Something else went wrong.";
+    for (const last of [
+      { lastFailure: "other" as const },
+      { lastStatus: "skipped" as const, lastFailure: undefined },
+    ]) {
+      const routine = { ...held, ...last, lastError: OTHER } as Routine;
+      const { why, next } = TEAM_HOLD.team;
+      expect((await shown(stateOf([routine]), page)).said("routine-state")[0]).toContain(
+        `Paused. ${why} ${next}`,
+      );
+    }
+    const odd = { ...held, lastError: OTHER };
+    expect((await shown(stateOf([odd]))).text()).not.toContain(OTHER);
+  });
+
+  it("#6496: one paused by the person, brought over, on, or on an engine from before is as it was", async () => {
+    for (const [routine, words] of [
+      [paused, "Paused. It won't run until resumed."],
+      [{ ...held, pausedReason: "imported" as const }, "Paused when it came over."],
+      [{ ...held, enabled: true }, "The last run failed."],
+    ] as const) {
+      const list = await shown(stateOf([routine]));
+      expect(list.said("routine-held")).toEqual([]);
+      expect(list.text()).not.toContain(CHANGED);
+      const view = await shown(stateOf([routine]), page);
+      expect(view.said("routine-state")[0]).toContain(words);
+      expect(view.said("routine-task")).toEqual([`Runs in “${garden.title}”`]);
+    }
+  });
+
+  it("#6496: Resume asks the engine once with no reason, and its refusal leaves the routine held", async () => {
+    const view = await shown(stateOf([held]), page);
+    await view.press(view.named("Resume"));
+    const writes = view.sent.filter(({ type }) => WRITES.test(type));
+    expect(writes).toEqual([expect.objectContaining({ id: "r1", enabled: true })]);
+    expect(writes[0]).not.toHaveProperty("pausedReason");
+    expect(view.said("switch-note")).toEqual(["Nothing changed. It's still paused."]);
+    expect(view.said("routine-state")[0]).toContain(`Paused. ${CHANGED}`);
+  });
+
+  it("#6496: a hold that comes while its editor is open keeps what was typed", async () => {
+    const on = { ...paused, enabled: true, lastStatus: null, lastError: null };
+    const view = await shown(stateOf([on]));
+    await view.press(view.buttons(view.all("routine-row")[0])[0]!);
+    const text = () => view.fields().find(({ props }) => props.id === "e-text")!;
+    await act(async () =>
+      (text().props.onChange as (event: unknown) => void)({ target: { value: "Water the beds." } }),
+    );
+    await view.become(stateOf([held]));
+    expect(text().props.value).toBe("Water the beds.");
+    expect(view.said("routine-held")).toHaveLength(1);
+    expect(view.sent.filter(({ type }) => WRITES.test(type))).toEqual([]);
+  });
+
+  it("#6496: after a restart it says the same from the record alone", async () => {
+    const state = stateOf([held]);
+    const again = JSON.parse(JSON.stringify(state)) as ClawtrateState;
+    for (const options of [{}, page])
+      expect((await shown(again, options)).text()).toBe((await shown(state, options)).text());
+  });
+});

@@ -344,6 +344,21 @@ it("#4657: a bot's level on its Mac, and its line, card and request that name it
   expect(kept.bots[0]?.macLevel).toBe("view");
 });
 
+it("#6585: a waiting request keeps the call of its kind and its title whole", () => {
+  const whole = "c".repeat(200);
+  const title = `${"t".repeat(250)}?`;
+  for (const action of [
+    { kind: "command", command: whole },
+    { kind: "file_change", paths: [whole, whole, whole, whole] },
+    { kind: "tool", tool: whole },
+    { kind: "access", paths: [whole, whole, whole, whole], macBlocked: "locked" },
+  ]) {
+    const asking = { requestId: "r", kind: "approval", prompt: whole, createdAt: 1, action, title };
+    const state = { tasksByBot: { ada: [{ asking }] } } as unknown as ClawtrateState;
+    expect(enforceState(state).tasksByBot.ada?.[0]).toEqual({ asking });
+  }
+});
+
 it("#4657: a chat's own yes to the Mac is kept", () => {
   const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);

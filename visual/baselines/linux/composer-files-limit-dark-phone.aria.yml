@@ -1,6 +1,6 @@
 - list:
   - listitem:
-    - text: notes.txt 1 KB
+    - text: notes.txt 5 B
     - button "Remove notes.txt"
   - listitem:
     - text: plan.pdf 240 KB

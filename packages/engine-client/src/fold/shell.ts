@@ -212,11 +212,14 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
             ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
             ...(words(action.macBlocked) ? { macBlocked: action.macBlocked } : {}),
-            ...(words(action.command) ? { command: action.command } : {}),
-            ...(Array.isArray(action.paths) && action.paths.every(words)
+            // The one call of its kind: `state-bounds.ts` keeps room for no other.
+            ...(kind === "command" && words(action.command) ? { command: action.command } : {}),
+            ...((kind === "file_change" || kind === "access") &&
+            Array.isArray(action.paths) &&
+            action.paths.every(words)
               ? { paths: [...action.paths] }
               : {}),
-            ...(words(action.tool) ? { tool: action.tool } : {}),
+            ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
@@ -225,6 +228,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
+    ...(words(asking.title) && { title: asking.title }),
   };
 }
 
@@ -376,6 +380,9 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installCommand: agent.installCommand,
   ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,
+  ...(agent.installStep === undefined ? {} : { installStep: agent.installStep }),
+  ...(agent.installSize === undefined ? {} : { installSize: agent.installSize }),
+  ...(agent.installSlow === true && { installSlow: true }),
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.version === undefined ? {} : { version: agent.version }),

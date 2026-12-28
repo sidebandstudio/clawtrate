@@ -203,6 +203,9 @@ import {
 } from "./search/found.tsx";
 import { itemOf } from "./search/rules.ts";
 import {
+  chatOn,
+  forgetLastRead,
+  leaveChat,
   placeIn,
   returnTo,
   WAY_BACK_WORDS,
@@ -211,6 +214,7 @@ import {
 } from "./return-place.ts";
 import { onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
+import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
 import { CoveredBot, openedOver, type Behind } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
@@ -1527,9 +1531,8 @@ export function Shell({
     readTask,
     conversationVisible,
   ]);
-  // The engine leaves a task some window holds open as it is read. The chat left for a result is
-  // held open unseen, so what arrives there marks it unread; going back reads it. Not another
-  // person's chat: what is new there is unread for them alone.
+  // The engine marks a reply in the chat left for Search unread. Repeating that mark here
+  // would look like a person's choice and survive Back. Only older engines need this fallback.
   const leftChat = leftKey === null ? undefined : state.transcripts[leftKey];
   const leftNews =
     leftChat?.status === "ready"
@@ -1549,9 +1552,11 @@ export function Shell({
     if (seen?.key !== leftKey || ids.every((id) => seen.ids.has(id))) return;
     // In a routine's run it is on the screen.
     const { connection, tasksByBot } = bridge.getState();
-    if (leftKey === previewKey || !connection.canOperate) return;
-    const left = Object.values(tasksByBot).flat();
-    if (left.some((each) => each.key === leftKey && each.cantWrite)) return;
+    if (leftKey === previewKey || !connection.canOperate || !connection.needsUnreadMark) return;
+    const left = Object.values(tasksByBot)
+      .flat()
+      .find((each) => each.key === leftKey);
+    if (!left || left.cantWrite || left.unread) return;
     void send({
       type: "markTask",
       key: leftKey,
@@ -1624,7 +1629,10 @@ export function Shell({
     },
     [onePane],
   );
-  const showList = useCallback(() => setView("list"), []);
+  const showList = useCallback(() => {
+    leaveChat();
+    setView("list");
+  }, []);
 
   // Back and forward through the places opened in this window (F-625): a bot's conversation or a
   // task, never Settings. In memory only, and the gateway's: emptied on another gateway.
@@ -1703,6 +1711,16 @@ export function Shell({
     },
     [notifyHost],
   );
+  const scopeHere = draftScopeOf(state.connection);
+  const { selectTask } = selection;
+  /** A link in a chat opens the task it leads to at its latest message, not where it was left. */
+  const openLinked = useCallback<typeof selectTask>(
+    (id, key, ...more) => {
+      forgetLastRead(chatOn(scopeHere, key));
+      selectTask(id, key, ...more);
+    },
+    [scopeHere, selectTask],
+  );
   const [, setNoticesChosen] = useState(0);
   const chatAsked = useRef<boolean | "from-larger">(false);
   const heldLink = useHeldChatLink();
@@ -1734,6 +1752,7 @@ export function Shell({
       else if (!opening.card && larger.length > 0) chatAsked.current = "from-larger";
       else if ((closing || searchOpen) && !opening.card) chatAsked.current = true;
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
+      forgetLastRead(chatOn(scopeHere, opening.taskKey));
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
       // Closing Search can focus the heading before the notification gives the chat the keyboard.
@@ -1856,7 +1875,7 @@ export function Shell({
           taskKey: task.key,
           text: task.words,
           // Pressed again before sending: the box holds them once.
-          over: [task.words],
+          once: true,
         });
       if (onePane) setView("detail");
     };
@@ -1887,6 +1906,7 @@ export function Shell({
   };
   const backToList = useCallback(() => {
     navigatedTo.current = "list";
+    leaveChat();
     setView("list");
   }, []);
   useEffect(() => {
@@ -1899,7 +1919,9 @@ export function Shell({
     } else if (target === "detail" || target === "composer") {
       const conversation = mainRef.current?.querySelector(".conversation");
       const heading = conversation?.querySelector<HTMLElement>("h1");
-      (heading ?? conversation?.querySelector<HTMLElement>(".back-button"))?.focus();
+      (heading ?? conversation?.querySelector<HTMLElement>(".back-button"))?.focus({
+        preventScroll: true,
+      });
     } else {
       const rail = shellRef.current?.querySelector(".rail");
       (
@@ -1993,6 +2015,14 @@ export function Shell({
         keepFocus.current = true;
         setPanel(false);
       } else setWorkWide(false);
+      if (target.kind === "task" && target.latest) {
+        // The reader asked for the end, even when the chat is already open partway up.
+        setReveal(null);
+        setLanded(null);
+        setLeft(null);
+        returnTo(target.key, null);
+      }
+      if (target.kind === "message") forgetLastRead(chatOn(scopeHere, target.key));
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
@@ -2049,6 +2079,7 @@ export function Shell({
       chatShown,
       agentsPageOpen,
       setWorkTab,
+      scopeHere,
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
@@ -2367,19 +2398,19 @@ export function Shell({
   // A thread's link opens it as its row does, from the list as the rail shows it: only the
   // tasks of the bots the sidebar lists, each with its bot's face.
   const tasksRead = state.discovery.tasksRead;
-  const { selectTask, listed } = selection;
+  const { listed } = selection;
   const threadLinks = useMemo<ThreadLinks>(
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: listedThreads(listed, state.tasksByBot),
       open: (botId, key) => {
-        selectTask(botId, key);
+        openLinked(botId, key);
         openDetail();
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
       engine: state.connection.engine === true,
     }),
-    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
+    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, openLinked, openDetail],
   );
   const openExchange = useCallback(
     (request: ExchangeRequest) => {
@@ -2849,13 +2880,17 @@ export function Shell({
               onFailed={onConversationFailed}
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
             >
-              <OpenTaskContext.Provider value={selection.selectTask}>
+              <OpenTaskContext.Provider value={openLinked}>
                 <SetUpSuggested.Provider value={interactive && makesHere ? setUpSuggested : null}>
                   <BriefShellContext.Provider value={briefShell}>
                     <ThreadLinksContext.Provider value={threadLinks}>
                       <WorkLinksContext.Provider value={workLinks}>
                         <Conversation
                           onCalling={onCalling}
+                          onSearch={(query) => {
+                            setSearchTerm(query);
+                            openPalette();
+                          }}
                           aboveComposer={
                             <>
                               {joinedAbove && joined.notice}
@@ -3105,7 +3140,8 @@ export function Shell({
           )}
           {agentsPageOpen && !whereFirst && (
             <FirstRun
-              key={agentsPage ? `open:${agentsPage.open}` : "first"}
+              // What the page pressed for one computer says nothing of the next.
+              key={`${state.connection.target}:${agentsPage ? `open:${agentsPage.open}` : "first"}`}
               agents={engineAgents}
               accounts={state.accounts.accounts}
               computer={state.connection.computer ?? "this computer"}
