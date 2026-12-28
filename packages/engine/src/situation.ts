@@ -50,10 +50,14 @@ export interface OtherBot {
 }
 
 /**
- * What a task of a bot team's chat is told of the team: the bot that leads it, the other bots with
- * their roles; any other bot on it, its own role and who leads. The person's words, never rights.
+ * Each bot gets its own role. The lead also gets the other bots and their roles. A helper gets
+ * the lead's name. These are the person's words and give the bots no rights.
  */
-export type ToldTeam = { readonly name: string; readonly goal: string | null } & (
+export type ToldTeam = {
+  readonly name: string;
+  readonly goal: string | null;
+  readonly role: string;
+} & (
   | {
       readonly others: readonly {
         readonly name: string;
@@ -61,10 +65,10 @@ export type ToldTeam = { readonly name: string; readonly goal: string | null } &
         /** The lead can't message it from here. */
         readonly away?: true;
       }[];
-      /** A bot it messages is also given what was said in the chat. */
+      /** A bot it messages may also get an excerpt from the chat. */
       readonly open?: true;
     }
-  | { readonly lead: string; readonly role: string }
+  | { readonly lead: string }
 );
 
 /** The facts that can change while a session lives, as a session was last told them. */
@@ -195,9 +199,12 @@ export const FIGURES_TEXT =
   `and the total. Show the lines with the answer. ${COPY_TEXT} When another bot gives you numbers ` +
   "from a file you have, run the calculation yourself before you pass them on, and say so if they " +
   "differ.";
-/** The same for a bot whose rules refuse it commands: it is never told to run one. */
-const figuresText = (runsCommands: boolean | undefined): string =>
-  runsCommands === false ? COPY_TEXT : FIGURES_TEXT;
+/** Claude Code and bots that cannot run commands get just the reminder about codes and names. */
+const figuresText = ({
+  agent,
+  runsCommands,
+}: Pick<SituationFacts, "agent" | "runsCommands">): string =>
+  agent === "claude" || runsCommands === false ? COPY_TEXT : FIGURES_TEXT;
 
 /** What a bot is told of saving what it learns as it works. Every turn pays for these words. */
 export const LEARN_TEXT =
@@ -271,7 +278,9 @@ function othersText(others: readonly OtherBot[]): string {
 
 /** What the lead of a bot team's open chat is told of it, once. */
 export const OPEN_CHAT_TEXT =
-  "A bot you message from this chat is also given what was said in it, so say only what you need.";
+  "A bot you ask in this open team chat may also get recent messages. Earlier messages can be " +
+  "left out. If you ask again, it may get only what's new. Each time, say what to do and " +
+  "include the details the bot needs for this request.";
 
 /** What a task is told of its bot team, a line for each thing; none outside one. */
 function teamText(team: ToldTeam | undefined): string {
@@ -280,20 +289,24 @@ function teamText(team: ToldTeam | undefined): string {
   const lead = "lead" in team ? `led by the bot ${value(team.lead)}` : "and you lead it";
   const lines = [`This task is for the bot team "${value(team.name)}", ${lead}.`];
   if (team.goal !== null) lines.push(`The team's goal: ${words(team.goal)}`);
-  if ("lead" in team) {
-    if (team.role !== "") lines.push(`Your part in it: ${words(team.role)}`);
-    return lines.join("\n");
-  }
+  if (team.role !== "") lines.push(`Your part in it: ${words(team.role)}`);
+  if ("lead" in team) return lines.join("\n");
   lines.push(
     "The other bots on it, each with its part. Ask each for its part with message_bot, then " +
       "answer the person yourself:",
-    ...team.others.map(({ name, role, away }) => {
-      const who = `${value(name)}${away ? " (you can't message it from here)" : ""}`;
-      return `- ${cutBytes(role === "" ? who : `${who}: ${data(role)}`, TEAM_VALUE_MAX_BYTES)}`;
-    }),
-    ...(team.open ? [OPEN_CHAT_TEXT] : []),
   );
-  return lines.join("\n");
+  const others = team.others.map(({ name, role, away }) => {
+    const who = `${value(name)}${away ? " (you can't message it from here)" : ""}`;
+    return cutBytes(role === "" ? who : `${who}: ${data(role)}`, TEAM_VALUE_MAX_BYTES);
+  });
+  const end = team.open ? [OPEN_CHAT_TEXT] : [];
+  // Keep every bot and the open-chat warning even when six long roles fill the team's space.
+  // Allow for the newline before the team and "\n- " before each bot.
+  const room =
+    TEAM_MAX_BYTES - 2 - Buffer.byteLength([...lines, ...end].join("\n")) - 3 * others.length;
+  const fits = others.reduce((sum, text) => sum + Buffer.byteLength(text), 0) <= room;
+  const limit = fits ? TEAM_VALUE_MAX_BYTES : Math.floor(room / others.length);
+  return [...lines, ...others.map((text) => `- ${cutBytes(text, limit)}`), ...end].join("\n");
 }
 
 /** Whether this task is the bot's main conversation, as one line; `now` once it has changed. */
@@ -393,7 +406,7 @@ export function buildSituation(facts: SituationFacts): string {
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
-  if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts.runsCommands));
+  if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts));
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
@@ -450,7 +463,7 @@ const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> 
  * the other bots and its bot team only where they differ from what the session was last told
  * (`told`), and all of them when it was told nothing. A session told nothing goes on with a
  * conversation from before, whose program may take no new start text: it is told `NAMED_FILE_TEXT`,
- * `TRASH_TEXT`, `FIGURES_TEXT` and `saying` too. Pure.
+ * `TRASH_TEXT`, its guidance on figures and `saying` too. Pure.
  */
 export function buildTurnNote(input: {
   readonly now: number;
@@ -463,6 +476,7 @@ export function buildTurnNote(input: {
   readonly changed?: ChangedText;
   /** As its start text has it (`SituationFacts.saying`). */
   readonly saying?: string;
+  readonly agent?: string;
   /** As its start text has it (`SituationFacts.runsCommands`). */
   readonly runsCommands?: boolean;
 }): string {
@@ -482,6 +496,15 @@ export function buildTurnNote(input: {
   const team = teamText(current.team);
   if (team !== teamText(told?.team)) {
     if (told?.team !== undefined && team !== "") lines.push("The bot team changed.");
+    // A resumed conversation may still have an old role in its original instructions.
+    if (
+      current.team &&
+      "others" in current.team &&
+      current.team.role === "" &&
+      told?.team?.role !== ""
+    ) {
+      lines.push("You lead this chat with no additional role.");
+    }
     lines.push(team === "" ? "This task is no longer for a bot team." : team);
   }
   for (const name of input.unlinked ?? []) {
@@ -491,7 +514,7 @@ export function buildTurnNote(input: {
     const text = input.changed?.[kind as GivenKind];
     if (text !== undefined) lines.push(text === "" ? removed : `${now}\n${guardMark(text)}`);
   }
-  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(input.runsCommands));
+  if (told === undefined) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(input));
   if (told === undefined && input.saying !== undefined) lines.push(input.saying);
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
@@ -665,7 +688,7 @@ export function createSituation(options: {
     });
     // Only from the chat itself: a task under it hands on nothing but its words.
     const open = chat.open === true && chat.taskId === task.id;
-    return { name, goal, others, ...(open && { open }) };
+    return { name, goal, role: own.role, others, ...(open && { open }) };
   };
   const told = (task: Task, machine: string | undefined, forWork = false): Told => {
     const bots = record.view((state) => state.bots());
@@ -761,6 +784,7 @@ export function createSituation(options: {
           .untoldUnlinks(task.id)
           .filter((link) => machine === undefined || state.task(link.taskId)?.botId === task.botId),
       );
+      const bot = record.view((state) => state.bot(task.botId));
       const context = buildTurnNote({
         now: clock.now(),
         timeZone: zone,
@@ -768,7 +792,8 @@ export function createSituation(options: {
         told: last,
         unlinked: unlinked.map((link) => link.name),
         ...(changed !== undefined && { changed }),
-        runsCommands: mayRunCommands(record.view((state) => state.bot(task.botId)?.rules)),
+        ...(bot && { agent: bot.agent }),
+        runsCommands: mayRunCommands(bot?.rules),
         ...(last === undefined &&
           sayingFor(
             task,

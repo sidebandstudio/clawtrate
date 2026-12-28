@@ -24,6 +24,7 @@ import {
 } from "../src/bots/work.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
+  COPY_TEXT,
   FIGURES_TEXT,
   LEARN_TEXT,
   MOVED_ON_TEXT,
@@ -711,6 +712,25 @@ describe("previewing a task's next turn", () => {
     expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
     expect(again.agent.started[0]?.context).toBe(context.note);
     expect(again.agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#6662: Claude Code gets the exact-copy reminder without arithmetic instructions on start and resume", async () => {
+    const { home, engine, agent, peer, taskId } = await setUp(true, "claude");
+    await turn(peer, taskId, "Hello");
+    await engine.close();
+    const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
+    await turn(again.peer, taskId, "Still there?");
+    await turn(again.peer, taskId, "And now?");
+    expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
+    for (const text of [agent.opened[0]!.instructions, again.agent.started[0]!.context!]) {
+      expect(text).not.toContain(FIGURES_TEXT);
+      expect(text.split("\n")).toContain(COPY_TEXT);
+      expect(text).toContain(NAMED_FILE_TEXT);
+      expect(text).toContain(TRASH_TEXT);
+    }
+    expect(agent.started[0]?.context).not.toContain(COPY_TEXT);
+    expect(again.agent.opened[0]?.instructions).not.toContain(COPY_TEXT);
+    expect(again.agent.started[1]?.context).not.toContain(COPY_TEXT);
   });
 
   it("#6570: a resumed chat gets the file and calculation instructions only in its first ordinary note", async () => {

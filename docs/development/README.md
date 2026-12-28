@@ -1,23 +1,6 @@
 # Developing Clawtrate
 
-How to run Clawtrate from a checkout. [CONTRIBUTING.md](../../CONTRIBUTING.md) covers how to take part, and these pages cover the tools:
-
-- [The engine](../engine-v2.md): the engine's packages, running it and its tests, and how it starts an agent.
-- [Testing](testing.md): the checks, what each one covers, the fixture mode and the visual tests.
-- [The iOS app](ios.md): what building the iOS app needs, the Simulator build and its checks.
-- [Packaging](packaging.md): building the desktop app for macOS and Windows, signing, and the logo and icons.
-- [Desktop releases](releases.md) covers cutting, publishing and withdrawing a Mac beta, release candidates for Stable and Beta, signing checks and the owner's signed trial.
-- [The channel service](chat-service.md): the service between Slack or Discord and an engine, the listener for Discord's mentions, their settings and their tests. Nothing connects to it yet.
-- [The push sender](push-sender.md): running the service that takes the engine's notifications to APNs against a stand-in, its settings and its tests.
-
-## Setup
-
-You need Node.js 26 and pnpm 11. Nothing else needs installing: no check and no development run starts a real agent program.
-
-```bash
-pnpm install
-pnpm exec playwright install chromium   # once, for the end-to-end and visual tests
-```
+How to run Clawtrate from a checkout. [Contributing](../../CONTRIBUTING.md#setup) has the setup and the checks, and [the list of documents](../README.md#run-or-change-clawtrate) has the guides to testing, packaging, releases, the iOS app and the services.
 
 ## The web preview
 

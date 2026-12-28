@@ -509,7 +509,7 @@ const trimmed = (value: unknown) => (typeof value === "string" ? value.trim() : 
 /**
  * What a card for `tool` shows the first words of (`engineToolPrompt`), with all the task is told
  * for one that starts it: its title, a blank line, then its message. None for a name only. A
- * message is sent without the blanks at its ends.
+ * message to another bot is sent as given, and one to a task without the blanks at its ends.
  */
 function wholeOf(tool: string, input: Record<string, unknown>): unknown {
   switch (tool) {
@@ -520,6 +520,7 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return typeof message === "string" ? `${String(title)}\n\n${message}` : title;
     }
     case "message_bot":
+      return trimmed(input.message) === "" ? undefined : input.message;
     case "message_task":
       return trimmed(input.message);
     // Sent exactly as it is given.

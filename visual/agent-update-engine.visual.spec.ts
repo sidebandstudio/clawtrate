@@ -189,6 +189,7 @@ async function newBotOnOpenCode(page: Page, is: Partial<EngineAgent>): Promise<L
   const dialog = await runsOnStep(page, is);
   const choices = dialog.getByRole("radiogroup", { name: "Subscriptions" });
   await choices.getByRole("radio", { name: /^OpenCode/ }).click();
+  await dialog.getByRole("radio", { name: "Ask me first" }).click();
   await expect(dialog.getByText(OLD)).toBeVisible();
   return dialog;
 }
