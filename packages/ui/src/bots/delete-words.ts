@@ -10,6 +10,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotEnds,
+  type BotRoutinesNow,
   type ConfirmTarget,
   type ConnectionState,
 } from "@clawtrate/core";
@@ -22,6 +23,7 @@ import {
   TASKS_STAY,
 } from "@clawtrate/engine/delete-words";
 import { atStart } from "../format.ts";
+import { dueWords } from "../routines/words.ts";
 
 export { leadLine };
 
@@ -148,6 +150,36 @@ const endsLine = ({ accounts, links }: BotEnds = { accounts: null, links: null }
   const line = `${its.join(", ")}, and work queued or in progress; Undo doesn't bring these back`;
   return line[0]!.toUpperCase() + line.slice(1);
 };
+
+/** Over the routines a delete stops, each with when it is due (#6708). */
+export const ROUTINES_STOP = "Routines that will stop";
+export const routineStopLine = (routine: BotRoutinesNow["on"][number], now: number): string => {
+  const due = dueWords(routine, now);
+  return due === null ? routine.name : `${routine.name}, due ${due}`;
+};
+
+/**
+ * What Undo does for them: the engine plans each from when the bot is back, and makes up no run. A
+ * one-time routine whose only time went by meanwhile has nothing left to plan.
+ */
+export const routinesUndoLine = ({ on, paused }: BotRoutinesNow): string =>
+  [
+    `Undo puts ${on.length === 1 ? "it" : "them"} back on schedule and skips any run due before that.`,
+    on.some((each) => each.schedule.kind === "at") &&
+      "A one-time routine whose time has passed by then stays off.",
+    paused > 0 && "Paused routines stay paused.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+/** Said once Undo has the bot back with a routine to run, as the engine planned it; else null. */
+export function backWords(name: string, routines: BotRoutinesNow, now: number): string | null {
+  const [next] = routines.on;
+  const due = next === undefined ? null : dueWords(next, now);
+  return due === null
+    ? null
+    : `${UNDO_DELETE.back(name)}. Its next routine is ${next!.name}, due ${due}.`;
+}
 
 /** The notice after a delete, with Undo, and what Undo came to. */
 export const UNDO_DELETE = {

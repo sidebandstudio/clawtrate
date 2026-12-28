@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   fieldsOf,
+  reviewOf,
   type NewRoutine,
   type Routine,
   type RoutineFields,
@@ -60,6 +61,74 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#6708: a delete is told the bot's reports that stop and when each is due, and Undo after that leaves the missed run past", async () => {
+    // One turn: the other bot's report, which goes on running.
+    const { address, clock } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const [moss, lark] = [await bot(me, "Moss"), await bot(me, "Lark")];
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const DAILY: RoutineSchedule = {
+      ...HOURLY,
+      ...{ kind: "cron", everyMs: null, expr: "15 8 * * *", tz: "UTC" },
+    };
+    const soon = new Date(clock.now() + 3_600_000).toISOString();
+    const ONCE: RoutineSchedule = { ...HOURLY, kind: "at", everyMs: null, at: soon };
+    const add = async (botId: string, name: string, schedule = DAILY) => {
+      const input = { ...routine(botId), name, schedule };
+      const made = await me.apply({
+        ...{ type: "createRoutine", input, key: `${botId}:${name}`, stamp: stamp(me.client) },
+      });
+      if (made.status !== "saved") throw new Error("not saved");
+      return made.routine;
+    };
+    const on = await add(moss, "Morning report");
+    const once = await add(moss, "Call the vet", ONCE);
+    const off = await add(moss, "Evening report");
+    // Another bot's, with the same name.
+    const other = await add(lark, "Morning report");
+    await me.apply({
+      ...{ type: "setRoutineEnabled", id: off.id, enabled: false },
+      ...{ listedOn: listedOn(me), stamp: stamp(me.client) },
+    });
+    const facts = (botId: string) => me.apply({ type: "readBotDelete", botId });
+    const shown = await facts(moss);
+    const due = on.nextRunAt!;
+    expect(new Date(due).toISOString()).toMatch(/T08:15:00/);
+    expect(shown.routines).toEqual({
+      on: [once, on].map(({ id, name, schedule, nextRunAt }) => ({
+        ...{ id, name, schedule, nextRunAt },
+      })),
+      paused: 1,
+    });
+    await me.apply({
+      type: "deleteBot",
+      ...{ botId: moss, stamp: shown.stamp, deleteFiles: false, typed: "Moss" },
+      reviewed: reviewOf(shown),
+    });
+    // The planned times go by while the bot is gone. The other bot's report runs at its own.
+    clock.advance(due - clock.now() + 60_000);
+    const runs = async (id: string) =>
+      (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs;
+    await vi.waitFor(async () => expect(await runs(other.id)).toHaveLength(1), { timeout: 5_000 });
+    expect(await me.apply({ type: "restoreBot", botId: moss, stamp: shown.stamp })).toEqual({
+      kind: "restored",
+    });
+
+    // The daily one is due tomorrow, with no run made up for today; the others don't start.
+    const DAY = 86_400_000;
+    const { name, schedule } = on;
+    expect((await facts(moss)).routines).toEqual({
+      on: [{ id: on.id, name, schedule, nextRunAt: due + DAY }],
+      paused: 1,
+    });
+    for (const { id } of [on, once, off]) expect(await runs(id)).toEqual([]);
+    expect((await facts(lark)).routines).toEqual({
+      on: [{ id: other.id, name, schedule, nextRunAt: due + DAY }],
+      paused: 0,
+    });
+    expect(await runs(other.id)).toHaveLength(1);
+  });
+
   it("#1691: retrying a paused routine after a lost reply and reconnect confirms its finished run once", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
     const me = await peer(address);

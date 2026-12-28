@@ -2,7 +2,7 @@
 // botTeamChat alone identifies it: that view also follows a helper back to its parent.
 import { BOT_TEAM_KEEP_MS } from "../bots/teams.ts";
 import { isClosedTo } from "../bots/bot.ts";
-import { reachesComputer } from "../wire/frames.ts";
+import { reachesComputer, TEAM_UNCONFIRMED } from "../wire/frames.ts";
 import { runsIn } from "../devices/writes.ts";
 import type { StateView } from "../types.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
@@ -13,8 +13,6 @@ const CHANGED =
 const LOST = "The original team chat is gone. Make a new routine in the team chat you want.";
 const EXPIRED =
   "The original team can no longer be restored. Make a new routine in the team chat you want.";
-const UNKNOWN =
-  "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.";
 
 /** For a new schedule, only the root of a team chat has a destination to hold. */
 export function teamChatRefusal(state: StateView, taskId: string): string | undefined {
@@ -56,7 +54,7 @@ export function teamHold(
     routine.target === "one-task" ? (routine.taskId ?? undefined) : undefined,
   );
   if (saved === undefined) return undefined;
-  if (saved === "unconfirmed") return { pause: "team-lost", reason: UNKNOWN };
+  if (saved === "unconfirmed") return { pause: "team-lost", reason: TEAM_UNCONFIRMED };
   const { taskId } = routine;
   if (taskId === null || state.task(taskId) === undefined)
     return { pause: "team-lost", reason: LOST };

@@ -26,29 +26,13 @@
   - button "This Mac, connecting."
   - button "Settings"
 - separator "Sidebar width"
-- region "Usage":
-  - heading "Usage" [level=3]
-  - button "All providers"
-  - radiogroup "Usage range":
-    - radio "24h"
-    - radio "7d"
-    - radio "30d" [checked]
-    - radio "90d"
-  - status: Can't reach this Mac, so what your bots used can't be read now.
-  - group "Plan limits":
-    - heading "Plan limits" [level=4]
-    - button "How resets work"
-    - text: openai · Work Can't reach this Mac, so no limits are shown now.
-    - button "Open openai · Work"
-    - text: openai · Home Can't reach this Mac, so no limits are shown now.
-    - button "Open openai · Home"
-    - text: xai · Personal Can't reach this Mac, so no limits are shown now.
-    - button "Open xai · Personal"
-    - text: github-copilot Can't reach this Mac, so no limits are shown now.
-    - button "Open github-copilot"
-    - text: anthropic · Lab key Can't reach this Mac, so no limits are shown now.
-    - button "Open anthropic · Lab key"
-    - text: anthropic · Pip's key Can't reach this Mac, so no limits are shown now.
-    - button "Open anthropic · Pip's key"
+- region "General":
+  - heading "General" [level=3]
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply"
+    - text: For every bot, whichever device started the reply.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
   - status
 - status

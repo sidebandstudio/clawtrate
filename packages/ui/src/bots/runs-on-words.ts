@@ -3,7 +3,7 @@
 // program and the name a person gave it ("Claude Code · Work", `providerName`), with its plan in the
 // grey line; the iPhone by the plan a person pays for ("Your Claude plan · Work", `subscriptionName`).
 
-import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
+import type { BotBinding, ClawtrateState, GatewayAccount, ProviderLimit } from "@clawtrate/core";
 import {
   DEFAULT_NAME,
   ownPart,
@@ -25,8 +25,16 @@ import {
 export const RUNS_ON_WORDS = {
   row: "Runs on",
   sheetTitle: (bot: string) => `${bot} runs on`,
-  moves: (bot: string) =>
-    `${bot} moves from its next task. A task that's running finishes where it started.`,
+  /** `kept`: what waits runs as it was sent (`waitsAsSent`). Unless it does, nothing is said of it. */
+  moves: (bot: string, kept: boolean) =>
+    kept
+      ? `${bot} moves from your next message. Messages you already sent finish where they started.`
+      : `${bot} moves from its next run. A run that's going finishes where it started.`,
+  /** Before a switch, in a chat with something said in it. */
+  nextHere: (name: string) =>
+    `Your next message in this chat uses ${name}. The conversation so far goes along.`,
+  changeTitle: (name: string) => `Change to ${name}?`,
+  change: "Change",
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
   startsOn: (agent: string) => `${agent} · Model`,
   move: "Move",
@@ -228,6 +236,23 @@ export function programNames(accounts: readonly GatewayAccount[]) {
         : id !== agent);
     return given ? titled(program, name) : program;
   };
+}
+
+/**
+ * What a switch to `name` does in the chat `chat`, said before it. Null in one with nothing said yet,
+ * where nothing goes along, and beside a run an older engine puts the next message into.
+ */
+export function nextHereLine(
+  { transcripts, connection }: Pick<ClawtrateState, "transcripts" | "connection">,
+  chat: string | undefined,
+  name: string,
+): string | null {
+  const said = chat === undefined ? undefined : transcripts[chat];
+  if (!said?.items.length) return null;
+  const joins =
+    connection.waitsAsSent !== true &&
+    said.runs.some(({ state }) => ["running", "waiting", "stopping"].includes(state));
+  return joins ? null : RUNS_ON_WORDS.nextHere(name);
 }
 
 /** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */

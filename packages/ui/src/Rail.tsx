@@ -703,7 +703,16 @@ function TaskRows({
     isUnread(task, away ? {} : selection.unreadSeen);
   const place = rowKey(bot, home);
   const all = selection.showAll.has(place);
-  const titleOf = useMemo(() => railTaskTitles(tasks), [tasks]);
+  const here = useClawtrateSelector((state) => state.bots);
+  const botTeams = useClawtrateSelector((state) => state.botTeams);
+  // Another computer's teams aren't read, only its bots.
+  const titleOf = useMemo(
+    () =>
+      home && !home.current
+        ? railTaskTitles(tasks, home.bots, undefined)
+        : railTaskTitles(tasks, here, botTeams),
+    [home, tasks, here, botTeams],
+  );
   const underRow = routinesUnder(tasks);
   const waits = (each: readonly Task[]) => each.some(waitsForPerson);
   const ofRoutine = (row: RoutineGroup) => routines.find((each) => each.id === row.id);
@@ -3673,10 +3682,10 @@ export const Rail = memo(function Rail({
             <NeedsYou
               bots={bots}
               tasksByBot={tasksByBot}
-              place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
               asked={needsAsked}
               onOpen={openTask}
+              onLeft={() => focusBot(selection.bot?.id ?? "")}
             />
           )}
           {!pinnedFirst && botsHead}

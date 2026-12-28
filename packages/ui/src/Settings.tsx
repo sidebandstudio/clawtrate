@@ -1,7 +1,7 @@
 // Settings, opened with the rail's gear or Cmd/Ctrl+, (bots.md section 7). A page, not a window:
 // the rail's list of bots gives way to "Back to chats" and the list of sections, and the chosen
 // section stands where the chat was. A section is rows; a row that holds more opens a page one
-// level down, with a way back. It opens on Usage (Accounts on a gateway). Escape, or Back to
+// level down, with a way back. It opens on its first section. Escape, or Back to
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
@@ -105,6 +105,7 @@ import {
   COMPUTER_USE_TITLE,
   sectionNameOn,
   settingsGroupsOn,
+  SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
   TEAMS_NAME,
@@ -254,7 +255,7 @@ export function Settings({
   waitingMessages: string;
   /** The chat with a message still on its way (`chatStillSending`). */
   stillSending?: { botId: string; key: string } | null;
-  /** The section to open on; otherwise Usage (Accounts on a gateway). */
+  /** The section to open on; otherwise the first in the list. */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
   initialAccount?: string | null;
@@ -327,7 +328,7 @@ export function Settings({
     voice: bridge.speech?.choice !== undefined || replies,
     runsBots: runsBots(known),
   };
-  const first: Section = !engine ? "accounts" : shown.runsBots ? "usage" : "general";
+  const first: Section = SETTINGS_GROUPS[0]![1][0]!;
   const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
   // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
   // and can use accounts, or T3 Code is off and gone.
@@ -564,9 +565,10 @@ export function Settings({
   const accountsSection = useAccountsSection({
     // On the engine, Subscriptions stands in this section's place and looks at the agents itself,
     // once each time it is opened: this section's own look on opening and its finder ask nothing
-    // more, nor does Your plan, where Settings opens.
+    // more, nor does Usage, nor General, where Settings opens and nothing shows an account.
     refreshOnOpen:
-      section !== "updates" && !(engine && (section === "accounts" || section === "usage")),
+      section !== "updates" &&
+      !(engine && (section === "accounts" || section === "usage" || section === "general")),
     shown: section === "accounts" && !engine,
     accounts,
     bots,

@@ -26,8 +26,8 @@
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
               - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
             - listitem:
-              - button "Real estate"
-              - button "Settle Real estate"
+              - button "Otto, Marlow and Pip"
+              - button "Settle Otto, Marlow and Pip"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
               - button "Settle Weekly backup check"
@@ -70,6 +70,7 @@
       - button "More for your message"
     - group:
       - text: Messaged Marlow · Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales. Waiting for you
+      - button "Open this message in Marlow's task": Open in Marlow
       - list:
         - listitem:
           - text: Otto sent
@@ -77,7 +78,6 @@
         - listitem:
           - text: Marlow
           - paragraph: Only Noor can send this email. You can still choose Don't send in Marlow.
-      - button "Open this message in Marlow's task": Open in Marlow
     - group: Messaged Pip · When can 14 Willow Lane be toured this week? Sent
     - button "Open this message in Pip's task": Open in Pip
     - group "Otto":

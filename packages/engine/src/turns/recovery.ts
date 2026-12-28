@@ -146,9 +146,10 @@ export function restartReasons(state: StateView, turn: Turn, at: number): Recove
   const task = state.task(turn.taskId);
   const bot = task === undefined ? undefined : state.bot(task.botId);
   if (first !== undefined && task !== undefined && bot !== undefined) {
-    const chosen = task.model ?? bot.model;
+    const sent = state.sentFor(turn.id);
+    const chosen = sent === undefined ? (task.model ?? bot.model) : sent.model;
     if (chosen !== null && chosen !== first.model) reasons.push("model");
-    const now = bot.subscription ?? bot.agent;
+    const now = sent?.subscription ?? bot.subscription ?? bot.agent;
     if (
       first.subscriptionId !== null &&
       (first.subscriptionId !== now || homeMoved(state, turn.id, now))

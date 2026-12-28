@@ -26,6 +26,7 @@ function welcome(engineId: string, tier: EngineTier): Welcome {
     pushKinds: true,
     routineRestore: true,
     sendsAtReset: true,
+    waitsAsSent: true,
     calls: true,
     briefs: true,
     briefRoutines: true,
