@@ -42,7 +42,7 @@ type Facts = {
   plan: "codex" | "work";
   scopes: string[];
   /** The computer the bot works on now; none: the engine's own. */
-  worksOn?: string;
+  worksOn?: string | undefined;
   agent?: object;
   work?: object;
   told?: object;
