@@ -1,7 +1,7 @@
 import { APP_ICONS, APP_TINTS } from "../wire/frames.ts";
 
 // How a bot writes an app. It is given only to one that is about to make or revise one, by
-// `list_apps` or with a refusal, so no other run pays for it.
+// `list_apps` or `read_app`, so no other run pays for it.
 const SHAPE =
   'A collection is {key:"sets",fields:[{key:"weight",type:"number",label:"Weight, lb",required:true}]}. Use short camelCase keys. Types: text, number, yesno (boolean), date (YYYY-MM-DD), time (epoch ms), choice (give options, an array of strings). Labels, one (singular noun on a collection), required and default are optional.';
 const SOURCE =
@@ -9,7 +9,7 @@ const SOURCE =
 
 export const MAKING = `How to write an app
 
-One React component in \`jsx\`, default export, as short as the task allows. It is software a person opens every day, not a page to look at. Everything outside the app's own content is there already: its name and icon stand above it, entries are stored and shared by the engine, and an entry that can't be saved, or is made while not connected, is kept and shown with Try again. So write no title with the app's name, no storage, no sync, no fetch, no error banner and no state library.
+Write one short default React component in \`jsx\`. The host shows the app name and icon, syncs entries and keeps failed writes for retry. Skip the title, storage and sync code.
 
 import { useState } from "react";
 import { useRecords, useDraft } from "clawtrate/app";
@@ -19,38 +19,31 @@ sets.loading    // true until the first entries are there: show one quiet line
 await sets.add({ exercise, weight }); await sets.update(id, { weight }); await sets.remove(id);
 const [draft, setDraft] = useDraft("new", {});  // useState that lasts through a restart; setDraft({}) clears it
 
-What you start from, so write only what differs. Buttons, fields and selects are 44 px high with 16 px text; <label>Weight<input/></label> stands as a field. Classes: on a button primary (filled, one a form) and plain (no box); pills around choices to press, each a button with aria-pressed; step around a button −, <label>Weight, lb<input type="number"/></label> and a button +, for a large number; rows around a list's entries, with grow on what takes the space; quiet for small muted text. Colors are variables: --paper --ink --muted --line --field --accent --on-accent. In your <style>, set them on :root for this subject with light-dark(), such as --accent: light-dark(#2f6b1e, #b6ec6a), and use only them.
+Built in for JSX
+- Fields and buttons start at 44 px high with 16 px text. Wrap inputs in labels. Button classes: primary (one per form), plain (no box). Wrap a few choice buttons with aria-pressed in .pills. For a large number put −, <label>Weight, lb<input type="number"/></label> and + buttons around the field in .step.
+- .rows lays out each child as a flex row with a thin line between entries. .grow takes the free space. .quiet is small muted text. Colors: --paper --ink --muted --line --field --accent --on-accent. Set only what differs in <style>, e.g. :root{--accent:light-dark(#2f6b1e,#b6ec6a)}.
 
-Plan it around use
-- What the person does most is on screen first and takes the fewest taps, with the likely values filled in: the last weight for that exercise, today, the usual category. Choices are pressed, not typed or picked from a menu, while they are few. After saving it is ready for the next one.
-- Right under it, or beside it when wide, is the list or chart it feeds, newest first, by day where days matter. Leave out statistics nobody asked for.
-- Each entry can be edited, in the same form or in place, and deleted without a question: the person can undo it. Name such buttons for the entry: aria-label="Delete Bench press, 185 lb".
-- With no entries, show the first step itself and one short line on what comes of it.
-- Write in the person's own words and units. No filler, no emoji, no welcome.
+Design for daily use
+- Put the common action first. Default to today, the last weight for that exercise or the usual category. Leave it ready for another entry. Use the person's words and units.
+- Show what changes just below, newest first. With no entries put one short hint by the first field. Give a useful figure prominence (about 50 px, tabular-nums). Skip unrelated stats, decoration and nested cards.
+- Keep names and amounts together. Give long names overflow-wrap:anywhere and rows 6px vertical padding so wrapped text clears the lines. Use one Edit button per row and put Delete in the edit form. Name repeated buttons, e.g. aria-label="Edit Bench press, 185 lb". Deletion has Undo.
+- At 360 px use one column. At 700 px put the form beside the list. Try main{display:grid;gap:24px;padding:16px;max-width:1000px;margin:auto}form{display:grid;gap:12px;align-content:start}@media(min-width:700px){main{grid-template-columns:300px minmax(0,1fr)}}. Give headings 20 px above and 8 px below. Use the same bottom gap under a large figure.
+- For a trend use a block SVG about 100 px tall, role="img" and aria-label with the figures. Scale to the actual low and high with a small pixel inset. Mark points and label the ends. Show one value as text until there are two. In SVG set through innerHTML close each tag explicitly, e.g. <path ...></path>. Self-closing tags can nest.
 
-Make it hold
-- <form onSubmit={save}> with a plain <button>, so Enter works, and type="button" on every other button. save calls event.preventDefault(). What is typed is in state: there is no FormData and no reset().
-- <input type="number" inputMode="decimal" step="any">, or inputMode="numeric" for whole numbers, and type="date". Turn what is typed into a Number before you add it.
-- A day is text: new Date().toLocaleDateString("en-CA") is today, and new Date(day + "T12:00") reads one back. Work totals out; never store them.
-- Give long names min-width: 0 and let rows wrap. Put anything wide in a box that scrolls.
-
-Make it look made for this
-- At 360 px one column; from about 700 px two, the form about 320 px wide beside the rest; at most about 1000 px, centered. A pane can be 480 px.
-- One thing is large, about 50 px: the best lift, or what is left. The rest is quiet. font-variant-numeric: tabular-nums for figures.
-- A palette and a typeface that suit the subject, from fonts devices have. No cards inside cards and no shadows; space and thin lines are enough.
-- Where entries make a trend or a share, draw it in inline SVG, with role="img", aria-label giving the figures, and vectorEffect="non-scaling-stroke" when it stretches.
-
-No links, dialogs, alert, or anything loaded from outside: nothing of it works.
+Make it work
+- <form onSubmit={save}> with a submit button so Enter works. Other buttons need type="button". Call event.preventDefault(). Use controlled fields and validate in save. No FormData or reset(). Keep the edited id with the draft. Send only changed fields to update.
+- Use type="number" inputMode="decimal" step="any" and convert to Number before saving. Use type="date" for a day. Today is new Date().toLocaleDateString("en-CA"). For display format new Date(day + "T12:00") in the person’s locale. Make count labels work for zero, one and many.
+- No links, dialogs, alert or external resources.
 
 Then make_app
-- Give name, icon, tint, collections and source. ${SOURCE}
+- Give name, icon, tint and collections. ${SOURCE}
 - icon: ${APP_ICONS.join(", ")}. tint: ${APP_TINTS.join(", ")}.
-- collections: ${SHAPE} required only where an entry means nothing without it.
-- sample: an object keyed by collection, each value an array of believable entries, including one long name. Only the check sees them.
+- collections: ${SHAPE} Use required only where an entry means nothing without it.
+- sample: an object keyed by collection, each value an array of believable entries, including one long name. Include today when the app uses it. Only the check sees them.
 - check: use the app once, by the words on it. It has await fill("Weight", 190), await press("Log set"), await see("190") and await gone("190").
-It opens the app at 360 and 728 px, light and dark, with the sample and empty. If something is wrong it says all of it at once: call it again with only edits.`;
+make_app checks and shares the app itself. Inspect the picture, fix issues with revise_app and say briefly what it does.`;
 
 export const REVISING =
   `Call revise_app with app, note (what changes) and edits. ${SOURCE} ` +
-  `In adds give only new collections or fields under their collection key. ${SHAPE} New required fields need a default. Allow for null on older entries. ` +
+  `In adds give only new collections or fields under their collection key. ${SHAPE} Omitted field settings stay as they were. New required fields need a default. Allow for null on older entries. ` +
   "A field never changes its type or goes away: add another and stop showing the old one.";

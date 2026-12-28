@@ -378,8 +378,7 @@ function changeWords(app: KeptApp, changes: readonly Done[]): string {
 
 export const changeAppRecords = defineTool({
   name: "change_app_records",
-  description:
-    "Log entries together, never revise the app to log. Each op: {op:'add',collection,values} (dates YYYY-MM-DD), {op:'update',id,set,was} (old values of just those fields), or {op:'remove',id,revision}.",
+  description: `Log up to ${MAX_APP_OPS} changes together, all or none. Keep the app version. Each op: {op:'add',collection,values} (dates YYYY-MM-DD), {op:'update',id,set,was} (old values of just those fields), or {op:'remove',id,revision}.`,
   input: {
     app: APP,
     ops: z
