@@ -19,6 +19,7 @@ Object.assign(globalThis, {
 
 let id = "";
 let apps = 0;
+let refuse = false;
 let sent: BridgeCommand[] = [];
 let values: [string, string][] | undefined;
 const listeners = new Set<(state: ClawtrateState) => void>();
@@ -56,6 +57,7 @@ const bridge = {
         return { records: records.slice(command.after), removed: [], changed: records.length };
       }
       default:
+        if (refuse && command.type === "writeApp") return { outcome: "refused", why: "Changed." };
         return { outcome: "taken" };
     }
   },
@@ -67,6 +69,7 @@ const add = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }
 
 beforeEach(() => {
   kept.clear();
+  refuse = false;
   id = `app-${apps++}`;
   sent = [];
   values = undefined;
@@ -191,6 +194,43 @@ describe("the apps open in a window", () => {
     expect(app.session.state).toMatchObject({ unsaved: 2, why: "Changed elsewhere." });
     app.session.discard();
     expect(kept.size).toBe(0);
+  });
+
+  it("#6634: a refusal kept only in memory cannot replay a write discarded in another window", async () => {
+    const app = await open();
+    await settled();
+    go(false);
+    app.session.open(() => {}).receive({ appWrite: add });
+    const [key, original] = [...kept][0]!;
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    refuse = true;
+    go(true);
+    await settled();
+    full.mockRestore();
+    expect(app.session.state.why).toBe("Changed.");
+    expect(kept.get(key)).toBe(original);
+    kept.delete(key);
+    app.session.retry();
+    await settled();
+    expect(sent.filter(({ type }) => type === "writeApp")).toHaveLength(1);
+    expect(app.session.state.unsaved).toBe(0);
+  });
+
+  it("#6634: discard removes the same write after another window records a refusal", async () => {
+    const app = await open();
+    go(false);
+    app.session.open(() => {}).receive({ appWrite: add });
+    const [key, raw] = [...kept][0]!;
+    const entry = JSON.parse(raw);
+    kept.set(key, JSON.stringify({ ...entry, refused: "Changed." }));
+    const other = key.replace(entry.id, "other");
+    kept.set(other, JSON.stringify({ ...entry, id: "other" }));
+    app.session.discard();
+    app.stop();
+    expect([...kept.keys()]).toEqual([other]);
+    expect((await open()).session.state.unsaved).toBe(1);
   });
 
   it("#6634: a full store keeps only the entry it couldn’t save when another window discards the first", async () => {

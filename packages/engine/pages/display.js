@@ -68,8 +68,9 @@
         ops.push({ op, collection, values });
       } else if (op === "update") {
         const set = plain(each.set);
-        if (!set || !name(id)) return null;
-        ops.push({ op, id, set });
+        const seen = each.seen === undefined ? undefined : plain(each.seen);
+        if (!set || seen === null || !name(id)) return null;
+        ops.push({ op, id, set, ...(seen && { seen }) });
       } else if (op === "remove" && name(id)) ops.push({ op, id });
       else return null;
     }

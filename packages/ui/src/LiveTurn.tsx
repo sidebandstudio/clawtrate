@@ -998,8 +998,15 @@ function RunEndingCard({
         }
       : null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
-  // `asRan`: only while the bot works as the run did, on its plan and computer.
-  const tryAgain = (pastWeek = false, asRan = false) => {
+  // One whose agent was missing or wanted a sign-in goes only while the bot works as the run did, on
+  // its plan and computer: its words and files go nowhere else. This app may not have heard of a
+  // move, or not be told, so the engine checks. One that can't is sent nothing.
+  const asRan =
+    connection?.engine === true &&
+    (run.error?.kind === "not-found" ||
+      run.error?.kind === "not-signed-in" ||
+      run.error?.kind === "auth-required");
+  const tryAgain = (pastWeek = false) => {
     if (!resend || behind) return;
     beforeRetry();
     const past = {
@@ -1103,13 +1110,9 @@ function RunEndingCard({
         );
     };
     // A press goes by the record as it is then: the bot can have moved to another computer or plan
-    // since the card was drawn. This app may not have heard, or not be told, so the engine holds it
-    // to the run's own plan and computer. One from before can't: there a default's goes as it did.
+    // since the card was drawn.
     const tryHere = (pastWeek?: boolean) => {
-      if (!plan) return tryAgain(pastWeek);
-      const now = bridge.getState();
-      if (!canRetry(now, plan, check)) return;
-      tryAgain(pastWeek, now.connection.sendsAsRun || plan.subscription !== plan.agent);
+      if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain(pastWeek);
     };
     const retries = ready || there !== undefined;
     return (

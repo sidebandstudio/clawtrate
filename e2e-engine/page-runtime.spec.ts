@@ -837,6 +837,35 @@ test("#6634: an app's page lists its records as they change, and a write resolve
   await expect(app.locator("output")).toHaveText("The entry was discarded.");
 });
 
+test("#6634: a draft sends just the fields seen on the original item and an id still works", async ({
+  page,
+}) => {
+  const jsx = `import { useRecords, useDraft } from "clawtrate/app";
+    export default function App() {
+      const sets = useRecords("sets");
+      const [draft] = useDraft("edit", null);
+      return <main>
+        <button onClick={() => sets.update(draft, { reps: 7, note: "Run" })}>Edit</button>
+        <button onClick={() => sets.update(draft.id, { reps: 9 })}>By id</button>
+      </main>;
+    }`;
+  const entry = { id: "a", reps: 4, kg: 50 };
+  const app = await mount(page, { jsx }, [["draft:edit", JSON.stringify(entry)]], {
+    app: { connected: true },
+  });
+  await tellApp(page, { appRecords: { reset: true, changed: [set("a", 6, 1)], removed: [] } });
+  await app.getByText("Edit").click();
+  await app.getByText("By id").click();
+  await expect
+    .poll(async () =>
+      (await said(page)).map((msg: { appWrite: { ops: object[] } }) => msg.appWrite.ops[0]),
+    )
+    .toEqual([
+      { op: "update", id: "a", set: { reps: 7, note: "Run" }, seen: { reps: 4, note: null } },
+      { op: "update", id: "a", set: { reps: 9 } },
+    ]);
+});
+
 test("#6634: an older paint from another device leaves each new control edit in place", async ({
   page,
 }) => {
@@ -947,6 +976,7 @@ test("#6634: an app's page asks for changes of its records alone, and can't floo
     ask({ n: 109, ops: [{ op: "remove", id: "x".repeat(65) }] });
     const large = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ["k" + i, "é".repeat(4000)]));
     ask({ n: 110, ops: Array(${MAX_APP_OPS}).fill({ ...add, values: large }) });
+    ask({ n: 111, ops: [{ op: "update", id: "a", set: values, seen: { reps: {} } }] });
     ask(null); ask(7);
     postMessage({ kept: 7, appRecords: { changed: [] }, appReply: { n: 1, ids: [] } });
     const said = [];

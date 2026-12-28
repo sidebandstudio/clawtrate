@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
+import { sendAgainId } from "@clawtrate/core";
 import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live } from "../src/index.ts";
@@ -28,8 +29,8 @@ function signedOut(on: "work" | "codex" | "there" = "work") {
      VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
   ).run();
   let now = 1000;
-  const commit = (kind: string, payload: Record<string, unknown>) =>
-    record.commit({ id: randomUUID(), kind, payload, at: ++now });
+  const commit = (kind: string, payload: Record<string, unknown>, id: string = randomUUID()) =>
+    record.commit({ id, kind, payload, at: ++now });
   const ok = (kind: string, payload: Record<string, unknown>) => {
     const result = commit(kind, payload);
     expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
@@ -63,6 +64,12 @@ function signedOut(on: "work" | "codex" | "there" = "work") {
   const { taskId, turnId } = failed();
   const again = (more: Record<string, unknown> = {}) =>
     commit("message.send", { taskId, text: "Read the note", asRun: turnId, ...more });
+  /** The task's last message sent again as any app does, which says nothing of where it may run. */
+  const resend = (more: Record<string, unknown> = {}, attempt?: number) => {
+    const { messageId } = record.snapshot(taskId).turns.at(-1)!;
+    const payload = { taskId, text: "Read the note", ...more };
+    return commit("message.send", payload, sendAgainId(messageId, attempt));
+  };
   const counts = (of = taskId) => {
     const { messages, turns } = record.snapshot(of);
     return [messages.filter(({ role }) => role === "person").length, turns.length];
@@ -111,6 +118,7 @@ function signedOut(on: "work" | "codex" | "there" = "work") {
       ok,
       failed,
       again,
+      resend,
       relocate,
       back,
       counts,
@@ -203,7 +211,8 @@ it.each([
     expect(await e.run()).toEqual([]);
     expect(e.last()).toMatchObject({ status: "failed", failureMessage: CHANGED });
     expect(e.counts()).toEqual([2, 2]);
-    expect(e.kept()).toBe(0);
+    // Still held, for when it is itself sent again.
+    expect(e.kept()).toBe(1);
   },
 );
 
@@ -224,7 +233,7 @@ it("#6507: a default's run tried again starts nothing once its bot is on another
   expect(await e.run()).toEqual([]);
   expect(e.last()).toMatchObject({ status: "failed", failureMessage: CHANGED });
   expect(e.counts()).toEqual([2, 2]);
-  expect(e.kept()).toBe(0);
+  expect(e.kept()).toBe(1);
 });
 
 it.each([
@@ -240,6 +249,67 @@ it.each([
     ...(moved ? { status: "failed", failureMessage: CHANGED } : { status: "finished" }),
   });
   expect(e.counts()).toEqual([2, 2]);
-  expect(e.kept()).toBe(0);
+  expect(e.kept()).toBe(moved ? 1 : 0);
   if (moved) expect(e.again().receipt.error).toBe(CHANGED);
+});
+
+it("#6697: a retry refused as it started is held when it is itself sent again, whoever sends it, past the weekly limit and over a restart", async () => {
+  const e = signedOut("codex");
+  e.again();
+  e.relocate();
+  expect(await e.run()).toEqual([]);
+  e.restart();
+  const asRun = e.last().id;
+  for (const more of [{}, { pastWeekLimit: true }, { asRun }, { asRun, pastWeekLimit: true }]) {
+    const { receipt, events } = e.resend(more);
+    expect([receipt.status, receipt.error, events]).toEqual(["refused", CHANGED, []]);
+  }
+  expect(e.counts()).toEqual([2, 2]);
+  // Back where that run was, it goes once, held there again.
+  e.back();
+  expect(e.resend({}, 1).receipt.status).toBe("accepted");
+  expect(e.kept()).toBe(2);
+  expect(await e.run()).toEqual(["Read the note"]);
+  expect(e.last().status).toBe("finished");
+  expect(e.kept()).toBe(1);
+});
+
+it("#6697: a retry stopped before its agent had it is held when it is sent again", async () => {
+  const e = signedOut();
+  e.again();
+  const { id: turnId } = e.last();
+  e.ok("turn.begin", { turnId, subscriptionId: e.work });
+  e.ok("turn.stop", { turnId });
+  e.ok("turn.end", { turnId, status: "stopped" });
+  expect(e.last()).toMatchObject({ status: "stopped", handed: false });
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  expect(e.resend().receipt.error).toBe(CHANGED);
+  e.ok("bot.update", { botId: "ada", subscription: e.work });
+  expect(e.resend().receipt.status).toBe("accepted");
+});
+
+it("#6697: only that is held: the person's words sent anew, another chat's message, and a retry its agent had go where the bot works now", async () => {
+  const e = signedOut();
+  const other = e.failed();
+  e.again();
+  const { id: turnId } = e.last();
+  e.ok("turn.begin", { turnId, subscriptionId: e.work });
+  e.ok("turn.hand", { turnId });
+  e.ok("turn.end", { turnId, status: "failed", failureKind: "other", failureMessage: "It broke." });
+  expect(e.kept()).toBe(0);
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  expect(e.resend().receipt.status).toBe("accepted");
+  expect(e.kept()).toBe(0);
+  e.ok("message.send", { taskId: e.taskId, text: "Read the note" });
+  e.ok("message.send", { taskId: other.taskId, text: "Read the note" });
+});
+
+it("#6697: a held run whose message is removed leaves nothing of its hold", async () => {
+  const e = signedOut();
+  e.again();
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  await e.run();
+  expect(e.kept()).toBe(1);
+  e.ok("message.delete", { messageId: e.last().messageId });
+  expect(e.kept()).toBe(0);
 });
