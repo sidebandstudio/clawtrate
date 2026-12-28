@@ -389,7 +389,13 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/checkins/schedule-words.ts",
   "packages/agents/src/schedule-words.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
+  "packages/engine/src/tools/page-runtime.ts",
   "packages/engine/pages/build.ts",
+  "packages/engine/pages/app-base.css",
+  "packages/engine/pages/app-controls.jsx",
+  "packages/engine/pages/check-frame.js",
+  "packages/engine/pages/check-host.js",
+  "packages/engine/pages/check-page.js",
   "packages/engine/pages/display.js",
   "packages/engine/pages/worker.js",
   "packages/engine/pages/preview.js",
