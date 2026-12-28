@@ -102,6 +102,35 @@ describe("apps on the wire", () => {
     });
   });
 
+  it("#6634: write and undo conflicts show entries only to devices that can read them", async () => {
+    let credential = "";
+    const s = await served(({ db, record }) => {
+      addPerson(db, "sam");
+      credential = addDevice(record(), db, "sam", ["operate"]);
+    });
+    const appId = s.make();
+    s.add(appId, "a");
+    s.ok("app.write", {
+      appId,
+      ops: [{ op: "update", id: "a", set: { reps: 2 }, was: { reps: null } }],
+    });
+    const writer = await connect(s.port);
+    writer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    expect(await writer.next()).toMatchObject({ t: "welcome" });
+    for (const peer of [writer, await owner(s.port, ["claude"])]) {
+      expect(await read(peer, "app.records", { appId })).toMatchObject({ ok: false });
+      const ops = [{ op: "remove", id: "a", revision: 1 }];
+      for (const result of [
+        await command(peer, "app.write", { appId, ops }),
+        await command(peer, "app.undo", { appId, change: 1 }),
+      ]) {
+        expect(result).toMatchObject({ ok: false, kind: "app-record-changed" });
+        expect(result).not.toHaveProperty("record");
+        expect(result).not.toHaveProperty("recordId");
+      }
+    }
+  });
+
   it("#6634: no client makes or revises one, or writes as a bot or the engine", async () => {
     const s = await served();
     const peer = await owner(s.port);

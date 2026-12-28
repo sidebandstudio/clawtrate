@@ -2319,12 +2319,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     deviceId: string | undefined,
     localOwner: boolean,
     role: Standing | undefined,
-    viewer: Viewer,
+    connection: Connection,
     putBack = false,
     /** For the Undo of an app's own setting alone: whether it is this person's (`isTheirApp`). */
     theirs?: boolean,
   ): ServerFrame => {
     const { id, kind, payload } = frame;
+    const viewer = viewerOf(connection);
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
     // Each start, send and settle id is reserved for its own kind.
@@ -2623,10 +2624,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (refusedKind === "app-record-changed") {
           // As it is now, for the writer to look at: the receipt keeps no value.
           const { appId } = payload;
-          const now = record.readApp("app.record", { appId, id: refusedFor }, { viewer });
+          const now = scopes.includes("read")
+            ? record.readApp(
+                "app.record",
+                { appId, id: refusedFor },
+                { viewer, kinds: connection.kinds },
+              )
+            : undefined;
           return {
             ...{ t: "result", id, ok: false, reason, kind: refusedKind },
-            ...("value" in now && { recordId: refusedFor!, record: now.value as AppRecord | null }),
+            ...(now &&
+              "value" in now && { recordId: refusedFor!, record: now.value as AppRecord | null }),
           };
         }
         return {
@@ -3861,16 +3869,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (role === "removed") return refuseRemoved(connection);
           const scopes = scopesFor(role, most);
           const local = isLocalOwner(connection, scopes, deviceId);
-          const result = command(
-            scopes,
-            frame,
-            deviceId,
-            local,
-            role,
-            viewerOf(connection),
-            putBack,
-            theirs,
-          );
+          const result = command(scopes, frame, deviceId, local, role, connection, putBack, theirs);
           // Which app a message came from, a new task's first one and an answer to a bot's question
           // too, so a bot's list of computers asks that one, and the app's own settings only that
           // one (#3873).
