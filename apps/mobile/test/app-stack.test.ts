@@ -2058,7 +2058,7 @@ it("#6634: Edit opens the chat an app was made in over it, or a new one that nam
   await press(shown(root, "AppPage"));
   expect(shown(root, "NewTask").props).toMatchObject({
     botId: "spruce",
-    starts: "Change Books: ",
+    starts: "Change the app “Books”: ",
   });
 });
 
@@ -2068,7 +2068,7 @@ it("#6634: New app asks a bot in a new task", async () => {
   await press(shown(root, "Apps"), "onNew");
   expect(shown(root, "NewTask").props).toMatchObject({
     botId: "spruce",
-    starts: "Make me an app ",
+    starts: "Make me an app: ",
   });
 });
 

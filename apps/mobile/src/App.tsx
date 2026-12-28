@@ -809,10 +809,15 @@ function Screens({
   const editApp = (app: AppSummary) => {
     const { botId, taskId } = app;
     const made = taskId !== null && state.tasksByBot[botId]?.some((task) => task.key === taskId);
+    const starts = APPS_WORDS.editStart(app.name);
+    if (made) {
+      const { key } = drafts.place(state.connection, taskId);
+      if (drafts.get(key) === "") drafts.set(key, starts);
+    }
     push(
       made
         ? conversationRoute(state, { botId, key: taskId }, "message")
-        : { name: "new", botId, key: null, starts: APPS_WORDS.editStart(app.name) },
+        : { name: "new", botId, key: null, starts },
     );
   };
   const openProfile = (

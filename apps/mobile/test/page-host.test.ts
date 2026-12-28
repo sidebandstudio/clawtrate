@@ -37,7 +37,7 @@ it("#3227: the page's document runs only the runtime's scripts, in a sandboxed f
     "tell({ escape: true })",
     "tell({ kept, version: page.version })",
     "tell({ started: true, version: page.version })",
-    "tell({ height, version: page.version })",
+    "tell({ height, controls: data.controls === true, version: page.version })",
     "tell({ kept, version: page.version })",
     "tell({ ready: true })",
   ]);
@@ -162,7 +162,7 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
   expect(frames.at(-1)!.heard.slice(1)).toEqual([{ openPage: true, appConnected: false }]);
   expect(told.slice(1)).toEqual([
     { opened: true, version: "app-1" },
-    { height: 300, version: "app-1" },
+    { height: 300, controls: false, version: "app-1" },
     { appWrite: { n: 1, ops: [] }, version: "app-1" },
     { kept: [], version: "app-1" },
   ]);

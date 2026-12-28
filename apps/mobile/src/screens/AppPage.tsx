@@ -4,7 +4,6 @@
 import { gatewayStamp, type AppSummary, type ClawtrateState } from "@clawtrate/core";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppActions } from "../app-actions.ts";
 import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
@@ -50,7 +49,6 @@ export function AppPage({
 }) {
   const { c } = useTheme();
   const { client, send, redact } = useRuntime();
-  const insets = useSafeAreaInsets();
   const navBar = useNavBar();
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the page keeps clear of it.
@@ -224,7 +222,7 @@ export function AppPage({
           <Txt
             weight="medium"
             accessibilityLiveRegion="polite"
-            style={{ flexGrow: 1, flexShrink: 1, flexBasis: 120 }}
+            style={{ flexGrow: 1, flexShrink: 1, flexBasis: trying ? "100%" : 120 }}
           >
             {trying ? W.tryingDesign : W.newDesign}
           </Txt>
@@ -251,7 +249,7 @@ export function AppPage({
         </View>
       )}
       <KeyboardPadding automaticOffset style={{ flex: 1 }}>
-        <View style={{ flex: 1, marginBottom: insets.bottom }}>
+        <View style={{ flex: 1 }}>
           <Suspense fallback={null}>
             {/* Under a design being tried, so what is half typed in it is still there after. */}
             <View

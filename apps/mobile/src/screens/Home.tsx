@@ -749,6 +749,7 @@ function Place({
     <Pressable
       testID={id}
       accessibilityRole="button"
+      accessibilityLabel={name}
       onPress={() => onPress()}
       style={({ pressed }) => ({
         flexGrow: 1,
@@ -1624,7 +1625,6 @@ function HomeInner({
                       horizontal
                       testID="home-pinned-apps"
                       showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={{ paddingHorizontal: S["space-2"] }}
                     >
                       {pinnedApps.map((app) => (
                         <Pressable

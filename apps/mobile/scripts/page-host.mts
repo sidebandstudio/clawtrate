@@ -19,7 +19,8 @@ const sha = (script: string) => `'sha256-${createHash("sha256").update(script).d
 // when that one never started, with what it began with (packages/ui/src/work/page-values.ts).
 // Restart lets it go.
 // A page that fills its place follows the system's text size: it is drawn as many times larger as
-// the text is (`scale`), on a page at least 320 points wide. Focus doesn't zoom it.
+// the text is (`scale`), on a page at least 320 points wide, and its end scrolls clear of the
+// home indicator (`inset`). Focus doesn't zoom it.
 const host = (frame: string, worker: string) => `(() => {
   const frameDocument = ${JSON.stringify(frame)};
   const runtime = ${JSON.stringify(worker)};
@@ -31,13 +32,14 @@ const host = (frame: string, worker: string) => `(() => {
   let kept = [];
   let up = false;
   function fit() {
-    if (!view || !page.fills) return;
+    if (!page.fills) return;
     const scale = Math.max(1, Math.min(page.scale ?? 1, innerWidth / 320));
     view.style.width = 100 / scale + "vw";
     view.style.height = 100 / scale + "vh";
     view.style.transform = scale > 1 ? "scale(" + scale + ")" : "";
+    return scale;
   }
-  addEventListener("resize", fit);
+  addEventListener("resize", () => page && fit());
   function mount(values) {
     view?.remove();
     listening = false;
@@ -78,7 +80,7 @@ const host = (frame: string, worker: string) => `(() => {
     } else if (Number.isFinite(data.height)) {
       const height = Math.min(16000, Math.max(80, Math.ceil(data.height)));
       if (!page.fills) view.style.height = height + "px";
-      tell({ height, version: page.version });
+      tell({ height, controls: data.controls === true, version: page.version });
     }
   });
   window.page = {
@@ -103,10 +105,11 @@ const host = (frame: string, worker: string) => `(() => {
     keep() {
       if (page) tell({ kept, version: page.version });
     },
-    look(dark, theme, scale) {
+    look(dark, colours, scale, inset) {
       if (!page) return;
-      page = { ...page, dark, theme, scale };
-      fit();
+      page = { ...page, scale };
+      const theme = page.fills ? { ...colours, "--inset-bottom": inset / fit() + "px" } : colours;
+      page = { ...page, dark, theme };
       if (listening) view.contentWindow.postMessage({ openPage: true, dark, theme }, "*");
     },
   };

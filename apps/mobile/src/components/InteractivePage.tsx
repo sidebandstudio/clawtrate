@@ -101,7 +101,10 @@ function PageInChat(props: Props) {
   const items = useClawtrateState().transcripts[taskKey]?.items ?? NO_ITEMS;
   // Named as the chat's own rows are, with every credential this host holds scrubbed out.
   const files = useMemo(
-    () => pageFiles(items).map((each) => ({ ...each, name: redact(each.name) })),
+    () =>
+      pageFiles(items)
+        .filter((each) => each.app === undefined)
+        .map((each) => ({ ...each, name: redact(each.name) })),
     [items, redact],
   );
   const first = firstVersion(files, file.artifactId);
@@ -203,6 +206,8 @@ function PageSheet({
   const [height, setHeight] = useState(240);
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
+  /** Whether a person can do something on it, so whether it is worth saving as an app. */
+  const [controls, setControls] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   // The version drawn when iOS ended the page's process: the next one drawn loads the page anew.
@@ -288,6 +293,7 @@ function PageSheet({
       error?: unknown;
       escape?: unknown;
       kept?: unknown;
+      controls?: unknown;
     };
     try {
       data = JSON.parse(nativeEvent.data);
@@ -323,6 +329,7 @@ function PageSheet({
       setStarted(true);
       setSlow(false);
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
+      setControls(data.controls === true);
     }
   };
   useEffect(() => {
@@ -488,11 +495,11 @@ function PageSheet({
           {toApps.failed}
         </Txt>
       )}
-      {started && failure === null && state.apps && appRights(state).manage && (
+      {controls && failure === null && state.apps && appRights(state).manage && (
         <Button
           small
-          label={APPS_WORDS.saveToApps}
-          spoken={`Save ${title} to Apps`}
+          label={APPS_WORDS.saveAsApp}
+          spoken={`Save ${title} as an app`}
           busy={toApps.busy}
           testID="interactive-page-save-app"
           onPress={saveToApps}

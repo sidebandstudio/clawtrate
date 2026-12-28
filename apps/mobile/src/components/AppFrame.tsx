@@ -1,4 +1,4 @@
-// An app's own page, live, with the entries that aren't saved above it (#6634). The page never says
+// An app's own page, live, with the entries that aren't saved under it (#6634). The page never says
 // which app it is: what it writes goes to the session of the app drawn here
 // (`packages/core/src/app-session.ts`), which every place that draws the app shares. So a page
 // that starts again, or in another place, has its records and what was half typed in it.
@@ -6,11 +6,12 @@
 import { toBase64, utf8Bytes, type AppFrame as Frame, type AppSource } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, ActivityIndicator, useWindowDimensions, View } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
 import type { OpenApp } from "../open-apps.ts";
 import { APPS_WORDS as W } from "../presentation/apps.ts";
-import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { pageColours, PageWebView } from "./PageWebView.tsx";
@@ -29,10 +30,10 @@ type Props = {
 };
 
 export default function AppFrame({ appId, version, trial = false, ...props }: Props) {
-  const { openApps, send, redact, client } = useRuntime();
+  const { openApps, send, client } = useRuntime();
   const [source, setSource] = useState<AppSource | null>(null);
   const [opened, setOpened] = useState<OpenApp | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [asks, setAsks] = useState(0);
   // The version before it stays drawn until this one is read.
   useEffect(() => {
@@ -44,12 +45,12 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
       })
       .then(
         (read) => shown && setSource(read),
-        (error: unknown) => shown && setFailed(refusalWords(error, redact)),
+        () => shown && setFailed(true),
       );
     return () => {
       shown = false;
     };
-  }, [appId, version, asks, openApps, send, client, redact]);
+  }, [appId, version, asks, openApps, send, client]);
   const trialOf = trial ? source?.collections : undefined;
   const waits = trial && !trialOf;
   useEffect(() => {
@@ -58,25 +59,25 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
     const app = openApps.hold(appId, trialOf);
     app.opened.then(
       (now) => shown && setOpened(now),
-      (error: unknown) => shown && setFailed(refusalWords(error, redact)),
+      () => shown && setFailed(true),
     );
     return () => {
       shown = false;
       setOpened(null);
       app.release();
     };
-  }, [appId, waits, trialOf, asks, openApps, redact]);
+  }, [appId, waits, trialOf, asks, openApps]);
   if (source && opened) return <Page {...props} app={opened} source={source} />;
-  return failed === null ? (
-    <Opening />
+  return !failed ? (
+    <Loading />
   ) : (
-    <Line text={failed}>
+    <Line text={W.notLoaded}>
       <Button
         small
         label={W.tryAgain}
         testID="app-frame-retry"
         onPress={() => {
-          setFailed(null);
+          setFailed(false);
           setAsks(asks + 1);
         }}
       />
@@ -84,9 +85,9 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
   );
 }
 
-const Opening = () => (
+const Loading = () => (
   <View style={{ padding: S["space-6"], alignItems: "center" }}>
-    <ActivityIndicator accessibilityLabel={W.opening} />
+    <ActivityIndicator accessibilityLabel={W.loading} />
   </View>
 );
 
@@ -168,7 +169,10 @@ function Page({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new name isn't a new start
   }, [ready, source, version, app, inline]);
-  const look = `${pageColours(theme)},${fontScale}`;
+  const { bottom } = useSafeAreaInsets();
+  const typing = useKeyboardState((keyboard) => keyboard.isVisible);
+  const below = inline || typing ? 0 : bottom;
+  const look = `${pageColours(theme)},${fontScale},${below}`;
   useEffect(() => {
     if (ready) run(`look(${look})`);
   }, [ready, look]);
@@ -230,57 +234,60 @@ function Page({
     else web.current?.reload();
   };
 
-  return (
-    <View style={inline ? undefined : { flex: 1 }}>
-      {notSaved !== null ? (
-        <View testID="app-unsaved">
-          <Line text={notSaved} more={connected ? why && redact(why) : W.notConnected}>
-            {connected && (
-              <Button
-                small
-                label={W.tryAgain}
-                testID="app-unsaved-retry"
-                onPress={() => session.retry()}
-              />
-            )}
-            <Button
-              small
-              variant="quiet"
-              label={W.discard}
-              testID="app-unsaved-discard"
-              onPress={() => session.discard()}
-            />
-          </Line>
-        </View>
-      ) : (
-        !connected &&
-        status !== "closed" && (
-          <Txt
-            testID="app-not-connected"
-            size={S["text-sm"]}
-            color="text-muted"
-            style={{ textAlign: "center", paddingVertical: S["space-1"] }}
-          >
-            {W.notConnected}
-          </Txt>
-        )
-      )}
-      {status === "failed" && (
-        <Line text={W.notRead}>
+  if (status === "closed")
+    return (
+      <Txt color="text-muted" style={{ padding: S["space-6"], textAlign: "center" }}>
+        {W.closed}
+      </Txt>
+    );
+  const foot =
+    notSaved !== null ? (
+      <View testID="app-unsaved">
+        <Line text={notSaved} more={connected ? why && redact(why) : W.notConnected}>
           <Button
             small
+            variant="quiet"
+            label={W.discard}
+            testID="app-unsaved-discard"
+            onPress={() => session.discard()}
+          />
+          <Button
+            small
+            variant="primary"
             label={W.tryAgain}
-            testID="app-records-retry"
+            disabled={!connected}
+            testID="app-unsaved-retry"
             onPress={() => session.retry()}
           />
         </Line>
-      )}
+      </View>
+    ) : status === "failed" ? (
+      <Line text={W.notRead}>
+        <Button
+          small
+          label={W.tryAgain}
+          testID="app-records-retry"
+          onPress={() => session.retry()}
+        />
+      </Line>
+    ) : connected ? null : (
+      <Txt
+        testID="app-not-connected"
+        size={S["text-sm"]}
+        color="text-muted"
+        style={{ textAlign: "center", paddingVertical: S["space-2"] }}
+      >
+        {W.notConnected}
+      </Txt>
+    );
+  return (
+    <View style={inline ? undefined : { flex: 1 }}>
       {trouble !== null && (
         <Line text={trouble}>
           <Button small label={W.tryAgain} testID="app-page-retry" onPress={tryAgain} />
         </Line>
       )}
-      {!started && trouble === null && <Opening />}
+      {!started && trouble === null && <Loading />}
       <View
         testID="app-page"
         style={[
@@ -297,6 +304,9 @@ function Page({
           scrollEnabled={false}
         />
       </View>
+      {foot && (
+        <View style={{ paddingBottom: below, backgroundColor: theme.c["bg-inset"] }}>{foot}</View>
+      )}
     </View>
   );
 }

@@ -85,8 +85,8 @@ export function AppCard({
         {app?.saved && open ? (
           <Button
             small
-            label={W.open}
-            spoken={`Open ${name}`}
+            label={W.openInApps}
+            spoken={`Open ${name} in Apps`}
             testID="app-card-open"
             onPress={() => open(file.app)}
           />
@@ -118,7 +118,7 @@ export function AppCard({
         )
       ) : (
         <Txt size={S["text-sm"]} color="text-muted">
-          {state.apps ? W.gone : W.notConnected}
+          {state.apps ? W.removed : W.notConnected}
         </Txt>
       )}
     </View>
