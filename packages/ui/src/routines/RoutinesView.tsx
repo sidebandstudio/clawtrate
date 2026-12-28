@@ -74,7 +74,7 @@ import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
-import { runTask, useRunRefresh } from "./runHistory.ts";
+import { runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
@@ -515,7 +515,7 @@ function Page({
               const outcome = run.waiting
                 ? { text: "Waiting for you", mark: "waiting" }
                 : runOutcome(run, true, awayWait(workMachines, run));
-              const at = when(run.runAt, now, viewer);
+              const { text: at } = runTime(run, (ms) => when(ms, now, viewer));
               return (
                 <li
                   key={runKey(run.jobId, run.runId, run.runAt)}
@@ -899,6 +899,7 @@ export function RoutinesView({
     if (match && !selected) onNav({ ...nav, run: match });
   }, [match, nav, onNav, selected]);
   const run = selected && (match ?? selected);
+  const runLabel = nav.run && runTime(run ?? nav.run, (ms) => when(ms, now, viewerZone())).text;
   // Said only from the routines' own engine, connected to it: its removal of the routine, or a
   // complete read of its list. A reconnect or another machine's list never says it.
   const fromOwner =
@@ -1278,8 +1279,8 @@ export function RoutinesView({
             </h1>
             <p>
               <Avatar bot={shown.bot} />
-              {nav.run
-                ? `${shown.bot.name} · ${capital(when(nav.run.runAt, now, viewerZone()))}`
+              {runLabel
+                ? `${shown.bot.name} · ${capital(runLabel)}`
                 : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>

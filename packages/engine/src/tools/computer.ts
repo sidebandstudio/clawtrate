@@ -4,7 +4,7 @@ import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { macLevelOf } from "../bots/mac-access.ts";
-import { ALLOW_RUN, type MacBlock, type MacLevel } from "../wire/frames.ts";
+import { ALLOW_RUN, CHECK_AGAIN, type MacBlock, type MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
@@ -212,7 +212,7 @@ const fromPerson = ({ record }: Pick<ToolContext, "record">, messageId: string):
 
 /**
  * Keeps the call open on why the Mac can't be used yet. True once the person asks for one more look:
- * nothing looks again by itself, and the yes gives the bot no access.
+ * nothing looks again by itself, and the press gives the bot no access.
  */
 async function askToCheck(
   context: ToolContext,
@@ -229,7 +229,7 @@ async function askToCheck(
     action: { kind: "access", macBlocked: block },
     prompt: macBlockedPrompt(block, host),
     options: [
-      { id: "allow_once", label: "Check again" },
+      { id: CHECK_AGAIN, label: "Check again" },
       { id: DECLINE, label: "Not now" },
     ],
   };
@@ -245,7 +245,7 @@ async function askToCheck(
     !signal.aborted &&
     answer !== undefined &&
     "optionId" in answer &&
-    answer.optionId === "allow_once"
+    answer.optionId === CHECK_AGAIN
   );
 }
 

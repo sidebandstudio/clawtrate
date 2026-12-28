@@ -2,7 +2,7 @@
 // that nothing a person did not press changes an app. The fixture's apps are made up
 // (apps/desktop/src/fixture/app-lists.ts).
 import { expect, test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateState, OutgoingMessage } from "../packages/core/src/index.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { composer, edit, rail, sent, setState, surface, view } from "./apps-helpers.ts";
@@ -225,6 +225,58 @@ test.describe("apps, desktop", () => {
     await expect
       .poll(() => sent(page, "sendMessage"))
       .toMatchObject([{ app: "app-workouts", text: "add rest times" }]);
+  });
+
+  test("#6634: Edit restores only the waiting message’s app until the draft goes", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&apps=some&${OTTO_DISK}`);
+    await row(page, "Workouts").click();
+    await edit(page).click();
+    await setState(page, (state) => {
+      const key = "agent:pip:workouts";
+      const chat = state.transcripts[key]!;
+      const waiting: OutgoingMessage = {
+        id: "waiting",
+        app: "budget",
+        text: "Add a total",
+        status: "queued",
+        mode: "queue",
+        runId: "later",
+        messageSeq: null,
+        createdAt: 1,
+        leftAt: 1,
+        error: null,
+        attachments: [],
+      };
+      return {
+        ...state,
+        transcripts: { ...state.transcripts, [key]: { ...chat, outbox: [waiting] } },
+      };
+    });
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = (command) =>
+        command.type === "takeBackMessage"
+          ? Promise.resolve(fixture.getState().transcripts[command.key]!.outbox[0])
+          : invoke(command);
+    });
+    const take = page.getByTestId("shelf-row").getByRole("button", { name: "Edit" });
+    const tag = page.locator('.composer [data-kind="app"]');
+    await expect(tag).toHaveText(["Workouts"]);
+    await take.click();
+    await expect(tag).toHaveText(["Budget"]);
+    await expect(composer(page)).toHaveValue("Add a total");
+    await composer(page).fill("");
+    await expect(tag).toHaveText(["Workouts"]);
+    await take.click();
+    await page.getByRole("button", { name: "Remove Budget" }).click();
+    await expect(tag).toHaveCount(0);
+    await composer(page).press("Enter");
+    await expect.poll(() => sent(page, "sendMessage")).toHaveLength(1);
+    expect((await sent(page, "sendMessage"))[0]).not.toHaveProperty("app");
+    await expect(tag).toHaveText(["Workouts"]);
   });
 
   test("#6634: a new design is tried on a copy, then used or discarded, and pressing Preview changes nothing", async ({

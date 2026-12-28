@@ -1780,6 +1780,10 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+.empty p + .empty-does {
+  margin-top: var(--space-2);
+}
+
 /* A bot's whole job before its ask is pressed: read-only, never cut, scrolling in its box. */
 .empty .empty-job {
   display: grid;

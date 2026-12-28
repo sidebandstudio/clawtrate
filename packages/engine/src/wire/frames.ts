@@ -2285,6 +2285,12 @@ export type MacBlock =
 export const ALLOW_RUN = "allow_run";
 
 /**
+ * The option that has a Mac that isn't ready looked at once more (`macBlocked`). It is no yes, so it
+ * has no yes's id: an app from before it then shows the engine's own labels, never "Allow".
+ */
+export const CHECK_AGAIN = "check_again";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
@@ -2295,8 +2301,8 @@ export interface RequestAction {
   /** A bot that may only look asks for control: `given` once the level went up with a yes to it. */
   macControl?: "asked" | "given";
   /**
-   * The Mac couldn't be used yet, for this reason, and the call waits. A yes looks once more and
-   * grants nothing. Its kind is `access`.
+   * The Mac couldn't be used yet, for this reason, and the call waits. `CHECK_AGAIN` looks once
+   * more and grants nothing. Its kind is `access`.
    */
   macBlocked?: MacBlock;
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */

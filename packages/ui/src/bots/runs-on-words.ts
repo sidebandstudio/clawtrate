@@ -24,6 +24,7 @@ import { clockTime, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
+  ownSignedOut,
   PLAN_SERVICES,
   PROVIDER_ROW_WORDS as R,
   stateWord,
@@ -409,10 +410,7 @@ export function usedUpOf(
 export function canStartOn(account: GatewayAccount, now: number): boolean {
   const usedUp =
     account.out !== undefined && (account.out.until === null || account.out.until > now);
-  const ownOut =
-    account.ownSignIn === "not-found" ||
-    (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
-  return !usedUp && !signedOut(account) && !ownOut && !account.homeChanged;
+  return !usedUp && !signedOut(account) && !ownSignedOut(account) && !account.homeChanged;
 }
 
 /**

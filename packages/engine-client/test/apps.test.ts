@@ -140,6 +140,37 @@ describe("apps, against an engine", () => {
     expect((await message(other)).app).toBe(appId);
   });
 
+  it("#6634: editing a queued message keeps the app in an open or closed chat", async () => {
+    const { home, key, appId } = await make();
+    const wait = Promise.withResolvers<void>();
+    const { address } = await engine([[{ type: "pause", ms: 1 }]], {
+      home,
+      agent: { clock: { sleep: () => wait.promise } },
+    });
+    const me = await peer(address);
+    await until(me.client, ({ apps }) => apps);
+    try {
+      await me.apply({ type: "openSession", key });
+      await me.apply({ type: "sendMessage", key, text: "First", mode: "auto", attachmentIds: [] });
+      await until(me.client, () => me.client.record(key)?.turns.at(-1)?.status === "running");
+      const { messageId } = await me.apply({
+        type: "sendMessage",
+        key,
+        text: "More",
+        mode: "queue",
+        attachmentIds: [],
+        app: appId,
+      });
+      const edit = { type: "takeBackMessage", key, messageId } as const;
+      const open = await me.apply({ ...edit, look: true });
+      await me.apply({ type: "closeSession", key });
+      const closed = await me.apply({ ...edit, settling: stamp(me.client) });
+      expect([open.app, closed.app]).toEqual([appId, appId]);
+    } finally {
+      wait.resolve();
+    }
+  });
+
   it("#6634: the state lists them, and each press on one is what the engine then has", async () => {
     const { me, appId } = await setUp();
     expect(me.client.state.connection.apps).toBe(true);

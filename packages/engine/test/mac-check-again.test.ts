@@ -121,7 +121,8 @@ async function studio(
   };
 }
 
-const AGAIN = { optionId: "allow_once" };
+const AGAIN = { optionId: "check_again" };
+const ALLOW = { optionId: "allow_once" };
 const NOT_NOW = { optionId: "decline" };
 
 it.each([
@@ -160,7 +161,7 @@ it.each([
     expect(perform).not.toHaveBeenCalled();
     const { task } = (await s.record()) as { task: Frame };
     expect(task.mayUseMac).not.toBe(true);
-    expect(await s.press(s.desk, consent, AGAIN)).toMatchObject({ ok: true });
+    expect(await s.press(s.desk, consent, ALLOW)).toMatchObject({ ok: true });
     expect(await s.said()).toBe("Screenshot, 160 by 90 pixels.");
     expect(((await s.record()).turns as Frame[]).length).toBe(1);
   },
@@ -216,7 +217,7 @@ it("#6456: an app that never answered is opened again only at the person's press
   const { app, host, open, perform } = linkedApp();
   const s = await studio(host);
   await s.begin();
-  expect(await s.press(s.desk, await s.waiting(1), AGAIN)).toMatchObject({ ok: true });
+  expect(await s.press(s.desk, await s.waiting(1), ALLOW)).toMatchObject({ ok: true });
   const stalled = await s.waiting(2);
   expect(stalled.action).toEqual({ kind: "access", macBlocked: "unopened" });
   app.answers = true;
@@ -430,12 +431,62 @@ it("#6456: a Mac that is unlocked while the person has control gets nothing from
   expect(perform.mock.calls.map(([{ action }]) => action)).toEqual(["check", "screenshot"]);
 });
 
-it("#6456: the card's words name the computer, and never say that installing the app is enough", () => {
-  expect(macBlockedPrompt("absent", "studio")).toBe(
-    "Clawtrate isn't installed on studio. Check again?",
-  );
-  expect(macBlockedPrompt("locked")).toBe("The bot's computer is locked. Check again?");
-  expect(macBlockedPrompt("unopened")).toBe(
-    "Clawtrate didn't open on the bot's computer. Check again?",
-  );
+it("#6631: a check is offered as no yes, so an app that doesn't know it can't show Allow or say Allowed", async () => {
+  const inspect = vi.fn<Inspect>(async () => "copies");
+  const perform = vi.fn<ComputerHost["perform"]>();
+  const s = await studio({ installation: { inspect }, perform, close: vi.fn() });
+  await s.begin();
+  const first = await s.waiting(1);
+  // An app draws an approval it doesn't know with these labels once an option is no yes it knows.
+  expect(first.options).toEqual([
+    { id: "check_again", label: "Check again" },
+    { id: "decline", label: "Not now" },
+  ]);
+  expect(await s.press(s.desk, first, ALLOW)).toMatchObject({ ok: false });
+  expect(await s.press(s.desk, first, AGAIN)).toMatchObject({ ok: true });
+  const second = await s.waiting(2);
+  expect(second.action).toEqual({ kind: "access", macBlocked: "copies" });
+  const { task, requests } = (await s.record()) as { task: Frame; requests: Frame[] };
+  expect(requests[0]).toMatchObject({ status: "answered", answer: AGAIN });
+  expect(task.mayUseMac).not.toBe(true);
+  s.me.send({ t: "follow", stream: "shell" });
+  const shell = await until(s.me, (frame) => frame.t === "shell");
+  expect((shell.bots as Frame[]).find((bot) => bot.id === s.botId)).toMatchObject({
+    canUseMac: false,
+  });
+  expect(await s.press(s.desk, second, NOT_NOW)).toMatchObject({ ok: true });
+  expect(await s.said()).toBe(computerWords("studio").copies);
+  expect(perform).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["locked", "studio is locked. Unlock it, then check again."],
+  ["display", "studio has no available display. Wake or connect it, then check again."],
+  [
+    "absent",
+    "Clawtrate isn't installed on studio. Put it in Applications there and open it once, then check again.",
+  ],
+  ["old", "Clawtrate on studio is too old for this. Update it there, then check again."],
+  [
+    "copies",
+    "There is more than one copy of Clawtrate on studio. Keep only the one in Applications there, then check again.",
+  ],
+  [
+    "outside",
+    "Clawtrate isn't in the Applications folder on studio. Move it there and open it, then check again.",
+  ],
+  ["unopened", "Clawtrate didn't open on studio. Open it there once, then check again."],
+  ["unknown", "Clawtrate couldn't check studio. The check gave no reason, so check again."],
+] as const)(
+  "#6631: on a Mac found %s an app without the card says what to do, that checking allows nothing, and what can follow",
+  (block, does) => {
+    expect(macBlockedPrompt(block, "studio")).toBe(
+      `${does} Checking ${block === "unopened" ? "opens Clawtrate once more" : "only looks"} and allows nothing. If the bot still needs your OK, it asks separately.`,
+    );
+  },
+);
+
+it("#6456: the card's words name the computer, or the bot's when it has no name", () => {
+  expect(macBlockedPrompt("locked")).toMatch(/^The bot's computer is locked\. /u);
+  expect(macBlockedPrompt("unopened")).toMatch(/^Clawtrate didn't open on the bot's computer\. /u);
 });

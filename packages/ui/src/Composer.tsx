@@ -34,6 +34,7 @@ import {
   unansweredSend,
   unsureSend,
   type AttachmentInfo,
+  type BridgeResultByType,
   type LinkedThread,
   type Bot,
   type MenuRow,
@@ -106,6 +107,8 @@ import {
   markArrived,
   moveKept,
   readDraft,
+  readDraftApp,
+  writeDraftApp,
   unkeptDrafts,
   writeDraft,
 } from "./kept-drafts.ts";
@@ -148,6 +151,14 @@ import {
   type KeptSendFile,
 } from "./kept-sends.ts";
 import { addLinkWords, onLinkWords, takeLinkWords } from "./link-words.ts";
+import {
+  endFinished,
+  endPrivate,
+  filesBack,
+  markPrivate,
+  movePrivate,
+  privateSent,
+} from "./private-files.ts";
 import { holdRecording } from "./unsent-here.ts";
 import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
 import { atStart } from "./format.ts";
@@ -393,6 +404,7 @@ export function followDraft(
     text !== "" || handTo !== null || chips.length > 0 || tasks.length > 0 || files.length > 0;
   // Left at the stand-in when storage had no room: tried again.
   if (arrivedAt.get(now) === was) arrivedAt.delete(now);
+  movePrivate(was, now);
   listedAs.set(was, now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   // With what another window keeps there, unless storage didn't take this one's own.
@@ -423,6 +435,7 @@ export function followDraft(
   } else if (!moveKept(was, now)) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
+    movePrivate(now, was);
     // As one draft there, and in this window whatever storage does.
     writeWords(was, mine.text, { answers, ...mixed });
     writeDraftHandTo(was, box.handTo);
@@ -475,7 +488,10 @@ export function followDraft(
 }
 
 /** What Edit gives back of a waiting message. */
-type TakenBack = { text: string; attachments: AttachmentInfo[]; links?: string[] };
+type TakenBack = Pick<
+  BridgeResultByType["takeBackMessage"],
+  "text" | "app" | "attachments" | "links" | "sendId"
+>;
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
 export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "gone" | "leaves" | "settled"> & {
   id: string;
@@ -502,14 +518,17 @@ export function keepEdit(
   if (!keepsFilesAway(scope)) return null;
   const { words, quotes } = recalled(back.text);
   const { id = randomId(), at = Date.now(), left } = how;
-  const files = back.attachments.map((info) => ({
+  const home = draftHome(`${scope}|${taskKey}`);
+  const files = filesBack(home, message.id, back).map(({ besideSecret, ...info }) => ({
     name: info.fileName,
     mimeType: info.mimeType,
     bytes: info.sizeBytes,
     info,
+    ...(besideSecret && { besideSecret }),
   }));
-  const kept = keepSend(draftHome(`${scope}|${taskKey}`), {
+  const kept = keepSend(home, {
     ...{ id, at, edit: message.id, emptied: true, text: words, handTo: null },
+    ...(back.app && { app: back.app }),
     ...(queueFor !== null && { queueFor }),
     ...(left !== undefined && { left }),
     chips: [],
@@ -518,7 +537,11 @@ export function keepEdit(
     quotes: heldAgain(quotes, message.quotes),
   });
   // With no room to say why it is back, it stays kept, and its chat asks for it.
-  const beside = () => kept.waits({ title: TAKEN_BACK, reason: null }, files) || kept.leaves();
+  const beside = () => {
+    if (!kept.waits({ title: TAKEN_BACK, reason: null }, files)) return kept.leaves();
+    endPrivate(home, message.id);
+    return true;
+  };
   const { gone, leaves, settled } = kept;
   return { id, again: how.id !== undefined, kept: kept.kept, gone, beside, leaves, settled };
 }
@@ -530,7 +553,7 @@ export function keepEdit(
 export function keepTakenBack(
   scope: string | null,
   place: QuotePlace,
-  message: Pick<OutgoingMessage, "quotes">,
+  message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
 ): void {
   const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
@@ -548,13 +571,18 @@ export function keepTakenBack(
     at: { from: 0, to: front.length },
   });
   writeDraftHandTo(home, kept.handTo);
+  if (back.app) writeDraftApp(home, back.app);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
   keepFiles(scope, task, [
-    ...back.attachments.map((info) => ({ ...attachedAs(info), onEngine: true as const })),
+    ...filesBack(home, message.id, back).map((info) => ({
+      ...attachedAs(info),
+      onEngine: true as const,
+    })),
     ...keptFilesOf(scope, task).filter((file) => !file.info || !ids.includes(file.info.id)),
   ]);
+  endPrivate(home, message.id);
   // A box already open, or drawn again meanwhile, reads the draft before the chat closes.
   draftWritten(home);
   draftWritten(`files:${home}`);
@@ -728,6 +756,8 @@ export type Notice = {
   edits?: string;
   /** Said of words that are back in the box: kept with them (`draft-why.ts`). */
   back?: true;
+  /** With `back`: a file added beside a secret is among what is back (`Why.private`). */
+  private?: true;
   /** Something to look at, where nothing went wrong. */
   tone?: "warn";
   /** The draft's words from before what is said of it: Restore original puts them back. */
@@ -1067,6 +1097,7 @@ export function Composer({
       setTextState(next);
       const home = homeToWrite();
       writeWords(home, next, how);
+      if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
       draftWritten(home);
     },
     [homeToWrite],
@@ -1179,6 +1210,7 @@ export function Composer({
     },
     [homeToWrite],
   );
+  const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
   const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
@@ -1304,6 +1336,7 @@ export function Composer({
     const read = () => {
       const words = readDraft(draftKey);
       setTextState((current) => (current === words ? current : words));
+      setRestoredApp(readDraftApp(draftKey));
       const goesTo = readDraftHandTo(draftKey);
       setHandToState((current) => (current?.botId === goesTo?.botId ? current : goesTo));
       setTokensState(readDraftChips(draftKey));
@@ -1337,7 +1370,9 @@ export function Composer({
   });
   if (missingFiles.length && (files.some(isOnlyHere) || !hasDraft)) setMissingFiles([]);
   useEffect(() => {
-    const names = [...files.map((file) => file.name), ...missingFiles];
+    // The name of one added beside a secret may be part of that: nothing keeps it.
+    const lasting = files.filter((file) => !file.besideSecret);
+    const names = [...lasting.map((file) => file.name), ...missingFiles];
     writeDraftList(namesKey, hasDraft ? names : []);
   }, [namesKey, hasDraft, files, missingFiles]);
   const putDraft = useCallback(
@@ -1624,6 +1659,8 @@ export function Composer({
         for (const { id } of send.quotes) removeQuote(place, id);
         return null;
       }
+      // One that may have arrived can still be edited there.
+      if (became.found !== "unsure") endPrivate(home, send.edit ?? send.id);
       const why = send.said ?? whyCameBack(became);
       const queuedOn = send.queueFor ?? null;
       if (!there && submitting.current) {
@@ -1632,6 +1669,7 @@ export function Composer({
       }
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
+        if (send.app) writeDraftApp(home, send.app);
         if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
       }
@@ -1647,16 +1685,17 @@ export function Composer({
           bytes,
           missing = "gone",
         }): Attached => {
-          if (info) return { ...attachedAs(info), onEngine: true };
+          const secret = besideSecret && { besideSecret };
+          if (info) return { ...attachedAs(info), onEngine: true, ...secret };
           // The host says right after whether it is there still.
           if (held)
             return {
               ...attachedAs(held),
-              ...(besideSecret && { besideSecret }),
+              ...secret,
               ...(unkept ? { unkept } : !besideSecret && { wasNamed: true as const }),
             };
           const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
-          return { ...attachedAs(lost), info: null, missing };
+          return { ...attachedAs(lost), info: null, missing, ...secret };
         },
       );
       changeFiles((current) => {
@@ -1683,7 +1722,8 @@ export function Composer({
         send.quotes.filter(({ id }) => !quoted.has(id)),
         send.at,
       );
-      onNotice({ ...why, back: true });
+      const isPrivate = send.files.some(({ besideSecret }) => besideSecret);
+      onNotice({ ...why, back: true, ...(isPrivate && { private: true as const }) });
       return null;
     },
     [
@@ -1996,6 +2036,15 @@ export function Composer({
     handTo === null &&
     !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
   const cameToWait = useSyncExternalStore(onKeptSends, sendsBack, sendsBack);
+  // Each message whose run finished; as words, so that a reply being written looks at nothing again.
+  const finished = (transcript?.runs ?? [])
+    .flatMap(({ state, anchorItemId }) =>
+      state === "completed" && anchorItemId !== null ? [anchorItemId] : [],
+    )
+    .join("\n");
+  useEffect(() => {
+    if (engine) endFinished(draftKey, finished.split("\n"));
+  }, [engine, draftKey, finished]);
   useEffect(() => {
     if (!engine || !keepsFilesAway(gateway)) return;
     const keys = [draftKey, ...(isMain ? [`${gateway}|${mainTaskKey(bot.id)}`] : [])];
@@ -2207,6 +2256,12 @@ export function Composer({
     ],
   );
 
+  const [removedApp, setRemovedApp] = useState<string | null>(null);
+  const apps = useClawtrateSelector((state) => state.apps);
+  const besideApp = appId !== removedApp ? appId : undefined;
+  const tagged =
+    restoredApp === null ? besideApp : apps?.find((each) => each.id === restoredApp)?.id;
+  const app = handTo ? undefined : tagged;
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
@@ -2214,8 +2269,6 @@ export function Composer({
    * refuses it, the words and files come back, ahead of anything typed since. `pastWeek`: Send
    * once anyway, past its bot's weekly limit.
    */
-  const [removedApp, setRemovedApp] = useState<string | null>(null);
-  const app = appId !== removedApp && !handTo ? appId : undefined;
   const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
@@ -2417,10 +2470,21 @@ export function Composer({
         ...(isHere(file) && file.unkept && { unkept: file.unkept }),
         ...(file.missing && { missing: file.missing }),
       });
+      const isPrivate = files.some((file) => file.besideSecret);
+      const marks = engine && keepsFilesAway(gateway) && isPrivate;
+      // Before the message, so that the disk has both at once.
+      if (marks) {
+        const going = files.filter((file) => file.info);
+        const places = going.flatMap((file, place) => (file.besideSecret ? [place] : []));
+        markPrivate(draftKey, sendId, places);
+      }
+      /** None of it went, so there is nothing of it to edit in the chat. */
+      const neverWent = () => marks && endPrivate(draftHome(draftKey), sendId);
       const keptSend =
         engine && keepsFilesAway(gateway) && !secretly
           ? keepSend(draftKey, {
               ...{ id: sendId, at: pressed, text: words, handTo: goingTo },
+              ...(app && { app }),
               ...(how === "new-task" && { newTask: true }),
               ...(queuedOn !== null && { queueFor: queuedOn }),
               chips: chips.map(({ kind, name, insert }) => ({ kind, name, insert })),
@@ -2439,6 +2503,7 @@ export function Composer({
        * meanwhile: in front of the new ones, or beside the box where they can't go in with them.
        */
       const stays = (reason: string) => {
+        neverWent();
         tookOut.current = null;
         const there = stillHolds(draftHome(draftNow.current), words);
         const back = !there && !keptSend?.dropped();
@@ -2551,6 +2616,7 @@ export function Composer({
         const { title, reason } = said;
         // It waits with its files, those the engine keeps and those held here.
         if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
+        if (restoredApp !== null && !goingTo) writeDraftApp(home, restoredApp);
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
@@ -2584,6 +2650,7 @@ export function Composer({
           title: "Couldn't send this message.",
           reason: "The file couldn't be attached. Your message is still here. Send it again.",
         };
+        neverWent();
         const inBox = putBack(said, taken);
         handedOff();
         send.settle(!inBox);
@@ -2651,7 +2718,7 @@ export function Composer({
           return;
         }
         for (const listener of [...sentListeners]) listener(taskKey);
-        await out(
+        const answer = await out(
           bridge.invoke({
             type: "sendMessage",
             key: taskKey,
@@ -2665,7 +2732,9 @@ export function Composer({
             ...links,
           }),
         );
-        if (app) setRemovedApp(app);
+        if (app && restoredApp === null) setRemovedApp(app);
+        // It went, whatever its answer says: without the engine's id, Edit goes by `sendId` alone.
+        if (marks) privateSent(draftHome(draftKey), sendId, answer?.messageId);
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that
         // file is still the one open. A step to another file meanwhile keeps that one.
@@ -2691,6 +2760,7 @@ export function Composer({
         // The browser lost its host, which may have it: it is asked for once that is back.
         const cut = error instanceof HostReplyLost;
         if (cut && keptSend?.leaves()) return;
+        if (!cut && !unsureSend(error)) neverWent();
         const back = refusedWith(error);
         const week = refusedWeekLimit(error);
         // Beside the limit's buttons stands its own sentence: a missing file says so on its chip.
@@ -2714,6 +2784,7 @@ export function Composer({
           onNotice({
             ...said,
             ...(week ? { week: { refused: week, how } } : { back: true as const }),
+            ...(isPrivate && { private: true as const }),
           });
       } finally {
         if (holds) handedOff();
@@ -2723,6 +2794,7 @@ export function Composer({
     },
     [
       themeCommand,
+      restoredApp,
       gateway,
       transcript,
       focusRef,
@@ -3569,6 +3641,7 @@ export function Composer({
         }}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
+          if (back.app) writeDraftApp(draftHome(draftNow.current), back.app);
           const taken = recalled(back.text);
           bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
@@ -3591,13 +3664,16 @@ export function Composer({
           // Kept with the draft wherever it is now, also when this composer has gone meanwhile.
           // One still shown here, sent from another window, is the same file: it is there once.
           const ids = back.attachments.map(({ id }) => id);
+          const home = draftHome(draftKey);
+          const files = engine ? filesBack(home, message.id, back) : back.attachments;
           changeFiles((current) => [
             ...current.filter((file) => !file.info || !ids.includes(file.info.id)),
-            ...back.attachments.map((info) => ({
+            ...files.map((info) => ({
               ...attachedAs(info),
               ...(engine && { onEngine: true as const }),
             })),
           ]);
+          if (engine) endPrivate(home, message.id);
         }}
         onNotice={onNotice}
       />,
@@ -4055,9 +4131,15 @@ export function Composer({
           )}
           {app && (
             <AppTag
+              key={app}
               id={app}
               onRemove={() => {
-                setRemovedApp(app);
+                if (restoredApp === null) setRemovedApp(app);
+                else {
+                  const home = homeToWrite();
+                  writeDraftApp(home, "");
+                  draftWritten(home);
+                }
                 focusRef.current?.focus();
               }}
             />
