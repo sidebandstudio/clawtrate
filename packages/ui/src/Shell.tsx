@@ -162,7 +162,7 @@ import {
   offerScope,
 } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
-import { UNDO_DELETE } from "./bots/delete-words.ts";
+import { backWords, UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
 import { useDeletedNotice } from "./bots/DeletedBots.tsx";
@@ -1030,9 +1030,13 @@ export function Shell({
         });
       botRestored(stamp.gatewayId, gone.id);
       haptic("return");
-      setChatNote(UNDO_DELETE.back(name));
       // The conversation that was open opens again.
       if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+      // When its routines run next is the engine's to say, now that it has planned them again.
+      const now = await bridge.invoke({ type: "readBotDelete", botId: gone.id }).catch(() => null);
+      const next = now?.routines && backWords(name, now.routines, Date.now());
+      if (next) themeNotice.tell({ text: next, tone: "info", ...on });
+      else setChatNote(UNDO_DELETE.back(name));
     };
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
   };

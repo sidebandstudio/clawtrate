@@ -56,11 +56,26 @@ export function scheduleLine(
 }
 
 /** The zone a routine's times are said in: its own, else the viewer's. */
-export const zoneOf = (routine: Routine) => routineZone(routine.schedule) ?? viewerZone();
+export const zoneOf = (routine: Pick<Routine, "schedule">) =>
+  routineZone(routine.schedule) ?? viewerZone();
 
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/**
+ * When a routine runs next, for a list or a sentence that says no schedule: "tomorrow at 8:15 AM",
+ * and whose time it is where that isn't the viewer's. Null for one with no next run.
+ */
+export function dueWords(
+  routine: Pick<Routine, "schedule" | "nextRunAt">,
+  now: number,
+): string | null {
+  if (routine.nextRunAt === null) return null;
+  const tz = zoneOf(routine);
+  const due = whenAt(routine.nextRunAt, now, tz);
+  return tz === viewerZone() ? due : `${due} ${zoneCity(tz)} time`;
+}
 
 /**
  * When a one-time routine was due, while it waits for its bot's folder: the engine keeps it due and

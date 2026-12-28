@@ -21,6 +21,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
+import { useMinuteClock } from "../cards/context.tsx";
 import { atStart, engineMachine } from "../format.ts";
 import { CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -41,6 +42,9 @@ import {
   newestOnly,
   removesHeading,
   resultView,
+  ROUTINES_STOP,
+  routinesUndoLine,
+  routineStopLine,
   undoable,
   undoLine,
 } from "./delete-words.ts";
@@ -86,6 +90,7 @@ export function DeleteBot({
   onClose: (deleted: boolean, undo?: { name: string; stamp: GatewayStamp }) => void;
 }) {
   const bridge = useBridge();
+  const now = useMinuteClock();
   // The bot as the latest read names it: what is shown is what a confirmation sends.
   const nameOf = useCallback(
     (read: BotDeleteRead | null) => (read?.listed && read.name ? read.name : bot.name),
@@ -353,6 +358,8 @@ export function DeleteBot({
   let stopsShown = false;
   // The teams the bot leads, a sentence for each, said with the dialog.
   let teamsShown = false;
+  // Its routines that are on, listed with when each is due, said with the dialog too.
+  let routinesShown = false;
   if (elsewhere && !busy) {
     // A delete under way is the host's to finish; its answer isn't shown over another gateway.
     title = `Delete ${name}?`;
@@ -491,6 +498,8 @@ export function DeleteBot({
     stopsShown = offered && on !== undefined;
     const leads = blocked ? [] : (facts.leads ?? []);
     teamsShown = leads.length > 0;
+    const routines = blocked ? undefined : facts.routines;
+    routinesShown = routines !== undefined && routines.on.length > 0;
     const canDelete =
       offered &&
       !busy &&
@@ -509,6 +518,17 @@ export function DeleteBot({
                 {leadLine(name, each)}
               </p>
             ))}
+          </div>
+        )}
+        {routines !== undefined && routinesShown && (
+          <div id="b-delete-routines" data-testid="delete-routines">
+            <h3 className="b-group">{ROUTINES_STOP}</h3>
+            <ul className="b-list">
+              {routines.on.map((each) => (
+                <li key={each.id}>{routineStopLine(each, now)}</li>
+              ))}
+            </ul>
+            {undo && <p className="b-hint">{routinesUndoLine(routines)}</p>}
           </div>
         )}
         {phase.at === "confirm" && phase.note && (
@@ -638,7 +658,7 @@ export function DeleteBot({
       describedBy={
         phase.at !== "confirm"
           ? undefined
-          : `b-delete-lead${teamsShown ? " b-delete-teams" : ""}${stopsShown ? " b-delete-stops" : ""}`
+          : `b-delete-lead${teamsShown ? " b-delete-teams" : ""}${routinesShown ? " b-delete-routines" : ""}${stopsShown ? " b-delete-stops" : ""}`
       }
       role={phase.at === "confirm" || phase.at === "deleting" ? "alertdialog" : undefined}
       onClose={close}

@@ -140,7 +140,11 @@ describe("where a bot works", () => {
       const now = shell();
       now.bots = [{ ...now.bots[0]!, ...change }] as never;
       const state = foldShell(initialState, now, read);
-      const client = { state, bot: () => now.bots[0] } as unknown as EngineClient;
+      const client = {
+        ...{ state, bot: () => now.bots[0] },
+        // Its routines: none.
+        read: async () => ({ checkIns: [], next: null }),
+      } as unknown as EngineClient;
       const facts = await BOT_ADMIN_COMMANDS.readBotDelete(
         { type: "readBotDelete", botId: "pip" },
         { client } as Parameters<typeof BOT_ADMIN_COMMANDS.readBotDelete>[1],
