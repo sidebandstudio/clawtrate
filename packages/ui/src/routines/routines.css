@@ -370,6 +370,14 @@
   color: var(--text-muted);
 }
 
+.r-next-answer {
+  overflow-wrap: anywhere;
+}
+
+.r-latest-chat {
+  margin: var(--space-2) 4px 0;
+}
+
 .r-view .b-note {
   margin-bottom: var(--space-4);
 }

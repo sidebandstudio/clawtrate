@@ -18,8 +18,10 @@ import type {
   Handoff,
   HandoffOutcome,
   HandoffStop,
+  Payload,
   Projector,
   RetryWhy,
+  SentFor,
   TurnRetry,
   StateView,
   StoredEvent,
@@ -35,12 +37,14 @@ import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
   runReport,
   serviceOfCall,
   type ReferenceRead,
+  type MeantFor,
   type RequestAction,
   type TargetEnd,
   type TaskChange,
@@ -89,7 +93,10 @@ const MODEL = `(SELECT model FROM turn_attempts WHERE turn_attempts.turn_id = tu
  * retry, and on a retry's turn the turn it tries again.
  */
 export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handoffs_json,
-  ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model FROM turns`;
+  ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model,
+  (SELECT value FROM meta WHERE key = 'asks-turn:' || turns.id) AS meant_for_json,
+  (SELECT value FROM meta WHERE key = CASE turns.status WHEN 'running' THEN 'began-turn:'
+    ELSE 'sent-turn:' END || turns.id) AS runs_on_json FROM turns`;
 
 /**
  * How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`), from the handoff
@@ -146,6 +153,12 @@ export const toTurn = (row: Row): Turn => ({
   ...retryOfRow(row),
   ...(row.retry_of == null ? {} : { retryOf: String(row.retry_of) }),
   ...(row.works_on == null ? {} : { worksOn: String(row.works_on) }),
+  ...(row.meant_for_json == null
+    ? {}
+    : { meantFor: JSON.parse(String(row.meant_for_json)) as MeantFor }),
+  ...(row.runs_on_json == null
+    ? {}
+    : { runsOn: runsOnOf(String(row.task_id), JSON.parse(String(row.runs_on_json)) as SentFor) }),
   ...recoveryOfRow(row),
 });
 
@@ -1040,16 +1053,105 @@ export const heldRun = (
     .find((row) => commandId.startsWith(sendAgainPrefix(String(row.message_id))));
   return ended && String(ended.id);
 };
+/** Where a turn's `sentFor` is kept until it ends, and, while it asks the person, what it says. */
+const SENT_TURN = "sent-turn:";
+const ASKS_TURN = "asks-turn:";
+export const sentFor = (db: DatabaseSync, turnId: string): SentFor | undefined => {
+  const kept = readMeta(db, SENT_TURN + turnId);
+  return kept === undefined ? undefined : (JSON.parse(kept) as SentFor);
+};
+const asksNoMore = (db: DatabaseSync, turnId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(ASKS_TURN + turnId);
+const dropSentFor = (db: DatabaseSync, turnId: string): void => {
+  asksNoMore(db, turnId);
+  db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
+};
+/** What a turn began on, until it ends: what tells that a message is for something else. */
+const BEGAN_TURN = "began-turn:";
+/**
+ * What a turn begins on: what its message was sent for, or, for one that keeps none (a routine's, a
+ * bot's), its own computer and the subscription and model it `begins` on, wherever its bot is now.
+ */
+export const startsOn = (
+  db: DatabaseSync,
+  turnId: string,
+  begins: Payload,
+): SentFor | undefined => {
+  const sent = sentFor(db, turnId);
+  if (sent !== undefined) return sent;
+  const turn = db.prepare("SELECT task_id, works_on FROM turns WHERE id = ?").get(turnId);
+  const now = turn && sendsFor(db, String(turn.task_id));
+  if (now === undefined) return undefined;
+  const { subscriptionId, model } = begins;
+  return {
+    ...now,
+    worksOn: orNull(turn!.works_on, String),
+    ...(typeof subscriptionId === "string" && { subscription: subscriptionId }),
+    ...(typeof model === "string" && { model }),
+  };
+};
+function keepBeganOn(db: DatabaseSync, turnId: string, begins: Payload): void {
+  const on = startsOn(db, turnId, begins);
+  if (on !== undefined) writeMeta(db, BEGAN_TURN + turnId, JSON.stringify(on));
+}
+export const beganOn = (db: DatabaseSync, turnId: string): SentFor | undefined => {
+  const kept = readMeta(db, BEGAN_TURN + turnId);
+  return kept === undefined ? undefined : (JSON.parse(kept) as SentFor);
+};
+
+/** What the task's bot runs on now, the task's own choices over the bot's; `botId`: of a new task. */
+export const sendsFor = (db: DatabaseSync, taskId: string, botId?: string): SentFor | undefined => {
+  const row = db
+    .prepare(
+      `SELECT bots.agent, bots.subscription, bots.works_on, bots.permissions,
+         CASE WHEN subscriptions.home IS NOT NULL THEN subscriptions.name END AS name,
+         COALESCE(tasks.model, bots.model) AS model, COALESCE(tasks.effort, bots.effort) AS effort,
+         COALESCE(tasks.fast, bots.fast) AS fast
+       FROM bots LEFT JOIN tasks ON tasks.id = ?1
+         LEFT JOIN subscriptions ON subscriptions.id = bots.subscription
+       WHERE bots.id = COALESCE(?2, (SELECT bot_id FROM tasks WHERE id = ?1))`,
+    )
+    .get(taskId, botId ?? null);
+  if (row === undefined) return undefined;
+  return {
+    agent: String(row.agent),
+    subscription: String(row.subscription ?? row.agent),
+    name: orNull(row.name, String),
+    worksOn: orNull(row.works_on, String),
+    model: orNull(row.model, String),
+    effort: orNull(row.effort, String),
+    fast: row.fast === 1,
+    asks: row.permissions === "ask",
+  };
+};
+/** The same of a message sent into a run, or an answer it was given, kept with that until it is over. */
+export const steerSentFor = (db: DatabaseSync, messageId: string): SentFor | undefined => {
+  const row = db
+    .prepare(
+      `SELECT json_extract(payload_json, '$.sentFor') AS sent FROM effects
+       WHERE kind IN ('turn.steer', 'request.respond') AND status IN ('pending', 'running')
+         AND json_extract(payload_json, '$.messageId') = ? ORDER BY rowid DESC LIMIT 1`,
+    )
+    .get(messageId);
+  return row?.sent == null ? undefined : (JSON.parse(String(row.sent)) as SentFor);
+};
+const keepSentFor = (db: DatabaseSync, turnId: string, sent: SentFor | undefined): void => {
+  if (sent !== undefined) writeMeta(db, SENT_TURN + turnId, JSON.stringify(sent));
+};
+
 /** The same for every turn of a task that goes. */
-export const dropHeldIn = (db: DatabaseSync, taskId: string): void =>
-  void db
-    .prepare("DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)")
-    .run(HELD_TURN, taskId);
+export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
+  const drop = db.prepare(
+    "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
+  );
+  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN]) drop.run(kept, taskId);
+};
 
 /**
  * A turn for the message, waiting in its task's lane. Sent for a machine bots work on, it is bound
  * to that machine and to the subscription its bot runs on now. One sent `held` starts only while
- * its bot still works there, on that subscription.
+ * its bot still works there, on that subscription. A person's keeps all its bot runs on now (`byClient`),
+ * and one that comes back from a run it was sent into what its bot ran on then (`steerSentFor`).
  */
 export function queueTurn(
   db: DatabaseSync,
@@ -1063,7 +1165,9 @@ export function queueTurn(
        WHERE tasks.id = ?`,
     )
     .get(event.taskId);
-  const worksOn = bot?.works_on ?? null;
+  const steered = steerSentFor(db, messageId);
+  const worksOn = steered === undefined ? (bot?.works_on ?? null) : steered.worksOn;
+  const subscription = steered?.subscription ?? bot?.subscription ?? null;
   db.prepare(
     `INSERT INTO turns (id, task_id, message_id, status, created_at, works_on, subscription_id)
      VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
@@ -1073,9 +1177,10 @@ export function queueTurn(
     messageId,
     event.occurredAt,
     worksOn,
-    worksOn === null ? null : (bot?.subscription ?? null),
+    worksOn === null ? null : subscription,
   );
   if (event.payload.held === true) writeMeta(db, HELD_TURN + turnId, String(bot?.subscription));
+  keepSentFor(db, turnId, event.payload.byClient === true ? sendsFor(db, event.taskId!) : steered);
   // A message that could not steer the turn it was sent to gets a turn of its own.
   db.prepare(
     `UPDATE messages SET status = 'sent', turn_id = NULL, calls_before = NULL
@@ -1134,6 +1239,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       typeof subscriptionId === "string" ? subscriptionId : null,
       value(event, "turnId"),
     );
+    asksNoMore(db, value(event, "turnId"));
+    keepBeganOn(db, value(event, "turnId"), event.payload);
     if (typeof subscriptionId === "string") {
       db.prepare(
         `INSERT OR REPLACE INTO turn_homes (turn_id, home_identity)
@@ -1274,6 +1381,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // One whose agent never had its message stays held for when that is sent again (`heldRun`).
     const had = db.prepare(`SELECT 1 FROM turns WHERE id = ? AND ${HANDED}`).get(turnId);
     if (event.payload.status === "finished" || had) dropHeld(db, turnId);
+    dropSentFor(db, turnId);
     const { replyId, answeredRequest } = event.payload;
     if (typeof replyId === "string" && typeof answeredRequest === "string") {
       db.prepare(
@@ -1311,6 +1419,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(turnId);
       db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
       dropHeld(db, turnId);
+      dropSentFor(db, turnId);
     }
     // An answer an archive set aside stays, its question answered, for the task's next turn.
     if (event.payload.answerKept === true) return;
@@ -1350,6 +1459,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
    */
   "message.steered"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
+    dropSentFor(db, value(event, "queuedTurnId"));
     db.prepare(
       `UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ?, handed_at = NULL
        WHERE id = ?`,
@@ -1397,9 +1507,27 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
     ).run(event.occurredAt, turnId, turnId);
   },
+  /** A waiting turn that can't run on what it was sent for: it waits for the person's answer. */
+  "turn.held"(db, event) {
+    const { turnId, meantFor } = event.payload;
+    writeMeta(db, ASKS_TURN + String(turnId), JSON.stringify(meantFor));
+  },
+  /** The person said to send it with what its bot runs on now: that is what it is sent for. */
+  "turn.rebound"(db, event) {
+    const turnId = value(event, "turnId");
+    asksNoMore(db, turnId);
+    keepSentFor(db, turnId, sendsFor(db, event.taskId!));
+    const { worksOn, subscription } = sentFor(db, turnId)!;
+    db.prepare("UPDATE turns SET works_on = ?, subscription_id = ? WHERE id = ?").run(
+      worksOn,
+      worksOn === null ? null : subscription,
+      turnId,
+    );
+  },
   "turns.woken"(db, event) {
     // Their starts are made anew behind this, in the order the turns were sent.
     for (const turnId of event.payload.turnIds as string[]) {
+      asksNoMore(db, turnId);
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Started again with its machine.'

@@ -35,7 +35,13 @@ const connection = {
   ...{ gatewayId: "engine-1", target: 1, connectedAt: 1 },
 } as ConnectionState;
 const { engine: _, ...NO_ENGINE } = connection;
-const TIDES = { id: "tides", name: "Tide check", enabled: true, change: "c1" } as Routine;
+const TIDES = {
+  id: "tides",
+  botId: "otto",
+  name: "Tide check",
+  enabled: true,
+  change: "c1",
+} as Routine;
 const LINE = "You haven't opened the last 1,204 runs.";
 
 /** The line of `routine` over a host that says `runs` of Tide check and ends a press with `kept`. */
@@ -59,7 +65,7 @@ async function shown(
   let runs = 1204;
   let unread!: UnreadRuns;
   const bridge = {
-    getState: () => ({ ...initialState, connection: on }),
+    getState: () => ({ ...initialState, connection: on, bots: [{ id: "otto", name: "Otto" }] }),
     subscribe: () => () => {},
     invoke: async (command: BridgeCommand) => {
       sent.push(command);
@@ -72,7 +78,7 @@ async function shown(
     unread = useUnreadRuns(on, given.admin !== false, 3, (notice) => void told.push(notice));
     const actions = { pending: {}, setEnabled };
     return createElement(UnreadRunsLine, {
-      ...{ routine, unread, actions, onEdit, named: given.named === true },
+      ...{ routine, unread, actions, onEdit, bot: given.named ? "Otto" : null },
       onLeft: given.onLeft ?? (() => {}),
     });
   }
@@ -109,9 +115,9 @@ it("#5463: names the engine's number, read once, and it holds still while the vi
 it("#5463: in the list each button names its routine", async () => {
   const view = await shown({ named: true });
   expect(view.names()).toEqual([
-    "Pause Tide check",
-    "Edit Tide check",
-    "Keep it running: Tide check",
+    "Pause Tide check, Otto",
+    "Edit Tide check, Otto",
+    "Keep it running: Tide check, Otto",
   ]);
   expect(view.words()).toEqual(["Pause", "Edit", "Keep"]);
 });
@@ -155,7 +161,9 @@ it("#5463: Keep keeps the routine with one write, and the line goes; Pause and E
 it("#5463: a Keep the engine didn't take says so, and the line is back", async () => {
   const view = await shown({}, { status: "refused", error: "Not now." });
   await view.press(2);
-  expect(view.told).toEqual([{ tone: "danger", text: "Couldn't keep “Tide check”: Not now." }]);
+  expect(view.told).toEqual([
+    { tone: "danger", text: "Couldn't keep “Tide check” for Otto: Not now." },
+  ]);
   expect(view.text()).toContain(LINE);
 });
 

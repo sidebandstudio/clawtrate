@@ -375,35 +375,6 @@ export function BotMessageCardView({
         />
       )}
       <div className="card peer-line-body">
-        {thought && <div className="action-thought">{thought}</div>}
-        {onlyTask ? (
-          <p className="exchange-note">{conversationLine(recipient.name, card.unavailable)}</p>
-        ) : (
-          <ol className="exchange">
-            {(text !== null || !card.engine) && (
-              <SentItem
-                sender={sender}
-                verb={sentVerb(key)}
-                at={asked?.at ?? card.requestedAt}
-                text={text}
-                open={open}
-                cut={cut}
-                chips={
-                  <MessageFiles
-                    taskKey={env.taskKey}
-                    files={asked?.files ?? card.files}
-                    sender={env.bot ? { id: env.bot.id } : null}
-                    sentAt={asked?.at ?? card.requestedAt}
-                  />
-                }
-              />
-            )}
-            {cameBack}
-          </ol>
-        )}
-        {reply && card.unavailable && (
-          <p className="exchange-note">{conversationLine(recipient.name, card.unavailable)}</p>
-        )}
         <CardFoot
           disclosure={raw}
           raw={callRaw(
@@ -452,13 +423,43 @@ export function BotMessageCardView({
             </button>
           )}
         </CardFoot>
+        {thought && <div className="action-thought">{thought}</div>}
+        {onlyTask ? (
+          <p className="exchange-note">{conversationLine(recipient.name, card.unavailable)}</p>
+        ) : (
+          <ol className="exchange">
+            {(text !== null || !card.engine) && (
+              <SentItem
+                sender={sender}
+                verb={sentVerb(key)}
+                at={asked?.at ?? card.requestedAt}
+                text={text}
+                open={open}
+                cut={cut}
+                chips={
+                  <MessageFiles
+                    taskKey={env.taskKey}
+                    files={asked?.files ?? card.files}
+                    sender={env.bot ? { id: env.bot.id } : null}
+                    sentAt={asked?.at ?? card.requestedAt}
+                  />
+                }
+              />
+            )}
+            {cameBack}
+          </ol>
+        )}
+        {reply && card.unavailable && (
+          <p className="exchange-note">{conversationLine(recipient.name, card.unavailable)}</p>
+        )}
       </div>
     </details>
   );
 
   if (!card.engine) return receipt;
   // Keep the disclosure mounted as the send settles. Only a bound run has an exact arrival.
-  const shortcut = !open && shown === "sent" && !task && card.recipientRunId !== null;
+  const shortcut =
+    !open && (shown === "sent" || shown === "replied") && !task && card.recipientRunId !== null;
   return (
     <div className="peer-line peer-send">
       {receipt}
@@ -685,42 +686,45 @@ export function ReceivedCardView({
   const landed = useLanded(line.inFlight);
   const id = `received-${message.itemId.replace(/[^\w-]/g, "_")}`;
 
+  const exchange = (
+    <ol className="exchange">
+      {routine ? (
+        <li className="exchange-item">
+          <span />
+          <div className="exchange-text">{message.text}</div>
+        </li>
+      ) : (
+        <SentItem
+          sender={sender}
+          {...(message.t3Code && { lead: T3_LEAD })}
+          verb="sent"
+          at={message.timestamp}
+          text={message.text}
+          open={open}
+          chips={
+            <MessageFiles
+              taskKey={env.taskKey}
+              files={message.files}
+              sender={fileSender(senderId, message.senderLabel)}
+              sentAt={message.timestamp}
+            />
+          }
+        />
+      )}
+      {state !== "queued" && state !== "working" && (
+        <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
+          <p className="exchange-note">
+            {noBrief && run
+              ? noBriefNote(run)
+              : receivedNote(state, me, pending?.kind ?? null, run, waits)}
+          </p>
+        </NoteItem>
+      )}
+    </ol>
+  );
   const body = (
     <>
-      <ol className="exchange">
-        {routine ? (
-          <li className="exchange-item">
-            <span />
-            <div className="exchange-text">{message.text}</div>
-          </li>
-        ) : (
-          <SentItem
-            sender={sender}
-            {...(message.t3Code && { lead: T3_LEAD })}
-            verb="sent"
-            at={message.timestamp}
-            text={message.text}
-            open={open}
-            chips={
-              <MessageFiles
-                taskKey={env.taskKey}
-                files={message.files}
-                sender={fileSender(senderId, message.senderLabel)}
-                sentAt={message.timestamp}
-              />
-            }
-          />
-        )}
-        {state !== "queued" && state !== "working" && (
-          <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
-            <p className="exchange-note">
-              {noBrief && run
-                ? noBriefNote(run)
-                : receivedNote(state, me, pending?.kind ?? null, run, waits)}
-            </p>
-          </NoteItem>
-        )}
-      </ol>
+      {routine && exchange}
       <CardFoot disclosure={raw} raw={incomingRaw(message, run, message.text)}>
         {pending && (
           <button
@@ -751,6 +755,8 @@ export function ReceivedCardView({
           </button>
         )}
       </CardFoot>
+      {/* Over the words of another bot, which may be long: a routine's stay as they were. */}
+      {!routine && exchange}
     </>
   );
 
@@ -839,13 +845,6 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
         <ChevronIcon className="chevron" />
       </summary>
       <div className="card event-body">
-        <BotWords text={message.text} open={open} />
-        <MessageFiles
-          taskKey={env.taskKey}
-          files={message.files}
-          sender={fileSender(senderId, message.senderLabel)}
-          sentAt={message.timestamp}
-        />
         <CardFoot disclosure={raw} raw={incomingRaw(message, undefined, message.text)}>
           {from && senderId && env.openTask && (
             <button
@@ -859,6 +858,13 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
             </button>
           )}
         </CardFoot>
+        <BotWords text={message.text} open={open} />
+        <MessageFiles
+          taskKey={env.taskKey}
+          files={message.files}
+          sender={fileSender(senderId, message.senderLabel)}
+          sentAt={message.timestamp}
+        />
       </div>
     </details>
   );

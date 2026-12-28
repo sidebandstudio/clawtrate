@@ -1,6 +1,19 @@
 import { useEffect, useRef } from "react";
 import { focusChat } from "./chat-focus.ts";
 
+/** The Mac's View menu's three: what Search finds by "text size" and "zoom". */
+export const ZOOM_SHORTCUTS: typeof SHORTCUTS = [
+  ["⌘=", "Zoom in, for larger text"],
+  ["⌘-", "Zoom out, for smaller text"],
+  ["⌘0", "Actual size"],
+];
+/** Their line in Search, and the other words they are found by. */
+export const ZOOM_FOUND = {
+  title: "Text size and zoom",
+  line: "Keyboard shortcuts",
+  foundBy: ["Zoom in", "Zoom out", "Actual size"],
+} as const;
+
 /** Every keyboard shortcut the window has, written for the Mac (conversation.md, section 15). */
 export const SHORTCUTS: Array<[keys: string, does: string]> = [
   ["↵", "Send now, after or wait, as the mode word says"],
@@ -28,19 +41,30 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
   ["⌘N", "New bot"],
   ["⌘,", "Settings"],
   ["⇧⌘E", "Edit the theme in use"],
+  ...ZOOM_SHORTCUTS,
   ["⌘/", "Show these shortcuts"],
 ];
 
 /**
  * The list of shortcuts, opened with ⌘/. It takes focus while open; Escape
  * or ⌘/ closes it and gives focus back to where it was, or to the chat once that is gone.
- * `newBot`: ⌘N is offered here.
+ * `newBot`: ⌘N is offered here. `atZoom`: opened from Search for the zoom keys, which are in view.
  */
-export function ShortcutList({ newBot, onClose }: { newBot: boolean; onClose: () => void }) {
+export function ShortcutList({
+  newBot,
+  atZoom = false,
+  onClose,
+}: {
+  newBot: boolean;
+  atZoom?: boolean;
+  onClose: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus();
+    zoomRef.current?.scrollIntoView({ block: "center" });
     return () => {
       if (opener?.isConnected) opener.focus();
       else if (opener) focusChat();
@@ -66,7 +90,7 @@ export function ShortcutList({ newBot, onClose }: { newBot: boolean; onClose: ()
       <h2 className="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
         {SHORTCUTS.filter(([keys]) => newBot || keys !== "⌘N").map(([keys, does]) => (
-          <div key={keys}>
+          <div key={keys} ref={atZoom && keys === ZOOM_SHORTCUTS[1]![0] ? zoomRef : undefined}>
             <dt>
               <kbd>{keys}</kbd>
             </dt>

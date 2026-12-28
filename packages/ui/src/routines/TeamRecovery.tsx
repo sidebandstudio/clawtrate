@@ -29,7 +29,7 @@ type Checked = Extract<RoutineTeamCheck, { status: "read" }>;
 export function useTeamCheck(state: ClawtrateState, routine: Routine | null, now: number) {
   const bridge = useBridge();
   const { gatewayId, target, connectedAt, canOperate } = state.connection;
-  const held = routine !== null && teamHold(routine) !== null;
+  const held = routine !== null && (routine.unconfirmedTeam === true || teamHold(routine) !== null);
   const chat =
     held && state.tasksByBot[routine.botId]?.find(({ key }) => key === routine.sharedSessionKey);
   const place = held ? `${gatewayId}:${target}:${routine.id}:${routine.lastRunAt}` : null;
@@ -73,7 +73,7 @@ export function heldNotes(
   note: string | undefined,
   run: RunNote | undefined,
 ): { note: string | undefined; run: RunNote | undefined } {
-  if (teamHold(routine) === null) return { note, run };
+  if (!routine.unconfirmedTeam && teamHold(routine) === null) return { note, run };
   const given = [check?.hold?.reason, routine.lastError].filter((each) => each != null);
   const same = given.some((error) => note === switchNote("resume", { status: "refused", error }));
   const sameRun = run?.status === "failed" && given.includes(run.error);
@@ -118,7 +118,9 @@ export function TeamRecovery({
   const nameOf = (botId: string) => state.bots.find(({ id }) => id === botId)?.name ?? "A bot";
   const hold = check?.hold;
   const back = check !== null && hold === null;
-  const lost = hold?.kind === "team-lost" || (!check && routine.pausedReason === "team-lost");
+  const personal = routine.unconfirmedTeam === true;
+  const lost =
+    hold?.kind === "team-lost" || (!check && (personal || routine.pausedReason === "team-lost"));
   const removed = check?.changes.some(({ kind }) => kind === "removed") === true;
   const original = check?.chat ?? null;
   const settled = hold?.kind === "team" && original?.settled === true;
@@ -134,11 +136,16 @@ export function TeamRecovery({
 
   const confirmation =
     admin && lost && routine.cantReword !== true ? check?.confirmation : undefined;
+  const { why: unknown, next } = TEAM_HOLD["team-lost"];
+  const reason = hold?.reason || unknown;
   const why = confirmation
-    ? "Check the team before this runs again."
+    ? personal
+      ? "Keeping this team leaves the routine paused."
+      : "Check the team before this runs again."
     : lost
-      ? (hold?.reason ??
-        (routine.lastError || `${TEAM_HOLD["team-lost"].why} ${TEAM_HOLD["team-lost"].next}`))
+      ? check && !reason.endsWith(next)
+        ? `${reason} ${next}`
+        : reason
       : back
         ? RECOVERY.changed
         : TEAM_HOLD.team.why;
@@ -217,7 +224,7 @@ export function TeamRecovery({
       data-testid="routine-state"
     >
       <div role="status">
-        <p>{["Paused.", stoppedRun(routine, now), why].filter(Boolean).join(" ")}</p>
+        <p>{["Paused.", !personal && stoppedRun(routine, now), why].filter(Boolean).join(" ")}</p>
         {soFar.length > 0 && <p>{soFar.join(" ")}</p>}
       </div>
       {failed && (
@@ -231,10 +238,10 @@ export function TeamRecovery({
           {confirmation &&
             !checking &&
             button(
-              resuming ? RECOVERY.resuming : "Keep using this team",
+              resuming ? (personal ? "Confirming…" : RECOVERY.resuming) : "Keep using this team",
               () =>
                 void press(() =>
-                  actions.setEnabled(routine, true, false, undefined, confirmation.proof),
+                  actions.setEnabled(routine, !personal, false, undefined, confirmation.proof),
                 ),
               true,
               resuming,

@@ -17,6 +17,7 @@ import {
   withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
+  botIdFromSessionKey,
   MAX_QUOTES,
   quotedMessage,
   HostReplyLost,
@@ -35,6 +36,7 @@ import {
   type LinkedThread,
   type Bot,
   type MenuRow,
+  type MeantFor,
   type OutgoingMessage,
   type Quote,
   type RefusedLinkState,
@@ -61,7 +63,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import {
@@ -73,7 +75,7 @@ import {
   writeDraftHandTo,
   type HandTo,
 } from "./hand-to.ts";
-import { waitingComputer } from "./bots/works-on-words.ts";
+import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
@@ -125,6 +127,14 @@ import {
   storeFilesAgain,
 } from "./kept-files.ts";
 import {
+  addLateFiles,
+  attachedOf,
+  lateChat,
+  maySecretAsk,
+  withAdded,
+  type LateFiles,
+} from "./late-files.ts";
+import {
   askOf,
   keepSend,
   NO_ROOM,
@@ -174,7 +184,13 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
-import { AnswersNext, TEAM_BOX_WORDS, teamAtRows, type OpenChatBox } from "./team-chat/at-team.tsx";
+import {
+  AnswersNext,
+  TEAM_BOX_WORDS,
+  teamAtRows,
+  whoMaySee,
+  type OpenChatBox,
+} from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
@@ -190,7 +206,7 @@ import {
   shown,
   TAG,
 } from "./menu-rows.ts";
-import { drawable, tileOf } from "./picture-preview.ts";
+import { tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
@@ -391,7 +407,9 @@ export function followDraft(
     letGoTyped(was);
     arrivedAt.set(was, now);
     moveQuotes(gatewayId, from, to);
-    return box.text !== "" && box.text === there.text;
+    // With nothing at either, the box stays too: a file picker may be open over it (#6789).
+    const empty = !holds(box) && !holds(there) && there.names.length === 0;
+    return empty || (box.text !== "" && box.text === there.text);
   }
   const answers = secretAnswerTo(was);
   const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
@@ -928,6 +946,7 @@ export function Composer({
   focusRef,
   addDraft,
   attachFiles,
+  onLateFiles,
   pageRequest,
   limits,
   holding = null,
@@ -957,6 +976,8 @@ export function Composer({
   addDraft?: React.RefObject<AddDraft | null>;
   /** Attaches files through the same checks as "+" and paste: nothing is sent. */
   attachFiles?: React.RefObject<AttachFiles | null>;
+  /** Told what became of files picked once this box was gone. */
+  onLateFiles?: ((said: LateFiles) => void) | undefined;
   /** Sends a page's edits as one message of this task, the draft left as it is (#3866). */
   pageRequest?: React.RefObject<PageRequest | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
@@ -979,6 +1000,8 @@ export function Composer({
     atWork: boolean;
     members: readonly string[];
     open?: OpenChatBox | null;
+    /** Who gets what is written here, where the team has changed since the chat began. */
+    receives?: string | null;
   } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
@@ -1931,8 +1954,11 @@ export function Composer({
     transcript,
     begun ? { ...viewOf, wordsOnly: false } : viewOf,
   );
+  /** A secret was asked for since the file picker was last opened: what it brings may be part of that. */
+  const secretSincePick = useRef(false);
   useLayoutEffect(() => {
     secretNow.current = secret;
+    if (secret !== null) secretSincePick.current = true;
   }, [secret]);
   // Said from the moment its question goes, until the box is empty. While one still asks, whatever
   // keeps every message back is why Send waits.
@@ -3008,7 +3034,9 @@ export function Composer({
     team !== null && botId !== undefined && !team.members.includes(botId);
   /** Where a message to the bot chosen with "@" goes, and that it isn't on the team. */
   const goesToLine = ({ botId, name }: HandTo) => {
-    const line = openChat ? TEAM_BOX_WORDS.goesTo(name) : HAND_TO_WORDS.line(name, bot.name);
+    const line = openChat
+      ? TEAM_BOX_WORDS.goesTo(name, whoMaySee(openChat.botIds, team!.members))
+      : HAND_TO_WORDS.line(name, bot.name);
     return outsideTeam(botId) ? `${TEAM_BOX_WORDS.outsideLine(name)} ${line}` : line;
   };
   const choose = (row: MenuRow) => {
@@ -3324,53 +3352,51 @@ export function Composer({
     setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
   const addFiles = useCallback(
-    (list: FileList | File[]) => {
-      // Added while a secret is asked for, or typed: it may be part of that.
-      const beside = secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
+    (list: FileList | File[], asked = false) => {
+      // Added while a secret is asked for (`asked`: since the picker opened), or typed: it may be part of that.
+      const beside =
+        asked || secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
       // Take the files while the event still owns them. Never copy an oversized list.
-      const added =
-        list.length > fileLimit
-          ? null
-          : [...list].map((file): Attached => ({
-              key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
-              name: file.name,
-              bytes: file.size,
-              changed: file.lastModified,
-              mimeType: file.type || "application/octet-stream",
-              file,
-              info: null,
-              error: null,
-              preview: null,
-              drawing: drawable(file) ? file : null,
-              picture: null,
-              ...(beside && { besideSecret: true as const }),
-            }));
-      // Check against the latest draft, even for two pastes before a render. A file added
-      // again replaces one missing file of the same name, only if the whole batch fits.
+      const added = list.length > fileLimit ? null : attachedOf(list, beside);
+      // Check against the latest draft, even for two pastes before a render.
       setAttachments(({ files, batchRefusal }) => {
-        const names = added?.map((file) => file.name) ?? [];
-        const left = files.filter((file) => {
-          const at = file.missing ? names.indexOf(file.name) : -1;
-          if (at !== -1) names.splice(at, 1);
-          return at === -1;
-        });
-        // Messages that came back can hold more than one carries: what is added in place of a file
-        // of theirs that is missing doesn't make it more.
-        const most = Math.max(fileLimit, names.length < (added?.length ?? 0) ? files.length : 0);
-        if (!added || left.length + added.length > most)
+        const next = added && withAdded(files, added, fileLimit);
+        if (!next)
           return {
             files,
             batchRefusal: { limit: fileLimit, attempt: (batchRefusal?.attempt ?? 0) + 1 },
           };
-        return {
-          files: limitPreviews(gateway, draftTask, [...left, ...added]),
-          batchRefusal: null,
-        };
+        return { files: limitPreviews(gateway, draftTask, next), batchRefusal: null };
       });
     },
     [fileLimit, gateway, draftTask],
   );
-  useImperativeHandle(attachFiles, () => addFiles, [addFiles]);
+  useImperativeHandle(attachFiles, () => (list) => addFiles(list), [addFiles]);
+  // A picker still open as this box goes answers the input it was opened from, which React no longer
+  // hears (#6789): that input keeps this listener of its own.
+  const addLate = useRef<(list: FileList) => void>(() => {});
+  useLayoutEffect(() => {
+    addLate.current = (list) => {
+      const home = draftHome(draftNow.current);
+      const task = home.slice(home.indexOf("|") + 1);
+      const state = bridge.getState();
+      const chat = lateChat(state, gatewayId, bot, task);
+      const row = state.tasksByBot[bot.id]?.find((each) => each.key === task);
+      const secret =
+        secretSincePick.current ||
+        isSecretDraft(home) ||
+        secretAnswerTo(home) !== null ||
+        maySecretAsk(row, [transcript, state.transcripts[task]]);
+      onLateFiles?.(addLateFiles(home, list, { bot: bot.name, limit: fileLimit, secret, chat }));
+    };
+  });
+  const picked = useRef((event: Event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    if (here.current || !input.files?.length) return;
+    addLate.current(input.files);
+    input.value = "";
+  });
+  useEffect(() => fileInput.current?.addEventListener("change", picked.current), []);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
   // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
@@ -3672,7 +3698,13 @@ export function Composer({
         )}
       </div>,
     );
-  } else if (openChat?.empty && connected)
+  } else if (team?.receives && connected)
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="team-receives" data-testid="team-receives">
+        <span className="shelf-text">{team.receives}</span>
+      </div>,
+    );
+  else if (openChat?.empty && connected)
     rows.push(
       <div className="shelf-row" data-wrap="" key="team-first" data-testid="team-first">
         <span className="shelf-text">{TEAM_BOX_WORDS.first(bot.name)}</span>
@@ -4227,7 +4259,10 @@ export function Composer({
               className="icon-button"
               aria-label="Attach files"
               title="Attach files"
-              onClick={() => fileInput.current?.click()}
+              onClick={() => {
+                secretSincePick.current = secretNow.current !== null;
+                fileInput.current?.click();
+              }}
             >
               <PlusIcon />
             </button>
@@ -4237,7 +4272,7 @@ export function Composer({
               multiple
               hidden
               onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                if (event.target.files) addFiles(event.target.files);
+                if (event.target.files) addFiles(event.target.files, secretSincePick.current);
                 event.target.value = "";
               }}
             />
@@ -4546,10 +4581,74 @@ function isLive(run: Run): boolean {
   return run.state === "running" || run.state === "waiting" || run.state === "stopping";
 }
 
+/** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
+function useAskedWhere(meantFor: MeantFor, taskKey: string) {
+  const { bots, accounts, workMachines, connection } = useClawtrateState();
+  const bot = bots.find((each) => each.id === botIdFromSessionKey(taskKey));
+  return askedWhere(meantFor, bot, accounts, workMachines, connection);
+}
+
+function AskedWhere({ meantFor, taskKey }: { meantFor: MeantFor; taskKey: string }) {
+  return useAskedWhere(meantFor, taskKey).line;
+}
+
+/** The waiting message's Send, with what its bot runs on now; not there while that is nothing. */
+function SendWith({
+  message,
+  meantFor,
+  taskKey,
+  offline,
+  describedBy,
+  act,
+  onNotice,
+}: {
+  message: OutgoingMessage;
+  meantFor: MeantFor;
+  taskKey: string;
+  offline: boolean;
+  describedBy: string;
+  act: (action: () => unknown) => void;
+  onNotice: (notice: Omit<Notice, "id">) => void;
+}) {
+  const bridge = useBridge();
+  const sending = useRef(false);
+  const { send: to } = useAskedWhere(meantFor, taskKey);
+  if (to === null) return null;
+  /** One press, one send; an engine that refuses it says why, as when the bot moved again. */
+  const send = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      await bridge.send({ type: "sendQueuedWith", key: taskKey, messageId: message.id, ...to });
+    } catch (error) {
+      if (unsureSend(error) || error instanceof HostReplyLost) return;
+      onNotice({
+        title: "Couldn't send this message.",
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      sending.current = false;
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      aria-disabled={offline || undefined}
+      aria-describedby={describedBy}
+      onClick={() => !offline && act(send)}
+    >
+      Send
+    </button>
+  );
+}
+
 /**
  * One unsent message on the shelf, in the same words and with the same recovery wherever it
  * shows: "Not sent" (Send, Remove), "Couldn't start" (Try again, Delete), "Held until you answer"
  * (Edit, Cancel) or "Sends when it's done" (Tell it now, Cancel) (conversation.md, section 15).
+ * One that can't run on what it was sent for asks whether to use what its bot runs on now (Send).
  */
 export function ShelfRow({
   message,
@@ -4605,8 +4704,9 @@ export function ShelfRow({
   const recovery = useRef<HTMLButtonElement>(null);
   const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
-  // Nothing can be told on a computer that isn't connected.
-  const waits = wait !== undefined;
+  // Nothing can be told on a computer that isn't connected, nor while it asks where to go.
+  const meantFor = message.onItsWay ? undefined : message.meantFor;
+  const waits = wait !== undefined || meantFor !== undefined;
   const noRoom = useNoRoom(message);
   useLayoutEffect(() => {
     if (waits && steering.current) {
@@ -4733,11 +4833,14 @@ export function ShelfRow({
             : "Sending"
     : held
       ? "Held until you answer"
-      : (wait?.label ?? "Sends when it's done");
+      : meantFor
+        ? null
+        : (wait?.label ?? "Sends when it's done");
+  const explained = meantFor !== undefined || wait?.removed === true;
   const edit = (
     <button
       ref={canEdit ? recovery : undefined}
-      aria-describedby={wait?.removed ? reasonId : undefined}
+      aria-describedby={explained ? reasonId : undefined}
       type="button"
       className="button"
       data-size="sm"
@@ -4762,9 +4865,9 @@ export function ShelfRow({
             {by}
           </span>
         )}
-        {wait?.removed ? (
+        {explained ? (
           <b role="status" id={reasonId} data-wrap="">
-            {label}
+            {meantFor ? <AskedWhere meantFor={meantFor} taskKey={taskKey} /> : label}
           </b>
         ) : (
           <b>{label}</b>
@@ -4775,24 +4878,37 @@ export function ShelfRow({
         </span>
       </span>
       {message.attachments.length > 0 && <ShelfFiles files={message.attachments} />}
-      {!going && canEdit && !message.cantChange && edit}
-      {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          {...writing}
-          onFocus={() => {
-            steering.current = true;
-          }}
-          onBlur={() => {
-            steering.current = false;
-          }}
-          onClick={() => send("sendQueuedNow")}
-        >
-          Tell it now
-        </button>
+      {meantFor && !message.cantChange && !closed && (
+        <SendWith
+          {...{ message, meantFor, taskKey, offline, act, onNotice }}
+          describedBy={reasonId}
+        />
       )}
+      {!going && canEdit && !message.cantChange && edit}
+      {!held &&
+        !message.cantChange &&
+        !stopping &&
+        !asking &&
+        steers &&
+        !message.apart &&
+        !closed &&
+        !waits && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            {...writing}
+            onFocus={() => {
+              steering.current = true;
+            }}
+            onBlur={() => {
+              steering.current = false;
+            }}
+            onClick={() => send("sendQueuedNow")}
+          >
+            Tell it now
+          </button>
+        )}
       {going && message.carried === "waiting" && !message.takingBack && (
         <button
           type="button"
@@ -4812,7 +4928,7 @@ export function ShelfRow({
           data-size="sm"
           {...writing}
           ref={canEdit ? undefined : recovery}
-          aria-describedby={wait?.removed ? reasonId : undefined}
+          aria-describedby={explained ? reasonId : undefined}
           onClick={() => send("cancelQueued")}
         >
           Cancel

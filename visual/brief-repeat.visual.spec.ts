@@ -2626,7 +2626,9 @@ test.describe("Repeat this brief", () => {
           "Marlow's brief is paused.Turn on",
         );
         await expect(notice(page)).toHaveText(
-          status === "refused" ? "Couldn't turn it on." : "Couldn't confirm it's on.",
+          status === "refused"
+            ? "Couldn't turn it on. Please check the routine."
+            : "Couldn't confirm it's on.",
         );
       }
     });
@@ -2784,7 +2786,7 @@ test.describe("Repeat this brief", () => {
     await run(page, 700);
     expect(await writes(page)).toEqual(["setRoutineEnabled"]);
     await expect(page.getByTestId("repeat-on")).toBeVisible();
-    await expect(notice(page)).toHaveText("Couldn't turn it on.");
+    await expect(notice(page)).toHaveText("Couldn't turn it on. That routine does not exist.");
   });
 
   for (const mode of ["lost", "lost-twice"])

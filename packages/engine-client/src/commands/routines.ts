@@ -33,7 +33,7 @@ import {
   type RoutineTeamCheck,
   type RoutineWrite,
 } from "@clawtrate/core";
-import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import { PLAN_SKIPPED, routineRunReason, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -75,6 +75,7 @@ export interface CheckIn {
   target: Target;
   taskId: string | null;
   enabled: boolean;
+  unconfirmedTeam?: true;
   pausedReason: "person" | "imported" | "bot-removed" | "team" | "team-lost" | null;
   nextRunAt: number | null;
   lastRunAt: number | null;
@@ -296,12 +297,13 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
     ...(failed ? {} : skipOf(checkIn.lastStatus, checkIn.lastError)),
     ...failureOf(checkIn.lastStatus, last),
-    lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
+    lastError: routineRunReason(failed ? (last.failureMessage ?? null) : checkIn.lastError),
     ...(checkIn.notRun === undefined ? {} : { notRun: checkIn.notRun }),
     ...(state === undefined ? {} : { lastTurn: state }),
     ...waitOf(last),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
     ...pauseOf(checkIn),
+    ...(checkIn.unconfirmedTeam === true && { unconfirmedTeam: true as const }),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     ...briefFieldsOf(checkIn),
     ...(checkIn.cantReword === true && { cantReword: true as const }),
@@ -328,7 +330,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     ...(skip === undefined ? {} : { skip }),
     ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
     completion: null,
-    error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
+    error: routineRunReason(failedTurn ? (run.turn?.failureMessage ?? null) : run.reason),
     summary: run.turn?.reply ?? null,
     durationMs: null,
     model: null,
@@ -359,15 +361,15 @@ async function readOne(client: EngineClient, id: string): Promise<CheckIn | null
  * Every check-in, or one bot's, as the list gives it: each text cut to a preview. One whose bot was
  * removed is not a routine anyone can have.
  */
-async function listAll(client: EngineClient, botId?: string) {
-  const listed: Pick<CheckIn, "id" | "pausedReason">[] = [];
+export async function listAll(client: EngineClient, botId?: string) {
+  const listed: CheckIn[] = [];
   let after: Cursor | null = null;
   do {
     const page = (await client.read("checkins.list", {
       ...(botId === undefined ? {} : { botId }),
       limit: 200,
       ...(after === null ? {} : { after }),
-    })) as Page<"checkIns", Pick<CheckIn, "id" | "pausedReason">>;
+    })) as Page<"checkIns", CheckIn>;
     listed.push(...page.checkIns.filter((each) => each.pausedReason !== "bot-removed"));
     after = page.next;
   } while (after !== null);

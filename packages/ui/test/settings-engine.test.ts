@@ -361,7 +361,15 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("gateway");
   });
 
-  it("#3706: opens on Usage, each plan with what is left, its reset and bar, and plain words where the engine has no limits", () => {
+  it("#6766: opened with no page asked for, it is on General, the first in its list, and a page asked for still opens", () => {
+    const title = (html: string) => /<h3 id="b-section-title"[^>]*>([^<]+)/.exec(html)?.[1];
+    const drawn = draw(null, true, [CODEX]);
+    expect(title(drawn)).toBe("General");
+    expect(/<button[^>]*class="b-nav-item"[^>]*>/.exec(drawn)![0]).toContain('aria-current="page"');
+    expect(title(draw("usage", true, [CODEX]))).toBe("Usage");
+  });
+
+  it("#3706: Usage: each plan with what is left, its reset and bar, and plain words where the engine has no limits", () => {
     const claude: GatewayAccount = {
       ...CODEX,
       id: "claude:claude",
@@ -370,7 +378,7 @@ describe("Settings on the engine", () => {
       detail: "Through Claude Code on this Mac.",
     };
     const at = Date.now();
-    const html = draw(null, true, [CODEX, claude], info, {
+    const html = draw("usage", true, [CODEX, claude], info, {
       ...LIMITS,
       providers: [
         {
