@@ -143,7 +143,6 @@
   - radiogroup "Ask before changes":
     - radio "Ask me first"
     - radio "Let it work without asking" [checked]
-  - paragraph: It can change or delete files and run commands on this Mac without checking with you.
   - text: First request
   - button "Fill in an example"
   - textbox "First request":
@@ -151,6 +150,7 @@
   - paragraph: Optional. Leave it empty and Create just opens Wren's chat.
   - contentinfo:
     - paragraph: Couldn't create Wren. The engine couldn't save the bot.
+    - paragraph: It can change or delete files and run commands on this Mac without checking with you.
     - button "Create"
   - status: Could not create the bot
 - status
