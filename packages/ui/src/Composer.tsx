@@ -3727,7 +3727,10 @@ export function Composer({
             type="button"
             className="button"
             data-size="sm"
+            // Dictate puts its words where the caret was in the draft as it is now.
+            {...(listening ? { "aria-disabled": true as const } : {})}
             onClick={() =>
+              !listening &&
               act(() => {
                 setText(notice.original!, { answers: null });
                 caretAt.current = notice.original!.length;

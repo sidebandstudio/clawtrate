@@ -201,3 +201,19 @@ it("#6738: a window hidden before the words were settled leaves the same line, a
   expect(readDraft(at.home("beds"))).toBe(DRAFT);
   await at.close();
 });
+
+it("#6738: the original waits while Dictate listens again, so what is said lands where it was meant", async () => {
+  const at = await world([heard("thirty")]);
+  await at.dictateOver("seven");
+  await at.hideWindow();
+  const left = "Put thirty jars on the shelf.";
+  await at.press("dictate");
+  await at.press("Restore original");
+  expect(at.text()).toBe(left);
+  expect(at.offers("Restore original")).toBe(true);
+  await at.press("Discard");
+  expect(at.text()).toBe(left);
+  await at.press("Restore original");
+  expect([at.text(), at.says()]).toEqual([DRAFT, []]);
+  await at.close();
+});
