@@ -71,7 +71,7 @@
   - dialog "Who can use it":
     - heading "Who can use it" [level=2]
     - button "Close"
-    - paragraph: Off, a bot can't see what you keep in this app.
+    - paragraph: A bot set to Off can't see what you keep in this app.
     - text: Pip Reads and changes Juniper
     - 'button "Juniper: Off"': "Off"
     - text: Marlow

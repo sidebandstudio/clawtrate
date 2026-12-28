@@ -81,9 +81,12 @@
     - group "Pip":
       - paragraph: It's ready. Tell me what to change, or start logging.
     - status
+  - list "App":
+    - listitem:
+      - text: Workouts
+      - button "Remove Workouts"
   - button "Attach files"
-  - textbox "Message Pip": "Change the app “Workouts”:"
-  - button "Send"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
   - status
-- button "Close work panel"
 - status

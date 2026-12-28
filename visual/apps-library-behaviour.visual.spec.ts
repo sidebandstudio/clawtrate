@@ -169,7 +169,7 @@ test.describe("apps, desktop", () => {
     ).toBeNull();
   });
 
-  test("#6634: Edit with bot opens the app's own chat beside it, begun, and takes back what was not finished", async ({
+  test("#6634: Edit with bot tags the draft in the app's own chat and keeps the person's words", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&apps=some&${OTTO_DISK}`);
@@ -178,7 +178,12 @@ test.describe("apps, desktop", () => {
     await expect(edit(page)).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Pip, Workout log/);
     await expect(composer(page)).toBeFocused();
-    await expect(composer(page)).toHaveValue("Change the app “Workouts”: ");
+    await expect(composer(page)).toHaveValue("");
+    const remove = page.getByRole("button", { name: "Remove Workouts" });
+    await expect(remove).toBeVisible();
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await expect(composer(page)).toBeFocused();
     // Beside it, not over it: the app's end is the chat's start, and no scrim is between.
     const app = (await surface(page).boundingBox())!;
     const chat = (await page.locator(".conversation").boundingBox())!;
@@ -198,7 +203,12 @@ test.describe("apps, desktop", () => {
     await composer(page).pressSequentially("add rest times");
     await page.locator(".icon-button[aria-label='Close chat']").click();
     await edit(page).click();
-    await expect(composer(page)).toHaveValue("Change the app “Workouts”: add rest times");
+    await expect(composer(page)).toHaveValue("add rest times");
+    await expect(remove).toBeVisible();
+    await composer(page).press("Enter");
+    await expect
+      .poll(() => sent(page, "sendMessage"))
+      .toMatchObject([{ app: "app-workouts", text: "add rest times" }]);
   });
 
   test("#6634: a new design is tried on a copy, then used or discarded, and pressing Preview changes nothing", async ({
@@ -370,14 +380,26 @@ test.describe("apps, desktop", () => {
 test.describe("apps, 1100", () => {
   test.use(contextFor(size("1100"), "dark"));
 
-  test("#6634: with no room beside it the chat is over the app, and Escape closes it", async ({
+  test("#6634: the chat fits beside a 400px app down to 340px, then Escape closes the overlay", async ({
     page,
   }) => {
     await openFixture(page, "scene=main&apps=some");
     await row(page, "Workouts").click();
     await edit(page).click();
     await expect(composer(page)).toBeFocused();
-    await expect(surface(page)).toBeVisible();
+    const edge = page.getByRole("separator", { name: "Chat width" });
+    await edge.press("Home");
+    await expect(page.locator(".conversation")).toHaveCSS("width", "340px");
+    const rect = (await edge.boundingBox())!;
+    await page.mouse.move(rect.x + 4, rect.y + 50);
+    await page.mouse.down();
+    await page.mouse.move(rect.x - 100, rect.y + 50);
+    await page.mouse.up();
+    await expect(view(page)).toHaveCSS("width", "400px");
+    await expect(page.locator(".drawer-scrim:visible")).toHaveCount(0);
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(edge).toHaveCount(0);
+    await expect(page.locator(".drawer-scrim:visible")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(composer(page)).toHaveCount(0);
     await expect(edit(page)).toBeFocused();
