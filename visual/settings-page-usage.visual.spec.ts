@@ -54,6 +54,48 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(SIZES[0]!
   });
 }
 
+/** A second subscription of Codex by the name `label`, with its own limits. */
+async function addShop(page: Page, label: string) {
+  await page.evaluate((label) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => {
+      const [codex, ...others] = state.accounts.accounts;
+      const shop = { ...codex!, id: "codex:shop-2", label };
+      const { limits } = state.usage!;
+      const [first] = limits.providers;
+      const windows = first!.windows.map((each) => ({ ...each, usedPercent: 10 }));
+      const left = { ...first!, account: shop.id, windows };
+      return {
+        ...state,
+        accounts: { ...state.accounts, accounts: [codex!, shop, ...others] },
+        usage: {
+          ...state.usage!,
+          limits: { ...limits, providers: [...limits.providers, left] },
+        },
+      };
+    });
+  }, label);
+}
+
+/** Each period can be seen whole and pressed, beside the filter or under it, which keeps `name`. */
+async function expectPeriodsInReach(page: Page, name: string) {
+  const picker = page.getByTestId("usage-accounts");
+  const periods = page.getByRole("radiogroup", { name: "Usage range" });
+  const period = (each: string) => periods.getByRole("radio", { name: each, exact: true });
+  const all = ["24h", "7d", "90d", "30d"];
+  // All before the first press, which would scroll to one out of view.
+  await expect(picker).toBeInViewport({ ratio: 1 });
+  for (const each of all) await expect(period(each)).toBeInViewport({ ratio: 1 });
+  for (const each of all) {
+    await period(each).click();
+    await expect(period(each)).toBeChecked();
+    await expect(page.getByTestId("usage-report")).toBeVisible();
+    await expect(picker).toHaveText(name);
+  }
+}
+
 for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
   test.describe(`Usage with a removed subscription at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -64,28 +106,7 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
       const usage = await openUsage(page, "dark", "historyremoved");
       const name = "Codex\u00a0·\u00a0Harbor Street bakery orders";
       const removed = `${name} (removed)`;
-      await page.evaluate(() => {
-        const { clawtrateFixture } = window as unknown as {
-          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-        };
-        clawtrateFixture.setState((state) => {
-          const [codex, ...others] = state.accounts.accounts;
-          const label = "Harbor Street bakery orders";
-          const shop = { ...codex!, id: "codex:shop-2", label };
-          const { limits } = state.usage!;
-          const [first] = limits.providers;
-          const windows = first!.windows.map((each) => ({ ...each, usedPercent: 10 }));
-          const left = { ...first!, account: shop.id, windows };
-          return {
-            ...state,
-            accounts: { ...state.accounts, accounts: [codex!, shop, ...others] },
-            usage: {
-              ...state.usage!,
-              limits: { ...limits, providers: [...limits.providers, left] },
-            },
-          };
-        });
-      });
+      await addShop(page, "Harbor Street bakery orders");
       const picker = page.getByTestId("usage-accounts");
       await picker.click();
       const list = page.getByRole("group", { name: "Compare providers" });
@@ -102,6 +123,7 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
       const bot = (who: string) => usage.getByTestId("usage-bot").filter({ hasText: who });
       await filter(name).click();
       await expect(picker).toHaveText(name);
+      await expectPeriodsInReach(page, name);
       await expect(bot("Pip")).toBeVisible();
       await expect(bot("Otto")).toBeVisible();
       await usage.getByTestId("usage-all").click();
@@ -115,6 +137,8 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
         picker.locator(part).evaluate((shown) => shown.scrollWidth > shown.clientWidth);
       expect(await cut("span:first-child")).toBe(!size.phone);
       expect(await cut(".u-scope-mark")).toBe(false);
+      await expect(picker.locator(".u-scope-mark")).toBeInViewport({ ratio: 1 });
+      await expectPeriodsInReach(page, removed);
       await picture(page, `settings-page-usage-removed-filter-dark-${size.name}.png`);
 
       await usage.getByTestId("usage-all").click();
@@ -128,6 +152,20 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
         usage.getByTestId("usage-bot-accounts").getByRole("button", { name: "Harbor Street" }),
       ).toHaveCount(1);
       await picture(page, `settings-page-usage-removed-bot-dark-${size.name}.png`);
+    });
+
+    test(`#6724: a name longer than the page is cut, and every period stays in reach (${size.name})`, async ({
+      page,
+    }) => {
+      const usage = await openUsage(page, "dark", "historyremoved");
+      const label = "Harbor Street bakery orders and weekend deliveries";
+      const name = `Codex\u00a0·\u00a0${label}`;
+      await addShop(page, label);
+      await usage.getByRole("button", { name: `Filter to ${name}`, exact: true }).click();
+      const shown = page.getByTestId("usage-accounts").locator("span");
+      await expect(shown).toHaveText(name);
+      expect(await shown.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      await expectPeriodsInReach(page, name);
     });
   });
 }

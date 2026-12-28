@@ -940,13 +940,16 @@
     display: block;
   }
 }
-/* On a phone the choices take a row of their own, under the title. */
+/* On a phone the choices take a row of their own, under the title, and the periods one more where a
+   long name needs it. */
 @media (max-width: 687px) {
   .sp-title-action:has(> .u-top) {
     flex-basis: 100%;
+    min-width: 0;
   }
   .u-top {
     flex: 1;
+    flex-wrap: wrap;
     min-width: 0;
     justify-content: space-between;
   }

@@ -1,4 +1,5 @@
 // A removed subscription and a new one with its name, told apart everywhere in Usage.
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import type { UsageHistoryRow } from "@clawtrate/core";
 import { setUpRailWorld } from "./rail-harness.ts";
@@ -87,4 +88,18 @@ it("#6724: one removed while Usage is open is marked before its name is read, an
   expect(page.buttons()).toEqual(
     expect.arrayContaining(["Filter to Codex (removed)", "Filter to Codex"]),
   );
+});
+
+// The screen test measures it and presses each period: settings-page-usage.visual.spec.ts.
+it("#6724: at phone width a long name puts the periods on a row of their own, inside the page", () => {
+  const css = readFileSync(new URL("../src/settings/usage-page.css", import.meta.url), "utf8");
+  const phone = css.slice(css.lastIndexOf("@media (max-width: 687px)"));
+  const rules = (selector: string) => {
+    const at = phone.indexOf(`${selector} {`);
+    expect(at).toBeGreaterThan(-1);
+    return phone.slice(at, phone.indexOf("}", at));
+  };
+  // Without it, the row is never narrower than the whole name beside the periods.
+  expect(rules(".sp-title-action:has(> .u-top)")).toContain("min-width: 0;");
+  expect(rules(".u-top")).toContain("flex-wrap: wrap;");
 });
