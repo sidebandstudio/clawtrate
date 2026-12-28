@@ -1191,6 +1191,27 @@ export interface DeletedBot {
   told?: true;
 }
 
+/** One of `bots.unfinished`: a permanent deletion someone asked for that didn't finish. */
+export interface UnfinishedDeletion {
+  /** For `bots.unfinished.delete` and `bots.unfinished.dismiss`. */
+  id: string;
+  /** The bot's name then. */
+  name?: string;
+  /** The bot, whose chats are still in the record too: a delete takes both. */
+  botId?: string;
+  /** Its folder, while something is there. */
+  path?: string;
+  /** What isn't there now: its folder, or the place all removed bots are in. */
+  missing?: "folder" | "bots";
+  /** With `botId`: there is a Trash its folder can go into. */
+  trash?: true;
+  /** A press deletes it now. */
+  deleting?: true;
+  /** Why files stayed. After `changed` nothing tries again; the others are tried at each start. */
+  filesLeft?: "busy" | "unavailable" | "changed";
+  triedAt?: number;
+}
+
 /** `bots.deleted`, newest first, to the original owner; no bots to anyone else. */
 export interface DeletedBots {
   bots: DeletedBot[];
@@ -4584,13 +4605,15 @@ export interface DevicePaired {
 }
 
 /**
- * A bot deleted for good has gone: its id, and where its folder went, the person's Trash or
- * deleted, as its `bot.purged` event says (none for a bot that had no folder). A copy that failed
+ * A bot deleted for good has gone. Its `bot.purged` event gives its id and, when known,
+ * whether its folder went to the person's Trash or was deleted. A copy that failed
  * goes the same way, with why, and the name of the file that stopped it when one did.
  */
 export interface BotPurged {
   botId: string;
   folder?: "trash" | "deleted";
+  /** The chats are gone. A folder that changed is left alone, the others wait for startup. */
+  filesLeft?: "busy" | "unavailable" | "changed";
   copy?: { failure: BotFailure; file?: string };
 }
 

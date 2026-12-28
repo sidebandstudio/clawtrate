@@ -1,0 +1,64 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Juniper. Show details.": Juniper
+  - button "Hide work panel" [pressed]
+  - heading "Juniper" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Juniper anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Back"
+  - heading "Settings" [level=2]
+  - button "Close work panel"
+  - button "Change Juniper's picture"
+  - heading "Juniper" [level=2]:
+    - button "Juniper. Rename": Juniper
+  - button "Change Juniper's label, research": research
+  - region "Bot settings":
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Helps me find things out and keeps the other bots on track. Change"': Helps me find things out and keeps the other bots on track.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Juniper asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on. Open.": Runs on
+      - 'button "Model: gpt-5.5"': gpt-5.5
+      - 'button "How hard it thinks: Medium"': How hard it thinks Medium
+    - region "Routines":
+      - button "Routines"
+    - heading "More" [level=3]
+    - text: Messages from other bots Any of your other bots can message Juniper.
+    - 'button "Messages from other bots: Every bot"': Every bot
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- dialog "Pip and its chats were deleted":
+  - banner:
+    - heading "Pip and its chats were deleted" [level=2]
+    - button "Close"
+  - list:
+    - listitem: A file is open in another program. Close it. Clawtrate will try to delete it again the next time the engine starts.
+  - contentinfo:
+    - button "Close"
+  - status: Pip and its chats were deleted
+- status

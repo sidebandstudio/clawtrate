@@ -58,6 +58,7 @@ import { ABOUT_YOU } from "./memory/memory-groups.ts";
 import { AboutYouPage, useAboutYou } from "./settings/AboutYouPage.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
+import { UnfinishedDeletions } from "./bots/UnfinishedDeletions.tsx";
 import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
 import { BackTo, PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import { PeoplePage } from "./settings/PeoplePage.tsx";
@@ -710,11 +711,14 @@ export function Settings({
           title: "General",
           back: toNav,
           body: (
-            <GeneralPage
-              announce={announce}
-              aboutYou={aboutYou}
-              onOpenAboutYou={() => openPage("about-you")}
-            />
+            <>
+              <GeneralPage
+                announce={announce}
+                aboutYou={aboutYou}
+                onOpenAboutYou={() => openPage("about-you")}
+              />
+              <UnfinishedDeletions announce={announce} />
+            </>
           ),
           foot: null,
         };

@@ -19,6 +19,8 @@ import { tryUpdateLock } from "./update.ts";
 
 /** How often a start held for an update's decision looks again. */
 export const ACTIVATION_LOOK_MS = 1000;
+/** An update that watches a start has decided by then, unless something holds it (`UPDATE_WAITS`). */
+export const DECIDES_MS = 30_000;
 
 /**
  * Whether the start of `version` in `home` may run work now. Held while an update switched to it

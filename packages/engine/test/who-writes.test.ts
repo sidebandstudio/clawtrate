@@ -426,6 +426,7 @@ const WRITES_NOT = [
   ...["bot.create", "bot.duplicate", "bot.rename", "bot.rename.undo", "bot.runs-on.undo"],
   ...["bot.run-setting.undo", "bot.setting.undo", "bot.make.undo", "bot.update", "bot.relocate"],
   ...["bot.picture", "bot.remove", "bot.restore", "bot.purge", "bots.deleted.said", "bots.move"],
+  ...["bots.unfinished.delete", "bots.unfinished.dismiss"],
   ...["bot.file.write", "bot.kept-always.remove", "bot.reference.add", "bot.reference.remove"],
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],

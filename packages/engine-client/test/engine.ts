@@ -92,6 +92,8 @@ export async function engine(
     setUp?: AgentSetUp;
     importFrom?: ImportFrom;
     trash?: TrashPlace;
+    /** Its version and where its versions are, for a start an update still watches. */
+    program?: Pick<StartEngineOptions, "version" | "programRoot">;
     update?: StartEngineOptions["update"];
     /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
     google?: StartEngineOptions["google"];
@@ -124,6 +126,7 @@ export async function engine(
     ...(options.control && { control: options.control }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),
+    ...options.program,
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.google === undefined ? {} : { google: options.google }),
     ...(options.chat && { chat: options.chat }),

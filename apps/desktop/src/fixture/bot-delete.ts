@@ -29,6 +29,7 @@
 //            pending: the bot leaves the settings and the gateway couldn't finish removing its
 //            stored conversations (OpenClaw 2026.11's refusal); Finish removing is refused the
 //            same way. pendingonce: as pending, and Finish removing ends it.
+//            busy: the engine cleared the chats, but a file is still open.
 //            undofails: on the engine, Undo finds the folder gone; undolost: the connection drops
 //            before Undo's first answer, and the next one brings the bot back.
 
@@ -317,6 +318,8 @@ export function botDeleteCommands(params: BotDeleteParams) {
         failedOmitted: 0,
         listed: false,
       };
+      if (params.result === "busy" && deleteFiles)
+        return { ...base, removed: [], failed: [], purgeFailed: false, filesLeft: "busy" };
       if (params.result === "purge") {
         return { ...base, removed: [], failed: [], purgeFailed: true };
       }

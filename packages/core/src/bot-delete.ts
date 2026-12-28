@@ -191,6 +191,8 @@ export type BotDeleteOutcome =
        * engine's computer, or deleted. Absent when the engine didn't say.
        */
       folder?: "trash" | "deleted";
+      /** The engine cleared the chats but left files in the bot's folder. */
+      filesLeft?: "busy" | "unavailable" | "changed";
       listed: boolean | null;
       /**
        * With `listed`, the name the gateway gives the bot it lists under this id: a list read
@@ -210,7 +212,10 @@ export type BotRestoreOutcome =
 /** Whether an answer leaves something to clean up: a path not moved or task records not cleared. */
 export const partialCleanup = (outcome: BotDeleteOutcome): boolean =>
   outcome.kind === "answered" &&
-  (outcome.failed.length > 0 || outcome.failedOmitted > 0 || outcome.purgeFailed);
+  (outcome.failed.length > 0 ||
+    outcome.failedOmitted > 0 ||
+    outcome.purgeFailed ||
+    outcome.filesLeft !== undefined);
 
 /** Whether the folder can be offered for removal: off for a bot with no creation record. */
 export const canRemoveFolder = (read: Pick<BotDeleteRead, "folder" | "createdAt">): boolean =>

@@ -500,7 +500,7 @@ async function holdRemovals(page: Page) {
     held.clawtrateFixture.invoke = (command) =>
       command.type === "disconnectAccount"
         ? new Promise((answer) => held.removals.push({ profileId: command.profileId!, answer }))
-        : Promise.resolve(undefined);
+        : Promise.resolve(command.type === "listUnfinishedDeletions" ? [] : undefined);
   });
 }
 

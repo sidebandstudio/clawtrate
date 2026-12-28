@@ -161,7 +161,7 @@ import { firstBotModel } from "./bots/words.ts";
 import { UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
-import { useDeletedNotice } from "./bots/DeletedBots.tsx";
+import { useDeletionNotices } from "./bots/UnfinishedDeletions.tsx";
 import { useJoinedDevice } from "./settings/JoinedDevice.tsx";
 import { copyOffer, duplicateReason } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
@@ -1164,17 +1164,17 @@ export function Shell({
     void bridge.send({ type: "dismissDeviceMarked", id: already.id });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alreadyId]);
-  // The same for the bots others deleted.
-  useDeletedNotice(
+  const freeToTell =
     !dialogShown &&
-      !inert &&
-      !themeNotice.notice &&
-      saying === undefined &&
-      marked === undefined &&
-      newEngine === undefined &&
-      already === undefined,
-    themeNotice.tell,
-  );
+    !inert &&
+    !themeNotice.notice &&
+    saying === undefined &&
+    marked === undefined &&
+    newEngine === undefined &&
+    already === undefined;
+  // The same for the bots others deleted and the deletions that didn't finish.
+  const seeUnfinished = useCallback(() => onOpenSettings("general"), [onOpenSettings]);
+  useDeletionNotices(freeToTell, themeNotice.tell, seeUnfinished, themeNotice.swap);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.

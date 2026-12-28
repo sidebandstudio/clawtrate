@@ -784,5 +784,11 @@ export function useActionRunner(announce: (text: string) => void) {
   );
   /** Show a notice that is its own announcement: an ordinary one is a status, said once. */
   const show = useCallback((next: RailNotice) => setNotice(next), []);
-  return { notice, dismiss, run, tell, show, hold };
+  /** Another in the place of `old`, or none, while that one is what is shown. */
+  const swap = useCallback(
+    (old: RailNotice, next: RailNotice | null) =>
+      setNotice((current) => (current === old ? next : current)),
+    [],
+  );
+  return { notice, dismiss, run, tell, show, hold, swap };
 }

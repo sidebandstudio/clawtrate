@@ -76,22 +76,28 @@ export function DeletedBots() {
 
 /**
  * Tells the owner once of what others deleted, in one notice, while `free` for one and the window is
- * in front: they count as told from then on.
+ * in front: they count as told from then on. Answers whether there are any still to tell.
  */
-export function useDeletedNotice(free: boolean, tell: (notice: RailNotice) => void): void {
+export function useDeletedNotice(free: boolean, tell: (notice: RailNotice) => void): boolean {
   const bridge = useBridge();
   const read = useDeletedBots();
   const place = deletedPlace(useClawtrateState().people !== undefined);
   const front = useWindowInFront();
   const said = useRef(new Set<number>());
+  const untold = () =>
+    read === null || read === "failed"
+      ? []
+      : read.filter(({ id, told }) => !told && !said.current.has(id));
   useEffect(() => {
-    if (!free || !front || read === null || read === "failed") return;
-    const fresh = read.filter(({ id, told }) => !told && !said.current.has(id));
+    if (!free || !front) return;
+    const fresh = untold();
     if (fresh.length === 0) return;
     const ids = fresh.map(({ id }) => id);
     for (const id of ids) said.current.add(id);
     tell({ text: deletedNotice(fresh, Date.now(), place), tone: "info", stays: true });
     // Not taken, they are told again the next time the app opens.
     bridge.invoke({ type: "deletedBotsSaid", ids }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `untold` is of `read`.
   }, [bridge, free, front, place, read, tell]);
+  return untold().length > 0;
 }

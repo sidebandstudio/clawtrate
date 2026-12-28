@@ -122,6 +122,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bots.changers": "read",
   // The bots others deleted, to the owner alone.
   "bots.deleted": "read",
+  // The permanent deletions that didn't finish, to those who may delete a bot.
+  "bots.unfinished": "manage",
   // What the bot's program was told to always allow before the engine kept the list.
   "bot.kept-always": "manage",
   "bot.reference": "read",
@@ -240,6 +242,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "message.save": "operate",
   // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
   "bots.deleted.said": "read",
+  // One of `bots.unfinished` is tried again, or shown no more.
+  "bots.unfinished.delete": "manage",
+  "bots.unfinished.dismiss": "manage",
   "connection.connect": "owner",
   "connection.reconnect": "owner",
   "connection.scope.add": "owner",

@@ -1915,6 +1915,25 @@ export type DeletedBot = {
 /** Newest first. With `wait`, whether one's folder goes too isn't known yet: read again. */
 export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
 
+/** On the engine, a permanent deletion that didn't finish. */
+export type UnfinishedDeletion = {
+  id: string;
+  name?: string;
+  /** The bot, when its chats are still there too. */
+  botId?: string;
+  /** Its folder on the engine's computer, while something is there. */
+  path?: string;
+  /** What isn't there now: its folder, or the place all removed bots are in. */
+  missing?: "folder" | "bots";
+  /** With `botId`: there is a Trash its folder can go into. */
+  trash?: true;
+  /** A press deletes it now. */
+  deleting?: true;
+  /** Why files stayed; after `changed` nothing tries again. */
+  filesLeft?: "busy" | "unavailable" | "changed";
+  triedAt?: number;
+};
+
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's

@@ -1,0 +1,68 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - status:
+    - text: Clawtrate couldn't finish deleting 4 bots.
+    - button "See"
+    - button "Dismiss notice"
+- separator "Sidebar width"
+- region "General":
+  - heading "General" [level=3]
+  - group "Personalization":
+    - heading "Personalization" [level=4]
+    - button "About you 2 facts": About you What your bots remember across chats. 2 facts
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply"
+    - text: For every bot, whichever device started the reply.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
+  - group "Unfinished deletions":
+    - heading "Unfinished deletions" [level=4]
+    - text: Clawtrate couldn't finish deleting Ada
+    - button "About Clawtrate couldn't finish deleting Ada"
+    - text: Its chats and files are still on this Mac.
+    - button "Delete"
+    - button "Dismiss"
+    - text: Clawtrate couldn't finish deleting Quartermaster of the weekend sailing club
+    - button "About Clawtrate couldn't finish deleting Quartermaster of the weekend sailing club" [expanded]
+    - text: It still couldn't be deleted. Its chats were deleted, but files are still on this Mac. One is open in another program. Close it, then press Delete.
+    - button "Delete"
+    - button "Dismiss"
+    - note:
+      - paragraph: "Its folder: /Volumes/Work/clawtrate/bots/.removed/quartermaster-2"
+      - paragraph: "Last tried: Nov 16 at 4:40 PM"
+      - paragraph: Clawtrate also tries again the next time the engine starts.
+    - text: Clawtrate couldn't finish deleting Iris
+    - button "About Clawtrate couldn't finish deleting Iris"
+    - text: Its chats were deleted. Clawtrate couldn't verify this was still the bot's folder, so it left it alone.
+    - button "Dismiss"
+    - text: Clawtrate couldn't finish deleting Marlow
+    - button "About Clawtrate couldn't finish deleting Marlow"
+    - text: Its chats were deleted. Clawtrate can't find its folder now, for example because its disk isn't connected.
+    - button "Delete"
+    - button "Dismiss"
+  - status: It still couldn't be deleted.
+- status: Clawtrate couldn't finish deleting 4 bots.

@@ -6,6 +6,9 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
+import { purgeFolder, rememberRemoval, retryPurge } from "./bots/purge.ts";
+import { dismissUnfinished, unfinishedDeletions, unlisted } from "./bots/unfinished.ts";
+import type { TrashPlace } from "./bots/trash.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-access.ts";
 import { markClientUse } from "./bots/make.ts";
@@ -977,6 +980,40 @@ export class EngineRecord {
     }
   }
 
+  purgeFolder(
+    root: string,
+    entry: string,
+    bot: { id: string; createdAt: number },
+    trash?: TrashPlace,
+  ) {
+    return purgeFolder(this.#db, root, entry, bot, trash);
+  }
+
+  /** The permanent deletions that didn't finish (`bots/unfinished.ts`). */
+  unfinishedDeletions(root: string) {
+    return unfinishedDeletions(this.#db, root);
+  }
+  unlistedDeletion(entry: string) {
+    return unlisted(this.#db, entry);
+  }
+  retryPurge(root: string, ref: string, now: () => number, trash?: TrashPlace) {
+    return retryPurge(this.#db, root, ref, now, trash);
+  }
+  /** Whether work the command `id` asked for hasn't ended yet. Where it can't be read now, it may not have. */
+  workWaits(id: string): boolean {
+    if (!this.#db.isOpen) return false;
+    try {
+      const waits =
+        "SELECT 1 FROM effects WHERE command_id = ? AND status IN ('pending', 'running')";
+      return this.#db.prepare(waits).get(id) !== undefined;
+    } catch {
+      return true;
+    }
+  }
+  dismissUnfinished(id: string): void {
+    dismissUnfinished(this.#db, id);
+  }
+
   /** Starts the one worker that runs this record's effects. */
   startWorker(options: WorkerOptions): Worker {
     if (this.#worker !== undefined) throw new Error("This record already has a worker.");
@@ -1178,13 +1215,21 @@ export class EngineRecord {
       );
     if (row === undefined) throw new Error("The event was not stored.");
     const stored = log.toEvent(row);
-    // Capture the affected accounts before the projector clears their grants.
-    if (event.kind === "bot.settled" && event.payload.status === "removed")
+    // Keep the folder identity and capture affected accounts before the projector clears grants.
+    if (event.kind === "bot.settled" && event.payload.status === "removed") {
+      if (typeof command.payload.identity === "string")
+        rememberRemoval(
+          this.#db,
+          this.#botsRoot,
+          String(event.payload.botId),
+          command.payload.identity,
+        );
       access.logRemoval(
         this.#db,
         String(event.payload.botId),
         String(command.payload.removedBy ?? "owner"),
       );
+    }
     if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
     project(this.#db, stored);
     return stored;

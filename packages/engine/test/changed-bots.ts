@@ -157,8 +157,9 @@ export async function engine({ team = true, account = true } = {}) {
       .get(kind) as { payload: string };
     const work = botEffectHandlers(record, botsRoot)[kind]!;
     const settled = (await work({ payload: JSON.parse(payload) } as Parameters<typeof work>[0]))!;
-    commit(settled.kind, settled.payload);
+    const { events } = commit(settled.kind, settled.payload);
     db.exec("UPDATE effects SET status = 'succeeded'");
+    return events;
   };
   const deleted = (peer: Peer) => ask(peer, "read", "bots.deleted", {}) as Promise<DeletedBots>;
   return {

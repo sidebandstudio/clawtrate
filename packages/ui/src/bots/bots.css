@@ -3876,3 +3876,17 @@ pre.instructions-text {
 .b-deleted-bots {
   margin-top: 28px;
 }
+
+.b-unfinished-actions {
+  display: flex;
+  gap: 9px;
+}
+
+.b-unfinished-fact {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.b-unfinished-fact + .b-unfinished-fact {
+  margin-top: var(--space-2);
+}
