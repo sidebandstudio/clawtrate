@@ -1767,14 +1767,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      // Less General's own look at the accounts: the press opens no General, so it must not send that.
-      const own = async () =>
-        (await commands(page))
-          .filter((each) => each.type !== "refreshAccounts" || each.named === true)
-          .map((each) => each.type)
-          .sort();
-      await expect.poll(own).toContain("refreshAccounts");
-      const settingsOwn = await own();
+      // General, where it opens, looks at no account: the one look is Providers' own.
+      await expect.poll(kinds).toContain("refreshAccounts");
+      const settingsOwn = await kinds();
       await escapeSettings(page);
       await frames(page);
 
@@ -1816,14 +1811,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      // Less General's own look at the accounts: the press opens no General, so it must not send that.
-      const own = async () =>
-        (await commands(page))
-          .filter((each) => each.type !== "refreshAccounts" || each.named === true)
-          .map((each) => each.type)
-          .sort();
-      await expect.poll(own).toContain("refreshAccounts");
-      const settingsOwn = await own();
+      // General, where it opens, looks at no account: the one look is Providers' own.
+      await expect.poll(kinds).toContain("refreshAccounts");
+      const settingsOwn = await kinds();
       await escapeSettings(page);
       await frames(page);
 

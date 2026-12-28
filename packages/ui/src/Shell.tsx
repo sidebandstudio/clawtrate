@@ -1017,7 +1017,7 @@ export function Shell({
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const dialogShown =
     joined.asking ||
-    shortcuts ||
+    shortcuts !== false ||
     searchOpen ||
     newBot !== null ||
     deletingOpen ||

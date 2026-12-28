@@ -564,9 +564,10 @@ export function Settings({
   const accountsSection = useAccountsSection({
     // On the engine, Subscriptions stands in this section's place and looks at the agents itself,
     // once each time it is opened: this section's own look on opening and its finder ask nothing
-    // more, nor does Your plan, where Settings opens.
+    // more, nor does Usage, nor General, where Settings opens and nothing shows an account.
     refreshOnOpen:
-      section !== "updates" && !(engine && (section === "accounts" || section === "usage")),
+      section !== "updates" &&
+      !(engine && (section === "accounts" || section === "usage" || section === "general")),
     shown: section === "accounts" && !engine,
     accounts,
     bots,
