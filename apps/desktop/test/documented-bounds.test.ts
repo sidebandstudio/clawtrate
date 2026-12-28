@@ -79,12 +79,13 @@ it("F-642: a quiet run's two minutes are registered with the app's bounds", () =
   );
 });
 
-/** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
+/** The bound at `path`: field names, `item` for a list's item, `value` for a map's, a union's tag. */
 function at(bound: Bound, path: string): Bound {
   return path.split(".").reduce((each, step) => {
     if (each.kind === "object" && each.fields[step]) return each.fields[step];
     if (each.kind === "list" && step === "item") return each.item;
     if (each.kind === "map" && step === "value") return each.value;
+    if (each.kind === "union" && each.variants[step]) return each.variants[step];
     throw new Error(`No ${step} in a ${each.kind} bound`);
   }, bound);
 }
@@ -495,7 +496,11 @@ it("#6461: every catalog keeps the longest OpenCode starting model ID intact", (
     "accounts.accounts.item.models",
     "workMachines.item.models",
   ]) {
-    const field = at(STATE, list + ".item.startingModelId");
+    const row = at(STATE, list + ".item");
+    assert(row.kind === "union" && row.otherwise, list);
+    // Held on the agent's own pick alone, whose id is short, it adds nothing to a row's worst case.
+    expect(worstCase(row)).toBe(worstCase(row.otherwise));
+    const field = at(row, "default.startingModelId");
     expect(worstCase(field)).toBe(JSON.stringify(id).length);
     expect(bounds.enforce(field, id)).toBe(id);
   }
