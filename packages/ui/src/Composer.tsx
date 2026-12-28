@@ -268,6 +268,7 @@ import {
 import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
+import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
 import { draggedThread } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
@@ -1457,6 +1458,9 @@ export function Composer({
     const seen = Object.fromEntries(fresh.map(({ link, title }) => [link.key, title]));
     setTitlesSeen((current) => ({ ...current, ...seen }));
   }, [linked, titlesSeen]);
+  // Those the message can't go with, and the line that says to take them off.
+  const linksGone = useGoneLinks(taskKeys, refusedLinks);
+  const linksGoneNote = goneLinksNote(linksGone.map((key) => titlesSeen[key]));
   /**
    * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
    * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
@@ -2261,7 +2265,7 @@ export function Composer({
     (refused
       ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
-        linkRefused ??
+        (linkRefused && (linksGoneNote ?? linkRefused)) ??
         quotesRefused ??
         readingRefused ??
         whole ??
@@ -4352,7 +4356,7 @@ export function Composer({
                       key={key}
                       className="thread-link"
                       data-state={chip.state === "open" ? undefined : chip.state}
-                      data-tone={linkRefusal ? "danger" : undefined}
+                      data-tone={linkRefusal || linksGone.includes(key) ? "danger" : undefined}
                       data-testid="thread-chip"
                     >
                       {linkRefusal?.state ? (
@@ -4467,6 +4471,11 @@ export function Composer({
                   );
                 })}
               </ul>
+              {linksGoneNote && (
+                <p className="attachments-note" role="status">
+                  {linksGoneNote}
+                </p>
+              )}
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
           )}
