@@ -241,6 +241,26 @@ for (const [app, what] of [
     expect(readDraftApp(chat)).toBe(app);
   });
 
+for (const full of [false, true])
+  it(`#6853: an app taken out of a draft is out of the copy at once, and costs no other draft (disk full: ${full})`, async () => {
+    const [chat, dir] = [`engine:e1|taken-out-${full}`, tempDir("unsent-words-")];
+    const [words, app] = [`clawtrate.draft.${chat}`, `clawtrate.draft-app.${chat}`];
+    const { store } = await start(dir);
+    store.setItem(words, "Add a timer");
+    writeDraftApp(chat, "gym");
+    store.setItem(`${WORDS}b`, "Another chat's");
+    await quiet();
+    const before = { [words]: "Add a timer", [app]: "gym", [`${WORDS}b`]: "Another chat's" };
+    expect(fileOf(dir)).toEqual(before);
+    disk.full = full;
+    // With no time passing.
+    writeDraftApp(chat, "");
+    await step();
+    // On a full disk the copy from before stays: it is only older, and holds the other drafts too.
+    expect(fileOf(dir)).toEqual(full ? before : { ...before, [app]: "" });
+    if (!full) expect((await start(dir)).store.getItem(app)).toBe("");
+  });
+
 it("#6853: the same storage is right, whatever the copy says", async () => {
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);

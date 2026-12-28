@@ -1,5 +1,6 @@
 import { isCopiedDraft } from "@clawtrate/core";
 import { isPressedForm } from "./bots/bot-forms.ts";
+import { takesAppOut } from "./kept-drafts.ts";
 import { isFileOrder, isHeldFileList } from "./kept-files.ts";
 import { isKeptSend } from "./kept-sends.ts";
 
@@ -8,7 +9,8 @@ import { isKeptSend } from "./kept-sends.ts";
  * a draft, a message on its way, a setting. The desktop app then has it written to the disk
  * (`typedOnDisk` in apps/desktop/src/main/typed-on-disk.ts). A message leaving its box, a Create
  * about to go with one, and changes to the list of files kept on this device, or to their order,
- * can't wait for a pause in typing: the next start finds a copy only by its name there.
+ * can't wait for a pause in typing: the next start finds a copy only by its name there. Nor can an
+ * app that was taken out of a draft: its words must not come back with it.
  * `copied` is told each part of an unsent message that was written, what it was before and is now.
  */
 export function followStorageWrites(
@@ -24,7 +26,8 @@ export function followStorageWrites(
     const was = copies ? this.getItem(key) : null;
     setItem.call(this, key, value);
     if (this !== localStorage) return;
-    const atOnce = isKeptSend(key) || isPressedForm(key, value) || isFiles(key);
+    const atOnce =
+      isKeptSend(key) || isPressedForm(key, value) || isFiles(key) || takesAppOut(key, value);
     tell(atOnce);
     if (copies) copied(key, was, value, atOnce);
   };

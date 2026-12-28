@@ -83,6 +83,9 @@ const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${
 
 // An empty id keeps this draft untagged even beside an app. Only null inherits the app.
 const draftApps = new Map<string, string | null>();
+/** Whether `value` at the entry `name` says that the person took the app out of a draft. */
+export const takesAppOut = (name: string, value: string): boolean =>
+  value === "" && name.startsWith(partAt("-app", ""));
 export function readDraftApp(key: string): string | null {
   if (draftApps.has(key)) return draftApps.get(key)!;
   try {
