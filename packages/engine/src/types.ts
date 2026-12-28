@@ -689,8 +689,8 @@ export interface StateView
   macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
-  /** The first file the task's bot handed over in it with these bytes, by their hash. */
-  handedFile(taskId: string, hash: string): string | undefined;
+  /** The file last handed over in the task from this path with these bytes, by their hash. */
+  handedFile(taskId: string, path: string, hash: string): string | undefined;
   /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
   filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
   /** The delivery most recently handed or linked at this path in the task. */

@@ -1,6 +1,7 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
@@ -290,14 +291,20 @@ export function toolView(
         .get(taskId);
       return Number(row?.bytes ?? 0);
     },
-    handedFile(taskId, hash) {
+    handedFile(taskId, path, hash) {
+      // The first of its paths is the one it was handed from. An earlier version added those of
+      // other files with the same bytes after it, or alone to a file handed with no path, so the
+      // name is checked too.
+      const pathHash = hashPath(taskId, path);
       const row = db
         .prepare(
-          `SELECT files.id AS id FROM files JOIN messages ON messages.id = files.message_id
-           WHERE files.task_id = ? AND files.hash = ? AND messages.file_json IS NOT NULL
-           ORDER BY files.created_at LIMIT 1`,
+          `SELECT files.id AS id, json_extract(messages.file_json, ?) AS linked
+           FROM files JOIN messages ON messages.id = files.message_id
+           WHERE files.task_id = ? AND files.hash = ? AND files.name = ? AND ? =
+             (SELECT key FROM json_each(messages.file_json, '$.paths') ORDER BY id LIMIT 1)
+           ORDER BY linked DESC LIMIT 1`,
         )
-        .get(taskId, hash);
+        .get(`$.paths.${pathHash}`, taskId, hash, basename(path), pathHash);
       return row === undefined ? undefined : String(row.id);
     },
     filesHandedIn: (taskId, turnId) =>
