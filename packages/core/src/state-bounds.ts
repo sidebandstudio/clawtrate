@@ -1660,6 +1660,7 @@ const connection = object<ConnectionState>()({
   botEdits: FLAG,
   askFirst: json(2_048),
   queueSends: FLAG,
+  sendsAsRun: FLAG,
   handTo: FLAG,
   library: FLAG,
   libraryOwn: FLAG,
@@ -1754,6 +1755,7 @@ const connection = object<ConnectionState>()({
   cantRunComputer: FLAG,
   ownersAlone: FLAG,
   onlyReads: FLAG,
+  needsUnreadMark: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
   wait: object<MachineWait>()({
@@ -2205,6 +2207,7 @@ const account = object<GatewayAccount>()({
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
+  ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
   noGoogle: FLAG,

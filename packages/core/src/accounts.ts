@@ -130,6 +130,11 @@ export type GatewayAccount = {
   ownSigningIn?: true;
   ownLastSignIn?: NonNullable<EngineAgent["lastSignIn"]>;
   ownLastSignInId?: string;
+  /**
+   * On the engine, when the look that found `ownSignIn` ended, by the engine's clock; absent before
+   * one has, and from an engine that doesn't say.
+   */
+  ownLookedAt?: number;
   /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
   subscription?: string;
   /**
