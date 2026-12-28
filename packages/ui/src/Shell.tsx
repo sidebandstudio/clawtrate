@@ -20,7 +20,7 @@ import { useStartHere } from "./BackgroundEngine.tsx";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
-import { keepShown, landOn, scrollToMessage } from "./reading-line.ts";
+import { keepShown, landOn } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
 import { SetUpSuggested } from "./bots/BotProposal.tsx";
 import { OpenTaskContext } from "./cards/index.ts";
@@ -181,6 +181,7 @@ import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import type { ExchangeRequest } from "./cards/exchange.ts";
+import { requestRow, revealFileRow } from "./work/change-request.ts";
 import { ExchangePage } from "./work/ExchangePage.tsx";
 import {
   choose,
@@ -2135,7 +2136,7 @@ export function Shell({
   const [commandsShown] = useShowCommands();
   /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
   const shownTranscript = useRef(transcript);
-  useEffect(() => {
+  useLayoutEffect(() => {
     shownTranscript.current = transcript;
   });
   /** Ends the ring and the marks on what a search hit landed on, there while its chat is shown. */
@@ -2378,29 +2379,16 @@ export function Shell({
       }),
     [drawerOpen, setPanel],
   );
-  // "Show in chat" on a handed-over file in the pane: its row, scrolled to and filled for 1.6 s.
-  const showArtifact = useCallback(
-    (rowId: string) => {
+  // A row of the chat the pane goes to, scrolled to and filled for 1.6 s.
+  const showRow = useCallback(
+    (find: () => HTMLElement | null, said: string, missing: string) => {
       const fromDrawer = drawerBack;
       const still = stillOnMachine;
       const reveal = () => {
         if (!still()) return;
-        const row = document.getElementById(rowId);
-        const found = row !== null && row.closest(".transcript") !== null;
-        if (found) {
-          scrollToMessage(row, "center");
-          row.dataset.flash = "true";
-          const clear = () => delete row.dataset.flash;
-          row.addEventListener("animationend", clear, { once: true });
-          row.addEventListener("focusout", clear, { once: true });
-          (row.querySelector<HTMLElement>(".bot-file-open") ?? row).focus({ preventScroll: true });
-        } else if (fromDrawer) focusOpener();
-        sayInChat(
-          found
-            ? "Showing the file in the chat"
-            : "This file isn't in the chat: it is not loaded here, or not kept.",
-          still,
-        );
+        const found = revealFileRow(find());
+        if (!found && fromDrawer) focusOpener();
+        sayInChat(found ? said : missing, still);
       };
       if (drawerBack) {
         keepFocus.current = true;
@@ -2412,6 +2400,26 @@ export function Shell({
       }
     },
     [drawerBack, setPanel, stillOnMachine, sayInChat],
+  );
+  // "Show in chat" on a handed-over file in the pane.
+  const showArtifact = useCallback(
+    (rowId: string) =>
+      showRow(
+        () => document.getElementById(rowId),
+        "Showing the file in the chat",
+        "This file isn't in the chat: it is not loaded here, or not kept.",
+      ),
+    [showRow],
+  );
+  // "Show request" on a file's change, also with Show commands off: the message itself.
+  const showRequest = useCallback(
+    (itemId: string) =>
+      showRow(
+        () => requestRow(mainRef.current, shownTranscript.current, taskKey, itemId),
+        "Showing the request in the chat",
+        "This request isn't in the chat: it is not loaded here, or not kept.",
+      ),
+    [showRow, taskKey],
   );
   const showComputer = useCallback(() => {
     const unmoved = focusUnmoved();
@@ -3095,6 +3103,7 @@ export function Shell({
                   artifactRequest={artifactHere ? artifactRequest : null}
                   onShowInChat={commandsShown ? showInChat : null}
                   onShowArtifact={showArtifact}
+                  onShowRequest={showRequest}
                   wide={wideShown}
                   onWide={onWorkWide}
                   onFilePath={setOpenFilePath}
