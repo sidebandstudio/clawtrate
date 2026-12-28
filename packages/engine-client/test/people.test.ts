@@ -8,15 +8,7 @@ import type { UnclaimedRoutine } from "@clawtrate/core";
 import { PEOPLE } from "@clawtrate/engine/people";
 import { expect, it, onTestFinished } from "vitest";
 import type { WebSocket } from "ws";
-import { tempDir } from "../../../test/temp-dir.ts";
-import {
-  addDevice,
-  addPerson,
-  createTask,
-  openTestRecord,
-  taskIdOf,
-  testRecord,
-} from "../../engine/test/helpers.ts";
+import { addDevice, addPerson, openTestRecord } from "../../engine/test/helpers.ts";
 import { owner as localOwner, serve } from "../../engine/test/socket.ts";
 import { DEVICE_SESSION_ENDED, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
@@ -304,72 +296,5 @@ it.each([
         result: { text: "" },
       });
     }
-  },
-);
-
-it.each([
-  ["", 0],
-  [", also once its run is behind a page of newer messages", 101],
-])(
-  "#5913: an app that drops right after an older engine's answer to someone else's account card reads that the person was asked%s",
-  async (_, newer) => {
-    const path = join(tempDir("settled-"), "record.sqlite");
-    const record = testRecord(path);
-    const db = new DatabaseSync(path);
-    addPerson(db, "kit", "manager");
-    const credential = addDevice(record, db, "kit", ["read", "operate", "manage"]);
-    db.close();
-    let n = 0;
-    const run = (kind: string, payload: Record<string, unknown>) =>
-      expect(record.commit({ id: `settled-${++n}`, kind, payload, at: 1000 }).receipt.status).toBe(
-        "accepted",
-      );
-    const taskId = taskIdOf(createTask(record));
-    run("message.send", { taskId, text: "What is on today?" });
-    const turnId = record.snapshot(taskId).turns[0]!.id;
-    run("turn.begin", { turnId, canSteer: true });
-    run("turn.request", {
-      ...{ turnId, requestId: "card", kind: "approval", status: "open" },
-      prompt: "Read calendar: desk@example.com",
-      options: [
-        { id: "allow_once", label: "Allow" },
-        { id: "decline", label: "Decline" },
-      ],
-    });
-    const { port } = await serve(record);
-    // An engine from before `settledPrompt` sends none.
-    const reshape = (frame: Record<string, unknown>) => {
-      for (const card of (frame.requests ?? []) as Record<string, unknown>[])
-        delete card.settledPrompt;
-    };
-    const phone = await peer(`ws://127.0.0.1:${port}/ws`, { credential, reshape });
-    const { client, hold } = phone;
-    const card = () => client.record(taskId)?.requests[0];
-    client.follow(taskId);
-    await until(client, () => card() !== undefined);
-    const bot = record.view((state) => state.bot(state.task(taskId)!.botId))!.name;
-    expect(card()?.prompt).toBe(`The owner is asked whether ${bot} may read the calendar.`);
-    hold.when = (frame) => frame.t === "task.snapshot";
-    run("request.answer", { turnId, requestId: "card", answer: { optionId: "allow_once" } });
-    await until(client, () => card()?.status === "answered");
-    phone.sockets.at(-1)!.socket.terminate();
-    await until(client, (state) => state.connection.status === "reconnecting");
-    if (newer > 0) {
-      run("turn.end", { turnId, status: "finished" });
-      run("message.send", { taskId, text: "And tomorrow?" });
-      const next = record.snapshot(taskId).turns.at(-1)!.id;
-      run("turn.begin", { turnId: next, canSteer: true });
-      for (let i = 0; i < newer; i++)
-        run("turn.message", { turnId: next, messageId: `m${i}`, text: "Hi", status: "whole" });
-    }
-    hold.when = null;
-    phone.clock.advance(RETRY_FIRST_MS);
-    await until(client, ({ transcripts }) => transcripts[taskId]?.behind !== true);
-    await client.read("task.item", { taskId, turnId, itemId: "" }).catch(() => {});
-    if (newer > 0) await client.loadEarlier(taskId);
-    expect(card()).toMatchObject({
-      status: "answered",
-      prompt: `The owner was asked whether ${bot} may read the calendar.`,
-    });
   },
 );

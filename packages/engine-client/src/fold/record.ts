@@ -1,18 +1,17 @@
 // What the client holds of one followed task: the engine's rows as its snapshot and events leave
 // them (`events.ts`). Pure: a change makes new arrays and new rows only where something changed.
-import {
-  type AgentRequest,
-  type Call,
-  type Brief,
-  type LivePiece,
-  type Message,
-  type ServerFrame,
-  SETTING_CARD,
-  type StoredEvent,
-  type T3Call,
-  type Task,
-  type Turn,
-  type WorkItem,
+import type {
+  AgentRequest,
+  Call,
+  Brief,
+  LivePiece,
+  Message,
+  ServerFrame,
+  StoredEvent,
+  T3Call,
+  Task,
+  Turn,
+  WorkItem,
 } from "@clawtrate/engine/wire";
 import { HELD_MARK, scrubHeld, storedRunPrefix, type ReplyQuote } from "@clawtrate/core";
 import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
@@ -230,21 +229,6 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
         }),
   };
 }
-
-/**
- * Whether a card about someone else's account was settled by an older engine's event and still says
- * that it waits: a snapshot says `you` on an open card alone. The engine's cards for a setting or
- * T3 Code keep their words.
- */
-export const saysItWaits = ({ requests }: TaskRecord): boolean =>
-  requests.some(
-    ({ id, status, byOwner, you }) =>
-      status !== "open" &&
-      byOwner === true &&
-      you?.answer === false &&
-      !id.startsWith(SETTING_CARD) &&
-      !id.startsWith("t3code-"),
-  );
 
 /** Events at or before the record's sequence are already in it: nothing is applied twice. */
 export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]): TaskRecord {
