@@ -29,6 +29,8 @@ export type LeftReason =
   | "scheduleKinds"
   /** Workspace files that are links, symbolic or hard. */
   | "linkedFiles"
+  /** Ordinary files and folders in an OpenClaw workspace that don't come over, hidden ones aside. */
+  | "filesBeside"
   /**
    * Not read this time: messages archived or removed between the reader's two passes over a
    * chat, or written while it read the chat. The next import reads the chat again and brings them.
