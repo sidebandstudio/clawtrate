@@ -13,7 +13,7 @@ setUpRailWorld();
 
 const NOW = new Date(2026, 11, 28, 4, 14).getTime();
 const RESET = new Date(2026, 11, 28, 9, 0).toISOString();
-const NAMES = { home: "Home", work: "Work" };
+const NAMES = { home: "Home", work: "Work", spare: "Spare" };
 type Id = keyof typeof NAMES;
 
 /** A named Codex subscription's five-hour limit, as the engine's shell has it. */
@@ -34,7 +34,7 @@ const plan = (id: Id, usedPercent: number): ShellSubscription => ({
 });
 
 /** The notes in Ada's chat, while the engine has `plans` and Ada runs on `on`. */
-async function chat(plans: ShellSubscription[], on: Id) {
+async function chat(plans: ShellSubscription[], on: Id, more: Partial<Bot> = {}) {
   vi.useFakeTimers({ now: NOW });
   onTestFinished(() => void vi.useRealTimers());
   const stateOf = (plans: ShellSubscription[], on: Id): ClawtrateState =>
@@ -66,7 +66,7 @@ async function chat(plans: ShellSubscription[], on: Id) {
     invoke: () => Promise.resolve(),
     send: () => {},
   } as unknown as ClawtrateBridge;
-  const bot = { id: "ada", name: "Ada" } as Bot;
+  const bot = { id: "ada", name: "Ada", ...more } as Bot;
   let tree!: Renderer;
   await act(async () => {
     tree = create(
@@ -112,5 +112,26 @@ describe("closing a subscription's limit note", () => {
     expect(ada.words()).toEqual([]);
     await ada.becomes([plan("home", 96), plan("work", 40)], "home");
     expect(ada.words()).toEqual([of("Home")]);
+  });
+});
+
+describe("whose limits a chat warns about", () => {
+  const plans = [plan("home", 100), plan("work", 95), plan("spare", 14)];
+
+  it("#6732: only the subscription the bot runs on, and the note follows a move", async () => {
+    const ada = await chat(plans, "spare");
+    expect(ada.words()).toEqual([]);
+    await ada.becomes(plans, "home");
+    expect(ada.words()).toEqual([of("Home")]);
+    await ada.becomes(plans, "work");
+    expect(ada.words()).toEqual([of("Work")]);
+    await ada.becomes(plans, "spare");
+    expect(ada.words()).toEqual([]);
+  });
+
+  it("#6732: none of this computer's for a bot on another machine or with none chosen", async () => {
+    expect((await chat(plans, "home")).words()).toEqual([of("Home")]);
+    expect((await chat(plans, "home", { worksOn: "studio" })).words()).toEqual([]);
+    expect((await chat(plans, "home", { needsSubscription: true })).words()).toEqual([]);
   });
 });
