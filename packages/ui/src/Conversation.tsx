@@ -52,6 +52,7 @@ import {
   waitsForPerson,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import type { LateFiles } from "./late-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { macAsk } from "./needs-you/words.ts";
@@ -118,7 +119,7 @@ import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
-import { TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
+import { teamReceives, TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
 import { askedFrom, waitsElsewhere } from "./team-chat/reads.ts";
 import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
 import { OPEN_CHAT_WORDS } from "./team-chat/words.ts";
@@ -998,6 +999,7 @@ const TranscriptView = memo(function TranscriptView({
   const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   const lastTop = useRef(0);
+  const drawnEnd = useRef<number | null>(null);
   // A long chat is read again from its newest messages. The place in an older one waits here for
   // the pages before them, at the end, until the reader goes anywhere themselves (#6476).
   const sought = useRef(opensAt === null ? (last?.place ?? null) : null);
@@ -1230,8 +1232,21 @@ const TranscriptView = memo(function TranscriptView({
       followTop.current !== null &&
       followTop.current - element.scrollTop < 1 &&
       !element.querySelector(`[${JUMP_OPENED}]`);
-    const near = kept || (distance < 1 && element.scrollTop > lastTop.current);
+    // A reply can extend the chat before the browser reports a scroll to the end.
+    // Compare the actual position with the end the reader could see in the last
+    // frame. Even one pixel short means they are still reading back.
+    const down = element.scrollTop > lastTop.current;
+    const reachedPreviousEnd =
+      down &&
+      !following.current &&
+      distance >= 1 &&
+      drawnEnd.current !== null &&
+      Math.abs(element.scrollTop - drawnEnd.current) < 1 &&
+      !element.querySelector(`[${JUMP_OPENED}]`);
+    const near = kept || reachedPreviousEnd || (distance < 1 && down);
     lastTop.current = element.scrollTop;
+    // A newly reached end is followed by the resize observer, which also
+    // keeps the line of an opened card visible.
     if (kept && distance > 1 && !holdingQuestion.current && !press.holding()) toEnd();
     else if (near) pinAt(element.scrollTop);
     // Just up from the end, the floor stays where the end was put, so content shrinking below
@@ -1254,8 +1269,9 @@ const TranscriptView = memo(function TranscriptView({
     const element = scroller.current;
     if (!element) return;
     const observer = new ResizeObserver(() => {
+      drawnEnd.current = element.scrollHeight - element.clientHeight;
       if (following.current) return;
-      const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      const distance = drawnEnd.current - element.scrollTop;
       setFarFromEnd(distance >= NEAR_BOTTOM_PX && distance >= element.clientHeight);
     });
     observer.observe(element);
@@ -1266,6 +1282,9 @@ const TranscriptView = memo(function TranscriptView({
   // Show all draws a message's rest below where the reader is: their place stays (#1257). So does
   // the match Find opened a fold for.
   const holdPlace = useCallback(() => {
+    // Releasing a press can move the end before the click opens the message.
+    // Its queued scroll belongs to this hold, not a new scroll by the reader.
+    if (scroller.current) lastTop.current = scroller.current.scrollTop;
     pinAt(null);
     following.current = false;
     setAtEnd(false);
@@ -1783,11 +1802,10 @@ const TranscriptView = memo(function TranscriptView({
                     <VoiceKeyLines taskId={task.key} />
                     <HeldLines taskKey={task.key} />
                     {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
-                    {teamView ? (
+                    {teamView && (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />
-                    ) : (
-                      task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />
                     )}
+                    {task.teamChat && <TeamSwitched chat={task.teamChat} lead={bot} />}
                   </QuoteNavigation>
                 </MessageFilesProvider>
               </FollowingContext.Provider>
@@ -2578,6 +2596,7 @@ export function Conversation({
   onReload,
   onDeleteBot,
   onNewChat,
+  onLateFiles,
   toggleRef,
   strip,
   refreshNote,
@@ -2656,6 +2675,8 @@ export function Conversation({
   onDeleteBot?: (bot: Bot) => void;
   /** Start and open a chat of one's own with the bot, from one that is another person's. */
   onNewChat?: (bot: Bot) => Promise<void>;
+  /** Says what became of files picked for a chat once its box was gone. */
+  onLateFiles?: (said: LateFiles) => void;
   toggleRef?: RefObject<HTMLButtonElement | null>;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
@@ -3320,6 +3341,7 @@ export function Conversation({
 
   const hasComposer =
     !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
+  const receives = team && task?.teamChat ? teamReceives(team, task.teamChat, bots) : null;
   const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
@@ -3488,8 +3510,8 @@ export function Conversation({
         )}
       </EmptyState>
     );
-  } else if (itemCount === 0 && !hasLive && openTeam && team) {
-    body = <TeamStart team={team} chat={task.teamChat!} />;
+  } else if (itemCount === 0 && !hasLive && team && (openTeam || receives)) {
+    body = <TeamStart team={team} chat={task.teamChat!} lead={bot} />;
   } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
   } else if (itemCount === 0 && !hasLive && task.isMain === true) {
@@ -3840,6 +3862,7 @@ export function Conversation({
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,
+                      receives,
                     }
                   : null
               }
@@ -3881,6 +3904,7 @@ export function Conversation({
               focusRef={fieldRef}
               addDraft={addDraft}
               attachFiles={attachFiles}
+              onLateFiles={onLateFiles}
               pageRequest={pageRequest}
               holding={held}
               away={away}

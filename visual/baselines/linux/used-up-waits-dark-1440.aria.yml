@@ -128,6 +128,7 @@
     - paragraph:
       - status: Trying again at 7:20 PM
       - button "Cancel"
+    - paragraph: Your next message in this chat uses Claude Code · Work. The conversation so far goes along.
     - button "Move to Claude Code · Work"
     - button "View in Providers"
     - button "Get help"

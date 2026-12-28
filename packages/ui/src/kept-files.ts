@@ -273,7 +273,8 @@ export function onFilesChanged(reader: (key: string, change: Change) => void): (
   readers.add(reader);
   return () => void readers.delete(reader);
 }
-function changeKept(key: string, change: Change) {
+/** Changes the files kept for the draft `key`, drawn or not. */
+export function changeKept(key: string, change: Change): void {
   const files = change([...(kept.get(key) ?? [])]);
   setKept(key, files);
   holdFilesOf(key, files);

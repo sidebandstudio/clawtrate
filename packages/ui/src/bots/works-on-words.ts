@@ -7,13 +7,21 @@ import {
   type Bot,
   type ConnectionState,
   type GatewayAccount,
+  type MeantFor,
   type WorkMachine,
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { notYetLine, notYetThere } from "@clawtrate/engine/ask-words";
 import { tooOldLine } from "./rule-words.ts";
-import { RUNS_ON_WORDS, signedOut, subscriptionGroups, subscriptionName } from "./runs-on-words.ts";
+import {
+  programNames,
+  providerName,
+  RUNS_ON_WORDS,
+  signedOut,
+  subscriptionGroups,
+  subscriptionName,
+} from "./runs-on-words.ts";
 import { engineState, ENGINE_AGENT_NAMES } from "./words.ts";
 
 export const WORKS_ON_WORDS = {
@@ -26,8 +34,10 @@ export const WORKS_ON_WORDS = {
   moveLead: (bot: string, machine: string, from: string) =>
     `From its next task, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`,
   /** The sheet for another sign-in on the machine it works on: its Runs on. */
-  runsOnLead: (bot: string) =>
-    `${bot} moves from its next task, and a task that's running finishes where it started.`,
+  runsOnLead: (bot: string, kept: boolean) =>
+    kept
+      ? `${bot} moves from your next message, and messages you already sent finish where they started.`
+      : `${bot} moves from its next run, and a run that's going finishes where it started.`,
   moveTo: (machine: string) => `Move to ${machine}`,
   signedInOn: (machine: string) => `Signed in on ${machine}`,
   notSignedIn: (agent: string, machine: string) =>
@@ -44,6 +54,14 @@ export const WORKS_ON_WORDS = {
   needsSubscription: (bot: string, machine: string) =>
     `${bot} needs a subscription on ${machine} before it can work`,
   choose: "Choose…",
+  /** On a waiting message that can't run on what it was sent for; `now`: what its bot runs on. */
+  meantFor: (then: string, now: string) =>
+    `This was meant for ${then}. Send it with ${now} instead?`,
+  /** Two computers this app isn't told the names of, or knows by the same words. */
+  elsewhere: "another computer",
+  whereNow: (bot: string) => `the computer ${bot} works on now`,
+  meantForOnly: (then: string, bot: string) =>
+    `This was meant for ${then}. To send it, choose what ${bot} runs on.`,
   waitingFor: (machine: string) => `Waiting for ${machine}`,
   /** The chat's line; `opens`: this person can open Settings › Computers. */
   twoWaits: (machine: string, bot: string, opens: boolean) =>
@@ -132,6 +150,42 @@ export function waitingComputer(
   return undefined;
 }
 
+/**
+ * What a waiting message asks that can't run on what it was sent for, and what its Send takes: what
+ * its bot runs on now, as the line names it, or null while that is nothing. Each is named with its
+ * computer only when the two aren't on the same one, or in words that tell them apart where this app
+ * isn't told their names.
+ */
+export function askedWhere(
+  { agent, name, subscriptionId, worksOn }: MeantFor,
+  bot: Pick<Bot, "id" | "name" | "worksOn" | "needsSubscription"> | undefined,
+  { accounts, bindings }: Pick<AccountsState, "accounts" | "bindings">,
+  machines: readonly WorkMachine[] | undefined,
+  connection: Pick<ConnectionState, "computer">,
+): { line: string; send: { account: string; worksOn?: string | null } | null } {
+  const named = programNames(accounts);
+  const apart = machines !== undefined && (worksOn ?? null) !== (bot?.worksOn ?? null);
+  const account = bindings.find((each) => each.botId === bot?.id)?.account;
+  const now = accounts.find((each) => each.id === account);
+  const at = (id: string | null | undefined) =>
+    id == null ? machineName(connection) : ranOnComputer(machines, id);
+  // It asks as one of the two is another: on the same subscription, that is the computer.
+  const untold = machines === undefined && account === `${agent}:${subscriptionId}`;
+  const alike = apart && at(worksOn) === at(bot?.worksOn);
+  const [there, here] =
+    untold || alike
+      ? [WORKS_ON_WORDS.elsewhere, WORKS_ON_WORDS.whereNow(bot?.name ?? "the bot")]
+      : [at(worksOn), at(bot?.worksOn)];
+  const on = (where: string) => (untold || apart ? ` on ${where}` : "");
+  const then = `${named(agent, name, undefined, subscriptionId)}${on(there)}`;
+  if (!now || bot?.needsSubscription)
+    return { line: WORKS_ON_WORDS.meantForOnly(then, bot?.name ?? "the bot"), send: null };
+  return {
+    line: WORKS_ON_WORDS.meantFor(then, `${providerName(now, accounts)}${on(here)}`),
+    send: { account: now.id, ...(machines && { worksOn: bot?.worksOn ?? null }) },
+  };
+}
+
 /** The computer a bot works on, as the Computer tab's first row says it on every device. */
 export type WorkPlace = { name: string; connected: boolean; state: string; seen: string | null };
 
@@ -215,7 +269,7 @@ export function moveSheet({
   to: string | null;
   machines: readonly WorkMachine[];
   accounts: Pick<AccountsState, "accounts" | "bindings">;
-  connection: Pick<ConnectionState, "computer" | "canManage">;
+  connection: Pick<ConnectionState, "computer" | "canManage" | "waitsAsSent">;
   picked: string | null | undefined;
   /** What a subscription here is called; as the iPhone names it where none is given. */
   nameOf?: (account: GatewayAccount, accounts: readonly GatewayAccount[]) => string;
@@ -297,7 +351,7 @@ export function moveSheet({
       connection.canManage,
     title: same ? RUNS_ON_WORDS.sheetTitle(bot.name) : WORKS_ON_WORDS.moveTitle(bot.name, name),
     lead: same
-      ? WORKS_ON_WORDS.runsOnLead(bot.name)
+      ? WORKS_ON_WORDS.runsOnLead(bot.name, connection.waitsAsSent === true)
       : WORKS_ON_WORDS.moveLead(bot.name, name, from),
     confirm: same ? RUNS_ON_WORDS.confirm : WORKS_ON_WORDS.moveTo(name),
   };

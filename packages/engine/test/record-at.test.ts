@@ -143,8 +143,21 @@ describe("a record taken back to an earlier schema (#3871)", () => {
   it("a waited hand-off taken back to 74 is the record the release at 74 wrote, schema and rows", async () => {
     const { db, home } = await written();
     try {
-      // The release at 74 kept no chains, nor what a call asked on its item's event, nor its own
-      // key's pin, nor that a start looked at the chats from OpenClaw, at the lines under them or at
+      // What a turn runs on (#6726) is one word on the person's message and on each of the two
+      // runs' starts, and nothing else of it is left in the record.
+      const runsOn = db
+        .prepare(
+          `SELECT kind, json_extract(payload_json, '$.runsOn') AS word
+           FROM events WHERE json_type(payload_json, '$.runsOn') IS NOT NULL ORDER BY sequence`,
+        )
+        .all();
+      expect(runsOn.map(({ kind, word }) => [kind, /^[0-9a-f]{16}$/.test(String(word))])).toEqual([
+        ["message.sent", true],
+        ["turn.began", true],
+        ["turn.began", true],
+      ]);
+      // The release at 74 kept no chains, nor what a call asked on its item's event, nor what a
+      // turn runs on, nor its own key's pin, nor that a start looked at the chats from OpenClaw, at the lines under them or at
       // those a Google account was read in: this check says so itself, so nothing this engine wrote
       // reaches the comparison unseen.
       db.exec(`
@@ -153,6 +166,8 @@ describe("a record taken back to an earlier schema (#3871)", () => {
         UPDATE events
           SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
+        UPDATE events SET payload_json = json_remove(payload_json, '$.runsOn')
+          WHERE json_extract(payload_json, '$.runsOn') IS NOT NULL;
         DELETE FROM meta
           WHERE key IN ('key_pin', 'openclaw_writers', 'import_lines_go_on', 'begun_anew',
             'google-read-chats-marked');

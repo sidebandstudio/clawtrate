@@ -64,6 +64,7 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "queued.cancel",
   "queued.take-back",
   "queued.send-now",
+  "queued.send-with",
   "message.delete",
   "message.unlink",
 ]);
@@ -75,6 +76,7 @@ export const WRITES: ReadonlySet<string> = new Set([
   "message.at-reset",
   "task.handTo",
   "queued.send-now",
+  "queued.send-with",
   "queued.take-back",
   "call.start",
   "file.put.begin",

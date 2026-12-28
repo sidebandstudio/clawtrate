@@ -1191,6 +1191,7 @@ function RunEndingCard({
     return (
       <UsedUp
         runId={run.id}
+        chat={transcript.items.length > 0 ? taskKey : undefined}
         botName={bot.name}
         used={used}
         binding={binding}

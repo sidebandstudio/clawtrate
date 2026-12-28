@@ -83,10 +83,11 @@ async function talk(page: Page, name: string, route: "open" | "lead" = "open") {
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Pip(,|$)/ })
+    .and(page.getByTestId("bot"))
     .click();
   await page
     .getByRole("list", { name: "Pip's tasks" })
-    .getByRole("button", { name: new RegExp(`^${name}`) })
+    .locator(`[data-testid="task"][data-key="${key}"]`)
     .click();
   await expect(page.getByTestId("team-heading")).toContainText(name);
   return { teamId, key, team };

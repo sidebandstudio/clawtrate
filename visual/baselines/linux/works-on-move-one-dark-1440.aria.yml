@@ -163,6 +163,7 @@
         - radiogroup "Runs on":
           - listitem:
             - radio "Claude Code Signed in on MacBook Air" [checked]
+        - status: Your next message in this chat uses Claude Code. The conversation so far goes along.
         - button "Move to MacBook Air"
     - region "Model":
       - heading "Model" [level=3]

@@ -151,6 +151,71 @@ test("F-033: Cmd/Ctrl+K opens the palette from anywhere, the rail's Search butto
   await expect(settingsPage(page).first()).toBeVisible();
 });
 
+test("#6766: after a reply found by Search, Settings opens on General, and each search there starts empty", async ({
+  page,
+}) => {
+  const title = settingsPage(page).locator("#b-section-title");
+  const find = page.getByRole("button", { name: "Search settings" });
+  await search(page, "clear the transcode");
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await expect(palette(page)).toHaveCount(0);
+  // Over the chat, Search still goes back to what found it.
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toHaveValue("clear the transcode");
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(title).toHaveText("General");
+  await find.click();
+  await expect(field(page)).toHaveValue("");
+  // A setting found goes straight to it, and leaves no words behind; nor does a search given up.
+  await page.keyboard.type("commands");
+  await page.getByRole("option", { name: /^Setting Advanced/ }).click();
+  await expect(title).toHaveText("Advanced");
+  await find.click();
+  await expect(field(page)).toHaveValue("");
+  await page.keyboard.type("theme");
+  await page.keyboard.press("Escape");
+  await expect(palette(page)).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toHaveValue("");
+});
+
+for (const size of [WIDE, PHONE])
+  test.describe(`zoom ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6766: text size and zoom each find the shortcuts that zoom, and closing them goes back to Settings", async ({
+      page,
+    }) => {
+      await openFixture(page, BASE, "dark");
+      await page.keyboard.press("ControlOrMeta+,");
+      const find = page.getByRole("button", { name: "Search settings" });
+      const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      for (const term of ["text size", "zoom"]) {
+        await find.click();
+        await expect(field(page)).toHaveValue("");
+        await page.keyboard.type(term);
+        const found = page.getByRole("option", { name: "Setting Text size and zoom", exact: true });
+        await expect(found).toHaveAttribute("aria-selected", "true");
+        await page.keyboard.press("Enter");
+        await expect(palette(page)).toHaveCount(0);
+        await expect(list).toBeFocused();
+        for (const [keys, does] of [
+          ["⌘=", "Zoom in, for larger text"],
+          ["⌘-", "Zoom out, for smaller text"],
+          ["⌘0", "Actual size"],
+        ] as const) {
+          const row = list.locator("dl > div", { hasText: does });
+          await expect(row).toHaveText(`${keys}${does}`);
+          await expect(row).toBeInViewport({ ratio: 1 });
+        }
+        await page.keyboard.press("Escape");
+        await expect(list).toHaveCount(0);
+        await expect(find).toBeFocused();
+      }
+    });
+  });
+
 test("F-033: one query searches bots, tasks, messages, files, links, routines and settings, and only the groups that found something are drawn", async ({
   page,
 }) => {

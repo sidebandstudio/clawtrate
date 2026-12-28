@@ -276,6 +276,6 @@ test.describe("The bots' list at 1440", () => {
       /^Approval: Post this in #desk on Slack\? Posting lets everyone in #desk see it\. From Otto · /,
     );
     await card.getByRole("button", { name: "Post", exact: true }).click();
-    await expect(row).toHaveAccessibleName(/^No longer waiting: Post this in #desk on Slack\?/);
+    await expect(row).toHaveCount(0);
   });
 });

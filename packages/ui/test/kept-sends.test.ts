@@ -1431,8 +1431,8 @@ it("#5883: a device with room for the words only once has them in the draft afte
   await settling(engine, async () => ({ ...BACK, quotes: [REPLY] })).done;
   expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
   expect(inBox(engine)).toMatchObject({ words: BACK.text, files: [PLAN], links: ["t9"] });
-  // A chat on the engine is its own session.
-  const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1", sessionId: "t1" });
+  // Where the box looks: a chat on the engine names no session.
+  const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1" });
   expect(quote?.reply?.comment).toBe("This one");
 });
 
