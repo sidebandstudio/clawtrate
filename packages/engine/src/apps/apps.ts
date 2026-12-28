@@ -7,6 +7,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { stmt } from "../statements.ts";
+import { cutAtWord } from "../tasks/commands.ts";
 import type {
   Command,
   Decider,
@@ -76,6 +77,7 @@ export const APP_VALUES_BAD = "A page keeps at most 32 KB of text.";
 export const PAGE_TYPE = "application/vnd.clawtrate.page";
 /** A page handed over is compiled, its libraries with it, so it is larger than what a bot writes. */
 const MAX_PAGE_BYTES = 256 * 1024;
+const TITLE_CHARS = 80;
 
 /**
  * Who did something, as it is kept: a person, null for the original owner and none for a device
@@ -366,6 +368,23 @@ export function appPageValues(pairs: unknown): AppPageValues | undefined {
   return Buffer.byteLength(values.flat().join("")) > 32 * 1024 ? undefined : values;
 }
 
+/** No collection ever goes, so a record's is there. */
+export const collectionOf = (
+  collections: AppCollection[],
+  { collection }: Pick<KeptRecord, "collection">,
+): AppCollection => collections.find(({ key }) => key === collection)!;
+
+/** The record in a few words: its first text, or what one entry of its collection is called. */
+function titleOf(collections: AppCollection[], record: KeptRecord): string {
+  const collection = collectionOf(collections, record);
+  const values = filled(collection, record.values);
+  const said = collection.fields
+    .filter(({ type }) => type === "text" || type === "choice")
+    .map(({ key }) => String(values[key] ?? "").trim())
+    .find((text) => text !== "");
+  return cutAtWord((said ?? collection.one).replace(/\s+/g, " "), TITLE_CHARS);
+}
+
 /** One change of a write, before it has its number. */
 type Written = Omit<KeptAppChange, "change" | "at" | "by">;
 
@@ -375,7 +394,7 @@ const written = (app: KeptApp, by: KeptActor, writes: Written[], count: number):
     : only({
         kind: "app.written",
         payload: { appId: app.id, changes: writes.length },
-        beside: { by, writes, count },
+        beside: { by, writes, count, collections: app.collections },
       });
 
 const RECORD_ID = /^[\w.:-]{1,64}$/;
@@ -722,6 +741,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const version = state.appVersion(app.id, payload.n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
     if (version.n === app.version) return NOTHING;
+    if (version.state !== "used" && version.n !== app.proposed)
+      return { refused: APP_VERSION_NOT_PROPOSED };
     const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
     return only(useVersion(app, version.n, shape.collections));
@@ -868,10 +889,12 @@ export const APP_PROJECTORS: Record<string, Projector> = {
   "app.written"(db, { payload, occurredAt: now }, beside) {
     const appId = appIdOf(payload);
     const { by, writes, count } = beside as { by: KeptActor; writes: Written[]; count: number };
+    const collections = beside.collections as AppCollection[];
     let changed = Number(stmt(db, "SELECT changed FROM apps WHERE id = ?").get(appId)?.changed);
     for (const { op, before, after } of writes) {
       changed += 1;
-      const id = (after ?? before)!.id;
+      const record = (after ?? before)!;
+      const { id } = record;
       if (after === null) {
         stmt(db, "DELETE FROM app_records WHERE app_id = ? AND id = ?").run(appId, id);
         stmt(db, "INSERT OR IGNORE INTO app_removed_records (app_id, id) VALUES (?, ?)").run(
@@ -894,10 +917,10 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       }
       stmt(
         db,
-        `INSERT INTO app_changes (app_id, change, at, by_json, op, record_id, before_json, after_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO app_changes (app_id, change, at, by_json, op, record_id, title, before_json, after_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
-        ...[appId, changed, now, JSON.stringify(by), op, id],
+        ...[appId, changed, now, JSON.stringify(by), op, id, titleOf(collections, record)],
         ...[before && JSON.stringify(before), after && JSON.stringify(after)],
       );
     }

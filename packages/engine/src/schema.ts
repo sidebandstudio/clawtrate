@@ -2670,6 +2670,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         by_json TEXT NOT NULL,
         op TEXT NOT NULL CHECK (op IN ('add', 'update', 'remove')),
         record_id TEXT NOT NULL,
+        title TEXT NOT NULL,
         before_json TEXT,
         after_json TEXT,
         PRIMARY KEY (app_id, change)

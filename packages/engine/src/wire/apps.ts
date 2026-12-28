@@ -218,7 +218,7 @@ export interface AppChange {
   collection: string;
   /** The record in a few words, as it was then. */
   title: string;
-  /** Nothing changed the record since, so `app.undo` takes it back. */
+  /** Nothing changed the record since and there is room to restore it if removed. */
   undoable: boolean;
 }
 
