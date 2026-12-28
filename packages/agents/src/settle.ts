@@ -23,7 +23,7 @@ export class OpenWork {
     for (const [key, event] of this.#open) {
       if (event.turnId !== turnId) continue;
       this.#open.delete(key);
-      if (event.type === "message") closing.push({ ...event, streaming: false });
+      if (event.type === "message") closing.push({ ...event, streaming: false, unfinished: true });
       else if (event.type === "work_item") closing.push({ ...event, status: "interrupted" });
       else {
         const unanswered = event.kind === "approval" && { unanswered: true as const };

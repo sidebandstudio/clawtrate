@@ -175,6 +175,7 @@ export function CardScope({
   );
   // In another person's chat an approval is still given by those who may; what is said there is theirs.
   const othersChat = task?.cantWrite === true;
+  const whose = othersChat ? task?.whose : undefined;
   const connection = useMemo(
     () =>
       othersChat ? { ...state.connection, canOperate: false, canAnswer: false } : state.connection,
@@ -188,6 +189,7 @@ export function CardScope({
       transcript,
       connection,
       othersChat,
+      whose,
       connected: connection.status === "connected",
       // The one place cards send commands: a decision or an answer this connection may not give never leaves.
       invoke: (command) =>
@@ -209,6 +211,7 @@ export function CardScope({
       transcript,
       connection,
       othersChat,
+      whose,
       state.transcripts,
       bridge,
       runOf,

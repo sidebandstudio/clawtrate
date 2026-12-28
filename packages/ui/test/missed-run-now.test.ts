@@ -231,6 +231,15 @@ describe("Run now on a missed run's line", () => {
     expect(line.button()!.props.disabled).toBe(false);
   });
 
+  it("#6426: a press that finds it already running says so, and opens no run", async () => {
+    const line = await drawn();
+    await line.press();
+    await line.answer({ status: "already-running" });
+    expect(line.words()).toContain("Already running");
+    expect(line.button()!.props.disabled).toBe(false);
+    expect(line.said).toEqual([]);
+  });
+
   it("#5255: a paused routine runs once, and stays paused", async () => {
     const line = await drawn({ ...routine, enabled: false });
     expect(textOf(line.button()!)).toBe("Run once now");

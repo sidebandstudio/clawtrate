@@ -490,8 +490,7 @@ export function Routines({
           listedOn={routines.listedOn}
           now={now}
           onCancel={() => setDeleting(null)}
-          onDeleted={() => {
-            const removedRoutine = deleting;
+          onDeleted={(removedRoutine) => {
             setDeleting(null);
             AccessibilityInfo.announceForAccessibilityWithOptions(
               `Deleted ${redact(removedRoutine.name)}`,

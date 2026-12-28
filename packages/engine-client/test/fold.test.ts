@@ -2968,6 +2968,27 @@ describe("a task a bot started with start_task", () => {
     ]);
   });
 
+  it("#6512: an answer sent back from a bot's own task can be saved without a local run", () => {
+    const answer = event("message.sent", {
+      messageId: "m1",
+      role: "bot",
+      text: "The beans have sprouted.",
+      status: "whole",
+      fromTask: "a1",
+      ordinal: 1,
+    });
+    const shown = transcriptOf(
+      "t1",
+      applyEvents(empty, [answer]),
+      5,
+      undefined,
+      bots,
+      state.tasksByBot,
+    );
+    expect(shown.runs).toEqual([]);
+    expect(shown.items).toMatchObject([{ messageId: "m1", answerToSave: true }]);
+  });
+
   it("F-587: the call is the Started a task card, with the task's state, and opens that task", () => {
     const record = applyEvents(empty, [
       event("message.sent", {
@@ -3438,6 +3459,38 @@ describe("a bot's questions and the person's answers", () => {
       item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(""),
       item.answers ?? null,
     ]);
+
+  it("#6368: only my answered question carries the recorded reply into the brief", () => {
+    const events = [
+      ...started,
+      ...answered("q1", { optionId: "roses" }, "a1", "Roses", 4),
+      bot("b2", "Roses it is.", 5),
+    ];
+    const link = (held: typeof empty) =>
+      transcriptOf("t1", held, 5).items.find((item) => item.id === "a1")?.answers?.replyId;
+    const end = { turnId: "u1", status: "finished" };
+    expect(link(applyEvents(empty, [...events, event("turn.ended", end)]))).toBeUndefined();
+    events.push(event("turn.ended", { ...end, answeredRequest: "q1", replyId: "b2" }));
+    const done = applyEvents(empty, events);
+    expect(link(done)).toBe("b2");
+    const other = events.map((each) =>
+      each.kind === "request.answered"
+        ? { ...each, payload: { ...each.payload, answeredBy: { name: "Sam" } } }
+        : each,
+    );
+    expect(link(applyEvents(empty, other))).toBeUndefined();
+    for (const change of [
+      { status: "closed" },
+      { status: "skipped" },
+      { answer: { text: "Roses" } },
+    ])
+      expect(
+        link({ ...done, requests: done.requests.map((q) => ({ ...q, ...change })) }),
+      ).toBeUndefined();
+    expect(
+      link({ ...done, messages: done.messages.map((m) => ({ ...m, from: { name: "Sam" } })) }),
+    ).toBeUndefined();
+  });
 
   it("keeps everything in time order across a long turn with steers, the open question last", () => {
     const transcript = transcriptOf("t1", applyEvents(empty, firstAnswered), 5);

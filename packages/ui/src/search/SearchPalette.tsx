@@ -40,6 +40,7 @@ import { Avatar } from "../Avatar.tsx";
 import { letsPhonesIn } from "../access.ts";
 import { useBridge } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
+import { findHistory, searchEarlier } from "../find-history.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
@@ -101,12 +102,13 @@ import {
   wholeReply,
   searchPlace,
 } from "./rules.ts";
+import { useChangedChats } from "./changed-chats.ts";
 import "./search.css";
 
 /** Where an opened result goes; the shell takes it there. */
 export type SearchTarget =
   | { kind: "bot"; botId: string }
-  | { kind: "task"; botId: string; key: string }
+  | { kind: "task"; botId: string; key: string; latest?: true }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
@@ -164,6 +166,8 @@ type Opening = {
    * asked for again: until then the transcript in view is the one that failed.
    */
   reread?: boolean;
+  /** The first item when we asked for more history. Only a new first item can start another read. */
+  pageFrom?: string;
   /** Its settled chat is being reopened, or couldn't be: nothing of its history is asked yet. */
   reopening?: true;
 };
@@ -478,7 +482,7 @@ export function SearchPalette({
     setThemeFilter(null);
     fieldRef.current?.focus();
   };
-  const [messages, setMessages] = useState<MessagesState>({ status: "idle" });
+  const [rawMessages, setMessages] = useState<MessagesState>({ status: "idle" });
   const [routines, setRoutines] = useState<RoutinesState>({ status: "idle" });
   const [files, setFiles] = useState<FilesState>({ status: "idle" });
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
@@ -928,6 +932,20 @@ export function SearchPalette({
     callLatest.current.ask(gen);
   }, [connectionKey, restart]);
 
+  const searchStamp = useMemo(
+    () => (state.connection.engine === true ? stampOf(state.connection) : null),
+    [state.connection],
+  );
+  const { messages, checks } = useChangedChats(
+    rawMessages,
+    query,
+    connectionKey,
+    taskByKey,
+    botsById,
+    bridge,
+    searchStamp,
+  );
+
   const searchEach = useCallback(
     (gen: number, q: string, asked: string[]) => {
       setMessages((now) =>
@@ -1054,13 +1072,46 @@ export function SearchPalette({
         );
         return;
       }
+      // Search covers the whole chat. The first page of the preview can be shorter than
+      // the history we can display. Timestamps can tie, so only the message ID proves a hit.
+      const current = latest.current.state;
+      const page = current.transcripts[open.key];
+      if (
+        (outcome.status === "earlier" || outcome.status === "missing") &&
+        (current.connection.engine === true || bridge.info?.engine === true) &&
+        page &&
+        findHistory(open.key, page, latest.current.connected) === "searching"
+      ) {
+        const pageFrom = page.items[0]?.id ?? "";
+        if (pageFrom !== open.pageFrom)
+          setOpening((now) => (now === open ? { ...open, pageFrom } : now));
+        return;
+      }
       setOpening({ ...open, status: outcome.status, line: outcome.line });
     },
-    [onOpen, botName, where],
+    [onOpen, botName, where, bridge],
   );
   useEffect(() => {
     if (opening?.status === "loading") finishOpening(opening, false);
   }, [opening, state.transcripts, finishOpening]);
+  useEffect(() => {
+    if (opening?.status !== "loading" || opening.pageFrom === undefined) return;
+    const { key, gen } = opening;
+    // A command can finish before the page arrives. Leave the current chat alone until
+    // finishOpening sees the result, and cancel the wait on a new choice or query.
+    return searchEarlier(
+      async () => {
+        if (gen !== generation.current || stampFor(gen) === null) return;
+        await bridge.send({ type: "loadEarlier", key });
+      },
+      () =>
+        setOpening((now) =>
+          now === opening
+            ? { ...opening, status: "failed", line: "Couldn't load earlier messages." }
+            : now,
+        ),
+    );
+  }, [bridge, opening, stampFor]);
 
   /**
    * Ask for a task's history; a refusal shows on the result that asked. A retry
@@ -1324,6 +1375,19 @@ export function SearchPalette({
         };
       });
     // The engine answers these after the tasks above are drawn: they stand below, so none moves.
+    const waiting = new Set(checks.keys());
+    function whileChecking(key: string, row: Row): Row {
+      const check = checks.get(key);
+      if (!check) return row;
+      waiting.delete(key);
+      return {
+        ...row,
+        name: check.hint + ". " + row.name,
+        hint: check.hint,
+        ...(!check.retry && { idle: true as const }),
+        open: check.retry ?? (() => {}),
+      };
+    }
     const settledRows: Row[] = (
       (messages.status === "done" ? messages.reply.settled : undefined) ?? []
     )
@@ -1331,7 +1395,7 @@ export function SearchPalette({
       .map((task) => {
         const { key, botId, title } = task;
         const rowKey = `task:${key}`;
-        return {
+        return whileChecking(key, {
           key: rowKey,
           kind: "task",
           name: taskRowName(
@@ -1350,7 +1414,7 @@ export function SearchPalette({
           hint: TASK_MENU_WORDS.restore,
           ...nameRank(title, query),
           open: () => reopen(rowKey, task, title, () => onOpen({ kind: "task", botId, key })),
-        };
+        });
       });
     out.push({
       id: "tasks",
@@ -1478,7 +1542,20 @@ export function SearchPalette({
     // A group holding a bot or task named by the query first, then one holding its words, each
     // group otherwise where it was (`rankGroups`). Older messages come last whatever they hold:
     // they are read on for while the person looks at the rest.
-    return [...rankGroups(out), ...olderGroup()];
+    const older = olderGroup();
+    // If a late result was never shown, do not display its stale text just to offer a retry.
+    const tasksGroup = out.find((group) => group.id === "tasks");
+    const offered = new Set<() => void>();
+    for (const key of waiting) {
+      const check = checks.get(key);
+      if (!check || !tasksGroup) continue;
+      if (!check.retry) tasksGroup.searching = true;
+      else if (!offered.has(check.retry)) {
+        offered.add(check.retry);
+        tasksGroup.actions.push(action("check:" + key, check.hint + " in Settled", check.retry));
+      }
+    }
+    return [...rankGroups(out), ...older];
 
     // Neither is drawn: the palette's one status line says the search is offline or still going.
     function notDrawn(group: Pick<Group, "id" | "name">): Group {
@@ -1501,10 +1578,8 @@ export function SearchPalette({
         const who = messageSender(sender, botName(hit.botId));
         const snippet = hit.plain ? hit.snippet : snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
-        // On the engine a chat that is in no list is settled: when it was searched, or since then.
-        const settled =
-          !task && (hit.settled || (state.connection.engine === true && botsById.has(hit.botId)));
-        return {
+        const settled = !task && hit.settled === true;
+        return whileChecking(hit.sessionKey, {
           key: rowKey,
           kind: "message" as const,
           name: messageRowName(
@@ -1536,7 +1611,7 @@ export function SearchPalette({
                   openMessage(rowKey, hit, true, title),
                 )
               : openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
-        };
+        });
       });
       // A message with the query's words as typed first, then the rest, each newest first.
       return rankRows(rows);
@@ -1821,6 +1896,7 @@ export function SearchPalette({
     botsById,
     botName,
     links,
+    checks,
     messages,
     routines,
     files,
@@ -1907,7 +1983,12 @@ export function SearchPalette({
                       if (gone) setOpening({ ...opening, status: "gone", line: gone });
                       else {
                         if (opened.current === opening.key) opened.current = null;
-                        onOpen({ kind: "task", botId: opening.hit.botId, key: opening.key });
+                        onOpen({
+                          kind: "task",
+                          botId: opening.hit.botId,
+                          key: opening.key,
+                          latest: true,
+                        });
                       }
                     },
                   },
@@ -1921,7 +2002,11 @@ export function SearchPalette({
                       first: SEARCH_WORDS.tryAgain,
                       open: () => {
                         // A refused first open left this view without the task. Ask for it again.
-                        if (opening.reopening || !latest.current.state.transcripts[opening.key])
+                        if (
+                          opening.pageFrom !== undefined ||
+                          opening.reopening ||
+                          !latest.current.state.transcripts[opening.key]
+                        )
                           return row.open();
                         const retry: Opening = {
                           ...opening,

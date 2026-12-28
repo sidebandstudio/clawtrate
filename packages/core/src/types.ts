@@ -17,7 +17,7 @@ import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
-import type { ApprovalCard } from "./approvals.ts";
+import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
@@ -115,6 +115,8 @@ export type ConnectionState = {
    */
   canOperate: boolean;
   replyQuotes?: boolean;
+  /** An away sign-in can be stopped by the attempt its starter named. */
+  signInAttempts?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
   /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
@@ -141,6 +143,8 @@ export type ConnectionState = {
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
   macAccessOnly?: boolean;
+  /** The engine says which tasks have a yes of their own to its Mac, and can end one's. */
+  macTaskAccess?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
@@ -312,6 +316,8 @@ export type ConnectionState = {
   tunnel?: TunnelState;
   /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
   ownersDevice?: true;
+  /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
+  savedAnswers?: number;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
@@ -705,6 +711,8 @@ export type TaskAskingAction = {
   macLevel?: "view";
   /** The bot asks for control of the Mac it may only look at (`ApprovalAction.macControl`). */
   macControl?: "asked" | "given";
+  /** The bot waits for a Mac it couldn't start using (`ApprovalAction.macBlocked`). */
+  macBlocked?: NonNullable<ApprovalAction["macBlocked"]>;
   command?: string;
   paths?: string[];
   tool?: string;
@@ -784,6 +792,10 @@ export type Task = {
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
    */
   unreadMarker?: number | null;
+  /** The last event this viewer saw for the task, before sending its read. */
+  readThrough?: number;
+  /** The last reply can grow without changing the time it was first shown. */
+  replyInProgress?: true;
   /**
    * The reasoning effort the task asks for (`thinkingLevel` on its session
    * row), as the gateway names it. Absent when the task records none.
@@ -1338,6 +1350,8 @@ export type TranscriptItem = {
    * marked them.
    */
   progress?: true;
+  /** For a reply with a run, Save answer must still wait for the run to finish. */
+  answerToSave?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
@@ -1467,6 +1481,8 @@ export type AnsweredQuestion = {
   /** The question card's id (`QuestionCard.id`). */
   id: string;
   question: string;
+  /** Only when the engine identified one final reply to this answer. */
+  replyId?: string;
 };
 
 /**
@@ -3071,6 +3087,8 @@ export interface TaskServiceWait {
   service: ChatServiceName;
   /** What the place is called there; null when it has no name to say. */
   place: string | null;
+  /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
+  workspace?: string;
   /** When the message got here. */
   at: number;
 }

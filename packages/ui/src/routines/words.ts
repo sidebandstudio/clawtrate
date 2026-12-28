@@ -1,4 +1,4 @@
-import type { Bot, Routine } from "@clawtrate/core";
+import type { Bot, ConnectionState, Routine } from "@clawtrate/core";
 import {
   fullWhen,
   routineZone,
@@ -112,6 +112,21 @@ export function nextRunZoneWords(routine: Routine, now: number, on?: string): st
 export function omittedWords(omitted: number, on?: string): string {
   return `${on === undefined ? "The gateway" : atStart(on)} has ${omitted} more ${omitted === 1 ? "routine" : "routines"} than Clawtrate keeps.`;
 }
+
+/**
+ * A delete held to the version of the routine the person saw, on an engine that keeps guards; on
+ * any other, or for one the engine named no change for, a delete as before.
+ */
+export const deleteGuard = (
+  connection: Pick<ConnectionState, "routineGuards">,
+  routine: Routine,
+): { ifChange?: string } =>
+  connection.routineGuards === true && routine.change !== undefined
+    ? { ifChange: routine.change }
+    : {};
+
+/** What a delete held to a version since changed says, before it asks again. */
+export const DELETE_CHANGED = "This routine changed. Check it before deleting it.";
 
 /** The delete confirmation's last sentence (F-352). */
 export function deleteLastRunLine(routine: Routine, now: number): string {

@@ -990,7 +990,7 @@ test.describe("1440", () => {
     await expect(view(page).getByTestId("run-note")).toHaveCount(0);
     await openPage(page, "Morning digest", `${ADMIN}&run=already`);
     await view(page).getByRole("button", { name: "Run now" }).click();
-    await expect(view(page).getByTestId("run-note")).toHaveText("It's already running.");
+    await expect(view(page).getByTestId("run-note")).toHaveText("Already running");
     await openPage(page, "Morning digest", `${ADMIN}&run=fail`);
     await view(page).getByRole("button", { name: "Run now" }).click();
     await expect(view(page).getByTestId("run-note")).toContainText(

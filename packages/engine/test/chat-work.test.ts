@@ -44,7 +44,7 @@ import {
   TOOLS,
 } from "../src/index.ts";
 import { openDatabase } from "../src/schema.ts";
-import { createSituation } from "../src/situation.ts";
+import { createSituation, FIGURES_TEXT, NAMED_FILE_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
@@ -2127,6 +2127,12 @@ it("#4187: it is told of no other bot, nor of the computer or the person's profi
   expect(told).not.toContain("message_bot");
   expect(told).toContain("their own private chat in Slack");
   expect(told).toContain("Today is");
+  // Its narrower limits come after what every bot is told of files and figures.
+  const limit = told.indexOf("those given to you in this chat, and nothing else.");
+  for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
+    expect(told).toContain(words);
+    expect(limit).toBeGreaterThan(told.indexOf(words));
+  }
 });
 
 it("#4187: a session of another run in the chat can't be used by this one, nor this one's by another", async () => {

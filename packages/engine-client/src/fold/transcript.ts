@@ -528,7 +528,18 @@ function answerOf(
   const request = requestByKey.get(requestKey(answers.turnId, answers.requestId));
   if (request === undefined) return null;
   const words = answerWords(request) ?? message.text;
-  return { answers: { id: cardId(request), question: request.prompt }, words };
+  const reply =
+    answers.replyId &&
+    request.kind === "question" &&
+    request.status === "answered" &&
+    !request.secret &&
+    typeof (request.answer as { optionId?: unknown } | null)?.optionId === "string" &&
+    (!request.answeredBy || request.answeredBy.you) &&
+    (!message.from || message.from.you) &&
+    !message.writerUnknown
+      ? { replyId: answers.replyId }
+      : {};
+  return { answers: { id: cardId(request), question: request.prompt, ...reply }, words };
 }
 
 // A brief is read as given, a field at a time: a newer engine can add a source's kind, an action's
@@ -779,6 +790,12 @@ function itemOf(
     ...(message.call === undefined ? {} : { callId: message.call.id }),
     ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
     ...(message.progress && { progress: true }),
+    ...(bot &&
+      message.status === "whole" &&
+      !message.progress &&
+      !message.importedReply &&
+      !message.file &&
+      (message.turnId !== null || message.fromTask !== undefined) && { answerToSave: true }),
     ...(bot && typeof message.brief === "object" && message.brief !== null
       ? { routineBrief: routineBriefOf(message.brief) }
       : {}),

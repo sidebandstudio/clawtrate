@@ -1387,6 +1387,14 @@
   color: var(--danger);
 }
 
+.r-event [data-tone="warn"] {
+  color: var(--warn);
+}
+
+.r-event[data-past="true"] .r-event-text small {
+  white-space: normal;
+}
+
 .r-free {
   padding: 12px 0;
   font-size: 14px;
