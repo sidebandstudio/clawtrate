@@ -57,7 +57,9 @@ test.beforeAll(async () => {
     answer: (_text, _opened, words) => PLAYS.find(([said]) => words.includes(said))?.[1],
   });
   viewer = await openViewer(own.url);
-  for (const name of ["Pip", "June", "Otto"]) bots[name] = await seedBot(own.url, name, "full");
+  // Wren is in no team.
+  for (const name of ["Pip", "June", "Otto", "Wren"])
+    bots[name] = await seedBot(own.url, name, "full");
 });
 
 test.afterAll(async () => {
@@ -168,6 +170,32 @@ test('#4322: a message to a bot by "@" goes to it alone, with what was said in t
   expect(own.turns.at(-1)).toContain("How many rooms?");
   expect(own.contexts.at(-1)).toContain("The rest is fine.");
   await expect(said(page, "Pip")).toHaveCount(1);
+});
+
+test('#6678: Through the lead, "@" marks a bot outside the team, and one chosen gets that message alone', async ({
+  page,
+}) => {
+  await talk(page, "Outside", "lead");
+  await write(page, "Don't wait");
+  await expect(page.getByTestId("transcript")).toContainText("The rest is fine.");
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  const before = own.turns.length;
+  await box(page).focus();
+  await page.keyboard.type("@");
+  const row = (name: string) => page.getByTestId("composer-menu").locator(`[data-name="${name}"]`);
+  await expect(row("Wren")).toContainText("Not in this team");
+  await expect(row("June")).not.toContainText("Not in this team");
+  await page.keyboard.type("wr");
+  await expect(row("June")).toHaveCount(0);
+  await expect(row("Wren")).toContainText("Not in this team");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("hand-to")).toContainText("Wren isn't in this team.");
+  await page.keyboard.type("How many rooms?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("transcript")).toContainText("It has three rooms.");
+  expect(own.turns).toHaveLength(before + 1);
+  expect(own.turns.at(-1)).toContain("How many rooms?");
+  expect(own.contexts.at(-1) ?? "").not.toContain("The rest is fine.");
 });
 
 test("#4322: a bot asked by name and stopped in its own task is said to be stopped, and never heard to have answered", async ({

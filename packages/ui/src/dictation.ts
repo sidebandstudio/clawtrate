@@ -108,6 +108,8 @@ export type Dictation = {
    * trimmed, for that task's draft now ("" for none), and nothing more later.
    */
   leave(): string;
+  /** Whether the recognizer could still change the words heard: those `leave` hands back need a look. */
+  provisional(): boolean;
   /** Discard or Esc: stop, and drop the words. */
   discard(): void;
   /** Send the kept recording again. */
@@ -322,6 +324,7 @@ export function createDictation(
         if (current === mine && view.phase === "finishing") unsettled(view.words);
       }, wait);
     },
+    provisional: () => view.phase !== "off" && view.words.trim() !== "" && !current?.settled,
     leave() {
       if (view.phase === "off") return "";
       const words = view.phase === "starting" ? "" : view.words.trim();
@@ -422,6 +425,12 @@ export const DICTATION_WORDS = {
     speech: "Clawtrate can’t use speech recognition.",
   },
   unconfirmed: "Dictation may have missed your last words. Check what it added.",
+  /** Over a draft left before its last words were settled (#6738). */
+  left: {
+    title: "Check the dictated words.",
+    reason: "Dictation stopped before it was sure of them.",
+    restore: "Restore original",
+  },
   unheard: "Dictation didn’t catch any words. Press Dictate to try again.",
   openSettings: "Turn it on in System Settings",
   changeLanguage: "Change language",

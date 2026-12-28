@@ -395,6 +395,11 @@ export type UsageHistoryRow = {
   runs: number;
   /** Of `runs`, those that reported what they used: `tokens` sums these alone. */
   counted: number;
+  /**
+   * Of `counted`, those that reported a cost and no tokens, so `tokens` has nothing of them. Not
+   * there when none did, nor from an older engine.
+   */
+  costOnly?: number;
   /** Of `counted`, those known to have used more than they reported. */
   partly: number;
   /** Of `runs`, those that reported nothing by themselves; not one a restart cut. */

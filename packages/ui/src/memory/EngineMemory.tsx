@@ -16,7 +16,6 @@ import {
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { CopyFace, useCopied } from "../copied.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -25,6 +24,7 @@ import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
+import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import {
   forgotLine,
   ABOUT_YOU,
@@ -42,6 +42,7 @@ import {
   tooLongLine,
   type MemoryNames,
 } from "./memory-groups.ts";
+import { NotPutBack, notPutBack, whoseMemory, wordsOf } from "./NotPutBack.tsx";
 
 /**
  * An edit keeps the item it began from, in the version of its file it was listed in: listed again
@@ -56,6 +57,8 @@ const canSave = (draft: Draft) =>
 
 /** Whether both are one item in one version of its file. */
 const sameItem = (a: MemoryEntry, b: MemoryEntry) => a.id === b.id && a.revision === b.revision;
+/** The item's lasting id, which a change of it is held to, where the engine gives one (#6687). */
+const own = ({ entryId }: MemoryEntry) => (entryId === undefined ? {} : { entryId });
 /** Two items that read the same share an id. */
 const keyOf = (item: MemoryEntry) => item.revision ?? item.id;
 
@@ -94,11 +97,6 @@ const isAboutYou = (draft: Draft) =>
 /** Why something was refused comes into view, also under the last note one sees. */
 const intoView = (line: HTMLElement | null) => line?.scrollIntoView?.({ block: "nearest" });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-/** What the engine's client says of a write refused because its file changed. */
-const FILE_CHANGED = "This file changed since it was read.";
-/** Over a forgotten item's words, when `whose` file changed before Undo. */
-const notPutBack = (whose: string) =>
-  `${whose} changed in the meantime, so this note wasn't put back. You can still copy it.`;
 /** An item as a notice names it: its first words. */
 
 /** An engine from before edits by the item's source (#6382) lists none it can change safely. */
@@ -154,8 +152,9 @@ export function useMemoryItems({
   };
   // A forgotten item that Undo couldn't put back, and why: its words stay to copy until dismissed.
   const [lost, setLost] = useState<{ text: string; error: string } | null>(null);
-  const { copied, copy } = useCopied();
   const [revision, setRevision] = useState(0);
+  // Also what was changed from a chat, while the page stays open.
+  const changes = useMemoryChanges();
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
   // A missing folder keeps every change shown but unusable, and the page says why.
@@ -222,7 +221,17 @@ export function useMemoryItems({
       // What was asked about this list is of no use to the next.
       asked.current = null;
     };
-  }, [bridge, botId, online, revision, visible, connection.connectedAt, missingFolder, onList]);
+  }, [
+    bridge,
+    botId,
+    online,
+    revision,
+    changes,
+    visible,
+    connection.connectedAt,
+    missingFolder,
+    onList,
+  ]);
 
   /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
   async function write(
@@ -241,7 +250,7 @@ export function useMemoryItems({
       return false;
     } finally {
       setBusy(false);
-      setRevision((value) => value + 1);
+      noteMemoryChanged();
     }
   }
 
@@ -278,8 +287,7 @@ export function useMemoryItems({
       const { text } = await bridge.invoke({
         type: "readMemoryItemSource",
         botId,
-        id,
-        revision,
+        ...{ id, revision, ...own(item) },
         stamp: gatewayStamp(connection),
       });
       if (asked.current !== mine) return;
@@ -307,7 +315,15 @@ export function useMemoryItems({
       const { id, revision } = item;
       if (revision === undefined) throw new Error(engineTooOld(connection));
       const stamp = gatewayStamp(connection);
-      await bridge.invoke({ type: "editMemoryItemSource", botId, id, revision, text, stamp });
+      await bridge.invoke({
+        type: "editMemoryItemSource",
+        botId,
+        id,
+        revision,
+        ...own(item),
+        text,
+        stamp,
+      });
     }, "Memory saved");
     if (done) close();
     else editor.current?.focus();
@@ -320,7 +336,14 @@ export function useMemoryItems({
     let cut: MemoryCut | undefined;
     const done = await write(async () => {
       if (revision !== undefined) {
-        cut = await bridge.invoke({ type: "removeMemoryItem", botId, id, revision, stamp });
+        cut = await bridge.invoke({
+          type: "removeMemoryItem",
+          botId,
+          id,
+          revision,
+          ...own(item),
+          stamp,
+        });
         return;
       }
       // An engine from before goes by the id alone, and Undo there adds the words again.
@@ -334,12 +357,8 @@ export function useMemoryItems({
       cut
         ? bridge.invoke({ type: "putMemoryItemBack", botId, ...cut, stamp })
         : add(item.scope, item.text, item.taskId);
-    const whose =
-      item.scope === "personal" || botId === null
-        ? "Your profile"
-        : `${names.bot(botId) ?? "The bot"}'s memory`;
-    // Its words without the list mark, as an editor has them.
-    const words = cut ? cut.text.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "") : item.text;
+    const whose = whoseMemory(item.scope, botId === null ? null : names.bot(botId));
+    const words = cut ? wordsOf(cut) : item.text;
     notices.tell({
       tone: "info",
       text: forgotLine(item.text),
@@ -349,7 +368,7 @@ export function useMemoryItems({
         // The very text goes back where it was, with who saved it and when (#6390).
         onSelect: () =>
           void write(putBack, "Memory saved", (error) =>
-            setLost({ text: words, error: error === FILE_CHANGED ? notPutBack(whose) : error }),
+            setLost({ text: words, error: notPutBack(error, whose) }),
           ),
       },
     });
@@ -558,31 +577,7 @@ export function useMemoryItems({
           onHold={notices.hold}
         />
       )}
-      {lost && (
-        <div className="b-note memory-item" ref={intoView}>
-          <p role="alert">{lost.error}</p>
-          <label>
-            Memory text
-            <textarea className="input" readOnly rows={3} value={lost.text} />
-          </label>
-          <div className="b-actions">
-            <button
-              type="button"
-              className="button"
-              onClick={() =>
-                void copy(lost.text).then((result) =>
-                  announce(result === "copied" ? "Copied note" : "Couldn't copy."),
-                )
-              }
-            >
-              <CopyFace copied={copied}>Copy</CopyFace>
-            </button>
-            <button type="button" className="button" onClick={() => setLost(null)}>
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
+      {lost && <NotPutBack lost={lost} announce={announce} onDismiss={() => setLost(null)} />}
       {!online && <p className="b-hint">Connect to {machineName(connection)} to read memory.</p>}
       {loadError && (
         <p role="alert">
@@ -597,7 +592,7 @@ export function useMemoryItems({
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
   const foot = refusal && !draft && <p role="alert">{refusal}</p>;
-  return { items, unread, names, busy, head, foot, group, kept, couldnt, row };
+  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
 }
 
 export function EngineMemory({
@@ -608,7 +603,12 @@ export function EngineMemory({
   announce,
   onBack,
   visible,
+  asked = null,
+  onAsked,
 }: {
+  /** The item a chat's row asked to edit, by its lasting id: its editor opens once it is listed. */
+  asked?: string | null;
+  onAsked?: () => void;
   connection: ConnectionState;
   botId: string;
   missingFolder: FolderWords | undefined;
@@ -629,7 +629,7 @@ export function EngineMemory({
   // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
   // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
   const draft = botDraft ?? (usesProfile ? yourDraft : null);
-  const { items, unread, names, busy, head, foot, group, kept, couldnt, row } = useMemoryItems({
+  const listed = useMemoryItems({
     botId,
     missingFolder,
     connection,
@@ -638,6 +638,17 @@ export function EngineMemory({
     draft,
     slotOf: (draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft),
     changedLine: `${name}'s memory changed while you were editing. Your text is kept here.`,
+  });
+  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit } = listed;
+  // Once for what was asked, on the first list read.
+  const askedShown = useRef<string | null>(null);
+  useEffect(() => {
+    if (asked === null || items === null || askedShown.current === asked) return;
+    askedShown.current = asked;
+    onAsked?.();
+    const item = items.find((each) => each.entryId === asked);
+    // A memory being written already stays open: it is never put away for another.
+    if (item && draft === null && !missingFolder) void edit(item);
   });
 
   // Back from Preview context too.

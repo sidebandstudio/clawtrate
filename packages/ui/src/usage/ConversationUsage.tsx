@@ -4,7 +4,13 @@
 // limit. Each is a warning: none says a run or a send was stopped, held or
 // refused. A system notification waits for the notifications design.
 
-import { BUDGET_WARN_PERCENT, LIMIT_NOTE_PERCENT, type Bot } from "@clawtrate/core";
+import {
+  BUDGET_WARN_PERCENT,
+  LIMIT_NOTE_PERCENT,
+  type Bot,
+  type LimitWindow,
+  type ProviderLimit,
+} from "@clawtrate/core";
 import { memo, useState } from "react";
 import { providerName } from "../bots/runs-on-words.ts";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
@@ -61,22 +67,20 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
               .map((window) => ({ provider: each, window })),
           )
       : [];
-  const windowKey = (provider: string, label: string, resetAt: number | null) =>
-    JSON.stringify([provider, label, resetAt]);
+  // On the engine, one subscription's window: another of the same agent can reset at the same time.
+  const windowKey = (each: ProviderLimit, { label, resetAt }: LimitWindow) =>
+    JSON.stringify([each.account ?? each.provider, label, resetAt]);
   // Closed until the figure changes, and only for the windows reported now.
   const kept = stillClosed(
     closed,
     new Map(
-      near.map(({ provider: each, window }) => [
-        windowKey(each.provider, window.label, window.resetAt),
-        window.usedPercent,
-      ]),
+      near.map(({ provider: each, window }) => [windowKey(each, window), window.usedPercent]),
     ),
   );
   if (kept !== closed) setClosed(kept);
   const notes = near
     .map(({ provider: each, window }) => {
-      const key = windowKey(each.provider, window.label, window.resetAt);
+      const key = windowKey(each, window);
       // The window in the app's words ("its weekly limit"), never the gateway's label.
       const account = accounts.find((one) => one.id === each.account);
       const words = limitNoteWords(

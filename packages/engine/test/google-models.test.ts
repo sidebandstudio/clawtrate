@@ -10,6 +10,7 @@ import {
   mayUseGoogle,
   MODELS_EMPTY_KEEP_MS,
   MODELS_KEEP_MS,
+  shownList,
   shownModels,
   type KeptModel,
 } from "../src/agents/models.ts";
@@ -668,6 +669,38 @@ describe("OpenCode's prices", () => {
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
     expect(await s.run(s.chat())).toMatchObject({ failureMessage: wontRun("Paid") });
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
+  });
+
+  it("#6452: that don't come leave no model shown as one that costs something, and a free one stays free", async () => {
+    const s = await setup();
+    const list = { now: LIST };
+    const readsAfter = looks(s, list);
+    const shown = () => {
+      const kept = s.record.view((state) => state.subscriptionState("opencode"));
+      return shownList(kept?.models, kept?.modelsAt).models;
+    };
+    const notes = () =>
+      Object.fromEntries(shown().map((each) => [each.id, [each.note, each.pickNote]]));
+    await readsAfter(0);
+    expect(notes()[PAID]).toEqual([undefined, undefined]);
+    const free = notes()[FREE];
+    list.now = unpriced;
+    // Read twice without them: what was known before is still only that.
+    for (const reads of [2, 3]) {
+      expect(await readsAfter(MODELS_KEEP_MS)).toBe(reads);
+      expect(notes()[PAID]).toEqual([
+        "OpenCode didn't say what it costs. Its maker may use your chats.",
+        "OpenCode didn't say what it costs. The model's maker may use your chats.",
+      ]);
+      expect(notes()[FREE]).toEqual(free);
+      expect(JSON.stringify(shown())).not.toContain("paidBefore");
+    }
+    // A bot that has read a Google account runs on: the next prices say whether it still can.
+    hasRead(s);
+    expect(await s.run(s.chat())).toMatchObject({ status: "finished" });
+    list.now = LIST;
+    await readsAfter(MODELS_EMPTY_KEEP_MS);
+    expect(notes()[PAID]).toEqual([undefined, undefined]);
   });
 
   it("#5570: missing from a list kept before there were any are asked for within the hour too", async () => {

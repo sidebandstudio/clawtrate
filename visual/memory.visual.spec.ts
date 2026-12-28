@@ -595,13 +595,18 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-remembered-row-${size.name}.png`);
       await forget.click();
-      await expect(line.getByRole("status")).toHaveText(`Forgot “${BOT_ITEM}”.`);
+      await expect(line.getByRole("status")).toHaveText(`Forgot “${BOT_ITEM}”`);
       const sent = await page.evaluate(
         () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent,
       );
       expect(sent).toContainEqual(
-        expect.objectContaining({ type: "changeMemoryItem", botId: "otto", text: null }),
+        expect.objectContaining({ type: "removeMemoryItem", botId: "otto" }),
       );
+      const undo = line.getByRole("button", { name: `Undo: forgot ${BOT_ITEM}` });
+      await expect(undo).toBeFocused();
+      await undo.click();
+      await expect(line.getByRole("status")).toHaveText("Put back.");
+      await expect(forget).toBeFocused();
     });
 
     test("#3888: with Show commands on, a Remembered row shows once, in the run's line, with its Forget", async ({

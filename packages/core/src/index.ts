@@ -133,6 +133,7 @@ export {
   replacedItem,
   ROOT_MEMORY,
   type MemoryChange,
+  type RememberedEntry,
   type MemoryDocument,
   type MemoryEntry,
   type MemoryFile,

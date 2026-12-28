@@ -339,7 +339,9 @@ export const TASK_COMMANDS = {
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
       return { text, attachments: [], links };
     }
-    let message: Pick<Message, "id" | "text" | "files" | "links" | "quotes"> | undefined;
+    type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes">;
+    // An engine from before it said when leaves `createdAt` out.
+    let message: (Waits & { createdAt?: number }) | undefined;
     if (settling) {
       heldTo(client, settling);
       const read = await client.read("task.waiting", { taskId: key, messageId });
@@ -357,6 +359,7 @@ export const TASK_COMMANDS = {
       })),
       links: message.links.map((link) => link.taskId),
       ...(settling && message.quotes && { quotes: message.quotes }),
+      ...(settling && message.createdAt !== undefined && { at: message.createdAt }),
     };
     if (command.look) return back;
     const { editId } = command;

@@ -296,6 +296,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
       ...sentFilesOf(request.files),
+      ...(request.toBot !== undefined && { toBot: request.toBot }),
       severity: null,
       pluginId: null,
       toolName: null,

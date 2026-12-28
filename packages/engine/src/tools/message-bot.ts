@@ -7,6 +7,7 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
 import { type OutgoingFile, readOutgoing, takeOutgoing } from "./outgoing.ts";
+import { chatGoing } from "../turns/chat-note.ts";
 import type { StoredEvent } from "../types.ts";
 import {
   defineTool,
@@ -196,6 +197,13 @@ export const messageBot = defineTool({
   async outgoing({ files = [] }, context) {
     return files.length === 0 ? undefined : readOutgoing(context, files);
   },
+  sends({ bot }, { record, taskId, turnId }) {
+    return record.view((state) => {
+      const [source, target] = [state.task(taskId), botNamed(state.bots(), bot)];
+      if (source === undefined || target === undefined || turnId === undefined) return undefined;
+      return chatGoing(state, { source, target, turnId });
+    });
+  },
   refusal({ bot, message, wait = false }, context) {
     const files = context.approved;
     const to = recipient(context, bot, files !== undefined);
@@ -229,7 +237,10 @@ export const messageBot = defineTool({
         // Reading them takes time: nothing goes out for a run that was stopped or ended meanwhile.
         if (context.signal.aborted || !goesOn(context)) return refuse(RUN_OVER);
       }
-      const payload = startOf(target.id, message, release === undefined, taken?.files);
+      const payload = {
+        ...startOf(target.id, message, release === undefined, taken?.files),
+        ...(context.approvedChat && { chatApproved: context.approvedChat }),
+      };
       asked = startCounted(context, payload, "message_bot");
       if (!asked.found) context.tellStarted?.(asked.taskId);
       const turnId = asked.firstTurnId;

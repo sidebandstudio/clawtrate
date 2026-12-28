@@ -193,6 +193,7 @@ import { ENGINE_VERSION } from "./version.ts";
 import {
   decodeClientFrame,
   ENGINE_PROTOCOL,
+  MAX_ANSWER_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   type ClientFrame,
   type RefusedReason,
@@ -276,8 +277,7 @@ export const HELLO_DEADLINE_MS = 10_000;
  * network's listener); past this, an upgrade by that way is answered 503.
  */
 export const MAX_PENDING_SOCKETS = 16;
-/** An answer to a read longer than this is not sent; the client is told it is too large. */
-export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+export { MAX_ANSWER_BYTES };
 /** `close()` waits this long for a peer to answer its close before cutting the socket. */
 export const CLOSE_GRACE_MS = 1000;
 /**
@@ -1255,6 +1255,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(programs === undefined ? {} : { agents: programs.list(!seesAccounts(connection)) }),
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
+        reviewsStarts: true as const,
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
         ...((member || onlyReads) && { cantMakeBots: true as const }),
@@ -4123,7 +4124,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(!seesAccounts(connection) && { signsInByCode: true }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
-        const call = () => direct(scopes, frame, connection, caller, role);
+        // Only rows the app reads should count toward either usage limit. Take the kinds
+        // from this connection even if the request names its own.
+        const request =
+          frame.t === "read" && frame.kind === "usage.buckets"
+            ? {
+                ...frame,
+                payload: { ...frame.payload, kinds: listed ? connection.kinds : undefined },
+              }
+            : frame;
+        const call = () => direct(scopes, request, connection, caller, role);
         const answer = save ? withSaveCheck(record, checkSave(save, saves), call) : call();
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
