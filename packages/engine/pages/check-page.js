@@ -17,10 +17,21 @@ const called = (name, selector) => {
 };
 const after = () => new Promise((resolve) => setTimeout(resolve, 60));
 const press = async (name) => {
-  called(
+  const el = called(
     name,
     "button,summary,[role=button],[role=tab],[role=switch],input[type=checkbox],input[type=radio]",
-  ).click();
+  );
+  if (el.hasAttribute("disabled")) throw new Error(`check: "${name}" is disabled.`);
+  // The worker's click doesn't toggle an input as the browser does before sending the event.
+  const toggle = el.matches("input[type=checkbox],input[type=radio]");
+  if (toggle)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "checked").set.call(
+      el,
+      el.type === "radio" || !el.checked,
+    );
+  el.click();
+  if (toggle)
+    for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   await after();
 };
 const fill = async (name, value) => {

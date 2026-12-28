@@ -48,6 +48,7 @@ export default function App() {
   const sets = useRecords("sets");
   const [exercise, setExercise] = useState("");
   const [weight, setWeight] = useState("");
+  const [warmup, setWarmup] = useState(false);
   const log = (event) => {
     event.preventDefault();
     sets.add({ exercise, weight: Number(weight) });
@@ -58,6 +59,8 @@ export default function App() {
       <label>Weight<input inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} /></label>
       <button className="primary">Log set</button>
     </form>
+    <label><input type="checkbox" checked={warmup} onChange={e => setWarmup(e.target.checked)}/>Warm up</label>
+    {warmup && <p>Ready</p>}
     <ul className="rows">{sets.items.map((set) => <li key={set.id}>{set.exercise} {set.weight}</li>)}</ul>
   </main>;
 }`;
@@ -110,7 +113,7 @@ it.skipIf(!browserPath())(
   async () => {
     const fill = `await fill("Exercise", "Row"); await fill("Weight", 95);`;
     const pressed = await looked("jsx", LOG, {
-      check: `${fill} await press("Log set"); await see("Row 95");`,
+      check: `${fill} await press("Log set"); await see("Row 95"); await press("Warm up"); await see("Ready");`,
     });
     expect(pressed.problems).toEqual([]);
     const entered = await looked("jsx", LOG, {
@@ -120,7 +123,7 @@ it.skipIf(!browserPath())(
     expect(entered.problems).toEqual([]);
     const missing = await looked("jsx", LOG, { check: `await press("Save");` });
     expect(missing.problems.join()).toContain(
-      'check: nothing is called "Save". There is: log set.',
+      'check: nothing is called "Save". There is: log set, warm up.',
     );
     const heavy = await looked("jsx", LOG.replace("Number(", "String("), {
       check: `${fill} await press("Log set");`,
