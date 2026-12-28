@@ -241,7 +241,7 @@ describe("accounts' words on the engine", () => {
       { state: "ready" },
     ] as const) {
       const now = seen(row, offered);
-      expect(waits(now)).toEqual([undefined, null]);
+      expect(waits(now)).toEqual(["freeModels" in row ? row.freeModels : undefined, null]);
       expect(firstBotModel(now.accounts, null)?.account.id).toBe("opencode:opencode");
     }
   });

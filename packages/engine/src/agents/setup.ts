@@ -1538,7 +1538,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     chosen: boolean,
   ): void => {
     try {
-      // Prices are read on their own and can be late: those known before stand until they come.
+      // Prices are read on their own and can be late: until they come, the list says which models
+      // were free and which cost something before.
       const unpriced = lacksPrices(models);
       const before = unpriced
         ? record.view((state) => state.subscriptionState(subscriptionId)?.models)

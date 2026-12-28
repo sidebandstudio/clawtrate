@@ -59,6 +59,15 @@ const model = (provider: string, name: string) => ({
   defaultLevel: null,
 });
 
+/** What `agent` lists: its own pick, and on OpenCode the model that is, which a first bot is shown. */
+const picksOf = (agent: string, name: string) =>
+  agent === "opencode"
+    ? [
+        { ...model(agent, name), today: "Studio", startingModelId: "studio/standard" },
+        { ...model(agent, "Studio"), id: "studio/standard" },
+      ]
+    : [model(agent, name)];
+
 const CODEX = account("codex:codex", {
   title: "Your ChatGPT plan",
   detail: "Through Codex on this Mac.",
@@ -400,7 +409,7 @@ describe("New bot on the engine", () => {
         asksNotYet: true,
       }),
     ];
-    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const models = { accounts: { models: picksOf("opencode", "OpenCode picks") } };
     const FREE =
       "It can change or delete files and run commands on this Mac without checking with you.";
     const FACT = "Asking before changes doesn&#x27;t work with OpenCode on Windows yet.";
@@ -531,7 +540,7 @@ describe("New bot on the engine", () => {
               { engine: true, first, chosen: first ? null : `${agent}:x`, permissions: again },
               [account(`${agent}:x`, { title: "Plan", ...(windows && { asksNotYet: true }) })],
               {
-                accounts: { readOn: { ...READ, gatewayId: at }, models: [model(agent, "Picks")] },
+                accounts: { readOn: { ...READ, gatewayId: at }, models: picksOf(agent, "Picks") },
                 connection: { gatewayId: at, computer: windows ? "this PC" : "this Mac" },
               },
             );
@@ -567,7 +576,7 @@ describe("New bot on the engine", () => {
         status: "ok",
         programNeeds,
       });
-    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const models = { accounts: { models: picksOf("opencode", "OpenCode picks") } };
     const ASKS = "Update OpenCode on this Mac to use Ask before changes.";
 
     it("#5467: for any bot, it can't be chosen, and the line under Create says why", () => {

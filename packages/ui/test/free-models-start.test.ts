@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { firstDraft } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
+import { ModelPair } from "../src/bots/ModelPair.tsx";
 import { NewBot } from "../src/bots/NewBot.tsx";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -50,7 +51,7 @@ const accountsWith = (listed: string[], agents = ["codex", "opencode"]) => {
   });
   const model = (id: string, at: number) => ({
     ...{ id, name: NAMES[id] ?? id, isDefault: at === 0, efforts: [], defaultEffort: null },
-    ...{ fast: false, ...(id === FREE && { note: NOTE }) },
+    ...{ fast: false, ...(id === FREE && { note: NOTE, pickNote: NOTE }) },
   });
   const shell = {
     ...{ sequence: 1, tasks: [] },
@@ -136,15 +137,23 @@ describe("#6461: the first bot after a yes to the free models", () => {
         } as unknown as Parameters<typeof NewBot>[0]),
       { accounts: accountsWith(yes, ["opencode"]) },
     );
-  const create = ({ root }: Awaited<ReturnType<typeof first>>) =>
+  type At = Awaited<ReturnType<typeof first>>;
+  const pair = ({ root }: At) =>
+    root.findAll((each) => (each.type as unknown) === ModelPair)[0]!.props;
+  /** Chooses `id` in the model menu, as nothing is chosen while OpenCode's own pick is free. */
+  const choose = (at: At, id: string) =>
+    act(async () => (pair(at).onModel as (id: string, row: undefined) => void)(id, undefined));
+  const create = ({ root }: At) =>
     root.findAll((node) => node.type === "button" && node.props["data-testid"] === "create")[0]!;
 
   it("#6461: starts on the model shown when OpenCode's pick changes with the yes", async () => {
     const at = await first([FREE, PAID], [PAID, FREE]);
-    expect(at.text()).toContain(`Demo Free · ${NOTE}`);
+    expect([pair(at).model, create(at).props.disabled]).toEqual([null, true]);
+    await choose(at, FREE);
+    expect(at.text()).toContain(NOTE);
     expect(create(at).props.disabled).toBe(true);
     await at.press(at.button("Enable free models"));
-    expect(at.text()).toContain(`Demo Free · ${NOTE}`);
+    expect(pair(at).model).toBe(FREE);
     expect(at.of("createBot")).toEqual([]);
     await at.press(create(at));
     expect(at.of("createBot")).toMatchObject([{ model: FREE }]);
@@ -152,22 +161,22 @@ describe("#6461: the first bot after a yes to the free models", () => {
 
   it("#6461: goes to OpenCode's new pick only once the person chooses it", async () => {
     const at = await first([FREE, PAID], [PAID, FREE]);
+    await choose(at, FREE);
     await at.press(at.button("Enable free models"));
-    await at.press(at.button("Use Studio Standard instead"));
-    expect(at.text()).toContain("Studio Standard");
-    expect(at.text()).not.toContain("Demo Free ·");
+    await choose(at, PAID);
     await at.press(create(at));
     expect(at.of("createBot")).toMatchObject([{ model: PAID }]);
   });
 
   it("#6461: asks again when OpenCode no longer lists the model shown", async () => {
     const at = await first([FREE, PAID], [PAID]);
+    await choose(at, FREE);
     await at.press(at.button("Enable free models"));
-    expect(at.text()).toContain("no longer lists this model");
+    expect(at.text()).toContain("OpenCode no longer lists that model at that cost.");
     expect(create(at).props.disabled).toBe(true);
     await at.press(create(at));
     expect(at.of("createBot")).toEqual([]);
-    await at.press(at.button("Use Studio Standard instead"));
+    await choose(at, PAID);
     await at.press(create(at));
     expect(at.of("createBot")).toMatchObject([{ model: PAID }]);
   });

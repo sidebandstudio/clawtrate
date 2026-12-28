@@ -18,8 +18,11 @@ import {
   withModelsOf,
   type AccountsState,
   type Bot,
+  type BotMade,
   type BotTeamPress,
   type BotHome,
+  type CatalogModel,
+  type ClawtrateBridge,
   type ConnectionState,
   type CreatedBot,
   type DiscoveryState,
@@ -93,6 +96,12 @@ export const createRefusedWords = (bot: string, said: string) =>
 /** Said there instead while the subscription or model that Create was sent with can't be used. */
 export const choiceGoneWords = (bot: string) =>
   `Couldn't confirm ${bot} was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for ${bot} before you make it again.`;
+/** Said there instead once the model that Create was sent with has another cost than its press showed. */
+export const costChangedWords = (bot: string) =>
+  `Couldn't confirm ${bot} was made, and OpenCode changed what its model costs since. Nothing more was sent. Check your bots for ${bot} before you make it again.`;
+/** Why a Create ended with no bot, or a starter wasn't made, for the same. */
+export const COST_CHANGED =
+  "OpenCode changed what its model costs. Check the model, then try again.";
 /** In short, by the shell once New bot is closed: New bot, opened from there, says the rest. */
 export const choiceGoneAwayWords = (bot: string) =>
   `Couldn't confirm ${bot} was made. Check your bots before you make it again.`;
@@ -139,6 +148,9 @@ export type CreateChoices = {
   account: string;
   provider: string;
   model: string;
+  /** What its press showed the model to cost (`shownCost`); neither where nothing was said of it. */
+  note?: string;
+  startingModelId?: string;
   effort: string | null;
   job?: string;
   /** Ask before changes. */
@@ -150,6 +162,28 @@ export type CreateChoices = {
   /** The card New bot was opened from, on the engine this goes to: a bot's suggestion. */
   proposal?: BotTeamPress;
 };
+
+/** What a press shows of a model's cost: its line, and which model an agent's own pick is now. */
+export const shownCost = (
+  row: CatalogModel | undefined,
+): Pick<CreateChoices, "note" | "startingModelId"> => ({
+  ...(row?.note === undefined ? {} : { note: row.note }),
+  ...(row?.startingModelId === undefined ? {} : { startingModelId: row.startingModelId }),
+});
+
+/**
+ * Whether the model a Create was sent with now costs other than its press showed, under the same id.
+ * Its request was written for the one shown: nothing of it goes by itself any more, and no bot is
+ * made on it without another press.
+ */
+export function costChanged(choices: CreateChoices, accounts: AccountsState): boolean {
+  const models = modelsOf(withModelsOf(accounts, choices.account), choices.provider);
+  const row = models.find((each) => each.id === choices.model);
+  return (
+    row !== undefined &&
+    (row.note !== choices.note || row.startingModelId !== choices.startingModelId)
+  );
+}
 
 /** The Create as it goes: `id`, its own on the engine, is the same for every try. */
 export const createCommand = (choices: CreateChoices, stamp: GatewayStamp, id?: string) => ({
@@ -271,6 +305,7 @@ type TypedBot = {
   permissions?: CreateChoices["permissions"];
   /** First setup's named choice only. The engine still decides whether free models are enabled. */
   firstOpenCodeModel?: string;
+  firstOpenCodeEffort?: string;
 };
 const typedAt = (on: string) => `engine:${on}|new-bot`;
 const typedIn = (draft: unknown): TypedBot => {
@@ -280,12 +315,14 @@ const typedIn = (draft: unknown): TypedBot => {
     request = "",
     permissions,
     firstOpenCodeModel,
+    firstOpenCodeEffort,
   } = (draft ?? {}) as Partial<TypedBot>;
   return {
     name: name === FIRST_BOT_NAME ? "" : name,
     job,
     request,
     ...(typeof firstOpenCodeModel === "string" && firstOpenCodeModel && { firstOpenCodeModel }),
+    ...(typeof firstOpenCodeEffort === "string" && firstOpenCodeEffort && { firstOpenCodeEffort }),
     ...((permissions === "ask" || permissions === "full") && { permissions }),
   };
 };
@@ -294,6 +331,7 @@ const sameTyped = (a: TypedBot, b: TypedBot) =>
   a.job === b.job &&
   a.request === b.request &&
   a.firstOpenCodeModel === b.firstOpenCodeModel &&
+  a.firstOpenCodeEffort === b.firstOpenCodeEffort &&
   (a.permissions ?? NEW_BOT_ASKS) === (b.permissions ?? NEW_BOT_ASKS);
 function readTyped(on: string): (TypedBot & { sent?: unknown }) | null {
   try {
@@ -450,7 +488,8 @@ export function goAgain(
 
 /**
  * Whether the choices a Create was sent with can still be sent: its subscription listed, of the
- * same agent and able to answer, and its model still offered when the agent lists its models.
+ * same agent and able to answer, and its model still offered when the agent lists its models, at
+ * the cost its press showed.
  * When they can't, a try would make a bot that differs from the one pressed for: none goes.
  */
 export function choicesUsable(
@@ -463,7 +502,43 @@ export function choicesUsable(
   if (!account || account.provider !== choices.provider || engineState(account, computer) !== null)
     return false;
   const models = modelsOf(withModelsOf(accounts, choices.account), choices.provider);
-  return models.length === 0 || models.some((each) => each.id === choices.model);
+  return (
+    (models.length === 0 || models.some((each) => each.id === choices.model)) &&
+    !costChanged(choices, accounts)
+  );
+}
+
+/** How often, and how long, a bot still being made is looked at before that waits for a connection. */
+const MAKING_LOOK_MS = 1_000;
+const MAKING_LOOKS = 20;
+
+/**
+ * What became of a Create whose answer was lost and that can't go again as it was pressed
+ * (`costChanged`): the engine is only asked, by the Create's id, and makes nothing. `made`: the bot
+ * it made. `not-made`: it never made one. `later`: not known yet. `never`: this engine can't say.
+ */
+export async function createBecame(
+  bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
+  attempt: CreateAttempt,
+): Promise<{ made: CreatedBot } | "not-made" | "later" | "never"> {
+  const { gatewayId, target } = bridge.getState().connection;
+  if (gatewayId !== attempt.on) return "later";
+  const read = (): Promise<BotMade> =>
+    bridge
+      .invoke({ type: "readBotMade", commandId: attempt.id, stamp: { gatewayId, target } })
+      .catch(() => ({ kind: "unread" }) as const);
+  let became = await read();
+  for (let tries = 0; became.kind === "making" && tries < MAKING_LOOKS; tries += 1) {
+    await new Promise<void>((resolve) => setTimeout(resolve, MAKING_LOOK_MS));
+    became = await read();
+  }
+  if (became.kind === "made") {
+    const { botId } = became;
+    const createdAt = bridge.getState().bots.find((bot) => bot.id === botId)?.createdAt;
+    return { made: { botId, missing: [], ...(createdAt === undefined ? {} : { createdAt }) } };
+  }
+  if (became.kind === "older") return "never";
+  return became.kind === "making" || became.kind === "unread" ? "later" : "not-made";
 }
 
 /**
@@ -597,6 +672,8 @@ export function answeredAway(
   answer: { made: CreatedBot } | { error: unknown },
   now: Pick<ConnectionState, "gatewayId" | "target">,
   alone = false,
+  /** Its model's cost changed since the press: its request waits in the bot's message field. */
+  changed = false,
 ): void {
   // What its last press sent: New bot may have been opened, pressed and closed again since.
   const kept = keptAttempt(tried.on, first);
@@ -605,12 +682,13 @@ export function answeredAway(
   if (createHeld(kept)) return void attemptHeld(kept, first, made);
   if ("made" in answer) {
     const { botId, createdAt } = answer.made;
+    const request = changed ? "" : kept.request;
     const given =
       now.gatewayId === kept.on &&
       madeAway.give({
         bot: { on: kept.on, botId, made: createdAt },
-        ask: firstRequestAsk(botId, kept.request, { gatewayId: kept.on, target: now.target }, kept),
-        draft: unsentDraft(botId, kept.request, typedRequest(kept.typed)),
+        ask: firstRequestAsk(botId, request, { gatewayId: kept.on, target: now.target }, kept),
+        draft: unsentDraft(botId, request, typedRequest(kept.typed) || kept.request),
       });
     if (!given) return void attemptHeld(kept, first, made);
     attemptDone(kept, first);
