@@ -710,6 +710,7 @@ export const RUN: Bound = flagged<Run>()({
   id: ID,
   bound: FLAG,
   state: ENUM,
+  noBrief: FLAG,
   origin: ENUM,
   messageId: ID,
   anchorItemId: ID,

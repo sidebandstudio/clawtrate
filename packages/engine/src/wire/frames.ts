@@ -1855,6 +1855,8 @@ export interface Turn {
   /** The message that started it. */
   messageId: string;
   status: TurnStatus;
+  /** On finished turns and their turn.ended events, only when requested with briefOutcomes. */
+  noBrief?: true;
   canSteer: boolean;
   stopRequested: boolean;
   createdAt: number;

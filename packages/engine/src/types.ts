@@ -416,6 +416,8 @@ export interface StateView
    */
   untoldLines(taskId: string): string[];
   turn(id: string): Turn | undefined;
+  /** Which of these finished turns received a routine brief but posted none. */
+  noBriefTurns(ids: string[]): Set<string>;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
   /** The running turns of the bot's tasks. */

@@ -376,6 +376,7 @@ export function runOf(
     id: turn.id,
     bound: true,
     state: runState(turn, open.length > 0),
+    ...(turn.status === "finished" && turn.noBrief === true && { noBrief: true as const }),
     origin: "gateway",
     messageId: null,
     anchorItemId: turn.messageId,

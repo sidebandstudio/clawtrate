@@ -831,6 +831,7 @@ export const PROJECT: Record<string, Projector> = {
     const ended = editTurn(record, turnId, (turn) => ({
       ...turn,
       status: payload.status as Turn["status"],
+      ...(payload.status === "finished" && payload.noBrief === true && { noBrief: true as const }),
       endedAt: event.occurredAt,
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),

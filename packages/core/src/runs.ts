@@ -558,6 +558,8 @@ export type Run = {
   /** True once the gateway has named this run. */
   bound: boolean;
   state: RunState;
+  /** The engine says this finished run received a routine brief and posted none. */
+  noBrief?: true;
   /** Who started it: this client, another client or the gateway, or only known from history. */
   origin: "local" | "gateway" | "history";
   /** The outgoing message that started it, while it is in the outbox. */
