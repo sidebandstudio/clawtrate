@@ -1766,12 +1766,12 @@ export function NewBot({
             Try again
           </button>
         )}
+        {offered && overCreate(firstNoted)}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
             <p>{unconfirmedLine}</p>
           </Note>
         )}
-        {offered && overCreate(firstNoted)}
         {(firstChoice || offered) && (
           <div className="b-create-pair">
             {asking && !preparing && (
@@ -2163,12 +2163,6 @@ export function NewBot({
       engineWait(cantMake)
     ) : (
       <>
-        {notCreated}
-        {unconfirmed && (
-          <Note tone="warn" testId="create-unconfirmed">
-            <p>{unconfirmedLine}</p>
-          </Note>
-        )}
         {typedRow
           ? overCreate(typedRow, "typed-model-note")
           : overCreate(
@@ -2176,6 +2170,12 @@ export function NewBot({
                 ? modelMenu(offered, provider, draft.model, !!startId).row
                 : undefined,
             )}
+        {notCreated}
+        {unconfirmed && (
+          <Note tone="warn" testId="create-unconfirmed">
+            <p>{unconfirmedLine}</p>
+          </Note>
+        )}
         {/* One row, so a typed request moves nothing above it: Create beside Create and ask. */}
         <div className="b-create-pair">
           {asking && !preparing && (
