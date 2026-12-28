@@ -48,7 +48,7 @@ import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
-import { railTaskTitle } from "../rail-task-title.ts";
+import { railTaskTitles } from "../rail-task-title.ts";
 import {
   CLAWTRATE_HELP,
   sectionNameOn,
@@ -524,11 +524,12 @@ export function SearchPalette({
   const taskByKey = useMemo(
     () =>
       new Map(
-        Object.values(state.tasksByBot).flatMap((list) =>
-          list.map((t) => [t.key, { ...t, title: railTaskTitle(t) }]),
-        ),
+        Object.values(state.tasksByBot).flatMap((list) => {
+          const titleOf = railTaskTitles(list, state.bots, state.botTeams);
+          return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+        }),
       ),
-    [state.tasksByBot],
+    [state.tasksByBot, state.bots, state.botTeams],
   );
   // Bots and task titles only of the bots the sidebar lists (F-562); a message found in a task of
   // a bot out of view still opens it.
@@ -541,8 +542,8 @@ export function SearchPalette({
     () =>
       Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept))
         .flat()
-        .map((task) => ({ ...task, title: railTaskTitle(task) })),
-    [allBots, tasksByBot, showGatewayBot, kept],
+        .map((task) => taskByKey.get(task.key) ?? task),
+    [allBots, tasksByBot, showGatewayBot, kept, taskByKey],
   );
   const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
   // A task's link, as its rail row carries it: on the gateway the task list was read from.

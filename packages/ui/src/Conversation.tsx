@@ -111,6 +111,7 @@ import { placeOnce, type UnsentDraft } from "./bots/first-request-window.ts";
 import { endForm } from "./bots/bot-forms.ts";
 import { requestOver } from "./bots/request-kept.ts";
 import { useWithRequest } from "./bots/request-shown.ts";
+import { railTaskTitles } from "./rail-task-title.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
 import { namesHomes } from "./computer-title.ts";
 import { TitleHome } from "./TitleHome.tsx";
@@ -3107,6 +3108,10 @@ export function Conversation({
     (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
     shallowEqual,
   );
+  const teamTitle = useMemo(
+    () => team && task && railTaskTitles(tasksByBot[task.botId] ?? [], bots, botTeams)(task),
+    [team, task, tasksByBot, bots, botTeams],
+  );
   const needs =
     bot &&
     needsYouOf(
@@ -3729,6 +3734,7 @@ export function Conversation({
           <TeamHeading
             key={task!.key}
             team={team}
+            name={teamTitle ?? team.name}
             chat={task!.teamChat!}
             lead={bot}
             machine={onHome}

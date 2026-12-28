@@ -24,6 +24,7 @@ import {
   PLAY_BOTS,
   showScene,
   TASK,
+  TEAM,
   taskIdOf,
   TeamPlay,
   type ShowOptions,
@@ -170,6 +171,18 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`an earlier team chat ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#6796: a named team's chat has the same heading and sidebar label", async ({ page }) => {
+      await open(page, "closing");
+      const heading = page.getByTestId("team-heading");
+      await expect(heading.locator(".title-pill-name")).toHaveText(TEAM);
+      await expect(heading).toHaveAccessibleName(`${TEAM}, Pip leads. Who can see this?`);
+      await showList(page);
+      const row = page.locator(`[data-testid="task"][data-key="${TASK}"]`);
+      await expect(row).toHaveAccessibleName(TEAM);
+      await expect(row.locator(".task-title")).toHaveText(TEAM);
+      await pictureOnly(page).toHaveScreenshot(`bot-team-name-dark-${size.name}.png`);
+    });
+
     test("#6676: after a swap the shortcut and sidebar keep each chat's history and draft separate", async ({
       page,
     }) => {
@@ -227,10 +240,16 @@ for (const size of [WIDE, PHONE]) {
       await showList(page);
       const row = (name: string) =>
         page.getByTestId("task").and(page.getByRole("button", { name, exact: true }));
-      for (const name of ["Pip, Otto and Marlow", "Pip, Reed and Marlow"]) {
+      const oldName = `${TEAM} · Pip, Otto and Marlow`;
+      const newName = `${TEAM} · Pip, Reed and Marlow`;
+      const heading = page.getByTestId("team-heading");
+      for (const name of [oldName, newName]) {
         await expect(row(name).locator(".task-title")).toHaveText(name);
       }
-      await row("Pip, Otto and Marlow").click();
+      await pictureOnly(page).toHaveScreenshot(`bot-team-names-dark-${size.name}.png`);
+      await row(oldName).click();
+      await expect(heading.locator(".title-pill-name")).toHaveText(oldName);
+      await expect(heading).toHaveAccessibleName(`${oldName}, Pip leads. Who can see this?`);
       await expect(chat(page)).toContainText("Is 14 Willow Lane worth a tour?");
       await expect(box(page)).toHaveValue(earlier);
       await expect(prompt).toBeInViewport();
@@ -238,6 +257,8 @@ for (const size of [WIDE, PHONE]) {
       await expect(go).toBeInViewport();
       await pictureOnly(page).toHaveScreenshot(`bot-team-earlier-dark-${size.name}.png`);
       await go.click();
+      await expect(heading.locator(".title-pill-name")).toHaveText(newName);
+      await expect(heading).toHaveAccessibleName(`${newName}, Pip leads. Who can see this?`);
       await expect(box(page)).toHaveValue(current);
       await expect(prompt).toHaveCount(0);
       // A draft can also be all an earlier chat has.
@@ -248,6 +269,12 @@ for (const size of [WIDE, PHONE]) {
       await expect(box(page)).toHaveValue(earlier);
       await expect(prompt).toHaveCount(0);
       expect(await sent(page, "sendMessage")).toEqual([]);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await palette.getByRole("combobox", { name: "Search" }).fill(TEAM);
+      for (const name of [oldName, newName]) {
+        await expect(palette.getByRole("option").filter({ hasText: name })).toBeVisible();
+      }
     });
   });
 }

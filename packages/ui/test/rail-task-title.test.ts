@@ -1,4 +1,4 @@
-// What the sidebar calls a bot team's chats: by who is in each, as it began.
+// The chosen name, and who was in each chat when it began.
 import type { Bot, BotTeam, Task, TeamChat } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
@@ -27,9 +27,15 @@ const chat = (
 const names = (tasks: Task[], teams: BotTeam[] | undefined = [team], known = bots) =>
   tasks.map(railTaskTitles(tasks, known, teams));
 
-it("#6675: a team chat is named after the bots in it, its lead first, also with only one", () => {
-  expect(names([chat("a", ["lark", "moss"])])).toEqual(["Lark and Moss"]);
-  expect(names([chat("a", ["lark", "moss", "reed"])])).toEqual(["Lark, Moss and Reed"]);
+it("#6796: a single chat keeps its team name, including on another computer", () => {
+  expect(names([chat("a", ["lark", "moss"])])).toEqual(["Parcel"]);
+  expect(names([chat("a", ["lark", "moss"])], [])).toEqual(["Parcel"]);
+});
+
+it("#6675: a chat without a name lists its bots, lead first", () => {
+  const unnamed = (ids: string[]) => names([chat("a", ids, { title: "" })], []);
+  expect(unnamed(["lark", "moss"])).toEqual(["Lark and Moss"]);
+  expect(unnamed(["lark", "moss", "reed"])).toEqual(["Lark, Moss and Reed"]);
   // Main and any other task keep their names.
   expect(names([{ title: "", isMain: true } as Task, { title: "Boxes" } as Task])).toEqual([
     "Main",
@@ -39,39 +45,40 @@ it("#6675: a team chat is named after the bots in it, its lead first, also with 
 
 it("#6675: where chats of a team differ comes before a full row cuts the name", () => {
   const swapped = [chat("a", ["lark", "moss", "reed"]), chat("b", ["lark", "moss", "wren"])];
-  expect(names(swapped)).toEqual(["Lark, Reed and Moss", "Lark, Wren and Moss"]);
+  expect(names(swapped)).toEqual(["Parcel · Lark, Reed and Moss", "Parcel · Lark, Wren and Moss"]);
 });
 
 it("#6675: chats with the same bots say what else tells them apart", () => {
   const pair = ["lark", "moss"];
   expect(names([chat("a", pair, { route: "lead" }), chat("b", pair)])).toEqual([
-    "Through the lead · Lark and Moss",
-    "Team chat · Lark and Moss",
+    "Parcel · Through the lead · Lark and Moss",
+    "Parcel · Team chat · Lark and Moss",
   ]);
   const other = chat("b", pair, { title: "Returns", teamId: "returns" });
   const teams = [team, { ...team, id: "returns", name: "Returns" }];
-  expect(names([chat("a", pair), other], teams)).toEqual([
-    "Parcel · Lark and Moss",
-    "Returns · Lark and Moss",
-  ]);
+  expect(names([chat("a", pair), other], teams)).toEqual(["Parcel", "Returns"]);
 });
 
 it("#6675: a name the person gave a team chat stays, and a renamed team's chats still differ", () => {
   const mine = chat("a", ["lark", "moss"], { title: "Friday count" });
-  expect(names([mine, chat("b", ["lark", "reed"])])).toEqual(["Friday count", "Lark and Reed"]);
+  expect(names([mine, chat("b", ["lark", "reed"])])).toEqual(["Friday count", "Parcel"]);
   // Both began under the team's earlier name.
   const both = [chat("a", ["lark", "moss"]), chat("b", ["lark", "reed"])];
-  expect(names(both, [{ ...team, name: "Orders" }])).toEqual(["Lark and Moss", "Lark and Reed"]);
+  expect(names(both, [{ ...team, name: "Orders" }])).toEqual([
+    "Orders · Lark and Moss",
+    "Orders · Lark and Reed",
+  ]);
 });
 
 it("#6675: a bot the app has no name for is counted, never called by its id", () => {
   const known = bots.slice(0, 1);
-  expect(names([chat("a", ["lark", "moss"])], [team], known)).toEqual(["Lark and another bot"]);
-  expect(names([chat("a", ["lark", "moss", "reed"])], [team], known)).toEqual([
-    "Lark and 2 other bots",
-  ]);
-  const kept = { ...team, members: [{ botId: "moss", role: "", removed: "Moss" }] } as BotTeam;
-  expect(names([chat("a", ["lark", "moss"])], [kept], known)).toEqual(["Lark and Moss"]);
+  const unnamed = { ...team, name: "" };
+  const pair = chat("a", ["lark", "moss"], { title: "" });
+  const three = chat("a", ["lark", "moss", "reed"], { title: "" });
+  expect(names([pair], [unnamed], known)).toEqual(["Lark and another bot"]);
+  expect(names([three], [unnamed], known)).toEqual(["Lark and 2 other bots"]);
+  const kept = { ...unnamed, members: [{ botId: "moss", role: "", removed: "Moss" }] } as BotTeam;
+  expect(names([pair], [kept], known)).toEqual(["Lark and Moss"]);
 });
 
 /** Lark's team with Moss, its chat, then the chat it has once Reed took Moss's place. */
@@ -95,7 +102,7 @@ async function swapped(me: Peer) {
   return { lark: lark!, earlier: earlier.key, now: now.key };
 }
 
-it("#6675: after a swap each row says who it reaches, by sight and to a screen reader, also once a reply moves it", async () => {
+it("#6796: after a swap each row says who it reaches, by sight and to a screen reader, also once a reply moves it", async () => {
   const { address, clock } = await engine([[{ type: "say", pieces: ["Counted."] }]]);
   const me = await peer(address);
   const { lark, earlier, now } = await swapped(me);
@@ -111,12 +118,11 @@ it("#6675: after a swap each row says who it reaches, by sight and to a screen r
       ]);
   const said = () => new Map(rows().map(([key, label, title]) => [key, [label, title]]));
   expect(rows().map(([key]) => key)).toEqual([now, earlier]);
-  expect(said()).toEqual(
-    new Map([
-      [now, ["Lark and Reed", "Lark and Reed"]],
-      [earlier, ["Lark and Moss", "Lark and Moss"]],
-    ]),
-  );
+  const expected = new Map([
+    [now, ["Parcel · Lark and Reed", "Parcel · Lark and Reed"]],
+    [earlier, ["Parcel · Lark and Moss", "Parcel · Lark and Moss"]],
+  ]);
+  expect(said()).toEqual(expected);
   clock.advance(1_000);
   await me.apply({ type: "openSession", key: earlier });
   await until(me.client, (state) => state.transcripts[earlier]?.status === "ready");
@@ -125,7 +131,6 @@ it("#6675: after a swap each row says who it reaches, by sight and to a screen r
     ...{ mode: "auto", attachmentIds: [] },
   });
   await waitUntil(() => rows()[0]![0] === earlier, "the reply to move its row");
-  expect(said().get(earlier)![1]).toBe("Lark and Moss");
-  expect(said().get(now)![1]).toBe("Lark and Reed");
+  expect(said()).toEqual(expected);
   await act(async () => tree.unmount());
 });
