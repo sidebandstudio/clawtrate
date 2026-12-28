@@ -684,6 +684,8 @@ export interface MessageReply {
 export interface AnsweredRequest {
   turnId: string;
   requestId: string;
+  /** The single final message of a finished turn that took this answer. */
+  replyId?: string;
 }
 
 /** How much of the message it answers a reply keeps. */

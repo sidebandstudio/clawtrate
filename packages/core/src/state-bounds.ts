@@ -1478,7 +1478,7 @@ const item = flagged<TranscriptItem>()({
     yours: FLAG,
   }),
   followsCall: ID,
-  answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
+  answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS), replyId: ID }),
   callId: ID,
   heardUpTo: NUMBER,
   progress: FLAG,

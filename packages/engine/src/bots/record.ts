@@ -1313,13 +1313,13 @@ function newOn(state: StateView, { events, effects }: Exclude<Decision, { refuse
   const starts: { agent: unknown; model?: string | null }[] = [];
   const goes = events.find((event) => event.kind === "bot.relocated")?.payload;
   for (const { kind, payload } of events) {
+    // Work on another computer runs on that computer's agents, a copy made there too.
     if (kind === "bot.reserved") {
-      const { agent, model } = payload.bot as Bot;
-      starts.push({ agent, model });
+      const { id, agent, model } = payload.bot as Bot;
+      if (goes?.botId !== id || goes.worksOn === null) starts.push({ agent, model });
     }
     if (kind !== "bot.set") continue;
     const row = state.bot(String(payload.botId));
-    // Work on another computer runs on that computer's agents.
     if (row === undefined || (goes ?? row).worksOn !== null) continue;
     const set = payload.set as Payload;
     const agent = set.agent ?? row.agent;

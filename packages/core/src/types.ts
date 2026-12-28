@@ -1469,6 +1469,8 @@ export type AnsweredQuestion = {
   /** The question card's id (`QuestionCard.id`). */
   id: string;
   question: string;
+  /** Only when the engine identified one final reply to this answer. */
+  replyId?: string;
 };
 
 /**
