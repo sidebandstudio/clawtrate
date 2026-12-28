@@ -2373,6 +2373,11 @@ describe("#3617: what each role may ask for", () => {
       ...Object.keys(CALL_SCOPES).filter((kind) => kind.startsWith("serviceLinks.")),
     ];
     const members = [
+      "app.write",
+      "app.undo",
+      "app.values.set",
+      "app.opened",
+      "app.pin",
       "task.create",
       "message.send",
       "message.settle",
@@ -2424,6 +2429,13 @@ describe("#3617: what each role may ask for", () => {
       "device.owner.drop",
     ];
     const everyone = [
+      "app.get",
+      "app.source",
+      "app.records",
+      "app.changes",
+      "app.activity",
+      "app.export",
+      "apps.removed",
       "bot.files",
       "bot.file",
       "bot.memory",
