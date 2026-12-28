@@ -511,6 +511,8 @@ describe("#6634: a bot makes an app", () => {
   it("#6634: make_app checks it, makes it and shows it once, as the app", async () => {
     const e = await tools();
     const run = e.asked();
+    expect((await e.call(run, listApps, {})).title).toBeUndefined();
+    expect((await e.call(run, listApps, { making: true })).title).toBe("App guide");
     const made = await e.call(run, makeApp, WORKOUT);
     expect(made).toMatchObject({ title: "Workout tracker", png: "iVBORw0KGgo=" });
     const [app] = e.record.view((state) => state.appsFor("pip"));

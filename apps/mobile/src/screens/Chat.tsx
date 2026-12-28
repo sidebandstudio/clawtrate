@@ -1562,6 +1562,7 @@ export function Chat({
     createLast<{
       connected: boolean;
       closed: boolean;
+      engine: boolean;
       canApprove: boolean;
       current: boolean;
       quick: ReadonlySet<string>;
@@ -1581,6 +1582,7 @@ export function Chat({
     () => ({
       connected: online,
       closed: state.connection.status === "disconnected",
+      engine: state.connection.engine === true,
       canApprove: state.connection.engine === true && state.connection.canApprove,
       current,
       quick,
