@@ -894,6 +894,8 @@ export type Task = {
    * ahead there without asking. Present only on a connection that may change Mac access.
    */
   mayUseMac?: true;
+  /** On the engine, when it was made. Present only with `mayUseMac`, to tell tasks of one title apart. */
+  createdAt?: number;
   /**
    * On the engine, with a team, to a Member: the chat isn't theirs to rename, pin, archive, bring
    * back or give another model.

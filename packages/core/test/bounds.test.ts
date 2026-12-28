@@ -359,6 +359,12 @@ it("#6585: a waiting request keeps the call of its kind and its title whole", ()
   }
 });
 
+it("#6661: when a chat with that yes was made is kept", () => {
+  const chat = { mayUseMac: true, createdAt: 1_766_900_000_000 };
+  const state = { tasksByBot: { ada: [chat] } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada?.[0]).toEqual(chat);
+});
+
 it("#4657: a chat's own yes to the Mac is kept", () => {
   const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);

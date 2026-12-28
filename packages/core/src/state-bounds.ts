@@ -2063,6 +2063,7 @@ const task = flagged<Task>()({
   loadsTools: FLAG,
   usesMac: FLAG,
   mayUseMac: FLAG,
+  createdAt: NUMBER,
   cantChange: FLAG,
   cantDelete: FLAG,
   cantWrite: FLAG,
