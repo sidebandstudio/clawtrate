@@ -614,6 +614,21 @@ export const endedPartway = (run: BringRun): boolean =>
   run.bots.some(({ source }) => endingOf(run, source) !== "here");
 
 /**
+ * What Finish brings of a run that ended partway: the bots not whole here, one it began marked as
+ * already here. Null with none, or when the result doesn't say how each of them stands.
+ */
+export function unfinishedOf(run: BringRun): BringRun["bots"] | null {
+  const rest: BringRun["bots"] = [];
+  for (const bot of run.bots) {
+    const end = endingOf(run, bot.source);
+    if (end === "unknown") return null;
+    if (end === "not-brought") rest.push(bot);
+    if (end === "incomplete") rest.push({ ...bot, before: true });
+  }
+  return endedPartway(run) && rest.length > 0 ? rest : null;
+}
+
+/**
  * What the notice says when a run ended with its sheet closed: how many came, and what stayed
  * behind; or that it stopped partway, offering Try again. Nothing after Stop, the person's own.
  */
@@ -1350,6 +1365,24 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       bots: was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
     });
   }, [bridge, startAgain]);
+  /**
+   * Brings the bots a stopped run left unfinished, as a new run. False, with nothing started, when
+   * the result can't say which those are, or one of them can't start on exactly what was chosen.
+   */
+  const finish = useCallback((): boolean => {
+    const was = held.current;
+    const state = bridge.getState();
+    const on = engineOf(state.connection);
+    const rest = was === null || on === null || on !== was.on ? null : unfinishedOf(was);
+    if (was === null || rest === null) return false;
+    const rows = startRows(state.engineAgents ?? [], state);
+    const same = rest.every(
+      (bot) =>
+        bot.before || standingOf({ ...bot, free: bot.free ?? false }, rows, true) === "ready",
+    );
+    if (same) start(was.home, was.product, rest, was.path);
+    return same;
+  }, [bridge, start]);
   useEffect(() => {
     // The bringing over has ended: an Undo that waited for it goes now.
     const waiting = undoAfter.current;
@@ -1561,6 +1594,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     undo,
     clear,
     retry,
+    finish,
     /** The starts whose outcome is unknown, on the engine the app is on now: each one's notice. */
     starts: shownStarts,
     prevent,

@@ -134,6 +134,8 @@ async function open(run: BringRun | null, first = found([CORAL, DAHLIA])) {
           calls.push("clear");
         },
         retry: () => void calls.push("retry"),
+        // The result can't say every bot in the checks that press it (`bring-mixed-free` runs the rest).
+        finish: () => false,
       } as unknown as BringOver,
       agents: [CODEX],
       running: undefined,
@@ -186,28 +188,26 @@ async function open(run: BringRun | null, first = found([CORAL, DAHLIA])) {
 }
 
 describe("a run that ended before it finished every bot", () => {
-  it("#6481: names the bot that may be incomplete and the one not brought over, never 2 bots are here", async () => {
+  it("#6481: names the bot that is not complete and the one not brought over, never 2 bots are here", async () => {
     const sheet = await open(
       ended([landed(CORAL), under(DAHLIA), never(FERN)], { bots: [CORAL, DAHLIA, FERN] }),
     );
     expect(sheet.title()).toBe("Stopped partway");
     expect(sheet.rows()).toEqual([
       ["Coral", "1 chat · 1 routine, paused · 1 skill", "Open"],
-      ["Dahlia", "1 routine, paused · may be incomplete", "Open"],
+      ["Dahlia", "1 routine, paused · not complete yet", "Open"],
       ["Fern", "Not brought over yet"],
     ]);
-    expect(sheet.says()).toContain(
-      "Check Hermes again to see what's left and bring it over. Nothing already here is copied twice.",
-    );
+    expect(sheet.says()).toContain("Finish brings the rest. Nothing already here is copied twice.");
     // One filled button, and Undo stays.
-    expect(sheet.primary()).toEqual(["Check again"]);
-    expect(sheet.buttons()).toEqual(["Open", "Open", "Undo", "Done", "Check again"]);
+    expect(sheet.primary()).toEqual(["Finish"]);
+    expect(sheet.buttons()).toEqual(["Open", "Open", "Undo", "Done", "Finish"]);
   });
 
   it("#6481: says no bots came over only when the engine says so of each", async () => {
     const none = await open(ended([never(CORAL), never(DAHLIA)]));
     expect(none.title()).toBe("No bots came over");
-    expect(none.primary()).toEqual(["Check again"]);
+    expect(none.primary()).toEqual(["Finish"]);
     expect(none.buttons()).not.toContain("Undo");
     await act(() => tree!.unmount());
 
@@ -219,6 +219,10 @@ describe("a run that ended before it finished every bot", () => {
       ["Dahlia", "Couldn't confirm it came over"],
     ]);
     expect(lost.says().join()).not.toContain("No bots");
+    expect(lost.primary()).toEqual(["Check again"]);
+    expect(lost.says()).toContain(
+      "Check Hermes again to see what's left and bring it over. Nothing already here is copied twice.",
+    );
   });
 
   it("#6481: shows a run whose end alone was lost, or stopped after its last bot, as done", async () => {
@@ -227,7 +231,7 @@ describe("a run that ended before it finished every bot", () => {
     const sheet = await open(run);
     expect(sheet.title()).toBe("2 bots are here");
     expect(sheet.primary()).toEqual(["Done"]);
-    expect(sheet.says().join()).not.toMatch(/may be incomplete/i);
+    expect(sheet.says().join()).not.toMatch(/not complete yet/i);
     expect(noticeOf(run)).toEqual({ text: "2 bots are here from Hermes.", partway: false });
   });
 
@@ -249,12 +253,12 @@ describe("a run that ended before it finished every bot", () => {
     );
     expect(sheet.title()).toBe("Undo stopped");
     expect(sheet.primary()).toEqual(["Done"]);
-    expect(sheet.says().join()).not.toMatch(/may be incomplete/i);
+    expect(sheet.says().join()).not.toMatch(/not complete yet/i);
   });
 
   it("#6481: Check again reads the source again, then offers what is left of it and starts nothing itself", async () => {
     const old = found([CORAL, DAHLIA]);
-    const sheet = await open(ended([landed(CORAL), under(DAHLIA)]), old);
+    const sheet = await open(ended([landed(CORAL)]), old);
     await sheet.press("Check again");
     expect(sheet.calls).toEqual(["clear", "look again"]);
     // The list read before the run is never chosen from: it waits for the new one.
@@ -273,7 +277,7 @@ describe("a run that ended before it finished every bot", () => {
     expect(sheet.title()).toBe("From Hermes");
     expect(sheet.ticked()).toEqual([false, true]);
     expect(sheet.says()).toContain("Already here · nothing new");
-    expect(sheet.says()).toContain("Already here · may be incomplete");
+    expect(sheet.says()).toContain("Already here · not complete yet");
     expect(sheet.calls).toEqual(["clear", "look again"]);
     await sheet.press("Bring over what's new");
     expect(sheet.calls.at(-1)).toBe(`start ${HOME} Dahlia`);
@@ -281,7 +285,7 @@ describe("a run that ended before it finished every bot", () => {
 
   it("#6481: after a failed recheck the old source row asks again without resetting choices", async () => {
     const old = found([CORAL, DAHLIA]);
-    const sheet = await open(ended([never(CORAL)], { bots: [CORAL] }), old);
+    const sheet = await open(ended([], { bots: [CORAL] }), old);
     await sheet.press("Check again");
     await sheet.draw(old);
     await sheet.press("Bring over");
@@ -298,14 +302,14 @@ describe("a run that ended before it finished every bot", () => {
       new: { files: 0, skills: 0, chats: 0, schedules: 0 },
     });
     expect(tickedAtFirst(bot)).toBe(true);
-    expect(chooseLine(bot, true)).toBe("Already here · may be incomplete");
+    expect(chooseLine(bot, true)).toBe("Already here · not complete yet");
     const more = { ...bot, new: { ...bot.new!, chats: 2 } };
-    expect(chooseLine(more, true)).toBe("Already here · 2 new chats · may be incomplete");
+    expect(chooseLine(more, true)).toBe("Already here · 2 new chats · not complete yet");
   });
 
-  it("#6481: the notice says how many may be incomplete, or that it couldn't be confirmed", () => {
+  it("#6481: the notice says how many are not complete, or that it couldn't be confirmed", () => {
     expect(noticeOf(ended([landed(CORAL), under(DAHLIA)]))).toEqual({
-      text: "Bringing bots over stopped partway. 2 of 2 are here. 1 may be incomplete.",
+      text: "Bringing bots over stopped partway. 2 of 2 are here. 1 isn't complete yet.",
       partway: true,
     });
     expect(noticeOf(ended([]))).toEqual({
@@ -313,5 +317,47 @@ describe("a run that ended before it finished every bot", () => {
       partway: true,
     });
     expect(noticeOf(ended([landed(CORAL), under(DAHLIA)], { stopped: true }))).toBeNull();
+  });
+});
+
+describe("what came of a bot already here", () => {
+  const before = (name: string) =>
+    listed(name, { before: true, botId: `${name.toLowerCase()}-1`, chats: 9 });
+  const lines = async (came: Result["came"][]) => {
+    const bots = came.map((_, at) => before(["Coral", "Dahlia", "Fern", "Moss"][at]!));
+    const results = bots.map((bot, at) => landed(bot, { came: came[at]!, paused: 0 }));
+    const sheet = await open(
+      ended(results, { bots, result: { id: "i1", status: "done", bots: results } }),
+    );
+    return sheet.rows().map(([, line]) => line);
+  };
+
+  it("#6444: says how many new messages came for each bot brought before, or Nothing new", async () => {
+    expect(
+      await lines([
+        { messages: 12, workItems: 3 },
+        { chats: 1, messages: 1, skills: 2 },
+        {},
+        { messages: 0 },
+      ]),
+    ).toEqual([
+      "12 new messages",
+      "1 chat · 1 new message · 2 skills",
+      "Nothing new",
+      "Nothing new",
+    ]);
+  });
+
+  it("#6444: never says Nothing new when only its notes changed", async () => {
+    expect(await lines([{ filesUpdated: 1 }, { files: 2 }])).toEqual(["Updated", "Updated"]);
+  });
+
+  it("#6444: a new bot's line counts no messages, and one cut short never says Nothing new", async () => {
+    const run = ended([
+      landed(CORAL, { came: { chats: 1, messages: 40 }, paused: 0 }),
+      landed(before("Dahlia"), { came: {}, paused: 0, unfinished: true }),
+    ]);
+    const sheet = await open({ ...run, bots: [run.bots[0]!, { ...run.bots[1]!, before: true }] });
+    expect(sheet.rows().map(([, line]) => line)).toEqual(["1 chat", "Not complete yet"]);
   });
 });

@@ -602,7 +602,9 @@ describe("Try again after a bringing over stopped partway", () => {
 
 // Drive the real run through the sheet. Each press stops before the last bot and the
 // next preview can change independently of the choices sent to the engine.
-async function interrupted(first: Now, product: "openclaw" | "hermes" = "openclaw") {
+// `tells`: the result has every chosen bot, so Finish is offered. An older engine leaves out the
+// ones it never reached, and Check again is.
+async function interrupted(first: Now, product: "openclaw" | "hermes" = "openclaw", tells = false) {
   const at = host(first);
   const home = `${product}-0123456789abcdef`;
   const bot = (name: string) => ({
@@ -620,6 +622,7 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
   const fern = bot("Fern");
   let bots: ImportBotPreview[] = [pebble, scout, fern];
   const starts: Extract<BridgeCommand, { type: "importStart" }>[] = [];
+  const undos: unknown[] = [];
   at.invoke.mockImplementation(async (command) => {
     if (command.type === "importStart") {
       starts.push(command);
@@ -629,14 +632,30 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       return {
         id: command.importId,
         status: "stopped",
-        bots: starts.at(-1)!.bots.map((source) => ({
-          source,
-          botId: source === pebble.source ? "pebble" : null,
-          ...(starts.length === 2 && source === pebble.source ? {} : { unfinished: true }),
-          came: {},
-          left: {},
-        })),
+        bots: starts
+          .at(-1)!
+          .bots.filter((source) => tells || source === pebble.source)
+          .map((source) => {
+            const second = starts.length === 2;
+            const here =
+              source === pebble.source
+                ? "pebble"
+                : tells && second && source === scout.source
+                  ? "scout"
+                  : null;
+            return {
+              source,
+              botId: here,
+              ...(second && here !== null ? {} : { unfinished: true }),
+              came: {},
+              left: {},
+            };
+          }),
       };
+    if (command.type === "importUndo") {
+      undos.push([command.importId, command.sources]);
+      return { removed: 1, notRemoved: 0 };
+    }
     throw new Error(command.type);
   });
   let opening = 0;
@@ -657,7 +676,14 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
   const draw = () =>
     createElement(BridgeProvider, { bridge: at.bridge, children: createElement(Hold) });
   await act(() => {
-    tree = create(draw());
+    // The sources, which Undo goes back to, measure their rows.
+    tree = create(draw(), {
+      createNodeMock: () => ({
+        removeAttribute() {},
+        setAttribute() {},
+        querySelector: () => null,
+      }),
+    });
   });
   const all = (type: string) => tree!.root.findAll((node) => node.type === type);
   const button = (name: RegExp) => all("button").find((node) => name.test(text(node)))!;
@@ -672,6 +698,7 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
     scout,
     fern,
     starts,
+    undos,
     review: () => {
       bots = [
         fern,
@@ -687,6 +714,9 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       ];
       return click(/^Check again$/);
     },
+    finish: () => click(/^Finish$/),
+    undo: () => click(/^Undo$/),
+    offers: (name: string) => all("button").some((node) => text(node) === name),
     reopen: () =>
       act(() => {
         opening++;
@@ -836,5 +866,68 @@ it("#6481: a recovery press cannot carry choices to another engine before the ne
   await at.review();
   at.set(paid({ connection: { ...OWNER, gatewayId: "engine-2" } }));
   await at.submit();
+  expect(at.starts).toHaveLength(1);
+});
+
+describe.each(["openclaw", "hermes"] as const)("Finish from %s", (product) => {
+  const both = paid({ engineAgents: [row("codex", "ready"), row("claude", "ready")] });
+
+  it("#6444: Finish brings the bots that aren't complete, on what was chosen, as a new run", async () => {
+    const at = await interrupted(both, product, true);
+    await at.choose("Scout", "claude");
+    await at.submit();
+    expect([at.offers("Finish"), at.offers("Check again")]).toEqual([true, false]);
+    await at.finish();
+    expect(at.starts[1]).toMatchObject({
+      bots: [at.pebble.source, at.scout.source, at.fern.source],
+      agent: {
+        [at.pebble.source]: "codex",
+        [at.scout.source]: "claude",
+        [at.fern.source]: "codex",
+      },
+    });
+    // Pebble and Scout are whole now, so the next one leaves them alone.
+    await at.finish();
+    expect(at.starts).toHaveLength(3);
+    expect(at.starts[2]?.bots).toEqual([at.fern.source]);
+  });
+
+  it("#6444: Undo after Finish removes only the bot that run made, never one here before it", async () => {
+    const at = await interrupted(both, product, true);
+    await at.submit();
+    await at.finish();
+    await at.undo();
+    expect(at.undos).toEqual([["2", [at.scout.source]]]);
+  });
+
+  it("#6444: Finish starts nothing when an agent chosen for a bot is gone, and lets the person choose", async () => {
+    const at = await interrupted(both, product, true);
+    await at.choose("Scout", "claude");
+    await at.submit();
+    at.set(paid({ engineAgents: [row("codex", "ready")] }));
+    await at.finish();
+    expect(at.starts).toHaveLength(1);
+    expect(at.offers("Finish")).toBe(false);
+  });
+
+  it("#6444: an engine that can't tell every bot is offered Check again, never Finish", async () => {
+    const at = await interrupted(both, product);
+    await at.submit();
+    expect([at.offers("Finish"), at.offers("Check again")]).toEqual([false, true]);
+  });
+});
+
+it("#6444: Finish never starts a free model on terms that changed since the press", async () => {
+  const at = await interrupted(free({ ...ON, engineAgents: BESIDE_CLAUDE }), "openclaw", true);
+  await at.choose("Scout", "opencode");
+  await at.submit();
+  at.set(
+    free({
+      ...ON,
+      engineAgents: BESIDE_CLAUDE,
+      accounts: { models: models("free", { note: "New terms" }) },
+    }),
+  );
+  await at.finish();
   expect(at.starts).toHaveLength(1);
 });

@@ -137,6 +137,30 @@ const PARTWAY: ImportResult = {
     })),
   ],
 };
+/** PARTWAY from an older engine, which leaves out the bots it never reached. */
+const PARTWAY_OLDER: ImportResult = { ...PARTWAY, bots: PARTWAY.bots.slice(0, 2) };
+/** What Finish brought after PARTWAY: messages for the bot already here, and the other two. */
+const FINISHED: ImportResult = {
+  id: "i2",
+  status: "done",
+  bots: [
+    {
+      source: FOUR[1]!.source,
+      botId: "juniper",
+      came: { chats: 17, messages: 240, skills: 2 },
+      left: {},
+      paused: 1,
+    },
+    { source: FOUR[2]!.source, botId: "marlow", came: { chats: 9 }, left: {}, paused: 0 },
+    {
+      source: FOUR[3]!.source,
+      botId: "pip",
+      came: { schedules: 2, skills: 1 },
+      left: {},
+      paused: 2,
+    },
+  ],
+};
 /** The same source read again after PARTWAY. */
 const LEFT_TO_BRING = [
   bot("Otto", { before: true, new: { files: 0, skills: 0, chats: 0, schedules: 0 } }),
@@ -775,11 +799,11 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("stop-unsure"));
       });
 
-      test("#6481: stopped partway, the bot that may be incomplete and those not brought over; Check again ticks what's left", async ({
+      test("#6481: stopped partway, the bot that isn't complete and those that couldn't be confirmed; Check again ticks what's left", async ({
         page,
       }) => {
         const opened = await bringing(page, theme);
-        await answers(page, { importResult: PARTWAY });
+        await answers(page, { importResult: PARTWAY_OLDER });
         await running(page, null);
         await expect(opened.getByRole("heading", { name: "Stopped partway" })).toBeVisible();
         await expect(opened).not.toContainText("are here");
@@ -793,6 +817,32 @@ for (const theme of ["dark", "light"] as const) {
         for (const at of [1, 2, 3])
           await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
         await picture(page, name("stopped-partway-checked"));
+      });
+
+      test("#6444: Finish brings the bots that aren't complete, and says how many new messages came", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: PARTWAY });
+        await running(page, null);
+        await expect(opened.getByTestId("bring-here").nth(1)).toContainText("not complete yet");
+        await expect(opened.getByTestId("bring-missing")).toHaveCount(2);
+        await expect(opened.getByRole("button", { name: "Check again" })).toHaveCount(0);
+        await picture(page, name("not-complete"));
+
+        await answers(page, {
+          importStart: { importId: "i2" },
+          importResult: { ...PARTWAY, id: "i2", status: "running", bots: [] },
+        });
+        await opened.getByRole("button", { name: "Finish" }).click();
+        await running(page, { ...RUNNING, id: "i2", bots: { done: 0, total: 3 } });
+        await expect(opened.getByRole("heading", { name: "Bringing 3 bots over" })).toBeVisible();
+        await answers(page, { importResult: FINISHED });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "3 bots are here" })).toBeVisible();
+        await expect(opened.getByTestId("bring-here").first()).toContainText("240 new messages");
+        await expect(opened.getByRole("button", { name: "Undo" })).toBeVisible();
+        await picture(page, name("finished"));
       });
 
       test("an import whose end couldn't be read, with Check again", async ({ page }) => {

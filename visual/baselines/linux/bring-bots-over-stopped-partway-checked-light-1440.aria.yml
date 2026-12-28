@@ -48,7 +48,7 @@
       - text: Otto Already here · nothing new
     - listitem:
       - checkbox "Juniper" [checked]
-      - text: Juniper Already here · 17 new chats · may be incomplete Claude Code
+      - text: Juniper Already here · 17 new chats · not complete yet Claude Code
     - listitem:
       - checkbox "Marlow" [checked]
       - text: Marlow New · 9 chats Claude Code

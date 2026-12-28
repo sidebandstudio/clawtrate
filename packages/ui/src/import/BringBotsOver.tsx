@@ -41,6 +41,7 @@ import {
   startRows,
   startsOn,
   tickedAtFirst,
+  unfinishedOf,
   unsureLine,
   type BringOver,
   type BringRun,
@@ -67,7 +68,7 @@ export function chooseLine(bot: ImportBotPreview, anyBefore: boolean): string {
         tickedAtFirst(bot)
           ? bot.new !== undefined && bot.new.chats > 0 && W.newChats(bot.new.chats)
           : unread === 0 && W.nothingNew,
-        bot.unfinished && W.mayBeIncomplete,
+        bot.unfinished && W.notComplete,
       ]
     : [
         anyBefore && W.isNew,
@@ -692,10 +693,17 @@ function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string 
   if (result === undefined)
     return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   const { came, paused } = result;
-  return countsWords(
-    { chats: came.chats ?? 0, routines: came.schedules ?? 0, skills: came.skills ?? 0 },
+  const line = countsWords(
+    {
+      chats: came.chats ?? 0,
+      ...(bot.before && { newMessages: came.messages ?? 0 }),
+      routines: came.schedules ?? 0,
+      skills: came.skills ?? 0,
+    },
     paused,
   );
+  if (line !== "" || !bot.before || result.unfinished) return line;
+  return Object.values(came).some((n) => n > 0) ? W.updated : W.noneNew;
 }
 
 /** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */
@@ -862,7 +870,7 @@ function Landed({
   onTryAgain: (source: string) => void;
   onLeft: () => void;
   onUndo: () => void;
-  /** Looks at the same source again, for what a run that ended partway didn't bring. */
+  /** Brings what a run that ended partway didn't, or looks at its source again. */
   onFinish: () => void;
   onDone: () => void;
 }) {
@@ -877,6 +885,7 @@ function Landed({
   const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0;
   // Ended partway, with no Undo pressed: every chosen bot is said, one that isn't here too.
   const partway = endedPartway(run) && !run.undoing && !owesUndo(run);
+  const finishes = partway && unfinishedOf(run) !== null;
   const missing = (bot: ImportBotPreview) => {
     const end = endingOf(run, bot.source);
     if (!partway || (end !== "not-brought" && end !== "unknown")) return null;
@@ -988,7 +997,7 @@ function Landed({
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
       {partway && (
         <p className="other-fine bring-fine" data-testid="bring-finish">
-          {W.finishFrom(run.product)}
+          {finishes ? W.finishRest : W.finishFrom(run.product)}
         </p>
       )}
       {unsure.length > 0 && !run.undoing ? (
@@ -1020,7 +1029,7 @@ function Landed({
         </button>
         {partway && (
           <button type="button" className="button" data-variant="primary" onClick={onFinish}>
-            {W.checkAgain}
+            {finishes ? W.finish : W.checkAgain}
           </button>
         )}
       </div>
@@ -1290,6 +1299,7 @@ export function BringBotsOver({
           });
         }}
         onFinish={() => {
+          if (over.finish()) return;
           const { home } = run;
           over.clear();
           setView({
