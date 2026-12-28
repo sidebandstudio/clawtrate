@@ -839,6 +839,23 @@ describe("A mention in a server", () => {
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverCouldnt()]));
   });
 
+  it("#6435: a mention that comes two minutes after it was written opens no thread and starts nothing, and what runs goes on", async () => {
+    const at = await ready();
+    const before = at.engine.deliveries.length;
+    // Its machine's clock is wrong, so it takes them for new.
+    await server.ready(server.listen({ behind: 5 * MINUTE }));
+    const heard = (ms: number) =>
+      server.gateway.happen("MESSAGE_CREATE", server.message({}, server.world.now() - ms));
+    heard(2 * MINUTE);
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.serverCouldnt()]));
+    await server.world.host.settled();
+    expect(server.gateway.asked.filter(({ call }) => call.endsWith("/threads"))).toHaveLength(1);
+    expect(server.gateway.texts(at.thread)).toEqual([LINES.ready(PERSON)]);
+    expect(at.engine.deliveries).toHaveLength(before);
+    heard(MINUTE);
+    await soon(() => expect(at.engine.deliveries).toHaveLength(before + 1));
+  });
+
   it("#4187: an engine can post nowhere but where its person was heard", async () => {
     const { engine, delivery } = await ready();
     const before = server.gateway.asked.length;

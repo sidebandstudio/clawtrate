@@ -642,8 +642,8 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     },
     async types(text, where = "own", { thread, file, again, late } = {}) {
       const channel = CHANNELS[where];
-      const id = late && { id: idAt(world.now() - late) };
       if (way === "command") {
+        const id = late && { id: idAt(world.now() - late) };
         const options = [
           { type: 3, name: "question", value: text },
           ...(file ? [{ type: 11, name: "file", value: fileOf(file).id }] : []),
@@ -652,15 +652,17 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
         const data = { type: 1, name: "ask", options, ...(resolved && { resolved }) };
         return interact(channel, { type: 2, data, ...id }, undefined, again);
       }
+      // The listener lets go of one that is so old. So it is late for the engine alone, whose clock
+      // was moved on with the service's and stays where it is.
+      if (late) world.pass(-late);
       const attachments = file ? [fileOf(file)] : [];
       const message =
         where === "own"
-          ? server.direct(text, { attachments, ...id })
+          ? server.direct(text, { attachments })
           : server.message({
               content: `<@${ME}> ${text}`,
               channel_id: thread ?? channel,
               attachments,
-              ...id,
             });
       const one = gateway.happen("MESSAGE_CREATE", message);
       last = message;
