@@ -94,15 +94,16 @@ test("#4322: a team's chat names the team, takes a helper's approval and questio
     ...{ type: "openBotTeamChat", teamId, stamp: stamp() },
   });
 
-  // It stands under its lead in the sidebar, named after the team.
+  // It stands under its lead in the sidebar, named after its bots.
   await page.goto(own.url);
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Pip(,|$)/ })
+    .and(page.getByTestId("bot"))
     .click();
   await page
     .getByRole("list", { name: "Pip's tasks" })
-    .getByRole("button", { name: /^Homes/ })
+    .getByRole("button", { name: /^Pip, June and Otto/ })
     .click();
   await expect(page.getByTestId("team-heading")).toHaveAccessibleName(
     "Homes, Pip leads. Who can see this?",
