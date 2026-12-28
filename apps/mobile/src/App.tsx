@@ -896,7 +896,7 @@ function Screens({
   const sections = duo && verticalBar;
   const show = panesFor(shown, split, searching, workFirst ? left : undefined);
   const inRoutines = sections && show.list === "routines";
-  const inApps = sections && show.list === "apps";
+  const inApps = duo && show.list === "apps";
   const ownList = inRoutines || inApps;
   const allRoutines: RoutinesRoute = { name: "routines", botId: null, id: null, ...here };
   // An engine that keeps no apps has Routines beside Bots; with apps, Routines is on Home.
@@ -938,7 +938,8 @@ function Screens({
   const beside = duo && (show.chat === "task" || shown.name === "home") && !searching;
   const statusInList = statusPane(show) === "list";
   const splitChat = split && show.chat === "task";
-  const hidden = ((splitChat && !!shownTask) || (ownList && show.chat === show.list)) && listHidden;
+  const hidden =
+    ((splitChat && !!shownTask) || (sections && ownList && show.chat === show.list)) && listHidden;
   // While the list owns the vertical bar, the chat pane's screens leave it alone. A routine's
   // page, or an app's, holds it for its own actions.
   const listBarActive =
@@ -1849,10 +1850,12 @@ function Screens({
                       <AppPage
                         state={state}
                         app={app}
-                        pane={sections ? "detail" : undefined}
+                        pane={duo ? "detail" : undefined}
                         actions={appActions}
                         covered={!focused}
-                        onBack={inApps && overList ? undefined : () => navigation.goBack()}
+                        onBack={
+                          inApps && (overList || !sections) ? undefined : () => navigation.goBack()
+                        }
                         backLabel={overList ? APPS_WORDS.back : "Back"}
                         barActions={
                           inApps ? [barListToggle({ hidden, toggle: toggleList })] : undefined
@@ -1862,7 +1865,7 @@ function Screens({
                           nav.dispatch(StackActions.push("appAccess", { appId: app.id }))
                         }
                       />
-                    ) : sections ? (
+                    ) : duo ? (
                       <EmptyPane
                         testID="no-app"
                         body={keptApps(state).length > 0 ? APPS_WORDS.pick : APPS_WORDS.none}

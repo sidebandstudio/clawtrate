@@ -38,7 +38,7 @@ import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { mainButton, PageTitle, RoundButton } from "../components/ui.tsx";
-import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import {
   APP_SYMBOLS,
   APPS_WORDS as W,
@@ -80,6 +80,7 @@ export function Apps({
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the page keeps clear of it.
   const folded = useFoldedVerticalBar();
+  const vertical = useVerticalBar();
   const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const apps = keptApps(state);
   const pinned = apps.filter((app) => app.pinnedAt !== null);
@@ -128,7 +129,7 @@ export function Apps({
             padding: S["space-4"],
           }}
         >
-          {!foldedBar && !pane && <BackButton label="Back to Home" onPress={onBack} />}
+          {!vertical && <BackButton label="Back to Home" onPress={onBack} />}
           <View style={{ flex: 1 }}>
             <PageTitle size={TOUCH.bodyText} weight="medium" testID="apps-title">
               {W.title}

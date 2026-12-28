@@ -2132,7 +2132,10 @@ it("#6634: folding and unfolding keeps the same page of the open app, opened eit
   const { page } = shown(root, "AppPage").props;
   await to(foldedDuo);
   expect(shown(root, "AppPage").props).toMatchObject({ id: "workouts", page });
-  await to(openDuo);
+  await to(duo);
+  expect(host(front(root, "left"), "Apps")[0]!.props.openId).toBe("workouts");
+  expect(shown(root, "AppPage").props).toMatchObject({ page, pane: "detail" });
+  await to({ ...openDuo, verticalBarEdge: "left" });
   expect(shown(root, "AppPage").props.page).toBe(page);
   await to(foldedDuo);
   await back(root);
