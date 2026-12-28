@@ -636,6 +636,34 @@ describe("undo", () => {
     expect(s.send("app.undo", { appId, change: "1" }).status).toBe("refused");
   });
 
+  it("#6634: activity offers undo of a removal only while there is room to restore it", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a");
+    s.db.prepare("UPDATE apps SET record_count = ?").run(MAX_APP_RECORDS);
+    s.ok("app.write", { appId, ops: [{ op: "remove", id: "a", revision: 1 }, add("b")] });
+    expect(s.activity(appId).changes.slice(0, 2)).toMatchObject([
+      { op: "add", undoable: true },
+      { op: "remove", undoable: false },
+    ]);
+    expect(s.send("app.undo", { appId, change: 2 }).error).toBe(APP_RECORDS_FULL);
+    s.ok("app.undo", { appId, change: 3 });
+    expect(s.activity(appId).changes.find(({ change }) => change === 2)?.undoable).toBe(true);
+    s.ok("app.undo", { appId, change: 2 });
+  });
+
+  it("#6634: activity keeps the title seen at each change as the shape grows", async () => {
+    const s = await appSetUp();
+    const exercise = { key: "exercise", label: "Exercise", type: "text", default: "Squat" };
+    const appId = s.make({ collections: [{ ...SETS, fields: [exercise] }] });
+    s.ok("app.write", { appId, ops: [{ op: "add", collection: "sets", id: "a", values: {} }] });
+    s.add(appId, "b", { exercise: null });
+    const fields = [{ key: "note", label: "Note", type: "text", default: "Rest" }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    s.ok("app.write", { appId, ops: [{ op: "remove", id: "b", revision: 1 }] });
+    expect(s.activity(appId).changes.map(({ title }) => title)).toEqual(["Rest", "set", "Squat"]);
+  });
+
   it("#6634: is offered in the activity only for the last change of an entry", async () => {
     const s = await appSetUp();
     const appId = s.make();
