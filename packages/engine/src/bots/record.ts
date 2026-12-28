@@ -92,6 +92,7 @@ import {
   isOffered,
   AGENT_NAMES,
   NOT_OFFERED_LINE,
+  REVIEWED_START_CHANGED,
   RUNS_A_DAY_MAX,
   WEEK_TOKENS_MAX,
   WEEK_TOKENS_MIN,
@@ -100,6 +101,7 @@ import {
   type BotPurged,
   type BotStatus,
   type CanAsk,
+  type ReviewedStart,
   type RunsOnLine,
   type ShellBot,
   type SettingChange,
@@ -877,6 +879,30 @@ function startingModel(state: StateView, subscription: string): string | null {
   return (models.find((each) => each.isDefault) ?? models[0])?.id ?? null;
 }
 
+/** A bot's agent as an import names it, with the start the person saw when it says one. */
+export function importChoice(choice: unknown): { agent: unknown; reviewed?: ReviewedStart } {
+  if (!isObject(choice)) return { agent: choice };
+  const { agent, model, note } = choice;
+  if (
+    agent !== "opencode" ||
+    !(model === null || (typeof model === "string" && model !== "")) ||
+    !(note === undefined || typeof note === "string")
+  )
+    return { agent: undefined };
+  return { agent, reviewed: { agent, model, ...(note === undefined ? {} : { note }) } };
+}
+
+/**
+ * Why a bot can't start as the person saw it would: the model is no longer listed, or its note says
+ * other terms, or one is listed where none was. OpenCode's default may be another by now.
+ */
+export function reviewedUnfit(state: StateView, { model, note }: ReviewedStart) {
+  const { models } = shownList(state.subscriptionState("opencode")?.models, null);
+  const now = models.find((each) => each.id === model);
+  const same = model === null ? models.length === 0 : now !== undefined && now.note === note;
+  return same ? undefined : REVIEWED_START_CHANGED;
+}
+
 /** Why a move is refused to a machine that no longer works for this engine. */
 export const MACHINE_GONE_LINE = "That machine no longer works for this engine.";
 /** Why a move is refused to a machine that isn't connected: it can't confirm its sign-ins. */
@@ -1310,7 +1336,7 @@ function startingOn(state: StateView, command: Command): Command {
 /** Why no bot is made on an agent whose free models nobody chose yet, or moved there. */
 export const notSetUpLine = (agent: BotAgent): string => `${AGENT_NAMES[agent]} isn't set up yet.`;
 
-/** The new destinations on this computer. An import starts on the agent’s default. */
+/** The new destinations on this computer. An import names what the person saw a bot start on. */
 function newOn(state: StateView, { events, effects }: Exclude<Decision, { refused: string }>) {
   const starts: { agent: unknown; model?: string | null }[] = [];
   const goes = events.find((event) => event.kind === "bot.relocated")?.payload;
@@ -1330,12 +1356,18 @@ function newOn(state: StateView, { events, effects }: Exclude<Decision, { refuse
       starts.push({ agent, model });
     }
   }
-  // An import's bots, before any of them is made.
+  // An import's bots, before any of them is made. One already here keeps what it runs on.
   for (const { kind, payload } of effects) {
     if (kind !== "import.run") continue;
     const { agent } = payload;
-    const choices = agent !== null && typeof agent === "object" ? Object.values(agent) : [agent];
-    for (const choice of new Set(choices)) starts.push({ agent: choice });
+    const coming = (payload.bots as string[]).filter((bot) => state.botOfSource(bot) === undefined);
+    const choices = coming.map((bot) =>
+      agent !== null && typeof agent === "object" ? (agent as Payload)[bot] : agent,
+    );
+    for (const choice of new Set(choices)) {
+      const { agent: on, reviewed } = importChoice(choice);
+      starts.push({ agent: on, ...(reviewed && { model: reviewed.model }) });
+    }
   }
   return starts;
 }

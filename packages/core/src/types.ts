@@ -1499,6 +1499,12 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
+/**
+ * What a bot brought over starts on, as the person saw it: OpenCode's own default, null when its list
+ * named none, with the `note` shown for that model. The engine brings the bot over on it or refuses.
+ */
+export type ReviewedStart = { agent: "opencode"; model: string | null; note?: string };
+
 /** A kind of account an agent's sign-in can be for. */
 export type SignInAccount = "google" | "github" | "builder-id";
 

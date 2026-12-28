@@ -43,7 +43,7 @@ import { titleFrom } from "../tasks/commands.ts";
 import { recheckFolder, type DirectRequest } from "../bots/work.ts";
 import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
-import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
+import { isOffered, MODEL_TEXT_MAX_CHARS, type ReviewedStart } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
 import {
   EngineClosingError,
@@ -640,7 +640,7 @@ export function importEffectHandlers(options: {
     async "import.run"(effect): Promise<EffectReport | undefined> {
       const { importId, agent } = effect.payload as {
         importId: string;
-        agent: string | Record<string, string>;
+        agent: string | Record<string, string | ReviewedStart>;
       };
       const chosen = new Set(effect.payload.bots as string[]);
       // The picture the list showed for a bot, for one that brings none of its own.

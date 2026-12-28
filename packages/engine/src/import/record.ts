@@ -6,7 +6,14 @@ import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import {
+  botWorkWaitingSql,
+  createBot,
+  importChoice,
+  pictureInput,
+  reviewedUnfit,
+  WORKING,
+} from "../bots/record.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { landedWriter, ownersOwn, type KeptWriter, type Writer } from "../moved-writer.ts";
@@ -20,6 +27,7 @@ import {
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
+  REVIEWED_START_CHANGED,
   type ImportProgress,
   type ShellImport,
   type TaskLine,
@@ -542,7 +550,8 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: "Choose an agent for the bots." };
     }
-    for (const choice of bySource ? Object.values(agent) : [agent]) {
+    for (const each of bySource ? Object.values(agent) : [agent]) {
+      const { agent: choice } = importChoice(each);
       if (!isOffered(choice))
         return { refused: isKnown(choice) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
     }
@@ -550,6 +559,15 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
       return { refused: "A bot's picture isn't one." };
     }
     if (state.runningImport() !== undefined) return { refused: "An import is running." };
+    for (const source of sources) {
+      // A bot already here keeps what it runs on.
+      if (state.botOfSource(source) !== undefined) continue;
+      const { agent: on, reviewed } = importChoice(bySource ? (agent as Payload)[source] : agent);
+      // OpenCode's name alone says nothing of the model: its default can be a free one nobody saw.
+      if (on === "opencode" && reviewed === undefined) return { refused: REVIEWED_START_CHANGED };
+      const unfit = reviewed && reviewedUnfit(state, reviewed);
+      if (unfit !== undefined) return { refused: unfit };
+    }
     const importId = newId();
     const product = home.slice(0, home.indexOf("-"));
     return {
@@ -617,13 +635,18 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       return { refused: NOT_OFFERED_LINE };
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
-    const { name, label, agent, picture } = command.payload;
+    const { name, label, picture } = command.payload;
+    const { agent, reviewed } = importChoice(command.payload.agent);
+    // Checked again as each bot is made: the list may have changed since the import started.
+    const unfit = reviewed && reviewedUnfit(state, reviewed);
+    if (unfit !== undefined) return { refused: unfit };
     // A bot brought over works as it did, without asking first; a moved one comes with its own.
     const payload = {
       name,
       label: label ?? null,
       job: "",
       agent,
+      ...(reviewed && { model: reviewed.model }),
       picture: picture ?? null,
       permissions: command.payload.permissions ?? "full",
     };

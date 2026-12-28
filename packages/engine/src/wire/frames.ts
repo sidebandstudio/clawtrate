@@ -2574,6 +2574,22 @@ export const isKnown = (value: unknown): value is KnownAgent =>
 /** Why a request naming a known agent this engine does not offer yet is refused. */
 export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
 
+/**
+ * In `import.start`'s `agent` map, a bot put on OpenCode with what the person saw it would start on:
+ * OpenCode's default then, null where its list named none, and that model's `note` as shown. A new
+ * bot there needs it: OpenCode's name alone is refused. An engine from before it refuses the start,
+ * as it does any agent it can't read.
+ */
+export interface ReviewedStart {
+  agent: "opencode";
+  model: string | null;
+  note?: string;
+}
+
+/** Why a bot isn't brought over on OpenCode: what the person saw it start on isn't there any more. */
+export const REVIEWED_START_CHANGED =
+  "OpenCode no longer offers the model that was shown on the same terms. Choose again.";
+
 /** Why Undo of an import leaves a chat it added: something was written in it since. */
 export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
 

@@ -109,7 +109,7 @@ import { NewBot } from "./bots/NewBot.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { MARKED_DEVICES, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, type Toggled, type View as BringView } from "./import/BringBotsOver.tsx";
 import { BringNotice } from "./import/BringParts.tsx";
 import { setBringOverHandler } from "./import/door.ts";
 import {
@@ -949,6 +949,8 @@ export function Shell({
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
+  // The bots chosen there, while the person is away in setup, on the engine they were chosen on.
+  const [bringToggled, setBringToggled] = useState<(Toggled & { on: string | null }) | null>(null);
   // In the desktop app on this computer's own engine, the first run asks first where the bots
   // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
   const [hereChosen, setHereChosen] = useState(false);
@@ -3187,17 +3189,29 @@ export function Shell({
               onChooseFolder={chooseFolder}
               onTypeFolder={typeFolder}
               folderNote={folderNote}
+              toggled={bringToggled?.on === engineOn ? bringToggled : null}
+              onSetUp={
+                engineAgents.length > 0
+                  ? (agent, toggled) => {
+                      setBringToggled({ ...toggled, on: engineOn });
+                      setBringOpen(null);
+                      setAgentsPage({ open: agent });
+                    }
+                  : undefined
+              }
               onUpdates={() => {
                 setBringOpen(null);
                 onOpenSettings("updates");
               }}
               onOpen={(botId) => {
+                setBringToggled(null);
                 setBringOpen(null);
                 setAgentsPage(false);
                 selection.selectBot(botId);
                 lookAgain();
               }}
               onClose={() => {
+                setBringToggled(null);
                 setBringOpen(null);
                 lookAgain();
               }}

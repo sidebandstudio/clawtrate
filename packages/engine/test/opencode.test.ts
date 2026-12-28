@@ -30,6 +30,7 @@ import {
   KNOWN_AGENTS,
   offeredBy,
   offerUnreleased,
+  REVIEWED_START_CHANGED,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -388,7 +389,10 @@ describe("OpenCode, offered", () => {
 
   it("#6461: before import or moving a bot, check the actual OpenCode starting model", async () => {
     const { peer } = await engineWith(openCode(mixed(true), []).adapter);
-    await shellWith(peer, settled);
+    const shell = await shellWith(peer, settled);
+    const listed = rowOf(shell)?.models as { id: string; isDefault: boolean; note?: string }[];
+    const started = listed.find((each) => each.isDefault)!;
+    expect(started.note).toContain("Free.");
     const { botId } = await botOn(peer, { name: "Desk", agent: "codex", model: "gpt-x" });
     expect(await send(peer, "command", "bot.update", { botId, agent: "opencode" })).toMatchObject(
       needsFreeChoice,
@@ -397,7 +401,8 @@ describe("OpenCode, offered", () => {
       await send(peer, "command", "import.start", {
         home: "openclaw-0000000000000000",
         bots: ["one"],
-        agent: { one: "opencode" },
+        // #6462: exactly the free default as the app shows it, which is no yes to free models.
+        agent: { one: { agent: "opencode", model: started.id, note: started.note } },
       }),
     ).toMatchObject(needsFreeChoice);
     expect(
@@ -546,9 +551,20 @@ describe("OpenCode, offered", () => {
 
     // An import is refused before anything of it starts.
     const start = onceChosen(IMPORT_DECIDERS["import.start"]!, (agent) => agent === "opencode");
-    const brings = (agent: unknown, freeModels?: true) =>
+    const listed = { id: "opencode/made-up-free", name: "Made up", isDefault: true, efforts: [] };
+    const seen = {
+      agent: "opencode",
+      model: listed.id,
+      note: "Free. Its maker may use your chats.",
+    };
+    const brings = (agent: unknown, freeModels?: true, here?: string) =>
       start(
-        { settings: () => ({ freeModels }), runningImport: () => undefined } as never,
+        {
+          settings: () => ({ freeModels }),
+          runningImport: () => undefined,
+          botOfSource: () => here,
+          subscriptionState: () => ({ models: JSON.stringify([listed]) }),
+        } as never,
         {
           id: "i",
           at: 1,
@@ -556,10 +572,15 @@ describe("OpenCode, offered", () => {
         } as never,
         () => "new",
       );
-    for (const agent of ["opencode", { one: "opencode" }]) {
-      expect(brings(agent)).toEqual({ refused: waits.reason });
-      expect(brings(agent, true)).toMatchObject({ made: ["new"] });
-    }
+    expect(brings({ one: seen })).toEqual({ refused: waits.reason });
+    expect(brings({ one: seen }, true)).toMatchObject({ made: ["new"] });
+    // #6462: OpenCode's name alone says nothing of the model, so it starts no new bot.
+    for (const agent of ["opencode", { one: "opencode" }])
+      for (const chosen of [undefined, true] as const)
+        expect(brings(agent, chosen)).toEqual({ refused: REVIEWED_START_CHANGED });
+    // #6462: one already here keeps what it runs on, so nothing is asked for it.
+    for (const agent of ["opencode", { one: "opencode" }, { one: seen }])
+      expect(brings(agent, undefined, "otto")).toMatchObject({ made: ["new"] });
     expect(brings("codex")).toMatchObject({ made: ["new"] });
   });
 

@@ -48,6 +48,41 @@ export const BRING_WORDS = {
   keys: keysStay(`${PRODUCT_NAMES.openclaw} or ${PRODUCT_NAMES.hermes}`),
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",
+  /** What a bot runs on, before anything is chosen for it. */
+  choose: "Choose",
+  /** Beside an agent that has only its own free models. */
+  freeModels: "Free models",
+  /** While a bot can be put on them, and once one is: `name` is the agent whose models they are. */
+  freeModelsRisk: (name: string) =>
+    `The companies behind ${name}'s free models may use a bot's chats and memory to improve them. Don't choose them for a bot that knows anything private.`,
+  /** The model OpenCode starts new bots on, by its name and with its own note where it has one. */
+  startsOn: (model: string, note?: string) => (note === undefined ? model : `${model} · ${note}`),
+  startsLine: (model: string, note: string) =>
+    `OpenCode's model for new bots: ${model} · ${note.replace(/\.?$/u, ".")}`,
+  startsRisk:
+    "A bot's memory comes with it, so don't choose this for one that knows anything private.",
+  /** A paid one: `id` is OpenCode's, whose first part is the provider the messages go to. */
+  startsPaid: (model: string, id: string) => {
+    const to = id.slice(0, Math.max(id.indexOf("/"), 0));
+    return `OpenCode's model for new bots: ${model}. Messages go to ${to === "" || to === "opencode" ? "OpenCode" : to}. Its plan or usage rates apply.`;
+  },
+  /** While free models are off on the computer: at a bot's row, then above the owner's button. */
+  freeOff: "Free models off",
+  freeStartOff: (where: string) => `Free models are off on ${where}.`,
+  freeStartNext:
+    "No other agent is ready. Bring your bots over once free models are on, or set up another agent.",
+  /** Ticked bots with nothing to run on: what holds the press. */
+  chooseFor: (names: readonly string[]) =>
+    names.length === 1
+      ? `Choose what ${names[0]} runs on.`
+      : `Choose what ${names.length} bots run on.`,
+  /** Then, with no agent there to choose: the one that is a step away, or none. */
+  freeModelsOff: (name: string, where: string) =>
+    `${name} isn't set up on ${where} yet. Choose its free models or connect a provider, then bring your bots over.`,
+  signedOut: (name: string, where: string) =>
+    `${name} isn't signed in on ${where}. Sign in, then bring your bots over.`,
+  noAgent: (where: string) =>
+    `No agent is ready on ${where} yet. Set one up, then bring your bots over.`,
   footnote: (product: ImportProduct) =>
     `${
       product === "hermes"
@@ -56,7 +91,7 @@ export const BRING_WORDS = {
     } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agent signed in on ${where}.`,
+    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -166,6 +201,13 @@ export const BRING_WORDS = {
     `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
   noticePartway: (here: number, total: number) =>
     `Bringing bots over stopped partway. ${here} of ${total} are here.`,
+  /** A start the engine refused: the model shown is gone or on other terms, or it can't hold to one. */
+  startRefusedFor: {
+    changed:
+      "No bots came over because OpenCode's starting model or its terms changed. Bring them over again to choose.",
+    older:
+      "No bots came over. Update Clawtrate on your bots' machine to bring them over on OpenCode, or choose another agent.",
+  },
   show: "Show",
   /** The row on a machine's page, its grey line when nothing is found. */
   noneYet: (name: string) => `None found on ${name} yet`,

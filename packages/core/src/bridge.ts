@@ -191,6 +191,7 @@ import type {
   AgentSignInStart,
   AllowedAction,
   EngineAgentKind,
+  ReviewedStart,
   SignInAccount,
   ImportHome,
   ImportPreview,
@@ -1223,8 +1224,8 @@ export type BridgeCommand =
       home: string;
       path?: string;
       bots: string[];
-      /** One agent for all bots, or one per source. */
-      agent: EngineAgentKind | Record<string, EngineAgentKind>;
+      /** One agent for all bots, or one per source, with what an OpenCode bot was seen to start on. */
+      agent: EngineAgentKind | Record<string, EngineAgentKind | ReviewedStart>;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
       pictures?: Record<string, string>;
       stamp?: ReadStamp;
@@ -3668,11 +3669,30 @@ function importPath(value: unknown): { path?: string } {
 /** The most bots one import may name, as the engine takes them. */
 export const MAX_IMPORT_BOTS = 500;
 
+/** An agent kind the engine knows. Whether a bot can start on it is the engine's to say. */
+const isEngineAgent = (value: unknown): value is EngineAgentKind =>
+  value === "claude" ||
+  value === "codex" ||
+  value === "opencode" ||
+  value === "kiro" ||
+  value === "copilot";
+
 /** Bots of a home by their sources: at least one, each a short line. */
 function importSources(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IMPORT_BOTS)
     throw new Error("invalid bots");
   return value.map((each) => shortText(each, 512, "bot"));
+}
+
+/** What an OpenCode bot was seen to start on: a listed model's id and its note, as shown. */
+function reviewedStart(value: unknown): ReviewedStart {
+  const { agent, model, note } = record(value, "agent");
+  if (agent !== "opencode" || model === "") throw new Error("invalid agent");
+  return {
+    agent,
+    model: model === null ? null : shortText(model, 1024, "agent"),
+    ...(note === undefined ? {} : { note: shortText(note, 512, "agent") }),
+  };
 }
 
 /** The pictures a bringing over gives its bots, by source: short base64 texts. */
@@ -4678,17 +4698,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
     case "importStart": {
       const bots = importSources(command.bots);
-      let agent: EngineAgentKind | Record<string, EngineAgentKind>;
-      if (command.agent === "claude" || command.agent === "codex") agent = command.agent;
+      let agent: Extract<BridgeCommand, { type: "importStart" }>["agent"];
+      if (isEngineAgent(command.agent)) agent = command.agent;
       else {
         const choices = record(command.agent, "agent");
         if (Object.keys(choices).length !== new Set(bots).size) throw new Error("invalid agent");
         agent = Object.fromEntries(
           bots.map((source) => {
             const choice = choices[source];
-            if (!Object.hasOwn(choices, source) || (choice !== "claude" && choice !== "codex"))
-              throw new Error("invalid agent");
-            return [source, choice];
+            if (!Object.hasOwn(choices, source)) throw new Error("invalid agent");
+            return [source, isEngineAgent(choice) ? choice : reviewedStart(choice)];
           }),
         );
       }

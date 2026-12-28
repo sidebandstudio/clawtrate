@@ -21,6 +21,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { EngineLine } from "../src/EngineLine.tsx";
 import { engineLineWords } from "../src/engine-lines.ts";
 import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
+import { REVIEWED_START_CHANGED } from "../../engine/src/wire/frames.ts";
 import {
   BringBotsOver,
   BringNotice,
@@ -32,6 +33,7 @@ import {
   ENGINE_CHOSEN_LINK,
   ENGINE_CHOSEN_MISSING,
   ENGINE_CHOSEN_REFUSED,
+  ENGINE_START_CHANGED,
   noticeOf,
   runsOn,
   type BringOver,
@@ -232,6 +234,7 @@ describe("the sources found", () => {
     expect(ENGINE_CHOSEN_REFUSED).toBe(CHOSEN_REFUSED);
     expect(ENGINE_CHOSEN_LINK).toBe(CHOSEN_LINK);
     expect(ENGINE_CHOSEN_MISSING).toBe(CHOSEN_MISSING);
+    expect(ENGINE_START_CHANGED).toBe(REVIEWED_START_CHANGED);
   });
 });
 
@@ -633,7 +636,7 @@ describe("the desk's round 2", () => {
       "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. The sign-ins and keys that OpenClaw keeps stay behind. A key saved in a chat, note, routine or skill can come along.\n",
     );
     expect(html).toContain('aria-label="About Bring your bots over"');
-    expect(text(html)).toContain("Bots here use the agent signed in on this Mac.");
+    expect(text(html)).toContain("Bots here use the agents on this Mac.");
   });
 
   it("#2112: says which sign-ins and keys stay behind, and which keys can come along", () => {

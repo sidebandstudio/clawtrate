@@ -27,6 +27,52 @@ describe("a bringing over's start, stop and undo from a window", () => {
     expect(parseBridgeCommand(command)).not.toHaveProperty("stamp");
   });
 
+  it("#6462: takes any agent the engine knows, for all the bots or by bot, and no other name", () => {
+    const start = {
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+    };
+    const by = (scout: unknown) => ({
+      "openclaw:home:pebble": "claude",
+      "openclaw:home:scout": scout,
+    });
+    for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"]) {
+      expect(parseBridgeCommand({ ...start, agent })).toEqual({ ...start, agent });
+      expect(parseBridgeCommand({ ...start, agent: by(agent) })).toEqual({
+        ...start,
+        agent: by(agent),
+      });
+    }
+    for (const bad of ["OpenCode", "opencode:free", "", null, 7]) {
+      expect(() => parseBridgeCommand({ ...start, agent: bad })).toThrow();
+      expect(() => parseBridgeCommand({ ...start, agent: by(bad) })).toThrow("invalid agent");
+    }
+  });
+
+  it("#6462: carries what an OpenCode bot was seen to start on, and refuses it in any other shape", () => {
+    const start = (scout: unknown) => ({
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+      agent: { "openclaw:home:pebble": "claude", "openclaw:home:scout": scout },
+    });
+    for (const seen of [
+      { agent: "opencode", model: "opencode/demo-free", note: "Free." },
+      { agent: "opencode", model: "studio/standard" },
+      { agent: "opencode", model: null },
+    ])
+      expect(parseBridgeCommand(start(seen))).toEqual(start(seen));
+    for (const bad of [
+      { agent: "claude", model: "opus" },
+      { agent: "opencode" },
+      { agent: "opencode", model: "" },
+      { agent: "opencode", model: "a/b", note: 1 },
+      { agent: "opencode", model: "x".repeat(2_000) },
+    ])
+      expect(() => parseBridgeCommand(start(bad))).toThrow("invalid agent");
+  });
+
   it.each([{ gatewayId: 3, target: 2, connectedAt: 30 }, "engine-1", { target: -1 }])(
     "refuses a stamp that isn't one: %j",
     (bad) => {

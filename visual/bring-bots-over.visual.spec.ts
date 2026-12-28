@@ -579,6 +579,40 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("bringing-two-agents"));
       });
 
+      test("#6462: with only OpenCode's free models, each bot waits for its own choice, the warning shown", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        const only = (freeModels: "offered" | "chosen") =>
+          page.evaluate(
+            (agents) => {
+              const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+              clawtrateFixture.setState((state) => ({ ...state, engineAgents: agents }));
+            },
+            [
+              agent("claude", "not-found"),
+              agent("codex", "not-found"),
+              { ...agent("opencode", "unknown"), freeModels },
+            ],
+          );
+        await only("offered");
+        const press = opened.getByRole("button", { name: "Bring 4 bots over" });
+        await expect(press).toBeDisabled();
+        await expect(opened.locator(".bring-word")).toHaveText(Array(4).fill("Not set up"));
+        await expect(opened.getByRole("button", { name: "Set up OpenCode" })).toBeVisible();
+        await picture(page, name("choose-free-models-off"));
+        await only("chosen");
+        const picks = opened.getByRole("button", { name: /^Runs on, / });
+        await expect(picks).toHaveCount(4);
+        await expect(press).toBeDisabled();
+        await picks.first().click();
+        await page.getByRole("menuitemradio", { name: "OpenCode" }).click();
+        await expect(opened.getByTestId("bring-next-step")).toHaveText(
+          "Choose what 3 bots run on.",
+        );
+        await picture(page, name("choose-free-models"));
+      });
+
       test("9: again later, only what is new", async ({ page }) => {
         const opened = await choose(page, theme, AGAIN);
         await expect(opened.getByTestId("bring-bot")).toHaveText([

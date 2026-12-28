@@ -14,6 +14,10 @@ import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
+import { EnableFreeModels } from "../bots/FreeModels.tsx";
+import { NOT_SET_UP } from "../bots/words.ts";
+import { runsComputer } from "../access.ts";
+import { useBridgeIfAny } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
@@ -21,17 +25,25 @@ import { FolderNote } from "./BringParts.tsx";
 export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
 import {
   addedChats,
+  agentChoices,
   botStates,
+  connectionKey,
+  keepsOn,
   listedCreature,
-  readyAgents,
+  namedSince,
+  nearlyReady,
   runEnded,
-  runsOn,
+  standingOf,
+  startRows,
+  startsOn,
   tickedAtFirst,
   unsureLine,
   type BringOver,
   type BringRun,
   type Found,
   type FoundHome,
+  type HeldAgent,
+  type StartRow,
   shownHome,
   type ChosenNote,
 } from "./run.ts";
@@ -344,29 +356,86 @@ function SourceRow({
   );
 }
 
-/** Panels 3 and 9: every bot ticked, its counts, and what it runs on; one press. */
+/**
+ * Panels 3 and 9: every bot ticked, its counts, and what it runs on; one press. The press counts
+ * every ticked bot, and waits, saying what for, until each has an agent that can run it.
+ */
 function Choose({
   home,
-  ready,
+  agents: found,
   bots,
   where,
+  toggled,
+  onSetUp,
   onBring,
 }: {
   home: FoundHome & { bots: ImportBotPreview[] };
-  ready: readonly EngineAgentKind[];
+  agents: readonly EngineAgent[];
   /** The bots here: one a source was brought over to before is drawn as itself. */
   bots: readonly Bot[];
   where: string;
+  /** The bots whose ticks the person had changed when they left for setup. */
+  toggled: readonly string[];
+  onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
   onBring: (bots: BringRun["bots"]) => void;
 }) {
   const [ticked, setTicked] = useState(
-    () => new Set(home.bots.filter(tickedAtFirst).map((bot) => bot.source)),
+    () =>
+      new Set(
+        home.bots
+          .filter((bot) => tickedAtFirst(bot) !== toggled.includes(bot.source))
+          .map((bot) => bot.source),
+      ),
   );
-  const [agents, setAgents] = useState<Record<string, EngineAgentKind | null>>(() =>
-    Object.fromEntries(home.bots.map((bot) => [bot.source, runsOn(bot.model, ready)])),
-  );
+  // The shell draws the sheet again on each state, as `found` comes from it.
+  const state = useBridgeIfAny()?.getState() ?? null;
+  const connection = state?.connection;
+  const agents: readonly StartRow[] = state === null ? found : startRows(found, state);
+  // What each bot runs on, given once: a later look at the agents never moves a bot to another.
+  const [held, setHeld] = useState<Record<string, HeldAgent>>({});
+  const given = home.bots.flatMap((bot) => {
+    const mine = held[bot.source];
+    const start = mine === undefined ? startsOn(bot.model, agents) : namedSince(mine, agents);
+    return start === null ? [] : [[bot.source, start] as const];
+  });
+  if (given.length > 0) setHeld({ ...held, ...Object.fromEntries(given) });
+  const choices = agentChoices(agents);
+  const standing = (bot: ImportBotPreview) =>
+    keepsOn(bot, state) ? "ready" : standingOf(held[bot.source], agents);
   const anyBefore = home.bots.some((bot) => bot.before);
-  const chosen = home.bots.filter((bot) => ticked.has(bot.source) && agents[bot.source] != null);
+  const chosen = home.bots.filter((bot) => ticked.has(bot.source));
+  // The ones that still start on an agent: a bot already here keeps its own, and asks for nothing.
+  const starting = chosen.filter((bot) => keepsOn(bot, state) === undefined);
+  const without = chosen.filter((bot) => standing(bot) === null);
+  const looking = chosen.some((bot) => standing(bot) === "looking");
+  // Free models are told of before a bot is put on them, and while one is; a named one as soon as
+  // it can be chosen.
+  const placed = starting.flatMap((bot) =>
+    standing(bot) === null ? [] : (held[bot.source] ?? []),
+  );
+  const free = [
+    ...placed,
+    ...choices.filter((each) => without.length > 0 || (starting.length > 0 && each.named)),
+  ].find((each) => each.free);
+  // A paid one is named while a bot is on it, and in the list before.
+  const paid = placed.find((each) => !each.free && each.named !== undefined);
+  const off = without.length > 0 ? agents.find((each) => each.turnOn) : undefined;
+  const near = without.length > 0 && choices.length === 0 ? nearlyReady(found) : null;
+  const nearName = near === null ? undefined : AGENT_FACTS[near.agent].name;
+  const next =
+    without.length === 0
+      ? looking
+        ? FIRST_RUN_WORDS.looking(where)
+        : null
+      : choices.length > 0
+        ? W.chooseFor(without.map((bot) => bot.name))
+        : nearName === undefined
+          ? off === undefined
+            ? W.noAgent(where)
+            : W.freeStartNext
+          : near?.freeModels === "offered"
+            ? W.freeModelsOff(nearName, where)
+            : W.signedOut(nearName, where);
   const toggle = (source: string) =>
     setTicked((was) => {
       const next = new Set(was);
@@ -379,7 +448,22 @@ function Choose({
       <ul className="fr-card">
         {home.bots.map((bot) => {
           const on = ticked.has(bot.source);
-          const agent = agents[bot.source] ?? null;
+          const mine = held[bot.source];
+          const stands = standing(bot);
+          const keeps = keepsOn(bot, state);
+          const agent = keeps ?? (stands === null ? null : (mine?.agent ?? null));
+          // Its agent stays in the list while a look says nothing of it.
+          const listed =
+            mine !== undefined &&
+            stands === "looking" &&
+            !choices.some((each) => each.agent === mine.agent)
+              ? [mine, ...choices]
+              : choices;
+          const picks =
+            keeps === undefined &&
+            (agent === null
+              ? stands === null && listed.length > 0
+              : listed.length > 1 || mine?.picked === true);
           return (
             <li
               key={bot.source}
@@ -403,23 +487,41 @@ function Choose({
                   <span className="fr-name">{bot.name}</span>
                   <span className="fr-line">{chooseLine(bot, anyBefore)}</span>
                 </span>
-                {on && agent !== null && ready.length > 1 ? (
+                {on && picks ? (
                   <span className="bring-pick" onClick={(event) => event.preventDefault()}>
                     <Select
                       label={`${W.runsOn}, ${bot.name}`}
                       labelShown={false}
-                      value={agent}
-                      choices={ready.map((each) => ({
-                        value: each,
-                        label: AGENT_FACTS[each].name,
+                      value={agent ?? ""}
+                      none={W.choose}
+                      {...(listed.some((each) => each.free) && free !== undefined
+                        ? { describedBy: "bring-free-models" }
+                        : {})}
+                      choices={listed.map((each) => ({
+                        value: each.agent,
+                        label: AGENT_FACTS[each.agent].name,
+                        ...(each.named !== undefined
+                          ? { note: W.startsOn(each.named, each.starts?.note) }
+                          : each.free
+                            ? { note: W.freeModels }
+                            : {}),
                       }))}
-                      onChoose={(kind) =>
-                        setAgents({ ...agents, [bot.source]: kind as EngineAgentKind })
-                      }
+                      onChoose={(kind) => {
+                        const choice = listed.find((each) => each.agent === kind)!;
+                        setHeld({ ...held, [bot.source]: { ...choice, picked: true } });
+                      }}
                     />
                   </span>
-                ) : on && agent !== null ? (
-                  <span className="bring-word">{AGENT_FACTS[agent].name}</span>
+                ) : on ? (
+                  <span className="bring-word">
+                    {agent !== null
+                      ? AGENT_FACTS[agent].name
+                      : stands === "looking"
+                        ? W.lookingAgain
+                        : off === undefined
+                          ? NOT_SET_UP
+                          : W.freeOff}
+                  </span>
                 ) : null}
               </label>
             </li>
@@ -437,15 +539,75 @@ function Choose({
           <InfoCard id="bring-footnote-more">{W.footnoteMore(where)}</InfoCard>
         </>
       )}
+      {free && (
+        <p
+          id="bring-free-models"
+          className="other-fine bring-fine bring-say"
+          role="status"
+          data-testid="bring-free-models"
+        >
+          {free.named !== undefined && free.starts?.note !== undefined
+            ? `${W.startsLine(free.named, free.starts.note)} ${W.startsRisk}`
+            : W.freeModelsRisk(AGENT_FACTS[free.agent].name)}
+        </p>
+      )}
+      {paid?.named !== undefined && (
+        <p className="other-fine bring-fine bring-say" role="status" data-testid="bring-starts-on">
+          {W.startsPaid(paid.named, paid.starts?.model ?? "")}
+        </p>
+      )}
+      {off?.named !== undefined && off.starts?.note !== undefined && connection && (
+        <div className="bring-free-off" data-testid="bring-free-off">
+          <p className="other-fine bring-fine bring-say">
+            {W.startsLine(off.named, off.starts.note)} {W.freeStartOff(where)}
+          </p>
+          <EnableFreeModels
+            key={connectionKey(connection)}
+            connection={connection}
+            owner={connection.canManage && runsComputer(connection)}
+            disabled={connection.status !== "connected"}
+          />
+        </div>
+      )}
+      {next !== null && (
+        <p className="other-fine bring-fine bring-say" role="status" data-testid="bring-next-step">
+          {next}
+        </p>
+      )}
       <div className="bring-foot">
+        {without.length > 0 && choices.length === 0 && onSetUp && (
+          <button
+            type="button"
+            className="button"
+            aria-label={nearName && `${FIRST_RUN_WORDS.setUp} ${nearName}`}
+            onClick={() =>
+              onSetUp(
+                near?.agent ?? null,
+                home.bots
+                  .filter((bot) => tickedAtFirst(bot) !== ticked.has(bot.source))
+                  .map((bot) => bot.source),
+              )
+            }
+          >
+            {FIRST_RUN_WORDS.setUp}
+          </button>
+        )}
         <span className="fr-sp" />
         <button
           type="button"
           className="button"
           data-variant="primary"
-          disabled={chosen.length === 0}
+          disabled={chosen.length === 0 || next !== null}
           onClick={() =>
-            onBring(chosen.map((bot) => ({ ...bot, agent: agents[bot.source] as EngineAgentKind })))
+            // Each with what its agent starts a bot on as this sheet shows it.
+            onBring(
+              chosen.map((bot) => {
+                const keeps = keepsOn(bot, state);
+                if (keeps !== undefined) return { ...bot, agent: keeps };
+                const { agent } = held[bot.source]!;
+                return { ...bot, ...choices.find((each) => each.agent === agent)! };
+              }),
+            )
           }
         >
           {pressWords(chosen)}
@@ -639,7 +801,11 @@ function Landed({
   const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0;
   return (
     <>
-      {ids.size === 0 && <p className="bring-lede">{W.noneCame(total)}</p>}
+      {ids.size === 0 && (
+        <p className="bring-lede">
+          {run.refused ? W.startRefusedFor[run.refused] : W.noneCame(total)}
+        </p>
+      )}
       {(here.length > 0 || total > 0) && (
         <ul className="fr-card">
           {here.map((bot) => {
@@ -800,6 +966,9 @@ export type View =
   | { at: "left" }
   | { at: "items" };
 
+/** The bots of a home whose ticks the person changed, by their sources. */
+export type Toggled = { home: string; bots: string[] };
+
 export function BringBotsOver({
   found,
   over,
@@ -812,6 +981,8 @@ export function BringBotsOver({
   onChooseFolder,
   onTypeFolder,
   folderNote = null,
+  toggled = null,
+  onSetUp,
   onUpdates,
   onOpen,
   onClose,
@@ -834,6 +1005,10 @@ export function BringBotsOver({
   onTypeFolder?: ((path: string) => Promise<string | null>) | undefined;
   /** What the last folder chosen brought instead of bots. */
   folderNote?: ChosenNote | null;
+  /** The ticks the person had changed in a home when they left for setup, kept for their return. */
+  toggled?: Toggled | null;
+  /** Opens what the bots run on, at an agent's row when one is named, where the person may. */
+  onSetUp?: ((agent: EngineAgentKind | null, toggled: Toggled) => void) | undefined;
   /** Check for updates, where the app can. */
   onUpdates?: (() => void) | undefined;
   onOpen: (botId: string) => void;
@@ -843,7 +1018,6 @@ export function BringBotsOver({
   // What Undo removed, said under the sources' title until the sheet closes.
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
   const { run } = over;
-  const ready = readyAgents(agents);
   const choosing =
     view.at === "choose" ? found.homes.find((home) => home.id === view.home) : undefined;
   // A run under way, or ended and not closed, is what the sheet shows.
@@ -930,9 +1104,11 @@ export function BringBotsOver({
     body = (
       <Choose
         home={{ ...choosing, bots: choosing.bots }}
-        ready={ready}
+        agents={agents}
         bots={bots}
         where={where}
+        toggled={toggled?.home === choosing.id ? toggled.bots : []}
+        onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
         onBring={(chosen) => over.start(choosing.id, choosing.product, chosen, choosing.path)}
       />
     );
