@@ -27,12 +27,15 @@ it("#3227: the page's document runs only the runtime's scripts, in a sandboxed f
   expect(host).toContain('view.sandbox = "allow-scripts";');
   expect(host).not.toMatch(/allow-same-origin|allow-top-navigation|allow-popups|allow-forms/);
   expect(frame).toContain("default-src 'none'");
-  // Only sizes, readiness, a start, a stop and Escape go back to the app, and only from that
-  // frame, each named by the version the app opened it as.
+  // Only sizes, readiness, a start, a stop and Escape go back from a chat's page, and only from that
+  // frame, each named by the version the app opened it as; the three others are an app's page's alone.
   const own = host.replace(JSON.stringify(frame), "").replace(JSON.stringify(worker), "");
   expect(own.match(/tell\(\{[^}]*\}\)/g)).toEqual([
+    "tell({ opened: true, version: page.version })",
+    "tell({ appWrite: data.appWrite, version: page.version })",
     "tell({ error: true, version: page.version })",
     "tell({ escape: true })",
+    "tell({ kept, version: page.version })",
     "tell({ started: true, version: page.version })",
     "tell({ height, version: page.version })",
     "tell({ ready: true })",
@@ -48,7 +51,12 @@ async function host() {
   const html = await pageHost();
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!.replace(/<\\\/script/g, "</script");
   type Opened = { kept?: unknown; dark?: unknown; theme?: unknown };
-  type Frame = { contentWindow: { postMessage: (data: Opened) => void }; opened?: Opened };
+  type Frame = {
+    contentWindow: { postMessage: (data: Opened) => void };
+    opened?: Opened;
+    heard: Opened[];
+    style: { height?: string };
+  };
   const frames: Frame[] = [];
   const told: unknown[] = [];
   let receive = (_event: { source: unknown; data: object }) => {};
@@ -58,6 +66,7 @@ async function host() {
       open: (input: object) => void;
       restart: () => void;
       look: (dark: boolean, theme: object) => void;
+      tell: (message: object, version: string) => void;
     };
   } = { ReactNativeWebView: { postMessage: (data: string) => told.push(JSON.parse(data)) } };
   runInNewContext(script, {
@@ -69,9 +78,16 @@ async function host() {
       body: { append: () => {} },
       createElement: () => {
         const frame: Frame = {
-          contentWindow: { postMessage: (data) => void (frame.opened ??= data) },
+          contentWindow: {
+            postMessage(data) {
+              frame.opened ??= data;
+              frame.heard.push(data);
+            },
+          },
+          heard: [],
+          style: {},
         };
-        frames.push(Object.assign(frame, { style: {}, remove: () => {} }));
+        frames.push(Object.assign(frame, { remove: () => {} }));
         return frame;
       },
     },
@@ -115,4 +131,34 @@ it("#4229: a version drawn in place of another keeps the page's colours", async 
   open("dark-1");
   page.look(true, { "--background": "#000" });
   expect(open("dark-2")).toMatchObject({ dark: true, theme: { "--background": "#000" } });
+});
+
+it("#6634: an app's page has its session's words and gives it its own, and a chat's page neither", async () => {
+  const { page, say, open, told, frames } = await host();
+  open("chat-1");
+  say({ appWrite: { n: 1, ops: [] } });
+  page.tell({ appConnected: true }, "chat-1");
+  expect(frames.at(-1)!.heard).toHaveLength(1);
+  expect(told).toEqual([{ ready: true }]);
+
+  const app = { source: btoa("<p>Sets</p>"), title: "Workouts", version: "app-1" };
+  page.open({ ...app, app: { connected: true }, fills: true, kept: [["draft", "8"]] });
+  say({ listening: true });
+  expect(frames.at(-1)!.opened).toMatchObject({
+    ...{ app: { connected: true }, fills: true, kept: [["draft", "8"]] },
+  });
+  say({ height: 300 });
+  // It has the whole of its place, whatever it says of its height.
+  expect(frames.at(-1)!.style.height).toBe("100vh");
+  say({ appWrite: { n: 1, ops: [] } });
+  say({ kept: [] });
+  page.tell({ appConnected: false }, "app-1");
+  page.tell({ appConnected: true }, "chat-1");
+  expect(frames.at(-1)!.heard.slice(1)).toEqual([{ openPage: true, appConnected: false }]);
+  expect(told.slice(1)).toEqual([
+    { opened: true, version: "app-1" },
+    { height: 300, version: "app-1" },
+    { appWrite: { n: 1, ops: [] }, version: "app-1" },
+    { kept: [], version: "app-1" },
+  ]);
 });
