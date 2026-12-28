@@ -550,7 +550,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       // Left open for a while: its run goes on waiting.
       await new Promise((resolve) => setTimeout(resolve, 2_000));
       expect(heard.of("turn_ended")).toEqual([]);
-      await session.respond({ requestId: asked.id, answer: { optionId: "once" } });
+      await session.respond({ requestId: asked.id, answer: { optionId: "allow_once" } });
       expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
       expect(providers.seen.at(-1)!.includes("own::own")).toBe(true);
       await session.close();
@@ -559,15 +559,20 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   );
 
   it("shows a command's permission request, and the person's refusal fails the call", async () => {
-    providers.replies.push({ call: "bash", args: { command: "echo hi", description: "Say hi" } });
+    providers.replies.push(
+      { call: "bash", args: { command: "echo hi", description: "Say hi" } },
+      { say: ["Not without it."] },
+    );
     const { session, heard } = await start();
     await session.startTurn({ turnId: "t1", text: words("Run echo"), files: [] });
     const asked = await heard.nextOf("request");
-    const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
+    const reject = asked.options.find((option) => option.id === "decline");
     expect(reject).toBeDefined();
     await session.respond({ requestId: asked.id, answer: { optionId: reject!.id } });
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(heard.of("work_item").some((item) => item.status === "failed")).toBe(true);
+    // Told why, it goes on (#6832).
+    expect(heard.of("message").at(-1)).toMatchObject({ text: "Not without it." });
     await session.close();
   }, 60_000);
 
@@ -608,7 +613,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     const { session, heard } = await start({ env, permissionMode: "ask" });
     await session.startTurn({ turnId: "t1", text: words("Write the file"), files: [] });
     const asked = await heard.nextOf("request");
-    const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
+    const reject = asked.options.find((option) => option.id === "decline");
     await session.respond({ requestId: asked.id, answer: { optionId: reject!.id } });
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(existsSync(join(base.cwd, "global.txt"))).toBe(false);
@@ -642,7 +647,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     const asking = await start({ cwd: folder, permissionMode: "ask" });
     await asking.session.startTurn({ turnId: "t1", text: words("Write the file"), files: [] });
     const asked = await asking.heard.nextOf("request");
-    const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
+    const reject = asked.options.find((option) => option.id === "decline");
     await asking.session.respond({ requestId: asked.id, answer: { optionId: reject!.id } });
     expect(await asking.heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(existsSync(join(folder, "asked.txt"))).toBe(false);

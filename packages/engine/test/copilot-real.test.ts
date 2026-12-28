@@ -70,8 +70,6 @@ let opened = 0;
 let prompts = 0;
 /** Whether this session's list states the chosen model at its agreed price: none read yet. */
 let agreed: boolean | undefined;
-/** Each permission option's kind, by its id. */
-const optionKinds = new Map<string, string>();
 
 const modelOf = (options: unknown) =>
   ((options ?? []) as Frame[]).find(
@@ -138,8 +136,6 @@ function tapped(launch: ProgramLaunch) {
           } else if (typeof got.method === "string" && got.id !== undefined) {
             if (got.method === "session/request_permission") {
               const options = (params.options ?? []) as Frame[];
-              for (const option of options)
-                optionKinds.set(String(option.optionId), String(option.kind));
               note("permission asked", { kinds: options.map((option) => option.kind) });
             } else note("request from Copilot", { method: got.method });
           } else if (got.id !== undefined && asked.has(got.id)) {
@@ -242,12 +238,12 @@ async function turnOf(peer: Peer, taskId: string, onLive?: () => Promise<void>) 
       if (event.kind === "request.changed" && event.payload.status === "open") {
         asks += 1;
         const options = event.payload.options as { id: string }[];
-        const no = options.find((option) => optionKinds.get(option.id)?.startsWith("reject"));
+        const no = options.find((option) => option.id === "decline");
         note("ask shown", { options: options.length, refusing: no !== undefined });
         await command(peer, "request.answer", {
           turnId: event.payload.turnId,
           requestId: event.payload.requestId,
-          answer: { optionId: (no ?? options[0]!).id },
+          answer: { optionId: no!.id },
         });
       }
       if (event.kind === "turn.ended") {

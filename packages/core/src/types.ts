@@ -915,6 +915,10 @@ export type Task = {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac. */
+  macPaused?: true;
+  /** Beside `macPaused`, while the bot waits for that Mac. Without it, it is at other work. */
+  macWaits?: true;
   /**
    * On the engine, its own yes to the engine's Mac stands (“Allow for this task”): its bot goes
    * ahead there without asking. Present only on a connection that may change Mac access.
