@@ -36,7 +36,7 @@ import { AppLookSheet } from "./AppLookSheet.tsx";
 import { AppPage, type AppPreview } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
-import { NewApp } from "./NewApp.tsx";
+import { NewApp, type AppRequest, type SetAppRequest } from "./NewApp.tsx";
 import { APP_WORDS, APPS_EMPTY, deleteBody, deleteTitle, NEW_APP } from "./words.ts";
 import "./apps.css";
 
@@ -44,6 +44,8 @@ import "./apps.css";
 const FIND_FROM = 9;
 
 export function AppsView({
+  request,
+  onRequest,
   state,
   nav,
   onNav,
@@ -57,6 +59,8 @@ export function AppsView({
   openBot,
   strip,
 }: {
+  request: AppRequest | null;
+  onRequest: SetAppRequest;
   state: ClawtrateState;
   nav: AppsNav;
   onNav: (nav: AppsNav) => void;
@@ -87,9 +91,6 @@ export function AppsView({
     | null
   >(null);
   const [making, setMaking] = useState(false);
-  // Closing the sheet keeps the draft with the bot it was meant for.
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [asked, setAsked] = useState("");
   const [query, setQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const viewRef = useRef<HTMLElement>(null);
@@ -167,6 +168,7 @@ export function AppsView({
       returnTo,
       onConfirm: async () => {
         await bridge.invoke({ type: "removeApp", appId: each.id, stamp });
+        if (!viewRef.current) return;
         onNav(APPS_HOME);
         requestAnimationFrame(() => heading.current?.focus());
         runner.show({
@@ -292,12 +294,14 @@ export function AppsView({
       data-variant="primary"
       data-testid="new-app"
       onClick={() => {
-        setChosen(
-          chosen ??
-            makers.find((bot) => bot.id === openBot)?.id ??
-            makers.find((bot) => bot.isDefault)?.id ??
-            makers[0]!.id,
-        );
+        if (!request)
+          onRequest({
+            chosen:
+              makers.find((bot) => bot.id === openBot)?.id ??
+              makers.find((bot) => bot.isDefault)?.id ??
+              makers[0]!.id,
+            asked: "",
+          });
         setMaking(true);
       }}
     >
@@ -474,18 +478,16 @@ export function AppsView({
           onClose={() => setAction(null)}
         />
       )}
-      {making && chosen !== null && (
+      {making && request && (
         <NewApp
           bots={makers}
-          chosen={chosen}
-          onChoose={setChosen}
-          asked={asked}
-          onAsked={setAsked}
+          request={request}
+          onRequest={onRequest}
           onClose={() => setMaking(false)}
           onMade={(botId, key) => {
+            if (!viewRef.current) return;
             setMaking(false);
-            setAsked("");
-            setChosen(null);
+            onRequest(null);
             onMade(botId, key);
           }}
         />

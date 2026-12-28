@@ -4,7 +4,7 @@
 // any device leaves the list at once: its task's chat keeps the record of it. The keyboard on it then
 // goes to the row in its place, or to a bot where none is left.
 
-import type { Bot, Task } from "@clawtrate/core";
+import type { Bot, BotTeam, Task } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
@@ -16,6 +16,7 @@ import "./needs-you.css";
 export function NeedsYou({
   bots,
   tasksByBot,
+  teams,
   on,
   asked,
   onOpen,
@@ -23,6 +24,7 @@ export function NeedsYou({
 }: {
   bots: readonly Bot[];
   tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
+  teams: readonly BotTeam[] | undefined;
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
@@ -31,7 +33,7 @@ export function NeedsYou({
   /** The last row went with the keyboard on it. */
   onLeft: () => void;
 }) {
-  const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
+  const open = useMemo(() => needsYouRows(bots, tasksByBot, teams), [bots, tasksByBot, teams]);
   const [unfolded, setUnfolded] = useState(false);
   if (asked && !unfolded) setUnfolded(true);
   const listRef = useRef<HTMLUListElement>(null);

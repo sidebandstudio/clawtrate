@@ -228,7 +228,7 @@ const TEAM_CHANGES: ReadonlySet<string> = new Set<RoutineTeamChange["kind"]>([
   ...(["removed", "goal", "route", "lead", "joined", "left", "job"] as const),
 ]);
 
-/** `checkin.teamRecovery`, as the engine answers it: null for a routine that isn't held. */
+/** `checkin.teamRecovery` and `checkin.nextTeam`, as the engine answers them: null for a routine that isn't held. */
 interface TeamCheck {
   hold: "team" | "team-lost" | null;
   reason: string | null;
@@ -701,7 +701,7 @@ export const ROUTINE_COMMANDS = {
   async readRoutineTeam(command, { client }) {
     return teamCheckOf(
       await client
-        .read("checkin.teamRecovery", { checkInId: command.id })
+        .read(command.next ? "checkin.nextTeam" : "checkin.teamRecovery", { checkInId: command.id })
         .catch((error: unknown) => {
           if (error instanceof EngineRefusal && error.reason === "unknown read") return undefined;
           throw error;
