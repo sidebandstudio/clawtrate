@@ -191,23 +191,39 @@ for (const size of [WIDE, PHONE]) {
       const other = "agent:pip:second";
       const heading = page.getByTestId("team-heading");
       const sheet = page.getByTestId("who-can-see");
-      const check = async (name: string) => {
+      const check = async (name: string, teamName = name) => {
         await expect(heading.locator(".title-pill-name")).toHaveText(name);
         await expect(heading).toHaveAccessibleName(`${name}, Pip leads. Who can see this?`);
         await expect(chat(page).locator("h1")).toHaveText(name);
         await heading.click();
-        await expect(sheet.getByRole("list")).toHaveAccessibleName(`Bots in ${name}`);
-        await expect(sheet.getByText(`Bots in ${name}`, { exact: true })).toBeVisible();
+        await expect(sheet.getByRole("list")).toHaveAccessibleName(`Bots in ${teamName}`);
+        await expect(sheet.getByText(`Bots in ${teamName}`, { exact: true })).toBeVisible();
         await sheet.getByRole("button", { name: "Done" }).click();
       };
       await expect(heading.locator(".title-pill-name")).toHaveText(TEAM);
-      await page.evaluate((name) => {
-        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-        clawtrateFixture.setState((state) => ({
-          ...state,
-          botTeams: state.botTeams!.map((team) => ({ ...team, name, revision: team.revision + 1 })),
-        }));
-      }, renamed);
+      /** As the engine records it: the chat's title, and the team's name when that changed. */
+      const record = (title: string, name?: string) =>
+        page.evaluate(
+          ({ key, title, name }) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              botTeams: state.botTeams!.map((team) =>
+                name && team.chatKey === key
+                  ? { ...team, name, revision: team.revision + 1 }
+                  : team,
+              ),
+              tasksByBot: {
+                ...state.tasksByBot,
+                pip: state.tasksByBot.pip!.map((task) =>
+                  task.key === key ? { ...task, title } : task,
+                ),
+              },
+            }));
+          },
+          { key: TASK, title, name },
+        );
+      await record(renamed, renamed);
       await check(renamed);
       await page.evaluate(
         ({ key, other, name, empty }) => {
@@ -220,6 +236,7 @@ for (const size of [WIDE, PHONE]) {
             const next = {
               ...first,
               key: other,
+              title: name,
               teamChat: { ...first.teamChat!, teamId: second.id },
             };
             return {
@@ -259,6 +276,17 @@ for (const size of [WIDE, PHONE]) {
           { key: other, text: "Check the price." },
           { key: TASK, text: "Check the tour time." },
         ]);
+      // A name the person typed is the chat's, and the sheet still says which team it is.
+      const typed = "Friday tours";
+      await record(typed);
+      await check(typed, renamed);
+      await showList(page);
+      await expect(row(typed)).toHaveAttribute("data-key", TASK);
+      await pictureOnly(page).toHaveScreenshot(`bot-team-typed-dark-${size.name}.png`);
+      await row(typed).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Delete/ }).click();
+      await expect(page.getByRole("dialog", { name: `Delete “${typed}”?` })).toBeVisible();
+      await page.getByRole("button", { name: "Cancel" }).last().click();
     });
 
     test("#6676: after a swap the shortcut and sidebar keep each chat's history and draft separate", async ({
