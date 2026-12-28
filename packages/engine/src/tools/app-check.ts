@@ -66,7 +66,7 @@ export function sampleRecords(collections: readonly AppCollection[], sample: App
     const collection = collections.find((each) => each.key === key);
     if (collection === undefined) return refuse(`sample: the app has no collection ${key}.`);
     for (const [at, entry] of entries.entries()) {
-      const fits = fitting(collection, entry);
+      const fits = fitting(collection, entry, "add");
       const made = "refused" in fits ? fits : whole(collection, fits.values);
       if ("refused" in made) return refuse(`sample: ${key}[${at}]: ${made.refused}`);
       const { values } = made;

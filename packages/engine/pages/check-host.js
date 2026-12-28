@@ -46,6 +46,12 @@ async function _check({ frame, worker, page, probe, views, records, collections,
         values: { ...was?.values, ...(op.values ?? op.set) },
         ...{ updatedAt: now, by: { kind: "person", name: "You", you: true } },
       };
+      if (op.op === "add") {
+        const fields = collections.find(({ key }) => key === op.collection)?.fields;
+        for (const { key, type, required } of fields ?? [])
+          if (record.values[key] === "" && !required && (type === "number" || type === "date"))
+            delete record.values[key];
+      }
       view.kept.set(id, record);
       news.push(record);
       if (op.op === "add") ids.push(id);

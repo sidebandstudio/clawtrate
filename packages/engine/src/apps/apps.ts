@@ -449,7 +449,7 @@ export function writeRecords(
     const collection = app.collections.find((each) => each.key === key);
     if (op.op === "add") {
       if (collection === undefined) return { refused: APP_NO_COLLECTION };
-      const fits = fitting(collection, op.values);
+      const fits = fitting(collection, op.values, "add");
       if ("refused" in fits) return fits;
       const made = whole(collection, fits.values);
       if ("refused" in made) return made;
@@ -475,7 +475,7 @@ export function writeRecords(
       if (!Object.keys(set).every((each) => Object.hasOwn(was, each)))
         return { refused: APP_UPDATE_BAD };
       if (before === null || collection === undefined) return conflict(APP_ENTRY_REMOVED);
-      const fits = fitting(collection, set);
+      const fits = fitting(collection, set, "update");
       if ("refused" in fits) return fits;
       const { values } = fits;
       const is = filled(collection, before.values);

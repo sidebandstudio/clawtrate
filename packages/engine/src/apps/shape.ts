@@ -202,6 +202,7 @@ export const filled = ({ fields }: AppCollection, values: AppValues): AppValues 
 export function fitting(
   collection: AppCollection,
   given: unknown,
+  op: "add" | "update",
 ): { values: AppValues } | { refused: string } {
   const { label, fields } = collection;
   const known = fields.map((field) => field.key);
@@ -211,6 +212,13 @@ export function fitting(
   for (const field of fields) {
     if (!Object.hasOwn(given, field.key)) continue;
     const value = given[field.key];
+    if (
+      op === "add" &&
+      value === "" &&
+      !field.required &&
+      (field.type === "number" || field.type === "date")
+    )
+      continue;
     const why = unfit(field, value);
     if (why !== undefined) return { refused: why };
     // JSON has no -0, so the value kept is the value compared later.

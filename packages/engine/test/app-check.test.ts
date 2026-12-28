@@ -298,3 +298,54 @@ it.skipIf(!browserPath())(
     expect(result.problems).toEqual([]);
   },
 );
+
+it.skipIf(!browserPath())(
+  "#6634: today counts local calendar days across daylight saving and leap day",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked("jsx", LOG, {
+      check: `const {today} = ClawtrateApp;
+        let now = [2024, 2, 11, 0, 30];
+        globalThis.Date = class extends Date {
+          constructor(...args) { super(...(args.length ? args : now)); }
+        };
+        if (today(-1) !== "2024-03-10" || today(-11) !== "2024-02-29") throw Error("Spring");
+        now = [2024, 10, 3, 23, 30];
+        if (today(-1) !== "2024-11-02" || today(59) !== "2025-01-01") throw Error("Autumn");`,
+    });
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: a nested form has room after a list and a blank number uses the default on add",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useRecords} from "clawtrate/app";
+      export default function App() {
+        const sets = useRecords("sets");
+        return <main className="split"><section>
+          <ul className="rows">{sets.items.map(r => <li key={r.id}>{r.exercise} {r.weight}</li>)}</ul>
+          <form onSubmit={e => {e.preventDefault(); sets.add({exercise:"Row", weight:""})}}>
+            <label>Weight<input type="number"/></label>
+            <button className="primary">Add</button>
+          </form>
+        </section></main>
+      }`,
+      {
+        collections: SETS.map((c) => ({
+          ...c,
+          fields: c.fields.map((f) => (f.key === "weight" ? { ...f, default: 45 } : f)),
+        })),
+        check: `const box = selector => document.querySelector(selector).getBoundingClientRect();
+        for (let i=0; i<15 && !box("button").height; i++) await after();
+        if (box("form").top - box("ul").bottom < 12 || box("button").top - box("label").bottom < 12)
+          throw Error("Form touches the list or button touches the field");
+        await press("Add"); wrote(); await see("Row 45"); wrote();`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);

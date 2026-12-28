@@ -73,7 +73,7 @@ export const EXAMPLE = { ...fields, jsx };
 
 export const MAKING = `How to write an app
 
-Write it at once, no plan. Copy this shape. Aim under 90 lines and 3.5 KB of JSX for a simple app. Build only what was asked. Improve it later on request. Use the person's words. Infer units and currency from what they wrote, otherwise use their locale.
+Write it at once, no plan. Copy this shape. Aim under 90 lines and 3.5 KB of JSX for a simple app. Build only what was asked. Improve it later on request. Use dollars and pounds unless the person's words or language suggest otherwise.
 
 Example make_app arguments
 ${JSON.stringify(fields)}
@@ -84,17 +84,17 @@ Layout and controls
 - The host shows the title. No CSS needed. split stacks at 360 px and puts form and section side by side at 700. For logging start with today and last values. For mostly looking (subscriptions, chores) put section first with the figure and list, then form. Most urgent or newest first.
 - import { useState, useRef, useEffect } from "react" is allowed. Use controlled inputs inside labels. No FormData, reset(), links, dialogs or external resources. Use type="date" for a day. Convert number inputs to Number.
 - Other buttons need type="button". Use className="plain" for text only. Name repeated actions with aria-label. For Edit above the form use const form = useRef(null), <form ref={form}> and form.current.scrollIntoView() in the handler. Put Delete in the edit form.
-- Stepper takes typed values between steps. It gives a number or "" when cleared. Defaults are step 1, min 0. today() is local YYYY-MM-DD. Call it each render. The app repaints at midnight and on waking to a new day. dayText(day) gives a short local date.
+- Stepper takes typed values between steps. It gives a number or "" when cleared. Defaults are step 1, min 0. Call today() each render for local YYYY-MM-DD, today(-1) for yesterday (any whole day offset). Apps repaint at midnight and on waking to a new day. dayText(day) gives a short local date.
 - Also from "clawtrate/app", <Pills label="Cycle" options={["Monthly","Yearly"]} value={cycle} onChange={setCycle}/> picks one string. <Trend points={rows.map(r => [dayText(r.day),r.ml])} unit="ml"/> shows the latest figure and adds a line at two points. Oldest first, unit optional.
 
 Data
-- items are live, oldest first, with id, fields, createdAt, updatedAt and by. drinks.update(id,{ml:300}) changes only named fields. null clears an optional field. The host offers Undo after drinks.remove(id). add, update and remove return promises that resolve when saved and reject on Discard. Offline entries are kept and sent automatically on reconnect. Reset the form immediately when needed. Never disable a button waiting for a write.
+- items are live, oldest first, with id, fields, createdAt, updatedAt and by. drinks.update(id,{ml:300}) changes only named fields. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. The host offers Undo after drinks.remove(id). add, update and remove return promises that resolve when saved and reject on Discard. Offline entries are kept and sent automatically on reconnect. Reset the form immediately when needed. Never disable a button waiting for a write.
 - For a draft that survives restart, import useDraft from "clawtrate/app". const [draft,setDraft] = useDraft("new",{}). Keep the editing id there too. setDraft({}) clears it.
 - Short camelCase keys. Types are text, number, yesno (boolean), date, time (epoch ms), choice (give options as an array of strings). label, one (singular collection noun), required and default are optional.
 - icon choices are ${APP_ICONS.join(", ")}. Tints are ${APP_TINTS.join(", ")}.
 
 Check and share
-- Only the check sees sample. Include a long name where relevant and today for lists filtered by day. check is a JavaScript string. fill and press match aria-label, button text or field label, exact then first substring. press toggles checkboxes too. see and gone wait for a substring to appear or disappear in page text outside fields. All ignore case and whitespace. wrote() requires a write.
+- Only the check sees sample. Include a long name where relevant and today for lists filtered by day. check is a JavaScript string. fill and press match aria-label, button text or field label, exact then first substring. press toggles checkboxes too. see and gone wait for a substring to appear or disappear in page text outside fields. All ignore case and whitespace. wrote() checks for any write so far, even one already checked.
 - make_app checks and shares the app. ${SOURCE} Inspect the picture, fix issues with revise_app and say briefly what it does.`;
 
 export const REVISING =
