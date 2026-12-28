@@ -104,6 +104,7 @@ async function shown(
       if (command.type === "readUnreadRoutines") return [];
       if (command.type === "setRoutineEnabled") return { status: "refused", error: CHANGED };
       if (command.type === "readRoutineRuns") return { runs, nextOffset: null };
+      if (command.type === "runRoutineNow") return { status: "started", runId: "first" };
       // An engine from before it could check: the page is as it was then.
       if (command.type === "readRoutineTeam") return { status: "unsupported" };
       // Nothing else is known here: a read of it stays out.
@@ -147,8 +148,9 @@ async function shown(
     named: (name: string, within?: Instance) =>
       buttons(within).find((each) => nameOf(each) === name)!,
     fields: () => tree.root.findAll(({ type }) => type === "input" || type === "textarea"),
-    become: (next: ClawtrateState) => {
+    become: (next: ClawtrateState, history = runs) => {
       state = next;
+      runs = history;
       return draw();
     },
   };
@@ -291,4 +293,69 @@ describe("a routine held for its bot team's chat, under Routines", () => {
     for (const options of [{}, page])
       expect((await shown(again, options)).text()).toBe((await shown(state, options)).text());
   });
+});
+
+it("#6709: a paused routine explains its new task, then opens the chat made by Run once now", async () => {
+  const { sharedSessionKey: _key, lastFailure: _failure, ...rest } = paused;
+  const fresh: Routine = {
+    ...rest,
+    target: "isolated",
+    lastRunAt: null,
+    lastStatus: null,
+    lastError: null,
+  };
+  const next = "The next answer will be in a new task under Otto.";
+  const first: RoutineRun = {
+    ...stopped,
+    runId: "first",
+    status: "ok",
+    error: null,
+    turnId: "turn-1",
+    turn: "done",
+    sessionKey: "new",
+  };
+  // Same title as the fixed conversation, which comes first in the list.
+  const tasks = [garden, { ...garden, key: "new" }];
+  for (const phone of [false, true]) {
+    const view = await shown(stateOf([fresh]), { ...page, phone }, []);
+    expect(view.said("routine-next-answer")).toEqual([next]);
+    expect(view.named("Open latest chat")).toBeUndefined();
+    await view.press(view.named("Run once now"));
+    expect(view.sent.filter(({ type }) => WRITES.test(type))).toMatchObject([
+      { type: "runRoutineNow", id: fresh.id },
+    ]);
+    expect(view.named("Open latest chat")).toBeUndefined();
+
+    const done: Routine = { ...fresh, lastRunAt: first.runAt, lastStatus: "ok" };
+    await view.become(stateOf([done], tasks), [first]);
+    expect(view.said("routine-next-answer")).toEqual([next]);
+    expect(view.named("Run once now")).toBeDefined();
+    await view.press(view.named("Open latest chat"));
+    expect(view.chats).toEqual(["otto:new"]);
+
+    // A later skipped run may name another task, but it did not start a chat.
+    const skipped: RoutineRun = {
+      ...stopped,
+      runAt: ran + 1000,
+      status: "skipped",
+      sessionKey: garden.key,
+    };
+    const active: Routine = {
+      ...done,
+      enabled: true,
+      lastRunAt: skipped.runAt,
+      lastStatus: "skipped",
+    };
+    await view.become(stateOf([active], tasks), [skipped, first]);
+    expect(view.said("routine-next-answer")).toEqual([next]);
+    await view.press(view.named("Open latest chat"));
+    expect(view.chats).toEqual(["otto:new", "otto:new"]);
+
+    const fixed: Routine = { ...done, target: "other", sharedSessionKey: garden.key };
+    await view.become(stateOf([fixed], tasks));
+    expect(view.said("routine-next-answer")).toEqual([]);
+    expect(view.named("Open latest chat")).toBeUndefined();
+    await view.press(view.named("Runs in “Private garden plans”"));
+    expect(view.chats).toEqual(["otto:new", "otto:new", "otto:garden"]);
+  }
 });

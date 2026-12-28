@@ -61,7 +61,7 @@ import {
   TrashIcon,
 } from "../icons.tsx";
 import { BotFiles } from "../BotFiles.tsx";
-import { editorEntry } from "../others-chat-words.ts";
+import { editorEntry, nameOf } from "../others-chat-words.ts";
 import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -297,6 +297,45 @@ function OneTask({
   );
 }
 
+/** Only a run that started a turn has a chat. Never substitute an older task for a missing one. */
+function NewTasks({
+  routine,
+  botName,
+  runs,
+  tasks,
+  onOpenTask,
+}: {
+  routine: Routine;
+  botName: string | undefined;
+  runs: RoutineRun[];
+  tasks: Task[];
+  onOpenTask: (botId: string, key: string) => void;
+}) {
+  const key = runs.find((run) => run.turnId !== undefined)?.sessionKey;
+  const where = routine.whose
+    ? ` for ${nameOf(routine.whose)}`
+    : !routine.cantReword && botName
+      ? ` under ${botName}`
+      : "";
+  return (
+    <>
+      <p className="r-hint r-next-answer" data-testid="routine-next-answer">
+        {`The next answer will be in a new task${where}.`}
+      </p>
+      {key && tasks.some((task) => task.key === key) && (
+        <button
+          type="button"
+          className="button r-latest-chat"
+          data-size="sm"
+          onClick={() => onOpenTask(routine.botId, key)}
+        >
+          Open latest chat
+        </button>
+      )}
+    </>
+  );
+}
+
 function Page({
   routine,
   runs,
@@ -306,7 +345,7 @@ function Page({
   onRun,
   onOpenTask,
   on,
-  oneTask,
+  answers,
   folderWait,
   held,
   unread,
@@ -322,8 +361,8 @@ function Page({
   onOpenTask: (botId: string, key: string) => void;
   /** The machine the routine runs on. */
   on: string;
-  /** Where a routine that runs in one task runs (`OneTask`). */
-  oneTask: ReactNode;
+  /** Where the routine's answers appear (`OneTask`, `NewTasks`). */
+  answers: ReactNode;
   /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
   folderWait: ReactNode;
   /** While the engine holds it for its bot team's chat: why, with the way to that chat. */
@@ -440,7 +479,7 @@ function Page({
             </div>
           )}
         </dl>
-        {oneTask}
+        {answers}
       </section>
       <section className="r-section" aria-labelledby="r-runs">
         <h3 id="r-runs" ref={runsRef} tabIndex={-1}>
@@ -1419,16 +1458,26 @@ export function RoutinesView({
                     </div>
                   ) : null
                 }
-                oneTask={
-                  // One that is held runs nowhere: the line above has its chat.
-                  shown.routine.target === "other" &&
-                  !hold &&
-                  !shown.routine.unconfirmedTeam && (
+                answers={
+                  // One that is held, or whose team isn't confirmed, runs nowhere: the line above says why.
+                  hold || shown.routine.unconfirmedTeam ? null : shown.routine.target ===
+                    "other" ? (
                     <OneTask
                       routine={shown.routine}
                       tasks={state.tasksByBot[shown.routine.botId] ?? []}
                       onOpenTask={onOpenTask}
                     />
+                  ) : (
+                    live?.target === "isolated" &&
+                    state.connection.engine && (
+                      <NewTasks
+                        routine={live}
+                        botName={bots.find((bot) => bot.id === live.botId)?.name}
+                        runs={runs.status === "ready" ? runs.value.runs : []}
+                        tasks={state.tasksByBot[live.botId] ?? []}
+                        onOpenTask={onOpenTask}
+                      />
+                    )
                   )
                 }
               />

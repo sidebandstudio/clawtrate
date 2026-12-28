@@ -470,6 +470,42 @@ it("#6775: keeping a personally paused routine's team confirms only the chat and
   expect(view.header()).toEqual(["Run once now", "Resume", "Edit", ""]);
 });
 
+it("#6709: a personally paused team routine names no chat until its team is confirmed, then stays paused and opens its own", async () => {
+  const confirmation = { chat: "Garden", lead: "Otto", proof: "reviewed" };
+  for (const narrow of [false, true])
+    for (const target of ["other", "isolated"] as const) {
+      const view = await shown(
+        { ...lost, confirmation },
+        {
+          ...{ narrow, state: stateOf({ ...needsReview, target }) },
+          answer: (command) =>
+            command.type === "confirmRoutineTeam"
+              ? { status: "saved", routine: paused }
+              : undefined,
+        },
+      );
+      // Where it would answer isn't known: only the team's own question stands there.
+      const places = () => [...view.all("routine-task"), ...view.all("routine-next-answer")];
+      expect(places().map(textOf)).toEqual([]);
+      expect(view.text()).not.toMatch(/Runs in|The next answer|Open latest chat/u);
+      expect(view.steps()).toEqual(["* Keep using this team"]);
+
+      await view.press("Keep using this team");
+      await view.become(stateOf(paused));
+      expect(view.writes()).toMatchObject([
+        { type: "confirmRoutineTeam", id: "r1", proof: "reviewed" },
+      ]);
+      expect(view.text()).toContain("Paused. It won't run until resumed.");
+      expect(places().map((each) => drawnText(each))).toEqual([
+        expect.stringMatching(/Runs in.*Garden/u),
+      ]);
+      // Another chat has the same name and stands first in the list.
+      await act(async () => (places()[0]!.props.onClick as () => void)());
+      expect(view.chats).toEqual(["otto:garden"]);
+      expect(view.writes()).toHaveLength(1);
+    }
+});
+
 it("#6775: only a team check without confirmation advises a new routine on the page", async () => {
   for (const item of [needsReview, { ...held, pausedReason: "team-lost" as const }]) {
     const view = await shown(lost, { state: stateOf(item), narrow: true });
