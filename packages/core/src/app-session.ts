@@ -214,11 +214,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     } while (after !== undefined);
   }
 
-  // A restored engine can have the same change and revision numbers for different records.
-  function snapshot(change: AppWriteChange) {
+  // Updates carry their old fields. Only a removal can mistake a restored record for
+  // the one we saw when their revisions match.
+  function removalSnapshot(change: AppWriteChange) {
     if ("values" in change) return;
-    const prior = change.ops.filter((op) => op.op !== "add");
-    return prior.length ? JSON.stringify(prior.map(({ id }) => records.get(id))) : undefined;
+    const prior = change.ops.filter((op) => op.op === "remove").map(({ id }) => records.get(id));
+    return prior.some(Boolean) ? JSON.stringify(prior) : undefined;
   }
 
   async function refresh() {
@@ -258,7 +259,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     if (!loaded) {
       for (const write of writes) {
         if (write !== active?.write && !current(write)) continue;
-        if (!held(write) && !landed(write) && snapshot(write.change) !== write.seen) {
+        if (held(write) || landed(write)) continue;
+        const now = removalSnapshot(write.change);
+        if (now !== undefined && now !== write.seen) {
           if (write !== active?.write) write.stands = "held";
           write.refused = "An entry changed. Check it before trying again.";
         }
@@ -407,7 +410,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     const order = Math.max(Date.now(), (writes.at(-1)?.order ?? 0) + 1);
     const missing = missingEntry(change);
     writes.push({
-      ...{ id: randomId(), order, change, seen: snapshot(change) },
+      ...{ id: randomId(), order, change, seen: removalSnapshot(change) },
       stands: missing ? "held" : "queued",
       again: false,
       refused: missing ? NO_RECORD : null,
@@ -581,7 +584,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
               each.change.ops = each.change.ops.map((op) =>
                 op.op === "add" ? op : (onRecord(op, each) ?? op),
               );
-            each.seen = snapshot(each.change);
+            each.seen = removalSnapshot(each.change);
             each.refused = null;
           }
           each.stands = "queued";

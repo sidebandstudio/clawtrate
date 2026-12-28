@@ -357,6 +357,53 @@ describe("what a page writes", () => {
     expect(record).toBeLessThan(reply);
   });
 
+  it("#6634: after a restart only the edit to the same field waits", async () => {
+    const {
+      page: here,
+      engine,
+      session,
+      follow,
+    } = await opened({
+      a: { reps: 4, weight: 80 },
+      b: { reps: 4, weight: 80 },
+    });
+    follow(false);
+    for (const id of ["a", "b"]) here.write({ op: "update", id, set: { reps: 5 } });
+    engine.take({ op: "update", id: "a", set: { weight: 85 }, was: { weight: 80 } });
+    engine.take({ op: "update", id: "b", set: { reps: 6 }, was: { reps: 4 } });
+    const next = known(engine.changed);
+    next.connection.engineStartId = "next";
+    session.follow(next);
+    await settled();
+    expect(engine.records.get("a")?.values).toEqual({ weight: 85, reps: 5 });
+    expect(here.reps()).toEqual([5, 6]);
+    expect(session.state).toMatchObject({ unsaved: 1, why: "It changed." });
+  });
+
+  it.each(["update", "remove"] as const)(
+    "#6634: a restart after a lost %s reply recovers the receipt under the original id",
+    async (op) => {
+      const { engine, session, link, follow, page: here } = await opened({ a: { reps: 1 } });
+      const send = link.write;
+      link.write = async (id, change) => {
+        await send(id, change);
+        follow(false);
+        return { outcome: "unknown" };
+      };
+      const n = here.write(op === "update" ? { op, id: "a", set: { reps: 2 } } : { op, id: "a" });
+      await settled();
+      link.write = send;
+      const next = known(engine.changed);
+      next.connection.engineStartId = "next";
+      session.follow(next);
+      await settled();
+      expect(here.seen.replies.get(n)).toEqual([]);
+      expect(engine.writes).toEqual([engine.writes[0], engine.writes[0]]);
+      expect(engine.changed).toBe(2);
+      expect(session.state.unsaved).toBe(0);
+    },
+  );
+
   it.each(["restart", "reset"])(
     "#6634: after a %s, matching revision numbers cannot hide different records",
     async (kind) => {
@@ -383,9 +430,10 @@ describe("what a page writes", () => {
       else other.engine.next.changes = async () => ({ reset: true });
       session.follow(next);
       await settled();
-      expect(here.reps()).toEqual([8, 2, 6]);
-      expect(other.engine.writes).toHaveLength(2);
-      expect(session.state.unsaved).toBe(2);
+      expect(here.reps()).toEqual([8, 4, 6]);
+      expect(other.engine.records.get("b")?.values).toEqual({ reps: 4, kg: 70 });
+      expect(other.engine.writes).toHaveLength(3);
+      expect(session.state.unsaved).toBe(1);
       session.retry();
       await settled();
       expect(here.reps()).toEqual([4, 6]);
