@@ -22,12 +22,25 @@ export function scrubHeld(
   mark: string,
   more: readonly (readonly [number, number])[] = [],
 ): string {
-  if (text.length === 0 || (secrets.length === 0 && more.length === 0)) return text;
-  let spans: Array<readonly [number, number]> | null = more.length > 0 ? [...more] : null;
+  const spans = [...more, ...heldSpans(text, secrets)];
+  if (spans.length === 0) return text;
+  let out = "";
+  let end = -1;
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0]))
+    if (from > end) {
+      out += text.slice(Math.max(end, 0), from) + mark;
+      end = to;
+    } else end = Math.max(end, to);
+  return out + text.slice(Math.max(end, 0));
+}
+
+/** The [start, end) spans of `text` that `scrubHeld` takes out for `secrets`. */
+export function heldSpans(text: string, secrets: readonly string[]): [number, number][] {
+  const spans: [number, number][] = [];
   for (const secret of secrets) {
     if (secret.length === 0) continue;
     for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + 1)) {
-      (spans ??= []).push([at, at + secret.length]);
+      spans.push([at, at + secret.length]);
     }
   }
   if (secrets.length > 0) {
@@ -38,20 +51,12 @@ export function scrubHeld(
         let tail = secret.length - 1;
         while (tail >= MASK_KEEPS_END && !text.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
         if (head >= MASK_KEEPS_START && tail >= MASK_KEEPS_END)
-          (spans ??= []).push([at - head, at + 1 + tail]);
-        else if (head >= MASK_KEEPS_START) (spans ??= []).push([at - head, at]);
-        else if (tail >= MASK_KEEPS_END) (spans ??= []).push([at + 1, at + 1 + tail]);
+          spans.push([at - head, at + 1 + tail]);
+        else if (head >= MASK_KEEPS_START) spans.push([at - head, at]);
+        else if (tail >= MASK_KEEPS_END) spans.push([at + 1, at + 1 + tail]);
       }
   }
-  if (spans === null) return text;
-  let out = "";
-  let end = -1;
-  for (const [from, to] of spans.sort((a, b) => a[0] - b[0]))
-    if (from > end) {
-      out += text.slice(Math.max(end, 0), from) + mark;
-      end = to;
-    } else end = Math.max(end, to);
-  return out + text.slice(Math.max(end, 0));
+  return spans;
 }
 
 /**

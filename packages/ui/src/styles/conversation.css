@@ -1056,8 +1056,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
    that is on. Only the level moves, by transform; under reduced motion it is still. */
-.composer-box[data-dictating],
-.composer-box[data-dictating]:focus-within {
+.composer-box:has(.dictation:not([data-phase="finishing"])) {
   box-shadow:
     inset 0 0 0 1px var(--danger-line),
     0 0 0 3px var(--danger-soft);
@@ -1096,6 +1095,11 @@ button.status-line[data-tool]:hover > .status-meter {
   border-radius: 50%;
   background: var(--danger);
   opacity: 0.7;
+}
+
+/* The microphone is off: the words are still to come, and nothing listens. */
+.dictation[data-phase="finishing"] .dictation-dot {
+  background: var(--text-muted);
 }
 
 /* The words heard so far, on one line from the start; once they are longer, the latest stay in

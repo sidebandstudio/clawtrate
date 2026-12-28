@@ -648,6 +648,8 @@ describe("another person's chat on a shared engine", () => {
       return [...html.matchAll(/<button[^>]*>([^<]+)/g)].map(([, name]) => name);
     };
     expect(buttons({})).toEqual(["Answer", "1 source"]);
+    expect(buttons({ openRequests: ["turn-1:ask-1"] })).toEqual(["Answer", "1 source"]);
+    expect(buttons({ openRequests: ["turn-2:ask-1"] })).toEqual(["Open task", "1 source"]);
     expect(buttons({ cantWrite: true, whose: { name: "Sam" } })).toEqual(["Open task", "1 source"]);
   });
 

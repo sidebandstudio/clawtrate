@@ -61,6 +61,7 @@ import {
 } from "./model.ts";
 import { CUT_WORDS } from "../message-words.ts";
 import { actionKey } from "../actions/view-state.ts";
+import { fileSender } from "../work/file-sender.ts";
 import { WorkLinksContext } from "../work/links.tsx";
 import { CardExchangeReader, type CardExchange } from "./exchange.ts";
 import { losesWords } from "./kept-words.ts";
@@ -224,7 +225,14 @@ export function BotMessageCardView({
       text={reply.text}
       open={open}
       cut={reply.cut === true}
-      chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
+      chips={
+        <MessageFiles
+          taskKey={env.taskKey}
+          files={reply.files}
+          sender={fileSender(recipient.id, card.recipient.label)}
+          sentAt={reply.at}
+        />
+      }
     />
   );
 
@@ -369,6 +377,7 @@ export function BotMessageCardView({
                   <MessageFiles
                     taskKey={env.taskKey}
                     files={asked?.files ?? card.files}
+                    sender={env.bot ? { id: env.bot.id } : null}
                     sentAt={asked?.at ?? card.requestedAt}
                   />
                 }
@@ -680,6 +689,7 @@ export function ReceivedCardView({
               <MessageFiles
                 taskKey={env.taskKey}
                 files={message.files}
+                sender={fileSender(senderId, message.senderLabel)}
                 sentAt={message.timestamp}
               />
             }
@@ -812,7 +822,12 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
       </summary>
       <div className="card event-body">
         <BotWords text={message.text} open={open} />
-        <MessageFiles taskKey={env.taskKey} files={message.files} sentAt={message.timestamp} />
+        <MessageFiles
+          taskKey={env.taskKey}
+          files={message.files}
+          sender={fileSender(senderId, message.senderLabel)}
+          sentAt={message.timestamp}
+        />
         <CardFoot disclosure={raw} raw={incomingRaw(message, undefined, message.text)}>
           {from && senderId && env.openTask && (
             <button

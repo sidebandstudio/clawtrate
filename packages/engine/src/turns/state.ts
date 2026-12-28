@@ -427,6 +427,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "waitingBehind"
   | "waitingTurns"
 >;
 
@@ -809,6 +810,39 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(taskId, taskId)
           .map((row) => String(row.id)),
       ),
+    waitingBehind({ id, taskId, worksOn }) {
+      // Cancelling a message frees its ordinal for reuse. The pending effects retain acceptance
+      // order, including a Send now that superseded the message's original start. A turn that came
+      // back with Send now (`now`, `inPlace`) stays ahead of a steer sent now since.
+      return db
+        .prepare(
+          `WITH steers AS (
+             SELECT id AS message, NULL AS turn, rowid AS sent FROM messages
+             WHERE task_id = ? AND turn_id = ? AND status = 'steered' AND handed_at IS NULL
+           ), waiting AS (
+             SELECT * FROM steers
+             UNION ALL
+             SELECT message_id, id, rowid FROM turns
+             WHERE task_id = ? AND works_on = ? AND status = 'queued' AND EXISTS (SELECT 1 FROM steers)
+           )
+           SELECT w.message, w.turn, json_extract(e.payload_json, '$.given') AS given,
+             json_extract(e.payload_json, '$.now') = 1
+               OR (e.kind = 'turn.steer' AND r.kind = 'queued.send-now') AS now
+           FROM waiting w LEFT JOIN effects e ON e.status IN ('pending', 'running') AND
+             ((w.turn IS NULL AND e.kind = 'turn.steer' AND json_extract(e.payload_json, '$.messageId') = w.message)
+              OR (e.kind = 'turn.start' AND json_extract(e.payload_json, '$.turnId') = w.turn))
+           LEFT JOIN receipts r ON r.command_id = e.command_id
+           ORDER BY CASE WHEN w.turn IS NOT NULL AND now THEN 0 WHEN now THEN 1 ELSE 2 END,
+             e.rowid, w.sent`,
+        )
+        .all(taskId, id, taskId, worksOn ?? null)
+        .map((row) => ({
+          messageId: String(row.message),
+          turnId: orNull(row.turn, String),
+          given: row.given === 1,
+          now: row.now === 1,
+        }));
+    },
     givingAtStop: () =>
       db
         .prepare(
@@ -1020,6 +1054,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ).run(forwardedAnswer, Number(ordinal), messageId);
     }
     queueTurn(db, event, value(event, "turnId"), messageId);
+    // A delayed steer must never reach a later attempt of the same remote turn.
+    if (event.payload.worksOn !== undefined) {
+      db.prepare(
+        `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?, updated_at = ?
+         WHERE kind = 'turn.steer' AND status IN ('pending', 'running')
+           AND json_extract(payload_json, '$.messageId') = ?`,
+      ).run(event.occurredAt, event.occurredAt, messageId);
+    }
     // Given before (a steer sent now clears the mark until it is tried, `message.steered`): it
     // stays given in its own turn.
     if (event.payload.handed === true) {
@@ -1176,6 +1218,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
            AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
       ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
+    const { replyId, answeredRequest } = event.payload;
+    if (typeof replyId === "string" && typeof answeredRequest === "string") {
+      db.prepare(
+        `UPDATE messages SET answers_json = json_set(answers_json, '$.replyId', ?)
+         WHERE task_id = ? AND turn_id = ? AND json_extract(answers_json, '$.turnId') = ?
+           AND json_extract(answers_json, '$.requestId') = ?`,
+      ).run(replyId, event.taskId, turnId, turnId, answeredRequest);
+    }
     keepRecovery(db, turnId, event.payload.recovery);
     keepUsed(db, event);
     keepRunUse(db, event);

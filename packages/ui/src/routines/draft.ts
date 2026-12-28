@@ -559,6 +559,22 @@ export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineField
   };
 }
 
+/**
+ * The person's version kept through another change: what they had, with what they changed since on
+ * the version they were shown put over it. Each field counts as theirs against the base it was
+ * edited from, so neither edit is lost.
+ */
+export function mineSince(
+  kept: { draft: Draft; base: RoutineFields },
+  shown: { draft: Draft; base: RoutineFields },
+): { draft: Draft; base: RoutineFields } {
+  const since = changedFields(shown.base, fieldsOfDraft(shown.draft));
+  return {
+    draft: mineOver(kept.draft, shown),
+    base: { ...kept.base, ...Object.fromEntries(since.map((key) => [key, shown.base[key]])) },
+  };
+}
+
 /** The schedule's plain-language preview and next three times (automation.md section 9). */
 export function schedulePreview(
   draft: Draft,

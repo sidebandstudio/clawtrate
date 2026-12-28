@@ -156,21 +156,22 @@
           - button "Copy the code"
           - code: du --human-readable --max-depth=1 /srv/build-caches /srv/releases /srv/logs | sort --human-numeric-sort --reverse
           - status
-        - table:
-          - rowgroup:
-            - row "Folder Size Last opened Owner What it is for":
-              - columnheader "Folder"
-              - columnheader "Size"
-              - columnheader "Last opened"
-              - columnheader "Owner"
-              - columnheader "What it is for"
-          - rowgroup:
-            - row "build-caches 41 GB December 2 Marlow Files the builds make again":
-              - cell "build-caches"
-              - cell "41 GB"
-              - cell "December 2"
-              - cell "Marlow"
-              - cell "Files the builds make again"
+        - group "Scrollable table":
+          - table:
+            - rowgroup:
+              - row "Folder Size Last opened Owner What it is for":
+                - columnheader "Folder"
+                - columnheader "Size"
+                - columnheader "Last opened"
+                - columnheader "Owner"
+                - columnheader "What it is for"
+            - rowgroup:
+              - row "build-caches 41 GB December 2 Marlow Files the builds make again":
+                - cell "build-caches"
+                - cell "41 GB"
+                - cell "December 2"
+                - cell "Marlow"
+                - cell "Files the builds make again"
         - paragraph: unbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbroken
       - listitem:
         - paragraph:

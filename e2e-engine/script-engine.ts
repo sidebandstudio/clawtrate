@@ -45,6 +45,7 @@ export const SAID = {
   startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
+  draftAgain: "Fair. Mine sits on three open projects and says so in the readme.\r\nThanks.",
   planned: "I wrote the plan.",
   readThenPlanned: "I read this task, then wrote the plan.",
   revised: "I revised the plan.",
@@ -341,6 +342,11 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;
     return [{ type: "say", pieces }];
   }
+  const projects = /\bdraft with (four|five) projects\b/i.exec(text)?.[1];
+  if (projects)
+    return [{ type: "say", pieces: [DRAFT_REPLY.replace("two open", `${projects} open`)] }];
+  if (/\bdraft another\b/i.test(text))
+    return [{ type: "say", pieces: [DRAFT_REPLY.replace(SAID.draftText, SAID.draftAgain)] }];
   if (/\bdraft one\b/i.test(text)) return [{ type: "say", pieces: [DRAFT_REPLY] }];
   if (/\bnarrate\b/i.test(text))
     return [

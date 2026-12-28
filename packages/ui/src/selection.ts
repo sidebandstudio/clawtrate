@@ -13,10 +13,17 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type RefObject,
+  type SetStateAction,
+} from "react";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
 import { rosterScope } from "./roster.ts";
-import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
+import { isUnread, markSeen, unreadSeenOf, unseen, type SeenMap } from "./unread.ts";
 
 export { unreadSeenOf };
 
@@ -62,12 +69,6 @@ export type BotSummary = {
    */
   state: RunState | null;
 };
-
-/** Not opened since its latest activity. */
-function unseen(task: Task, seen: SeenMap): boolean {
-  const lastSeen = seen[task.key];
-  return lastSeen === undefined || (task.updatedAt ?? 0) > lastSeen;
-}
 
 /** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
@@ -291,12 +292,14 @@ type OnGateway = { id: string; gatewayId: string | null; target: number };
  * gateway accepts or refuses. Then the dot and the badge are what the gateway
  * reports (`unreadSeen` is empty) and nothing this viewer does locally clears
  * them; a read-only connection, whose reads the gateway never hears, keeps its
- * own memory of what it read.
+ * own memory of what it read. `visit` is the task open on screen, with the unread
+ * mark it had when it was opened.
  */
 export function useSelection(
   state: ClawtrateState,
   gatewayOwnsUnread = false,
   conversationVisible = true,
+  visit?: RefObject<{ key: string; marker: number | null } | null>,
 ) {
   const home = state.botHomeId ?? "";
   const [openingHome, setOpeningHome] = useState<string | null>(null);
@@ -483,15 +486,21 @@ export function useSelection(
   }
 
   // Leaving a task marks it read as of its latest activity, so its dot only
-  // returns for activity that happens after this viewer saw it.
+  // returns for activity that happens after this viewer saw it. A mark another
+  // device made during the visit is not read: only the one it was opened with is.
   const markRead = useCallback(() => {
     if (!conversationVisible || !task || openingHome === home || keptUnread.has(task.key)) return;
+    const last = visit?.current;
+    const read =
+      last?.key === task.key && task.unreadMarker != null
+        ? { ...task, unreadMarker: last.marker }
+        : task;
     setSeen((current) => {
-      const next = markSeen(current, task);
+      const next = markSeen(current, read);
       if (next !== current) writePreference(seenKey, JSON.stringify(next));
       return next;
     });
-  }, [task, keptUnread, conversationVisible, setSeen, seenKey, openingHome, home]);
+  }, [task, keptUnread, conversationVisible, setSeen, seenKey, openingHome, home, visit]);
 
   /**
    * A read the gateway refused or that failed: this viewer forgets having read

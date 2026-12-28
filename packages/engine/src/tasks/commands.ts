@@ -237,11 +237,28 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const person =
       command.from === undefined ? chatPerson(state, task.id) : marksOf(team, senderOf(command));
     if (person === undefined) return NOTHING;
-    const was = person === null ? task.unread : state.unreadOf(person).has(task.id);
-    if (unread === was) return NOTHING;
-    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
-    // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
+    const marks = person === null ? null : state.unreadOf(person);
+    const was = marks === null ? task.unread : marks.has(task.id);
+    // A person can mark an unread task again. Only a repeated report keeps the old mark.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
+    if (unread === was && !byPerson) return NOTHING;
+    // A second device may have marked it unread while an automatic read was in flight.
+    if (!unread && command.payload.ifMarkedAt !== undefined) {
+      const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
+      if (at !== command.payload.ifMarkedAt) return NOTHING;
+      const { readThrough } = command.payload;
+      if (readThrough !== undefined) {
+        if (
+          typeof readThrough !== "number" ||
+          !Number.isSafeInteger(readThrough) ||
+          readThrough < 0
+        )
+          return NOTHING;
+        if (readThrough < task.lastSequence && state.newsAfter(task.id, readThrough))
+          return NOTHING;
+      }
+    }
+    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     const speaker = person === null ? { owner: true } : { person };
     const payload = { unread, ...(byPerson ? { byPerson } : {}), ...(team && { speaker }) };
     return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };

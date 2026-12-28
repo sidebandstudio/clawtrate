@@ -399,6 +399,15 @@ for await (const line of createInterface({ input: process.stdin })) {
         held: JSON.stringify(client.state).includes(words),
         thrown,
       });
+    } else if (what === "approve") {
+      const card = (client.state.transcripts[taskId]?.approvals ?? []).find(
+        (each) => each.status === "pending",
+      );
+      await session.apply({
+        ...{ type: "resolveApproval", key: taskId, approvalId: card.id },
+        ...{ decision: arg, expiresInDays: null },
+      });
+      out({ approved: arg, thrown });
     } else if (what === "choose") {
       const label = line.slice("choose ".length);
       const card = (client.state.transcripts[taskId]?.questions ?? []).find(
