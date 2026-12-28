@@ -317,14 +317,17 @@ function attemptCheck(
   // An engine from before it said where the run was: where the bot works now.
   const computer =
     turn.computer ?? ((turn.elsewhere ?? elsewhere) ? "the other computer" : viewer.computer);
+  const kind = turn.failureKind ?? "other";
+  const line = failed(kind, name, computer, chats);
   return {
     ...check(
       "attempt",
       "problem",
-      failed(turn.failureKind ?? "other", name, computer, chats),
+      line,
       "The engine recorded this when the run ended.",
       RUN_SOURCE,
     ),
+    ...((kind === "other" || !line) && { unexplained: true as const }),
     ...(NEEDS_MODEL.has(turn.failureKind) && repair("model", viewer.manage, NOT_YOURS)),
   };
 }

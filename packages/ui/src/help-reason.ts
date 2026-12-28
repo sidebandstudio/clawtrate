@@ -34,7 +34,6 @@ function causeOf(error: RunError | null): HelpCause | null {
 export function withReason(check: HelpCheck, state: Read): HelpCheck {
   if (check.id !== "attempt" || check.outcome !== "problem") return check;
   const error = errorOf(state);
-  if (error === null) return check;
   const { canManage } = state.connection;
   switch (causeOf(error)) {
     case "rules":
@@ -54,17 +53,22 @@ export function withReason(check: HelpCheck, state: Read): HelpCheck {
         ...check,
         line: "This run reached the limit for free models.",
         instead:
-          error.resetsAt !== undefined && error.resetsAt > now
+          error?.resetsAt !== undefined && error.resetsAt > now
             ? `${HELP_ASK_WORDS.limitUntil(untilWords(error.resetsAt, now))} ${next}`
             : next,
       };
     }
   }
   // The engine's own line, which says what to do instead (`RunError.detail`), as the chat shows it.
-  if (error.kind === "other" && error.detail !== undefined && error.message !== "")
+  if (
+    check.unexplained &&
+    error?.kind === "other" &&
+    error.detail !== undefined &&
+    error.message !== ""
+  )
     return { ...check, line: error.message };
-  // No line: a kind of failure from a newer engine.
-  if (error.kind === null || error.kind === "other" || !check.line)
+  // An incomplete transcript must not displace a specific reason in the check.
+  if (check.unexplained)
     return {
       ...check,
       line: "Get help couldn't determine why this run failed.",

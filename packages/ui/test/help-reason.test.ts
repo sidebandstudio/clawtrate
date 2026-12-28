@@ -217,3 +217,12 @@ it("#6495: a screen that doesn't ask for the reason keeps the words and the mess
   expect(attemptOf(free).line).toBe("This run stopped at a usage limit.");
   expect(textOf(helpAsk(free))).toBe(TODAY);
 });
+
+it("#6495: an incomplete chat record cannot replace a confirmed sign-in or model failure", () => {
+  for (const kind of ["not-signed-in", "model-refused"] as const) {
+    const state = stateOf([failed("r", { kind })]);
+    const confirmed = attemptOf(state);
+    state.transcripts.chat!.runs = [failed("r", { kind: null })];
+    expect(saidOf(state)).toEqual(confirmed);
+  }
+});
