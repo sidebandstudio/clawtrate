@@ -511,6 +511,75 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     expect(e.started("bo")).toHaveLength(2);
   });
 
+  it("#6522: a retry finds the original indented brief even after the sender trims it", async () => {
+    const e = retried();
+    const a = e.ada();
+    const message = `    ${ASK}\n`;
+    await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message });
+    const [bo] = e.started("bo");
+    expect(e.record().snapshot(bo!.id).messages[0]!.text).toBe(message);
+    e.limit(a.turnId);
+
+    const retry = e.retry(a.turnId);
+    const found = await e.call(a.taskId, retry, messageBot, { bot: "Bo", message: ASK });
+    expect(found).toEqual({ text: `Started task ${bo!.id} of Bo.` });
+    expect(e.started("bo")).toHaveLength(1);
+  });
+
+  it("#6522: of two briefs that differ only in their first line's indentation, a retry gets each its own answer, whichever it asks first", async () => {
+    const steps = "run: build\n    then: test";
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const e = retried();
+      e.folders();
+      e.writeFile("job.yml", steps);
+      const a = e.ada();
+      const asked = [`    ${steps}`, steps].map((message) => ({
+        ...{ bot: "Bo", message, wait: true },
+        files: ["job.yml"],
+      }));
+      for (const [i, input] of asked.entries()) {
+        const first = e.call(a.taskId, a.turnId, messageBot, input);
+        await expect.poll(() => e.started("bo").length).toBe(i + 1);
+        e.end(e.started("bo")[i]!.id, "finished", `Answer ${i}`);
+        expect((await first).text).toBe(`Answer ${i}`);
+      }
+      e.limit(a.turnId);
+
+      const retry = e.retry(a.turnId);
+      for (const i of order)
+        expect(await e.call(a.taskId, retry, messageBot, asked[i]!)).toEqual({
+          text: `Answer ${i}`,
+        });
+      expect(e.started("bo")).toHaveLength(2);
+    }
+  });
+
+  it("#6522: a retry with another first-line indentation, or like two earlier requests, asks again", async () => {
+    const steps = "run: build\n    then: test";
+    const e = retried();
+    const a = e.ada();
+    const send = (turnId: string, message: string) =>
+      e.call(a.taskId, turnId, messageBot, { bot: "Bo", message });
+    for (const message of [`    ${steps}`, ASK, `${ASK}\n`]) await send(a.turnId, message);
+    const [indented, plain, broken] = e.started("bo");
+    e.limit(a.turnId);
+
+    const retry = e.retry(a.turnId);
+    expect((await send(retry, steps)).startedTaskId).toBe(e.started("bo")[3]!.id);
+    expect((await send(retry, ` ${ASK}`)).startedTaskId).toBe(e.started("bo")[4]!.id);
+    // None of them was taken for the ones the first attempt made.
+    for (const [message, task] of [
+      [`    ${steps}`, indented],
+      [`${ASK}\n`, broken],
+      [ASK, plain],
+    ] as const)
+      expect(await send(retry, message)).toEqual({ text: `Started task ${task!.id} of Bo.` });
+    expect(e.started("bo")).toHaveLength(5);
+  });
+
   it("#3863: a retry that asks something different, or asks a different bot, makes a new request", async () => {
     const e = retried();
     const a = e.ada();
