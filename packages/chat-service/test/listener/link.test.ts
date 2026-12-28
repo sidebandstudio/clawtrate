@@ -626,6 +626,31 @@ describe("The listener and the service", () => {
       expect(server.gateway.texts(DIRECT)).not.toContain(LINES.serverCouldnt());
     });
 
+    it("#6435: a deletion is told also after a second restart, from before Discord had sent anything again", async () => {
+      const { deletes, listener } = await waits();
+      // The service took the question, and the first listener was stopped before it heard so.
+      const session = listener.session()!;
+      const { seen } = session;
+      sessionFile(folder).save({ ...session, seq: session.seq - 1 });
+      listener.stop();
+      await listener.done;
+      deletes();
+      server.gateway.control.replays = false;
+      const second = server.listen({ session: sessionFile(folder).load() });
+      await soon(() => expect(server.gateway.said.at(-1)?.op).toBe(6));
+      expect(second.session()).toMatchObject({ seq: seen - 1, seen });
+      sessionFile(folder).save(second.session());
+      second.stop();
+      await second.done;
+      server.gateway.control.replays = true;
+      const third = server.listen({ session: sessionFile(folder).load() });
+      await server.ready(third);
+      await soon(() => expect(server.world.waiting()).toEqual([]));
+      await soon(() => expect(third.health()).toContain("waiting=0"));
+      await server.world.host.settled();
+      expect(server.gateway.texts(DIRECT)).toEqual([]);
+    });
+
     it("#6435: ids are neither saved nor used once their three minutes are over", async () => {
       const { deletes, listener } = await waits();
       server.world.still();

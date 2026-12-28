@@ -18,7 +18,7 @@ const LOGIN_REFUSED = 4004;
 
 /** Whose a message is, and when it was written. */
 export type Recent = Deleted & { at: number };
-/** Where the next start goes on. Ids, numbers and times, never a word. */
+/** Where the next start goes on. Ids, numbers, times and Discord's own address, never a word. */
 export interface Resume extends Session {
   /** Discord's number of the last thing it said. `seq` is the one before what isn't taken yet. */
   seen: number;
@@ -191,7 +191,8 @@ export function startListener(parts: ListenerParts): Listener {
       return {
         ...session,
         seq: Math.min(session.seq, first - 1),
-        seen: session.seq,
+        // Until Discord has sent it all again, the program before this one had seen more.
+        seen: Math.max(session.seq, session.id === before.id ? before.seen : 0),
         recent: [...recent.values()].filter((one) => isRecent(one, time)),
       };
     },

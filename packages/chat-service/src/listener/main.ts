@@ -75,7 +75,7 @@ const recentOf = (value: unknown): Recent[] => {
 };
 /**
  * Where Discord's session stands, so that a restart loses no message, and for three minutes whose
- * each one is, so that it loses no deletion: ids, numbers and times.
+ * each one is, so that it loses no deletion: ids, numbers, times and Discord's address to resume at.
  */
 export function sessionFile(folder: string | null) {
   const path = folder && join(folder, "session.json");
