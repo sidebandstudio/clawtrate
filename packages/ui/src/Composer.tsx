@@ -86,6 +86,7 @@ import { pressQuestion } from "./cards/question-press.ts";
 import {
   earlierWords,
   isMixed,
+  keepsOwn,
   mayGo,
   moveEarlier,
   othersWords,
@@ -104,6 +105,7 @@ import {
   draftAnew,
   draftArrived,
   isSecretDraft,
+  keptAfterAll,
   keptDraft,
   letGoTyped,
   markArrived,
@@ -632,7 +634,11 @@ export function keepTakenBack(
 
 /** Writes the draft `home`, its files and the passages of `place` once more, as there is room again. */
 export function storeAgain(home: string, place: QuotePlace): void {
-  if (unkeptDrafts().get(home) === Infinity) writeWords(home, readDraft(home), { answers: null });
+  if (unkeptDrafts().get(home) === Infinity) {
+    // The very words are there by now: another window's, which says what they are for.
+    if (keepsOwn(home)) keptAfterAll(home);
+    else writeWords(home, readDraft(home), { answers: null });
+  }
   writeDraftHandTo(home, readDraftHandTo(home));
   writeDraftChips(home, readDraftChips(home));
   writeDraftTasks(home, readDraftTasks(home));
