@@ -21,6 +21,7 @@ import { Editor } from "../src/routines/Editor.tsx";
 import { ENGINE_TARGETS, skipGuard } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
+import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
 // A read answers at once with what a test gives for its key; any other stays loading, as it does
 // on the server renderer, which runs no effects.
@@ -163,6 +164,70 @@ const rows = (html: string) =>
   [...html.matchAll(/role="switch" aria-checked="(true|false)"[^>]*aria-label="([^"]+)"/g)].map(
     ([, on, label]) => `${label}: ${on}`,
   );
+
+describe("an open routine page on a device whose clock is ahead", () => {
+  setUpRailWorld();
+
+  it("#6513: asks again until the engine reaches the skipped time, then offers the next Skip", async () => {
+    const slot = Date.parse("2026-07-15T10:00:00Z");
+    const behind = 5 * 60_000;
+    vi.useFakeTimers({ now: slot - 1000 });
+    onTestFinished(() => void vi.useRealTimers());
+    const job = { ...routine("garden", "Garden", true), nextRunAt: slot + 3_600_000, skipAt: slot };
+    const listed = (skipAction: "skip" | "undo") =>
+      stateOf([{ ...job, skipAction }], { connection: { gatewayId: "engine", routineSkip: true } });
+    let state = listed("undo");
+    let asked = 0;
+    const bridge = {
+      info,
+      getState: () => state,
+      subscribe: () => () => {},
+      send: () => new Promise(() => {}),
+      invoke: ({ type }: { type: string }) => {
+        if (type !== "refreshRoutines") return new Promise(() => {});
+        asked += 1;
+        if (Date.now() - behind >= slot) state = listed("skip");
+        return Promise.resolve();
+      },
+    } as unknown as ClawtrateBridge;
+    const page = () =>
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(RoutinesView, {
+          state,
+          owner: "engine",
+          nav: { ...ROUTINES_HOME, routine: job.id },
+          onNav: () => {},
+          onClose: () => {},
+          onOpenTask: () => {},
+          narrow: false,
+          phone: false,
+          reading: { shown: true, kept: new Set<string>(), read: () => {} },
+        }),
+      });
+    let tree!: Renderer;
+    await act(() => {
+      tree = create(page());
+    });
+    onTestFinished(() => act(() => tree.unmount()));
+    const pass = async (ms: number) => {
+      await act(() => void vi.advanceTimersByTime(ms));
+      await act(() => tree.update(page()));
+    };
+    const offers = (label: string) =>
+      tree.root.findAll(({ type, props }) => type === "button" && props.children === label).length;
+    await pass(1000);
+    expect(asked).toBe(1);
+    expect(offers("Undo")).toBe(1);
+    for (let waited = 0; waited < behind + 30_000; waited += 30_000) await pass(30_000);
+    expect(offers("Undo")).toBe(0);
+    expect(offers("Skip next run")).toBe(1);
+    expect(asked).toBeLessThanOrEqual(12);
+    const settled = asked;
+    await pass(5 * 60_000);
+    expect(asked).toBe(settled);
+  });
+});
 
 describe("the Routines page on the engine", () => {
   it("shows the list, its switches and New routine", () => {
