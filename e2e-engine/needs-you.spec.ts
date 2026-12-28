@@ -152,9 +152,10 @@ test("#3783 review: Usage reads what runs used once each time it is shown, and n
   await expect(limits).toBeVisible();
   expect(reads()).toBe(1);
   await page.keyboard.press("Escape");
-  // Wide: Settings opens on it, and it reads; away to General and back, it reads once more.
+  // Wide: it reads as it is shown; away to General and back, it reads once more.
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSettings(page);
+  await plan.click();
   await expect(usage).toBeVisible();
   await expect.poll(reads).toBe(2);
   const settings = settingsPage(page);

@@ -55,6 +55,7 @@ import {
   type SettingsSection,
   type SettingsShown,
 } from "../settings-meta.ts";
+import { ZOOM_FOUND } from "../Shortcuts.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
 import { t3CodeListed, useT3Code } from "../connections/T3Code.tsx";
@@ -108,6 +109,8 @@ import "./search.css";
 
 /** Where an opened result goes; the shell takes it there. */
 export type SearchTarget =
+  /** The list of keyboard shortcuts, at the keys that zoom. */
+  | { kind: "zoom-shortcuts" }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string; latest?: true }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
@@ -1493,6 +1496,27 @@ export function SearchPalette({
     if (routinesAsked) out.push(routinesGroup());
 
     const engineHere = state.connection.engine === true;
+    // Text size is no page of Settings: its keys are in the list of shortcuts.
+    const zoomRows: Row[] =
+      query.length >= 2 &&
+      [ZOOM_FOUND.title, ...ZOOM_FOUND.foundBy].some((word) => findIn(word, query))
+        ? [
+            {
+              key: "setting:zoom-shortcuts",
+              kind: "setting",
+              name: `Setting ${ZOOM_FOUND.title}`,
+              lead: (
+                <span className="s-icon">
+                  <SettingsIcon />
+                </span>
+              ),
+              first: <Marked text={ZOOM_FOUND.title} query={query} />,
+              second: ZOOM_FOUND.line,
+              hint: "Open",
+              open: () => onOpen({ kind: "zoom-shortcuts" }),
+            },
+          ]
+        : [];
     const settingRows: Row[] = settingEntries(
       engineHere,
       {
@@ -1546,9 +1570,9 @@ export function SearchPalette({
     out.push({
       id: "settings",
       name: "Settings",
-      count: settingRows.length,
+      count: settingRows.length + zoomRows.length,
       lines: [],
-      sections: [{ line: null, rows: settingRows }],
+      sections: [{ line: null, rows: [...settingRows, ...zoomRows] }],
       actions: [],
       searching: false,
     });

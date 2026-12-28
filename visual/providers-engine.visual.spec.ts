@@ -1758,12 +1758,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:claude");
       const settings = settingsPage(page);
-      // Settings opened the usual way opens on Usage first, whose read is its own.
-      const kinds = async () =>
-        (await commands(page))
-          .map((each) => each.type)
-          .filter((type) => type !== "readUsageHistory")
-          .sort();
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
@@ -1772,11 +1767,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      // One pane shows the list first, so Usage isn't opened and asks nothing.
-      if (!size.phone) await expect.poll(kinds).toContain("readUsageLimits");
-      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
-      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
-      await expect.poll(own).not.toEqual([]);
+      // Less General's own look at the accounts: the press opens no General, so it must not send that.
+      const own = async () =>
+        (await commands(page))
+          .filter((each) => each.type !== "refreshAccounts" || each.named === true)
+          .map((each) => each.type)
+          .sort();
+      await expect.poll(own).toContain("refreshAccounts");
       const settingsOwn = await own();
       await escapeSettings(page);
       await frames(page);
@@ -1810,12 +1807,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
       const settings = settingsPage(page);
-      // Settings opened the usual way opens on Usage first, whose read is its own.
-      const kinds = async () =>
-        (await commands(page))
-          .map((each) => each.type)
-          .filter((type) => type !== "readUsageHistory")
-          .sort();
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
@@ -1824,9 +1816,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
-      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
-      await expect.poll(own).not.toEqual([]);
+      // Less General's own look at the accounts: the press opens no General, so it must not send that.
+      const own = async () =>
+        (await commands(page))
+          .filter((each) => each.type !== "refreshAccounts" || each.named === true)
+          .map((each) => each.type)
+          .sort();
+      await expect.poll(own).toContain("refreshAccounts");
       const settingsOwn = await own();
       await escapeSettings(page);
       await frames(page);
