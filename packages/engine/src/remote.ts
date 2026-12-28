@@ -415,7 +415,7 @@ function fitsEvent(event: Members): boolean {
     case "turn_started":
       return isText(turnId);
     case "turn_settings":
-      return isText(turnId) && isName(event.model) && maybe(event.effort, isName);
+      return isText(turnId) && maybe(event.model, isName) && maybe(event.effort, isName);
     case "message":
       return (
         isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"

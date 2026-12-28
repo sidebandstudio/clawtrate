@@ -180,6 +180,8 @@ interface Turn {
   late: boolean;
   /** What its results so far say its own model loop used (`loopUsed`). */
   used: TokensUsed;
+  /** The model its last own reply came from; undefined before one, or once Claude Code left it. */
+  model?: string | undefined;
   /**
    * The turn's input and its message's uuid, when it went to a resumed conversation without the
    * conversation so far: should that conversation be gone, it is pushed again with it.
@@ -1040,8 +1042,13 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     if (message.type === "result") return this.#result(message, stamp);
-    if (message.type === "assistant") this.#answeredBy(message);
     if (turn && this.#answering !== "ended" && !turn.queued) {
+      if (message.type === "assistant") this.#answeredBy(message, turn);
+      if (message.type === "system" && message.subtype === "model_refusal_fallback") {
+        // The turn goes on with another model, which its next reply names. A helper's own change
+        // is not the turn's.
+        if (message.scope !== "local") this.#turnModel(turn, undefined);
+      }
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
   }
@@ -1206,24 +1213,33 @@ export class ClaudeSession implements AgentSession {
   }
 
   /**
-   * Says the session's model once, from the first reply of the session's own model: the model
-   * that answered. Neither a subagent's reply nor a message Claude Code made itself names it. A
-   * resumed session says it again; the engine's record keeps one for a session.
+   * Says the model that answered `turn`, each time another one does, and the session's model once,
+   * from its first reply. Neither a subagent's reply nor a message Claude Code made itself names
+   * one. A resumed session says its model again; the engine's record keeps one for a session.
    */
-  #answeredBy(message: Extract<SDKMessage, { type: "assistant" }>) {
+  #answeredBy(message: Extract<SDKMessage, { type: "assistant" }>, turn: Turn) {
     const { agentSessionId: id, status, tier } = this.#state;
-    if (id === undefined || message.session_id !== id || this.#modelSaid.has(id)) return;
+    if (id === undefined || message.session_id !== id) return;
     if (message.parent_tool_use_id !== null) return;
     const model: unknown = message.message?.model;
     if (!isModelId(model) || model === OWN_MESSAGE_MODEL) return;
-    this.#modelSaid.add(id);
-    this.#emit({
-      type: "session",
-      status,
-      agentSessionId: id,
-      model,
-      ...(tier === undefined ? {} : { tier }),
-    });
+    if (!this.#modelSaid.has(id)) {
+      this.#modelSaid.add(id);
+      this.#emit({
+        type: "session",
+        status,
+        agentSessionId: id,
+        model,
+        ...(tier === undefined ? {} : { tier }),
+      });
+    }
+    this.#turnModel(turn, model);
+  }
+
+  #turnModel(turn: Turn, model: string | undefined) {
+    if (turn.model === model) return;
+    turn.model = model;
+    this.#emit({ type: "turn_settings", turnId: turn.id, ...(model !== undefined && { model }) });
   }
 
   /**
