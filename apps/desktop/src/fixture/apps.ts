@@ -275,6 +275,7 @@ function answer(
       kept.delete(appId);
       return Promise.resolve();
     case "writeApp": {
+      if (sceneNow === "unsaved") return Promise.resolve({ outcome: "unknown" });
       const outcome = write(app, command.ops);
       void change({ changed: app.changes.length });
       return Promise.resolve(outcome);
@@ -316,10 +317,9 @@ function answer(
     case "readAppChanges": {
       const ids = [...new Set(app.changes.slice(command.after))];
       const records = ids.flatMap((id) => app.records.get(id) ?? []);
-      if (sceneNow === "offline" || sceneNow === "held")
-        setTimeout(() => set(connected(false, state())));
+      if (sceneNow === "offline" || sceneNow === "held") set(connected(false, state()));
       if (sceneNow === "removed") setTimeout(() => put(apps.filter((each) => each !== listed)));
-      sceneNow = "filled";
+      if (sceneNow !== "unsaved") sceneNow = "filled";
       return Promise.resolve({
         records,
         removed: ids.filter((id) => !app.records.has(id)),

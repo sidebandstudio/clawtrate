@@ -446,17 +446,13 @@ describe("what a page writes", () => {
   });
 
   it("#6634: one that is lost twice waits for the person, and still goes under its first id", async () => {
-    const { page: here, engine, session, follow } = await opened();
+    const { page: here, engine, session } = await opened();
     const unknown = () => Promise.resolve({ outcome: "unknown" });
     engine.next.write = () => {
       engine.next.write = unknown;
       return unknown();
     };
     here.write(add(8));
-    await settled();
-    expect([engine.writes.length, session.state.unsaved]).toEqual([2, 1]);
-    follow(false);
-    follow();
     await settled();
     expect([engine.writes.length, session.state.unsaved]).toEqual([2, 1]);
     session.retry();
@@ -466,19 +462,50 @@ describe("what a page writes", () => {
     expect(here.reps()).toEqual([8]);
   });
 
-  it("#6634: one made with no connection is held, and only the person sends it", async () => {
+  it("#6634: offline sets go in once in order, even if the connection drops during the first send", async () => {
     const { page: here, engine, session, follow } = await opened();
     follow(false);
-    const n = here.write(add(8));
-    await settled();
-    expect(session.state).toMatchObject({ connected: false, unsaved: 1 });
+    const first = here.write(add(8));
+    const second = here.write(add(6));
+    expect(session.state.unsaved).toBe(2);
+    expect(engine.writes).toEqual([]);
+    const cut = () => {
+      follow(false);
+      return Promise.resolve({ outcome: "unknown" });
+    };
+    for (let n = 0; n < 2; n++) {
+      engine.next.write = cut;
+      follow();
+      await settled();
+      expect(session.state).toMatchObject({ connected: false, unsaved: 2 });
+    }
     follow();
     await settled();
-    expect([engine.writes.length, session.state.unsaved]).toEqual([0, 1]);
+    const [one, two, three] = engine.writes;
+    expect([two, three]).toEqual([one, one]);
+    expect(engine.writes).toHaveLength(4);
+    expect([here.reps(), session.state.unsaved]).toEqual([[8, 6], 0]);
+    expect([...here.seen.replies.keys()]).toEqual([first, second]);
+  });
+
+  it("#6634: a conflicting offline edit waits for the person even through another reconnect", async () => {
+    const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } });
+    follow(false);
+    const n = here.write({ op: "update", id: "a", set: { reps: 2 } });
+    engine.take({ op: "update", id: "a", was: { reps: 1 }, set: { reps: 5 } });
+    follow();
+    await settled();
+    follow(false);
+    follow();
+    await settled();
+    expect(session.state).toMatchObject({ unsaved: 1, why: "It changed." });
+    expect(engine.writes).toHaveLength(1);
+    expect(here.reps()).toEqual([5]);
+    expect(here.seen.replies.has(n)).toBe(false);
     session.retry();
     await settled();
-    expect([here.reps(), session.state.unsaved]).toEqual([[8], 0]);
-    expect(here.seen.replies.get(n)).toHaveLength(1);
+    expect(here.reps()).toEqual([2]);
+    expect(engine.writes[1]!.id).not.toBe(engine.writes[0]!.id);
   });
 
   it("#6634: discarding lets go of what is held alone, and its page hears of it", async () => {
@@ -567,9 +594,13 @@ describe("what a page writes", () => {
     expect(held).not.toBeNull();
     const again = createAppSession({ appId: "app", gatewayId: "g", link, store });
     expect(again.state.unsaved).toBe(1);
-    again.follow(known(0));
-    again.retry();
+    again.follow(known(0, false));
     await settled();
+    expect(engine.writes).toEqual([]);
+    const [{ id, change }] = JSON.parse(held!);
+    again.follow(known(0));
+    await settled();
+    expect(engine.writes).toEqual([{ id, change }]);
     expect([engine.records.size, held]).toEqual([1, null]);
     for (const wrong of ["{", "7", '[{"id":"w","change":{"ops":[{"op":"drop"}]}}]']) {
       held = wrong;
@@ -644,7 +675,6 @@ describe("an app that was a page", () => {
     here.frame.receive({ kept: [] });
     expect(session.state.unsaved).toBe(1);
     follow();
-    session.retry();
     await settled();
     expect([engine.values, session.values(), session.state.unsaved]).toEqual([[], [], 0]);
   });

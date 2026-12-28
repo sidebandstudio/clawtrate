@@ -25,7 +25,7 @@ const listeners = new Set<(state: ClawtrateState) => void>();
 const state = (connected = true) =>
   ({
     connection: { status: connected ? "connected" : "reconnecting", gatewayId: "eng", target: 1 },
-    apps: Array.from({ length: 20 }, (_, n) => ({ id: `app-${n}`, changed: 0 })),
+    apps: Array.from({ length: 30 }, (_, n) => ({ id: `app-${n}`, changed: 0 })),
   }) as unknown as ClawtrateState;
 let now = state();
 const go = (connected: boolean) => {
@@ -104,7 +104,6 @@ describe("the apps open in a window", () => {
     app.session.open(() => {}).receive({ appWrite: add });
     leave();
     const mine = id;
-    go(true);
     for (let n = 0; n < 8; n++) {
       id = `app-${apps++}`;
       drawApp(await open(), "eng", id)();
@@ -115,6 +114,27 @@ describe("the apps open in a window", () => {
     const [key] = kept.keys();
     expect(key).toMatch(`clawtrate.app-writes.eng.${mine}:`);
     app.session.discard();
+    expect(kept.size).toBe(0);
+  });
+
+  it("#6634: a reopened app sends its offline entries in order even if storage returns them backwards", async () => {
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ appWrite: add });
+    frame.receive({ appWrite: { n: 2, ops: [{ ...add.ops[0], values: { reps: 7 } }] } });
+    app.stop();
+    const [first, second] = [...kept];
+    kept.clear();
+    for (const [key, value] of [second!, first!]) kept.set(key, value);
+    go(true);
+    await open();
+    await settled();
+    expect(sent.filter(({ type }) => type === "writeApp")).toMatchObject([
+      { ops: [{ values: { reps: 5 } }] },
+      { ops: [{ values: { reps: 7 } }] },
+    ]);
     expect(kept.size).toBe(0);
   });
 
