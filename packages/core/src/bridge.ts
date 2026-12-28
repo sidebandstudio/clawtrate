@@ -2332,7 +2332,8 @@ export type BridgeResultByType = {
   sendQueuedWith: void;
   /**
    * `links`: on the engine, the threads the message linked, by key, to put back as chips. `at`: with
-   * `settling`, when it was written, where the engine says so.
+   * `settling`, when it was written, where the engine says so. Of one with files, `sendId`: the id
+   * its command went under, null for none, and absent where the engine doesn't say.
    */
   takeBackMessage: {
     text: string;
@@ -2340,6 +2341,7 @@ export type BridgeResultByType = {
     links?: string[];
     quotes?: ReplyQuote[];
     at?: number;
+    sendId?: string | null;
   };
   /**
    * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came

@@ -123,6 +123,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                 links?: string[];
                 quotes?: ReplyQuote[];
                 at?: number;
+                sendId?: string | null;
               }
             : C extends { type: "createTask" }
               ? { key: string }
