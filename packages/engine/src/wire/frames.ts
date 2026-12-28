@@ -4232,6 +4232,19 @@ export interface BotTeamLeft {
   chats: number;
 }
 
+/**
+ * Who waits for a bot's answer, as `bot.teams` gives it beside the teams (`waiting`); absent from an
+ * engine before it.
+ */
+export interface BotWaitedFor {
+  /** Whose chat the answer is to come to. */
+  botId: string;
+  /** `bot`: that bot asked. `chat`: a person's message went on from its chat, which waits. */
+  by: "bot" | "chat";
+  /** The team in whose chat it was asked, by its name now. */
+  team?: { id: string; name: string };
+}
+
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
 export interface HelpProgram {
   agent: BotAgent;
