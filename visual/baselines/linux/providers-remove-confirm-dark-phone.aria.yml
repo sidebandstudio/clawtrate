@@ -15,7 +15,7 @@
   - button "Remove…"
   - alertdialog "Remove Claude Code · Work?":
     - heading "Remove Claude Code · Work?" [level=2]
-    - paragraph: Marlow moves to Claude Code. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
+    - paragraph: Marlow moves to Claude Code. If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
     - button "Cancel"
     - button "Remove"
   - status

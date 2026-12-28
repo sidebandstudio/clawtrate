@@ -23,6 +23,7 @@ import {
   MAX_ID_CHARS,
   MAX_ROUTINE_MADE_TEXT_CHARS,
   MAX_RUN_TEXT_CHARS,
+  MAX_RUNNING_JOBS,
   MAX_TRACKED_TASKS,
   STATE,
   TRANSCRIPT,
@@ -418,6 +419,23 @@ it("#6661: when a chat with that yes was made is kept", () => {
 it("#4657: a chat's own yes to the Mac is kept", () => {
   const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);
+});
+
+it("#6725: where a bot's jobs run is kept whole at its longest, each subscription once, for as many jobs as run at once", () => {
+  const on = (n: number, tasks: string[]) => ({
+    id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    removed: { agent: "opencode", name: '"'.repeat(60) },
+    tasks,
+  });
+  const kept = (bots: object[]) =>
+    enforceState({ bots } as unknown as ClawtrateState).bots.map(({ jobsOn }) => jobsOn);
+  const mixed = [on(1, ["a", "b"]), on(2, ["c"])];
+  expect(kept([{ jobsOn: mixed }, { jobsOn: [on(3, ["d"])] }])).toEqual([mixed, [on(3, ["d"])]]);
+  const each = Array.from({ length: MAX_RUNNING_JOBS }, (_, n) => on(n, [`task-${n}`]));
+  expect(kept([{ jobsOn: each }])).toEqual([each]);
+  // Past what an engine runs, over two bots, no more than that many stay.
+  const both = kept([{ jobsOn: each }, { jobsOn: each }]);
+  expect(both.flatMap((jobs) => jobs ?? [])).toHaveLength(MAX_RUNNING_JOBS);
 });
 
 it("#6666: what a session has seen of the Mac, and the permission it waits for, are kept", () => {

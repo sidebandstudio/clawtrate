@@ -3251,6 +3251,97 @@ describe("#6466: a notification has one choice", () => {
     expect([started.chosen(), started.notifications.take()]).toEqual([1, null]);
   });
 
+  /** Each of these tasks asks, and its notification is withdrawn as it is answered; A still waits. */
+  const withdrawOthers = (
+    app: Awaited<ReturnType<typeof host>>,
+    shown: ReturnType<typeof anyOrder>["shown"],
+    count: number,
+  ) => {
+    const waits = [askingFor(A, "q1"), task(B)];
+    for (let at = 0; at < count; at += 1) {
+      const key = `agent:pip:other-${at}`;
+      app.notifications.update(state([...waits, task(key)]), true);
+      app.notifications.update(state([...waits, askingFor(key, `other-${at}`)]), true);
+      shown.at(-1)!.events.shown();
+      app.notifications.update(state([...waits, ended(key)]), true);
+    }
+  };
+
+  it.each(
+    [62, 63, MAX_REQUESTS_KEPT, 2 * MAX_REQUESTS_KEPT].flatMap((count) =>
+      ["as shown", "from Notification Center"].map((first) => [count, first] as const),
+    ),
+  )(
+    "#6597: after %i other notifications were withdrawn, the second click on one the system closed and gave back leaves the chat on screen (first clicked %s)",
+    async (count, first) => {
+      const { shown, system, found } = anyOrder();
+      const app = await host({ system });
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), task(B)]), true);
+      const { id, events } = shown[0]!;
+      events.shown();
+      events.closed();
+      const [restored] = await found([id!]);
+      const clicks = [events.chosen, restored!];
+      if (first === "from Notification Center") clicks.reverse();
+      clicks[0]!();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, opened("q1")]);
+      // The person goes to B and writes there.
+      app.notifications.showing("pip");
+      withdrawOthers(app, shown, count);
+      expect(shown.slice(1).map((each) => each.closes)).toEqual(Array(count).fill(1));
+      for (const click of [...clicks].reverse()) click();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, null]);
+    },
+  );
+
+  it.each(["withdrawn", "closed by the system"])(
+    "#6597: one clicked before many others were %s opens nothing as Notification Center gives it back after them",
+    async (how) => {
+      const { shown, system, found } = anyOrder();
+      const app = await host({ system });
+      const keys = Array.from({ length: 2 * MAX_REQUESTS_KEPT }, (_, at) => `agent:pip:${at}`);
+      const others = (each: (key: string) => Task) =>
+        state([askingFor(A, "q1"), ...keys.map((key) => each(key))]);
+      app.notifications.update(state([task(A), ...keys.map((key) => task(key))]), false);
+      app.notifications.update(others(task), true);
+      const { id, events } = shown[0]!;
+      events.shown();
+      events.closed();
+      events.chosen();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, opened("q1")]);
+      app.notifications.update(
+        others((key) => askingFor(key, key)),
+        true,
+      );
+      for (const each of shown.slice(1)) {
+        each.events.shown();
+        if (how === "closed by the system") each.events.closed();
+      }
+      if (how === "withdrawn") app.notifications.update(others(ended), true);
+      const [restored] = await found([id!]);
+      restored!();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, null]);
+    },
+  );
+
+  it.each(["as shown", "from Notification Center"])(
+    "#6597: the first click on one the system closed and gave back still opens its question after many others were withdrawn (%s)",
+    async (first) => {
+      const { shown, system, found } = anyOrder();
+      const app = await host({ system });
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), task(B)]), true);
+      const { id, events } = shown[0]!;
+      events.shown();
+      events.closed();
+      const [restored] = await found([id!]);
+      withdrawOthers(app, shown, 2 * MAX_REQUESTS_KEPT);
+      (first === "as shown" ? events.chosen : restored!)();
+      expect([app.chosen(), app.notifications.take()]).toEqual([1, opened("q1")]);
+    },
+  );
+
   it("#6466: one about the app itself is chosen once, also after the system's own close", async () => {
     const chosen = vi.fn();
     const { shown, system } = anyOrder();
