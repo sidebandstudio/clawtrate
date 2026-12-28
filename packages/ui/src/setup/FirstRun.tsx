@@ -1324,8 +1324,8 @@ export function FirstRun({
   const signIns = useRef<Partial<Record<EngineAgentKind, number>>>({});
   /** The starts not answered yet. */
   const starting = useRef(new Map<EngineAgentKind, Promise<AgentSignInStart>>());
-  const place = stamp ?? (repair ? bridge.getState().connection : NOWHERE);
-  const stops = useLocalStops(bridge, place, agents);
+  const shownOn = stamp ?? (repair ? bridge.getState().connection : NOWHERE);
+  const stops = useLocalStops(bridge, shownOn, agents);
   const find = (agent: EngineAgentKind) => agents.find((each) => each.agent === agent);
 
   // A sign-in the page started shows as waiting until the engine says it runs, then until it ends:
