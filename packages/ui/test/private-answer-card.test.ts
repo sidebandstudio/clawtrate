@@ -15,6 +15,7 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { testRecord } from "../../engine/test/helpers.ts";
 import type { CardEnv } from "../src/cards/context.tsx";
+import { oldestPending } from "../src/cards/placement.ts";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -265,4 +266,12 @@ it("#6447: from the engine's record through the state's bounds to the card, what
   expect(items.filter((item) => item.role === "user")).toHaveLength(1);
   expect(JSON.stringify([told, bounded()])).not.toContain(WORDS);
   await at.close();
+});
+
+it("#6447: nothing in a chat sends the person to a private question whose run is over, and an ordinary one still waits", () => {
+  const may = { canApprove: true, canAnswer: true };
+  const waits = { kind: "question", id: "u1:q1" };
+  expect(oldestPending(chat([asks()]), may)).toEqual(waits);
+  expect(oldestPending(chat([asks(), ends]), may)).toBeNull();
+  expect(oldestPending(chat([asks(false), ends]), may)).toEqual(waits);
 });

@@ -5,7 +5,6 @@
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
 import {
-  isTerminal,
   questionKind,
   type PersonShown,
   type QuestionCard as Question,
@@ -51,6 +50,7 @@ import {
   type Drafts,
 } from "./question-draft.ts";
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
+import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
 import { QuestionText } from "../Markdown.tsx";
@@ -316,8 +316,7 @@ function PendingQuestion({
   const plain = asksApproval(card);
   const instant = answersAtOnce(items);
   // Only the run that asked takes a private answer: once it is over, the card takes none.
-  const asker = env.runOf(card.runId);
-  const over = items.some((item) => item.secret) && !!asker && isTerminal(asker.state);
+  const over = secretOver(card, env.runOf(card.runId));
   const draftKey = draftKeyOf(env, card.id);
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
   const setDrafts = (next: Drafts) => {
