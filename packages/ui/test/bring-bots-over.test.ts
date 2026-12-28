@@ -324,8 +324,20 @@ describe("what came over", () => {
     expect(leftGroups({ skillNameTaken: 1 }, "openclaw").groups).toEqual([
       expect.objectContaining({
         title: "Skills with a name already used",
-        line: "Your bot has a skill whose name differs only in capitals.",
+        line: "Your bot has another skill with that name, or one that differs only in capitals.",
         count: 1,
+      }),
+    ]);
+    expect(leftGroups({ skillsKept: 1, skillFileNameTaken: 2 }, "openclaw").groups).toEqual([
+      expect.objectContaining({
+        title: "Skills this bot already has",
+        line: "The bot's own version stays. The other one is left where it was.",
+        count: 1,
+      }),
+      expect.objectContaining({
+        title: "Skill files with a name already used",
+        line: "This computer can't keep both names, so the first one came over.",
+        count: 2,
       }),
     ]);
     // An older line a correction here replaced is kept out on purpose, not left behind (#3736).
@@ -553,7 +565,11 @@ describe("the first run's block", () => {
 });
 
 describe("the desk's round 2", () => {
-  const ended = (status: "done" | "failed", landed: number, stopped = false): BringRun => ({
+  const ended = (
+    status: "done" | "failed" | "stopped",
+    landed: number,
+    stopped = false,
+  ): BringRun => ({
     home: HOME,
     product: "openclaw",
     bots: FOUR.map((bot) => ({ ...bot, agent: "codex" as const })),
@@ -617,6 +633,21 @@ describe("the desk's round 2", () => {
       );
     expect(notice(ended("done", 4))).toContain("\nShow\n");
     expect(notice(ended("failed", 2))).toContain("\nTry again\n");
+  });
+
+  it("#2112: the open sheet says a run stopped partway, as the notice does, and offers Try again", () => {
+    // The person's own Stop has no notice, and the sheet says it too.
+    for (const run of [ended("failed", 2), ended("stopped", 2), ended("stopped", 2, true)]) {
+      const html = text(sheet({ run }));
+      expect(html).toContain("\nBringing bots over stopped partway. 2 of 4 are here.\n");
+      expect(html).toContain("\nTry again\nDone\n");
+    }
+    // Stop came too late: everything is here.
+    const whole = text(sheet({ run: ended("done", 4, true) }));
+    expect(whole).not.toMatch(/partway|Try again/);
+    // An Undo of what came has its own words.
+    const undoing = { ...ended("stopped", 2), undoing: true };
+    expect(text(sheet({ run: undoing }))).not.toMatch(/partway|Try again/);
   });
 
   it("after Undo, the sources with what went, in the lede's place", () => {

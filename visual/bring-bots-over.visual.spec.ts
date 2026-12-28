@@ -642,6 +642,28 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("none-came"));
       });
 
+      test("#2112: a run stopped partway says so, and Try again brings the rest", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, {
+          importResult: { ...DONE, status: "stopped", bots: DONE.bots.slice(0, 2) },
+        });
+        await running(page, null);
+        await expect(opened.getByTestId("bring-partway")).toHaveText(
+          "Bringing bots over stopped partway. 2 of 4 are here.",
+        );
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await picture(page, name("partway"));
+        await answers(page, {
+          importStart: { importId: "i2" },
+          importResult: { ...DONE, id: "i2" },
+        });
+        await opened.getByRole("button", { name: "Try again" }).click();
+        await expect(opened.getByRole("heading", { name: "4 bots are here" })).toBeVisible();
+        await expect(opened.getByTestId("bring-partway")).toHaveCount(0);
+      });
+
       test("Undo that stopped partway says how many went", async ({ page }) => {
         const opened = await landed(page, theme);
         await listed(page, ["Juniper", "Marlow", "Pip"]);

@@ -6,6 +6,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -26,15 +27,18 @@ import {
 } from "../../import/test/make-home.ts";
 import type * as Bots from "../src/bots/index.ts";
 import { hashText } from "../src/bots/files.ts";
+import type * as PlaceSkill from "../src/import/place-skill.ts";
 import type * as Source from "../src/import/source.ts";
 import { startEngine, type ImportRow } from "../src/index.ts";
 import { heldOpen } from "./held-open.ts";
 import { owner, SECRET } from "./socket.ts";
 
 // Runs once as the import copies a bot's file: once its source is `read`, `before` the new file takes
-// its place, or `after`.
+// its place, or `after`. A skill's file is `added` before the skill takes its place, all at once.
 const swap = vi.hoisted(() => ({
-  at: undefined as { file: string; when: "read" | "before" | "after"; act: () => void } | undefined,
+  at: undefined as
+    | { file: string; when: "read" | "before" | "added" | "placing" | "after"; act: () => void }
+    | undefined,
 }));
 vi.mock("../src/bots/index.ts", async (importOriginal) => {
   const original = await importOriginal<typeof Bots>();
@@ -59,12 +63,34 @@ vi.mock("../src/bots/index.ts", async (importOriginal) => {
       if (at?.when === "after") at.act();
       return written;
     },
-    addSkillFile(...args: Parameters<typeof original.addSkillFile>) {
-      const at = swap.at?.file === args[2].join("/") ? swap.at : undefined;
-      if (at !== undefined) swap.at = undefined;
-      const added = original.addSkillFile(...args);
-      at?.act();
-      return added;
+  };
+});
+vi.mock("../src/import/place-skill.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof PlaceSkill>();
+  return {
+    ...original,
+    newSkill(...args: Parameters<typeof original.newSkill>) {
+      const skill = original.newSkill(...args);
+      const then = (when: "added" | "placing" | "after", file?: string) => {
+        const { at } = swap;
+        if (at?.when !== when || !(file ?? at.file).startsWith(`skills/${args[1]}/`)) return;
+        if (file !== undefined && at.file !== file) return;
+        swap.at = undefined;
+        at.act();
+      };
+      return {
+        add(...file: Parameters<typeof skill.add>) {
+          const added = skill.add(...file);
+          then("added", ["skills", args[1], ...file[0]].join("/"));
+          return added;
+        },
+        place() {
+          then("placing");
+          const has = skill.place();
+          then("after");
+          return has;
+        },
+      };
     },
   };
 });
@@ -191,6 +217,8 @@ it.each([
   ["between a file's read and its write", "memory/garden.md", "read", { filesUpdated: 1 }],
   ["as a file takes its place", "memory/garden.md", "before", { filesUpdated: 1 }],
   ["between the files and the skills", "memory/garden.md", "after", { filesUpdated: 1, files: 1 }],
+  ["between a skill's file and its place", BREW, "added", { filesUpdated: 1, files: 1 }],
+  ["as a skill takes its place", BREW, "placing", { filesUpdated: 1, files: 1 }],
   ["between the files and the routines", BREW, "after", { filesUpdated: 1, files: 1, skills: 1 }],
   ["between the files and the chats", BREW, "after", { filesUpdated: 1, files: 1, skills: 1 }],
 ] as const)(
@@ -212,6 +240,7 @@ it.each([
     // What came before is counted, and nothing after it is, a routine or a chat among them.
     expect(stopped.came).toEqual(came);
     expect(stopped.left).toMatchObject({ folderReplaced: 1 });
+    expect(stopped.left).not.toHaveProperty("skillsIncomplete");
     expect(treeHash(e.folder)).toEqual(before);
 
     e.putBack();
@@ -322,20 +351,51 @@ it("#2112: a bot's folder put back with a skill link that leads out of it gets n
   expect(e.files(e.folder)).toEqual(ALL);
 }, 120_000);
 
-it("#2112: a bot's folder swapped between two files of a skill is said to have got some of it", async () => {
+it("#2112: a bot's folder swapped between two files of a skill gets none of it, in either folder", async () => {
   const e = await broughtOnce(false);
   write(join(e.workspace, BREW), ALL[BREW]);
   write(join(e.workspace, "skills/brew/more.md"), "Beans.\n");
   let before: string[] = [];
   swap.at = {
     file: BREW,
-    when: "after",
+    when: "added",
     act: () => {
       e.putAnother();
       before = treeHash(e.folder);
     },
   };
-  // Nothing is counted: no skill came whole.
-  expect(await e.bringOver()).toMatchObject({ came: {}, left: { folderReplaced: 1 } });
+  expect(await e.bringOver()).toMatchObject({ came: {}, left: { botReplaced: 1 } });
   expect(treeHash(e.folder)).toEqual(before);
+  expect(existsSync(join(e.away, "skills/brew"))).toBe(false);
+  e.putBack();
+  expect((await e.bringOver()).came).toMatchObject({ skills: 1 });
+  expect(readdirSync(join(e.folder, "skills"))).toEqual(["brew"]);
+  expect(readdirSync(join(e.folder, "skills/brew")).sort()).toEqual(["SKILL.md", "more.md"]);
+}, 120_000);
+
+it("#2112: a bot's folder swapped once it got a skill alone is said to have got some of it", async () => {
+  const e = await broughtOnce(false);
+  write(join(e.workspace, BREW), ALL[BREW]);
+  // A chat to come after it.
+  makeAgentDatabase(join(e.workspace, "../agents/main/agent/openclaw-agent.sqlite"));
+  swap.at = { file: BREW, when: "after", act: e.putAnother };
+  expect(await e.bringOver()).toMatchObject({ came: { skills: 1 }, left: { folderReplaced: 1 } });
+}, 120_000);
+
+it("#2112: a bot's folder swapped once it got part of a skill alone is said to have got some of it", async () => {
+  const e = await broughtOnce(false);
+  write(join(e.workspace, BREW), ALL[BREW]);
+  // A file that can't come: on Windows another program holds it, elsewhere Windows can't have its name.
+  const onWindows = process.platform === "win32";
+  const more = join(e.workspace, "skills/brew", onWindows ? "more.md" : "aux.md");
+  write(more, "Beans.\n");
+  if (onWindows) await heldOpen(more, "None");
+  // A chat to come after it.
+  makeAgentDatabase(join(e.workspace, "../agents/main/agent/openclaw-agent.sqlite"));
+  swap.at = { file: BREW, when: "after", act: e.putAnother };
+  const { came, left } = await e.bringOver();
+  expect(came).toEqual({});
+  expect(left).toMatchObject({ skillsIncomplete: 1, folderReplaced: 1 });
+  expect(left).not.toHaveProperty("botReplaced");
+  expect(existsSync(join(e.away, BREW))).toBe(true);
 }, 120_000);

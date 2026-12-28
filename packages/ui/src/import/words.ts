@@ -274,8 +274,18 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Skills with a name already used",
-    line: "Your bot has a skill whose name differs only in capitals.",
+    line: "Your bot has another skill with that name, or one that differs only in capitals.",
     codes: ["skillNameTaken"],
+  },
+  {
+    title: "Skills this bot already has",
+    line: "The bot's own version stays. The other one is left where it was.",
+    codes: ["skillsKept"],
+  },
+  {
+    title: "Skill files with a name already used",
+    line: "This computer can't keep both names, so the first one came over.",
+    codes: ["skillFileNameTaken"],
   },
   {
     title: "The oldest messages of very long chats",

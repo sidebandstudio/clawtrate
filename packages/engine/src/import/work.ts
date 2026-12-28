@@ -24,9 +24,16 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, hashText, isNewPlainName, PLAIN_NAME, seeFolder } from "../bots/files.ts";
 import {
-  addSkillFile,
+  BotError,
+  codeOf,
+  hashText,
+  isDeviceName,
+  isNewPlainName,
+  PLAIN_NAME,
+  seeFolder,
+} from "../bots/files.ts";
+import {
   BOT_FILE_MAX_BYTES,
   folderIdentity,
   readBotFileBytes,
@@ -42,6 +49,7 @@ import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import { recheckFolder, type DirectRequest } from "../bots/work.ts";
 import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
+import type { LibraryCopies } from "../library/copies.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -66,6 +74,7 @@ import {
   type Product,
 } from "./record.ts";
 import { sourcesOf, type Sources } from "./known-homes.ts";
+import { newSkill, tidyImported, type NewSkill } from "./place-skill.ts";
 import { isSkillsOwn, readSource, skillFiles, type Read } from "./source.ts";
 
 /** Where the engine looks for other products' homes: the home folder and environment it started with. */
@@ -92,8 +101,6 @@ export const LEFT_ITEMS_MAX = 500;
 const WHERE_MAX_CHARS = 300;
 /** The running import's counts are written at most this often. */
 export const PROGRESS_EVERY_MS = 1000;
-/** A name an import writes into a bot's folder: a plain one short enough to be made. */
-const SEGMENT = { test: isNewPlainName };
 
 interface FoundHome {
   id: string;
@@ -235,7 +242,7 @@ const messageSource = (message: OpenClawMessage): string =>
 
 /** The name a skill gets under the bot's `skills/`, or undefined when it has none that fits. */
 const skillName = (skill: OpenClawBot["skills"][number]): string | undefined =>
-  [skill.name, basename(skill.dir)].find((name) => SEGMENT.test(name));
+  [skill.name, basename(skill.dir)].find((name) => isNewPlainName(name) && !isDeviceName(name));
 
 /**
  * Whether the bot has a skill whose name is `name` in other capitals, and its disk can't keep both.
@@ -488,6 +495,26 @@ export function importReaders(options: {
   };
 }
 
+/**
+ * What an import cut short left among the bot's skills, in the folder that is the bot's own and in
+ * no other. One that can't be looked at, or that isn't shown to be the bot's, waits.
+ */
+function tidyBot(botsRoot: string, botId: string, now: number, folder: Held): void {
+  try {
+    folder.confirm();
+    tidyImported(join(botsRoot, botId), now, folder.seen);
+  } catch (error) {
+    if (!isFileError(error) && !(error instanceof FolderInDoubt)) throw error;
+  }
+}
+
+/** At start, before the worker: what an import cut short left among each bot's skills. */
+export function tidyImports(record: EngineRecord, botsRoot: string, now: number): void {
+  for (const bot of record.view((state) => state.bots()))
+    if (bot.status === "ready")
+      tidyBot(botsRoot, bot.id, now, holdFolder(record, botsRoot, bot.id));
+}
+
 /** At start, before the worker: an import a process that ended left running is marked stopped. */
 export function checkImports(options: { record: EngineRecord; at?: number }): void {
   const { record, at = Date.now() } = options;
@@ -528,6 +555,24 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
       at,
       payload: { botId, files: { [name]: copied } },
     });
+  }
+}
+
+/** A failure of the bot's own folder or its disk, and none of the engine's. */
+const isFileError = (error: unknown): boolean =>
+  error instanceof BotError || typeof (error as { syscall?: unknown }).syscall === "string";
+
+/** Puts the skill in its place. On Windows a program that looks at a folder may hold it a moment. */
+async function placed(skill: NewSkill, folder: Held): Promise<ReturnType<NewSkill["place"]>> {
+  for (let tries = 0; ; tries += 1) {
+    folder.confirm();
+    try {
+      return skill.place();
+    } catch (error) {
+      const isHeld = ["EPERM", "EACCES", "EBUSY"].includes(String(codeOf(error)));
+      if (process.platform !== "win32" || !isHeld || tries === 4) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** tries));
   }
 }
 
@@ -630,9 +675,11 @@ export function importEffectHandlers(options: {
   engineHome: string;
   /** The person's profile, whose corrections an import into a bot that uses it keeps too. */
   profile?: string;
+  /** The skills bots share: a copy of one is the library's. */
+  shared?: Pick<LibraryCopies, "isShared">;
   now?: () => number;
 }): Record<string, EffectHandler> {
-  const { record, botsRoot, importFrom, engineHome, profile, now = Date.now } = options;
+  const { record, botsRoot, importFrom, engineHome, profile, shared, now = Date.now } = options;
   const keepOut = [engineHome, botsRoot];
   const place: MemoryPlace = { record, botsRoot, ...(profile === undefined ? {} : { profile }) };
 
@@ -828,9 +875,94 @@ export function importEffectHandlers(options: {
       };
 
       /**
-       * Each skill not brought over before, copied whole: plain files only. A file that looks like a
-       * key (`keyKindOf`), or that can't be checked for one, stays behind, named, and the skill comes
-       * without it; when that is its `SKILL.md`, none of the skill comes.
+       * Copies the skill `name` from `skill` into the bot, whole, by `place-skill.ts`. Answers what
+       * stayed behind, and whether the bot has it now: "done"; "part", without a file that can't be
+       * read or written, which the next import tries again; "none"; or "stopped".
+       */
+      const copySkill = async (
+        skill: OpenClawBot["skills"][number],
+        name: string,
+        botId: string,
+        folder: Held,
+      ): Promise<{ has: "done" | "part" | "none" | "stopped"; left: [string, string][] }> => {
+        const left: [code: string, path: string][] = [];
+        // What stayed behind in a skill that didn't come over is only the skill.
+        const none = (code: string) => ({
+          has: "none" as const,
+          left: [[code, skill.dir]] as typeof left,
+        });
+        const notNow = (code: string, path: string) => ({
+          has: "none" as const,
+          left: [
+            [code, path],
+            ["skillsIncomplete", skill.dir],
+          ] as typeof left,
+        });
+        let files: ReturnType<typeof skillFiles>;
+        try {
+          files = skillFiles({ path: skill.dir, id: skill.id }, (...each) => left.push(each));
+        } catch {
+          return none("skillsUnreadable");
+        }
+        if (files.reduce((total, file) => total + file.size, 0) > SKILL_MAX_BYTES)
+          return none("skillsTooLarge");
+        let part = false;
+        try {
+          folder.confirm();
+          const made = newSkill(join(botsRoot, botId), name, folder.seen);
+          const work = workTogether();
+          for (const file of files) {
+            const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
+            if (stopAsked()) return { has: "stopped", left: [] };
+            if (typeof read === "string") {
+              // One that may never be read doesn't keep the rest out; one that changed as it was
+              // copied does, until the next import.
+              const isUnread = read === "unreadable" || read === "not-plain";
+              if (!isUnread) return notNow(notRead("skillFiles", read), file.path);
+              if (isSkillsOwn(file)) return none("skillsUnreadable");
+              left.push([notRead("skillFiles", read), file.path]);
+              part = true;
+              continue;
+            }
+            const kind = await keyKindOf(file.parts, read, work, stopAsked);
+            if (kind === "stopped" || stopAsked()) return { has: "stopped", left: [] };
+            if (kind !== undefined) {
+              const isUnchecked = kind === "unreadable";
+              // Nothing of the skill comes, and only the person can change that.
+              if (isSkillsOwn(file)) return none(isUnchecked ? "skillsUnchecked" : "skillsWithKey");
+              left.push([isUnchecked ? "skillFilesUnchecked" : "skillSecretFiles", file.path]);
+              continue;
+            }
+            let added: ReturnType<NewSkill["add"]>;
+            try {
+              added = made.add(file.parts, read);
+            } catch (error) {
+              if (!isFileError(error)) throw error;
+              folder.confirm();
+              return notNow("skillFilesUnwritten", file.path);
+            }
+            if (added === "taken") left.push(["skillFileNameTaken", file.path]);
+            if (added === "unfit") {
+              left.push(["skillFilesUnwritten", file.path]);
+              part = true;
+            }
+          }
+          const has = await placed(made, folder);
+          if (has === "kept") return none("skillsKept");
+          if (has === "placed") folder.written = true;
+        } catch (error) {
+          if (!isFileError(error)) throw error;
+          folder.confirm();
+          return { has: "none", left: [["skillsIncomplete", skill.dir]] };
+        }
+        if (part) left.push(["skillsIncomplete", skill.dir]);
+        return { has: part ? "part" : "done", left };
+      };
+
+      /**
+       * Each skill not brought over before. A file that looks like a key (`keyKindOf`), or that can't
+       * be checked for one, stays behind, named, and the skill comes without it; when that is its
+       * `SKILL.md`, none of the skill comes.
        */
       const copySkills = async (
         bot: OpenClawBot,
@@ -838,18 +970,10 @@ export function importEffectHandlers(options: {
         result: ImportedBot,
         folder: Held,
       ) => {
-        const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
-        const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
-        const keep = () => {
-          if (Object.keys(added).length === 0) return;
-          commit("import.files", `skills:${botId}:${hash(JSON.stringify(added))}`, {
-            botId,
-            files: added,
-          });
-        };
-        const confirm = () => confirmOr(folder, keep);
+        /** The names in the bot a skill of this home has: another of the same name is named. */
+        const taken = new Set<string>();
         for (const skill of bot.skills) {
           if (stopAsked()) break;
           const name = skillName(skill);
@@ -857,65 +981,37 @@ export function importEffectHandlers(options: {
             left("skillNames", skill.dir);
             continue;
           }
-          if (copied[`skills/${name}`] !== undefined) continue;
+          if (taken.has(name)) {
+            left("skillNameTaken", skill.dir);
+            continue;
+          }
+          if (copied[`skills/${name}`] !== undefined) {
+            taken.add(name);
+            continue;
+          }
           if (hasInOtherCapitals(join(botsRoot, botId, "skills"), name)) {
             left("skillNameTaken", skill.dir);
             continue;
           }
-          let files: ReturnType<typeof skillFiles>;
-          try {
-            files = skillFiles({ path: skill.dir, id: skill.id }, left);
-          } catch {
-            left("skillsUnreadable", skill.dir);
+          // The library's own work on the bot's folder changes that one.
+          if (shared?.isShared(botId, name) === true) {
+            left("skillsKept", skill.dir);
             continue;
           }
-          if (files.reduce((total, file) => total + file.size, 0) > SKILL_MAX_BYTES) {
-            left("skillsTooLarge", skill.dir);
-            continue;
-          }
-          let whole = true;
-          let kept = false;
-          const work = workTogether();
-          for (const file of files) {
-            const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
-            if (typeof read === "string") {
-              left(notRead("skillFiles", read), file.path);
-              whole = false;
-              continue;
-            }
-            const kind = await keyKindOf(file.parts, read, work, stopAsked);
-            // Not finished: the next import does, and checks each file from its start.
-            if (kind === "stopped" || stopAsked()) kept = true;
-            if (kind !== undefined && kind !== "stopped" && isSkillsOwn(file)) {
-              // Nothing of the skill comes, and only the person can change that.
-              left(kind === "unreadable" ? "skillsUnchecked" : "skillsWithKey", skill.dir);
-              kept = true;
-            }
-            if (kept) break;
-            if (kind !== undefined) {
-              left(kind === "unreadable" ? "skillFilesUnchecked" : "skillSecretFiles", file.path);
-              continue;
-            }
-            try {
-              if (addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read, folder))
-                folder.written = true;
-            } catch (error) {
-              if (!(error instanceof BotError)) throw error;
-              confirm();
-              left("skillFilesUnwritten", file.path);
-              whole = false;
-            }
-          }
-          if (kept) continue;
-          // A skill with a file not written is not recorded, so the next import tries it again.
-          if (!whole) {
-            left("skillsIncomplete", skill.dir);
-            continue;
-          }
-          added[`skills/${name}`] = "skill";
-          add(came, "skills");
+          const copy = await copySkill(skill, name, botId, folder);
+          for (const each of copy.left) left(...each);
+          if (copy.has === "stopped") break;
+          if (copy.has !== "done") continue;
+          // At once: one in its place and not recorded would be compared again.
+          taken.add(name);
+          commit("import.files", `skill:${botId}:${hash(name)}`, {
+            botId,
+            files: { [`skills/${name}`]: "skill" },
+          });
+          add(result.came, "skills");
         }
-        keep();
+        // What is left of each that didn't come over, or that a stop cut short.
+        tidyBot(botsRoot, botId, now(), folder);
       };
 
       /**
@@ -1092,6 +1188,7 @@ export function importEffectHandlers(options: {
         folder.confirm();
         await copyFiles(bot, botId, result, folder);
         await copySkills(bot, botId, result, folder);
+        checkStop();
         copySchedules(schedules.made, botId, result, folder);
         // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
         const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;

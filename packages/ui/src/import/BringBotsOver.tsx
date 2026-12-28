@@ -615,12 +615,16 @@ function OpenRow({ words, onOpen }: { words: string; onOpen: () => void }) {
   );
 }
 
-/** Panel 5: the bots that are here, Open each; what stayed behind; Undo while the sheet is open. */
+/**
+ * Panel 5: the bots that are here, Open each; what stayed behind; Undo while the sheet is open. One
+ * that stopped partway says so as the notice does (`noticeOf`), and offers Try again too.
+ */
 function Landed({
   run,
   bots,
   onOpen,
   onLeft,
+  onRetry,
   onUndo,
   onDone,
 }: {
@@ -628,6 +632,7 @@ function Landed({
   bots: readonly Bot[];
   onOpen: (botId: string) => void;
   onLeft: () => void;
+  onRetry: () => void;
   onUndo: () => void;
   onDone: () => void;
 }) {
@@ -637,9 +642,17 @@ function Landed({
   const { total } = leftGroups(left, run.product);
   const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && (bot.paused ?? 0) > 0);
   const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0;
+  // With an Undo's outcome to settle, that is what the panel says.
+  const partway = run.result?.status !== "done" && !run.undoing && !owesUndo(run);
   return (
     <>
-      {ids.size === 0 && <p className="bring-lede">{W.noneCame(total)}</p>}
+      {partway ? (
+        <p className="bring-lede" role="status" data-testid="bring-partway">
+          {W.noticePartway(ids.size, run.bots.length)}
+        </p>
+      ) : (
+        ids.size === 0 && <p className="bring-lede">{W.noneCame(total)}</p>
+      )}
       {(here.length > 0 || total > 0) && (
         <ul className="fr-card">
           {here.map((bot) => {
@@ -695,6 +708,11 @@ function Landed({
           </button>
         )}
         <span className="fr-sp" />
+        {partway && (
+          <button type="button" className="button" onClick={onRetry}>
+            {W.tryAgain}
+          </button>
+        )}
         <button type="button" className="button" data-variant="primary" onClick={onDone}>
           {W.done}
         </button>
@@ -905,6 +923,7 @@ export function BringBotsOver({
           onOpen(botId);
         }}
         onLeft={() => setView({ at: "left" })}
+        onRetry={over.retry}
         // Back to the sources, saying what went; the line goes when the sheet closes.
         onUndo={() => {
           const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));

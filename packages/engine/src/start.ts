@@ -87,6 +87,7 @@ import {
   importEffectHandlers,
   importReaders,
   retireGatewayGuides,
+  tidyImports,
   type ImportFrom,
 } from "./import/work.ts";
 import { ANEW_LEFT_LINE } from "./import/anew.ts";
@@ -1266,6 +1267,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // imports.
         checkImports({ record, at: clock.now() });
       }
+      tidyImports(record, botsRoot, clock.now());
       const { computer } = options;
       const situation = createSituation({
         record,
@@ -1349,6 +1351,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
                 importFrom,
                 engineHome: folder,
                 profile,
+                ...(library && { shared: library.copies }),
                 now: clock.now,
               })),
         },
