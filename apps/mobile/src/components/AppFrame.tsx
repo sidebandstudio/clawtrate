@@ -4,11 +4,13 @@
 // that starts again, or in another place, has its records and what was half typed in it.
 
 import {
+  asRecord,
   pageValueChanges,
   toBase64,
   utf8Bytes,
   type AppFrame as Frame,
   type AppSource,
+  type AppToPage,
 } from "@clawtrate/core";
 import {
   useId,
@@ -91,6 +93,9 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
       app.release();
     };
   }, [appId, waits, trialOf, reopens, openApps]);
+  useLayoutEffect(() => {
+    if (failed && props.show === null) props.onLost?.();
+  }, [failed, props.show, props.onLost]);
   const running = source && opened;
   const warning = failed && (
     <Line text={running ? W.versionFailed : W.notLoaded}>
@@ -188,10 +193,20 @@ function Page({
   const tryEmpty = useRef(false);
   const pending = useRef<{ kept?: unknown } | null>(null);
   const changes = useRef<ReturnType<typeof pageValueChanges> | null>(null);
+  const draft = useRef<string | null>(null);
   const lostAt = useRef(0);
   const run = (code: string) => web.current?.injectJavaScript(`window.page?.${code}; true;`);
   // Each start of the page is a version of its own to the host: what one before it says is dropped.
   const version = `${source.n}.${starts + valuesVersion}`;
+
+  const tell = (told: AppToPage) =>
+    run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`);
+
+  // The inline page may have edited the same draft while this one was away.
+  useLayoutEffect(() => {
+    if (show && draft.current !== null && draft.current !== JSON.stringify(app.values()))
+      setStarts((n) => n + 1);
+  }, [app, show]);
 
   useEffect(() => {
     if (!ready) return;
@@ -199,6 +214,7 @@ function Page({
     setDrawn(false);
     setTrouble(null);
     const kept = tryEmpty.current ? [] : app.values();
+    draft.current = JSON.stringify(kept);
     changes.current = pageValueChanges(kept);
     pending.current = {};
     const input = {
@@ -232,8 +248,11 @@ function Page({
   }, [said, show]);
 
   const keep = (pairs: unknown) => {
-    const kept = changes.current?.(app.values(), pairs);
+    const current = app.values();
+    if (show === null && draft.current !== JSON.stringify(current)) return;
+    const kept = changes.current?.(current, pairs);
     if (!kept) return;
+    draft.current = JSON.stringify(pairs);
     app.keep(kept);
     frame.current?.receive({ kept });
   };
@@ -250,11 +269,15 @@ function Page({
     if (data.version !== version) return;
     if (data.opened === true) {
       frame.current?.close();
-      frame.current = session.open((told) =>
-        run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
-      );
-    } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
-    else if (data.kept !== undefined) {
+      frame.current = session.open(tell);
+    } else if (data.appWrite !== undefined) {
+      if (show !== null) frame.current?.receive({ appWrite: data.appWrite });
+      else {
+        const n = asRecord(data.appWrite)?.n;
+        if (typeof n === "number" && Number.isSafeInteger(n))
+          tell({ appReply: { n, error: "Open the app to change entries." } });
+      }
+    } else if (data.kept !== undefined) {
       if (pending.current) pending.current.kept = data.kept;
       else keep(data.kept);
     } else if (data.started === true) {

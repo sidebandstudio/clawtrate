@@ -705,6 +705,76 @@ it.each(["records", "started"])(
   },
 );
 
+it("#6634: a parked page can finish an entry but cannot start another", async () => {
+  const { open, say } = await recentApps();
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  const entry = (n: number) => ({
+    appWrite: { n, ops: [{ op: "add", collection: "sets", values: { reps: n } }] },
+  });
+  const done = deferred<void>();
+  send.mockImplementationOnce(async () => {
+    await done.promise;
+    return { outcome: "taken" };
+  });
+  await say(entry(1));
+  await open(null);
+  await say(entry(2));
+  await act(async () => done.resolve());
+  expect.soft(send.mock.calls.filter(([cmd]) => cmd.type === "writeApp")).toHaveLength(1);
+  const replies = web.injected.filter((code) => code.includes('"appReply"'));
+  expect(replies).toHaveLength(2);
+  expect(replies[0]).toContain('"n":2,"error":"Open the app to change entries."');
+  expect(replies[1]).toContain('"n":1,"ids"');
+});
+
+it("#6634: reopening an app picks up a draft edited in its chat while away", async () => {
+  const { open, say } = await recentApps();
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  await say({ kept: [["name", "P"]] });
+  await open(null);
+  await say({ kept: [["name", "Pe"]] });
+  await open("counter");
+  expect(opens()).toHaveLength(1);
+  await open(null);
+  await act(async () => {
+    renders.push(
+      create(
+        createElement(AppFrame, { inline: true, appId: "counter", version: 2, title: "Counter" }),
+      ),
+    );
+  });
+  const chat = controls(renders[1]!);
+  await chat.say({ ready: true });
+  expect(opens().at(-1)).toContain('"kept":[["name","Pe"]]');
+  await chat.say({ opened: true });
+  await chat.say({ started: true });
+  await chat.say({ kept: [["name", "Pear"]] });
+  await say({ kept: [["name", "Pea"]] });
+  await open("counter");
+  expect(opens()).toHaveLength(3);
+  expect(opens().at(-1)).toContain('"kept":[["name","Pear"]]');
+});
+
+it("#6634: a failed app update is read again after Back", async () => {
+  const { open, apps, button, say } = await recentApps();
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  send.mockRejectedValueOnce(new Error("Unavailable"));
+  apps[0]!.version++;
+  await open("counter");
+  expect(button("app-frame-retry")).toBeDefined();
+  expect(lastOpened()).toBe("2.0");
+  await open(null);
+  await open("counter");
+  await say({ ready: true });
+  expect(lastOpened()).toBe("3.0");
+});
+
 it("#6634: only the two most recently opened pages stay alive, until memory runs low", async () => {
   const { open, views } = await recentApps();
   const first = views()[0]!;
