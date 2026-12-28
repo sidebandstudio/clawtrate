@@ -810,7 +810,7 @@ export function RepeatCard({
             </button>
             <p className="rrepeat-label" id={`${ids}-skip`}>
               {eligible
-                ? "The first brief always comes. So does any brief Clawtrate can't check first."
+                ? "This setting never skips the first brief or one Clawtrate can't check."
                 : "Clawtrate can't check every source here, so each brief still runs."}
             </p>
           </div>

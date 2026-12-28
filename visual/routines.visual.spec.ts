@@ -5,6 +5,9 @@
 // The fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
+import type { RoutineHistory } from "../packages/core/src/index.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 import { onEngine } from "./routines-helpers.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 
@@ -123,5 +126,44 @@ test.describe("routine rows", () => {
     // No expression on the first level: it is on the routine's page.
     await expect(view(page).locator(".r-rows .r-mono")).toHaveCount(0);
     await expect(rows.filter({ hasText: "Certificate renewal" })).toContainText("Custom schedule");
+  });
+});
+
+test.describe("a skipped brief in History at phone width", () => {
+  test.use(contextFor(SIZES.find((size) => size.phone)!));
+  test("#5962: a bot's name comes first and whole, and the reason wraps under it", async ({
+    page,
+  }) => {
+    await openFixture(page, ON, "dark");
+    await onEngine(page);
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: ClawtrateBridge & Fixture;
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => ({ ...bot, name: "Otto of the upstairs media room" })),
+      }));
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = (async (command: BridgeCommand) => {
+        const answer = await invoke(command as never);
+        if (command.type !== "readRoutineHistory") return answer;
+        const history = answer as RoutineHistory;
+        return {
+          ...history,
+          runs: history.runs.map((run) => ({
+            ...run,
+            status: "skipped",
+            skip: "empty",
+            error: "nothing new.",
+          })),
+        };
+      }) as ClawtrateBridge["invoke"];
+    });
+    await routines(page, true);
+    await view(page).getByRole("button", { name: "History", exact: true }).click();
+    const line = view(page).getByTestId("history-row").first().locator(".r-row-line");
+    await expect(line).toHaveText("Otto of the upstairs media room · Skipped: nothing new.");
+    expect(await line.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 });
