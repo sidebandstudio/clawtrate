@@ -610,7 +610,10 @@ it("#6762: before saving, the editor distinguishes a fresh task, a reused task a
   const current = routine("garden", "Count the plants", true);
   const state = stateOf([current]);
   state.bots = [{ ...bot, permissions: "ask" }];
-  expect(editor(undefined, state)).toContain("The next answer will be in a new task under Otto.");
+  const created = editor(undefined, state);
+  expect(created).toContain("The next answer will be in a new task under Otto.");
+  const footer = created.match(/<footer[^>]*>(.*?)<\/footer>/)?.[1] ?? "";
+  expect(footer).toMatch(/routine-summary.*Otto asks before changes.*Bot settings.*Create routine/);
   expect(editor(current, state)).toContain("Otto asks before changes");
   current.target = "other";
   expect(editor(current, state)).toContain("the same task under Otto");

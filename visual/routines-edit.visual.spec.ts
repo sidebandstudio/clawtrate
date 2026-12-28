@@ -6,7 +6,8 @@
 // confirmation and the row's menu. The read-only list and page are in routines.visual.spec.ts. The
 // fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
+import { contextFor, expect, openFixture, pictureOnly, settle, SIZES, THEMES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 import { onEngine } from "./routines-helpers.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 
@@ -58,6 +59,31 @@ async function editDigest(page: Page, phone: boolean) {
     await page.getByRole("menuitem", { name: "Edit…" }).click();
   } else await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await expect(editor(page).getByRole("heading", { name: "Edit routine" })).toBeVisible();
+}
+
+/** A short form can grow or scroll without hiding what the person is about to save. */
+async function summaryBesideSave(page: Page, name: string) {
+  const footer = editor(page).locator("footer");
+  const summary = footer.getByTestId("routine-summary");
+  const button = footer.getByRole("button", { name, exact: true });
+  await expect(button).toBeEnabled();
+  for (const edge of ["bottom", "top"] as const) {
+    await editor(page)
+      .locator(".b-body")
+      .evaluate((body, edge) => {
+        body.scrollTop = edge === "top" ? 0 : body.scrollHeight;
+      }, edge);
+    await expect(summary).toBeInViewport({ ratio: 1 });
+    await expect(summary.getByRole("button", { name: "Bot settings" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(
+      await summary.evaluate(
+        (line) => line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight,
+      ),
+    ).toBe(true);
+  }
 }
 
 const save = (page: Page) =>
@@ -121,6 +147,7 @@ const SCENES: Scene[] = [
       await expect(editor(page).getByTestId("preview")).toHaveText(
         "Next run · Fri Nov 20 at 8:00 AM",
       );
+      await summaryBesideSave(page, "Create routine");
     },
   },
   {
@@ -241,6 +268,57 @@ for (const size of SIZES) {
   if (size.phone || size.name === "1440")
     test.describe(`${size.name} dark choice`, () => {
       test.use(contextFor(size, "dark"));
+      test("#6762: a long team name, changed helper and approval stay visible beside Save", async ({
+        page,
+      }) => {
+        const name = "Review of this week's menus, groceries and plans for the weekend";
+        await openFixture(page, `${ADMIN}&teams=asks`, "dark");
+        await onEngine(page);
+        await page.evaluate((name) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            botTeams: state.botTeams!.map((team) =>
+              team.id === "team-homes"
+                ? {
+                    ...team,
+                    name,
+                    members: team.members.filter((member) => member.botId !== "otto"),
+                  }
+                : team,
+            ),
+            tasksByBot: {
+              ...state.tasksByBot,
+              pip: state.tasksByBot.pip!.map((task) =>
+                task.key === "agent:pip:week"
+                  ? {
+                      ...task,
+                      title: "Review",
+                      teamChat: {
+                        teamId: "team-homes",
+                        route: "lead" as const,
+                        botIds: ["pip", "otto"],
+                        atWork: false,
+                      },
+                    }
+                  : task,
+              ),
+            },
+          }));
+        }, name);
+        await routines(page, size.phone === true);
+        await row(page, "Plan the week").locator(".r-row-main").click();
+        const summary = editor(page).getByTestId("routine-summary");
+        await expect(summary).toContainText(`the team chat “Review” on ${name} with Pip and Otto.`);
+        await expect(summary).toContainText("Otto isn't in the team now. Marlow joined the team.");
+        await expect(summary).toContainText(
+          "Pip asks before changes, so the run may wait for you.",
+        );
+        await summaryBesideSave(page, "Save changes");
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`routines-editor-long-team-dark-${size.name}.png`);
+      });
+
       test("routines: editor-repeats-open (#5148)", async ({ page }) => {
         await openFixture(page, ADMIN, "dark");
         await onEngine(page);

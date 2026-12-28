@@ -959,17 +959,6 @@ export function Editor({
               {when}
               {!draft.locked && tzField}
               {more}
-              {connection.engine && bot && !theirs && !deleted && (
-                <RoutineSummary
-                  state={state}
-                  bot={bot}
-                  newTask={draft.target === "isolated"}
-                  taskKey={kept?.sharedSessionKey}
-                  routine={kept}
-                  leave={leave}
-                  openTask={onOpenTask}
-                />
-              )}
             </div>
           </fieldset>
           {mine && (
@@ -998,6 +987,18 @@ export function Editor({
           )}
         </div>
         <footer className="b-foot r-editor-foot">
+          {connection.engine && bot && !theirs && !deleted && (
+            <RoutineSummary
+              state={state}
+              bot={bot}
+              newTask={draft.target === "isolated"}
+              taskKey={kept?.sharedSessionKey}
+              routine={kept}
+              disabled={busy}
+              leave={leave}
+              openTask={onOpenTask}
+            />
+          )}
           {mode.mode === "new" ? (
             <span className="r-foot-hint">Creating it doesn&apos;t run it.</span>
           ) : (

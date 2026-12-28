@@ -43,6 +43,7 @@ export function RoutineSummary({
   newTask,
   taskKey,
   routine,
+  disabled,
   leave = (go) => go(),
   openTask,
 }: {
@@ -51,6 +52,7 @@ export function RoutineSummary({
   newTask: boolean;
   taskKey: string | undefined;
   routine?: Routine | undefined;
+  disabled?: boolean;
   leave?: (go: () => void) => void;
   openTask?: ((botId: string, key: string) => void) | undefined;
 }) {
@@ -93,6 +95,7 @@ export function RoutineSummary({
           <button
             type="button"
             className="link-button"
+            disabled={disabled}
             onClick={() => leave(() => openTask(bot.id, task.key))}
           >
             Open chat
@@ -102,6 +105,7 @@ export function RoutineSummary({
       <button
         type="button"
         className="link-button"
+        disabled={disabled}
         onClick={() => leave(() => requestBotSettings(bot.id, rule ? "rules" : "ask-first"))}
       >
         Bot settings
