@@ -211,7 +211,7 @@ async function plan() {
     sent,
     row,
     draft: (key: string) => readDraft(home(key)),
-    write: (key: string, words: string) => writeDraft(home(key), words),
+    write: (key: string, words: string, secret = false) => writeDraft(home(key), words, secret),
     /** A press of the keyboard on `label`, which has it until its control goes. */
     async press(label: string, from?: Part, detail = 0) {
       const pressed = button(label);
@@ -263,6 +263,21 @@ it.each([
     expect(at.sent).toEqual([]);
   },
 );
+
+it("#6488: of a secret answer in the box nothing is kept for the way back, so its caret is at the end", async () => {
+  const at = await plan();
+  const kept = vi.spyOn(Map.prototype, "set");
+  at.write("plan", WORDS, true);
+  box!.setSelectionRange(4, 4);
+  kept.mockClear();
+  await at.press("Open Menu");
+  const holding = kept.mock.calls.filter(([, value]) => value?.value === WORDS);
+  kept.mockRestore();
+  expect(holding).toEqual([]);
+  await at.back();
+  expect([box!.value, box!.selectionStart]).toEqual([WORDS, WORDS.length]);
+  expect(document.activeElement).not.toBe(box);
+});
 
 it("#6488: words changed meanwhile keep the end of the draft, where it opens", async () => {
   const at = await plan();

@@ -227,7 +227,7 @@ import {
   type ReturnPlace,
   type WayBack,
 } from "./return-place.ts";
-import { onComposerSent } from "./Composer.tsx";
+import { draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
@@ -243,7 +243,7 @@ import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
 import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
-import { wordKeys } from "./kept-drafts.ts";
+import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
@@ -2562,8 +2562,12 @@ export function Shell({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: listedThreads(listed, state.tasksByBot),
       open: (botId, key, from) => {
-        if (taskKey !== null && key !== taskKey)
-          leaveDraft(chatOn(scopeHere, taskKey), from ?? messageBox(mainRef.current), !!from);
+        if (taskKey !== null && key !== taskKey) {
+          // A secret answer is in its own draft alone: nothing of it is kept for the way back.
+          const secret = isSecretDraft(draftHome(`${scopeHere ?? ""}|${taskKey}`));
+          const box = secret ? null : (from ?? messageBox(mainRef.current));
+          leaveDraft(chatOn(scopeHere, taskKey), box, !!from);
+        }
         openLinked(botId, key);
         openDetail();
       },
