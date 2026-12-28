@@ -291,7 +291,7 @@ export type ComposerNotice = {
 export type AppEdit = { id: string; remove: () => void };
 
 export function Composer({
-  edit,
+  edit: routeEdit,
   bot,
   firstMessage,
   taskKey,
@@ -408,6 +408,13 @@ export function Composer({
   const { key: draftKey } = drafts.place(connection, draft);
   // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
   const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
+  const app = useSyncExternalStore(drafts.subscribe, () => drafts.app(draftKey));
+  const edit =
+    routeEdit?.id ?? (app && client.store.get().apps?.some((each) => each.id === app) ? app : null);
+  const removeApp = () => {
+    routeEdit?.remove();
+    if (app) drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, undefined, null);
+  };
   const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
   const lost = useSyncExternalStore(drafts.subscribe, () => drafts.lostFiles(draftKey));
   // The skill or command chosen from "/", kept with the words (`drafts.ts`).
@@ -993,6 +1000,7 @@ export function Composer({
       attach.count,
       token,
       replyTo ? chosen : null,
+      edit,
     );
     if (replyTo) latest.current.onReply?.(replyTo, null);
     let handed = (_ok: boolean) => {};
@@ -1063,7 +1071,7 @@ export function Composer({
             text: body,
             mode: how.mode,
             attachmentIds,
-            ...(edit && { app: edit.id }),
+            ...(edit && { app: edit }),
             ...(replyTo ? { replyToId: replyTo } : {}),
             ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),
@@ -1085,7 +1093,7 @@ export function Composer({
           say(said);
           told.current!.set(messageId, said);
         }
-        edit?.remove();
+        routeEdit?.remove();
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else if (makeThenSend) {
         say(first);
@@ -1107,7 +1115,7 @@ export function Composer({
               text: body,
               mode: "auto",
               attachmentIds,
-              ...(edit && { app: edit.id }),
+              ...(edit && { app: edit }),
               ...linksOf(keys),
             });
           } finally {
@@ -1653,7 +1661,7 @@ export function Composer({
             />
           ))}
         />
-        {edit && <AppTag id={edit.id} remove={edit.remove} />}
+        {edit && <AppTag id={edit} remove={removeApp} />}
         {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
         {commandRefusal && (
           <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">

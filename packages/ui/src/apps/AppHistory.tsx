@@ -48,8 +48,12 @@ export function AppHistory({
 }) {
   const bridge = useBridge();
   const connected = useClawtrateSelector((state) => state.connection.status === "connected");
-  const [data, setData] = useState<AppDetail | AppActivity | RemovedApp[] | null>(null);
-  const [error, setError] = useState("");
+  const [data, setData] = useState<
+    AppDetail | (AppActivity & { earlierFailed?: boolean }) | RemovedApp[] | null
+  >(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const error = loadFailed ? "Couldn’t load this list." : actionError;
   const [refusal, setRefusal] = useState<{ change: number; message: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,11 +63,12 @@ export function AppHistory({
   const { gatewayId, target } = stamp;
   const refresh = () => setAttempt((n) => n + 1);
   useEffect(() => {
+    setLoadFailed(false);
     setData(null);
     setPurge(null);
     setRefusal(null);
     if (!connected) {
-      setError("");
+      setActionError("");
       setNotice("");
       return;
     }
@@ -80,7 +85,7 @@ export function AppHistory({
         if (here) setData(result);
       },
       () => {
-        if (here) setError("Couldn’t load this list.");
+        if (here) setLoadFailed(true);
       },
     );
     return () => void (here = false);
@@ -88,13 +93,13 @@ export function AppHistory({
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
-    setError("");
+    setActionError("");
     setNotice("");
     try {
       await action();
     } catch (failure) {
       setNotice("");
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setActionError(failure instanceof Error ? failure.message : String(failure));
       title.current?.focus();
     } finally {
       setBusy(false);
@@ -129,7 +134,7 @@ export function AppHistory({
         for await (const page of pages) parts.push(new Blob([page]));
         const type = collection === null ? "application/json" : "text/csv;charset=utf-8";
         browserDownload(name, new Blob(parts, { type }));
-        setNotice(`Downloaded ${name}`);
+        setNotice(`Requested download of ${name}`);
         return;
       }
       const result = await hostSave(name, () =>
@@ -194,7 +199,7 @@ export function AppHistory({
         ))
       );
     if ("changes" in data) {
-      const { changes, next } = data;
+      const { changes, next, earlierFailed } = data;
       if (!changes.length) return <p className="a-access-line">No recent changes</p>;
       return (
         <>
@@ -269,29 +274,43 @@ export function AppHistory({
               </div>
             </Fragment>
           ))}
+          {earlierFailed && (
+            <p className="form-error" role="alert">
+              Couldn’t load earlier changes.
+            </p>
+          )}
           {next !== null && (
             <button
               type="button"
               className="button"
               disabled={busy}
-              onClick={() =>
+              onClick={(event) => {
+                const button = event.currentTarget;
                 void run(async () => {
-                  const more = await bridge.invoke({
-                    type: "readAppActivity",
-                    appId: appId!,
-                    before: next,
-                    stamp,
+                  const more = await bridge
+                    .invoke({
+                      type: "readAppActivity",
+                      appId: appId!,
+                      before: next,
+                      stamp,
+                    })
+                    .catch(() => null);
+                  setData((current) => {
+                    if (current !== data) return current;
+                    return more
+                      ? { changes: [...changes, ...more.changes], next: more.next }
+                      : { ...data, earlierFailed: true };
                   });
-                  setData({ changes: [...changes, ...more.changes], next: more.next });
                   requestAnimationFrame(() => {
+                    if (!more) return button.focus();
                     const first = more.changes[0];
                     if (first) document.getElementById(`change-${first.change}`)?.focus();
                     else title.current?.focus();
                   });
-                })
-              }
+                });
+              }}
             >
-              Show earlier changes
+              {earlierFailed ? "Try again" : "Show earlier changes"}
             </button>
           )}
         </>
@@ -384,14 +403,13 @@ export function AppHistory({
             {connected && error && (
               <div className="a-event" role="alert">
                 <p className="form-error">{error}</p>
-                {!data && (
+                {loadFailed && (
                   <button
                     type="button"
                     className="button"
                     data-size="sm"
                     onClick={() => {
                       title.current?.focus();
-                      setError("");
                       refresh();
                     }}
                   >
@@ -408,8 +426,8 @@ export function AppHistory({
             {page === "Export" && unsaved > 0 && (
               <p className="a-access-line" role="status">
                 {unsaved === 1
-                  ? "1 change on this device isn’t saved yet, so it won’t be in the file."
-                  : `${unsaved} changes on this device aren’t saved yet, so they won’t be in the file.`}
+                  ? "1 change on this device isn’t saved yet, so it may be missing from the file."
+                  : `${unsaved} changes on this device aren’t saved yet, so they may be missing from the file.`}
               </p>
             )}
             {content()}

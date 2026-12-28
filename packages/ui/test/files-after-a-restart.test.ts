@@ -342,6 +342,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
     const loses = () => Number(textOf(tree.root.findAll(({ type }) => type === "output")[0]!));
     return {
       chips,
+      /** What each file's Remove is named. */
+      removes: () =>
+        tree.root
+          .findAll(({ type, props }) => type === "button" && props.className === "chip-remove")
+          .map(({ props }) => String(props["aria-label"])),
       said,
       /** Opens the system's picker from the box, for a file chosen later. */
       async openPicker() {
@@ -385,9 +390,15 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
       },
       loses,
       /** Adds a file as a drop on the chat or a paste does, and waits for it to be on the disk. */
-      async add(name: string, words = "Beds first.", type = "text/plain", written = dir !== null) {
+      async add(
+        name: string,
+        words = "Beds first.",
+        type = "text/plain",
+        written = dir !== null,
+        lastModified = Date.now(),
+      ) {
         const [shown, there] = [chips().length, dir === null ? 0 : inFolder(dir).length];
-        const file = new File([words], name, { type });
+        const file = new File([words], name, { type, lastModified });
         await act(() => attachFiles.current!([file] as unknown as FileList));
         await waitUntil(() => chips().length > shown, `${name} in the box`);
         if (written)
@@ -667,6 +678,96 @@ it("#6484: after a restart, Remove takes off the file that had its place in the 
   expect([list("held"), list("engine")]).toEqual([[], ["west"]]);
   expect(inFolder(dir)).toEqual([]);
   await next.quit();
+});
+
+describe("#6575: files of one name and size, changed at different times", () => {
+  const [EAST, WEST] = [
+    { words: "East gate open.", changed: new Date(2026, 10, 14, 9, 14).getTime() },
+    { words: "West gate shut.", changed: new Date(2026, 10, 15, 16, 2).getTime() },
+  ];
+  const listOf = (engine: string) => `clawtrate.draft-held-files.engine:${engine}|t1`;
+  /** Both in the box of an app that then ends, and what the box said of them. */
+  async function both(engine: string, dir: string) {
+    const app = await start(engine, dir);
+    const at = await app.chat();
+    for (const { words, changed } of [EAST, WEST])
+      await at.add("map.txt", words, "text/plain", true, changed);
+    const was = {
+      chips: at.chips(),
+      removes: at.removes(),
+      ids: app.files().map(({ info }) => info!.id),
+    };
+    await app.quit();
+    return was;
+  }
+
+  it.each([
+    ["first", 0, WEST.words],
+    ["second", 1, EAST.words],
+  ] as const)(
+    "#6575: both times survive restart and removing the %s file sends the other intact",
+    async (_, off, left) => {
+      const [engine, dir] = [engineId(), folder()];
+      const was = await both(engine, dir);
+      expect(was.chips).toEqual([
+        expect.stringMatching(/^map\.txt1 of 2 · Changed .*9:14.*15 B$/),
+        expect.stringMatching(/^map\.txt2 of 2 · Changed .*(?:4|16):02.*15 B$/),
+      ]);
+      expect(was.removes).toEqual([
+        expect.stringMatching(/^Remove map\.txt, 1 of 2 · Changed .*9:14/),
+        expect.stringMatching(/^Remove map\.txt, 2 of 2 · Changed .*(?:4|16):02/),
+      ]);
+      for (const which of ["once", "twice"]) {
+        const next = await start(engine, dir);
+        const back = await next.chat();
+        expect(back.chips(), which).toEqual(was.chips);
+        expect(back.removes(), which).toEqual(was.removes);
+        expect(next.files().map(({ info }) => info!.id)).toEqual(was.ids);
+        expect(next.files().map(({ changed }) => changed)).toEqual([EAST.changed, WEST.changed]);
+        await next.quit();
+      }
+      const last = await start(engine, dir);
+      const at = await last.chat();
+      await at.takeOff(`map.txt, ${off + 1} of 2`);
+      expect(at.removes()).toEqual(["Remove map.txt"]);
+      expect(inFolder(dir)).toEqual([was.ids[1 - off]]);
+      await at.press();
+      expect(last.sent).toEqual([{ text: "", files: [left] }]);
+      await last.quit();
+    },
+  );
+
+  it.each([
+    ["none, as an app from before kept it", undefined],
+    ["one that is no time", "yesterday"],
+    ["outside the date range", Number.MAX_SAFE_INTEGER],
+  ])("#6575: whose kept time is %s are there with their places alone", async (_, changed) => {
+    const [engine, dir] = [engineId(), folder()];
+    await both(engine, dir);
+    const list = JSON.parse(kept.get(listOf(engine))!) as object[];
+    kept.set(listOf(engine), JSON.stringify(list.map((file) => ({ ...file, changed }))));
+    const next = await start(engine, dir);
+    const back = await next.chat();
+    expect(next.files().map(({ changed }) => changed)).toEqual([undefined, undefined]);
+    expect(back.removes()).toEqual(["Remove map.txt, 1 of 2", "Remove map.txt, 2 of 2"]);
+    await back.press();
+    expect(next.sent).toEqual([{ text: "", files: [EAST.words, WEST.words] }]);
+    await next.quit();
+  });
+
+  it("#6575: added beside a secret leave neither themselves nor their time", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat("t1", asking(true));
+    for (const { words, changed } of [EAST, WEST])
+      await at.add("map.txt", words, "text/plain", false, changed);
+    expect(at.removes()).toHaveLength(2);
+    expect(inFolder(dir)).toEqual([]);
+    expect(kept.has(listOf(engine))).toBe(false);
+    for (const { changed } of [EAST, WEST])
+      expect(JSON.stringify([...kept])).not.toContain(String(changed));
+    await app.quit();
+  });
 });
 
 it("#6428: a file that came back with its message is there after another restart, however soon that was", async () => {

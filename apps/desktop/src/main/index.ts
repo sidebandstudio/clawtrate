@@ -115,6 +115,7 @@ import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
+import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -160,6 +161,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
+  type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
 } from "./menu-bar.ts";
@@ -373,6 +375,8 @@ let calling: ReturnType<typeof bindCall> | undefined;
 const sendsGoing = createSendsGoing(() => quitting);
 const callChecks = new AbortController();
 let endingSession = false;
+/** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
+const goes = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
@@ -1314,6 +1318,7 @@ const unsentHere = () =>
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
 function quitNow(): void {
   quitting = true;
+  goes.abort();
   computer?.close();
   menuItem.quit();
   app.quit();
@@ -1417,6 +1422,7 @@ async function main(): Promise<void> {
     // Electron receives macOS's will-power-off notification for logout too.
     powerMonitor.on("shutdown", () => {
       endingSession = true;
+      goes.abort();
       computer?.close();
     });
     // The updater closes windows before before-quit. It already asked before staging.
@@ -1428,6 +1434,7 @@ async function main(): Promise<void> {
       if (!window || putAway)
         closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
       quitting = true;
+      goes.abort();
       computer?.close();
       menuItem.quit();
     });
@@ -1454,11 +1461,32 @@ async function startInterface(): Promise<void> {
   // Every way the app ends by itself or is asked to: Quit, a restart for an update or from another
   // folder, and this Mac's own shutdown. Each may come more than once.
   const typed = typedOnDisk(() => session.defaultSession.flushStorageData());
-  app.on("before-quit", typed.now);
+  const words = unsentWords(join(app.getPath("userData"), "unsent-words"), (state) =>
+    appWindow()?.webContents.send("clawtrate:draft-copy-state", state),
+  );
+  const ending = () => {
+    typed.now();
+    words.now();
+  };
+  app.on("before-quit", ending);
   if (process.platform === "darwin") {
-    autoUpdater.on("before-quit-for-update", typed.now);
-    powerMonitor.on("shutdown", typed.now);
+    autoUpdater.on("before-quit-for-update", ending);
+    powerMonitor.on("shutdown", ending);
   }
+  ipcMain.handle("clawtrate:draft-copy", async (event) => {
+    // The page asks as it starts, before its window is the app's.
+    await ready.promise;
+    if (!fromAppPage(event)) throw new NotAvailable();
+    return words.copy();
+  });
+  ipcMain.on("clawtrate:drafts-are", (event, raw: unknown) => {
+    const all = fromAppPage(event) ? allDraftsOf(raw) : null;
+    if (all) words.replace(all);
+  });
+  ipcMain.on("clawtrate:drafts-changed", (event, raw: unknown, atOnce: unknown) => {
+    const changes = fromAppPage(event) ? draftChangesOf(raw) : null;
+    if (changes) words.change(changes, atOnce === true);
+  });
   ipcMain.on("clawtrate:storage-written", (event, atOnce: unknown) => {
     if (!fromAppPage(event)) return;
     if (atOnce === true) typed.now();
@@ -2301,6 +2329,11 @@ async function startInterface(): Promise<void> {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
+        // What the computer view's button sends. The menu then says what the engine answers.
+        control: (take) => {
+          const own = thisMac as (HostClient & Partial<Pick<EngineClient, "call">>) | null;
+          void own?.call?.("computer.control", { take }).catch(() => {});
+        },
       });
     refreshMenuBar = refresh;
     if (thisMac) batchSnapshots(thisMac.store.subscribe, refresh);
@@ -2427,13 +2460,32 @@ function openWindow(): void {
   else bringForward();
 }
 
+/**
+ * Shows a quit's question on the window in sight, where the chat behind it goes on (#6308). With no
+ * window there it holds this process, as macOS has it, and so it does for an update's restart and
+ * the move to Applications, which wait for the answer where they stand.
+ */
+function showQuit(question: QuitDialog, update: boolean): number | Promise<number> {
+  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
+  if (quitting || endingSession) return 1;
+  const options = { ...question, defaultId: 0, cancelId: 2 };
+  const open = window && !window.isDestroyed() && !putAway ? window : null;
+  const over = open?.isVisible() && !open.isMinimized() ? open : null;
+  if (update || !over) return dialog.showMessageBoxSync(options);
+  // Quit from the Dock or the menu bar, another app may be in front of it.
+  app.focus({ steal: true });
+  over.focus();
+  const gone = new Promise<number>((resolve) => over.once("closed", () => resolve(2)));
+  const answered = dialog
+    .showMessageBox(over, { ...options, signal: goes.signal })
+    .then(({ response }) => response);
+  // Taken away as this Mac shuts down, its answer is that Clawtrate goes.
+  return Promise.race([answered, gone]).then((answer) => (endingSession ? 1 : answer));
+}
+
 const askQuit = quitAsker({
   now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
-  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
-  show: (question) =>
-    quitting || endingSession
-      ? 1
-      : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
+  show: showQuit,
   caughtUp: () => {
     const background = inBackground();
     return caughtUp([
