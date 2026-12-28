@@ -10,8 +10,6 @@
 // and the last that worked when a later one doesn't start.
 
 import {
-  APP_NAME_MAX_CHARS,
-  APP_TINTS,
   pageValuesOf,
   toBase64,
   type ChatFile,
@@ -170,7 +168,7 @@ function PageSheet({
   /** The page's latest version, also when it didn't start. */
   latest: string;
 }) {
-  const { send, client, openApps, redact } = useRuntime();
+  const { send, client, redact } = useRuntime();
   const state = useClawtrateState();
   const [toApps, setToApps] = useState<{ busy: boolean; failed: string | null }>({
     busy: false,
@@ -315,16 +313,11 @@ function PageSheet({
     } else if (data.kept !== undefined) {
       const { gatewayId, target } = client.store.get().connection;
       // Its row is that app from then on (`AppCard.tsx`).
-      openApps
-        .savePage(
-          {
-            ...{ type: "savePageAsApp", key: taskKey, artifactId: version!, icon: "box" },
-            ...{ name: title.slice(0, APP_NAME_MAX_CHARS), tint: APP_TINTS[0]! },
-            stamp: { gatewayId, target },
-          },
-          pageValuesOf(data.kept) ?? [],
-        )
-        .catch((error: unknown) => setToApps({ busy: false, failed: refusalWords(error, redact) }));
+      send({
+        ...{ type: "savePageAsApp", key: taskKey, artifactId: version! },
+        values: pageValuesOf(data.kept) ?? [],
+        stamp: { gatewayId, target },
+      }).catch((error: unknown) => setToApps({ busy: false, failed: refusalWords(error, redact) }));
     } else if (typeof data.height === "number" && Number.isFinite(data.height)) {
       setStarted(true);
       setSlow(false);
