@@ -8,10 +8,10 @@ globalThis.ReactDOM = {
   createRoot,
   mount(component, options) {
     const root = createRoot(document.getElementById("root"), options);
-    const render = () => root.render(React.createElement(component));
+    let day = globalThis.pageApp && today();
+    const render = () => root.render(React.createElement(component, day && { day }));
     render();
     if (!globalThis.pageApp) return;
-    let day = today();
     globalThis.pageApp.checkDay = () => {
       const now = today();
       if (now === day) return;
