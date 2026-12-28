@@ -1679,6 +1679,17 @@
   overflow-y: auto;
 }
 
+.r-next-answer .link-button + .link-button {
+  margin-left: 6px;
+}
+
+/* A link's touch area is taller than its line: with room for it under the last one, a line that
+   fits doesn't scroll. */
+[data-input="touch"] .r-editor-foot .r-next-answer {
+  margin-bottom: -10px;
+  padding-bottom: 14px;
+}
+
 .r-editor-foot .b-actions {
   margin-left: auto;
 }
