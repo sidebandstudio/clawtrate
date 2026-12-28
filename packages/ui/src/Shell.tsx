@@ -181,6 +181,7 @@ import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
 import { AppsView } from "./apps/AppsView.tsx";
+import type { AppRequest } from "./apps/NewApp.tsx";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
@@ -323,6 +324,8 @@ export function Shell({
 }) {
   const [routines, setRoutinesAlone] = useState<RoutinesNav | null>(null);
   const [apps, setApps] = useAppsNav(read);
+  // A notification can open a chat while the person is describing a new app.
+  const [appRequest, setAppRequest] = useState<AppRequest | null>(null);
   // One page has the main pane: opening Routines, or the chat by closing it, leaves Apps.
   const setRoutines = useCallback(
     (next: RoutinesNav | null) => {
@@ -396,6 +399,7 @@ export function Shell({
   const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
   if (verifiedId !== null && verifiedId !== lastVerified) {
     if (lastVerified !== null) {
+      setAppRequest(null);
       setRoutinesMount((n) => n + 1);
       if (routines !== null) setRoutines(ROUTINES_HOME);
     }
@@ -1728,9 +1732,7 @@ export function Shell({
     if (!next) return false;
     setVisits(next.visits);
     if ("app" in next.place) {
-      setRoutinesAlone(null);
-      setApps({ app: next.place.app, chat: false });
-      setView("detail");
+      openApps({ app: next.place.app, chat: false });
       return true;
     }
     const { botId, key } = next.place;
@@ -1911,11 +1913,11 @@ export function Shell({
     enterPage();
     setRoutines(nav);
   };
-  const openApps = (nav: AppsNav) => {
+  function openApps(nav: AppsNav) {
     enterPage();
     setRoutinesAlone(null);
     setApps(nav);
-  };
+  }
   // From its card in a chat. Beside the app already, that chat stays.
   const openAppNow = useRef<(app: string) => void>(() => {});
   useLayoutEffect(() => {
@@ -3064,6 +3066,8 @@ export function Shell({
                 >
                   <div className="a-place" inert={appChatOver}>
                     <AppsView
+                      request={appRequest}
+                      onRequest={setAppRequest}
                       state={state}
                       nav={apps}
                       onNav={setApps}

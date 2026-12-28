@@ -1706,6 +1706,17 @@ export function RoutinesView({
         <Editor
           state={state}
           target={editor}
+          onOpenTask={onOpenTask}
+          onKeepTeam={(routine, proof) => {
+            closeEditor();
+            void actions.setEnabled(
+              routine,
+              routine.unconfirmedTeam !== true,
+              false,
+              undefined,
+              proof,
+            );
+          }}
           onClose={closeEditor}
           {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {

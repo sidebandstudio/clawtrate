@@ -17,6 +17,8 @@ import {
 } from "./fixture.ts";
 
 type FixtureWindow = {
+  clawtrateNotifications: { choose(target: unknown): void };
+  finish: (refuse?: boolean) => void;
   clawtrateFixture: {
     getState(): ClawtrateState;
     invoke(command: BridgeCommand): Promise<unknown>;
@@ -45,6 +47,34 @@ const elsewhere = (page: Page, type: "removeApp" | "restoreApp") =>
     const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
     const { gatewayId, target } = fixture.getState().connection;
     return fixture.invoke({ type, appId: "app-workouts", stamp: { gatewayId, target } });
+  }, type);
+
+const notification = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as FixtureWindow;
+    const state = w.clawtrateFixture.getState();
+    const task = state.tasksByBot.otto![0]!;
+    w.clawtrateNotifications.choose({
+      gatewayId: state.connection.gatewayId,
+      botId: "otto",
+      taskKey: task.key,
+      sessionId: task.sessionId ?? "",
+      card: null,
+    });
+  });
+
+const hold = (page: Page, type: BridgeCommand["type"]) =>
+  page.evaluate((type) => {
+    const w = window as unknown as FixtureWindow;
+    const fixture = w.clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = (command) =>
+      command.type === type
+        ? new Promise((resolve, reject) => {
+            w.finish = (refuse) =>
+              refuse ? reject(new Error("Refused")) : resolve(invoke(command));
+          })
+        : invoke(command);
   }, type);
 
 test.describe("apps, desktop", () => {
@@ -103,6 +133,7 @@ test.describe("apps, desktop", () => {
     }
     await row(page, "Groceries").click();
     await expect(heading(page, "Groceries")).toBeVisible();
+    await expect(row(page, "Groceries")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   });
 
   test("#6634: Search finds an app by its name and opens it", async ({ page }) => {
@@ -193,6 +224,14 @@ test.describe("apps, desktop", () => {
     await edit(page).click();
     await expect(edit(page)).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Pip, Workout log/);
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as FixtureWindow).clawtrateFixture
+            .getState()
+            .tasksByBot.pip!.find((task) => task.title === "Workout log")?.botId,
+      ),
+    ).toBe("pip");
     await expect(composer(page)).toBeFocused();
     await expect(composer(page)).toHaveValue("");
     const remove = page.getByRole("button", { name: "Remove Workouts" });
@@ -225,6 +264,23 @@ test.describe("apps, desktop", () => {
     await expect
       .poll(() => sent(page, "sendMessage"))
       .toMatchObject([{ app: "app-workouts", text: "add rest times" }]);
+  });
+
+  test("#6634: removing an app stays with the draft until its words are cleared", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await edit(page).click();
+    await composer(page).fill("Something else");
+    const remove = page.getByRole("button", { name: "Remove Workouts" });
+    await remove.click();
+    await page.locator(".icon-button[aria-label='Close chat']").click();
+    await edit(page).click();
+    await expect(composer(page)).toHaveValue("Something else");
+    await expect(remove).toHaveCount(0);
+    await composer(page).fill("");
+    await expect(remove).toBeVisible();
   });
 
   test("#6634: Edit restores only the waiting message’s app until the draft goes", async ({
@@ -296,7 +352,9 @@ test.describe("apps, desktop", () => {
     await view(page).getByRole("button", { name: "Use it" }).click();
     await expect(view(page)).not.toContainText("New design ready");
     await expect(heading(page, "Workouts")).toBeFocused();
-    expect(await sent(page, "useAppVersion")).toMatchObject([{ appId: "app-workouts", n: 3 }]);
+    expect(await sent(page, "useAppVersion")).toMatchObject([
+      { appId: "app-workouts", n: 3, proposalOnly: true },
+    ]);
   });
 
   for (const which of ["earlier", "proposed"]) {
@@ -730,6 +788,113 @@ test.describe("apps, desktop", () => {
     }
   });
 
+  test("#6634: Back into Apps closes Work", async ({ page }) => {
+    await openFixture(page, `scene=main&apps=some&panel=closed&${OTTO_DISK}`);
+    await row(page, "Apps").click();
+    await page.keyboard.press("ControlOrMeta+1");
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    await expect(page.getByTestId("work-panel")).toBeVisible();
+    await page.keyboard.press(BACK);
+    await expect(heading(page, "Apps")).toBeVisible();
+    await page.keyboard.press(FORWARD);
+    await expect(page.getByRole("button", { name: "Show work panel" })).toBeVisible();
+  });
+
+  test("#6634: Rename stays open until its save finishes", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await more(page, "Workouts", "Rename…");
+    const sheet = page.getByTestId("app-look");
+    await sheet.getByRole("textbox").fill("Training");
+    await hold(page, "renameApp");
+    await sheet.getByRole("button", { name: "Save" }).click();
+    await expect(sheet.getByRole("button", { name: "Close" })).toBeDisabled();
+  });
+
+  test("#6634: an unanswered Start asks the person to check the new task before sending again", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&apps=none");
+    await row(page, "Apps").click();
+    await page.getByTestId("new-app").click();
+    const sheet = page.getByTestId("new-app-sheet");
+    await sheet.getByRole("textbox").fill("My lifts");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = (command) =>
+        command.type === "createTask"
+          ? Promise.reject(
+              Object.assign(new Error("Disconnected"), { unanswered: true, taskMade: true }),
+            )
+          : invoke(command);
+    });
+    await sheet.getByRole("button", { name: "Start" }).click();
+    await expect(sheet.getByRole("alert")).toContainText(
+      "Check the new task before sending again.",
+    );
+    await expect(sheet.getByRole("button", { name: "Start" })).toBeDisabled();
+  });
+
+  test("#6634: a notification leaves the New app draft for its chosen bot", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=none&notify=on");
+    await row(page, "Apps").click();
+    await page.getByTestId("new-app").click();
+    const sheet = page.getByTestId("new-app-sheet");
+    await pickFrom(sheet.getByRole("button", { name: /^Bot:/ }), "Pip");
+    await sheet.getByRole("textbox").fill("My lifts");
+    await notification(page);
+    await expect(view(page)).toHaveCount(0);
+    await row(page, "Apps").click();
+    await page.getByTestId("new-app").click();
+    await expect(sheet.getByRole("textbox")).toHaveValue("My lifts");
+    await expect(sheet.getByRole("button", { name: /^Bot:/ })).toContainText("Pip");
+  });
+
+  for (const newer of ["", "Track the garden"])
+    test(`#6634: a late refusal after a notification ${newer ? "keeps newer words" : "returns the app description"}`, async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=main&apps=none&notify=on");
+      await row(page, "Apps").click();
+      await page.getByTestId("new-app").click();
+      const sheet = page.getByTestId("new-app-sheet");
+      await sheet.getByRole("textbox").fill("My lifts");
+      await hold(page, "createTask");
+      await sheet.getByRole("button", { name: "Start" }).click();
+      await notification(page);
+      await expect(view(page)).toHaveCount(0);
+      await row(page, "Apps").click();
+      await page.getByTestId("new-app").click();
+      await expect(sheet.getByRole("textbox")).toHaveValue("");
+      if (newer) await sheet.getByRole("textbox").fill(newer);
+      await page.evaluate(() => (window as unknown as FixtureWindow).finish(true));
+      await expect(sheet.getByRole("textbox")).toHaveValue(newer || "My lifts");
+    });
+
+  for (const type of ["createTask", "removeApp"] as const)
+    test(`#6634: a late ${type} answer leaves the notification's chat open`, async ({ page }) => {
+      await openFixture(page, "scene=main&apps=some&notify=on");
+      await row(page, "Apps").click();
+      await hold(page, type);
+      if (type === "createTask") {
+        await page.getByTestId("new-app").click();
+        const sheet = page.getByTestId("new-app-sheet");
+        await pickFrom(sheet.getByRole("button", { name: /^Bot:/ }), "Pip");
+        await sheet.getByRole("textbox").fill("My lifts");
+        await sheet.getByRole("button", { name: "Start" }).click();
+      } else {
+        await more(page, "Workouts", "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+      }
+      await notification(page);
+      await expect(view(page)).toHaveCount(0);
+      await page.evaluate(() => (window as unknown as FixtureWindow).finish());
+      await expect.poll(() => sent(page, type)).toHaveLength(1);
+      await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto\b/);
+      await expect(view(page)).toHaveCount(0);
+    });
+
   test("#6634: New app cannot close while Start is waiting for its chat", async ({ page }) => {
     await openFixture(page, "scene=main&apps=none");
     await row(page, "Apps").click();
@@ -881,9 +1046,32 @@ test.describe("apps, 1100", () => {
     await page.mouse.up();
     await expect(view(page)).toHaveCSS("width", "400px");
     await expect(page.locator(".drawer-scrim:visible")).toHaveCount(0);
+    await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).focus();
     await page.setViewportSize({ width: 800, height: 800 });
     await expect(edge).toHaveCount(0);
     await expect(page.locator(".drawer-scrim:visible")).toBeVisible();
+    await expect(composer(page)).toBeFocused();
+    await composer(page).dispatchEvent("keydown", { key: "Escape", isComposing: true });
+    const dialog = page.getByRole("dialog", { name: "Conversation" });
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+    const first = dialog.getByRole("button").first();
+    await first.press("Shift+Tab");
+    expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await expect(edge).toBeVisible();
+    const close = page.locator(".icon-button[aria-label='Close chat']");
+    await close.focus();
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(dialog).toBeVisible();
+    await expect(close).toBeFocused();
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await expect(edge).toBeVisible();
+    await close.blur();
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("body")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(composer(page)).toHaveCount(0);
     await expect(edit(page)).toBeFocused();

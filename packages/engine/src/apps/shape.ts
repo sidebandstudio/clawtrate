@@ -189,11 +189,17 @@ export function grown(
 }
 
 /** A record's values as they are read: a field it was written without has its default, or null. */
-export const filled = ({ fields }: AppCollection, values: AppValues): AppValues =>
+export const filled = (
+  { fields }: AppCollection,
+  values: AppValues,
+  defaulted?: string[],
+): AppValues =>
   Object.fromEntries(
     fields.map((field): [string, AppValue] => {
       const kept = Object.hasOwn(values, field.key) ? values[field.key]! : undefined;
-      const absent = kept === undefined || (field.required && blank(kept));
+      const absent = defaulted
+        ? defaulted.includes(field.key)
+        : kept === undefined || (field.required && blank(kept));
       return [field.key, (absent ? field.default : kept) ?? null];
     }),
   );
