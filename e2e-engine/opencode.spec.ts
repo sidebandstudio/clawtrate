@@ -9,6 +9,7 @@
 // 1440 wide and at phone width, and light.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { AgentModel } from "../packages/agents/src/index.ts";
 import { REPLY, startOpenCodeEngine } from "./opencode-engine.ts";
 import { settingsPage } from "./settings-page.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
@@ -246,49 +247,157 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
   }
 });
 
-test("#6452: a first bot on OpenCode sends its first message and file to the person's own provider, not to the free model OpenCode has as its default", async ({
+/** What OpenCode lists in the checks below: a free model, one with no price said, two paid for. */
+const listed = (id: string, more: Partial<AgentModel> = {}): AgentModel => ({
+  ...{ id, name: id, isDefault: false, efforts: [], fast: false },
+  ...more,
+});
+const FREE = listed("opencode/demo-free", { free: true });
+const UNSAID = listed("opencode/new-model");
+const STUDIO = listed("studio/standard");
+const HARBOR = listed("harbor/large");
+const ORDER = "12 mugs, 4 saucers.\n";
+
+/** First setup on OpenCode, signed in and listing `models`. */
+async function firstBotOnOpenCode(
+  page: Page,
+  engine: Awaited<ReturnType<typeof startOpenCodeEngine>>,
+  models: AgentModel[],
+) {
+  engine.opencode.models = models;
+  engine.set("ready");
+  await engine.open(page);
+  const first = page.getByTestId("first-run");
+  await expect(first.locator('[data-agent="opencode"]')).toHaveAttribute("data-state", "ready");
+  await first.getByRole("button", { name: "Start" }).click();
+  const dialog = page.getByTestId("new-bot");
+  // Claude Code can answer too, and is where first setup starts.
+  await expect(dialog.locator('[data-value="claude:claude"]')).toBeEnabled();
+  const choice = dialog.locator('[data-value="opencode:opencode"]');
+  await choice.click();
+  await expect(choice).toBeChecked();
+  return dialog;
+}
+
+/** The first message and its file, sent from the new bot's chat. */
+async function sendTheOrder(page: Page) {
+  await page.locator('.composer input[type="file"]').setInputFiles({
+    ...{ name: "order.txt", mimeType: "text/plain" },
+    buffer: Buffer.from(ORDER),
+  });
+  await expect(page.locator(".composer .attachments .chip")).toContainText("order.txt");
+  await page.getByTestId("composer-input").fill("Total this order.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
+}
+
+for (const [first, second] of [
+  [STUDIO, HARBOR],
+  [HARBOR, STUDIO],
+] as const)
+  test(`#6452: with a free default and two paid providers, ${first.id} first, a first bot waits for a choice, shows who gets the messages, and sends the first message and file only there`, async ({
+    page,
+  }) => {
+    const engine = await startOpenCodeEngine("not-found");
+    try {
+      const models = [{ ...FREE, isDefault: true }, UNSAID, first, second];
+      const dialog = await firstBotOnOpenCode(page, engine, models);
+      const create = dialog.getByTestId("create");
+      const model = dialog.getByTestId("model-select");
+      await expect(model).toHaveAccessibleName("Model: Choose");
+      await expect(dialog.getByText("Choose a model for this bot.")).toBeVisible();
+      await expect(create).toBeDisabled();
+      const menu = page.getByRole("menu", { name: "Model" });
+      const choose = async (id: string) => {
+        await model.click();
+        await menu.getByRole("menuitemradio", { name: id }).click();
+        await expect(model).toHaveAccessibleName(`Model: ${id}`);
+      };
+      // A price that OpenCode didn't say is said to be unknown, never taken for a paid one.
+      await choose(UNSAID.id);
+      await expect(dialog.getByTestId("model-note")).toHaveText(
+        "OpenCode didn't say what it costs. Its maker may use your chats.",
+      );
+      await expect(dialog.getByTestId("model-goes-to")).toHaveCount(0);
+      await choose(HARBOR.id);
+      await expect(dialog.getByTestId("model-goes-to")).toHaveText(
+        "Messages go to harbor. Its plan or usage rates apply.",
+      );
+      await expect(dialog.getByTestId("model-note")).toHaveCount(0);
+      expect(engine.opened).toEqual([]);
+      await create.click();
+      await expect(dialog).toHaveCount(0);
+      await sendTheOrder(page);
+      expect(engine.turns).toEqual([
+        { agent: "opencode", text: "Total this order.", files: [ORDER] },
+      ]);
+      expect(engine.opened).toEqual([
+        { agent: "opencode", model: HARBOR.id, permissionMode: "ask" },
+      ]);
+    } finally {
+      await engine.close();
+    }
+  });
+
+test("#6452: signed in with only free models listed, a first bot starts on none until the person picks one and reads its line", async ({
   page,
 }) => {
   const engine = await startOpenCodeEngine("not-found");
   try {
-    // The person's own provider is signed in, and OpenCode still picks one of its free models.
-    const model = { efforts: [], fast: false };
-    engine.opencode.models = [
-      { ...model, id: "opencode/demo-free", name: "Demo Free", isDefault: true, free: true },
-      { ...model, id: "studio/standard", name: "Studio Standard", isDefault: false },
-    ];
-    engine.set("ready");
-    await engine.open(page);
-    const first = page.getByTestId("first-run");
-    const row = first.locator('[data-agent="opencode"]');
-    await expect(row).toHaveAttribute("data-state", "ready");
-    await expect(row.getByText("Your providers in OpenCode")).toBeVisible();
-    await first.getByRole("button", { name: "Start" }).click();
-    const dialog = page.getByTestId("new-bot");
-    // Claude Code can answer too, and is where first setup starts.
-    await expect(dialog.locator('[data-value="claude:claude"]')).toBeEnabled();
-    const choice = dialog.locator('[data-value="opencode:opencode"]');
-    await choice.click();
-    await expect(choice).toBeChecked();
+    const dialog = await firstBotOnOpenCode(page, engine, [{ ...FREE, isDefault: true }, UNSAID]);
+    const model = dialog.getByTestId("model-select");
+    await expect(model).toHaveAccessibleName("Model: Choose");
+    await expect(dialog.getByTestId("create")).toBeDisabled();
+    await model.click();
+    await page.getByRole("menu", { name: "Model" }).getByRole("menuitemradio").first().click();
+    await expect(dialog.getByTestId("model-note")).toHaveText(
+      "Free. Its maker may use your chats.",
+    );
+    expect(engine.opened).toEqual([]);
     await dialog.getByTestId("create").click();
     await expect(dialog).toHaveCount(0);
+    await sendTheOrder(page);
+    expect(engine.opened).toEqual([{ agent: "opencode", model: FREE.id, permissionMode: "ask" }]);
+  } finally {
+    await engine.close();
+  }
+});
 
-    const order = "12 mugs, 4 saucers.\n";
-    await page.locator('.composer input[type="file"]').setInputFiles({
-      ...{ name: "order.txt", mimeType: "text/plain" },
-      buffer: Buffer.from(order),
+test("#6452: OpenCode's own default from a paid provider is shown before Create, and is where the first message goes", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("not-found");
+  try {
+    const dialog = await firstBotOnOpenCode(page, engine, [
+      FREE,
+      HARBOR,
+      { ...STUDIO, isDefault: true },
+    ]);
+    await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(`Model: ${STUDIO.id}`);
+    await expect(dialog.getByTestId("model-goes-to")).toHaveText(
+      "Messages go to studio. Its plan or usage rates apply.",
+    );
+    // OpenCode names another default while this one is on screen: what was shown stays.
+    engine.opencode.models = [
+      ...[FREE, listed("harbor/small"), STUDIO],
+      { ...HARBOR, isDefault: true },
+    ];
+    await dialog.getByTestId("model-select").click();
+    const refresh = page.getByRole("menu", { name: "Model" }).getByRole("menuitem", {
+      name: /^Refresh/,
     });
-    await expect(page.locator(".composer .attachments .chip")).toContainText("order.txt");
-    await page.getByTestId("composer-input").fill("Total this order.");
-    expect(engine.opened).toEqual([]);
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
-    expect(engine.turns).toEqual([
-      { agent: "opencode", text: "Total this order.", files: [order] },
-    ]);
-    expect(engine.opened).toEqual([
-      { agent: "opencode", model: "studio/standard", permissionMode: "ask" },
-    ]);
+    // The engine answers a look of the last few seconds as it was.
+    await expect(async () => {
+      await refresh.click();
+      await expect(refresh).toBeEnabled();
+      await expect(page.getByText("New: harbor/small.")).toBeVisible({ timeout: 100 });
+    }).toPass({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(`Model: ${STUDIO.id}`);
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await sendTheOrder(page);
+    expect(engine.opened).toEqual([{ agent: "opencode", model: STUDIO.id, permissionMode: "ask" }]);
   } finally {
     await engine.close();
   }

@@ -125,6 +125,7 @@ import {
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
   firstBotModel,
+  openCodeGoesTo,
   firstModel,
   modelsOf,
   startingPlan,
@@ -664,12 +665,39 @@ export function NewBot({
   // The models of the subscription chosen, where it lists its own; Refresh for this dialog; and the
   // effort resolved once from the model's row: what Effort shows and what Create sends.
   const offered = withModelsOf(accounts, first ? firstChoice?.account.id : draft.account);
+  // First setup shows OpenCode's model, which decides who answers and what it costs.
+  const firstOpenCode = first && connection.engine === true && provider === "opencode";
   const list = useModelList(
     provider ?? "",
-    draft.account,
+    first ? (firstChoice?.account.id ?? null) : draft.account,
     connection,
-    !first && step === "account",
+    firstOpenCode || (!first && step === "account"),
   );
+  // Once shown, it stands only while OpenCode lists it at the same cost: when that changes, the
+  // person chooses again, and no other takes its place unseen.
+  const firstOn = `${connection.gatewayId} ${firstChoice?.account.id}`;
+  const [shownFirst, setShownFirst] = useState<{
+    on: string;
+    model: string;
+    effort: string | null;
+    note: string | undefined;
+  } | null>(null);
+  const showFirst = (model: string, effort: string | null) => {
+    const { note } = rowFor(offered, provider, model) ?? {};
+    setShownFirst({ on: firstOn, model, effort, note });
+  };
+  const firstShown = firstOpenCode && shownFirst?.on === firstOn ? shownFirst : null;
+  if (firstOpenCode && provider && firstShown === null && firstChoice?.model)
+    showFirst(firstChoice.model, firstEffort(offered, provider, firstChoice.model));
+  const shownRow = rowFor(offered, provider, firstShown?.model ?? null);
+  const firstModelId =
+    firstShown === null
+      ? (firstChoice?.model ?? null)
+      : shownRow?.available && shownRow.note === firstShown.note
+        ? firstShown.model
+        : null;
+  const firstRow = rowFor(offered, provider, firstModelId);
+  const goesTo = firstOpenCode && firstRow ? openCodeGoesTo(firstRow) : null;
   const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
   // On an agent that decides by itself when it asks, a line says so in the choice's place.
   const canAskFirst = !decidesItself(state.engineAgents, provider);
@@ -756,6 +784,29 @@ export function NewBot({
           first && ticked.length > 0 ? "these bots" : draft.name.trim() || undefined,
         )
       : null;
+  /** First setup's model, on OpenCode: who answers and what it costs, before Create. */
+  const firstModelField = firstOpenCode && provider && (
+    <>
+      <h4 className="b-group">Model</h4>
+      <ModelPair
+        accounts={offered}
+        provider={provider}
+        choiceOnly
+        announce={announce}
+        model={heldChoices?.model ?? firstModelId}
+        list={list}
+        effort={firstEffort(offered, provider, firstModelId, firstShown?.effort)}
+        disabled={preparing || held}
+        onModel={(model, row) => showFirst(model, effortFor(row, firstShown?.effort))}
+        onEffort={(effort) => firstModelId && showFirst(firstModelId, effort)}
+      />
+      {goesTo && (
+        <p className="b-hint" data-testid="model-goes-to">
+          {goesTo}
+        </p>
+      )}
+    </>
+  );
   /** Whether the bot asks before changes, and why it can't where that is so. */
   const askFirstChoice = (disabled: boolean) => {
     const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
@@ -777,8 +828,8 @@ export function NewBot({
       ...(permitted !== undefined && { permissions: permitted }),
       name,
       account: firstChoice?.account.id ?? null,
-      model: firstChoice?.model ?? null,
-      effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
+      model: firstModelId,
+      effort: provider ? firstEffort(offered, provider, firstModelId, firstShown?.effort) : null,
     };
   };
   /**
@@ -1273,7 +1324,7 @@ export function NewBot({
       preparing ||
       !canSubmitHere ||
       !admin ||
-      (held ? !heldUsable : !firstChoice || cantAsk !== null);
+      (held ? !heldUsable : firstModelId === null || cantAsk !== null);
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -1322,6 +1373,7 @@ export function NewBot({
               now={now}
               engine={{ computer, onSetUp }}
             />
+            {firstModelField}
             {notYet !== null && askFirstChoice(preparing || held)}
             {accounts.accounts.length > 0 && (
               <FirstRequestField
@@ -1367,7 +1419,12 @@ export function NewBot({
       firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
     const line = offered
       ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ??
-        (notYet === null ? cantAsk : null))
+        (notYet === null ? cantAsk : null) ??
+        (firstOpenCode && firstModelId === null && !held
+          ? firstShown
+            ? "OpenCode no longer lists that model at that cost. Choose a model again."
+            : "Choose a model for this bot."
+          : null))
       : null;
     foot = (
       <>

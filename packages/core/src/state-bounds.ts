@@ -2148,6 +2148,9 @@ const catalogModel = object<CatalogModel>()({
   defaultLevel: ENUM,
   supportsFast: FLAG,
   today: NAME,
+  // OpenCode's default row names a listed model. The engine accepts at most 100 code points
+  // (MODEL_TEXT_MAX_CHARS), each at most six JSON characters, plus the two quotes.
+  startingModelId: id(6 * 100 + 2),
   note: NAME,
   noGoogle: FLAG,
 });
