@@ -167,6 +167,67 @@ for (const first of [false, true])
       }
     });
 
+test("#6765: the second bot keeps the choice shown beside its job and the first still asks", async ({
+  page,
+}) => {
+  const own = await startScriptEngine();
+  try {
+    const sent = creates(page);
+    await page.goto(own.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    const dialog = page.getByTestId("new-bot");
+    const line = dialog.getByTestId("permission-line");
+    const next = dialog.getByRole("button", { name: "Next" });
+    const back = dialog.getByRole("button", { name: "Back to the picture" });
+    const open = async (name: string) => {
+      await page.keyboard.press("ControlOrMeta+n");
+      await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+      await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the plan.");
+    };
+    const create = async () => {
+      await dialog.getByTestId("create").click();
+      await expect(dialog).toHaveCount(0);
+    };
+
+    await open("Wren");
+    await dialog
+      .getByRole("radiogroup", { name: "Subscription" })
+      .getByRole("radio")
+      .first()
+      .click();
+    await dialog.getByRole("radio", { name: "Ask me first" }).click();
+    await create();
+
+    await open("Heron");
+    await expect(line).toHaveText(FREE);
+    await next.click();
+    await expect(dialog.getByRole("radio", { name: "Let it work without asking" })).toBeChecked();
+    await dialog.getByRole("radio", { name: "Ask me first" }).click();
+    await back.click();
+    await expect(line).toHaveText(
+      "Heron asks you before it changes anything or runs a command that changes something.",
+    );
+    await next.click();
+    await expect(dialog.getByRole("radio", { name: "Ask me first" })).toBeChecked();
+    await create();
+
+    await open("Kestrel");
+    await expect(line).toHaveText(FREE);
+    await next.click();
+    await expect(line).toHaveText(FREE);
+    await create();
+    expect(sent.map(({ name, permissions }) => [name, permissions])).toEqual([
+      ["Wren", "ask"],
+      ["Heron", "ask"],
+      ["Kestrel", "full"],
+    ]);
+    await own.drop();
+    expect(kept(own.home)).toEqual({ Wren: "ask", Heron: "ask", Kestrel: "full" });
+  } finally {
+    await own.stop();
+  }
+});
+
 test("#6564: bots that are there keep their setting when the engine starts again and another bot is made", async ({
   page,
 }) => {

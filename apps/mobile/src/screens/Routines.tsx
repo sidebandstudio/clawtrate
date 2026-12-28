@@ -280,7 +280,7 @@ export function Routines({
           ...(navBar && { paddingTop: 0 }),
         }}
       >
-        {!foldedBar && !navBar && pane !== "list" && (
+        {!foldedBar && !navBar && (pane !== "list" || listBackLabel) && (
           <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>

@@ -189,6 +189,7 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       messagesNotReadYet: 0,
       eventsOverLimit: 0,
       workspacesNotFound: 0,
+      filesUnreadable: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),

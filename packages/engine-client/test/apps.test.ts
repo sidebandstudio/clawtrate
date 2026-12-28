@@ -140,6 +140,37 @@ describe("apps, against an engine", () => {
     expect((await message(other)).app).toBe(appId);
   });
 
+  it("#6634: editing a queued message keeps the app in an open or closed chat", async () => {
+    const { home, key, appId } = await make();
+    const wait = Promise.withResolvers<void>();
+    const { address } = await engine([[{ type: "pause", ms: 1 }]], {
+      home,
+      agent: { clock: { sleep: () => wait.promise } },
+    });
+    const me = await peer(address);
+    await until(me.client, ({ apps }) => apps);
+    try {
+      await me.apply({ type: "openSession", key });
+      await me.apply({ type: "sendMessage", key, text: "First", mode: "auto", attachmentIds: [] });
+      await until(me.client, () => me.client.record(key)?.turns.at(-1)?.status === "running");
+      const { messageId } = await me.apply({
+        type: "sendMessage",
+        key,
+        text: "More",
+        mode: "queue",
+        attachmentIds: [],
+        app: appId,
+      });
+      const edit = { type: "takeBackMessage", key, messageId } as const;
+      const open = await me.apply({ ...edit, look: true });
+      await me.apply({ type: "closeSession", key });
+      const closed = await me.apply({ ...edit, settling: stamp(me.client) });
+      expect([open.app, closed.app]).toEqual([appId, appId]);
+    } finally {
+      wait.resolve();
+    }
+  });
+
   it("#6634: the state lists them, and each press on one is what the engine then has", async () => {
     const { me, appId } = await setUp();
     expect(me.client.state.connection.apps).toBe(true);
@@ -169,7 +200,8 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "restoreApp", ...on(me, appId) });
     expect(app(me, appId)).toMatchObject({ name: "My lifts" });
     await me.apply({ type: "removeApp", ...on(me, appId) });
-    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    const [deleted] = await removed();
+    await me.apply({ type: "purgeApp", ...on(me, appId), removedAt: deleted!.removedAt });
     expect(await removed()).toEqual([]);
   });
 
@@ -236,6 +268,15 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "undoAppChange", ...on(me, appId), change: changes[0]!.change });
     const { records } = await me.apply({ type: "readAppRecords", ...on(me, appId) });
     expect(records).toMatchObject([{ id: "a", values: { done: false } }]);
+    expect(await me.apply({ type: "exportApp", ...on(me, appId) })).toMatchObject({
+      app: { name: "Lifts", collections: [SETS] },
+      records,
+      next: null,
+    });
+    expect(await me.apply({ type: "exportApp", ...on(me, appId), after: "a" })).toMatchObject({
+      records: [],
+      next: null,
+    });
   });
 
   it("#6634: a connection cut as an edit goes out sends it again under its id and edits once", async () => {
@@ -306,7 +347,8 @@ describe("apps, against an engine", () => {
     expect(await me.apply({ type: "setAppValues", ...set } as never)).toEqual({ outcome: "taken" });
     expect(await values()).toEqual([["rent", "950"]]);
     await me.apply({ type: "removeApp", ...on(me, appId) });
-    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    const [deleted] = await me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    await me.apply({ type: "purgeApp", ...on(me, appId), removedAt: deleted!.removedAt });
     await vi.waitFor(() => expect(pageFile(other.client)).toEqual(file));
   });
 

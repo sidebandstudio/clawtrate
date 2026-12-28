@@ -31,7 +31,8 @@ async function list() {
   let left = 0;
   const drawn = (moss: Task[], lark: Task[]) =>
     createElement(NeedsYou, {
-      ...{ bots: BOTS, tasksByBot: { moss, lark }, on: undefined, asked: false },
+      ...{ bots: BOTS, tasksByBot: { moss, lark }, teams: undefined },
+      ...{ on: undefined, asked: false },
       onOpen: (botId: string, key: string) => went.push(`${botId}/${key}`),
       onLeft: () => void (left += 1),
     });

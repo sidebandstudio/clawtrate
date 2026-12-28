@@ -71,6 +71,7 @@ export function onUnkept(listener: () => void): () => void {
 const PARTS = [
   "",
   "-hand-to",
+  "-app",
   "-chips",
   "-tasks",
   "-files",
@@ -79,6 +80,27 @@ const PARTS = [
   "-held-files",
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+
+// An empty id means the tag was removed from this edit, even beside another app.
+const draftApps = new Map<string, string | null>();
+export function readDraftApp(key: string): string | null {
+  if (draftApps.has(key)) return draftApps.get(key)!;
+  try {
+    return storage().getItem(partAt("-app", key));
+  } catch {
+    return null;
+  }
+}
+export function writeDraftApp(key: string, app: string | null): void {
+  try {
+    if (app !== null) storage().setItem(partAt("-app", key), app);
+    else storage().removeItem(partAt("-app", key));
+    draftApps.delete(key);
+  } catch {
+    draftApps.set(key, app);
+  }
+}
+
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
 /** The marks the browser's storage didn't take: they hold in this window. */
 const arrivedHere = new Set<string>();
@@ -131,6 +153,7 @@ export const typedHere = (key: string): boolean => drafts.has(key);
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
 export function letGoTyped(key: string): void {
   drafts.delete(key);
+  draftApps.delete(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 
@@ -180,6 +203,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
+  for (const key of draftApps.keys()) if (which(key)) draftApps.delete(key);
   for (const key of [...drafts.keys()]) if (which(key)) drafts.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();

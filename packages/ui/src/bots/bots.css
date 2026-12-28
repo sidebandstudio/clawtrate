@@ -370,6 +370,12 @@ button.b-job-text {
   max-height: 35vh;
 }
 
+/* A long job scrolls inside its field so its permission stays in view before Next. */
+.b-sheet .b-body > .b-job:has(~ #b-job-permission) {
+  max-height: min(35vh, 8lh);
+  overflow-y: auto;
+}
+
 /* First setup's request: one line until more is typed, then as tall as its words, and it scrolls
    once a long one reaches the field's cap. */
 .b-job[data-grow] {

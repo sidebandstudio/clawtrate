@@ -548,6 +548,8 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /** Those of the commands of these turns, each by its turn's id, a NUL and its own. */
+  commandInputs(turnIds: readonly string[]): ReadonlyMap<string, unknown>;
   /**
    * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
    * proved them, that name none and were never done: in the order made, one that failed last.

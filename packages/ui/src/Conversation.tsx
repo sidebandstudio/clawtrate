@@ -1,3 +1,5 @@
+import { BesideAppContext } from "./apps/AppCard.tsx";
+import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
 import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
@@ -43,6 +45,7 @@ import {
   saidErrorRows,
   serviceWaitId,
   starterAsk,
+  stoppedOnNoWords,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
@@ -112,6 +115,7 @@ import { placeOnce, type UnsentDraft } from "./bots/first-request-window.ts";
 import { endForm } from "./bots/bot-forms.ts";
 import { requestOver } from "./bots/request-kept.ts";
 import { useWithRequest } from "./bots/request-shown.ts";
+import { railTaskTitles } from "./rail-task-title.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
 import { namesHomes } from "./computer-title.ts";
 import { TitleHome } from "./TitleHome.tsx";
@@ -177,6 +181,7 @@ import {
   resentCopies,
   sendingLineFor,
   shelfMessages,
+  pausedOn,
   statusLineFor,
   steersOutside,
   stopNotice,
@@ -219,7 +224,7 @@ import {
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
 import { HeldLines } from "./routines/HeldLine.tsx";
-import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
+import { ArrowDownIcon, ArrowLeftIcon, BackIcon, CloseIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RoutineMadeLine } from "./routines/RoutineMade.tsx";
@@ -357,6 +362,7 @@ const Turn = memo(function Turn({
       }
       data-testid={live ? "live-turn" : "transcript-turn"}
     >
+      {item.app && <AppTag id={item.app} />}
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
       {(named || item.via) && by !== null && (
@@ -849,6 +855,7 @@ const TranscriptView = memo(function TranscriptView({
   // change any runs. Keep their feeds and the messages that read them intact.
   // A step that ended at once keeps its running words for a moment, in its card and in this line.
   const quick = useQuickSteps(transcript.runs, liveOptions.current);
+  const waitsOn = pausedOn(task, bot, connection);
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
@@ -861,6 +868,7 @@ const TranscriptView = memo(function TranscriptView({
         thinking: thinkingShown,
         nothingNewFor,
         personAtMac: task.personAtMac,
+        pausedOn: waitsOn,
         loadsTools: task.loadsTools,
         team: teamQuiet,
       }),
@@ -871,6 +879,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions,
       leaving,
       connection.engine,
+      waitsOn,
       reading,
       commandsShown,
       thinkingShown,
@@ -2087,6 +2096,15 @@ function NoReplyLine({ bot }: { bot: Bot }) {
   );
 }
 
+/** In its place under a run that ended on a no to what it asked to do: what to do next. */
+function StoppedOnNoLine({ bot, by }: { bot: Bot; by: NonNullable<Run["endedOnNo"]> }) {
+  return (
+    <div className="event-line" data-tone="text" data-testid="stopped-on-no">
+      {stoppedOnNoWords(bot.name, by)}
+    </div>
+  );
+}
+
 /** What the engine holds beyond history, laid out for the transcript. */
 type LiveParts = {
   bot: Bot;
@@ -2132,6 +2150,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
+  /** The computer the bot waits for while someone has control of it. */
+  pausedOn?: string | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
@@ -2252,9 +2272,14 @@ export function buildLive(
           taskKey={task.key}
         />
       ),
-      ...(!quiet && unansweredMessage(run, transcript) !== null
-        ? [<NoReplyLine key={`no-reply-${run.id}`} bot={bot} />]
-        : []),
+      !quiet &&
+        (run.endedOnNo !== undefined ? (
+          <StoppedOnNoLine key={`stopped-on-no-${run.id}`} bot={bot} by={run.endedOnNo} />
+        ) : (
+          unansweredMessage(run, transcript) !== null && (
+            <NoReplyLine key={`no-reply-${run.id}`} bot={bot} />
+          )
+        )),
       <RunLine
         key={`line-${run.id}`}
         run={run}
@@ -2413,7 +2438,11 @@ export function buildLive(
     // In a bot team's open chat the team's line says who works. With commands shown, what the lead
     // does is still under a line of its own.
     const phrase =
-      !options.team || !!status.thought || !!options.personAtMac || !!options.loadsTools;
+      !options.team ||
+      !!status.thought ||
+      !!options.pausedOn ||
+      !!options.personAtMac ||
+      !!options.loadsTools;
     if (phrase || !options.quiet)
       statusRows.push(
         <WorkingLine
@@ -2604,6 +2633,7 @@ export function Conversation({
   onTogglePanel,
   onOpenPanel,
   onBack,
+  beside,
   onReload,
   onDeleteBot,
   onNewChat,
@@ -2679,6 +2709,8 @@ export function Conversation({
   onTogglePanel: () => void;
   onOpenPanel: () => void;
   onBack: () => void;
+  /** The chat is with an open app, not a place of its own: its bar closes it. */
+  beside?: { id: string; close: () => void; over: boolean } | undefined;
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
@@ -3121,6 +3153,10 @@ export function Conversation({
   const { bots, tasksByBot } = useClawtrateSelector(
     (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
     shallowEqual,
+  );
+  const teamTitle = useMemo(
+    () => team && task && railTaskTitles(tasksByBot[task.botId] ?? [], bots, botTeams)(task),
+    [team, task, tasksByBot, bots, botTeams],
   );
   const needs =
     bot &&
@@ -3586,7 +3622,7 @@ export function Conversation({
     body = (
       <TaskTranscript
         key={task.key}
-        task={task}
+        task={teamTitle ? { ...task, title: teamTitle } : task}
         bot={bot}
         state={transcriptState ?? "empty"}
         status={transcript?.status}
@@ -3594,7 +3630,9 @@ export function Conversation({
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           <ServiceWaitsContext.Provider value={serviceWaits}>
-            <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+            <BesideAppContext.Provider value={beside && !beside.over ? beside.id : null}>
+              <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+            </BesideAppContext.Provider>
           </ServiceWaitsContext.Provider>
           {connection.engine && (
             <WaitingSends
@@ -3707,6 +3745,7 @@ export function Conversation({
     <section
       ref={sectionRef}
       className="conversation"
+      id={beside && "app-chat"}
       aria-label="Conversation"
       inert={inert}
       data-strip={strip ? "true" : undefined}
@@ -3743,6 +3782,7 @@ export function Conversation({
           <TeamHeading
             key={task!.key}
             team={team}
+            name={teamTitle ?? team.name}
             chat={task!.teamChat!}
             lead={bot}
             machine={onHome}
@@ -3781,18 +3821,30 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
-          {bot && (
+          {beside ? (
             <button
-              ref={toggleRef}
               type="button"
               className="icon-button"
-              aria-pressed={panelOpen}
-              aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
-              title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
-              onClick={onTogglePanel}
+              aria-label="Close chat"
+              title="Close chat"
+              onClick={beside.close}
             >
-              <PanelIcon />
+              <CloseIcon />
             </button>
+          ) : (
+            bot && (
+              <button
+                ref={toggleRef}
+                type="button"
+                className="icon-button"
+                aria-pressed={panelOpen}
+                aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
+                title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
+                onClick={onTogglePanel}
+              >
+                <PanelIcon />
+              </button>
+            )
           )}
         </div>
       </header>
@@ -3836,6 +3888,7 @@ export function Conversation({
             <Composer
               key={`composer:${draftScope ?? ""}:${drawn.composer}`}
               bot={bot}
+              appId={beside?.id}
               notesHost={notesHost}
               quoteWrap={connection.replyQuotes ? transcriptWrap : null}
               gateway={draftScope}

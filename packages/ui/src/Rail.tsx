@@ -1175,6 +1175,8 @@ export const Rail = memo(function Rail({
   routinesOpen = false,
   onOpenRoutines,
   onOpenRoutineRun,
+  apps,
+  appsOpen = false,
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
@@ -1253,6 +1255,10 @@ export const Rail = memo(function Rail({
   /** List every routine's latest run under its bot, not only a failed one: with "Show sessions from other tools" on (F-563). */
   showRoutineRuns?: boolean;
   routinesOpen?: boolean;
+  /** Its Apps rows, above Routines, on an engine that keeps apps. */
+  apps?: ReactNode;
+  /** Apps covers the conversation, as Routines does. */
+  appsOpen?: boolean;
   onOpenRoutines?: () => void;
   /** Open a routine's run that started at `runAt`, or the routine itself (`null`) while it runs. */
   onOpenRoutineRun?: (id: string, runAt: number | null) => void;
@@ -1432,7 +1438,7 @@ export const Rail = memo(function Rail({
     dot !== "connected" && dot !== "busy",
   );
   const footQuiet = settings && engineAt !== null && !news;
-  const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
+  const onScreenKey = routinesOpen || appsOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
 
@@ -1451,6 +1457,7 @@ export const Rail = memo(function Rail({
   /** A bot whose row gets focus once the rail has rendered, after a menu action moved it. */
   const [refocus, setRefocus] = useState<{ bot: string } | null>(null);
   const needle = query?.trim().toLowerCase() ?? "";
+  const botTeams = useClawtrateSelector((state) => state.botTeams);
   // "All N bots": the bot list takes the rail. Not in the rail of pictures, Settings or the search.
   const allBots = useAllBots(pictures || settings || query !== null);
 
@@ -1726,6 +1733,12 @@ export const Rail = memo(function Rail({
     task.isMain && !linkOffered(task, tasksByBot[task.botId] ?? [])
       ? null
       : taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
+  /** A task by the name its row has, which tells team chats of one title apart. */
+  const titleIn = (botId: string, task: Pick<Task, "key" | "title">): string => {
+    const tasks = tasksByBot[botId] ?? [];
+    const listed = tasks.find((each) => each.key === task.key);
+    return listed ? railTaskTitles(tasks, bots, botTeams)(listed) : task.title;
+  };
   /**
    * A task's link with its title, as the client builds it: on the gateway its row was read from,
    * without the credential the client uses there. Nothing is copied when it gives none.
@@ -1744,7 +1757,9 @@ export const Rail = memo(function Rail({
       })
       .then((result) =>
         setAnnouncement(
-          result === "copied" ? `Copied the link to ${task.title}.` : "Couldn't copy the link.",
+          result === "copied"
+            ? `Copied the link to ${titleIn(task.botId, task)}.`
+            : "Couldn't copy the link.",
         ),
       );
   };
@@ -1754,6 +1769,7 @@ export const Rail = memo(function Rail({
    * settle" first; from the circle (`fromCircle`) it settles nothing, stops nothing and says why.
    */
   const archive = (bot: Bot, task: Task, trigger: HTMLElement | null, fromCircle = false) => {
+    const title = titleIn(bot.id, task);
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
@@ -1781,12 +1797,12 @@ export const Rail = memo(function Rail({
       // running in the task: a run that had just started, seen to end as stopped, is said instead.
       runner.tell({
         tone: "info",
-        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(title),
         action: {
           label: UNDO_SETTLE,
           undo: true,
           // The task that was open opens again.
-          onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }, wasOpen),
+          onSelect: () => restore({ key: task.key, title, botId: bot.id }, wasOpen),
         },
         // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
         still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
@@ -1799,7 +1815,7 @@ export const Rail = memo(function Rail({
         ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
         : { count: 0, last: null };
       const apart = draftGoesElsewhere(stamp, task.key);
-      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count, apart);
+      const question = stopAndSettleQuestion(title, bot.name, waiting.count, apart);
       setDialog({
         botId: bot.id,
         title: question.title,
@@ -1823,14 +1839,14 @@ export const Rail = memo(function Rail({
     const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
-      else void runner.run(TASK_FAILED.archive(task.title), askStop);
+      else void runner.run(TASK_FAILED.archive(title), askStop);
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
     // and refuses with its kind (`refusedActiveRun`), never told by its words. From the circle the
     // person gets the same ordinary notice, from the menu the same question, as for a task that
     // was already working. Any other refusal is a failure.
-    void runner.run(TASK_FAILED.archive(task.title), async () => {
+    void runner.run(TASK_FAILED.archive(title), async () => {
       try {
         await act(false);
       } catch (failure) {
@@ -1849,13 +1865,14 @@ export const Rail = memo(function Rail({
     // Where the row was read; a menu that holds its task passes the stamp it opened with.
     shown: ShownStamp = listedOn(),
   ) => {
+    const title = titleIn(bot.id, task);
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
     // no row (the bot's own row takes focus then).
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
     const question = deleteQuestion(
-      task.title,
+      title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
@@ -1875,7 +1892,7 @@ export const Rail = memo(function Rail({
         dropQuotes(shown.gatewayId, task.key);
         forgetWords(shown.gatewayId, task.key);
         taskDeleted(shown.gatewayId, task.key);
-        setAnnouncement(TASK_SAID.deleted(task.title));
+        setAnnouncement(TASK_SAID.deleted(title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {
           goneFromArchive(task);
@@ -2206,8 +2223,8 @@ export const Rail = memo(function Rail({
   // move to the previous or next bot. The drawer, while open, keeps them out.
   useEffect(() => {
     const open = (bot: Bot) => {
-      // Routines covers the conversation: the selected bot's is not on screen yet.
-      if (bot === selection.bot && !routinesOpen) return;
+      // Routines or Apps covers the conversation: the selected bot's is not on screen yet.
+      if (bot === selection.bot && !routinesOpen && !appsOpen) return;
       if (homes.get(bot)?.connected === false) return;
       const inList = listRef.current?.contains(document.activeElement) ?? false;
       resume(bot, true);
@@ -2263,7 +2280,7 @@ export const Rail = memo(function Rail({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- newTask reads the latest render's state
-  }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen]);
+  }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
@@ -2934,9 +2951,8 @@ export const Rail = memo(function Rail({
                     pinned,
                     stamp: await screenStamp(bridge, listedOn()),
                   });
-                  setAnnouncement(
-                    pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title),
-                  );
+                  const title = titleIn(bot.id, task);
+                  setAnnouncement(pinned ? TASK_SAID.pinned(title) : TASK_SAID.unpinned(title));
                   setFocusTask({ key: task.key, bot: bot.id });
                 });
               },
@@ -3226,7 +3242,7 @@ export const Rail = memo(function Rail({
   const above = joins.length + (computerAsk === null ? 0 : 1);
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
-    const rows = needsYouRows(bots, tasksByBot);
+    const rows = needsYouRows(bots, tasksByBot, botTeams);
     const only = rows.length === 1 && above === 0 ? rows[0]! : null;
     if (rows.length + above === 0 || visit || !onShowWaiting(only)) return;
     if (only) return openTask(only.botId, only.taskKey);
@@ -3682,6 +3698,7 @@ export const Rail = memo(function Rail({
             <NeedsYou
               bots={bots}
               tasksByBot={tasksByBot}
+              teams={botTeams}
               on={allowedOn(connection)}
               asked={needsAsked}
               onOpen={openTask}
@@ -3845,6 +3862,7 @@ export const Rail = memo(function Rail({
         : // Beside a sidebar of pictures there is one place: a notice that goes by itself is first.
           !(pictures && runner.notice) && linkLine}
       {notice}
+      {!settings && apps}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">
           {connection.engine === true && connection.botTeams === true && (
@@ -3966,7 +3984,7 @@ export const Rail = memo(function Rail({
           if (!bot || !task) return null;
           return (
             <Menu
-              label={task.title}
+              label={titleIn(bot.id, task)}
               className="rail-menu task-menu"
               style={{
                 left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
