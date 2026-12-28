@@ -60,7 +60,7 @@ const LEFT_OUT = {
   "What was typed, for no engine: a theme's description. The copy has only what is one engine's.": [
     "appearance/designer/session.ts keepWords(TYPED",
   ],
-  "Entries made in an app while it was offline. Named by the app alone, not by its engine.": [
+  "Entries made in an app while it was offline: not yet (#6940).": [
     "apps/open-apps.ts storage().setItem(key",
   ],
   "A draft an old version kept under an address: nobody can say whose it is. And what became of it.":
@@ -144,7 +144,7 @@ const NAMES = {
     "clawtrate.instructions-draft.e1\nwren",
   ],
   "left out": [
-    "clawtrate.app-writes.gym:w1",
+    "clawtrate.app-writes.e1.gym:w1",
     "clawtrate.draft-copy-id",
     "clawtrate.draft-decided.ws://sample.invalid/ws|t1",
     "clawtrate.draft.ws://sample.invalid/ws|t1",
