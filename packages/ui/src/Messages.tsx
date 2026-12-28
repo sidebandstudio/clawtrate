@@ -983,7 +983,7 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) => copy(text, "text", htmlOfMarkdown(text)),
+      (text) => copy(text, "text", htmlOfMarkdown(text, of.role === "user")),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );

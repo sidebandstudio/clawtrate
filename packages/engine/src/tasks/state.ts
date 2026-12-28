@@ -860,7 +860,12 @@ export const TASK_READERS: Record<string, Reader> = {
       const found = parts.get(String(row.id))!;
       const markdown = String(found.text);
       const most = Math.min(unread, EXCERPT_MESSAGE_CHARS);
-      const words = markdown.length <= most ? drawnWords(markdown) : null;
+      // A person's own, or a routine's, is drawn as a person's message is.
+      const typed =
+        row.role === "person" &&
+        row.brief !== 1 &&
+        (row.from_bot == null || row.check_in_id != null);
+      const words = markdown.length <= most ? drawnWords(markdown, typed) : null;
       if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
       unread -= markdown.length;
       const plain = oneLine(`${words} ${String(found.file_names)}`);
