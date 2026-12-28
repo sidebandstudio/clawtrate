@@ -1,28 +1,51 @@
-// What a command a bot asks to run deletes, moves or writes over, in words, read from the command
-// itself and never from what the bot says of it. The text is only read: nothing here runs it, looks
-// at a file or works out a variable. Where what it goes to isn't written out, the words say what is
-// known and send the person to the command.
+// What a command a bot asks to run is called. What it deletes, moves or writes over is read from the
+// command itself and never from what the bot says of it. Only one that does nothing but read, in the
+// bot's own folder, goes by the bot's words. The text is only read: nothing here runs it, looks at a
+// file or works out a variable. Where what it goes to isn't written out, the words say what is known
+// and send the person to the command.
 import { shownExactly } from "./approvals.ts";
-import { cutMiddle } from "./web-address.ts";
+import { cutEnd, cutMiddle } from "./web-address.ts";
 
 /** A word of a command, without its quotes. `plain` when the shell would change nothing in it. */
 type Word = { text: string; plain: boolean };
-/** One command of the text: its words, the files `>` empties for it, and what `<<` gives it. */
-type Command = { words: Word[]; writes: Word[]; given: string[] };
+/**
+ * One command of the text: its words, the files `>` empties for it, and what `<<` gives it. `other`
+ * when it reads or adds to a file that isn't among them, `adds` when it may add to one.
+ */
+type Command = { words: Word[]; writes: Word[]; given: string[]; other?: true; adds?: true };
 
 const MAX_DEPTH = 6;
 
-/** The commands in a text, those inside `$(…)` and backticks too; `whole` false where it can't be read to its end. */
-function commandsIn(source: string, depth = 0): { commands: Command[]; whole: boolean } {
+/** Whether all of a text in brackets is in a second pair: `((…))`, which is a sum, and not `((…); …)`. */
+function isSum(inside: string): boolean {
+  let open = 0;
+  for (let at = 0; at < inside.length; at++) {
+    if (inside[at] === "(") open++;
+    else if (inside[at] === ")" && --open === 0) return at === inside.length - 1;
+  }
+  return false;
+}
+
+/**
+ * The commands in a text, those inside `$(…)` and backticks too; `whole` false where it can't be read
+ * to its end. Of a `quoted` text, such as a sum, only those inside: the rest of it runs nothing.
+ */
+function commandsIn(
+  source: string,
+  depth = 0,
+  quoted = false,
+): { commands: Command[]; whole: boolean } {
   const commands: Command[] = [];
   let whole = depth <= MAX_DEPTH;
   let at = 0;
   let command: Command = { words: [], writes: [], given: [] };
   let word: Word | null = null;
   /** What the next word is, where it isn't one of the command's own. */
-  let next: "writes" | "skip" | "until" | null = null;
+  let next: "writes" | "adds" | "skip" | "until" | null = null;
   let tabs = false;
-  let givens: { to: Command; until: string; tabs: boolean }[] = [];
+  /** What `<<` gives as it is written: its end is in quotes. */
+  let asWritten = false;
+  let givens: { to: Command; until: string; tabs: boolean; asWritten: boolean }[] = [];
 
   const put = (text: string, plain = true) => {
     word ??= { text: "", plain: true };
@@ -32,8 +55,12 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
   const endWord = () => {
     if (word === null) return;
     if (next === "writes") command.writes.push(word);
-    else if (next === "until") givens.push({ to: command, until: word.text, tabs });
-    else if (next === null) command.words.push(word);
+    else if (next === "until") givens.push({ to: command, until: word.text, tabs, asWritten });
+    else if (next === "skip") command.other = true;
+    else if (next === "adds") {
+      command.other = true;
+      if (!word.plain || !NOWHERE.test(word.text)) command.adds = true;
+    } else command.words.push(word);
     next = null;
     word = null;
   };
@@ -43,8 +70,8 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
     if (command.words.length > 0 || command.writes.length > 0) commands.push(command);
     command = { words: [], writes: [], given: [] };
   };
-  const nested = (text: string) => {
-    const inner = commandsIn(text, depth + 1);
+  const nested = (text: string, inQuotes = false) => {
+    const inner = commandsIn(text, depth + 1, inQuotes);
     commands.push(...inner.commands);
     if (!inner.whole) whole = false;
   };
@@ -74,18 +101,18 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
       at = end === -1 ? source.length : end + 1;
     } else if (source[at + 1] === "(") {
       at++;
-      const sum = source[at + 1] === "(";
       const inside = bracketed();
-      if (!sum) nested(inside);
+      nested(inside, isSum(inside));
     } else if (source[at + 1] === "{") {
       const end = source.indexOf("}", at);
       if (end === -1) whole = false;
+      else nested(source.slice(at + 2, end), true);
       at = end === -1 ? source.length : end + 1;
     } else at++;
   };
   const newLine = () => {
     endCommand();
-    for (const { to, until, tabs: indented } of givens) {
+    for (const { to, until, tabs: indented, asWritten: plain } of givens) {
       const start = at;
       let end = -1;
       while (at < source.length && end === -1) {
@@ -94,7 +121,9 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
         if ((indented ? line.replace(/^\t+/u, "") : line) === until) end = at;
         at = stop === -1 ? source.length : stop + 1;
       }
-      to.given.push(source.slice(start, end === -1 ? source.length : end));
+      const text = source.slice(start, end === -1 ? source.length : end);
+      to.given.push(text);
+      if (!plain) nested(text, true);
     }
     givens = [];
   };
@@ -107,6 +136,9 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
       if (escaped === undefined) whole = false;
       // Before a letter it may be a Windows path, which it means something else in.
       else if (escaped !== "\n") put(escaped, !/[\p{L}\p{N}]/u.test(escaped));
+    } else if (quoted) {
+      if (char === "$" || char === "`") expansion();
+      else at++;
     } else if (char === "'") {
       const end = source.indexOf("'", at + 1);
       if (end === -1) whole = false;
@@ -142,7 +174,7 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
       at += sign.length;
       if (source[at] === "(") nested(bracketed());
       else if (!/^>&[\d-]/u.test(sign))
-        next = sign === ">>" || command.words[0]?.text === "[[" ? "skip" : "writes";
+        next = command.words[0]?.text === "[[" ? "skip" : sign === ">>" ? "adds" : "writes";
     } else if (char === "<") {
       if (word !== null && /^\d+$/u.test((word as Word).text)) word = null;
       endWord();
@@ -154,10 +186,12 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
       } else if (sign === "<<" || sign === "<<-") {
         next = "until";
         tabs = sign === "<<-";
-      } else if (!/^<&[\d-]/u.test(sign)) next = "skip";
+        asWritten = /^[ \t]*[^\s;&|<>()]*["'\\]/u.test(source.slice(at, at + 80));
+      } else if (!/^<&[\d-]/u.test(sign)) next = sign === "<>" ? "adds" : "skip";
     } else if (char === "(" && source[at + 1] === "(" && word === null) {
-      // A sum: its ">" compares.
-      bracketed();
+      // In a sum, ">" compares.
+      const inside = bracketed();
+      nested(inside, isSum(inside));
     } else if (/[;&|()]/u.test(char)) {
       endCommand();
       at++;
@@ -167,7 +201,7 @@ function commandsIn(source: string, depth = 0): { commands: Command[]; whole: bo
       at++;
     }
   }
-  endCommand();
+  if (!quoted) endCommand();
   return { commands, whole };
 }
 
@@ -195,8 +229,13 @@ const NOWHERE = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/u;
 function nameOf({ text, plain }: Word): string | undefined {
   const name = text.replace(/\/+$/u, "").split("/").pop()!;
   if (!plain || ["", ".", "..", "~"].includes(name) || /\\|^[a-z]:/iu.test(text)) return undefined;
-  const shown = cutMiddle(shownExactly(name).replace(/\s+/gu, " "), 48);
-  return /^[\p{L}\p{M}\p{N}_.@+-]+$/u.test(shown) ? shown : `\u201c${shown}\u201d`;
+  return inWords(name, 48);
+}
+
+/** A name or a path as a title says it, cut to `max` characters, in quotes unless it is a plain one. */
+function inWords(path: string, max: number): string {
+  const shown = cutMiddle(shownExactly(path).replace(/\s+/gu, " "), max);
+  return /^[\p{L}\p{M}\p{N}_.@+~/-]+$/u.test(shown) ? shown : `\u201c${shown}\u201d`;
 }
 
 /** Every name, or none where one isn't written out. */
@@ -348,7 +387,7 @@ function readFor(text: string, depth = 0): { effects: Effect[]; more: boolean } 
   let more = !whole;
   const effects = commands.flatMap((command) => {
     const own = depth > MAX_DEPTH ? null : effectsOf(command, depth);
-    if (own === null) more = true;
+    if (own === null || command.adds) more = true;
     return [...(own ?? []), ...written(command.writes)];
   });
   return { effects: whole ? effects : effects.map(({ does }) => ({ does })), more };
@@ -396,19 +435,162 @@ function wordsFor(effects: Effect[]): string | null {
   }
 }
 
+/** What a program that only reads may be given: any other option may do more, so it isn't read here. */
+type Reads = {
+  /** Letters that stand alone, and those that take a value. */
+  flags: string;
+  values?: string;
+  /** Its first word is what it looks for. */
+  first?: true;
+  /** How many of its other words are files, where not all are. */
+  files?: number;
+  /** With no file, it reads the folder it is in. */
+  here?: true;
+};
+const READS = new Map<string, Reads>([
+  ["cat", { flags: "AbEensTtuv" }],
+  ["head", { flags: "qv", values: "cn" }],
+  ["tail", { flags: "qrv", values: "cn" }],
+  ["wc", { flags: "clLmw" }],
+  ["cut", { flags: "s", values: "bcdf" }],
+  ["ls", { flags: "1AaFGhlpRrSt", here: true }],
+  ["grep", { flags: "cEFHhiLlnoqrsvwx", values: "ABCm", first: true, here: true }],
+  ["rg", { flags: "cFHilNnoSsUvwx", values: "ABCgmt", first: true, here: true }],
+  ["jq", { flags: "aCcejMnRrSs", first: true }],
+  // Unless one of `SHOWS` comes first, it writes out what the archive holds. Its later words are in it.
+  ["unzip", { flags: "Cclpqtv", files: 1 }],
+  ["tr", { flags: "Ccds", files: 0 }],
+]);
+const SHOWS = /^-\w*[clptv]/u;
+/** What only says something. */
+const SAYS = new Set(["echo", "printf", "pwd", "true"]);
+/** The lines `sed -n` prints, and nothing else. */
+const PRINTS = /^(?:\d+|\$)(?:,(?:\d+|\$))?p$/u;
+
+/** The files one command only reads, null where it may do anything else. */
+function filesRead(program: string, args: Word[]): string[] | null {
+  const words = args.map(({ text }) => text);
+  if (program === "sed") {
+    const files = words.slice(2);
+    const plain = words[0] === "-n" && PRINTS.test(words[1] ?? "");
+    return plain && !files.some((file) => file.startsWith("-")) ? files : null;
+  }
+  const reads = READS.get(program);
+  if (!reads || (program === "unzip" && !SHOWS.test(words[0] ?? ""))) return null;
+  const { flags, values = "", first, files } = reads;
+  const rest: string[] = [];
+  for (let at = 0; at < words.length; at++) {
+    const word = words[at]!;
+    if (word === "--") {
+      rest.push(...words.slice(at + 1));
+      break;
+    }
+    if (!word.startsWith("-") || word === "-") rest.push(word);
+    else if (!(values && /^-\d+$/u.test(word))) {
+      const letters = word.slice(1);
+      const end = [...letters].findIndex((letter) => !flags.includes(letter));
+      if (end === -1) continue;
+      if (!values.includes(letters[end]!)) return null;
+      if (end === letters.length - 1) at++;
+    }
+  }
+  return rest
+    .slice(first ? 1 : 0)
+    .slice(0, files)
+    .filter((file) => file !== "-");
+}
+
+/** A path from the folder a command is in, as it is written: a ".." is left for the person to see. */
+const placeOf = (path: string, from: string): string =>
+  (from === "" || /^[/~]/u.test(path) ? path : `${from}/${path}`)
+    .replace(/(?<=.)\/(?:\.?\/)+/gu, "/")
+    .replace(/^\.\/(?=.)/u, "")
+    .replace(/(?<=.)\/\.?$/u, "");
+
+/** Each file a text only reads, and by which program; null where it may do anything else. */
+function readsIn(text: string, depth = 0): { program: string; place: string }[] | null {
+  const after = pastFolder(text);
+  const cd = commandsIn(text.slice(0, text.length - after.length));
+  let from = "";
+  for (const { words } of cd.commands) {
+    const to = words.filter(({ text: word }) => word !== "--").slice(1);
+    if (to.length !== 1 || !to[0]!.plain || /^-|^$/u.test(to[0]!.text)) return null;
+    from = placeOf(to[0]!.text, from);
+  }
+  const { commands, whole } = commandsIn(after);
+  if (!whole) return null;
+  const found: { program: string; place: string }[] = [];
+  let here: string | undefined;
+  for (const { words, writes, given, other } of commands) {
+    const program = /^(?:(?:\/usr)?\/bin\/)?(\w+)$/u.exec(words[0]?.text ?? "")?.[1];
+    if (program === undefined || other || given.length > 0) return null;
+    if (![...words, ...writes].every(({ plain }) => plain)) return null;
+    if (!writes.every(({ text: to }) => NOWHERE.test(to))) return null;
+    if (SAYS.has(program)) continue;
+    const args = words.slice(1);
+    // Codex gives a command as its shell runs it.
+    if (SHELLS.has(program) && commands.length === 1 && from === "" && depth === 0)
+      return args.length === 2 && /^-l?c$/u.test(args[0]!.text)
+        ? readsIn(args[1]!.text, depth + 1)
+        : null;
+    const files = filesRead(program, args);
+    if (files === null) return null;
+    found.push(...files.map((file) => ({ program, place: placeOf(file, from) })));
+    if (READS.get(program)?.here) here ??= program;
+  }
+  if (found.length === 0 && here !== undefined) found.push({ program: here, place: from || "." });
+  return found;
+}
+
+/** What a request keeps beside its command: why it asks, whose words that is, and where it starts. */
+type Kept = { reason?: string; botReason?: true; folder?: string };
+type Title = { asks: string; says: string; unclear?: true; botSays?: true };
+
+/**
+ * What a command that only reads is called: what the bot says of it, where all it reads is known to
+ * be in the bot's folder. Else by its program and what it reads, a file outside that folder first
+ * and by its whole path.
+ */
+function readingTitle(command: string, { reason, botReason, folder }: Kept): Title | null {
+  const reads = readsIn(command);
+  if (reads === null || reads.length === 0) return null;
+  const own = folder?.replace(/\/+$/u, "");
+  const inFolder = (place: string): string | undefined => {
+    if (/^[~=]|(?:^|\/)\.\.(?:\/|$)/u.test(place)) return undefined;
+    if (!place.startsWith("/")) return place;
+    if (!own || own === ".") return undefined;
+    return place === own
+      ? "."
+      : place.startsWith(`${own}/`)
+        ? place.slice(own.length + 1)
+        : undefined;
+  };
+  const outside = reads.find(({ place }) => inFolder(place) === undefined);
+  if (outside === undefined && folder !== undefined && botReason && reason) {
+    const said = cutEnd(shownExactly(reason), 120);
+    return { asks: said, says: said, botSays: true };
+  }
+  const { program, place } = outside ?? reads[0]!;
+  const inside = inFolder(place);
+  if (inside === ".") return null;
+  const others = new Set(reads.map((each) => each.place)).size - 1;
+  const what = inside === undefined ? inWords(place, 80) : inWords(inside, 48);
+  const says = `${program} ${what}${others > 0 ? ` and ${others} more` : ""}`;
+  return { asks: `Run ${says}?`, says };
+}
+
 /**
  * What a command deletes, moves or writes over: `asks`, for a request that waits, and `says`, for
  * one that is over, which names what was asked and not that it was done. `unclear` where only the
- * kind is known. Null for a command that isn't known to do any of it.
+ * kind is known. One that only reads is called by what it reads, or by the bot's words for it
+ * (`botSays`). Null for a command that isn't known to do any of it.
  */
-export function commandTitle(
-  command: string,
-): { asks: string; says: string; unclear?: true } | null {
+export function commandTitle(command: string, kept: Kept = {}): Title | null {
   const { effects, more } = readFor(command.trim());
   const does = (["delete", "move", "write", "copy"] as const).find((kind) =>
     effects.some((effect) => effect.does === kind),
   );
-  if (does === undefined) return null;
+  if (does === undefined) return readingTitle(command, kept);
   const words = wordsFor(effects.filter((effect) => effect.does === does));
   if (words === null) return { ...UNCLEAR[does], unclear: true };
   const also = more || effects.some((effect) => effect.does !== does);

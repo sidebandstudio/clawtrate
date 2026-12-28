@@ -89,8 +89,8 @@ const SETTLED_ROW_CHARS = 40;
 
 /**
  * What it asks, in words: a question's own (an engine from before `inWords` sends its Markdown), what
- * a command deletes, moves or writes over, the file a change names, or an approval's call without the
- * agent program's name for its tool.
+ * a command changes or only reads, the file a change names, or an approval's call without the agent
+ * program's name for its tool.
  */
 function asksWords({ kind, prompt, inWords, action, title }: TaskAsking, settled: boolean): string {
   if (title) return title;

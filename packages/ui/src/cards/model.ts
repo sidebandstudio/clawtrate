@@ -222,9 +222,12 @@ export function approvalView(
     headline && card.status === "pending" && card.action?.kind === "command" && card.action.command
       ? shownExactly(card.action.command)
       : null;
-  // What it does to files is read from the command: the bot's words may leave some of it out.
+  // What it does to files is read from the command: the bot's words may leave some of it out. They
+  // are its title only where it reads the bot's own files and does nothing else.
   const does =
-    headline && card.action?.kind === "command" ? commandTitle(card.action.command ?? "") : null;
+    headline && card.action?.kind === "command"
+      ? commandTitle(card.action.command ?? "", card.action)
+      : null;
   const reasonLabel = card.action?.botReason ? `${possessive(asker)} explanation` : null;
   const title = asks
     ? asks.title
@@ -368,7 +371,7 @@ export function approvalView(
       ? asks.line
       : question
         ? allows.join("\n") || null
-        : (headline && card.action?.reason) || null,
+        : (headline && !does?.botSays && card.action?.reason) || null,
     reasonLabel,
     ruleLine: card.ruleAsked ? askedByRule(asker) : null,
     ends: accountsLine(card, own),

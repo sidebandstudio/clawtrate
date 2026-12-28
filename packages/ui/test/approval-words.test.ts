@@ -218,8 +218,48 @@ describe("#6585: a request to delete a folder", () => {
     expect(line(asked({ status: "denied" }, "cd /srv && rm -r *.log"))).toBe(
       "Delete files: rm -r *.log",
     );
-    // Any other command's line starts at what it does.
+    // A command that isn't known to change or only read files starts at what it does.
     expect(line(asked({ status: "allowed" }, "cd /srv/bots && df -h"))).toBe("df -h");
+  });
+});
+
+describe("#6585: a request to only read a file", () => {
+  const folder = "/srv/bots/ada";
+  const command = `cd "${folder}" && unzip -p "${folder}/Orders.xlsx" xl/worksheets/sheet1.xml`;
+  const reason = "Read the sheet in Orders.xlsx";
+  const said = { reason, botReason: true } as const;
+  const asked = (more: object, status: ApprovalCard["status"] = "pending", text = command) => ({
+    ...card(text, { kind: "command", command: text, ...more }),
+    status,
+  });
+  const view = (each: ApprovalCard) => approvalView(each, [], ada, "this Mac");
+  const line = (each: ApprovalCard) => approvalLine(each, view(each));
+
+  it("#6585: is called what the bot says of it once, over the whole command", () => {
+    const waits = view(asked({ ...said, folder }));
+    expect(waits).toMatchObject({ title: reason, reason: null, asked: { text: command } });
+    expect(waits.exact?.text).toBe(command);
+    expect(waits.rows).toContainEqual({ label: "Ada's explanation", value: reason });
+    expect(line(asked({ ...said, folder }, "denied"))).toBe(reason);
+  });
+
+  it("#6585: with no words from the bot, names the program and the file", () => {
+    expect(view(asked({ folder })).title).toBe("Run unzip Orders.xlsx?");
+    expect(line(asked({ folder }, "allowed"))).toBe("unzip Orders.xlsx");
+    // Kept by an older engine, which didn't say what the bot's folder is.
+    const older = asked({ reason }, "denied");
+    expect(line(older)).toBe(`unzip ${folder}/Orders.xlsx`);
+    expect(view(older).exact?.text).toBe(command);
+  });
+
+  it("#6585: names a change or another folder's file over the bot's words, which stay its own", () => {
+    for (const [text, title] of [
+      [`${command} && rm Orders.xlsx`, "Delete Orders.xlsx, and run more commands?"],
+      ["cat /etc/hosts", "Run cat /etc/hosts?"],
+    ] as const)
+      expect(view(asked({ ...said, folder }, "pending", text))).toMatchObject({
+        ...{ title, reason, reasonLabel: "Ada's explanation" },
+      });
   });
 });
 

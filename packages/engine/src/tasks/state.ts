@@ -320,7 +320,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
   const prompt = String(row.prompt);
   const title =
     approval && action?.kind === "command" && kept?.command
-      ? commandTitle(kept.command)?.asks
+      ? commandTitle(kept.command, kept)?.asks
       : undefined;
   return {
     requestId: String(row.id),

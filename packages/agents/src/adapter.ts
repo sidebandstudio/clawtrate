@@ -711,6 +711,11 @@ export interface RequestAction {
   /** `reason` is the program's own words, none of the engine's. */
   readonly botReason?: true;
   /**
+   * On a command that starts in the bot's folder: that folder, where the command names it, else "."
+   * with a `botReason`. Left out where it starts elsewhere, or where that isn't known.
+   */
+  readonly folder?: string;
+  /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.
    */

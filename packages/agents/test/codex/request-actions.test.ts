@@ -101,6 +101,19 @@ describe("F-721: what a Codex approval asks to do", () => {
     ).toEqual({ kind: "command", command, exact: true });
   });
 
+  it("#6585: says the bot's folder only for a command that starts in it", () => {
+    const said = (cwd: string, more: object, own?: OwnSettings) =>
+      describeAsk("item/commandExecution/requestApproval", { ...ids, ...more, cwd }, own)!.parts[0]!
+        .action?.folder;
+    const own = new OwnSettings("/work");
+    const named = { command: "cat /work/notes.md" };
+    expect(said("/work", named, own)).toBe("/work");
+    expect(said("/work", { command: "cat notes.md", reason: "Read the notes" }, own)).toBe(".");
+    expect(said("/work", { command: "cat notes.md" }, own)).toBeUndefined();
+    expect(said("/elsewhere", named, own)).toBeUndefined();
+    expect(said("/work", named)).toBeUndefined();
+  });
+
   it("is exact for a change of one file in the bot's folder, uncut, while asking", () => {
     const own = new OwnSettings("/work");
     const ask = (paths: string[]) =>

@@ -267,7 +267,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const [action, title] of [
       [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change plan.md"],
-      [{ kind: "command", command: COMMAND }, "Otto wants to run a command"],
+      [{ kind: "command", command: COMMAND }, "Run cat AGENTS.md?"],
       [undefined, "Otto asks for approval"],
     ] satisfies [RequestAction | undefined, string][]) {
       test(`F-721 the approval line above the composer for ${action?.kind ?? "an unknown action"}`, async ({

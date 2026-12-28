@@ -2213,6 +2213,12 @@ export interface RequestAction {
   reason?: string;
   /** `reason` is the agent's own words. An engine from before it doesn't say whose they are. */
   botReason?: true;
+  /**
+   * A command that starts in the bot's folder: that folder where the command names it, else ".".
+   * Left out where it starts elsewhere, where neither its title nor its paths need it, or by an
+   * engine from before it.
+   */
+  folder?: string;
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
@@ -3721,8 +3727,8 @@ export interface ShellAsking {
    */
   inWords?: true;
   /**
-   * On a command that deletes, moves or writes over files: what it does, read from all of it, as
-   * `action.command` is cut and on one line. An app from before it ignores it.
+   * On a command that deletes, moves or writes over files, or only reads them: what it does, read
+   * from all of it, as `action.command` is cut and on one line. An app from before it ignores it.
    */
   title?: string;
 }

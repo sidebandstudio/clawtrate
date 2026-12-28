@@ -89,7 +89,7 @@ import {
   type EngineServer,
 } from "../engine-tools.ts";
 import { cronDateWords, cronWords } from "../schedule-words.ts";
-import { cleanText, fromHome, offerWords, oneLine, plainly, shownPath } from "../text.ts";
+import { cleanText, fromHome, offerWords, oneLine, plainly, shownPath, startsIn } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
@@ -1418,6 +1418,7 @@ export class Asks {
     const there = other.length > 0;
     // The bot's own words for a command could take back what this says.
     const reason = otherComputerWords(other, sure);
+    const said = reason !== undefined ? { reason } : botReason && { botReason };
     const always =
       !this.#kept &&
       !there &&
@@ -1443,7 +1444,8 @@ export class Asks {
               // the app either. Nor can what a server offers, as its tools can't.
               action: {
                 ...does,
-                ...(reason !== undefined ? { reason } : botReason && { botReason }),
+                ...said,
+                ...startsIn({ ...does, ...said }, this.#folder, cwd),
                 ...(server !== undefined && { tool: server }),
                 ...(exact &&
                   !this.#kept &&

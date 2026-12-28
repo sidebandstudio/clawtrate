@@ -74,6 +74,27 @@ describe("#6585: a command is named by what it does to files", () => {
   });
 
   it.each([
+    ["rm a.txt && echo hi >> notes.md", "Delete a.txt, and run more commands?"],
+    ["rm a.txt 1<> notes.md", "Delete a.txt, and run more commands?"],
+    ["rm a.txt 2>> /dev/null", "Delete a.txt?"],
+    ["rm a.txt; echo ${X:-$(rm b.txt)}", "Delete 2 items?"],
+    ["rm a.txt; echo $(( $(rm b.txt) + 1 ))", "Delete 2 items?"],
+    ["rm a.txt; (( $(rm b.txt) > 5 ))", "Delete 2 items?"],
+    ["rm a.txt; ((rm b.txt); ls)", "Delete 2 items?"],
+    ["echo $((rm b.txt); ls)", "Delete b.txt?"],
+    ["rm a.txt; (( n > 5 )) && echo $((1 > 0)) ${X}", "Delete a.txt?"],
+    ["cat > notes.txt <<EOF\n$(rm b.txt)\nEOF", "Delete b.txt, and run more commands?"],
+    ["cat <<EOF > notes.txt\n`rm b.txt`\nEOF", "Delete b.txt, and run more commands?"],
+    ["cat > notes.txt <<EOF\nrm b.txt > c.txt\nEOF", "Write notes.txt, replacing it if it exists?"],
+    ...["'EOF'", '"EOF"', "\\EOF", " 'EOF'"].map((end) => [
+      `cat > notes.txt <<${end}\n$(rm b.txt)\nEOF`,
+      "Write notes.txt, replacing it if it exists?",
+    ]),
+  ])("#6585: a change inside or beside another one isn't left out: %s", (command, title) =>
+    expect(asks(command!)).toBe(title),
+  );
+
+  it.each([
     'rm -rf "$DIR"',
     "rm -rf $(cat list)",
     "rm -rf *.log",
@@ -116,7 +137,6 @@ describe("#6585: a command is named by what it does to files", () => {
     "df -h /srv",
     'echo "rm -rf /"',
     "echo 'rm -r notes' # rm -r notes",
-    "grep -rn 'rm -rf' src",
     "git commit -m 'rm -r notes'",
     "command -v rm",
     "[[ a > b ]] && ls",
@@ -135,6 +155,9 @@ describe("#6585: a command is named by what it does to files", () => {
   ])("#6585: says nothing of files where the command doesn't: %s", (command) =>
     expect(commandTitle(command)).toBeNull(),
   );
+
+  it("#6585: a text that is only looked for isn't taken for what a command does", () =>
+    expect(asks("grep -rn 'rm -rf' src")).toBe("Run grep src?"));
 
   it("#6585: reads a very long or deeply nested command without failing", () => {
     expect(asks(`rm -r notes ${"$(".repeat(5000)}`)).toBe(DELETES);
@@ -160,4 +183,112 @@ describe("#6585: a change of folder doesn't hide what a command does", () => {
     expect(lineOf(call)).toMatchObject({ object: "python3", detail: "count.py", command });
     expect(readableOf(call).rows).toContainEqual({ label: "Command", value: command, mono: true });
   });
+});
+
+describe("#6585: a command that only reads", () => {
+  const FOLDER = "/srv/bots/fern";
+  const SHEET = `cd "${FOLDER}" && unzip -p "${FOLDER}/Orders.xlsx" xl/worksheets/sheet1.xml`;
+  const SAID = { reason: "Read the sheet in Orders.xlsx", botReason: true } as const;
+  const says = (command: string, kept?: Parameters<typeof commandTitle>[1]) =>
+    commandTitle(command, kept)?.says ?? null;
+
+  it("#6585: goes by what the bot says of it, in its own folder", () => {
+    const title = { asks: SAID.reason, says: SAID.reason, botSays: true };
+    expect(commandTitle(SHEET, { ...SAID, folder: FOLDER })).toEqual(title);
+    for (const command of [
+      "unzip -p Orders.xlsx xl/workbook.xml | head -c 400",
+      "ls -la",
+      "cd reports && cat ./week.txt 2>/dev/null",
+      `/bin/zsh -lc 'cat notes.md'`,
+    ])
+      expect(commandTitle(command, { ...SAID, folder: "." })).toEqual(title);
+  });
+
+  it.each([
+    [SHEET, "unzip Orders.xlsx"],
+    [`/bin/zsh -lc 'cd ${FOLDER} && cat "${FOLDER}/a b/notes.md"'`, "cat \u201ca b/notes.md\u201d"],
+    ["head -n 20 reports/week.txt", "head reports/week.txt"],
+    ["cat a.txt b.txt | grep -c x", "cat a.txt and 1 more"],
+    ["sed -n '1,40p' notes.md", "sed notes.md"],
+    ["echo Sizes; wc -l notes.md", "wc notes.md"],
+  ])(
+    "#6585: with no words from the bot, goes by its program and its file: %s",
+    (command, title) => {
+      expect(commandTitle(command, { folder: FOLDER })).toEqual({
+        asks: `Run ${title}?`,
+        says: title,
+      });
+    },
+  );
+
+  it.each([
+    ["cat /etc/hosts", "cat /etc/hosts"],
+    ["cat notes.md /etc/hosts", "cat /etc/hosts and 1 more"],
+    ["cd /etc && cat hosts", "cat /etc/hosts"],
+    ["cd /etc && ls", "ls /etc"],
+    ["cat ../wren/notes.md", "cat ../wren/notes.md"],
+    ["cat ~/list.txt", "cat ~/list.txt"],
+    ["cat //nas.example/list.txt", "cat //nas.example/list.txt"],
+    [`cat ${FOLDER}-old/notes.md`, `cat ${FOLDER}-old/notes.md`],
+  ])(
+    "#6585: a file outside the bot's folder is named whole, whatever the bot says: %s",
+    (command, title) => expect(says(command, { ...SAID, folder: FOLDER })).toBe(title),
+  );
+
+  it("#6585: an action's line starts at the program, and opens to the whole command", () => {
+    const call = {
+      ...{ id: "c", name: "exec", args: { command: SHEET }, status: "returned", startedAt: 0 },
+      ...{ endedAt: 1, text: "", isError: false, details: { exitCode: 0 }, commandBearing: true },
+    } as unknown as ActionCall;
+    expect(lineOf(call)).toMatchObject({
+      ...{ object: "unzip", detail: SHEET.slice(SHEET.indexOf("-p")), command: SHEET },
+    });
+    expect(readableOf(call).rows).toContainEqual({ label: "Command", value: SHEET, mono: true });
+  });
+
+  it("#6585: the bot's words are no title where it isn't known whose they are or where it starts", () => {
+    // Kept by an engine from before it said either.
+    expect(says("cat notes.md", { reason: SAID.reason, folder: "." })).toBe("cat notes.md");
+    expect(says("cat notes.md", SAID)).toBe("cat notes.md");
+    expect(says(SHEET, SAID)).toBe(`unzip ${FOLDER}/Orders.xlsx`);
+    expect(says(SHEET)).toBe(`unzip ${FOLDER}/Orders.xlsx`);
+    expect(says("ls")).toBeNull();
+  });
+
+  it.each([
+    ["cat notes.md && rm -r drafts", "Delete drafts, and everything inside if it's a folder"],
+    [
+      "unzip -p Orders.xlsx x.xml > out.xml",
+      "Write out.xml, replacing it if it exists, and run more commands",
+    ],
+    ["cat notes.md; mv a.txt b.txt", "Move a.txt to b.txt, replacing any file with the same name"],
+    ['cat notes.md && rm "$FILE"', "Delete files"],
+  ])("#6585: a change comes before words that sound safe: %s", (command, title) =>
+    expect(says(command, { ...SAID, folder: "." })).toBe(title),
+  );
+
+  it.each([
+    "cat notes.md >> all.md",
+    "cat < notes.md",
+    "cat notes.md && python3 tidy.py",
+    "cat notes.md && npm publish",
+    "unzip Orders.xlsx",
+    "unzip -o -p Orders.xlsx",
+    "unzip Orders.xlsx -p x.xml",
+    "sed -i s/a/b/ notes.md",
+    "sed -n 'w out.txt' notes.md",
+    "rg --pre ./run word notes.md",
+    "./cat notes.md",
+    "cat() { npm publish; }; cat notes.md",
+    'cat "$FILE"',
+    "cat *.md",
+    "cat $(npm publish)",
+    "cd - && cat notes.md",
+    "(cd /etc; cat hosts); cat notes.md",
+    "PAGER=./run cat notes.md",
+    "cat <<EOF\nhi\nEOF",
+    'cat notes.md && echo "never closed',
+  ])("#6585: the bot's words are no title for a command that may do more: %s", (command) =>
+    expect(commandTitle(command, { ...SAID, folder: "." })).toBeNull(),
+  );
 });
