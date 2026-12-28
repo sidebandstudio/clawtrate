@@ -319,9 +319,10 @@ for (const size of SIZES)
       }) => {
         await openFixture(
           page,
-          `gateway=on&scene=main&${OTTO_DISK}&panel=closed&updates=ready&buildTrack=nightly&whatsNew=${count}`,
+          `access=write&scene=main&${OTTO_DISK}&panel=closed&updates=ready&buildTrack=nightly&whatsNew=${count}`,
           "dark",
         );
+        await setFixture(page, "here");
         const draft = page.getByTestId("composer-input");
         await draft.fill("Keep this draft");
         await showList(page);
@@ -355,9 +356,7 @@ for (const size of SIZES)
         }
         await expect(updateButton(page)).toHaveAccessibleName(/^Restart to Update/);
         if (size.phone)
-          await page
-            .getByRole("button", { name: "Disk almost full on the media box", exact: true })
-            .click();
+          await page.locator('[data-testid="task"][data-key="agent:otto:disk-space"]').click();
         await expect(draft).toHaveValue("Keep this draft");
       });
   });

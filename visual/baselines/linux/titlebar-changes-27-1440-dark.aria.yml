@@ -6,5 +6,5 @@
     - listitem: The download page lists what each beta added
     - listitem: Conversations hide a bot's thinking unless you turn it on
   - button "24 more changes"
-  - paragraph: Your bots keep working while Clawtrate updates.
+  - paragraph: 1 run on this Mac stops when Clawtrate restarts.
   - button "Restart"
