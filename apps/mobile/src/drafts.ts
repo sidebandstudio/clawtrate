@@ -33,7 +33,7 @@
 // words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
 
 import type { ClawtrateState, ConnectionState, KeyValueStore, MenuRow } from "@clawtrate/core";
-import { APPS_WORDS } from "./presentation/apps.ts";
+import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
 
@@ -639,7 +639,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     if (field === activeField || !/^field:(new|app):/.test(task) || !order.has(field)) return false;
     const saved = field.replace("|field:", "|");
     const words = [get(saved), get(field)]
-      .filter((text) => text && !(task.startsWith("field:app:") && text === APPS_WORDS.newStart))
+      .filter(
+        (text) => text && !(task.startsWith("field:app:") && text === COMPOSER_WORDS.newAppStart),
+      )
       .join("\n\n");
     const links = [...new Set([...getTaskKeys(saved), ...getTaskKeys(field)])];
     const at = edited.get(field);
@@ -664,7 +666,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       for (const [key, text, question] of kept.drafts) {
         if (!earlyOrder.has(key) || dropped.has(key)) continue;
         const typed = early.get(key);
-        const prefill = taskOf(key).startsWith("app:") && typed?.text === APPS_WORDS.newStart;
+        const prefill =
+          taskOf(key).startsWith("app:") && typed?.text === COMPOSER_WORDS.newAppStart;
         const chip = keptChips.get(key) ?? null;
         if (text || chip) {
           const both = returnedDraft(

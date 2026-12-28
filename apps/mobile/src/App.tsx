@@ -804,7 +804,7 @@ function Screens({
       : undefined;
   const newApp =
     appBot &&
-    (() => open({ name: "new", botId: appBot.id, key: null, starts: APPS_WORDS.newStart }));
+    (() => open({ name: "new", botId: appBot.id, key: null, starts: COMPOSER_WORDS.newAppStart }));
   // Where it was made, over the app, so Back returns to it as it was; that chat gone, a new one.
   const editApp = (app: AppSummary) => {
     const { botId, taskId } = app;

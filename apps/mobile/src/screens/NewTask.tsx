@@ -100,7 +100,7 @@ export function NewTask({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the screen opens
   }, []);
   useLayoutEffect(() => () => drafts.closeNew(field), [drafts, field]);
-  const newApp = starts === APPS_WORDS.newStart;
+  const newApp = starts === COMPOSER_WORDS.newAppStart;
   const title = newApp ? APPS_WORDS.newApp : COMPOSER_WORDS.newTask;
   const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const writes = canOperate(state.connection);

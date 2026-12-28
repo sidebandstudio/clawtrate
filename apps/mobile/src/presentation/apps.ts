@@ -94,7 +94,6 @@ export const APPS_WORDS = {
   stopped: "This app stopped working.",
   newHint: (bot: string) =>
     `Say what you want it to do. ${bot} makes it in this chat, and you can try it there.`,
-  newStart: "Make me an app: ",
   edit: "Edit with bot",
   editWith: (bot: string) => `Edit with ${bot}`,
   more: "More",
