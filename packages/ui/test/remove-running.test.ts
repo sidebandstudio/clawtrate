@@ -8,7 +8,6 @@ import {
   type ClawtrateState,
   type HostInfo,
 } from "@clawtrate/core";
-import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
@@ -43,10 +42,10 @@ type Facts = {
   /** What Moss runs on; Lark is always on Codex's own. */
   moss: string;
   listed: string[];
-  main?: RunsOn;
-  other?: RunsOn;
+  main?: RunsOn | undefined;
+  other?: RunsOn | undefined;
   /** Whether the engine keeps a waiting message as it was sent; left out by one from before. */
-  waitsAsSent?: boolean;
+  waitsAsSent?: boolean | undefined;
 };
 
 function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateState {
