@@ -435,6 +435,7 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      ...(typeof payload.app === "string" && { app: payload.app }),
       ...(Array.isArray(payload.quotes) && {
         quotes: payload.quotes as NonNullable<Message["quotes"]>,
       }),
