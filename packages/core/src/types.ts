@@ -500,6 +500,9 @@ export type BotClosedTo = "all" | readonly string[];
  */
 export type JobsOn = { id: string; removed?: { agent: string; name: string }; tasks: string[] };
 
+/** A settled task that keeps its own yes to the engine's Mac: what tells it from another. */
+export type SettledMacTask = { key: string; title: string; createdAt: number };
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
@@ -622,6 +625,11 @@ export type Bot = {
   jobsOn?: JobsOn[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /**
+   * On the engine, its archived tasks whose own yes to the Mac still stands, the last archived
+   * first; absent when none, and to a device that may not change that.
+   */
+  settledMac?: SettledMacTask[];
   /**
    * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
    * engine's own computer.
