@@ -110,6 +110,7 @@ function refusedWrites(collections: AppCollection[], writes: Said["writes"]): st
       collection,
       values: before,
       revision: 1,
+      mixed: false,
       createdAt: 0,
       updatedAt: 0,
       createdBy: {},
