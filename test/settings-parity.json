@@ -137,6 +137,7 @@
     "confirmServiceLink",
     "createBotTeam",
     "deleteSharedSkill",
+    "endTaskMac",
     "engineKeyRenew",
     "googleRemovalAnswer",
     "googleRemovalAsk",

@@ -2192,6 +2192,27 @@ export interface ReferenceNow {
 export type MacLevel = "control" | "view";
 
 /**
+ * Why a bot couldn't start using its engine's Mac, as the engine found it there. With Clawtrate's app:
+ * `absent`, `old`, `copies` or `outside` Applications, or `unopened` when it never answered. `unknown`:
+ * the look itself failed, which says nothing of why.
+ */
+export type MacBlock =
+  | "locked"
+  | "display"
+  | "absent"
+  | "old"
+  | "copies"
+  | "outside"
+  | "unopened"
+  | "unknown";
+
+/**
+ * The option of a card for this Mac (`computer: "consent"`) that lasts for its run alone, beside
+ * `allow_once`, which lasts for the task. An app from before it offers only the options it knows.
+ */
+export const ALLOW_RUN = "allow_run";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
@@ -2201,6 +2222,11 @@ export interface RequestAction {
   macLevel?: "view";
   /** A bot that may only look asks for control: `given` once the level went up with a yes to it. */
   macControl?: "asked" | "given";
+  /**
+   * The Mac couldn't be used yet, for this reason, and the call waits. A yes looks once more and
+   * grants nothing. Its kind is `access`.
+   */
+  macBlocked?: MacBlock;
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
   /** A draft a bot asks to save in Gmail (`save_gmail_draft`). Its kind is `access`. */
@@ -3645,8 +3671,8 @@ export interface ShellTask extends Task {
   usesMac?: true;
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
-   * a connection that may change Mac access (`computer.set`) alone. What the bot may do there is
-   * its `macLevel`. An app from before it ignores it.
+   * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.
+   * What the bot may do there is its `macLevel`. An app from before it ignores it.
    */
   mayUseMac?: true;
 }
@@ -4886,6 +4912,11 @@ export type ServerFrame =
       macComputer?: true;
       /** The Mac accepts grants but has no remote screen or input. */
       macAccessOnly?: true;
+      /**
+       * To a connection that may change Mac access: each task with a yes of its own says so
+       * (`mayUseMac`), and `computer.task.end` ends one.
+       */
+      macTaskAccess?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
       /**

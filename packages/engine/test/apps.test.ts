@@ -426,6 +426,17 @@ describe("a version", () => {
     expect(s.records(appId).records.at(-1)!.values).toMatchObject({ unit: "kg", effort: 7 });
   });
 
+  it("#6634: that ran before can always be used again, also once a later one asks for less", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    revise(s, appId, { adds: [{ key: "sets", fields: [{ key: "exercise", label: "Name" }] }] });
+    expect(s.write(appId, add("a", { exercise: null })).error).toBeNull();
+    s.ok("app.version.use", { appId, n: 1 });
+    expect(s.get(appId).version).toBe(1);
+    expect(s.records(appId).records[0]!.values.exercise).toBeNull();
+    expect(s.answer("app.source", { appId, n: 1 })).toHaveProperty("value");
+  });
+
   it("#6634: that leaves a field out keeps its values, and can widen a choice", async () => {
     const s = await appSetUp();
     const appId = s.make();

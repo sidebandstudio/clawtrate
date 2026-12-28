@@ -452,6 +452,15 @@ function nextVersion(
   return "refused" in shape ? shape : { ...version, ...shape };
 }
 
+/**
+ * The app's shape once `version` runs, or why it can't. One that ran before has all it needs there
+ * already, so going back to it never fails; the shape can have grown otherwise since another was made.
+ */
+export const shapeWith = (app: KeptApp, version: KeptAppVersion): ReturnType<typeof grown> =>
+  version.state === "used"
+    ? { collections: app.collections }
+    : grown(app.collections, version.adds);
+
 export const APP_DECIDERS: Record<string, Decider> = {
   /**
    * `{ botId, taskId, name, icon, tint, collections, kind, source, note? }`, `make_app`'s for the bot
@@ -666,8 +675,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const version = state.appVersion(app.id, payload.n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
     if (version.n === app.version) return NOTHING;
-    // The shape can have grown otherwise since the version was made.
-    const shape = grown(app.collections, version.adds);
+    const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
     const used = { appId: app.id, n: version.n };
     return only({ kind: "app.version.used", payload: used, beside: { ...shape } });

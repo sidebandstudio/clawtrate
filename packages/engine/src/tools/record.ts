@@ -38,7 +38,12 @@ import type {
   TaskFile,
   Turn,
 } from "../types.ts";
-import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
+import {
+  ALLOW_RUN,
+  MAX_MESSAGE_FILES,
+  MAX_TASK_FILE_BYTES,
+  reachesComputer,
+} from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { macAccessWritten, macLevelOf, macPermission } from "../bots/mac-access.ts";
@@ -468,7 +473,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       turn.stopRequested ||
       bot?.status !== "ready" ||
       bot.worksOn !== null ||
-      (option !== "allow_once" && option !== "always_allow") ||
+      (option !== "allow_once" && option !== "always_allow" && option !== ALLOW_RUN) ||
       (reinstall && !bot.canUseMac) ||
       // A yes covers what its card asked for: the level changed since.
       (action.macLevel ?? "control") !== macLevelOf(bot)
@@ -478,8 +483,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         effects: [],
       };
     const events: NewEvent[] = [];
-    // A yes to a card that offered no more is for its turn alone (`tools/computer.ts`).
-    if (!reinstall && request.options.some((each) => each.id === "always_allow"))
+    // A yes for one run, or to a card that offered no more, is for its turn alone
+    // (`tools/computer.ts`).
+    const offersMore = request.options.some((each) => each.id === "always_allow");
+    if (!reinstall && option !== ALLOW_RUN && offersMore)
       events.push(
         {
           kind: "computer.changed",
