@@ -49,16 +49,15 @@ afterEach(async () => {
 });
 
 /** Search with `term` in its field, on an engine whose person can manage its bots. */
-async function search(term: string, connection: Partial<ConnectionState> = {}) {
+async function search(term: string, connection: Partial<ConnectionState> | "no engine" = {}) {
   const state: ClawtrateState = {
     ...initialState,
     connection: {
       ...initialState.connection,
       status: "connected",
-      engine: true,
       canManage: true,
       computer: "homelab",
-      ...connection,
+      ...(connection === "no engine" ? {} : { engine: true as const, ...connection }),
     },
   };
   if (tree) await act(() => tree!.unmount());
@@ -110,7 +109,7 @@ it("#6694: it isn't offered where Computers doesn't offer it", async () => {
   // Someone who can't manage the bots, an engine only its owners bring bots to, and no engine.
   expect(await search("bring", { canManage: false })).toEqual([]);
   expect(await search("bring", { ownersAlone: true })).toEqual([]);
-  expect(await search("bring", { engine: undefined })).toEqual([]);
+  expect(await search("bring", "no engine")).toEqual([]);
   expect(await search("bring", { status: "disconnected" })).toEqual([]);
 });
 
