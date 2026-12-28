@@ -1029,18 +1029,20 @@ function RunEndingCard({
             });
     void again.catch(retryRefused).finally(() => setRetrying(false));
   };
-  const refusedAtLimit = atLimit && (
-    <WeekLimitRefusal
-      at={atLimit}
-      title={NOT_SENT_AGAIN}
-      replaces
-      announce={announce}
-      fallbackFocus={retryRef}
-      disabled={retrying || behind}
-      onSend={() => tryAgain(true)}
-      onOver={() => setAtLimit(null)}
-    />
-  );
+  const refusedOver = (send: typeof tryAgain) =>
+    atLimit && (
+      <WeekLimitRefusal
+        at={atLimit}
+        title={NOT_SENT_AGAIN}
+        replaces
+        announce={announce}
+        fallbackFocus={retryRef}
+        disabled={retrying || behind}
+        onSend={() => send(true)}
+        onOver={() => setAtLimit(null)}
+      />
+    );
+  const refusedAtLimit = refusedOver(tryAgain);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const askHelp = openHelp && (
@@ -1096,9 +1098,10 @@ function RunEndingCard({
           setCheck,
         );
     };
-    // The bot can have moved since this was drawn: the press goes by the record as it is now.
-    const retryHere = () => {
-      if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain();
+    // A press goes by the record as it is then: the bot can have moved to another computer or plan
+    // since the card was drawn.
+    const tryHere = (pastWeek?: boolean) => {
+      if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain(pastWeek);
     };
     const retries = ready || there !== undefined;
     return (
@@ -1114,7 +1117,7 @@ function RunEndingCard({
             {retryError}
           </p>
         )}
-        {retries && refusedAtLimit}
+        {retries && refusedOver(tryHere)}
         {retries && runNow?.button && <div className="fr-acts">{runNow.button}</div>}
         {retries && runNow?.under}
         {(retries ? resend !== null && !refusing : canRepair || askHelp) && (
@@ -1128,7 +1131,7 @@ function RunEndingCard({
                 data-variant="primary"
                 disabled={retries && (retrying || behind)}
                 onClick={
-                  retries ? retryHere : missing ? () => requestAgentsPage(agent) : checkAgain
+                  retries ? () => tryHere() : missing ? () => requestAgentsPage(agent) : checkAgain
                 }
               >
                 {retries ? "Try again" : missing ? FR.setUp : FR.signIn}

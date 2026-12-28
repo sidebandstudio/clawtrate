@@ -12,6 +12,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
+  type EngineAgent,
   type GatewayAccount,
   type HostInfo,
   type Run,
@@ -1212,7 +1213,8 @@ describe("a bot whose subscription is used up", () => {
       return [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((each) => each[1]);
     };
     const [, juniper, marlow] = BOTS as [Bot, Bot, Bot];
-    const plain = folded();
+    // The agents' rows come with the accounts, from the same shell.
+    const plain = { ...folded(), engineAgents: SHELL.agents as unknown as EngineAgent[] };
     const signedOutRun = { message: "", kind: "not-signed-in", subscription: "codex" };
     const missingRun = { message: "", kind: "not-found" };
     expect(all(marlow, signedOutRun, plain)).toEqual(["Sign in", "Get help"]);

@@ -193,7 +193,7 @@ async function withCode() {
   return at;
 }
 
-it("#6507: a code left as the connection drops is stopped by its own reference, and never on another computer", async () => {
+it("#6507: a code left as the connection drops is stopped by its own reference, Sign in starts anew once back, and another computer gets no stop", async () => {
   const at = await withCode();
   await at.becomes({ connection: { status: "disconnected" } });
   expect(dialogs()).toBe(0);
@@ -202,6 +202,15 @@ it("#6507: a code left as the connection drops is stopped by its own reference, 
   expect(stop).toMatchObject({ type: "stopAgentSignIn", agent: "codex", away: true });
   expect(stop!.ref).toBeTruthy();
   expect(stop!.ref).toBe(start!.ref);
+  // Back on it, the failed chat offers Sign in again: a new check, then a start of its own.
+  await at.becomes({ connection: { hello: 2 } });
+  expect(buttons()).toEqual(["Sign in"]);
+  expect(at.asked).toHaveLength(3);
+  await press("Sign in");
+  await press("Sign in", 1);
+  expect(at.types().slice(3)).toEqual(["refreshAccounts", "signInAgent"]);
+  expect((at.asked[4] as { ref?: string }).ref).not.toBe(start!.ref);
+  expect(text()).toContain("AAAA");
   await act(() => shown!.unmount());
 
   const other = await withCode();
@@ -242,7 +251,7 @@ it("#6507: a bot moved after the check, or between Try again showing and its pre
   expect(at.asked).toEqual([]);
   await at.becomes({ worksOn: undefined });
   await press("Try again");
-  expect(at.asked).toEqual([{ type: "sendAgain", key: "t1", messageId: "m1" }]);
+  expect(at.asked).toMatchObject([{ type: "retryNotRun", key: "t1", runId: "run-1" }]);
 });
 
 it("#6507: an owner's sign-in of a named plan gives a Member Try again, and no check or sign-in of their own", async () => {
@@ -261,7 +270,7 @@ it("#6507: an owner's sign-in of a named plan gives a Member Try again, and no c
   expect(buttons()).toEqual(["Try again"]);
   expect(at.asked).toEqual([]);
   await press("Try again");
-  expect(at.types()).toEqual(["sendAgain"]);
+  expect(at.types()).toEqual(["retryNotRun"]);
 });
 
 it("#6507: a plan found signed out where the engine can't start its sign-in says how, or that it is signed out", async () => {
