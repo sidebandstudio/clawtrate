@@ -2,8 +2,10 @@
 // commands off, as by default, a reply that ran actions has no run line under it and nothing says
 // how many of its actions failed; the working line and a failed turn's card show all the same.
 // Turned on in Settings' Advanced section, right after Updates, the run line shows, still without a failed count, live
-// and after a reload. Every name and text is invented.
+// and after a reload. Each command's row says what it read or changed (#6643). Every name and text is
+// invented, and no command runs.
 
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openRunActions } from "./run-actions.ts";
 import { seedBot, seedTask } from "./seed.ts";
@@ -133,4 +135,84 @@ test("#3888: with Show commands off the working line still shows while a bot wor
   await expect(card).toContainText("Waxwing couldn't finish this turn");
   await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(runLines(page)).toHaveCount(0);
+});
+
+test("#6643: a command's row says what it read or changed, with the whole command in its details, wide and narrow, after a restart too, and nothing of it with Show commands off", async ({
+  page,
+}, testInfo) => {
+  let folder = "";
+  const sheet = "Read the sheet in Delivery.xlsx";
+  const commands = (): [id: string, says: RegExp, command: string, description?: string][] => [
+    ["sheet", /^Read the sheet in Delivery\.xlsx\b/, `cat -n "${folder}/Delivery.xlsx"`, sheet],
+    ["north", /^Ran cat north\/list\.md\b/, `cat -n "${folder}/north/list.md"`],
+    ["south", /^Ran cat south\/list\.md\b/, `cat -n "${folder}/south/list.md"`],
+    ["outside", /^Ran cat \/srv\/old\/list\.md\b/, "cat -n /srv/old/list.md", "Read the list"],
+    [
+      "mixed",
+      /^Ran: Delete south\/list\.md\b/,
+      `cd "${folder}" && cat north/list.md && rm -f south/list.md`,
+      "Read the list",
+    ],
+  ];
+  const engine = await startScriptEngine({
+    answer: () => [
+      ...commands().map(([id, , command, description]) => ({
+        ...({ type: "work", id, kind: "command", status: "completed", detail: "ok" } as const),
+        ...{ title: command, input: { command, ...(description && { description }) } },
+      })),
+      { type: "say", pieces: ["All checked."] },
+    ],
+  });
+  try {
+    const botId = await seedBot(engine.url, "Siskin");
+    folder = join(engine.home, "bots", botId);
+    await seedTask(engine.url, botId, "Lists");
+    await page.goto(engine.url);
+    await openTask(page, "Siskin", "Lists");
+    await send(page, "Check the lists");
+    await expect(transcript(page).getByText("All checked.", { exact: true })).toBeVisible();
+    await expect(runLines(page)).toHaveCount(0);
+    await expect(transcript(page)).not.toContainText(/list\.md|Delivery|Delete/);
+
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+    await settings.getByRole("switch", { name: "Show commands" }).click();
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+
+    // Commands in a row are one card, each a row of it (7.4).
+    const row = (id: string) =>
+      transcript(page).locator(`details[data-testid="tool-call"][data-call="${id}"]`);
+    const shown = async (when: string) => {
+      await openRunActions(page);
+      const fold = transcript(page).locator("details.card.action[data-fold]");
+      await expect(fold).toHaveAttribute("data-fold", String(commands().length));
+      if ((await fold.getAttribute("open")) === null)
+        await fold.locator(":scope > summary").click();
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const [id, says] of commands())
+          await expect(row(id).locator(":scope > summary")).toHaveAccessibleName(says);
+        const beyond = await transcript(page).evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(beyond).toBeLessThanOrEqual(0);
+        await testInfo.attach(`${when} ${width}`, {
+          ...{ body: await page.screenshot(), contentType: "image/png" },
+        });
+      }
+      const mixed = row("mixed");
+      if ((await mixed.getAttribute("open")) === null)
+        await mixed.locator(":scope > summary").click();
+      await expect(mixed).toContainText(commands().at(-1)![2]);
+      await page.setViewportSize({ width: 1440, height: 900 });
+    };
+    await shown("live");
+    await engine.drop();
+    await engine.back();
+    await page.reload();
+    await openTask(page, "Siskin", "Lists");
+    await shown("restarted");
+  } finally {
+    await engine.stop();
+  }
 });

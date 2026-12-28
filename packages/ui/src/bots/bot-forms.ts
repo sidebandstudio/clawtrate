@@ -30,6 +30,10 @@ export type BotForm = {
   picture?: PictureDraft;
   starters?: readonly string[];
   account?: string;
+  /** The subscription first setup showed beside what was typed, with none chosen. */
+  start?: string;
+  /** What `account`, or the one it showed before that went, was called. */
+  named?: string;
   model?: string;
   effort?: string | null;
   picked?: PickedModel;
@@ -86,7 +90,8 @@ const jobsOf = (value: unknown): JobDrafts | undefined =>
 
 /** The form in `value`, each part only as this app writes it. */
 function formIn(value: Record<string, unknown>, id: string): Omit<BotForm, "at"> {
-  const { name, job, request, permissions, account, model, effort, starters } = value;
+  const { name, job, request, permissions, account, start, named, model, effort } = value;
+  const { starters } = value;
   const [picked, picture, jobs] = [
     pickedOf(value.picked),
     pictureOf(value.picture),
@@ -103,6 +108,8 @@ function formIn(value: Record<string, unknown>, id: string): Omit<BotForm, "at">
     ...(picture && { picture }),
     ...(Array.isArray(starters) && starters.length > 0 && starters.every(text) && { starters }),
     ...(given(account) && { account }),
+    ...(given(start) && { start }),
+    ...(given(named) && { named }),
     ...(given(model) && { model }),
     ...(given(model) && (text(effort) || effort === null) && { effort }),
     ...(picked && { picked }),

@@ -163,13 +163,21 @@ export function macComputer(
   let driver: Driver | undefined;
   let picture: Picture | undefined;
   let active: AbortController | undefined;
+  /** Until each driver closed here is gone. */
+  let leaving: Promise<unknown> | undefined;
   // Set by a run's first action, even one that fails. A driver can start again within the run, so
   // only the end of the run clears it.
   let begun = false;
   function close() {
     active?.abort();
+    const gone = driver?.gone;
     driver?.close();
     driver = picture = undefined;
+    if (!gone) return;
+    const all: Promise<void> = Promise.all([leaving, gone]).then(() => {
+      if (leaving === all) leaving = undefined;
+    });
+    leaving = all;
   }
   return {
     close() {
@@ -177,6 +185,8 @@ export function macComputer(
       close();
     },
     async perform(action, signal, until): Promise<ComputerResult> {
+      // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
+      if (leaving) await leaving;
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
       const stop = AbortSignal.any([signal, active.signal]);

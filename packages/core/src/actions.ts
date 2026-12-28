@@ -36,6 +36,7 @@ import {
   whatOffers,
   type VerbForms,
 } from "./action-words.ts";
+import type { CommandDoes } from "./command-title.ts";
 import { pastFolder } from "./past-folder.ts";
 import { cutMiddle } from "./web-address.ts";
 import { firstWaits, insideWords } from "./who-answers.ts";
@@ -222,6 +223,25 @@ export function programOf(command: unknown): string {
   const word = words.find((w) => w && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !wrappers[w]);
   return word && /^[\w./-]+$/.test(word) ? baseName(word) : "";
 }
+
+/** What the engine says a command does (`WorkItem.does`), which its step keeps beside its command. */
+function doesOf(call: ActionCall): CommandDoes | null {
+  const does = rec(call.args.does);
+  if (!does) return null;
+  const { changes, reads, said, unclear } = does;
+  return {
+    ...(str(changes) && { changes: str(changes), ...(unclear === true && { unclear }) }),
+    ...(str(reads) && { reads: str(reads) }),
+    ...(str(said) && { said: str(said) }),
+  };
+}
+
+/**
+ * A command as its line has room for it: its program and file where it is known only to read, else
+ * from what it does on, without the folder it goes to first.
+ */
+const shownCommand = (call: ActionCall): string =>
+  doesOf(call)?.reads ?? pastFolder(str(call.args.command));
 
 /**
  * What a read's line says it got: the lines of the file's text when all of it
@@ -1588,7 +1608,7 @@ function wordsOf(call: ActionCall, kind: ActionKind, ctx: ReadingContext): Words
     case "command": {
       if (call.name === "code_execution") return three(VERBS.run, OBJECTS.code, str(a.task));
       const exit = num(d.exitCode);
-      const does = pastFolder(str(a.command));
+      const does = shownCommand(call);
       return three(VERBS.run, programOf(does) || OBJECTS.aCommand, does, {
         mono: true,
         exit: exit ? FORMS.exit(exit) : "",
@@ -2227,8 +2247,7 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   let detail = w.detail;
   let uncut: string | null = null;
   let mono = Boolean(w.mono);
-  // A line has room for little: a command's starts at what it does, not at the folder it goes to.
-  const does = info.kind === "command" ? pastFolder(str(call.args.command)) : "";
+  const does = info.kind === "command" ? shownCommand(call) : "";
   // A blocked command keeps its command line as the detail (8.4).
   if (o.outcome === "blocked" && info.kind === "command") detail = does;
   // A command past its own limit, or cut off by the run's (8.4).
@@ -2275,6 +2294,20 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     else detail = (textReason(call.text).split(/\. /)[0] ?? "").replace(/\.$/, "");
   }
   let exit = o.outcome === "done" ? (w.exit ?? "") : "";
+  const known = info.kind === "command" && !ctx.quiet ? doesOf(call) : null;
+  if (known?.changes) {
+    // What it deletes, moves or writes over stands in every state, beside the reason of a failure.
+    if (mono && detail === does && !known.unclear) detail = "";
+    verb = `${verb.replace(/:$/u, "")}:`;
+    object = known.changes;
+  } else if (known?.said && (pair === w.done || o.outcome === "running")) {
+    // The bot's words alone, then the file where they don't name it as it is.
+    const file = known.reads?.replace(/^\S+ /u, "") ?? "";
+    // Its first word stands where any row has its verb, unless it is too long for that.
+    const [, first = "", rest = ""] = /^(\S{1,24})(?:\s+([\s\S]*))?$/u.exec(known.said) ?? [];
+    [verb, object] = first ? [first, rest] : ["", known.said];
+    detail = known.said.includes(file) ? "" : file;
+  }
   if (ctx.quiet) {
     // Plain words only: no command line, no program name, no exit code (7.11).
     // A blocked command has no object ("Blocked by policy"): none is added (7.11).
@@ -2303,7 +2336,9 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   const running = (
     ctx.quiet && info.kind === "command" && call.name !== "code_execution"
       ? [runningPair[0], OBJECTS.aCommand]
-      : runningPair
+      : known?.changes
+        ? [`${runningPair[0]}:`, known.changes]
+        : runningPair
   )
     .filter(Boolean)
     .join(" ");
@@ -2488,8 +2523,11 @@ function foldObjects(kind: ActionKind, calls: ActionCall[], lines: ActionLine[])
       );
   }
   if (kind === "command") {
-    const does = calls.map((c) => pastFolder(str(c.args.command)));
-    const programs = [...new Set(does.map((each) => programOf(each) || OBJECTS.aCommand))];
+    const changes = calls.map((c) => doesOf(c)?.changes);
+    const does = calls.map((c, at) => changes[at] ?? shownCommand(c));
+    const programs = [
+      ...new Set(does.map((each, at) => changes[at] ?? (programOf(each) || OBJECTS.aCommand))),
+    ];
     return programs.length === 1 ? does.at(-1)! : programs.join(", ");
   }
   if (kind === "memory")
@@ -2589,7 +2627,7 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   ].join(" · ");
   const danger = counts.some(([p]) => p === "failed" || p === "notRun");
   const busy = waiting !== null || live !== null;
-  const phrase = (l: ActionLine) => `${lower(l.verb)}${l.object ? ` ${l.object}` : ""}`;
+  const phrase = (l: ActionLine) => [lower(l.verb), l.object].filter(Boolean).join(" ");
 
   let detail: string;
   let tone: FoldLine["tone"] = null;
@@ -2850,7 +2888,7 @@ const ARG_KEYS: Record<string, true> = Object.fromEntries(
     "id requestId to channelId guildId userId name query pattern messageId action request " +
     "mobileAction confirmed job jobId plan markdown objective status label task agentId ids " +
     "target sessionKey sessionId message channel conversationRef questions prompt text count " +
-    "maxResults from lines limit timeoutSeconds pages extractMode maxChars coordinate edits content " +
+    "maxResults does from lines limit timeoutSeconds pages extractMode maxChars coordinate edits content " +
     "visible"
   )
     .split(" ")
@@ -3008,7 +3046,7 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       // Nor is it where the card's line shows it already, whole once opened (rule 16).
       if (!ctx.quiet) {
         const shown = lineOf(given, ctx);
-        const whole = pastFolder(str(a.command)) === str(a.command);
+        const whole = !doesOf(call) && pastFolder(str(a.command)) === str(a.command);
         if (!whole || (shown.command ?? shown.detail) !== (a.command ?? a.task))
           add(LABELS.command, a.command ?? a.task, true);
       }

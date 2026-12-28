@@ -106,6 +106,21 @@
 .app-card-head .button {
   flex: none;
 }
+.app-card[data-beside] {
+  --app-tile: 20px;
+  font-size: var(--text-sm);
+  width: fit-content;
+  max-width: 100%;
+  color: var(--text-muted);
+}
+.app-card[data-beside] .app-card-head {
+  min-height: 0;
+  padding: 6px 10px;
+  gap: 8px;
+}
+.app-card-page[hidden] {
+  display: none;
+}
 .app-card-page {
   display: grid;
   border-top: 1px solid var(--border);

@@ -26,6 +26,9 @@ const clock = (ms: number) =>
     minute: "2-digit",
   }).format(ms);
 
+/** Where a run is named: that a person's Run now started it, or tried to. */
+export const STARTED_BY_HAND = "Started by hand";
+
 /** How a run went, in a few words, and the tone it takes; once it went well, `reply` if given. */
 export function outcomeOf(
   run: RoutineRun,
@@ -160,7 +163,7 @@ export function History({
                     type="button"
                     className="r-log"
                     data-testid="history-row"
-                    aria-label={`${run.name}, ${owner.name}, ${label}, ${outcome.text}`}
+                    aria-label={`${run.name}, ${owner.name}, ${label}${run.manual ? `, ${STARTED_BY_HAND}` : ""}, ${outcome.text}`}
                     onClick={() => onOpen(run)}
                   >
                     <Avatar bot={owner} />
@@ -179,7 +182,8 @@ export function History({
                         {run.name}
                       </span>
                       <span className="r-row-line">
-                        {owner.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
+                        {owner.name} · {run.manual && `${STARTED_BY_HAND} · `}
+                        <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>
                     </span>
                     <time dateTime={new Date(at).toISOString()}>{time}</time>

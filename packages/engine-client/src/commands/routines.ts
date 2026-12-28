@@ -121,6 +121,8 @@ interface CheckInRun {
   status: string;
   reason: string | null;
   turn: Turn;
+  /** A person's Run now started it, or tried to; absent also from an engine before it said so. */
+  manual?: true;
 }
 /** A run as `checkins.runs` gives it: with its check-in's bot and name. */
 type HistoryRun = CheckInRun & { botId: string; name: string };
@@ -230,7 +232,7 @@ const TEAM_CHANGES: ReadonlySet<string> = new Set<RoutineTeamChange["kind"]>([
   ...(["removed", "goal", "route", "lead", "joined", "left", "job"] as const),
 ]);
 
-/** `checkin.teamRecovery`, as the engine answers it: null for a routine that isn't held. */
+/** `checkin.teamRecovery` and `checkin.nextTeam`, as the engine answers them: null for a routine that isn't held. */
 interface TeamCheck {
   hold: "team" | "team-lost" | null;
   reason: string | null;
@@ -348,7 +350,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     outputTokens: null,
     totalTokens: null,
     sessionKey: run.taskId,
-    manual: false,
+    manual: run.manual === true,
     ...(state === undefined ? {} : { turn: state }),
     ...(run.turnId === null ? {} : { turnId: run.turnId }),
     ...waitOf(run.turn),
@@ -715,7 +717,7 @@ export const ROUTINE_COMMANDS = {
   async readRoutineTeam(command, { client }) {
     return teamCheckOf(
       await client
-        .read("checkin.teamRecovery", { checkInId: command.id })
+        .read(command.next ? "checkin.nextTeam" : "checkin.teamRecovery", { checkInId: command.id })
         .catch((error: unknown) => {
           if (error instanceof EngineRefusal && error.reason === "unknown read") return undefined;
           throw error;

@@ -41,5 +41,5 @@
           - paragraph: Sign in
           - paragraph: With your ChatGPT account, in your browser.
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

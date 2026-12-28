@@ -14,7 +14,7 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
-import { outcomeOf } from "./History.tsx";
+import { STARTED_BY_HAND, outcomeOf } from "./History.tsx";
 import { useKeyedRead } from "./read.ts";
 import {
   frequent,
@@ -188,7 +188,8 @@ export function Calendar({
     .map((each) => `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitingSessionKey}`)
     .join(",");
   const bridge = useBridge();
-  const { workMachines } = useClawtrateState();
+  const { connection, workMachines } = useClawtrateState();
+  const engine = connection.engine === true;
   // Read again for other dates, another engine's routines or bot, or as routines run and
   // their runs end or wait for an answer.
   const readKey = `${gateway}:${botId ?? ""}:${from}:${to}:${revision}`;
@@ -235,7 +236,7 @@ export function Calendar({
       if (waitingSince(routine, ownerOf(bots, routine.botId), now) !== null)
         add({ key: `next:${routine.id}:${due}`, routine, at: due, running: false, waits: true });
     if (frequent(routine)) continue;
-    for (const at of occurrences(routine, Math.max(from, now), to))
+    for (const at of occurrences(routine, Math.max(from, now), to, engine))
       add({ key: `next:${routine.id}:${at}`, routine, at, running: false });
   }
   chips.sort((a, b) => a.at - b.at || a.routine.name.localeCompare(b.routine.name));
@@ -247,7 +248,7 @@ export function Calendar({
       (each) =>
         frequent(each) &&
         addDays(day, 1) > now &&
-        hasOccurrence(each, Math.max(day, now), addDays(day, 1)),
+        hasOccurrence(each, Math.max(day, now), addDays(day, 1), engine),
     );
   const headId = useId();
 
@@ -421,9 +422,11 @@ export function Calendar({
                   const bot = ownerOf(bots, chip.routine.botId);
                   const { run } = chip;
                   const outcome = run && outcomeOf(run, awayWait(workMachines, run));
+                  const went =
+                    outcome && `${run.manual ? `${STARTED_BY_HAND} · ` : ""}${outcome.text}`;
                   const time = timeName(chip.at);
                   const waits = chip.waits ? `, waits for ${bot.name}'s folder` : "";
-                  const state = outcome ? `, ${outcome.text}` : chip.running ? ", running" : "";
+                  const state = went ? `, ${went}` : chip.running ? ", running" : "";
                   const later =
                     !run && !chip.running && mayStagger(chip.routine)
                       ? ", may start up to 5 minutes later"
@@ -438,7 +441,7 @@ export function Calendar({
                         data-waits={chip.waits}
                         data-minute={wallMinutes(chip.at, viewer)}
                         aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${time}${state}${waits}`}
-                        title={outcome ? `${time}, ${outcome.text}` : `${time}${later}${waits}`}
+                        title={went ? `${time}, ${went}` : `${time}${later}${waits}`}
                         onClick={() => (run ? onOpenRun(run) : onOpen(chip.routine.id))}
                       >
                         <time className="r-event-time" dateTime={new Date(chip.at).toISOString()}>
@@ -452,7 +455,11 @@ export function Calendar({
                           // How it went goes under its name, whole, at every width.
                           <span className="r-event-text">
                             <strong>{chip.routine.name}</strong>
-                            <small data-tone={outcome.tone}>{outcome.text}</small>
+                            <small data-tone={outcome.tone}>
+                              {/* In its own tone: only how it went is red. */}
+                              {run?.manual && <span className="r-faint">{STARTED_BY_HAND} · </span>}
+                              {outcome.text}
+                            </small>
                           </span>
                         ) : (
                           <>
