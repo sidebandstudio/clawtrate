@@ -607,11 +607,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ];
           const key = (id: string) => `agent:${id}:beans`;
           fixture.setState((state) => {
-            const [bot] = state.bots;
+            // None is the gateway's own, which Search leaves out: an engine has no such bot.
+            const bot = { ...state.bots[0]!, name: "Reed", isDefault: false };
             const task = state.tasksByBot.otto!.find((each) => !each.isMain);
             return {
               ...state,
-              bots: [...state.bots, ...names.map((each) => ({ ...bot!, name: "Reed", ...each }))],
+              bots: [...state.bots, ...names.map((each) => ({ ...bot, ...each }))],
               tasksByBot: {
                 ...state.tasksByBot,
                 ...Object.fromEntries(
@@ -649,12 +650,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const row = rows.filter({ hasText: label });
           await expect(row).toHaveCount(1);
           await expect(row).toHaveAccessibleName(new RegExp(label));
-          // Nothing of the label is cut: its line shows it whole.
-          const whole = await row.evaluate((each) =>
-            [...each.querySelectorAll(".s-meta, .s-second")].every(
-              (line) => line.scrollWidth <= line.clientWidth,
-            ),
-          );
+          // The label is drawn whole; past the row, the time is cut before it.
+          const whole = await row.evaluate((each, label) => {
+            const walker = document.createTreeWalker(each, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+              const node = walker.currentNode;
+              if (!node.textContent?.includes(label)) continue;
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              const line = node.parentElement!.getBoundingClientRect();
+              return range.getBoundingClientRect().right <= line.right + 0.01;
+            }
+            return false;
+          }, label);
           expect(whole).toBe(true);
         }
       }
