@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import {
+  APP_NAME_MAX_CHARS,
+  APP_TEXT_MAX_CHARS,
+  appOpsOf,
+  enforceState,
+  initialState,
+  MAX_APP_OPS,
+  parseBridgeCommand,
+  type AppSummary,
+} from "../src/index.ts";
+
+const stamp = { gatewayId: "g", target: 1 };
+const add = { op: "add", id: "r1", collection: "sets", values: { reps: 8 } };
+
+describe("apps", () => {
+  it("#6634: the bridge takes a write of records whole, and refuses one of another shape", () => {
+    const ops = [
+      { ...add, values: { exercise: "Squat", reps: 8, kg: 82.5, warmup: false, note: null } },
+      { op: "update", id: "r2", set: { reps: 6 }, was: { reps: 5 } },
+      { op: "remove", id: "r3", revision: 4 },
+    ];
+    const write = { type: "writeApp", appId: "app-1", writeId: "w1", ops, stamp };
+    expect(parseBridgeCommand(write)).toEqual(write);
+    const full = Array.from({ length: MAX_APP_OPS }, (_, n) => ({ ...add, id: `r${n}` }));
+    expect(appOpsOf(full)).toEqual(full);
+    const refused: unknown[] = [
+      [],
+      [...full, { ...add, id: "extra" }],
+      [{ ...add, op: "drop" }],
+      [{ ...add, id: "" }],
+      [{ ...add, id: "a\nb" }],
+      [{ ...add, collection: "Sets" }],
+      [{ ...add, values: null }],
+      [{ ...add, values: { reps: Number.NaN } }],
+      [{ ...add, values: { reps: { nested: 1 } } }],
+      [{ ...add, values: { createdAt: 1 } }],
+      [{ ...add, values: { id: "x" } }],
+      [{ ...add, values: { note: "n".repeat(APP_TEXT_MAX_CHARS + 1) } }],
+      [
+        {
+          ...add,
+          values: Object.fromEntries("abcdef".split("").map((k) => [k, "é".repeat(4000)])),
+        },
+      ],
+      [{ op: "update", id: "r1", set: { reps: 1 } }],
+      [{ op: "remove", id: "r1" }],
+      "ops",
+    ];
+    for (const each of refused) expect(() => parseBridgeCommand({ ...write, ops: each })).toThrow();
+  });
+
+  it("#6634: a write keeps nothing beside what a change has", () => {
+    expect(appOpsOf([{ ...add, appId: "another", by: "me" }])).toEqual([add]);
+  });
+
+  it("#6634: the bridge refuses an icon, a colour and a level that there are none of", () => {
+    const rename = { type: "renameApp", appId: "a", name: "Gym", icon: "dumbbell", tint: "blue" };
+    expect(parseBridgeCommand({ ...rename, stamp })).toEqual({ ...rename, stamp });
+    expect(() => parseBridgeCommand({ ...rename, icon: "skull", stamp })).toThrow();
+    expect(() => parseBridgeCommand({ ...rename, tint: "black", stamp })).toThrow();
+    const access = { type: "setAppAccess", appId: "a", botId: "pip", level: "owner", stamp };
+    expect(() => parseBridgeCommand(access)).toThrow();
+  });
+
+  it("#6634: an app with the longest name is kept whole in the state", () => {
+    const app: AppSummary = {
+      ...{ id: "app-1", botId: "pip", icon: "dumbbell", tint: "blue", saved: true, taskId: null },
+      name: '"\\\n\u0001'.repeat(APP_NAME_MAX_CHARS).slice(0, APP_NAME_MAX_CHARS),
+      ...{ pinnedAt: null, openedAt: 5, version: 2, proposed: 3, changed: 40, updatedAt: 6 },
+    };
+    expect(enforceState({ ...initialState, apps: [app] }).apps).toEqual([app]);
+  });
+});

@@ -529,6 +529,19 @@ export const PROJECT: Record<string, Projector> = {
     };
     return { ...record, messages: [...record.messages, message].sort(byOrdinal) };
   },
+  "file.app"(record, { payload: { fileId, app } }) {
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.file !== null && message.file.id === fileId,
+        (message) => {
+          const { app: _, ...file } = message.file!;
+          return { ...message, file: typeof app === "string" ? { ...file, app } : file };
+        },
+      ),
+    };
+  },
   /** A page of an imported chat: finished turns, their messages and work items, as stored. */
   "import.messages"(record, event) {
     const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;

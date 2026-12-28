@@ -15,10 +15,10 @@ const env = globalThis;
 const HostEvent = env.Event;
 const send = env.postMessage.bind(env);
 const soon = env.queueMicrotask.bind(env);
-const { source, width, height, reduced } = env.pageInput;
+const { source, width, height, reduced, app: asApp } = env.pageInput;
 // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
 // together, each entry exactly a key and a value of text. Anything else is null. It is written the
-// same in worker.js, display.js and packages/ui/src/work/page-values.ts, and
+// same in worker.js, display.js and packages/core/src/apps.ts, and
 // packages/ui/test/page-values.test.ts holds the three to one table of cases.
 const pageValuesOf = (pairs) => {
   if (!Array.isArray(pairs) || pairs.length > 1000) return null;
@@ -180,6 +180,7 @@ const ids = new WeakMap();
 let serial = 0;
 let nodes = new Map();
 let pending = false;
+const edits = new WeakMap();
 let inlineSeen = false;
 const nodeId = (node) => {
   if (!ids.has(node)) ids.set(node, ++serial);
@@ -275,7 +276,7 @@ function draw() {
     const attrs = Array.from(node.attributes, (a) => [a.name, a.value]);
     const fields =
       node.localName === "input" || node.localName === "textarea" || node.localName === "select"
-        ? [node.value, !!node.checked]
+        ? [node.value, !!node.checked, edits.get(node) ?? 0]
         : null;
     return [
       id,
@@ -541,6 +542,132 @@ Object.assign(env, {
   confirm: () => false,
   prompt: () => null,
 });
+// Only a page the host opened as an app has `app` (#6634): its records as the host tells them, and
+// changes of them, each a promise settled by the host's answer. Which app it is, the page is never
+// told; the host knows.
+let told = () => {};
+if (asApp) {
+  const listeners = new Set();
+  const collections = new Map();
+  const waiting = new Map();
+  let loading = true;
+  let connected = asApp.connected;
+  let asked = 0;
+  // Every view is made anew after a change and only then, so React sees one as one.
+  let view = null;
+  const changed = () => {
+    view = null;
+    for (const listener of Array.from(listeners)) listener();
+    invalidate();
+  };
+  const listen = (listener) => {
+    if (typeof listener !== "function") throw new TypeError("The listener must be a function.");
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  };
+  const write = (op) => {
+    const n = ++asked;
+    const answer = new Promise((resolve, reject) => waiting.set(n, { resolve, reject }));
+    try {
+      send({ appWrite: { n, ops: [op] } });
+    } catch {
+      waiting.delete(n);
+      return Promise.reject(
+        new TypeError("A record holds only text, numbers, true, false and null."),
+      );
+    }
+    return answer;
+  };
+  const itemsOf = (key) => {
+    const collection = collections.get(key);
+    if (!collection) return [];
+    return (collection.items ??= Array.from(collection.records.values()).sort(
+      (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1),
+    ));
+  };
+  const put = ({ id, collection: key, values, createdAt, updatedAt, by }) => {
+    const collection = collections.get(key) ?? { records: new Map(), items: null };
+    collections.set(key, collection);
+    collection.records.set(id, Object.freeze({ ...values, id, createdAt, updatedAt, by }));
+    collection.items = null;
+  };
+  const drop = (id) => {
+    for (const collection of collections.values())
+      if (collection.records.delete(id)) collection.items = null;
+  };
+  const actions = new Map();
+  const actionsOf = (key) => {
+    if (!actions.has(key))
+      actions.set(key, {
+        add: async (values) => {
+          const [id] = await write({ op: "add", collection: key, values });
+          return collections.get(key)?.records.get(id) ?? null;
+        },
+        update: async (entry, set) => {
+          const id = typeof entry === "string" ? entry : entry.id;
+          const op = { op: "update", id, set };
+          if (typeof entry !== "string")
+            op.seen = Object.fromEntries(Object.keys(set).map((key) => [key, entry[key] ?? null]));
+          await write(op);
+          return collections.get(key)?.records.get(id) ?? null;
+        },
+        remove: async (id) => void (await write({ op: "remove", id })),
+        subscribe: listen,
+      });
+    return actions.get(key);
+  };
+  const app = {
+    records: (key) => ({
+      ...actionsOf(key),
+      get items() {
+        return itemsOf(key);
+      },
+      get loading() {
+        return loading;
+      },
+    }),
+    get loading() {
+      return loading;
+    },
+    get connected() {
+      return connected;
+    },
+    subscribe: listen,
+  };
+  // The page's own `const app` still wins over it.
+  Object.defineProperty(env, "app", { value: app, configurable: true, writable: true });
+  // For the hooks of `clawtrate/app` (react.js): the same records as they are at one moment.
+  env.pageApp = {
+    subscribe: listen,
+    view: () => (view ??= { loading, connected, records: new Map() }),
+    records(key) {
+      const { records } = this.view();
+      if (!records.has(key)) records.set(key, { ...actionsOf(key), items: itemsOf(key), loading });
+      return records.get(key);
+    },
+  };
+  told = (data) => {
+    if ("appConnected" in data) {
+      connected = data.appConnected === true;
+      changed();
+    }
+    if (data.appRecords) {
+      const { reset, changed: news, removed, loading: more } = data.appRecords;
+      if (reset) collections.clear();
+      for (const record of news) put(record);
+      for (const id of removed) drop(id);
+      loading = more === true;
+      changed();
+    }
+    if (data.appReply) {
+      const { n, ids, error } = data.appReply;
+      const write = waiting.get(n);
+      waiting.delete(n);
+      if (error === undefined) write?.resolve(ids);
+      else write?.reject(new Error(error));
+    }
+  };
+}
 // The display watches the drawn elements with the browser's own observers and sends what they
 // report, so a page learns what the person can see and how big each element is drawn.
 const rectOf = ([x, y, width, height]) => ({
@@ -907,6 +1034,7 @@ env.addEventListener("message", ({ data }) => {
     send({ pong: true });
     return;
   }
+  if (data.appRecords || data.appReply || "appConnected" in data) return told(data);
   if (data.boxes) {
     frames = new Map(
       data.boxes.map(([id, x, y, width, height, hit, layer]) => [
@@ -948,14 +1076,19 @@ env.addEventListener("message", ({ data }) => {
     lose(pointer);
   };
   if (!node) return lift();
+  // A keyup can still carry the value that the page cleared on keydown.
+  if (data.value !== undefined && node.localName !== "select" && data.edit !== edits.get(node))
+    userEdit(node, "value", data.value);
+  if (data.edit !== undefined) edits.set(node, data.edit);
   if (Array.isArray(data.scroll)) scrolled.set(node, data.scroll);
   if (data.type === "focusin") active = node;
   if (data.type === "focusout" && active === node) active = null;
-  if (data.value !== undefined && node.localName !== "select") userEdit(node, "value", data.value);
   if (data.checked !== undefined) {
     if (node.type === "radio" && data.checked && node.name)
       for (const other of document.querySelectorAll('input[type="radio"]')) {
-        if (other !== node && other.name === node.name) userEdit(other, "checked", false);
+        if (other === node || other.name !== node.name) continue;
+        if (data.edit !== undefined) edits.set(other, data.edit);
+        userEdit(other, "checked", false);
       }
     userEdit(node, "checked", data.checked);
   }

@@ -24,6 +24,16 @@ const SCANNED = [
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
+  "packages/core/src/app-session.ts:createAppSession>listeners":
+    "one per subscriber until it unsubscribes or the app closes",
+  "packages/core/src/app-session.ts:createAppSession>frames":
+    "one per open frame until it or the app closes",
+  "packages/core/src/app-session.ts:createAppSession>records":
+    "one app's records, at most MAX_APP_RECORDS on the engine, cleared on close",
+  "packages/core/src/app-session.ts:createAppSession>recent":
+    "at most MOST_WRITES times in the last WRITES_WITHIN_MS",
+  "packages/core/src/apps.ts:APP_ICONS": "static, the icons an app may have",
+  "packages/core/src/apps.ts:TAKEN": "static, the field names reserved for the record",
   // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
   "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
