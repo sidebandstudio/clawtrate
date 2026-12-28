@@ -429,7 +429,7 @@ test.describe("bot teams, one size", () => {
     await expect(settings.getByText("No bot teams")).toHaveCount(0);
     await expect(settings.getByTestId("new-team")).toHaveCount(0);
     await changes(page, "keeps-none");
-    await expect(settings.locator("#b-section-title")).toHaveText("Usage");
+    await expect(settings.locator("#b-section-title")).toHaveText("General");
   });
 
   test("#4322: by keyboard a team is changed to a Team chat, which says what becomes of the chat it has", async ({
