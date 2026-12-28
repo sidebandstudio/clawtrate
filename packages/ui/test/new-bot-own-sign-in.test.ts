@@ -112,6 +112,31 @@ const stateOf = (
 /** New bot opened again on what it kept. */
 const reopen = (state: ClawtrateState) => open(state, { kept: true });
 
+/** First setup as the app started again draws it: from fresh modules, with only what is on the disk. */
+async function restart(state: ClawtrateState, first = true) {
+  await act(async () => drawn.splice(0).forEach((tree) => tree.unmount()));
+  vi.resetModules();
+  const [bridge, screen] = await Promise.all([
+    import("../src/bridge.tsx"),
+    import("../src/bots/NewBot.tsx"),
+  ]);
+  return open(state, { first, kept: true, app: { ...bridge, ...screen } });
+}
+
+/** The browser's storage, empty, which outlives a restart. */
+function disk() {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+    key: (at: number) => [...kept.keys()][at] ?? null,
+    get length() {
+      return kept.size;
+    },
+  });
+}
+
 /** The dialog on its Runs on step, or first setup, over a state a check can change. */
 async function open(
   start: ClawtrateState,
@@ -119,7 +144,13 @@ async function open(
     first = false,
     draft = {},
     kept = false,
-  }: { first?: boolean; draft?: object; kept?: boolean } = {},
+    app = { BridgeProvider, NewBot },
+  }: {
+    first?: boolean;
+    draft?: object;
+    kept?: boolean;
+    app?: { BridgeProvider: typeof BridgeProvider; NewBot: typeof NewBot };
+  } = {},
 ) {
   let state = start;
   const sent: BridgeCommand[] = [];
@@ -142,9 +173,9 @@ async function open(
       step: "account",
     });
   const shown = () =>
-    createElement(BridgeProvider, {
+    createElement(app.BridgeProvider, {
       bridge,
-      children: createElement(NewBot, {
+      children: createElement(app.NewBot, {
         ...{ state, first, canSetUp: true, onClose, onCreated: () => {} },
       }),
     });
@@ -575,6 +606,85 @@ describe("a choice is never changed for the person", () => {
     await dialog.now(start);
     expect(dialog.chosen()).not.toEqual([DEFAULT]);
     expect(recall<{ draft: { account: string } }>("new-bot")?.draft.account).toBe(WORK);
+  });
+});
+
+describe("first setup's subscription, shown and never pressed, after the app starts again", () => {
+  beforeEach(disk);
+  /** First setup showing Work, with a job typed. */
+  const typed = async () => {
+    const dialog = await open(stateOf(both("missing", "ready")), { first: true });
+    expect(dialog.chosen()).toEqual([WORK]);
+    await dialog.type("b-job", "Plans trips.");
+    return dialog;
+  };
+
+  it("#6485: it stays when a plan listed before it has signed in, and the bot is made there", async () => {
+    await typed();
+    // Twice: what a start only read is still there for the next.
+    await restart(stateOf(both("ok", "ready")));
+    const again = await restart(stateOf(both("ok", "ready")));
+    expect(again.chosen()).toEqual([WORK]);
+    expect(again.value("b-job")).toBe("Plans trips.");
+    await again.press(again.create());
+    expect(again.creates()).toMatchObject([{ account: WORK, job: "Plans trips." }]);
+  });
+
+  it("#6485: once it was removed, nothing is chosen, the typed words stay and Create waits for a choice", async () => {
+    await typed();
+    const again = await restart(stateOf([row(DEFAULT), row("claude:claude")]));
+    expect(again.chosen()).toEqual([]);
+    expect(again.create().props.disabled).toBe(true);
+    expect(again.text()).toContain(gone("Codex · Work"));
+    expect(again.value("b-job")).toBe("Plans trips.");
+    await again.press(again.create());
+    expect(again.creates()).toEqual([]);
+    await again.choose("claude:claude");
+    await again.press(again.create());
+    expect(again.creates()).toMatchObject([{ account: "claude:claude", job: "Plans trips." }]);
+  });
+
+  it("#6485: signed out since, it stays chosen and holds Create beside a plan that is signed in", async () => {
+    await typed();
+    const again = await restart(stateOf(both("ok", "not-signed-in")));
+    expect(again.chosen()).toEqual([WORK]);
+    expect(again.create().props.disabled).toBe(true);
+    expect(again.text()).toContain("Codex · Work isn't signed in on this Mac");
+    await again.press(again.create());
+    expect(again.creates()).toEqual([]);
+  });
+
+  it("#6485: it is kept too when the words were typed before it was first shown, and by the name it had last", async () => {
+    const dialog = await open(stateOf(both("missing", "not-signed-in")), { first: true });
+    expect(dialog.chosen()).toEqual([]);
+    await dialog.type("b-job", "Plans trips.");
+    await dialog.now(stateOf(both("missing", "ready")));
+    expect(dialog.chosen()).toEqual([WORK]);
+    const studio = { label: "Studio", title: "Studio" };
+    await dialog.now(stateOf(both("missing", "ready", studio)));
+    expect((await restart(stateOf(both("ok", "ready", studio)))).chosen()).toEqual([WORK]);
+    const again = await restart(stateOf([row(DEFAULT)]));
+    expect(again.chosen()).toEqual([]);
+    expect(again.create().props.disabled).toBe(true);
+    expect(again.text()).toContain(gone("Codex · Studio"));
+  });
+
+  it("#6485: it comes back with the words when the engine answers only after first setup opened", async () => {
+    await typed();
+    const now = stateOf(both("ok", "ready"));
+    const again = await restart({ ...now, connection: { ...now.connection, gatewayId: null } });
+    await again.now(now);
+    expect(again.value("b-job")).toBe("Plans trips.");
+    expect(again.chosen()).toEqual([WORK]);
+  });
+
+  it("#6485: with nothing typed or chosen, first setup goes by the default again", async () => {
+    const dialog = await open(stateOf(both("missing", "ready")), { first: true });
+    expect(dialog.chosen()).toEqual([WORK]);
+    const again = await restart(stateOf(both("ok", "ready")));
+    expect(again.chosen()).toEqual([DEFAULT]);
+    await again.press(again.create());
+    expect(again.creates()).toMatchObject([{ account: DEFAULT }]);
   });
 });
 

@@ -790,6 +790,7 @@ export function NewBot({
     const own = { id, name, job, jobs, request, picked, picture, ...choiceOf(back) };
     setDraftState({ ...freshDraft(homeId), ...own, named: back.named });
     setSignedIn(account);
+    setStartShown(back.start ?? null);
     setTicked(back.starters ?? []);
     if (picked?.provider !== "opencode" || account === null) return;
     const { model, effort, shown } = picked;
@@ -875,6 +876,16 @@ export function NewBot({
   const called = nameAt(first ? (signedIn ?? startShown) : draft.account);
   if (ready && !held && !preparing && called !== undefined && called !== draft.named)
     setDraftState((was) => ({ ...was, named: called }));
+  // Kept beside the person's words also when it was first shown, or renamed, after they were typed.
+  const keepsStart = first && !held && !preparing && madeFirst === null && !isBlank(draft);
+  useEffect(() => {
+    const kept = recall<FirstDraft>(firstDraft(openedOn));
+    if (!keepsStart || ((kept?.start ?? null) === startShown && kept?.named === draft.named))
+      return;
+    keepFirstDraft(draft, signedIn);
+    // As the one shown, or its name, changes: what is typed is kept as it is typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keepsStart, startShown, draft.named, openedOn]);
   // A first setup that lost the connection: after a while, Try again.
   const waitingForEngine =
     first &&
