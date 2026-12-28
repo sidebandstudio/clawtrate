@@ -42,7 +42,20 @@ import { appsIn, isAppList, LISTS, withWorkoutsTask } from "./app-lists.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
 import { exchanged } from "./engine-task.ts";
 
-const SCENES = ["none", "filled", "empty", "offline", "unsaved", "chat", ...LISTS] as const;
+const SCENES = [
+  "none",
+  "filled",
+  "empty",
+  "offline",
+  "unsaved",
+  "chat",
+  "loading",
+  "failed",
+  "removed",
+  "refused",
+  "held",
+  ...LISTS,
+] as const;
 export type AppsScene = (typeof SCENES)[number];
 export const isAppsScene = (value: string | null): value is AppsScene =>
   SCENES.some((scene) => scene === value);
@@ -60,8 +73,7 @@ interface Kept {
 }
 const kept = new Map<string, Kept>();
 const removed = new Map<string, RemovedApp>();
-let dropAfterRead = false;
-let failing = false;
+let sceneNow: AppsScene;
 let pagesSaved = 0;
 
 const summary = (
@@ -88,8 +100,7 @@ const keep = (
   });
 
 export function appsScene(scene: AppsScene, state: ClawtrateState, now: number): ClawtrateState {
-  dropAfterRead = scene === "offline";
-  failing = scene === "failing";
+  sceneNow = scene;
   const filled = scene !== "empty" && scene !== "chat";
   const workouts = { source: workoutsHtml(now), collections: WORKOUT_COLLECTIONS };
   keep("app-workouts", workouts, filled ? workoutRecords(now) : []);
@@ -131,7 +142,7 @@ export function appsScene(scene: AppsScene, state: ClawtrateState, now: number):
               now,
             ),
           ];
-  if (scene === "unsaved") {
+  if (scene === "unsaved" || scene === "held" || scene === "refused") {
     const op: AppOp = {
       ...{ op: "add", id: "sets-waiting", collection: "sets" },
       values: {
@@ -140,8 +151,12 @@ export function appsScene(scene: AppsScene, state: ClawtrateState, now: number):
       },
     };
     localStorage.setItem(
-      `clawtrate.app-writes.${state.connection.gatewayId}.app-workouts`,
-      JSON.stringify([{ id: "write-waiting", change: { ops: [op] }, refused: null }]),
+      `clawtrate.app-writes.${state.connection.gatewayId}.app-workouts:write-waiting`,
+      JSON.stringify({
+        id: "write-waiting",
+        change: { ops: [op] },
+        refused: scene === "refused" ? "This set changed on another device." : null,
+      }),
     );
   }
   return {
@@ -264,7 +279,11 @@ function answer(
   if (!here()) return new Error("Not connected.");
   if (!app) return new Error("This app isn’t here any more.");
   const listed = apps.find(({ id }) => id === appId);
-  if (failing && !["openedApp", "writeApp"].includes(command.type) && !/^read/.test(command.type))
+  if (
+    sceneNow === "failing" &&
+    !["openedApp", "writeApp"].includes(command.type) &&
+    !/^read/.test(command.type)
+  )
     return new Error("The engine didn't take it.");
   switch (command.type) {
     case "saveApp":
@@ -320,6 +339,11 @@ function answer(
         ...(app.values && { values: app.values }),
       } satisfies AppDetail);
     case "readAppSource":
+      if (sceneNow === "loading") return new Promise(() => {});
+      if (sceneNow === "failed") {
+        sceneNow = "filled";
+        return new Error("Couldn’t read the app.");
+      }
       return Promise.resolve({
         ...{ n: command.n ?? 1, source: app.source, collections: app.collections },
       } satisfies AppSource);
@@ -336,8 +360,10 @@ function answer(
     case "readAppChanges": {
       const ids = [...new Set(app.changes.slice(command.after))];
       const records = ids.flatMap((id) => app.records.get(id) ?? []);
-      if (dropAfterRead) setTimeout(() => set(connected(false, state())));
-      dropAfterRead = false;
+      if (sceneNow === "offline" || sceneNow === "held")
+        setTimeout(() => set(connected(false, state())));
+      if (sceneNow === "removed") setTimeout(() => put(apps.filter((each) => each !== listed)));
+      if (sceneNow !== "failing") sceneNow = "filled";
       return Promise.resolve({
         records,
         removed: ids.filter((id) => !app.records.has(id)),

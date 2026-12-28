@@ -3,6 +3,7 @@
 // is gone, so going back to one draws it at once, and one with an entry that isn't in always does.
 import {
   createAppSession,
+  MAX_APP_WRITES,
   type AppLink,
   type AppSession,
   type AppSource,
@@ -28,31 +29,48 @@ export interface OpenApp {
 const open = new Map<string, OpenApp>();
 let made = 0;
 
-/**
- * What isn't in yet, kept as a draft is: on this device, past a restart. shortcut: two browser tabs
- * on one app keep one list, the last to write it; give each its own if the app gets more windows.
- */
-const keptAt = (id: string) => `clawtrate.app-writes.${id}`;
-const unsaved = new Map<string, string>();
-const storeOf = (id: string) => ({
-  read(): string | null {
-    try {
-      return unsaved.get(id) ?? storage().getItem(keptAt(id));
-    } catch {
-      return null;
-    }
-  },
-  write(kept: string | null) {
-    if (kept === null) unsaved.delete(id);
-    else unsaved.set(id, kept);
-    try {
-      if (kept === null) storage().removeItem(keptAt(id));
-      else storage().setItem(keptAt(id), kept);
-    } catch {
-      // Storage may be full or unavailable: it lasts as long as this window.
-    }
-  },
-});
+// Each window only edits the writes it saw. A new entry in another tab has a key of its own.
+const unsaved = new Map<string, Map<string, string>>();
+function storeOf(id: string) {
+  const prefix = `clawtrate.app-writes.${id}:`;
+  let seen = new Map<string, string>();
+  return {
+    read(): string | null {
+      seen = new Map(unsaved.get(id));
+      try {
+        const local = storage();
+        for (let i = 0; i < local.length && seen.size < MAX_APP_WRITES; i++) {
+          const key = local.key(i);
+          if (!key?.startsWith(prefix) || seen.has(key)) continue;
+          const value = local.getItem(key);
+          if (!value) continue;
+          try {
+            if (prefix + JSON.parse(value)?.id === key) seen.set(key, value);
+          } catch {
+            // One damaged entry leaves the others readable.
+          }
+        }
+      } catch {
+        // Storage may be unavailable.
+      }
+      return seen.size ? `[${[...seen.values()].join(",")}]` : null;
+    },
+    write(kept: string | null) {
+      const next = new Map<string, string>();
+      for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
+        next.set(prefix + entry.id, JSON.stringify(entry));
+      try {
+        for (const [key, value] of next) if (seen.get(key) !== value) storage().setItem(key, value);
+        for (const key of seen.keys()) if (!next.has(key)) storage().removeItem(key);
+        seen = next;
+        unsaved.delete(id);
+      } catch {
+        // If storage fills up, keep the entry in this window.
+        unsaved.set(id, next);
+      }
+    },
+  };
+}
 
 function linkOf(bridge: ClawtrateBridge, gatewayId: string, appId: string): AppLink {
   const on = () => ({

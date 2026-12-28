@@ -79,7 +79,8 @@ function Surface({
           name={app.name}
           source={running.sources.get(shown.n)!.source}
           session={running.session}
-          {...(!running.keepsValues && { result: pageResult("app", app.id) })}
+          {...(trial === undefined &&
+            !running.keepsValues && { result: pageResult("app", app.id) })}
           {...(height !== undefined && { height })}
           {...(onHeight && { onHeight })}
         />
