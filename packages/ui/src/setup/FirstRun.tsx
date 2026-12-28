@@ -12,6 +12,7 @@ import {
   type EngineAgent,
   type EngineAgentKind,
   type GatewayAccount,
+  type InstallStep,
   type SignInAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -57,6 +58,8 @@ interface Done {
   install?: "pending" | "no-answer" | Failure | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
+  /** The step its installer was at when it failed, where the engine knows it. */
+  during?: InstallStep | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | "no-key-store" | undefined;
   /** Why it couldn't start, in the engine's words, where it gives them. */
   signInLine?: string | undefined;
@@ -1103,13 +1106,20 @@ export function foldedAgents(
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
 
+/** The engine shows an install under way: its installer running, or its own step before or after. */
+const installs = (row: EngineAgent): boolean => row.installing || row.installStep !== undefined;
+
 /**
  * A press as the engine's row has it since: a pending one, once its installer runs, keeps that it
  * ran. One that found another install running, or was never answered, says no more once the row
- * shows that install: the row then has the last word on how it ends.
+ * shows that install: the row then has the last word on how it ends. So does one that stopped
+ * waiting, or found another running, once the row says that none runs any more.
  */
 export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T {
-  if (!row.installing) return press;
+  // The installer it waited on has ended without its program.
+  if (row.installUnfinished && (press.install === "timed-out" || press.install === "busy"))
+    return { ...press, install: undefined };
+  if (!installs(row)) return press;
   if (press.install === "busy" || press.install === "no-answer")
     return { ...press, install: undefined };
   return press.install === "pending" && !press.installerRan
@@ -1136,12 +1146,17 @@ export function setUpUnderWay(
   row: EngineAgent,
   press: SetUpPress,
 ): { title: string; installer: boolean; command: boolean } | null {
-  const { name } = AGENT_FACTS[row.agent];
+  const { name, maker } = AGENT_FACTS[row.agent];
   const { install } = press;
-  const installer = row.installing || (install === "pending" && press.installerRan === true);
+  const installer = installs(row) || (install === "pending" && press.installerRan === true);
   if (!installer && install !== "pending") return null;
   return {
-    title: installer ? W.installing(name) : W.checking(name),
+    title:
+      row.installStep !== undefined
+        ? W.installStep[row.installStep](name, maker, row.installSize)
+        : installer
+          ? W.installing(name)
+          : W.checking(name),
     installer,
     command: installer && press.command === true,
   };
@@ -1265,18 +1280,24 @@ export function FirstRun({
     setQueue(queue.filter((each) => each !== open));
   }
 
+  // An install goes on when the page is left: opened again, it shows that row at its step.
+  const left =
+    open === null ? agents.find((each) => each.state === "not-found" && installs(each)) : undefined;
+  if (left !== undefined) setOpen(left.agent);
+
   const install = (agent: EngineAgentKind) => {
     setOpen(agent);
     const row = find(agent);
     // Never a second one while one runs, from here or elsewhere; where the engine can't, the
     // open row says so.
-    if (done[agent]?.install === "pending" || row?.installing) return;
+    if (done[agent]?.install === "pending" || (row && installs(row))) return;
     if (!row?.canInstall) return;
     mark(agent, { install: "pending" });
     bridge.invoke({ type: "installAgent", agent }).then(
       (end) =>
         mark(agent, {
           install: end.result === "failed" ? end.reason : undefined,
+          during: end.result === "failed" ? end.during : undefined,
           installerRan: undefined,
         }),
       () => mark(agent, { install: "no-answer", installerRan: undefined }),
@@ -1473,7 +1494,7 @@ export function FirstRun({
             line={
               underWay.installer && (
                 <>
-                  {W.installingLine(facts.maker)}{" "}
+                  {row.installSlow ? W.installingLong : W.installingLine(facts.maker)}{" "}
                   <button
                     type="button"
                     className="fr-link"
@@ -1507,10 +1528,10 @@ export function FirstRun({
         );
       else if (mine.install === "timed-out")
         first = (
-          <Step n={1} at="now" title={W.slow} line={W.slowLine}>
+          <Step n={1} at="now" title={W.slow} line={W.slowLine(mine.during)}>
             <div className="fr-acts">
-              <Button primary={primary} onClick={() => checkAgain(agent)}>
-                {W.checkAgain}
+              <Button primary={primary} onClick={() => install(agent)}>
+                {W.tryAgain}
               </Button>
             </div>
           </Step>
@@ -1521,7 +1542,7 @@ export function FirstRun({
             n={1}
             at="now"
             title={how === "busy" ? W.beingInstalled(facts.name) : W.didntInstall(facts.name)}
-            line={INSTALL_ENDS[how as Failure]?.(facts.name, computer)}
+            line={INSTALL_ENDS[how as Failure]?.(facts.name, computer, mine.during)}
           >
             <div className="fr-acts">
               <Button primary={primary} onClick={() => install(agent)}>
@@ -1762,7 +1783,7 @@ export function FirstRun({
     const idle =
       state === "not-found" &&
       row.canInstall &&
-      !row.installing &&
+      !installs(row) &&
       !row.installUnfinished &&
       mine.install === undefined;
     const isOpen = open === agent && !isReady(row) && state !== "looking" && !idle;

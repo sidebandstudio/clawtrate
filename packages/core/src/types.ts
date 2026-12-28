@@ -1530,6 +1530,12 @@ export type EngineAgent = {
    */
   signInCommand?: string;
   installing: boolean;
+  /** What an install does now, while the engine knows it. */
+  installStep?: InstallStep;
+  /** The size of its download, in the installer's own words, when it gives one. */
+  installSize?: string;
+  /** It has gone on for half a minute. */
+  installSlow?: true;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
@@ -1731,6 +1737,12 @@ export type ImportResult = {
 /** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
 export type ImportLeftItem = { code: string; where: string; count?: number };
 
+/**
+ * A step of an install: the engine fetches its maker's installer, that downloads the program and
+ * puts it in place, and the engine looks whether it is there.
+ */
+export type InstallStep = "fetch" | "download" | "place" | "check";
+
 /** How `installAgent` or `updateAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
   | { result: "already" | "installed" }
@@ -1745,6 +1757,8 @@ export type AgentInstallEnd =
         | "not-supported"
         | "download-failed"
         | "cannot-start";
+      /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
+      during?: InstallStep;
     };
 
 /** The longest question `askAgent` takes, as the engine bounds it. */

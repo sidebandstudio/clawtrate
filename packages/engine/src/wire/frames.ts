@@ -3517,6 +3517,15 @@ export interface ShellAgent {
    */
   installing: boolean;
   /**
+   * What an install by this engine does now, from its fetch to the look after it: never a guess, so
+   * not there while its installer hasn't named a step. Absent from an engine from before it.
+   */
+  installStep?: InstallStep;
+  /** The size of the download, in the installer's own words, when it gives one. */
+  installSize?: string;
+  /** That install has gone on for `INSTALL_SLOW_MS`. */
+  installSlow?: true;
+  /**
    * A start of an install is on record, no installer runs any more (on macOS: it is older than the
    * engine's hold), and no program is found. The person can run `installCommand` by hand.
    */
@@ -3538,6 +3547,12 @@ export interface ShellAgent {
    */
   checkFailed?: CheckFailure;
 }
+
+/**
+ * A step of an install: the engine fetches its maker's installer, that downloads the program and
+ * puts it in place, and the engine looks whether it is there.
+ */
+export type InstallStep = "fetch" | "download" | "place" | "check";
 
 /** Why a look at an agent's program did not finish: see `ShellAgent.checkFailed`. */
 export type CheckFailure = "timed-out" | "failed" | "could-not-look";
