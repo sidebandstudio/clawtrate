@@ -602,7 +602,7 @@ describe("what a page writes", () => {
     expect(session.state.unsaved).toBe(1);
   });
 
-  it.each(["retry", "discard"])(
+  it.each(["retry", "discard"] as const)(
     "#6634: two edits of one item wait together after a refusal until %s",
     async (action) => {
       const { page: here, session, engine } = await opened({ a: { reps: 1 } });
