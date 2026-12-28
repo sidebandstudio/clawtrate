@@ -174,6 +174,7 @@ import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
+import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppsView } from "./apps/AppsView.tsx";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
@@ -1857,6 +1858,12 @@ export function Shell({
     setRoutinesAlone(null);
     setApps(nav);
   };
+  // From its card in a chat. Beside the app already, that chat stays.
+  const openAppNow = useRef<(app: string) => void>(() => {});
+  useLayoutEffect(() => {
+    openAppNow.current = (app) => openApps({ app, chat: appChat && apps?.app === app });
+  });
+  const openAppHere = useCallback((app: string) => openAppNow.current(app), []);
   /** The chat about an app: with it, begun for the person to say what to change, or in its place. */
   const openAppChat = (app: AppSummary, beside: boolean) => {
     const key = appTask(app, state.tasksByBot);
@@ -3053,91 +3060,93 @@ export function Shell({
                       value={interactive && makesHere ? setUpSuggested : null}
                     >
                       <BriefShellContext.Provider value={briefShell}>
-                        <ThreadLinksContext.Provider value={threadLinks}>
-                          <WorkLinksContext.Provider value={workLinks}>
-                            <Conversation
-                              onCalling={onCalling}
-                              aboveComposer={
-                                <>
-                                  {joinedAbove && joined.notice}
-                                  {aboveComposer && studioNotice}
-                                  {aboveComposer && computerNotice}
-                                </>
-                              }
-                              confirmations={confirmations}
-                              machine={lastVerified}
-                              revealing={reveal !== null && reveal.key === taskKey}
-                              newer={newer}
-                              wayBack={wayBack}
-                              task={task}
-                              bot={bot}
-                              taskCount={selection.tasks.length}
-                              discovery={state.discovery}
-                              transcript={transcript}
-                              openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
-                              panelOpen={panelOpen}
-                              onTogglePanel={togglePanel}
-                              onOpenPanel={() => setPanel(true)}
-                              onBack={backToList}
-                              onCloseBeside={appChat ? closeAppChat : undefined}
-                              onReload={reload}
-                              onDeleteBot={askDelete}
-                              onNewChat={newChat}
-                              strip={statusStrip(strip)}
-                              refreshNote={refreshNoteShown(state, phase, transcript)}
-                              interactive={interactive}
-                              connection={state.connection}
-                              online={online}
-                              current={current}
-                              toggleRef={toggleRef}
-                              inert={drawerOpen || inert || wideShown || opening}
-                              restarting={engineRestart(state, wait.stage) !== null}
-                              updatingWords={updating ? updatingStripWords(updating).text : null}
-                              onFirstBot={
-                                !firstRunOn
-                                  ? null
-                                  : engineAgents.length > 0
-                                    ? () => setAgentsPage({ open: null, first: true })
-                                    : openNewBot
-                              }
-                              firstConversation={
-                                firstConversation?.botId === bot?.id &&
-                                firstConversation?.target === firstTarget
-                              }
-                              setupAsk={
-                                setupAsk && heldAsk && task && task.isMain === true
-                                  ? {
-                                      state: setupAsk.state,
-                                      ask: () => askSetup(task.key, heldAsk),
-                                      drop: () =>
-                                        setSetupAsks((held) => askBecame(held, setupAsk, null)),
-                                      refused: setupAsk.refused,
-                                      ...(setupAsk.week && {
-                                        week: setupAsk.week,
-                                        askPast: () => askSetup(task.key, heldAsk, true),
-                                        over: () =>
-                                          setSetupAsks((held) => {
-                                            const {
-                                              refused: _why,
-                                              week: _limit,
-                                              ...ask
-                                            } = setupAsk;
-                                            return askBecame(held, setupAsk, ask);
-                                          }),
-                                      }),
-                                      ...(state.connection.engine && setupAsk.job !== undefined
-                                        ? { job: setupAsk.job }
-                                        : {}),
-                                      ...(setupAsk.request ? { request: setupAsk.text } : {}),
-                                    }
-                                  : null
-                              }
-                              unsentDraft={
-                                task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null
-                              }
-                            />
-                          </WorkLinksContext.Provider>
-                        </ThreadLinksContext.Provider>
+                        <OpenAppContext.Provider value={openAppHere}>
+                          <ThreadLinksContext.Provider value={threadLinks}>
+                            <WorkLinksContext.Provider value={workLinks}>
+                              <Conversation
+                                onCalling={onCalling}
+                                aboveComposer={
+                                  <>
+                                    {joinedAbove && joined.notice}
+                                    {aboveComposer && studioNotice}
+                                    {aboveComposer && computerNotice}
+                                  </>
+                                }
+                                confirmations={confirmations}
+                                machine={lastVerified}
+                                revealing={reveal !== null && reveal.key === taskKey}
+                                newer={newer}
+                                wayBack={wayBack}
+                                task={task}
+                                bot={bot}
+                                taskCount={selection.tasks.length}
+                                discovery={state.discovery}
+                                transcript={transcript}
+                                openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
+                                panelOpen={panelOpen}
+                                onTogglePanel={togglePanel}
+                                onOpenPanel={() => setPanel(true)}
+                                onBack={backToList}
+                                onCloseBeside={appChat ? closeAppChat : undefined}
+                                onReload={reload}
+                                onDeleteBot={askDelete}
+                                onNewChat={newChat}
+                                strip={statusStrip(strip)}
+                                refreshNote={refreshNoteShown(state, phase, transcript)}
+                                interactive={interactive}
+                                connection={state.connection}
+                                online={online}
+                                current={current}
+                                toggleRef={toggleRef}
+                                inert={drawerOpen || inert || wideShown || opening}
+                                restarting={engineRestart(state, wait.stage) !== null}
+                                updatingWords={updating ? updatingStripWords(updating).text : null}
+                                onFirstBot={
+                                  !firstRunOn
+                                    ? null
+                                    : engineAgents.length > 0
+                                      ? () => setAgentsPage({ open: null, first: true })
+                                      : openNewBot
+                                }
+                                firstConversation={
+                                  firstConversation?.botId === bot?.id &&
+                                  firstConversation?.target === firstTarget
+                                }
+                                setupAsk={
+                                  setupAsk && heldAsk && task && task.isMain === true
+                                    ? {
+                                        state: setupAsk.state,
+                                        ask: () => askSetup(task.key, heldAsk),
+                                        drop: () =>
+                                          setSetupAsks((held) => askBecame(held, setupAsk, null)),
+                                        refused: setupAsk.refused,
+                                        ...(setupAsk.week && {
+                                          week: setupAsk.week,
+                                          askPast: () => askSetup(task.key, heldAsk, true),
+                                          over: () =>
+                                            setSetupAsks((held) => {
+                                              const {
+                                                refused: _why,
+                                                week: _limit,
+                                                ...ask
+                                              } = setupAsk;
+                                              return askBecame(held, setupAsk, ask);
+                                            }),
+                                        }),
+                                        ...(state.connection.engine && setupAsk.job !== undefined
+                                          ? { job: setupAsk.job }
+                                          : {}),
+                                        ...(setupAsk.request ? { request: setupAsk.text } : {}),
+                                      }
+                                    : null
+                                }
+                                unsentDraft={
+                                  task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null
+                                }
+                              />
+                            </WorkLinksContext.Provider>
+                          </ThreadLinksContext.Provider>
+                        </OpenAppContext.Provider>
                       </BriefShellContext.Provider>
                     </SetUpSuggested.Provider>
                   </OpenTaskContext.Provider>
@@ -3165,15 +3174,17 @@ export function Shell({
                 <WorkPanel
                   exchange={
                     exchangeHere && (
-                      <ThreadLinksContext.Provider value={threadLinks}>
-                        <ExchangePage
-                          key={`${exchange.request.taskKey}\n${exchange.request.other.id}`}
-                          request={exchange.request}
-                          bots={state.bots}
-                          closeRef={closeRef}
-                          onClose={closeExchange}
-                        />
-                      </ThreadLinksContext.Provider>
+                      <OpenAppContext.Provider value={openAppHere}>
+                        <ThreadLinksContext.Provider value={threadLinks}>
+                          <ExchangePage
+                            key={`${exchange.request.taskKey}\n${exchange.request.other.id}`}
+                            request={exchange.request}
+                            bots={state.bots}
+                            closeRef={closeRef}
+                            onClose={closeExchange}
+                          />
+                        </ThreadLinksContext.Provider>
+                      </OpenAppContext.Provider>
                     )
                   }
                   bot={bot}

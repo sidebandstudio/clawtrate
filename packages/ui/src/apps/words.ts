@@ -14,6 +14,7 @@ export const APP_WORDS = {
   stopPreview: "Back to yours",
   edit: "Edit with bot",
   openChat: "Open its chat",
+  rename: "Rename",
   access: "Who can use it",
   accessLine: "Off, a bot can't see what you keep in this app.",
   own: "Reads and changes",

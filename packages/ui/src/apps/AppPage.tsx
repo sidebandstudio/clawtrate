@@ -16,7 +16,6 @@ export function AppPage({
   interactive,
   manages,
   narrow,
-  strip,
   notice,
   run,
   announce,
@@ -35,7 +34,6 @@ export function AppPage({
   interactive: boolean;
   manages: boolean;
   narrow: boolean;
-  strip: ReactNode;
   notice: ReactNode;
   run: <T>(what: string, action: () => Promise<T>) => Promise<T | undefined>;
   announce: (text: string) => void;
@@ -120,7 +118,6 @@ export function AppPage({
           </button>
         )}
       </header>
-      {strip}
       {notice}
       {app.proposed !== null && (
         <div className="a-offer" data-trial={trial !== undefined || undefined}>

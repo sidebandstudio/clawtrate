@@ -28,7 +28,7 @@
   color: var(--text-muted);
 }
 
-/* The strip has a line of its own here: over an app it would hide what is under it. */
+/* The strip has a line of its own here: over the page it would hide what is under it. */
 .a-view > .status-strip {
   position: relative;
   top: auto;
@@ -331,6 +331,50 @@
     width: 100%;
     border-radius: 0;
   }
+}
+
+/* An app's name and picture. */
+.a-look-name {
+  --app-tile: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.a-look-name > .input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+}
+
+.a-look .b-colors {
+  grid-template-columns: repeat(8, auto);
+}
+
+.a-look-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, 40px);
+  justify-content: center;
+  gap: 4px;
+}
+
+.a-look-icons > .b-shape {
+  width: 40px;
+  height: 40px;
+}
+
+.a-look-icons svg {
+  width: 20px;
+  height: 20px;
+}
+
+[data-input="touch"] .a-look-icons {
+  grid-template-columns: repeat(auto-fit, var(--tap-min));
+}
+
+[data-input="touch"] .a-look-icons > .b-shape {
+  width: var(--tap-min);
+  height: var(--tap-min);
 }
 
 /* A new app, and who can use one. */

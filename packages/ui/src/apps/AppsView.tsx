@@ -1,6 +1,5 @@
 // Apps in the main pane (#6634): the library, and one app open in it, with what is done to either.
 import {
-  APP_NAME_MAX_CHARS,
   gatewayStamp,
   listedBots,
   type AppSummary,
@@ -28,6 +27,7 @@ import { Menu, type MenuEntry } from "../Menu.tsx";
 import { RailDialog, RailNoticeLine, useActionRunner, type DialogSpec } from "../RailActions.tsx";
 import { startsChats } from "../whose.ts";
 import { AppAccessSheet } from "./AppAccessSheet.tsx";
+import { AppLookSheet } from "./AppLookSheet.tsx";
 import { AppPage } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
@@ -67,7 +67,7 @@ export function AppsView({
   phone: boolean;
   /** The bot of the chat under this, which a new app is asked of first. */
   openBot: string | null;
-  /** What the connection is waiting for, while it is. */
+  /** What the connection is waiting for, while it is. An open app says it itself. */
   strip: ReactNode;
 }) {
   const bridge = useBridge();
@@ -81,6 +81,7 @@ export function AppsView({
   } | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [access, setAccess] = useState<string | null>(null);
+  const [look, setLook] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   // What was typed for a new app stays when its sheet is closed.
   const [asked, setAsked] = useState("");
@@ -115,23 +116,6 @@ export function AppsView({
         stamp,
       });
       announce(each.pinnedAt === null ? `Pinned ${each.name}` : `Unpinned ${each.name}`);
-    });
-  const rename = (each: AppSummary, returnTo: HTMLElement) =>
-    setDialog({
-      title: `Rename “${each.name}”`,
-      body: null,
-      confirm: { label: "Rename" },
-      field: { label: "Name", maxLength: APP_NAME_MAX_CHARS, initial: each.name },
-      returnTo,
-      onConfirm: (name) =>
-        bridge.invoke({
-          type: "renameApp",
-          appId: each.id,
-          name: name.trim(),
-          icon: each.icon,
-          tint: each.tint,
-          stamp,
-        }),
     });
   const remove = async (each: AppSummary, returnTo: HTMLElement) => {
     const records = await bridge.invoke({ type: "readApp", appId: each.id, stamp }).then(
@@ -180,7 +164,7 @@ export function AppsView({
       ...(interactive && (!open || narrow)
         ? [item(each.pinnedAt === null ? "Pin" : "Unpin", <PinIcon />, () => pin(each))]
         : []),
-      ...(manages ? [item("Rename…", <EditIcon />, () => rename(each, trigger))] : []),
+      ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, () => setLook(each.id))] : []),
       ...(open ? [] : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
       ...(manages
         ? [
@@ -203,6 +187,7 @@ export function AppsView({
     });
   };
   const ofMenu = menu && all.find((each) => each.id === menu.app);
+  const ofLook = look && all.find((each) => each.id === look);
   const ofAccess = access && all.find((each) => each.id === access);
 
   const back = nav.app === null ? onClose : () => onNav(APPS_HOME);
@@ -250,7 +235,6 @@ export function AppsView({
         interactive={interactive}
         manages={manages}
         narrow={narrow}
-        strip={strip}
         notice={notice}
         run={runner.run}
         announce={announce}
@@ -372,6 +356,13 @@ export function AppsView({
           bots={state.bots}
           stamp={stamp}
           onClose={() => setAccess(null)}
+        />
+      )}
+      {ofLook && (
+        <AppLookSheet
+          app={ofLook}
+          onSave={(next) => bridge.invoke({ type: "renameApp", appId: ofLook.id, ...next, stamp })}
+          onClose={() => setLook(null)}
         />
       )}
       {making && makers.length > 0 && (
