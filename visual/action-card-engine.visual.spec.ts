@@ -540,16 +540,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       const card = transcript(page).getByTestId("approval-card");
-      const info = card.getByRole("button", { name: "About installing Clawtrate" });
+      const info = card.getByRole("button", { name: "About this access" });
       for (const mac of ["this Mac", "Studio Mac"]) {
         const where = mac === "this Mac" ? "local" : "paired";
         if (where === "paired") await pairedMac(page);
         await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
+        // Said with the "i" closed: what it could do, and that a yes installs the app there.
+        await expect(card.locator(".request-summary")).toHaveText([
+          `See ${mac}’s screen, click and type`,
+          `Allow installs Clawtrate on ${mac}.`,
+        ]);
         await expect(card.getByRole("note")).toHaveCount(0);
         await picture(card, `mac-${where}-install-dark-${size.name}.png`);
         await info.click();
         await expect(card.getByRole("note")).toHaveText(
-          `Allowing access also installs Clawtrate on ${mac}. It runs without opening a window.`,
+          "Clawtrate runs without opening a window. Allow for this run ends when Otto is done. " +
+            "Allow for this task and Always allow last until you turn them off in " +
+            "Settings › Computer use.",
         );
         await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
         await page.keyboard.press("Escape");
@@ -559,7 +566,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("button")).toHaveCount(0);
       await pairedMac(page, "manager", "A".repeat(100));
       await info.click();
-      await expect(card.getByRole("note")).toContainText("A".repeat(100));
+      await expect(card.getByRole("note")).toBeVisible();
+      await expect(card.locator(".request-summary").last()).toContainText("A".repeat(100));
       expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await page.keyboard.press("Escape");
       await pairedMac(page);
@@ -712,7 +720,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await show({});
         await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
         await expect(card).toContainText(
-          `Otto can already use ${mac}. Allow installs Clawtrate on it again.`,
+          `Otto can already see ${mac}’s screen, click and type. Allow installs Clawtrate on it again.`,
         );
         await expect(card.locator(".request-actions button")).toHaveText(["Allow", "Stop"]);
         await picture(card, `mac-${where}-reinstall-dark-${size.name}.png`);
@@ -816,7 +824,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await turnIs(page, held);
         const card = transcript(page).getByTestId("approval-card");
         await expect(card.getByRole("heading")).toHaveText(prompt);
-        await expect(card.getByRole("button")).toHaveText(
+        await expect(card.locator(".request-actions button")).toHaveText(
           consent
             ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
             : ["Open System Settings"],
@@ -830,7 +838,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card.getByRole("heading")).toHaveText(
           consent ? "Otto wants to use Studio Mac" : prompt,
         );
-        await expect(card.getByRole("button")).toHaveText(
+        if (consent)
+          await expect(card.locator(".request-summary")).toHaveText(
+            "See Studio Mac’s screen, click and type",
+          );
+        await expect(card.locator(".request-actions button")).toHaveText(
           consent
             ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
             : ["Open Settings on Studio Mac"],
@@ -862,7 +874,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             },
           }));
         });
-        await card.getByRole("button").first().press("Enter");
+        await card.locator(".request-actions button").first().press("Enter");
         await expect
           .poll(() =>
             page.evaluate(() =>

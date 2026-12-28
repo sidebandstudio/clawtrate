@@ -683,6 +683,98 @@ describe("#4657: the engine's rules for View only", () => {
   });
 });
 
+describe("#6665: View only, chosen while the bot's card for control is open", () => {
+  /** A picture asked for, its card for control, and the one that takes its place on View only. */
+  const narrowed = async () => {
+    const host = mac();
+    const e = await engineOn(host);
+    const work = await e.working();
+    const calling = work.use(LOOK);
+    const first = await e.card(work.taskId);
+    expect(first.prompt).toBe("Ada wants to use this Mac");
+    expect(await e.level("view")).toMatchObject(OK);
+    const second = await e.card(work.taskId, first);
+    expect(second).toMatchObject({
+      turnId: first.turnId,
+      prompt: "Ada wants to see this Mac",
+      action: { computer: "consent", macLevel: "view" },
+    });
+    // Nothing was allowed by choosing it, and nothing was looked at.
+    expect(await e.now()).toEqual([false, "view"]);
+    expect(performed(host)).toEqual([]);
+    return { host, e, work, calling, first, second };
+  };
+
+  it.each([
+    ["allow_run", false, true],
+    ["allow_once", false, false],
+    ["always_allow", true, false],
+  ] as const)(
+    "#6665: the same request goes on, and its yes (%s) lets the bot look for that long and never click or type",
+    async (option, always, asksNext) => {
+      const { host, e, work, calling, second } = await narrowed();
+      await e.answer(second, option);
+      expect(await calling).toMatchObject({ error: false });
+      for (const act of [CLICK, { action: "type", text: "Hello" }])
+        expect(await work.use(act)).toEqual({ said: viewOnly, error: true });
+      expect(performed(host)).toEqual(["screenshot"]);
+      expect(await e.now()).toEqual([always, "view"]);
+      // The task's next run.
+      await e.stop(work.taskId);
+      const index = e.opened.length;
+      await send(e.me, "command", "message.send", { taskId: work.taskId, text: "Again" });
+      const next = e.opened.length > index ? await e.session(index) : work;
+      await waitFor(async () =>
+        expect((await e.shown(work.taskId)).turns).toContainEqual(
+          expect.objectContaining({ status: "running" }),
+        ),
+      );
+      const again = next.use(LOOK);
+      if (asksNext) {
+        const third = await e.card(work.taskId, second);
+        expect(third.prompt).toBe("Ada wants to see this Mac");
+        await e.skip(third);
+        expect(await again).toMatchObject({ error: true });
+      } else expect(await again).toMatchObject({ error: false });
+      // A yes to look is none to control.
+      await e.level("control");
+      expect(await e.now()).toEqual([false, "control"]);
+    },
+  );
+
+  it("#6665: a no to it gives nothing, and the bot stays on View only", async () => {
+    const { host, e, work, calling, second } = await narrowed();
+    await e.skip(second);
+    expect(await calling).toMatchObject({ error: true });
+    expect(await work.use(LOOK)).toMatchObject({ error: true });
+    expect(performed(host)).toEqual([]);
+    expect(await e.now()).toEqual([false, "view"]);
+  });
+
+  it.each(["allow_run", "allow_once", "always_allow"])(
+    "#6665: a late yes (%s) to the card for control is refused, and the open one still waits",
+    async (option) => {
+      const { host, e, work, calling, first, second } = await narrowed();
+      expect(await e.answer(first, option)).toMatchObject({ ok: false });
+      expect(await e.status(work.taskId, second)).toBe("open");
+      expect(await e.now()).toEqual([false, "view"]);
+      expect(performed(host)).toEqual([]);
+      await e.skip(second);
+      expect(await calling).toMatchObject({ error: true });
+    },
+  );
+
+  it("#6665: View only pressed on a card that another device just allowed still takes clicking and typing away", async () => {
+    const host = mac();
+    const e = await engineOn(host);
+    const work = await e.working();
+    expect(await e.allowed(work, LOOK, "always_allow")).toMatchObject({ error: false });
+    expect(await e.level("view")).toMatchObject(OK);
+    expect(await work.use(CLICK)).toEqual({ said: viewOnly, error: true });
+    expect(performed(host)).toEqual(["screenshot"]);
+  });
+});
+
 describe("#4657: a bot changes its own level", () => {
   const down = { level: "view_only" };
   const up = { level: "view_and_control" };
