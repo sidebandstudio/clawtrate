@@ -66,26 +66,26 @@ const lineSource = (product: string, importId: string): string =>
   `import-line:${product}:${importId}`;
 const LINE_SOURCE = /^import-line:(openclaw|hermes):/;
 
-/** Where a main chat read to its end leaves off: the import and product its line names. */
+/** Where a chat read to its end leaves off: the import and product its line names. */
 interface LineFor {
   importId: string;
   product: string;
 }
 
 /**
- * Whether a line goes after what the import wrote: in a task a person talks in, holding an imported
- * message after its last line (`added`, one this commit adds), and none of this import's yet.
+ * Whether a line goes after what the import wrote: in a task holding an imported message after its
+ * last line (`added`, one this commit adds), and none of this import's yet. With nothing added, not
+ * in an imported chat gone on with here: the line would call what was said here brought over.
  */
 const wantsLine = (state: ImportView, taskId: string, given: LineFor, added: boolean): boolean =>
-  !state.isImportedTask(taskId) &&
-  (added || state.needsLine(taskId)) &&
+  (added ||
+    (state.needsLine(taskId) && !(state.isImportedTask(taskId) && state.saidHere(taskId)))) &&
   state.knownMessages(taskId, [lineSource(given.product, given.importId)]).size === 0;
 
 /**
- * The line after an import's part of a task a person talks in, at `ordinal`. Its bot goes on from
- * there (`goesOn`) when the person is known to have written in it (`own`, in what this commit adds),
- * and while nothing was said in the task here: a conversation it has already isn't given what comes
- * over later.
+ * The line after an import's part of a task, at `ordinal`. Its bot goes on from there (`goesOn`)
+ * when the person is known to have written in it (`own`, in what this commit adds), and while nothing
+ * was said in the task here: a conversation it has already isn't given what comes over later.
  */
 const lineEvent = (
   state: ImportView,
@@ -150,10 +150,12 @@ export function broughtFrom(
        WHERE task_id = ? AND source LIKE 'import-line:%'`,
     )
     .all(taskId);
-  const task = db.prepare("SELECT source FROM tasks WHERE id = ?").get(taskId);
+  const task = db.prepare("SELECT source, imported FROM tasks WHERE id = ?").get(taskId);
   const product = productOf(task?.source) ?? productOf(lines[0]?.source);
   if (product === undefined) return undefined;
-  const goesOn = lines.length === 0 || lines.some((line) => line.goes_on === 1);
+  // An imported chat's own task had no line before #6695: its lines only say where it came from.
+  const goesOn =
+    task?.imported === 1 || lines.length === 0 || lines.some((line) => line.goes_on === 1);
   return { product, goesOn: goesOn && personsIn(db, taskId) };
 }
 
@@ -274,13 +276,15 @@ export interface ImportView {
   isImportedTask(taskId: string): boolean;
   /** Whether the task holds an imported message after its last line, or imported messages and no line. */
   needsLine(taskId: string): boolean;
+  /** When an import last wrote messages into the task. */
+  broughtAt(taskId: string): number | undefined;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
   /** Whether the person is known to have written any of what was brought over into the task. */
   persons(taskId: string): boolean;
   /** Whether the person or the bot said anything in the task here, sent or still waiting. */
   saidHere(taskId: string): boolean;
-  /** Whether the task holds a message no import wrote, or any past `ordinal`. */
+  /** Whether the task holds a message no import wrote, or any but a line past `ordinal`. */
   writtenSince(taskId: string, ordinal: number): boolean;
   /**
    * What a person changes of a task besides its messages, as one text: its title and the title's
@@ -361,6 +365,11 @@ export function importView(db: DatabaseSync): ImportView {
          FROM messages WHERE task_id = ? AND source IS NOT NULL`,
         taskId,
       )?.needs === 1,
+    broughtAt: (taskId) =>
+      (one(
+        "SELECT MAX(occurred_at) AS at FROM events WHERE task_id = ? AND kind = 'import.messages'",
+        taskId,
+      )?.at ?? undefined) as number | undefined,
     persons: (taskId) => personsIn(db, taskId),
     saidHere: (taskId) =>
       one(
@@ -369,7 +378,8 @@ export function importView(db: DatabaseSync): ImportView {
       ) !== undefined,
     writtenSince: (taskId, ordinal) =>
       one(
-        "SELECT 1 FROM messages WHERE task_id = ? AND (ordinal > ? OR source IS NULL) LIMIT 1",
+        `SELECT 1 FROM messages WHERE task_id = ? AND (source IS NULL
+           OR (ordinal > ? AND source NOT LIKE 'import-line:%')) LIMIT 1`,
         taskId,
         ordinal,
       ) !== undefined,
@@ -786,7 +796,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const others = from?.others === true && { others: true };
     const payload = { turns, messages, items, results, carry: next, ...others };
     const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
-    // The page that ends a main chat carries its line, in the same commit.
+    // The page that ends a chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
     if (ends !== undefined && wantsLine(state, taskId, ends, messages.length > 0)) {
       const own = messages.some(({ writer }) => writer && ownersOwn(writer as KeptWriter));
@@ -796,8 +806,8 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   },
 
   /**
-   * After a main chat was read to its end into a task a person talks in, when its last page had
-   * nothing new: the line, if the task holds an imported message after its last line.
+   * After a chat was read to its end into its task, when its last page had nothing new: the line,
+   * if the task holds an imported message after its last line.
    */
   "import.line"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
@@ -814,7 +824,8 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       taskId,
       given,
       state.lastOrdinal(taskId) + 1,
-      command.at,
+      // A chat an engine brought over before its own task had a line: when it came, not now.
+      (state.isImportedTask(taskId) ? state.broughtAt(taskId) : undefined) ?? command.at,
       newId(),
     );
     return { events: [event], effects: [] };
