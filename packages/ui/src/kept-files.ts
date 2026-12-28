@@ -321,7 +321,7 @@ onDropped((which, dropped) => {
     try {
       letGoIds(idsIn(name, value));
     } catch {
-      // Not as this app wrote it: nothing names its files any more, and they go in time.
+      // Unreadable draft data gives no evidence that any of its files can be removed.
     }
   for (const [key, files] of [...kept]) {
     if (!which(key)) continue;
@@ -380,8 +380,7 @@ function storeFiles(): void {
 
 let swept = false;
 /**
- * Once in a page: the host hears which files on the disk the browser names. It lets go of the rest
- * in time, as a name may have been lost.
+ * Tell the host which files this page still names. Only those files can expire.
  */
 function sweepFiles(bridge: Host): void {
   if (swept || bridge.info.kind !== "desktop") return;

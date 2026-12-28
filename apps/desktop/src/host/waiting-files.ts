@@ -23,7 +23,6 @@ import {
   renameSync,
   rmSync,
   statSync,
-  utimesSync,
 } from "node:fs";
 import { mkdir, open, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -33,14 +32,6 @@ const notReadNow = (name = "A file") => `${name} can't be read right now. Try ag
 const DAY_MS = 24 * 60 * 60_000;
 /** How long a file is kept on the disk, as words typed and not sent are. */
 export const KEPT_FILE_MS = 30 * DAY_MS;
-/**
- * A whole copy that no draft and no message names may be one whose name was lost. It stays this long
- * after it was written, or last named at a start.
- */
-export const UNNAMED_FILE_MS = 7 * DAY_MS;
-/** What such copies may take up. The oldest go first, and none from the last day. */
-export const UNNAMED_FILE_BYTES = 1024 ** 3;
-const FRESH_MS = DAY_MS;
 /** The ids this app makes, which name the files. The person's own name for one never does. */
 const NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** A write may be interrupted after the last byte but before the rename. */
@@ -112,19 +103,20 @@ function filesIn(dir: string) {
   let writes: string | null = null;
   /** Something here couldn't be listed or read since the start: until the next, nothing is swept. */
   let unsure = false;
-  /** Those found damaged since the start. */
+  /** Until the first successful listing, skip files already found damaged by direct reads. */
   const damaged = new Set<string>();
   const remove = (path: string) => {
     try {
       rmSync(path, { force: true });
     } catch {
-      // A later start removes it.
+      // Leave the copy in place if the disk refuses removal.
     }
   };
   const forget = (id: string) => {
     if (writes === id) writes = null;
     if (NAME.test(id)) for (const part of [false, true]) remove(pathOf(id, part));
     stored.delete(id);
+    damaged.delete(id);
   };
   /** The folder holds no more than waits in memory at most, but for what no message names. */
   const hasRoom = (bytes: number) => {
@@ -185,6 +177,7 @@ function filesIn(dir: string) {
     }
     looked = true;
     for (const id of new Set(names.map(idOf))) if (!stored.has(id)) find(id);
+    damaged.clear();
   };
   const has = (id: string) => {
     look();
@@ -252,21 +245,19 @@ function filesIn(dir: string) {
           if (!isGone(error)) unread = unsure = true;
         }
       if (unread) return null;
-      damaged.add(id);
+      if (!looked) damaged.add(id);
       stored.delete(id);
       return null;
     },
     /**
      * As a page starts, with what its drafts and kept messages name, and what it has now (`held`).
-     * What is left of a write that was cut short goes, and any from too long ago. A whole copy that
-     * nothing names stays for a while: its name may have been lost. While the folder or any file in
-     * it can't be read, all stay.
+     * A lost reference can be the only thing missing after a crash. Only inspect named files for
+     * expiry or incomplete writes. If a read or listing failed, remove nothing on this start.
      */
     sweep(named: readonly string[], held: (id: string) => boolean) {
       look();
       const now = Date.now();
       const gone: string[] = [];
-      const unnamed: { path: string; bytes: number; at: number }[] = [];
       for (const [id, file] of stored) {
         delete file.unnamed;
         if (!named.includes(id) && !held(id)) file.unnamed = true;
@@ -275,28 +266,17 @@ function filesIn(dir: string) {
         const names = existsSync(dir) ? readdirSync(dir) : [];
         for (const name of names) {
           const [id, path] = [idOf(name), join(dir, name)];
-          if (!NAME.test(id) || id === writes || held(id)) continue;
+          if (!NAME.test(id) || !named.includes(id) || id === writes || held(id)) continue;
           const stat = lstatSync(path);
           if (!stat.isFile()) continue;
           const found = headOf(path, id);
           const second = name !== id && names.includes(id) && wholeFile(pathOf(id), id) !== null;
-          if (!found || second) gone.push(path);
-          else if (!named.includes(id)) unnamed.push({ path, bytes: stat.size, at: stat.mtimeMs });
-          else if (found.head.at < now - KEPT_FILE_MS) gone.push(path);
-          // From this start on it stays for a while should its name be lost.
-          else utimesSync(path, new Date(now), new Date(now));
+          if (!found || second || found.head.at < now - KEPT_FILE_MS) gone.push(path);
         }
       } catch {
         unsure = true;
       }
       if (unsure) return;
-      let used = unnamed.reduce((sum, each) => sum + each.bytes, 0);
-      for (const { path, bytes, at } of unnamed.toSorted((a, b) => a.at - b.at)) {
-        const crowded = used > UNNAMED_FILE_BYTES && at < now - FRESH_MS;
-        if (!crowded && at >= now - UNNAMED_FILE_MS) continue;
-        gone.push(path);
-        used -= bytes;
-      }
       for (const path of gone) remove(path);
       for (const [id, { part }] of [...stored])
         if (gone.includes(pathOf(id, part))) stored.delete(id);
@@ -351,7 +331,7 @@ export class WindowFiles extends AttachmentStore {
     }
   }
 
-  /** As a page starts, with what its drafts and kept messages name: what is left over may go. */
+  /** Only files the page names can expire when it starts. */
   sweepDisk(named: readonly string[]): void {
     this.disk?.sweep(named, (id) => this.held(id) !== undefined);
   }

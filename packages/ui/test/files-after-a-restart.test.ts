@@ -777,7 +777,7 @@ it("#6134: a file that is gone from the disk says so on its chip, and its words 
   await later.quit();
 });
 
-it("#6134 #6448: at a start only a file that nothing named for a week goes, and none when what names them is lost", async () => {
+it("#6134 #6448: a file stays on disk when its draft reference is lost, even after a week", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   const at = await first.chat();
@@ -798,7 +798,7 @@ it("#6134 #6448: at a start only a file that nothing named for a week goes, and 
   await (await start(engine, dir)).quit();
   expect(inFolder(dir)).toHaveLength(1);
 
-  // Now nothing names it: the name may have been lost, so it stays for a week.
+  // A different draft is still readable, but it cannot tell us whether this copy is needed.
   kept.clear();
   kept.set("clawtrate.draft.engine:other|t1", "And the ferns");
   await (await start(engine, dir)).quit();
@@ -809,7 +809,7 @@ it("#6134 #6448: at a start only a file that nothing named for a week goes, and 
   expect(inFolder(dir)).toEqual([copy]);
   utimesSync(join(dir, copy!), new Date(now), new Date(now - week - 60_000));
   await (await start(engine, dir)).quit();
-  expect(inFolder(dir)).toEqual([]);
+  expect(inFolder(dir)).toEqual([copy]);
 });
 
 const CLOSES = "Won't be kept if Clawtrate closes.";
