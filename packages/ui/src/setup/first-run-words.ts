@@ -243,8 +243,8 @@ export const FIRST_RUN_WORDS = {
   again: "What your bots run on",
   done: "Done",
   skip: "Skip for now",
-  set: "You're set. Start makes your first bot.",
-  start: "Start",
+  set: "You're set.",
+  start: "Set up your first bot",
 };
 
 /**

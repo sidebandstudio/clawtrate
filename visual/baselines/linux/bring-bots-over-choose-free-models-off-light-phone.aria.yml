@@ -26,7 +26,7 @@
   - text: After one is ready.
   - paragraph: Found 4 in OpenClaw
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - dialog "From OpenClaw":
   - button "Back"
   - heading "From OpenClaw" [level=2]

@@ -97,6 +97,7 @@ interface PreviewBot extends Omit<ImportBotPreview, "new"> {
   files: number;
   picture: string;
   new?: ImportBotPreview["new"];
+  unfinished?: true;
 }
 interface PreviewPage {
   product: ImportProduct;
@@ -108,6 +109,8 @@ interface Result {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
+  /** The first `bots.done` of `bots` are finished. */
+  progress?: { bots: { done: number } };
   /** `made` when that run made the bot, absent when it only filled one already here. */
   bots: {
     source: string;
@@ -193,6 +196,7 @@ export const IMPORT_COMMANDS = {
           before,
           ...(typeof bot.botId === "string" ? { botId: bot.botId } : {}),
           ...pick(bot.new),
+          ...(bot.unfinished === true ? { unfinished: true as const } : {}),
         });
       }
       after = page.next;
@@ -281,12 +285,14 @@ export const IMPORT_COMMANDS = {
       result.status === "running" || !result.bots.some((bot) => (bot.came.schedules ?? 0) > 0)
         ? undefined
         : await pausedByBot(client);
+    const partway = result.status === "stopped" || result.status === "failed";
+    const finished = partway ? (result.progress?.bots.done ?? 0) : result.bots.length;
     return {
       id: result.id,
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, items, added, refused }) => {
+      bots: result.bots.map(({ source, botId: given, came, left, items, added, refused }, at) => {
         const botId = notReady(left) ? null : given;
         const chats = Object.keys(added ?? {}).length;
         return {
@@ -301,6 +307,7 @@ export const IMPORT_COMMANDS = {
             : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
           ...(chats > 0 ? { added: chats } : {}),
           ...(refused ? { refused } : {}),
+          ...(at >= finished ? { unfinished: true as const } : {}),
         };
       }),
     };

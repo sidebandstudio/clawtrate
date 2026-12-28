@@ -14,7 +14,7 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
-import { outcomeOf } from "./History.tsx";
+import { STARTED_BY_HAND, outcomeOf } from "./History.tsx";
 import { useKeyedRead } from "./read.ts";
 import {
   frequent,
@@ -422,9 +422,11 @@ export function Calendar({
                   const bot = ownerOf(bots, chip.routine.botId);
                   const { run } = chip;
                   const outcome = run && outcomeOf(run, awayWait(workMachines, run));
+                  const went =
+                    outcome && `${run.manual ? `${STARTED_BY_HAND} · ` : ""}${outcome.text}`;
                   const time = timeName(chip.at);
                   const waits = chip.waits ? `, waits for ${bot.name}'s folder` : "";
-                  const state = outcome ? `, ${outcome.text}` : chip.running ? ", running" : "";
+                  const state = went ? `, ${went}` : chip.running ? ", running" : "";
                   const later =
                     !run && !chip.running && mayStagger(chip.routine)
                       ? ", may start up to 5 minutes later"
@@ -439,7 +441,7 @@ export function Calendar({
                         data-waits={chip.waits}
                         data-minute={wallMinutes(chip.at, viewer)}
                         aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${time}${state}${waits}`}
-                        title={outcome ? `${time}, ${outcome.text}` : `${time}${later}${waits}`}
+                        title={went ? `${time}, ${went}` : `${time}${later}${waits}`}
                         onClick={() => (run ? onOpenRun(run) : onOpen(chip.routine.id))}
                       >
                         <time className="r-event-time" dateTime={new Date(chip.at).toISOString()}>
@@ -453,7 +455,11 @@ export function Calendar({
                           // How it went goes under its name, whole, at every width.
                           <span className="r-event-text">
                             <strong>{chip.routine.name}</strong>
-                            <small data-tone={outcome.tone}>{outcome.text}</small>
+                            <small data-tone={outcome.tone}>
+                              {/* In its own tone: only how it went is red. */}
+                              {run?.manual && <span className="r-faint">{STARTED_BY_HAND} · </span>}
+                              {outcome.text}
+                            </small>
                           </span>
                         ) : (
                           <>
