@@ -248,10 +248,8 @@ function save() {
   if (!Number.isInteger(reps) || reps < 1 || reps > 100) return say("Enter 1 to 100 reps.");
   say("");
   sets.add({ exercise, weight, reps, date: dayOf(clock()) }).catch((error) => say(error.message));
-  for (const key of ["weight", "reps"]) {
-    el(key).value = "";
-    keep(key, "");
-  }
+  // The numbers stay for the next set. Only the drafts go, as they are in this one.
+  for (const key of ["weight", "reps"]) keep(key, "");
 }
 
 document.addEventListener("click", (event) => {
