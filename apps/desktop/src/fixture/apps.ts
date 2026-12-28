@@ -289,6 +289,8 @@ function answer(
   if (!here()) return new Error("Not connected.");
   if (!app) return new Error("This app isn’t here any more.");
   const listed = apps.find(({ id }) => id === appId);
+  if (command.type === "useAppVersion" && command.proposalOnly && command.n !== listed?.proposed)
+    return new Error("That version isn't waiting for an answer.");
   if (
     sceneNow === "failing" &&
     !["openedApp", "writeApp"].includes(command.type) &&

@@ -2174,7 +2174,7 @@ export type BridgeCommand =
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
-  | { type: "useAppVersion"; appId: string; n: number; stamp: GatewayStamp }
+  | { type: "useAppVersion"; appId: string; n: number; proposalOnly?: true; stamp: GatewayStamp }
   /** Turns down the version proposed. */
   | { type: "setAsideAppVersion"; appId: string; n: number; stamp: GatewayStamp }
   | {
@@ -6865,6 +6865,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setAsideAppVersion":
       return {
         type: command.type,
+        ...(command.type === "useAppVersion" &&
+          command.proposalOnly === true && { proposalOnly: true as const }),
         appId: id(command.appId, "app"),
         n: count(command.n, Number.MAX_SAFE_INTEGER, "version"),
         stamp: gatewayStampOf(command.stamp),

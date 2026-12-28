@@ -16,6 +16,7 @@ import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import type { StoredEvent, Task as EngineTask } from "../../engine/src/wire/frames.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OpenTaskContext } from "../src/cards/index.ts";
+import { goBack } from "../src/cards/MessagedCard.tsx";
 import { Conversation } from "../src/Conversation.tsx";
 import {
   act,
@@ -59,6 +60,16 @@ type Given = {
   actions?: number;
   /** Each answer is longer than the chat holds. */
   cut?: true;
+  /** What has become of a helper's task, which the list then no longer holds. */
+  ended?: Readonly<Record<string, "archived" | "gone">>;
+  /** Who is on the team now, where that isn't who the chat began with. */
+  members?: readonly string[];
+  /** The last bot asked answered first. */
+  reversed?: true;
+  /** The record has no words of what was asked. */
+  wordless?: true;
+  /** The helper's task that waits on the person, though it answered. */
+  waits?: string;
 };
 
 let shown: Renderer | null = null;
@@ -67,7 +78,13 @@ afterEach(async () => {
   shown = null;
 });
 
-function chatOf(listed: readonly string[], bots: readonly Bot[]) {
+function chatOf(
+  listed: readonly string[],
+  bots: readonly Bot[],
+  ended: NonNullable<Given["ended"]> = {},
+  answers: typeof ASKS = ASKS,
+  wordless = false,
+) {
   let n = 0;
   const event = (kind: string, payload: Record<string, unknown>): StoredEvent => {
     n += 1;
@@ -91,17 +108,21 @@ function chatOf(listed: readonly string[], bots: readonly Bot[]) {
       event("item.changed", {
         ...{ turnId: "r1", itemId: `call-${taskId}`, kind: "tool_call", status: "completed" },
         ...{ title: "clawtrate: message_bot", engineTool: "message_bot", detail: "Started." },
-        ...{ startedTaskId: taskId, startedTurnId: `${taskId}:run`, messagedBotId: botId, asked },
+        ...{ startedTaskId: taskId, startedTurnId: `${taskId}:run`, messagedBotId: botId },
+        ...(!wordless && { asked }),
       }),
     ),
     event("turn.ended", { turnId: "r1", status: "finished" }),
-    ...ASKS.flatMap(({ taskId, botId, said }) => [
+    ...answers.flatMap(({ taskId, botId, said }) => [
       message(`${taskId}:back`, said, {
         ...{ fromBot: botId, fromTask: taskId, startsTurn: `${taskId}:read` },
       }),
       event("turn.began", { turnId: `${taskId}:read`, canSteer: false }),
       event("turn.ended", { turnId: `${taskId}:read`, status: "finished" }),
     ]),
+    ...Object.entries(ended).map(([taskId, targetState]) =>
+      event("handoff.target", { taskId, targetState, targetEnd: "replied" }),
+    ),
   ];
   const tasks: Record<string, { key: string }[]> = { lark: [{ key: CHAT }], moss: [], reed: [] };
   for (const { taskId, botId } of ASKS)
@@ -112,16 +133,19 @@ function chatOf(listed: readonly string[], bots: readonly Bot[]) {
 
 /** The chat as someone sees it, and each task a press in it opened. */
 async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) {
-  const { bots = BOTS, listed = ASKS.map(({ taskId }) => taskId) } = given;
-  const { transcript, tasks } = chatOf(listed, bots);
+  const { bots = BOTS, ended = {}, members } = given;
+  const answers = given.reversed ? ASKS.toReversed() : ASKS;
+  const { listed = ASKS.map(({ taskId }) => taskId).filter((id) => !(id in ended)) } = given;
+  const { transcript, tasks } = chatOf(listed, bots, ended, answers, given.wordless);
   const by = { at: T0 + 180_000, runId: "r1", messageId: null };
   const asked = ASKS.map(
     ({ taskId, botId }) =>
       ({
-        ...{ taskKey: taskId, botId, asked: by, state: "answered", actions, run: null },
+        ...{ taskKey: taskId, botId, asked: by, actions, run: null },
+        state: taskId === given.waits ? "waiting" : "answered",
       }) as TeamAsked,
   );
-  const entries = ASKS.map(
+  const entries = answers.map(
     ({ taskId, botId, said }, i) =>
       ({
         ...{ id: `${taskId}:reply`, at: T0 + i, n: i, botId, taskKey: taskId, asked: by },
@@ -142,6 +166,15 @@ async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) 
     bots: [...bots],
     tasksByBot: { ...tasks, lark: [task] } as ClawtrateState["tasksByBot"],
     transcripts: { [CHAT]: transcript },
+    ...(members && {
+      botTeams: [
+        {
+          ...{ id: "t", name: "Parcel", leadBotId: "lark", example: null, goal: null, route },
+          ...{ revision: 2, chatKey: null },
+          members: members.map((botId) => ({ botId, role: "" })),
+        },
+      ] as unknown as NonNullable<ClawtrateState["botTeams"]>,
+    }),
   };
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" },
@@ -216,3 +249,243 @@ it("#6681: each reply stays under the name of the bot that wrote it", async () =
   ]);
   for (const [i, { said }] of ASKS.entries()) expect(plain(rows[i]!)).toContain(said);
 });
+
+/** Where a press came from: no transcript is laid out here. */
+const PRESSED = { closest: () => null };
+const press = (button: Instance) =>
+  act(async () => (button.props.onClick as (event: object) => void)({ currentTarget: PRESSED }));
+const nameOf = (button: Instance) => (button.props["aria-label"] as string) ?? plain(button);
+/** The ways to a helper's task under `node`. */
+const waysIn = (node: Instance) =>
+  node
+    .findAll(({ type }) => type === "button")
+    .filter((each) => /Open in |Open this message in /.test(nameOf(each)));
+
+it("#6683: in Team chat each short answer opens the task it was written in, though its bot did nothing else", async () => {
+  const { root, opened } = await draw();
+  const rows = host(root, (props) => props.className === "team-said");
+  expect(rows.map((row) => waysIn(row).map(nameOf))).toEqual([
+    ["Open in Moss"],
+    ["Open in Moss"],
+    ["Open in Reed"],
+  ]);
+  for (const row of rows) await press(waysIn(row)[0]!);
+  expect(opened).toEqual(["moss/moss-1", "moss/moss-2", "reed/reed-1"]);
+});
+
+it("#6683: Through the lead each short answer opens the task it was written in", async () => {
+  const { root, opened } = await draw({ route: "lead" });
+  const rows = host(root, (props) => props["data-testid"] === "received-card");
+  for (const [i, { said }] of ASKS.entries()) expect(plain(rows[i]!)).toContain(said);
+  for (const row of rows) await press(waysIn(row)[0]!);
+  expect(opened).toEqual(["moss/moss-1", "moss/moss-2", "reed/reed-1"]);
+});
+
+it("#6683: an answer has one way to its task, with what its bot did or after words the chat cut", async () => {
+  const ways = async (given: Given) => {
+    const { root } = await draw(given);
+    const [row] = host(root, (props) => props.className === "team-said");
+    const names = waysIn(row!).map(nameOf);
+    await act(() => shown?.unmount());
+    return names;
+  };
+  expect(await ways({ actions: 3 })).toEqual(["3 actions by Moss. Open in Moss"]);
+  expect(await ways({ cut: true })).toEqual(["Open in Moss"]);
+});
+
+for (const route of ["open", "lead"] as const) {
+  it(`#6683: an answer whose task is gone or out of this person's reach keeps its words and offers no way there (${route})`, async () => {
+    // Moss still has its other task: only the one the answer was written in counts.
+    const { root, opened } = await draw({ route, listed: ["moss-2"], actions: 2 });
+    for (const { said } of ASKS) expect(plain(root)).toContain(said);
+    for (const way of waysIn(root)) await press(way);
+    expect(new Set(opened)).toEqual(new Set(["moss/moss-2"]));
+    if (route === "open") expect(plain(root)).toContain("2 actions");
+  });
+}
+
+it("#6683: a bot that answered and waits on the person has a way to its task in each row, told apart", async () => {
+  const { root, opened } = await draw({ waits: "moss-1" });
+  const rows = host(root, (props) => props.className === "team-said");
+  const ways = rows.flatMap(waysIn);
+  expect(ways.map(nameOf)).toEqual([
+    "Open in Moss",
+    "Open in Moss",
+    "Open in Reed",
+    "Open in Moss",
+  ]);
+  expect(new Set(ways.map((way) => way.props.id)).size).toBe(4);
+  for (const way of ways) await press(way);
+  expect(opened).toEqual(["moss/moss-1", "moss/moss-2", "reed/reed-1", "moss/moss-1"]);
+});
+
+it("#6683: an answer of a bot that was deleted offers no way to its task", async () => {
+  for (const route of ["open", "lead"] as const) {
+    const { root } = await draw({ route, listed: ["moss-1", "moss-2"], bots: BOTS.slice(0, 2) });
+    expect(plain(root)).toContain("The third.");
+    expect(waysIn(root).map(nameOf).join()).not.toMatch(/Reed|removed|another bot/);
+    await act(() => shown?.unmount());
+  }
+});
+
+/** Each request's card through the lead: the ways to its task beside the folded line, then in it. */
+const requestsOf = (root: Instance) =>
+  host(root, (props) => props.className === "peer-line peer-send").map((send) => {
+    const [card] = host(send, (props) => props["data-testid"] === "messaged-card");
+    const opened = waysIn(card!);
+    return { card: card!, opened, folded: waysIn(send).filter((way) => !opened.includes(way)) };
+  });
+
+it("#6683: Through the lead each request opens the task it started, folded and opened, and each card names who wrote it", async () => {
+  const { root, opened } = await draw({ route: "lead" });
+  const requests = requestsOf(root);
+  const answers = host(root, (props) => props["data-testid"] === "received-card");
+  const writer = (card: Instance) =>
+    faceOf(host(card, (props) => props.className === "exchange-item")[0]!).name;
+  expect(requests.map(({ card }) => writer(card))).toEqual(["Lark", "Lark", "Lark"]);
+  expect(answers.map(writer)).toEqual(["Moss", "Moss", "Reed"]);
+  for (const [i, { asked }] of ASKS.entries()) expect(plain(requests[i]!.card)).toContain(asked);
+  for (const way of ["folded", "opened"] as const) {
+    expect(requests.map((request) => request[way].map(nameOf))).toEqual([
+      ["Open this message in Moss's task"],
+      ["Open this message in Moss's task"],
+      ["Open this message in Reed's task"],
+    ]);
+    // The last asked first: each goes by its own request, not by its place or its bot.
+    for (const request of requests.toReversed()) await press(request[way][0]!);
+    expect(opened.splice(0)).toEqual(["reed/reed-1", "moss/moss-2", "moss/moss-1"]);
+  }
+});
+
+it("#6683: a request and an answer whose task was archived or deleted keep their words with no way there, folded or opened", async () => {
+  const ended = { "moss-1": "archived", "reed-1": "gone" } as const;
+  const { root, opened } = await draw({ route: "lead", ended });
+  const requests = requestsOf(root);
+  const answers = host(root, (props) => props["data-testid"] === "received-card");
+  for (const [i, { asked, said }] of ASKS.entries()) {
+    expect(plain(requests[i]!.card)).toContain(asked);
+    expect(plain(answers[i]!)).toContain(said);
+  }
+  expect(requests.map(({ folded, opened }) => [folded.length, opened.length])).toEqual([
+    [0, 0],
+    [1, 1],
+    [0, 0],
+  ]);
+  expect(answers.map((answer) => waysIn(answer).length)).toEqual([0, 1, 0]);
+  for (const way of waysIn(root)) await press(way);
+  expect(new Set(opened)).toEqual(new Set(["moss/moss-2"]));
+});
+
+for (const route of ["open", "lead"] as const)
+  it(`#6683: a helper since swapped out of the team keeps its name over what it said, and its task opens (${route})`, async () => {
+    const { root, opened } = await draw({ route, members: ["lark", "reed"] });
+    const answers = host(root, (props) =>
+      route === "open" ? props.className === "team-said" : props["data-testid"] === "received-card",
+    );
+    expect(answers.map((answer) => faceOf(answer).name)).toEqual(["Moss", "Moss", "Reed"]);
+    for (const answer of answers) await press(waysIn(answer)[0]!);
+    expect(opened).toEqual(["moss/moss-1", "moss/moss-2", "reed/reed-1"]);
+    // What Lark asked still names Moss.
+    expect(plain(root)).toContain(route === "open" ? "Lark asked Moss" : "Messaged Moss");
+  });
+
+for (const route of ["open", "lead"] as const)
+  it(`#6683: with answers back in the other order and one's task gone, each opens its own, and the way back is to this chat with its unsent words (${route})`, async () => {
+    const DRAFT = "Then print the labels.";
+    const given = { route, reversed: true, ended: { "moss-1": "archived" } } as const;
+    let { root, opened } = await draw(given);
+    const field = () => root.findAllByProps({ "data-testid": "composer-input" })[0]!;
+    const type = (value: string) =>
+      act(async () => {
+        const target = { value, selectionStart: value.length, selectionEnd: value.length };
+        (field().props.onChange as (event: object) => void)({ target, currentTarget: target });
+      });
+    await type(DRAFT);
+    const answers = () =>
+      host(root, (props) =>
+        route === "open"
+          ? props.className === "team-said"
+          : props["data-testid"] === "received-card",
+      );
+    // Reed's words first, then Moss's second and first: each under its own writer.
+    expect(answers().map((answer) => faceOf(answer).name)).toEqual(["Reed", "Moss", "Moss"]);
+    for (const [i, { said }] of ASKS.toReversed().entries())
+      expect(plain(answers()[i]!)).toContain(said);
+    expect(answers().map((answer) => waysIn(answer).length)).toEqual([1, 1, 0]);
+
+    // The ways that come back here: an answer's in Team chat, a request's through the lead.
+    const ways = () =>
+      route === "open"
+        ? answers().flatMap((answer) => waysIn(answer))
+        : requestsOf(root)
+            .toReversed()
+            .flatMap(({ folded }) => folded);
+    if (route === "lead") {
+      for (const answer of answers()) for (const way of waysIn(answer)) await press(way);
+      expect(opened.splice(0)).toEqual(["reed/reed-1", "moss/moss-2"]);
+    }
+    for (const [i, task] of ["reed/reed-1", "moss/moss-2"].entries()) {
+      expect(ways()).toHaveLength(2);
+      await press(ways()[i]!);
+      expect(opened).toEqual([task]);
+      // That task covers this chat, then the way back opens it again.
+      await act(() => shown?.unmount());
+      const back: string[] = [];
+      expect(goBack(task.split("/")[1]!, (botId, key) => back.push(`${botId}/${key}`))).toBe(true);
+      expect(back).toEqual([`lark/${CHAT}`]);
+      ({ root, opened } = await draw(given));
+      expect(field().props.value).toBe(DRAFT);
+    }
+    await type("");
+  });
+
+for (const from of ["answer", "request"] as const)
+  it(`#6683: back from the task of either of two like ${from}s, the focus is on the link that opened it`, async () => {
+    // A request without its words has the way to its task in their place.
+    const given: Given = from === "request" ? { wordless: true } : {};
+    const waysFrom = (root: Instance) =>
+      host(root, (props) =>
+        from === "answer" ? props.className === "team-said" : props["data-testid"] === "team-asked",
+      ).flatMap(waysIn);
+    for (const [i, task] of ["moss/moss-1", "moss/moss-2"].entries()) {
+      const left = await draw(given);
+      await press(waysFrom(left.root)[i]!);
+      expect(left.opened).toEqual([task]);
+      await act(() => shown?.unmount());
+      expect(goBack(task.split("/")[1]!, () => {})).toBe(true);
+
+      const frames: (() => void)[] = [];
+      vi.stubGlobal("requestAnimationFrame", (run: () => void) => frames.push(run));
+      vi.stubGlobal("HTMLDetailsElement", class {});
+      vi.stubGlobal("Element", class {});
+      const line = { open: false };
+      const focused: Instance[] = [];
+      try {
+        const back = await draw(given);
+        vi.spyOn(document, "getElementById").mockImplementation((id) => {
+          const [node] = host(shown!.root, (props) => props.id === id);
+          if (node === undefined) return null;
+          return {
+            closest: (what: string) => (what === "details" && from === "request" ? line : null),
+            ...{ parentElement: null, scrollIntoView() {}, focus: () => void focused.push(node) },
+          } as never;
+        });
+        await act(() => {
+          for (let n = 0; n < 30 && frames.length > 0; n += 1)
+            for (const run of frames.splice(0)) run();
+        });
+        expect(focused.map(plain)).toEqual(["Open in Moss"]);
+        // Its place in the chat, and the task it goes to: not the other's with the same words.
+        const ids = waysFrom(back.root).map((way) => way.props.id);
+        expect(ids.indexOf(focused[0]!.props.id)).toBe(i);
+        expect(new Set(ids).size).toBe(ids.length);
+        await press(focused[0]!);
+        expect(back.opened).toEqual([task]);
+        expect(line.open).toBe(from === "request");
+      } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+      }
+      await act(() => shown?.unmount());
+    }
+  });

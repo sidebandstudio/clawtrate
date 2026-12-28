@@ -115,6 +115,7 @@ export function withWorkoutsTask(state: ClawtrateState, now: number): ClawtrateS
   const task: Task = {
     ...like,
     key: WORKOUTS_TASK,
+    botId: "pip",
     title: "Workout log",
     preview: reply,
     updatedAt: now - 2 * HOUR,

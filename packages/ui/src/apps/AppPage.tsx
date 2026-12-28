@@ -88,6 +88,7 @@ export function AppPage({
     void run(use ? `use ${design}` : "discard the new design", async () => {
       try {
         await bridge.invoke({
+          ...(use && (trial ?? proposed) === proposed && { proposalOnly: true as const }),
           type: use ? "useAppVersion" : "setAsideAppVersion",
           appId: id,
           n: trial ?? proposed!,

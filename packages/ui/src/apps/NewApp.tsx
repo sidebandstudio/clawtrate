@@ -1,39 +1,44 @@
-import type { Bot } from "@clawtrate/core";
-import { useRef, useState } from "react";
+import { unansweredSend, type Bot } from "@clawtrate/core";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
+import { unconfirmedNewTask } from "../live.ts";
 import { CloseIcon } from "../icons.tsx";
 import { SettingsRow } from "../settings/parts.tsx";
 import { NEW_APP, newAppRequest } from "./words.ts";
 
+export type AppRequest = { chosen: string; asked: string };
+export type SetAppRequest = Dispatch<SetStateAction<AppRequest | null>>;
+
 /** A new app: which bot makes it and what it should do, sent as the first message of its own task. */
 export function NewApp({
   bots,
-  chosen,
-  onChoose,
-  asked,
-  onAsked,
+  request,
+  onRequest,
   onClose,
   onMade,
 }: {
   bots: readonly Bot[];
-  chosen: string;
-  onChoose: (id: string) => void;
-  asked: string;
-  onAsked: (asked: string) => void;
+  request: AppRequest;
+  onRequest: SetAppRequest;
   onClose: () => void;
   onMade: (botId: string, key: string) => void;
 }) {
   const bridge = useBridge();
   const field = useRef<HTMLTextAreaElement>(null);
-  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const sending = sent !== null;
   const [refused, setRefused] = useState<string | null>(null);
-  const available = bots.some((bot) => bot.id === chosen);
+  const { chosen, asked } = request;
+  const bot = bots.find((each) => each.id === chosen);
+  const available = !!bot;
   const start = async () => {
     if (!available || sending || asked.trim() === "") return field.current?.focus();
-    setSending(true);
+    setSent(asked);
+    const empty = { chosen, asked: "" };
+    onRequest(empty);
     setRefused(null);
     try {
       const { key } = await bridge.invoke({
@@ -44,7 +49,14 @@ export function NewApp({
       });
       onMade(chosen, key);
     } catch (failure) {
-      setSending(false);
+      setSent(null);
+      if (unansweredSend(failure)) {
+        const { title, reason } = unconfirmedNewTask(failure, bot.name);
+        setRefused(`${title} ${reason}`);
+        return;
+      }
+      // A notification may have closed the sheet, or a new request taken its place.
+      onRequest((current) => (current === empty ? request : current));
       setRefused(failure instanceof Error ? failure.message : String(failure));
     }
   };
@@ -94,7 +106,7 @@ export function NewApp({
                   label: each.name,
                   icon: <Avatar bot={each} />,
                 }))}
-                onChoose={onChoose}
+                onChoose={(chosen) => onRequest({ ...request, chosen })}
               />
             </SettingsRow>
           )}
@@ -111,10 +123,11 @@ export function NewApp({
               data-b-focus=""
               data-keeps-words=""
               rows={5}
-              value={asked}
+              readOnly={sending}
+              value={sent ?? asked}
               maxLength={2000}
               placeholder={NEW_APP.hint}
-              onChange={(event) => onAsked(event.target.value)}
+              onChange={(event) => onRequest({ ...request, asked: event.target.value })}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
                 event.preventDefault();
@@ -126,12 +139,13 @@ export function NewApp({
             {NEW_APP.examples.map(([name, words]) => (
               <button
                 key={name}
+                disabled={sending}
                 type="button"
                 className="button"
                 data-size="sm"
                 aria-label={`Use the ${name} example`}
                 onClick={() => {
-                  onAsked(words);
+                  onRequest({ ...request, asked: words });
                   field.current?.focus();
                 }}
               >

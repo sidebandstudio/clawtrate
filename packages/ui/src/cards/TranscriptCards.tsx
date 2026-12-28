@@ -259,8 +259,9 @@ export function CardScope({
   });
 
   // Coming back from "Open in <bot>": the transcript where the reader left it, the card
-  // open, focus on that control. It runs after the transcript has settled at its end, and
-  // tells it the reader is not following, so the end does not take the place back.
+  // open, focus on that control; in a bot team's open chat, on the very link that was pressed. It
+  // runs after the transcript has settled at its end, and tells it the reader is not following, so
+  // the end does not take the place back.
   useLayoutEffect(() => {
     const back = takeReturnPoint(taskKey);
     if (!back) return;
@@ -268,20 +269,24 @@ export function CardScope({
     let frame = 0;
     const restore = (tries: number) => {
       const element = document.getElementById(back.domId);
-      if (!(element instanceof HTMLDetailsElement)) {
+      if (!element) {
         if (tries > 0) frame = requestAnimationFrame(() => restore(tries - 1));
         return;
       }
-      element.open = true;
+      const card = element.closest("details");
+      if (card) card.open = true;
       const scroller = element.closest<HTMLElement>('[data-testid="transcript"]');
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         keepShown(element);
         scroller.dispatchEvent(new Event("scroll"));
       } else scrollToMessage(element, "center");
-      const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
-        (each) => each.textContent?.startsWith("Open"),
-      );
+      const button =
+        card !== element
+          ? element
+          : [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find((each) =>
+              each.textContent?.startsWith("Open"),
+            );
       (button ?? element.querySelector<HTMLElement>("summary"))?.focus({ preventScroll: true });
     };
     frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => restore(10))));

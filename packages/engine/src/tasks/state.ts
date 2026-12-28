@@ -25,6 +25,7 @@ import {
   type RequestAction,
   SETTING_CARD,
   type ShellAsking,
+  type ShellBot,
   type ShellOpenRequest,
   type ShellRoutine,
   type ShellRoutineRun,
@@ -562,11 +563,16 @@ function openRequestsOf(
   return { openRequests: list };
 }
 
-/** Each bot with how many archived tasks it has, omitted when none. */
+/**
+ * Each bot with how many archived tasks it has, and those whose own yes to this engine's Mac still
+ * stands where it has one (`computer`), the last archived first and one page of them at most. Each is
+ * omitted when none.
+ */
 export function withArchivedTasks<T extends { id: string }>(
   db: DatabaseSync,
   bots: T[],
-): (T & { archivedTasks?: number })[] {
+  computer = false,
+): (T & Pick<ShellBot, "archivedTasks" | "settledMac">)[] {
   const counts = new Map(
     db
       .prepare(
@@ -575,9 +581,31 @@ export function withArchivedTasks<T extends { id: string }>(
       .all()
       .map((row) => [String(row.bot_id), Number(row.archived)]),
   );
+  const allowed = Map.groupBy(
+    computer
+      ? db
+          .prepare(
+            `SELECT tasks.id, tasks.bot_id, tasks.title, tasks.created_at FROM tasks
+               JOIN bots ON bots.id = tasks.bot_id AND bots.works_on IS NULL
+             WHERE tasks.archived_at IS NOT NULL AND tasks.can_use_mac > 0
+             ORDER BY tasks.archived_at DESC, tasks.rowid DESC`,
+          )
+          .all()
+      : [],
+    (row) => String(row.bot_id),
+  );
   return bots.map((bot) => {
     const archived = counts.get(bot.id) ?? 0;
-    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+    if (archived === 0) return bot;
+    const settledMac = allowed
+      .get(bot.id)
+      ?.slice(0, DEFAULT_PAGE)
+      .map((row) => ({
+        id: String(row.id),
+        title: String(row.title),
+        createdAt: Number(row.created_at),
+      }));
+    return { ...bot, archivedTasks: archived, ...(settledMac && { settledMac }) };
   });
 }
 

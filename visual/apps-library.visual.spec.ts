@@ -51,6 +51,7 @@ const SCENES: Scene[] = [
       await open("Workouts")(page, phone);
       await edit(page).click();
       await expect(composer(page)).toBeFocused();
+      await expect(page.locator(".bot-chats[inert] .task")).toHaveCount(0);
     },
   },
   { name: "many", query: "apps=many", ready: library },
