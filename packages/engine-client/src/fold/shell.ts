@@ -212,6 +212,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
             ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
             ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
+            ...(words(action.macBlocked) ? { macBlocked: action.macBlocked } : {}),
             ...(words(action.command) ? { command: action.command } : {}),
             ...(Array.isArray(action.paths) && action.paths.every(words)
               ? { paths: [...action.paths] }
@@ -453,13 +454,15 @@ export function foldShell(
   showsPeople: boolean = PEOPLE,
   /** A machine's models, as last read (`createModelsThere`). */
   modelsOn: (machineId: string) => CatalogModel[] | undefined = () => undefined,
+  /** It names the Slack workspace of each (`EngineClientOptions.showsWorkspaces`). */
+  showsWorkspaces = false,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
   const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
-  const waits = showsServiceWaits ? serviceWaitsIn(shell) : undefined;
+  const waits = showsServiceWaits ? serviceWaitsIn(shell, showsWorkspaces) : undefined;
   for (const task of shell.tasks) {
     const serviceWaits = waits?.get(task.id);
     const row = taskOf(task, byId.get(task.botId));
