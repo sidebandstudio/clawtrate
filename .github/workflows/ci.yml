@@ -491,7 +491,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       # The repository's line endings, as on macOS and Linux.
       - run: git config --global core.autocrlf false
@@ -576,7 +576,7 @@ jobs:
           if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {
             throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."
           }
-        timeout-minutes: 10
+        timeout-minutes: 15
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

@@ -1004,6 +1004,11 @@
   color: var(--text-faint);
 }
 
+/* The zone of the row's time is never cut short. */
+.r-schedule .r-row-zone {
+  white-space: normal;
+}
+
 .r-schedule .r-row[data-paused="true"] .r-row-main {
   color: var(--text-muted);
 }

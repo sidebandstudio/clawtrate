@@ -303,7 +303,7 @@ function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolea
  * The gateway whose task rows `state` shows, read on its connection as it is now; null when the
  * rows were kept from an earlier connection, or the app isn't connected to a gateway it knows.
  */
-function rowsReadOn(state: NoticeState): string | null {
+export function rowsReadOn(state: NoticeState): string | null {
   const { connection } = state;
   return connection.status === "connected" &&
     connection.gatewayId !== null &&
@@ -326,6 +326,31 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
   );
 }
 
+/** A notice's very task in `state`'s rows; the caller asks that they are read (`rowsReadOn`). */
+const taskIn = (
+  notice: Pick<TaskNotice, "botId" | "taskKey" | "sessionId">,
+  state: NoticeState,
+): Task | undefined =>
+  state.tasksByBot[notice.botId]?.find(
+    (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
+  );
+
+/** On the engine's record a task waits, runs or is queued while any request of it is open. */
+const mayAsk = (task: Task | undefined): task is Task =>
+  task !== undefined && ["waiting", "running", "queued"].includes(task.status);
+
+/**
+ * Whether a notice's very task is over in `state`, or gone, so nothing it asked is open: all that
+ * tells a request without an id, from an engine before it named them (`asking`), has ended. False
+ * while the rows aren't read on the connection open now of the gateway it came from.
+ */
+export function noticeTaskOver(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId">,
+  state: NoticeState,
+): boolean {
+  return rowsReadOn(state) === notice.gatewayId && !mayAsk(taskIn(notice, state));
+}
+
 /**
  * Whether the request a question's or an approval's notice is about is settled in `state`: its
  * task's rows read on the connection open now of the gateway it came from, and that very task
@@ -341,12 +366,10 @@ export function requestSettled(
   state: NoticeState,
 ): boolean {
   if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
-  const task = state.tasksByBot[notice.botId]?.find(
-    (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
-  );
+  const task = taskIn(notice, state);
   if (notice.requestId.startsWith(serviceWaitId("")))
     return !openServiceWaits(task ?? {}).some(({ seq }) => serviceWaitId(seq) === notice.requestId);
-  if (task === undefined || !["waiting", "running", "queued"].includes(task.status)) return true;
+  if (!mayAsk(task)) return true;
   return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
 }
 
