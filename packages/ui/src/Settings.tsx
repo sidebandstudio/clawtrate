@@ -774,7 +774,14 @@ export function Settings({
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} openBot={onOpenBot} onWatch={onWatch} />,
+          body: (
+            <ComputerUsePage
+              announce={announce}
+              openBot={onOpenBot}
+              openTask={onOpenTask}
+              onWatch={onWatch}
+            />
+          ),
           foot: null,
         };
       case "allowed":

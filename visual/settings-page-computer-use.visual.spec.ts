@@ -525,7 +525,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const card = await setUp(page, theme);
         await give(page);
         await expect(
-          card.getByText("Opens a chat with Otto. Otto asks before it uses this Mac."),
+          card.getByText(
+            "Opens Otto’s main chat with an example. Otto asks before it uses this Mac.",
+          ),
         ).toBeVisible();
         await expect(card.getByText("Turn on Clawtrate in the list that opens.")).toHaveCount(0);
         await picture(page, name("setup-done"));
@@ -547,7 +549,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(pip).toHaveAttribute("aria-checked", "true");
         await expect(pip).toBeFocused();
         await expect(
-          card.getByText("Opens a chat with Pip. Nothing is sent until you press Send."),
+          card.getByText(
+            "Opens Pip’s main chat with an example. Nothing is sent until you press Send.",
+          ),
         ).toBeVisible();
         await picture(page, name("setup-allowed"));
       });
@@ -718,6 +722,61 @@ test.describe("#4657: the setup card and the keyboard", () => {
     const section = page.getByTestId("computer-use");
     await expect(section.getByRole("heading", { name: "Let bots use this Mac" })).toBeVisible();
     await expect(section.getByRole("button", { name: "How it works" })).toBeFocused();
+  });
+});
+
+test.describe("#6669: setup for a task that waits for this Mac", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  test("#6669: the setup card leads back to the task that waited once it no longer does, and puts no words there", async ({
+    page,
+  }) => {
+    /** Another of Otto's chats than the one open under Settings waits for macOS, or no longer does. */
+    const waits = (on: boolean) =>
+      page.evaluate(
+        ({ task, on }) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          const other = clawtrateFixture
+            .getState()
+            .tasksByBot.otto!.find((each) => each.key !== task)!;
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            tasksByBot: {
+              ...state.tasksByBot,
+              otto: state.tasksByBot.otto!.map(({ asking: _, ...each }) =>
+                on && each.key === other.key
+                  ? {
+                      ...each,
+                      asking: {
+                        requestId: "mac",
+                        kind: "approval" as const,
+                        prompt: "Allow Screen Recording for Clawtrate",
+                        createdAt: Date.now(),
+                        action: { kind: "access" as const, computer: "recording" as const },
+                      },
+                    }
+                  : each,
+              ),
+            },
+          }));
+          return other.title;
+        },
+        { task: TASK, on },
+      );
+    const card = await setUp(page, "dark");
+    await expect(card.getByRole("button", { name: "Try it" })).toBeVisible();
+    const title = await waits(true);
+    await expect(card.getByRole("heading", { name: "Go back to the task" })).toBeVisible();
+    await give(page);
+    await waits(false);
+    await expect(card.getByText(`Otto asked to use this Mac in “${title}”.`)).toBeVisible();
+    await expect(card.getByRole("button", { name: "Try it" })).toHaveCount(0);
+    await card.getByRole("button", { name: "Open task" }).click();
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect(page.locator('[data-testid="task"][aria-current="true"]')).toContainText(title);
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("");
+    expect(await sends(page)).toEqual([]);
   });
 });
 
