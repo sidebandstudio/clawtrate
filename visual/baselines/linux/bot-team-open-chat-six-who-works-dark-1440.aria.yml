@@ -62,6 +62,7 @@
     - listitem:
       - button "Show all 8 bots": All 8 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"

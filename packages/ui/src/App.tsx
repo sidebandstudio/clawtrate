@@ -45,7 +45,7 @@ import type { OpenTask } from "./settings/BotTeams.tsx";
 import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
+import { ChatCovered, OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { GetHelp } from "./GetHelp.tsx";
 import { ComputerQuestionProvider } from "./joining/ComputerQuestion.tsx";
@@ -97,19 +97,26 @@ function firstControl(): HTMLElement | undefined {
  * delivered anything, the shell stays mounted through reconnects, keeping
  * scroll position and open details, with a status strip on top.
  */
-/** What the shell's screens reach without a prop: OpenClaw's updates, and Settings on a section. */
+/**
+ * What the shell's screens reach without a prop: OpenClaw's updates, Settings on a section, and
+ * whether Settings covers the chat.
+ */
 function ShellContexts({
   openClaw,
   openSettings,
+  covered,
   children,
 }: {
   openClaw: () => void;
   openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
+  covered: boolean;
   children: ReactNode;
 }) {
   return (
     <OpenOpenClawUpdates.Provider value={openClaw}>
-      <OpenSettings.Provider value={openSettings}>{children}</OpenSettings.Provider>
+      <OpenSettings.Provider value={openSettings}>
+        <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+      </OpenSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
 }
@@ -486,7 +493,11 @@ export function App({
                   )}
                   {drawn !== "shell" && settings}
                   {drawn === "shell" ? (
-                    <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
+                    <ShellContexts
+                      openClaw={openOpenClawUpdates}
+                      openSettings={openSettings}
+                      covered={!!settings}
+                    >
                       <ConnectionsLink
                         open={openConnections}
                         settingsOpen={settingsOpen}

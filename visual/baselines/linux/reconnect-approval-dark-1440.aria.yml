@@ -132,8 +132,8 @@
       - button "Reply in a thread to your message"
       - button "More for your message"
     - group: Wants to run a command Waiting for you
-    - region "Otto wants to run a command. Needs approval.":
-      - heading "Otto wants to run a command" [level=2]
+    - region "Delete thumbs, and everything inside if it's a folder? Needs your answer.":
+      - heading "Delete thumbs, and everything inside if it's a folder?" [level=2]
       - paragraph:
         - code: rm -rf /srv/media/cache/thumbs
       - group: Details
@@ -142,7 +142,7 @@
     - 'group "Otto, blocked: Reconnecting. Last seen waiting for you."': Reconnecting. Last seen waiting for you · 1 action
     - status
   - status: Can't reach this bot's computer right now.
-  - text: Otto wants to run a command
+  - text: Delete thumbs, and everything inside if it's a folder?
   - button "Review"
   - button "Attach files"
   - textbox "Answer above, or message Otto"

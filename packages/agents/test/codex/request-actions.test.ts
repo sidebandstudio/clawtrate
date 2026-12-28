@@ -82,10 +82,10 @@ describe("F-721: what a Codex approval asks to do", () => {
         command,
         reason: ` ${reason}\n`,
       }),
-    ).toEqual({ kind: "command", command, reason, exact: true });
+    ).toEqual({ kind: "command", command, reason, botReason: true, exact: true });
     expect(
       actionOf("item/fileChange/requestApproval", { ...ids, reason }, () => ["/work/a.md"]),
-    ).toEqual({ kind: "file_change", paths: ["/work/a.md"], reason });
+    ).toEqual({ kind: "file_change", paths: ["/work/a.md"], reason, botReason: true });
     expect(
       actionOf("execCommandApproval", {
         conversationId: "t",
@@ -94,11 +94,24 @@ describe("F-721: what a Codex approval asks to do", () => {
         cwd: "/work",
         reason,
       }),
-    ).toEqual({ kind: "command", command: "ls", reason });
+    ).toEqual({ kind: "command", command: "ls", reason, botReason: true });
     // A blank reason is none.
     expect(
       actionOf("item/commandExecution/requestApproval", { ...ids, command, reason: " " }),
     ).toEqual({ kind: "command", command, exact: true });
+  });
+
+  it("#6585: says the bot's folder only for a command that starts in it", () => {
+    const said = (cwd: string, more: object, own?: OwnSettings) =>
+      describeAsk("item/commandExecution/requestApproval", { ...ids, ...more, cwd }, own)!.parts[0]!
+        .action?.folder;
+    const own = new OwnSettings("/work");
+    const named = { command: "cat /work/notes.md" };
+    expect(said("/work", named, own)).toBe("/work");
+    expect(said("/work", { command: "cat notes.md", reason: "Read the notes" }, own)).toBe(".");
+    expect(said("/work", { command: "cat notes.md" }, own)).toBeUndefined();
+    expect(said("/elsewhere", named, own)).toBeUndefined();
+    expect(said("/work", named)).toBeUndefined();
   });
 
   it("is exact for a change of one file in the bot's folder, uncut, while asking", () => {

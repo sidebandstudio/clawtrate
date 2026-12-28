@@ -179,6 +179,7 @@ export function currentRow(
  * The place an answer named belongs to the file it was named for: it never moves on (#3880).
  */
 export function steppedRequest(request: ArtifactRequest, to: Handed): ArtifactRequest {
-  const { at: _named, ...rest } = request;
+  // The files stepped through are the task's own bot's, whoever sent the one it began at.
+  const { at: _named, sender: _sender, ...rest } = request;
   return { ...rest, file: to.file, sentAt: to.sentAt, rowId: rows.get(to.file) ?? "" };
 }

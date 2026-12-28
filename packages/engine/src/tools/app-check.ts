@@ -66,7 +66,7 @@ export function sampleRecords(collections: readonly AppCollection[], sample: App
     const collection = collections.find((each) => each.key === key);
     if (collection === undefined) return refuse(`sample: the app has no collection ${key}.`);
     for (const [at, entry] of entries.entries()) {
-      const fits = fitting(collection, entry);
+      const fits = fitting(collection, entry, "add");
       const made = "refused" in fits ? fits : whole(collection, fits.values);
       if ("refused" in made) return refuse(`sample: ${key}[${at}]: ${made.refused}`);
       const { values } = made;
@@ -110,6 +110,7 @@ function refusedWrites(collections: AppCollection[], writes: Said["writes"]): st
       collection,
       values: before,
       revision: 1,
+      mixed: false,
       createdAt: 0,
       updatedAt: 0,
       createdBy: {},
@@ -140,9 +141,6 @@ export async function checkApp(
   const records = sampleRecords(collections, sample);
   const browser = pageBrowser();
   if ("none" in browser) return { problems: [], unchecked: browser.none };
-  // Turned away, its bot would write the whole app again.
-  while (previewsRunning() >= 2 && !signal.aborted) await sleep(100);
-  if (signal.aborted) return refuse("Cancelled.");
   const { worker, check: with_ } = await runtime();
   const views = [...VIEWS, ...(check ? [PROBED] : [])].map((view) => ({ ...view, height: HEIGHT }));
   const input = {
@@ -150,6 +148,9 @@ export async function checkApp(
     probe: check ? `${with_.page}\n${check}` : "",
   };
   const look = { width: SHOWN.width, height: 2 * HEIGHT + GAP, dark: false };
+  // Turned away, its bot would write the whole app again.
+  while (previewsRunning() >= 2 && !signal.aborted) await sleep(100);
+  if (signal.aborted) return refuse("Cancelled.");
   return inTab(browser.path, look, signal, async ({ call, run }) => {
     const { errors, logs, found, writes } = await run<Said>(with_.host, input, "errors");
     if (errors.length > 0)

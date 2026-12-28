@@ -34,6 +34,13 @@ const dateAndTime = dateFormat({
   hour: "numeric",
   minute: "2-digit",
 });
+const dateAndSecond = dateFormat({
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
 
 function dayIndex(timestamp: number): number {
   const date = new Date(timestamp);
@@ -89,6 +96,11 @@ export function clockTime(timestamp: number | null): string {
 
 export function fullDate(timestamp: number | null): string {
   return timestamp === null ? "" : dateAndTime(timestamp);
+}
+
+/** `fullDate` to the second: "Dec 17, 5:36:09 PM". */
+export function exactDate(timestamp: number | null): string {
+  return timestamp === null ? "" : dateAndSecond(timestamp);
 }
 
 /**

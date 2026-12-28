@@ -213,7 +213,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await hidden(job)).toBe(0);
         const apart = async () => {
           const field = (await job.boundingBox())!;
-          const plans = (await dialog.getByRole("radiogroup").boundingBox())!;
+          const plans = (await dialog
+            .getByRole("radiogroup", { name: "Subscription" })
+            .boundingBox())!;
           return plans.y - (field.y + field.height);
         };
         // Clear of the ring around the field that is typed in.

@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ClawtrateBridge } from "@clawtrate/core";
-import { stampTime } from "../format.ts";
+import { exactDate, stampTime } from "../format.ts";
 import { CheckIcon } from "../icons.tsx";
 import { useWrapLines } from "./reader-find.ts";
 import {
@@ -50,14 +50,33 @@ export const COMPARE_WORDS = {
   tooDifferent: "These files are too different to compare line by line.",
   notText: (name: string) => `${visibleText(name)} isn't text, so it can't be compared.`,
   failed: (name: string) => `${visibleText(name)} couldn't be read.`,
-  side: (sign: "−" | "+", name: string, sentAt: number | null) =>
-    `${sign} ${visibleText(name)}${sentAt === null ? "" : `, sent ${stampTime(sentAt)}`}`,
+  file: (name: string, sent: string | null) =>
+    `${visibleText(name)}${sent === null ? "" : `, sent ${sent}`}`,
+  open: "Open file",
+  chosen: "Chosen file",
   legend: "Lines only in the first file are marked −, lines only in the second +.",
 } as const;
 
 /** One of the two files compared. */
-type Side = { name: string; sentAt: number | null; text: string };
+type Side = { name: string; sentAt: number | null; text: string; source: "open" | "chosen" };
 type Tables = { status: "tables"; first: Table; second: Table };
+
+/** If even the seconds match, say which file was open and which was chosen for comparison. */
+export function comparisonHeadings(first: Side, second: Side) {
+  const label = (side: Side, format = stampTime) =>
+    COMPARE_WORDS.file(side.name, side.sentAt === null ? null : format(side.sentAt));
+  let minus = label(first);
+  let plus = label(second);
+  if (minus.normalize() === plus.normalize()) {
+    minus = label(first, exactDate);
+    plus = label(second, exactDate);
+    if (minus.normalize() === plus.normalize()) {
+      minus += ` · ${COMPARE_WORDS[first.source]}`;
+      plus += ` · ${COMPARE_WORDS[second.source]}`;
+    }
+  }
+  return [`− ${minus}`, `+ ${plus}`] as const;
+}
 
 type Stage =
   | { kind: "choose" }
@@ -108,15 +127,21 @@ export function ReaderCompare({
       const other = choice.file.name;
       if (phase.status !== "content")
         return setStage({ kind: "cannot", with: choice, words: COMPARE_WORDS.failed(other) });
-      const open = {
+      const open: Side = {
         name:
           table && visibleText(name).normalize() === visibleText(other).normalize()
             ? `${name} · open file`
             : name,
         sentAt: request.sentAt,
         text: content.preview?.text ?? "",
+        source: "open",
       };
-      const chosen = { name: label, sentAt: choice.sentAt, text: phase.preview?.text ?? "" };
+      const chosen: Side = {
+        name: label,
+        sentAt: choice.sentAt,
+        text: phase.preview?.text ?? "",
+        source: "chosen",
+      };
       // The file sent first is on the − side; Swap changes it.
       const openFirst =
         chosen.sentAt !== null && open.sentAt !== null && chosen.sentAt > open.sentAt;
@@ -269,6 +294,7 @@ export function ReaderCompare({
       </div>
     );
   const { first, second, result } = stage;
+  const [minus, plus] = comparisonHeadings(first, second);
   return (
     <div
       className="reader-compare"
@@ -279,8 +305,8 @@ export function ReaderCompare({
       data-testid="compare"
     >
       <div className="compare-sides">
-        <p>{COMPARE_WORDS.side("−", first.name, first.sentAt)}</p>
-        <p>{COMPARE_WORDS.side("+", second.name, second.sentAt)}</p>
+        <p>{minus}</p>
+        <p>{plus}</p>
       </div>
       {result.status === "tables" ? (
         <CompareTables first={result.first} second={result.second} bar={bar} />

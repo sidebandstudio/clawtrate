@@ -6,7 +6,7 @@
 // that an app changed, and what is written goes beside it (`NewEvent.beside`), into these tables.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { forgetGoogleReadIn } from "../connections/google-models.ts";
+import { forgetGoogleReadIn, passGoogleRead } from "../connections/google-models.ts";
 import { stmt } from "../statements.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import type {
@@ -87,11 +87,10 @@ const TITLE_CHARS = 80;
  */
 export type KeptActor =
   | { person?: string | null }
-  /**
-   * `made`: when it was, as a later bot can have its id. `asked`: whose words it wrote a record by, as
-   * `person` is (`tools/apps.ts`); absent on what isn't a record.
-   */
+  /** `made`: when it was, as a later bot can have its id. `asked`: who it wrote an entry for. */
   | { bot: string; name: string; made: number; asked?: string | null };
+
+export const writer = (by: KeptActor) => ("bot" in by ? by.asked : by.person);
 
 export interface KeptRecord {
   id: string;
@@ -103,6 +102,8 @@ export interface KeptRecord {
   createdBy: KeptActor;
   updatedAt: number;
   updatedBy: KeptActor;
+  /** Someone else may have written part of it even when its first and last writers match. */
+  mixed: boolean;
 }
 
 export interface KeptAppChange {
@@ -217,6 +218,7 @@ export const toRecord = (row: Row): KeptRecord => ({
   createdBy: json(row.created_by),
   updatedAt: Number(row.updated_at),
   updatedBy: json(row.updated_by),
+  mixed: row.mixed === 1,
 });
 
 export const toChange = (row: Row): KeptAppChange => ({
@@ -449,7 +451,7 @@ export function writeRecords(
     const collection = app.collections.find((each) => each.key === key);
     if (op.op === "add") {
       if (collection === undefined) return { refused: APP_NO_COLLECTION };
-      const fits = fitting(collection, op.values);
+      const fits = fitting(collection, op.values, "add");
       if ("refused" in fits) return fits;
       const made = whole(collection, fits.values);
       if ("refused" in made) return made;
@@ -465,7 +467,7 @@ export function writeRecords(
       count += 1;
       if (count > MAX_APP_RECORDS) return { refused: APP_RECORDS_FULL };
       put("add", {
-        ...{ id, collection: collection.key, values: made.values, revision: 1 },
+        ...{ id, collection: collection.key, values: made.values, revision: 1, mixed: false },
         ...{ createdAt: at, createdBy: by, updatedAt: at, updatedBy: by },
       });
     } else if (op.op === "update") {
@@ -475,7 +477,7 @@ export function writeRecords(
       if (!Object.keys(set).every((each) => Object.hasOwn(was, each)))
         return { refused: APP_UPDATE_BAD };
       if (before === null || collection === undefined) return conflict(APP_ENTRY_REMOVED);
-      const fits = fitting(collection, set);
+      const fits = fitting(collection, set, "update");
       if ("refused" in fits) return fits;
       const { values } = fits;
       const is = filled(collection, before.values);
@@ -722,13 +724,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const level = app && by ? state.appLevel(app, String(payload.botId)) : "none";
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
-    return writeRecords(
-      state,
-      app,
-      payload.ops,
-      { ...by, asked: payload.asked as string | null },
-      at,
-    );
+    const asked = state.team() ? (payload.asked as string | null) : null;
+    return writeRecords(state, app, payload.ops, { ...by, asked }, at);
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */
@@ -836,6 +833,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       ...[app.id, app.botId, app.taskId, app.fileId ?? null, app.name, app.icon, app.tint],
       ...[app.saved ? 1 : 0, JSON.stringify(beside.adds), values, now],
     );
+    passGoogleRead(db, app.taskId, app.id);
     addVersion(db, { appId: app.id, n: 1, now }, beside, "used");
   },
   "file.app"(db, { taskId, sequence, payload }) {
@@ -938,17 +936,18 @@ export const APP_PROJECTORS: Record<string, Projector> = {
           id,
         );
       } else {
+        after.mixed ||= before?.mixed === true || writer(after.createdBy) !== writer(by);
         stmt(
           db,
           `INSERT INTO app_records (app_id, id, collection, values_json, revision, created_at,
-             created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_by, updated_at, updated_by, mixed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (app_id, id) DO UPDATE SET values_json = excluded.values_json,
              revision = excluded.revision, updated_at = excluded.updated_at,
-             updated_by = excluded.updated_by`,
+             updated_by = excluded.updated_by, mixed = excluded.mixed`,
         ).run(
           ...[appId, id, after.collection, JSON.stringify(after.values), after.revision],
           ...[after.createdAt, JSON.stringify(after.createdBy)],
-          ...[after.updatedAt, JSON.stringify(after.updatedBy)],
+          ...[after.updatedAt, JSON.stringify(after.updatedBy), Number(after.mixed)],
         );
       }
       stmt(

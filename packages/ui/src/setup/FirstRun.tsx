@@ -12,6 +12,7 @@ import {
   type EngineAgent,
   type EngineAgentKind,
   type GatewayAccount,
+  type InstallStep,
   type SignInAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -41,6 +42,7 @@ import {
 } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
+import { sameSignIn } from "./run-sign-in.ts";
 import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
 
@@ -57,6 +59,8 @@ interface Done {
   install?: "pending" | "no-answer" | Failure | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
+  /** The step its installer was at when it failed, where the engine knows it. */
+  during?: InstallStep | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | "no-key-store" | undefined;
   /** Why it couldn't start, in the engine's words, where it gives them. */
   signInLine?: string | undefined;
@@ -524,6 +528,7 @@ function NoKeyStore({
  * can stop that exact attempt. Leaving the step stops it.
  */
 export function AwaySignIn({
+  repair,
   row,
   where,
   primary,
@@ -534,6 +539,7 @@ export function AwaySignIn({
   profileId,
   step = 2,
 }: {
+  repair?: RunRepair | undefined;
   row: EngineAgent;
   where: string;
   primary: boolean;
@@ -592,6 +598,8 @@ export function AwaySignIn({
   const shown = useRef(false);
   const stop = () => {
     live.current = false;
+    // Back still stops the code step, but another computer must never receive its stop.
+    if (repair && !repair.canStop()) return Promise.resolve();
     return bridge
       .invoke({ type: "stopAgentSignIn", agent, away: true, ...named, ...page.current })
       .catch(() => {});
@@ -602,7 +610,8 @@ export function AwaySignIn({
     setCode("");
   };
   const start = (open: boolean) => {
-    if (pending.current !== null) return;
+    if (pending.current !== null || (repair && !repair.current())) return;
+    repair?.note();
     replacing.current = null;
     pending.current = hello;
     setStarting(true);
@@ -616,6 +625,7 @@ export function AwaySignIn({
     /** This start's own answer, while it is still this step's: the start is no longer pending. */
     const own = () => {
       if (tries.current !== attempt || !shown.current) return false;
+      if (repair && !repair.current()) return false;
       pending.current = null;
       setStarting(false);
       return true;
@@ -637,6 +647,7 @@ export function AwaySignIn({
           }
           // Ended before its answer came: its page and code are never shown.
           const { id } = answer;
+          repair?.note(answer);
           const ended = endedOf(rowNow(bridge, row, profileId), id);
           if (ended !== undefined) {
             live.current = false;
@@ -655,6 +666,7 @@ export function AwaySignIn({
           return;
         }
         live.current = false;
+        if (answer.result === "already") repair?.note(answer);
         if (answer.result === "failed") {
           setEnd(answer.reason === "no-key-store" ? answer.reason : "failed");
           setWhy(failedLine(bridge, agent, answer));
@@ -670,6 +682,7 @@ export function AwaySignIn({
   };
   /** Ends the sign-in whose code shows, and goes back: another starts once that one is stopped. */
   const cancel = () => {
+    repair?.note();
     const mine = ++tries.current;
     drop();
     setStarting(true);
@@ -934,12 +947,14 @@ type Mine = {
  * mark, and the page's account says when it is signed in.
  */
 export function SubscriptionSignIn({
+  repair,
   row,
   account,
   computer,
   away,
   hello,
 }: {
+  repair?: RunRepair;
   /** The agent's row: whether the engine can start its sign-in. */
   row: EngineAgent;
   account: GatewayAccount;
@@ -958,6 +973,7 @@ export function SubscriptionSignIn({
   const change = (next: Mine) => setMine((was) => ({ ...was, ...next }));
   /** Each press, counted: an answer to one before the last, or cancelled, does nothing. */
   const presses = useRef(0);
+  const starting = useRef(false);
   const was = mine.signIn;
   if ((was === "pending" || was === "started" || was === "running") && endedOf(own, mine.attempt))
     change({ signIn: undefined, attempt: undefined });
@@ -966,12 +982,17 @@ export function SubscriptionSignIn({
     change({ signIn: undefined });
   const byCode = away || own.signedOutBecause === "unreachable";
   const signIn = () => {
+    if (starting.current || (repair && !repair.current())) return;
+    starting.current = true;
+    repair?.note();
     change({ signIn: "pending", signInLine: undefined, attempt: undefined });
     const press = ++presses.current;
     bridge.invoke({ type: "signInAgent", agent, profileId }).then(
       (start) => {
         if (presses.current !== press) return;
+        starting.current = false;
         const id = start.result === "started" ? start.id : undefined;
+        repair?.note(start);
         if (endedOf(rowNow(bridge, row, profileId), id) !== undefined)
           return change({ signIn: undefined });
         change({
@@ -986,20 +1007,30 @@ export function SubscriptionSignIn({
         });
       },
       (failure) => {
-        if (presses.current === press) change({ signIn: "failed", signInLine: messageOf(failure) });
+        if (presses.current !== press) return;
+        starting.current = false;
+        change({ signIn: "failed", signInLine: messageOf(failure) });
       },
     );
   };
   const cancel = () => {
     presses.current += 1;
+    repair?.note();
+    starting.current = false;
     change({ signIn: undefined, attempt: undefined });
     void bridge.invoke({ type: "stopAgentSignIn", agent, profileId }).catch(() => {});
   };
   const checkAgain = () => {
+    if (repair) return repair.checkAgain();
+    const before = presses.current;
+    const on = bridge.getState().connection.hello;
     void bridge
       .invoke({ type: "refreshAccounts", named: true, fresh: true })
       .catch(() => {})
-      .then(() => change({ signIn: undefined }));
+      .then(() => {
+        if (sameSignIn(before, presses.current, on, bridge.getState().connection.hello))
+          change({ signIn: undefined });
+      });
   };
   const waiting = own.signingIn || was === "pending" || was === "started" || was === "running";
   let step: ReactNode;
@@ -1007,6 +1038,7 @@ export function SubscriptionSignIn({
     step = (
       <AwaySignIn
         row={own}
+        repair={repair}
         where={computer}
         primary
         hello={hello}
@@ -1103,13 +1135,20 @@ export function foldedAgents(
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
 
+/** The engine shows an install under way: its installer running, or its own step before or after. */
+const installs = (row: EngineAgent): boolean => row.installing || row.installStep !== undefined;
+
 /**
  * A press as the engine's row has it since: a pending one, once its installer runs, keeps that it
  * ran. One that found another install running, or was never answered, says no more once the row
- * shows that install: the row then has the last word on how it ends.
+ * shows that install: the row then has the last word on how it ends. So does one that stopped
+ * waiting, or found another running, once the row says that none runs any more.
  */
 export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T {
-  if (!row.installing) return press;
+  // The installer it waited on has ended without its program.
+  if (row.installUnfinished && (press.install === "timed-out" || press.install === "busy"))
+    return { ...press, install: undefined };
+  if (!installs(row)) return press;
   if (press.install === "busy" || press.install === "no-answer")
     return { ...press, install: undefined };
   return press.install === "pending" && !press.installerRan
@@ -1136,18 +1175,33 @@ export function setUpUnderWay(
   row: EngineAgent,
   press: SetUpPress,
 ): { title: string; installer: boolean; command: boolean } | null {
-  const { name } = AGENT_FACTS[row.agent];
+  const { name, maker } = AGENT_FACTS[row.agent];
   const { install } = press;
-  const installer = row.installing || (install === "pending" && press.installerRan === true);
+  const installer = installs(row) || (install === "pending" && press.installerRan === true);
   if (!installer && install !== "pending") return null;
   return {
-    title: installer ? W.installing(name) : W.checking(name),
+    title:
+      row.installStep !== undefined
+        ? W.installStep[row.installStep](name, maker, row.installSize)
+        : installer
+          ? W.installing(name)
+          : W.checking(name),
     installer,
     command: installer && press.command === true,
   };
 }
 
+type RunRepair = {
+  account: GatewayAccount;
+  status: EngineAgent["state"];
+  checkAgain: () => void;
+  current: () => boolean;
+  canStop: () => boolean;
+  note: (answer?: AgentSignInStart) => void;
+};
+
 export function FirstRun({
+  repair,
   agents: given,
   accounts,
   computer,
@@ -1164,6 +1218,7 @@ export function FirstRun({
   onStart,
   onClose,
 }: {
+  repair?: RunRepair;
   agents: readonly EngineAgent[];
   accounts: readonly GatewayAccount[];
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
@@ -1240,6 +1295,7 @@ export function FirstRun({
     setDone((was) => ({ ...was, [agent]: { ...was[agent], ...change } }));
   /** Each row's sign-in presses, counted: an answer to one before the last, or cancelled, does nothing. */
   const signIns = useRef<Partial<Record<EngineAgentKind, number>>>({});
+  const starting = useRef(new Set<EngineAgentKind>());
   const find = (agent: EngineAgentKind) => agents.find((each) => each.agent === agent);
 
   // A sign-in the page started shows as waiting until the engine says it runs, then until it ends:
@@ -1265,18 +1321,24 @@ export function FirstRun({
     setQueue(queue.filter((each) => each !== open));
   }
 
+  // An install goes on when the page is left: opened again, it shows that row at its step.
+  const left =
+    open === null ? agents.find((each) => each.state === "not-found" && installs(each)) : undefined;
+  if (left !== undefined) setOpen(left.agent);
+
   const install = (agent: EngineAgentKind) => {
     setOpen(agent);
     const row = find(agent);
     // Never a second one while one runs, from here or elsewhere; where the engine can't, the
     // open row says so.
-    if (done[agent]?.install === "pending" || row?.installing) return;
+    if (done[agent]?.install === "pending" || (row && installs(row))) return;
     if (!row?.canInstall) return;
     mark(agent, { install: "pending" });
     bridge.invoke({ type: "installAgent", agent }).then(
       (end) =>
         mark(agent, {
           install: end.result === "failed" ? end.reason : undefined,
+          during: end.result === "failed" ? end.during : undefined,
           installerRan: undefined,
         }),
       () => mark(agent, { install: "no-answer", installerRan: undefined }),
@@ -1286,16 +1348,19 @@ export function FirstRun({
   const byCode = (agent: EngineAgentKind) =>
     away || find(agent)?.signedOutBecause === "unreachable" || find(agent)?.signsInBy === "code";
   const signIn = (agent: EngineAgentKind) => {
+    if (starting.current.has(agent) || (repair && !repair.current())) return;
     setOpen(agent);
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
     if (!startsSignIn(find(agent))) return;
     if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
+    starting.current.add(agent);
     mark(agent, { signIn: "pending", attempt: undefined });
     const press = (signIns.current[agent] = (signIns.current[agent] ?? 0) + 1);
     bridge.invoke({ type: "signInAgent", agent }).then(
       (start) => {
         // An answer to a press before the last, or one cancelled, does nothing.
         if (signIns.current[agent] !== press) return;
+        starting.current.delete(agent);
         const id = start.result === "started" ? start.id : undefined;
         // Ended before its answer came: nothing waits for it.
         if (endedOf(engineAgentOf(bridge, agent), id) !== undefined)
@@ -1314,12 +1379,14 @@ export function FirstRun({
         });
       },
       (failure) => {
-        if (signIns.current[agent] === press)
-          mark(agent, { signIn: "failed", signInLine: messageOf(failure) });
+        if (signIns.current[agent] !== press) return;
+        starting.current.delete(agent);
+        mark(agent, { signIn: "failed", signInLine: messageOf(failure) });
       },
     );
   };
   const cancel = (agent: EngineAgentKind) => {
+    starting.current.delete(agent);
     signIns.current[agent] = (signIns.current[agent] ?? 0) + 1;
     mark(agent, { signIn: undefined, attempt: undefined });
     void bridge.invoke({ type: "stopAgentSignIn", agent }).catch(() => {});
@@ -1332,10 +1399,16 @@ export function FirstRun({
     );
   };
   const checkAgain = (agent: EngineAgentKind) => {
+    if (repair) return repair.checkAgain();
+    const before = signIns.current[agent];
+    const on = bridge.getState().connection.hello;
     void bridge
       .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
-      .then(() => mark(agent, { install: undefined, signIn: undefined }));
+      .then(() => {
+        if (sameSignIn(before, signIns.current[agent], on, bridge.getState().connection.hello))
+          mark(agent, { install: undefined, signIn: undefined });
+      });
   };
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));
@@ -1473,7 +1546,7 @@ export function FirstRun({
             line={
               underWay.installer && (
                 <>
-                  {W.installingLine(facts.maker)}{" "}
+                  {row.installSlow ? W.installingLong : W.installingLine(facts.maker)}{" "}
                   <button
                     type="button"
                     className="fr-link"
@@ -1507,10 +1580,10 @@ export function FirstRun({
         );
       else if (mine.install === "timed-out")
         first = (
-          <Step n={1} at="now" title={W.slow} line={W.slowLine}>
+          <Step n={1} at="now" title={W.slow} line={W.slowLine(mine.during)}>
             <div className="fr-acts">
-              <Button primary={primary} onClick={() => checkAgain(agent)}>
-                {W.checkAgain}
+              <Button primary={primary} onClick={() => install(agent)}>
+                {W.tryAgain}
               </Button>
             </div>
           </Step>
@@ -1521,7 +1594,7 @@ export function FirstRun({
             n={1}
             at="now"
             title={how === "busy" ? W.beingInstalled(facts.name) : W.didntInstall(facts.name)}
-            line={INSTALL_ENDS[how as Failure]?.(facts.name, computer)}
+            line={INSTALL_ENDS[how as Failure]?.(facts.name, computer, mine.during)}
           >
             <div className="fr-acts">
               <Button primary={primary} onClick={() => install(agent)}>
@@ -1600,6 +1673,7 @@ export function FirstRun({
           where={computer}
           primary={primary}
           hello={hello}
+          repair={repair}
           pressed={mine.awayPress ?? 0}
           onTaken={() => mark(agent, { awayPress: 0 })}
           checkAgain={() => checkAgain(agent)}
@@ -1762,7 +1836,7 @@ export function FirstRun({
     const idle =
       state === "not-found" &&
       row.canInstall &&
-      !row.installing &&
+      !installs(row) &&
       !row.installUnfinished &&
       mine.install === undefined;
     const isOpen = open === agent && !isReady(row) && state !== "looking" && !idle;
@@ -1826,6 +1900,65 @@ export function FirstRun({
       </li>
     );
   };
+
+  // A failed run opens just its plan over the task. The agent's cached Ready can predate
+  // that failure. Only the check belonging to this opening can expose the sign-in step.
+  if (repair) {
+    const { account, status } = repair;
+    const row = agents[0]!;
+    const name = providerName(account, accounts);
+    const named = account.subscription !== row.agent;
+    const signedOut = status === "not-signed-in" && !isOff(row);
+    // The agent's own steps also say how, where the engine can't start it. Signing in inside the
+    // agent itself is never a named plan's way: that one only says it is signed out.
+    const showStep = signedOut && (!named || startsSignIn(row));
+    return (
+      <Dialog kind="page" labelledBy="run-plan-title" onClose={onClose} testId="run-sign-in">
+        <div className="fr-page">
+          <div className="fr-part">
+            <h2 id="run-plan-title" tabIndex={-1} className="wbl-part">
+              {name}
+            </h2>
+          </div>
+          {showStep && named ? (
+            <SubscriptionSignIn
+              repair={repair}
+              row={row}
+              account={account}
+              computer={computer}
+              away={away}
+              hello={hello}
+            />
+          ) : showStep ? (
+            <ol className="fr-card">{openSteps(row)}</ol>
+          ) : (
+            <div className="fr-card fr-row">
+              <p className="fr-grow fr-line" role="status">
+                {status === "looking"
+                  ? W.checking(name)
+                  : status === "ready"
+                    ? W.ready
+                    : signedOut
+                      ? W.notSignedIn
+                      : W.unchecked(name)}
+              </p>
+              {status !== "looking" && status !== "ready" && (
+                <Button primary onClick={repair.checkAgain}>
+                  {W.checkAgain}
+                </Button>
+              )}
+            </div>
+          )}
+          <div className="fr-foot">
+            <span className="fr-sp" />
+            <Button primary={status === "ready"} onClick={onClose}>
+              Back
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">

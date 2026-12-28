@@ -304,8 +304,31 @@ describe("F-721: what an approval asks to do", () => {
   it("is exact for a command, with its description as the reason", async () => {
     const command = "git status";
     expect(await ask("Bash", { command, description: "Show what changed" })).toMatchObject({
-      action: { kind: "command", command, reason: "Show what changed", exact: true },
+      action: {
+        kind: "command",
+        command,
+        reason: "Show what changed",
+        botReason: true,
+        exact: true,
+      },
     });
+  });
+
+  it("#6585: says the bot's folder only for a command that starts in it", async () => {
+    const said = async (command: string, cwd: string | undefined, description?: string) => {
+      const events: AgentEvent[] = [];
+      const asks = new Asks((event) => events.push(event), true, undefined, "/work");
+      const input = { command, ...(description && { description }) };
+      const hook = { hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere" };
+      const call = { ...hook, tool_name: "Bash", tool_input: input, tool_use_id: "tool-1", cwd };
+      if (cwd !== undefined) await asks.beforeTool("turn-1", call as HookInput);
+      return ((await decided(asks, events, 1, "Bash", input)) as RequestEvent).action?.folder;
+    };
+    expect(await said("cat /work/notes.md", "/work")).toBe("/work");
+    expect(await said("cat notes.md", "/work", "Read the notes")).toBe(".");
+    expect(await said("cat notes.md", "/work")).toBeUndefined();
+    expect(await said("cat /work/notes.md", "/elsewhere", "Read the notes")).toBeUndefined();
+    expect(await said("cat /work/notes.md", undefined, "Read the notes")).toBeUndefined();
   });
 
   it("#6050: has the description in one line, so none of it looks like Clawtrate's own", async () => {

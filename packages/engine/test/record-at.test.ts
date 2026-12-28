@@ -79,6 +79,17 @@ function withoutNews(db: DatabaseSync): string[] {
 }
 
 /**
+ * Takes out what the first start of an engine that ends what a deleted bot had asked for keeps
+ * (#6496): where nothing had to end, its receipt alone. Answers the rows it took out, whole.
+ */
+function withoutFirstStart(db: DatabaseSync): unknown[] {
+  const its = "command_id = 'effect:orphaned'";
+  for (const table of ["events", "effects"])
+    expect(db.prepare(`SELECT * FROM ${table} WHERE ${its}`).all(), table).toEqual([]);
+  return db.prepare(`DELETE FROM receipts WHERE ${its} RETURNING *`).all();
+}
+
+/**
  * Takes out who each message, routine and reply is from, who named a task, and when a reply was
  * given: no record before migration 85 kept them.
  */
@@ -150,6 +161,20 @@ describe("a record taken back to an earlier schema (#3871)", () => {
       db.exec(WITHOUT_FIRST_MESSAGES);
       expect(withoutNews(db)).toEqual(["item.changed", "handoff.target"]);
       recordAt(db, 74);
+      expect(withoutFirstStart(db)).toEqual([
+        {
+          command_id: "effect:orphaned",
+          kind: "turns.orphaned",
+          accepted_at: 0,
+          result_sequence: 0,
+          status: "accepted",
+          error: null,
+          connection_hash: null,
+          made_json: "[]",
+          refused_for: null,
+          refused_kind: null,
+        },
+      ]);
       expect(recordData(db, home)).toEqual(RELEASE_74);
     } finally {
       db.close();

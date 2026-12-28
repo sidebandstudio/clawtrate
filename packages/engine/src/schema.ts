@@ -2656,6 +2656,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         created_by TEXT NOT NULL,
         updated_at INTEGER NOT NULL,
         updated_by TEXT NOT NULL,
+        mixed INTEGER NOT NULL,
         PRIMARY KEY (app_id, id)
       );
       CREATE TABLE app_removed_records (

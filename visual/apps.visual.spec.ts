@@ -153,15 +153,14 @@ test.describe("Apps, what isn't in", () => {
       await inside(tab).getByRole("button", { name: "Log set" }).click();
       await expect(tab.getByRole("group", { name: "1 entry waiting" })).toBeVisible();
     }
+    await other.reload();
+    await expect(other.getByRole("group", { name: "2 entries waiting" })).toBeVisible();
     await page.getByRole("button", { name: "Discard" }).click();
+    expect(await sent(other)).toEqual([]);
+    await connected(other, true);
+    await expect.poll(() => sent(other)).toMatchObject([{ type: "writeApp" }]);
+    await expect(surface(other).getByRole("group")).toHaveCount(0);
     await other.close();
-    await page.reload();
-    const waiting = page.getByRole("group", { name: "1 entry waiting" });
-    await expect(waiting).toBeVisible();
-    expect(await sent(page)).toEqual([]);
-    await connected(page, true);
-    await expect(waiting).toHaveCount(0);
-    await expect.poll(() => sent(page)).toMatchObject([{ type: "writeApp" }]);
   });
 
   test("#6634: a refused entry says why and Try again sends the set it kept", async ({ page }) => {

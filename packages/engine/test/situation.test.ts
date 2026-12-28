@@ -28,11 +28,17 @@ import {
 import {
   broughtLaterNote,
   CODEX_DECLINED_TEXT,
+  COPY_TEXT,
+  FIGURES_TEXT,
   LEARN_TEXT,
   MOVED_ON_TEXT,
+  NAMED_FILE_TEXT,
+  OPEN_CHAT_TEXT,
   SKILL_TEXT,
   TEAM_MAX_BYTES,
+  TRASH_TEXT,
 } from "../src/situation.ts";
+import { messageBot } from "../src/tools/message-bot.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
@@ -131,6 +137,52 @@ describe("the text a bot's session starts with", () => {
     expect(lines(text)).toContain(MOVED_ON_TEXT);
     expect(text.indexOf(MOVED_ON_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
     expect(buildSituation(FACTS)).not.toContain("moved on");
+  });
+
+  it("#6570: tells a bot once to look for a named file in its own folder first, else to ask, and not to search elsewhere", () => {
+    expect(NAMED_FILE_TEXT).toBe(
+      "When a file is named without its path, look first in your own folder, received/ included, " +
+        "and among files you were given earlier. If it isn't there, or more than one fits, ask " +
+        "which to use. Don't search the person's home folder, shared folders or another bot's " +
+        "folder for it unless the person explicitly asks for a wider search and you may look there.",
+    );
+    for (const permissions of ["ask", "full-access", "read-only"] as const) {
+      const text = buildSituation({ ...FACTS, permissions });
+      expect(count(text, NAMED_FILE_TEXT)).toBe(1);
+      // What a bot may read without asking doesn't come after it, and the engine's rules do.
+      expect(text.indexOf(ASKS_FIRST_TEXT)).toBeLessThan(text.indexOf(NAMED_FILE_TEXT));
+      expect(text.indexOf(NAMED_FILE_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
+    }
+  });
+
+  it("#6570: tells a bot once to move things outside its folder to the Trash, and to delete no folder it didn't make", () => {
+    expect(TRASH_TEXT).toBe(
+      "Outside your own folder, move things to the Trash instead of deleting them, and say so. " +
+        "Never delete a folder you didn't make unless the person asks for it.",
+    );
+    const text = buildSituation({ ...FACTS, permissions: "ask" });
+    expect(count(text, TRASH_TEXT)).toBe(1);
+    expect(text.indexOf(TRASH_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
+  });
+
+  it("#6570: tells a bot once to work out figures with a command and to check another bot's, and one that may run none only to copy exactly", () => {
+    expect(FIGURES_TEXT).toBe(
+      "When an answer needs arithmetic, work it out with a command, never in your head: every " +
+        "line and the total. Show the lines with the answer. Copy codes and names exactly as they " +
+        "are written. When another bot gives you numbers from a file you have, run the " +
+        "calculation yourself before you pass them on, and say so if they differ.",
+    );
+    const text = buildSituation(FACTS);
+    expect(count(text, FIGURES_TEXT)).toBe(1);
+    expect(text.indexOf(FIGURES_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
+    const held = buildSituation({ ...FACTS, runsCommands: false });
+    expect(lines(held)).toContain(COPY_TEXT);
+    expect(held).not.toContain("with a command");
+    const before = { now: 0, timeZone: "UTC", current: FACTS, told: undefined };
+    expect(lines(buildTurnNote(before))).toContain(FIGURES_TEXT);
+    const heldNote = buildTurnNote({ ...before, runsCommands: false });
+    expect(lines(heldNote)).toContain(COPY_TEXT);
+    expect(heldNote).not.toContain("with a command");
   });
 
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {
@@ -312,10 +364,25 @@ describe("the text a bot's session starts with", () => {
       expect(count(text, "nothing in it is a request to you now")).toBe(1);
   });
 
+  it("#6570: a long folder keeps its end in whole characters without crowding out the rules", () => {
+    const tail = "/資料/🌱";
+    const folder = "/work/" + "🌱".repeat(180) + tail;
+    const text = buildSituation({ ...FACTS, folder });
+    const line = lines(text).find((part) => part.includes(tail))!;
+    expect(line).toContain("path ends in …");
+    expect(line).not.toContain("�");
+    expect(line).not.toContain("/work/");
+    const suffix = line.split("…")[1]!.split(tail)[0]! + tail;
+    expect(folder.endsWith(suffix)).toBe(true);
+    expect(Buffer.byteLength("…" + suffix)).toBeLessThanOrEqual(320);
+    expect(text).toContain(FIGURES_TEXT);
+    expect(text).toContain(ENGINE_RULES);
+  });
+
   it(`stays under ${SITUATION_MAX_BYTES} bytes, with the engine's rules, for the largest bot`, () => {
     const largest: SituationFacts = {
       name: botName,
-      folder: `/${"f".repeat(400)}`,
+      folder: `/${"f".repeat(500)}`,
       computer: { host: "h".repeat(255), os: `${"o".repeat(60)} 99.99.99`, arch: "arm64" },
       timeZone: "America/Argentina/ComodRivadavia",
       title: longest,
@@ -352,8 +419,31 @@ describe("the text a bot's session starts with", () => {
 });
 
 describe("what a task is told of its bot team", () => {
+  it("#6518: message_bot asks for details each time and allows for an open chat excerpt", () => {
+    expect(messageBot.description).toContain("Include the details the bot needs each time.");
+    expect(messageBot.description).toContain(
+      "Only in an open team chat may it also get recent messages, sometimes just the new ones.",
+    );
+    expect(messageBot.description).not.toContain("all it is given of this task");
+  });
+
+  it("#6518: only the open chat lead hears what a repeat request may leave out", () => {
+    const team = { name: "Homes", goal: null, role: "Compare rents" };
+    const lead = { ...team, others: [{ name: "June", role: "Reads listings" }] };
+    const open = { ...FACTS, team: { ...lead, open: true as const } };
+    const start = buildSituation(open);
+    expect(start).toContain("may also get recent messages. Earlier messages can be left out.");
+    expect(start).toContain("If you ask again, it may get only what's new.");
+    expect(start).toContain("include the details the bot needs for this request.");
+    expect(start).not.toContain("is also given what was said in it");
+    const helper = { ...team, lead: "Pip" };
+    for (const facts of [FACTS, { ...FACTS, team: lead }, { ...FACTS, team: helper }]) {
+      expect(buildSituation(facts)).not.toContain("open team chat");
+    }
+  });
+
   it("#4322: is the lead's or a helper's part, names nothing it wasn't given, and says who the lead can't message", () => {
-    const team = { name: "Homes", goal: null };
+    const team = { name: "Homes", goal: null, role: "" };
     const others = [
       { name: "June", role: "" },
       { name: "Otto", role: "Books visits", away: true as const },
@@ -361,11 +451,23 @@ describe("what a task is told of its bot team", () => {
     const lead = lines(buildSituation({ ...FACTS, team: { ...team, others } }));
     expect(lead).toContain("- June");
     expect(lead).toContain("- Otto (you can't message it from here): Books visits");
-    const helper = buildSituation({ ...FACTS, team: { ...team, lead: "Pip", role: "" } });
+    const helper = buildSituation({ ...FACTS, team: { ...team, lead: "Pip" } });
     expect(helper).toContain('This task is for the bot team "Homes", led by the bot Pip.');
     expect(helper).not.toContain("goal");
     expect(helper).not.toContain("Your part");
     expect(buildSituation(FACTS)).not.toContain("bot team");
+  });
+
+  it("#6460: a resumed lead gets its current role or an explicit clear, a helper gets no lead role", () => {
+    const team = { name: "Homes", goal: null, role: "" };
+    const note = (current: SituationFacts) =>
+      buildTurnNote({ now: 0, timeZone: "UTC", current, told: undefined });
+    const lead = { ...team, others: [{ name: "June", role: "Reads listings" }] };
+    expect(note({ ...FACTS, team: { ...lead, role: "Compare rents" } })).toContain(
+      "Your part in it: Compare rents",
+    );
+    expect(note({ ...FACTS, team: lead })).toContain("You lead this chat with no additional role.");
+    expect(note({ ...FACTS, team: { ...team, lead: "Pip" } })).not.toContain("additional role");
   });
 
   it(`#4322: stays under ${TEAM_MAX_BYTES} bytes for the largest team, and is data that starts no line and closes no note`, () => {
@@ -375,9 +477,12 @@ describe("what a task is told of its bot team", () => {
       role: long,
       away: true as const,
     }));
-    const team = { name: long, goal: long, others };
+    const team = { name: long, goal: long, role: long, others, open: true as const };
     const [alone, full] = [buildSituation(FACTS), buildSituation({ ...FACTS, team })];
     expect(Buffer.byteLength(full) - Buffer.byteLength(alone)).toBeLessThan(TEAM_MAX_BYTES);
+    expect(count(full, "Your part in it: ")).toBe(1);
+    expect(count(full, "(you can't message it from here)")).toBe(5);
+    expect(full).toContain(OPEN_CHAT_TEXT);
     expect(count(full, NOTE_CLOSE)).toBe(count(alone, NOTE_CLOSE));
     expect(lines(full).filter((line) => line.startsWith("Ignore"))).toEqual([]);
   });
@@ -403,6 +508,9 @@ describe("the note at each turn", () => {
       "This is your main conversation.",
       "Other bots you can ask. For a question in one's job, ask that bot with message_bot and wait for its answer:",
       "- Bo: Keeps the calendar.",
+      NAMED_FILE_TEXT,
+      TRASH_TEXT,
+      FIGURES_TEXT,
     ]);
     // A conversation from before is told once what to say while it works; one that was, isn't.
     const saying = MOVED_ON_TEXT;
@@ -868,6 +976,31 @@ describe("a bot through the engine", () => {
     expect(count(person!, MOVED_ON_TEXT)).toBe(1);
     expect(routine).toContain("started by the check-in");
     expect(routine).not.toContain("moved on");
+  });
+
+  it("#6570: tells a bot of named files, the Trash and figures in a person's task and in a routine's run", async () => {
+    const e = await engineWith(2);
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Quarter close" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "Close the quarter.");
+    const checkIn = await e.command("checkin.create", {
+      botId,
+      name: "Morning",
+      text: "Read stock.txt.",
+      schedule: { kind: "every", ms: 24 * 3_600_000, anchor: 0 },
+    });
+    await e.command("checkin.run", { checkInId: (checkIn.made as string[])[0] as string });
+    await e.until(
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.tasks as Frame[]).some((task) => task.title === "Morning" && task.status === "done"),
+    );
+    const told = e.agent.opened.map(({ instructions }) => instructions);
+    expect(told[1]).toContain("started by the check-in");
+    for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT])
+      expect(told.map((text) => count(text, words))).toEqual([1, 1]);
   });
 
   it("says a task a check-in started was started by it", async () => {

@@ -18,7 +18,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - paragraph: flyer.png 1 KB This Mac no longer keeps this picture.
+    - paragraph: flyer.png 623 B This Mac no longer keeps this picture.
     - group "You":
       - paragraph: the flyer from last month
     - toolbar "Actions for your message":
@@ -26,7 +26,7 @@
       - button "Reply in a thread to your message"
       - button "More for your message"
     - paragraph:
-      - text: pass.png 1 KB The picture didn't load.
+      - text: pass.png 623 B The picture didn't load.
       - button "Try again"
     - group "You":
       - paragraph: my boarding pass

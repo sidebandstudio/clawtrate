@@ -51,9 +51,9 @@ it("adjusted gallery copies keep the original drawing in both modes until their 
         scene: original.scene,
       };
       expect(landscape(copy, mode)).toEqual(original);
-      expect(landscape({ ...copy, dark: { ...copy.dark, accent: "#012345" } }, mode)).not.toEqual(
-        original,
-      );
+      expect(
+        landscape({ ...copy, [mode]: { ...copy[mode], accent: "#012345" } }, mode),
+      ).not.toEqual(original);
     }
   }
 });

@@ -1,9 +1,12 @@
+import { hashText } from "../bots/files.ts";
+import { teamTargetRefusal, teamChatRefusal, teamHold } from "./team-target.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
 import { planOutUntil, subscriptionName } from "../subscriptions/record.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import {
+  endWaitingRuns,
   needsSubscription,
   sendToTask,
   whyCommandRefused,
@@ -14,7 +17,13 @@ import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import { isOffered, NOT_OFFERED_LINE, PLAN_SKIPPED, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { reworded } from "./words.ts";
-import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
+import {
+  carriedRoutine,
+  chatOfRoutine,
+  SENDER,
+  SERVICE_NAMES,
+  type From,
+} from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -81,6 +90,21 @@ function openTask(state: StateView, checkIn: CheckIn, taskId: string | null): Ta
   if (task === undefined || task.archivedAt !== null) return undefined;
   if (!runsIn(state, checkIn, task.id)) return undefined;
   return state.chatService(task.id) === undefined ? task : undefined;
+}
+
+/** The routine, speaker and original chat a person reviews before keeping the team. */
+function runGuard(state: StateView, checkIn: CheckIn): string | undefined {
+  const { id, botId, name, text, schedule, target } = checkIn;
+  const { purpose = null, reads = null, deliver = null } = checkIn;
+  const { person, of = null, unproven = null } = state.checkInSpeaker(id);
+  const kept = target === "one-task" ? checkIn.taskId : null;
+  if (kept !== null && openTask(state, checkIn, kept) === undefined) return undefined;
+  return hashText(
+    JSON.stringify([
+      ...[id, botId, name, text, schedule, target, purpose, reads, deliver],
+      ...[person, of, unproven, kept],
+    ]),
+  );
 }
 
 /**
@@ -355,6 +379,11 @@ function run(
     turnId = typeof started === "string" ? started : null;
   }
   const fields: Payload = keep && taskId !== null ? { taskId } : {};
+  // Run now has verified the original chat and sent a message there. Leave the schedule off.
+  if (status === "sent" && checkIn.pausedReason === "team") {
+    fields.teamHold = null;
+    fields.pausedReason = "person";
+  }
   if (next !== undefined) {
     Object.assign(fields, { nextRunAt: next }, next === null ? { enabled: false } : {});
   }
@@ -603,6 +632,8 @@ export function createCheckIn(
     const isBrief = brief.purpose === "brief";
     const named = chatOf(state, payload, botId, isBrief, fields.target!, sourceId !== null);
     if (typeof named !== "string") return named;
+    const changed = teamChatRefusal(state, named);
+    if (changed) return { refused: changed };
     chat = named;
   }
   const schedule = fields.schedule as Schedule;
@@ -623,6 +654,69 @@ export function createCheckIn(
     ...(chat === null ? {} : { taskId: chat }),
   };
   return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+}
+
+/** Only a person reviewing their own proven chat can replace the migration hold.
+ * A fresh read and the write check exactly the same facts. No team details travel
+ * in the proof, and changing the routine or its destination invalidates it. */
+export function teamConfirmation(
+  state: StateView,
+  routine: CheckIn,
+  from: From | undefined,
+  at: number,
+) {
+  const { id, taskId, botId, schedule } = routine;
+  const original = state.confirmableTeam(id);
+  if (
+    !from ||
+    from.allowed === "operate" ||
+    (!from.owner && !from.person) ||
+    !taskId ||
+    routine.target !== "one-task" ||
+    original?.taskId !== taskId
+  )
+    return;
+  const person = from.owner ? null : from.person!;
+  const author = state.checkInFrom(id);
+  if (
+    state.chatFrom(taskId) !== person ||
+    (author === state.ownerPerson() ? null : author) !== person
+  )
+    return;
+  if (person !== null) {
+    const member = state.person(person);
+    if (!member || member.removed || member.role === "member") return;
+  }
+  const task = state.task(taskId);
+  const lead = state.bot(botId);
+  const destination = state.teamDestination(taskId);
+  if (
+    !task ||
+    !task.title ||
+    task.botId !== botId ||
+    !lead ||
+    !isOffered(lead.agent) ||
+    !destination ||
+    teamChatRefusal(state, taskId)
+  )
+    return;
+  const guard = runGuard(state, routine);
+  if (!guard || (schedule.kind === "once" && state.ranAt(id, schedule.at))) return;
+  const next = firstRun(schedule, at);
+  if (typeof next !== "number" || next <= at) return;
+  const proof = hashText(
+    JSON.stringify([
+      person,
+      from.allowed,
+      guard,
+      routine.changeId,
+      original.revision,
+      task.title,
+      lead.name,
+      destination,
+    ]),
+  );
+  return { proof, chat: task.title, lead: lead.name, next };
 }
 
 /** The check-in commands. */
@@ -664,6 +758,16 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // absent or null target counts as one). One made a brief in its chat, or brought back to it,
     // isn't one beside a brief that already goes there.
     const target = fieldsGiven.target ?? checkIn.target;
+    if (target === "one-task") {
+      const why = teamTargetRefusal(state, { ...checkIn, target }, command.at);
+      if (why) return { refused: why };
+    } else if (
+      state.scheduledTeam(
+        checkIn.id,
+        checkIn.target === "one-task" ? (checkIn.taskId ?? undefined) : undefined,
+      ) !== undefined
+    )
+      return { refused: CHAT_FIXED };
     const isBrief = (brief.purpose === undefined ? checkIn.purpose : brief.purpose) === "brief";
     if (isBrief && checkIn.taskId !== null) {
       const kept = checkIn.purpose === "brief" && checkIn.target === "one-task";
@@ -700,6 +804,23 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };
   },
 
+  "checkin.confirmTeam"(state, command, newId) {
+    const routine = checkInOf(state, command);
+    if (!routine) return GONE;
+    const review = teamConfirmation(state, routine, command.from, command.at);
+    if (!review || command.payload.proof !== review.proof)
+      return { refused: "The team or its chat changed. Check the team again." };
+    const event = changed(routine, {
+      enabled: true,
+      pausedReason: null,
+      teamHold: null,
+      nextRunAt: review.next,
+      changeId: newId(),
+    });
+    event.payload.teamConfirmed = true;
+    return { events: [event], effects: [] };
+  },
+
   /**
    * `ifChange`, optional: an Undo of a pause, which does nothing once that pause is superseded.
    * The id this change makes is the receipt's `made`, for an Undo of it.
@@ -707,7 +828,10 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.enable"(state, command, newId) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
-    if (checkIn.enabled || superseded(state, checkIn.id, command)) return NOTHING;
+    if (superseded(state, checkIn.id, command)) return NOTHING;
+    const why = teamTargetRefusal(state, checkIn, command.at);
+    if (why) return { refused: why };
+    if (checkIn.enabled) return NOTHING;
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
     if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const { schedule } = checkIn;
@@ -716,7 +840,13 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     }
     const next = firstRun(checkIn.schedule, command.at);
     if (typeof next === "string") return { refused: next };
-    const fields = { enabled: true, pausedReason: null, nextRunAt: next, changeId: newId() };
+    const fields = {
+      enabled: true,
+      pausedReason: null,
+      nextRunAt: next,
+      changeId: newId(),
+      ...(checkIn.pausedReason === "team" && { teamHold: null }),
+    };
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
@@ -788,6 +918,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // bot's others did then.
     const resumes = checkIn.pausedReason === "bot-removed" && !botRemoved;
     const on = checkIn.enabled || resumes;
+    const why = on && !botRemoved && teamTargetRefusal(state, checkIn, command.at);
+    if (why) return { refused: why };
     const next = on && !botRemoved ? nextRun(checkIn.schedule, command.at) : null;
     const fields: Payload = !on
       ? {}
@@ -820,6 +952,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
+    const held = teamTargetRefusal(state, checkIn, command.at);
+    if (held !== undefined) return { refused: held };
     const unrunnable = whyNotRun(state, checkIn);
     if (unrunnable !== undefined) return { refused: unrunnable };
     // A person's Run now is new work: refused at the bot's weekly limit, as their message is.
@@ -844,6 +978,31 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
     const slot = slotToFire(schedule, due, command.at);
+    // Decide the slot once, before anything can create a replacement chat, end a question
+    // or add a line there. No turn or task was started by this attempt. What an earlier run left
+    // waiting ends with it, so nothing of it starts once the team is kept or put back.
+    const hold = teamHold(state, checkIn, command.at);
+    if (hold) {
+      const run: Omit<CheckInRun, "firedAt"> = {
+        id: newId(),
+        checkInId: checkIn.id,
+        slot: slot ?? due,
+        taskId: null,
+        turnId: null,
+        status: "failed",
+        reason: hold.reason,
+      };
+      const fields = {
+        enabled: false,
+        nextRunAt: null,
+        pausedReason: null,
+        teamHold: hold.pause,
+        changeId: newId(),
+      };
+      const payload = { checkInId: checkIn.id, run, fields };
+      const { events, effects } = endWaitingRuns(state, command, checkIn.id, hold.reason, newId);
+      return { events: [...events, { kind: "checkin.ran", payload }], effects };
+    }
     // One a bot made fires no sooner than the bot's minimum after its last fire, whatever its
     // schedule or a change of the clock says.
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
