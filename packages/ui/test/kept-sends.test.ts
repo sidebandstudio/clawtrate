@@ -1210,6 +1210,16 @@ it("#6634: an edited message keeps its app through reopening and sends it only o
   await again.close();
 });
 
+it("#6634: editing a message about an unavailable app still sends its words", async () => {
+  const back = { text: "Change the title", app: "gone", attachments: [] };
+  const at = await box(engineId(), () => back, WAITS);
+  await at.edit();
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ text: back.text }]);
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
 it("#5884: Edit keeps the whole message on this device before it leaves its chat, and until the box has it", async () => {
   const engine = engineId();
   const answer = Promise.withResolvers<unknown>();
