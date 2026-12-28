@@ -126,6 +126,8 @@ export const holdsKept = (key: string): boolean =>
   PARTS.some((part) => storage().getItem(partAt(part, key)) !== null);
 /** Whether the words at `key` are for this page alone (`secret`). */
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
+/** Whether this window wrote the words of `key`: it reads any other from the browser each time. */
+export const typedHere = (key: string): boolean => drafts.has(key);
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
 export function letGoTyped(key: string): void {
   drafts.delete(key);

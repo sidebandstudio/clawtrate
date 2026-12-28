@@ -1309,6 +1309,11 @@ textarea {
   height: 13px;
 }
 
+/* One that says what to do next: read as a message is, not passed over. */
+.event-line[data-tone="text"] {
+  color: var(--text);
+}
+
 /* A system message: the same quiet line, centred. */
 .event-line[data-side="center"] {
   margin-right: auto;
@@ -1778,6 +1783,10 @@ button.thread-link:hover {
   margin: 0;
   font-size: var(--text-md);
   color: var(--text-muted);
+}
+
+.empty p + .empty-does {
+  margin-top: var(--space-2);
 }
 
 /* A bot's whole job before its ask is pressed: read-only, never cut, scrolling in its box. */

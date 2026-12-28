@@ -171,32 +171,56 @@ function openCodeReads(asked: Record<string, unknown>, place: unknown, cwd: stri
   return shownPath(file) === file ? `Read ${file}` : undefined;
 }
 
+/** Where OpenCode lists its open questions. */
+const openQuestions = (cwd: string) => `/permission?directory=${encodeURIComponent(cwd)}`;
+
+/** The questions of `list` about the call `callId` in the conversation `id`. */
+const askedAbout = (list: unknown, id: string, callId: string) =>
+  (Array.isArray(list) ? list : []).filter(
+    (each): each is Record<string, unknown> =>
+      isRecord(each) && each.sessionID === id && isRecord(each.tool) && each.tool.callID === callId,
+  );
+
+/** Where `asked`, one of its open questions, is answered. */
+function replyTo(asked: Record<string, unknown> | undefined, cwd: string): string | undefined {
+  const requestId = text(asked?.id);
+  if (!requestId?.trim()) return undefined;
+  return `/permission/${encodeURIComponent(requestId)}/reply?directory=${encodeURIComponent(cwd)}`;
+}
+
 /** OpenCode's question about reading a file names the tool alone; its list has the file. */
 const OPEN_QUESTION: AcpAgent["openQuestion"] = {
   needed: ({ kind }) => kind === "read",
-  paths: (cwd) =>
-    ["/permission", "/path"].map((path) => `${path}?directory=${encodeURIComponent(cwd)}`),
+  paths: (cwd) => [openQuestions(cwd), `/path?directory=${encodeURIComponent(cwd)}`],
   read: ([list, place], cwd, id, callId) => {
-    const asked = (Array.isArray(list) ? list : []).filter(
-      (each): each is Record<string, unknown> =>
-        isRecord(each) &&
-        each.sessionID === id &&
-        isRecord(each.tool) &&
-        each.tool.callID === callId,
-    );
+    const asked = askedAbout(list, id, callId);
     const says = asked.length === 1 ? openCodeReads(asked[0]!, place, cwd) : undefined;
     if (says !== undefined) return { says };
-    const requestId = text(asked[0]?.id);
-    if (requestId === undefined) return {};
-    const directory = encodeURIComponent(cwd);
-    return {
-      refuse: `/permission/${encodeURIComponent(requestId)}/reply?directory=${directory}`,
-    };
+    const refuse = replyTo(asked[0], cwd);
+    return refuse === undefined ? {} : { refuse };
   },
   refusal: {
     reply: "reject",
     message:
       "It couldn't be told which file this is, so it wasn't read. Tell the person which file you need: they can name it in the chat or attach it.",
+  },
+};
+
+/**
+ * OpenCode ends its run on a no, and the protocol has no place for a reason; with one, over its own
+ * port, the bot hears it and goes on. Only the one question about the call is refused there: with
+ * none or several, the ordinary no is all it hears.
+ */
+const SAYS_NO: AcpAgent["saysNo"] = {
+  path: openQuestions,
+  read: (list, cwd, id, callId) => {
+    const asked = askedAbout(list, id, callId);
+    return asked.length === 1 ? replyTo(asked[0], cwd) : undefined;
+  },
+  refusal: {
+    reply: "reject",
+    message:
+      "The person didn't allow this, so it wasn't done. Don't do the same thing another way. Go on without it, or tell the person what you need it for.",
   },
 };
 
@@ -779,6 +803,7 @@ export const OPENCODE: AcpAgent = {
   permissionKinds: ["allow_once", "reject_once"],
   askedFor: openCodeAskedFor,
   openQuestion: OPEN_QUESTION,
+  saysNo: SAYS_NO,
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
   freeLimit: {

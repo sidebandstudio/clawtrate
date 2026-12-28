@@ -15,7 +15,8 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
-import { runKey, runOutcome, ENGINE_RUN, viewerZone } from "./schedule.ts";
+import { runTime } from "./runHistory.ts";
+import { runKey, runOutcome, ENGINE_RUN, viewerZone, when } from "./schedule.ts";
 import { dayHeading } from "./Schedule.tsx";
 
 const clock = (ms: number) =>
@@ -142,14 +143,24 @@ export function History({
               const wait = awayWait(workMachines, run);
               // A run's reply, as its bot began it; else how its turn ended.
               const outcome = outcomeOf(run, wait, run.summary);
-              const at = clock(run.runAt);
+              // Pages follow the time recorded. A miss may have been due on an earlier day.
+              const earlier =
+                run.skip === "missed" &&
+                run.dueAt !== undefined &&
+                dayHeading(run.dueAt, now) !== heading;
+              const { at, text } = runTime(
+                run,
+                earlier ? (ms) => when(ms, now, viewerZone()) : clock,
+              );
+              const time = text[0]!.toUpperCase() + text.slice(1);
+              const label = earlier ? time : `${heading} ${time}`;
               return (
                 <li key={runKey(run.jobId, run.runId, run.runAt)}>
                   <button
                     type="button"
                     className="r-log"
                     data-testid="history-row"
-                    aria-label={`${run.name}, ${owner.name}, ${heading} ${at}, ${outcome.text}`}
+                    aria-label={`${run.name}, ${owner.name}, ${label}, ${outcome.text}`}
                     onClick={() => onOpen(run)}
                   >
                     <Avatar bot={owner} />
@@ -171,7 +182,7 @@ export function History({
                         {owner.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>
                     </span>
-                    <time dateTime={new Date(run.runAt).toISOString()}>{at}</time>
+                    <time dateTime={new Date(at).toISOString()}>{time}</time>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
                 </li>

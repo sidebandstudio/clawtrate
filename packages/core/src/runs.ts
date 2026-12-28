@@ -739,6 +739,12 @@ export type Run = {
    * otherwise.
    */
   gaveBack?: true;
+  /**
+   * On the engine, the run finished on a no to what its agent asked to do: it did nothing and said
+   * nothing after it. `you`: this person's no, as the engine says; `other`: someone else's, or one
+   * nobody is named for.
+   */
+  endedOnNo?: "you" | "other";
   /** On the engine, the engine stopped the run because it restarted while the run was working. */
   restarted?: true;
   /**
@@ -972,6 +978,7 @@ export type OutgoingMessage = {
    */
   idempotencyKey?: string;
   quotes?: TranscriptItem["quotes"];
+  app?: string;
   /**
    * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
    * waits for the turn before it. Absent on every other message.

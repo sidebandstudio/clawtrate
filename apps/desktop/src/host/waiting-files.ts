@@ -53,10 +53,10 @@ function parsed(line: string): Head | null {
   }
 }
 /**
- * The file `id` at `path` and what it says it is; null for one that is damaged. Throws when it can't
- * be read.
+ * What the copy at `path` says it is, where its bytes begin and how long it is; null for one that
+ * doesn't say. Throws when it can't be read.
  */
-function headOf(path: string, id: string): { head: Head; from: number } | null {
+function begun(path: string): { head: Head; from: number; size: number } | null {
   if (!lstatSync(path).isFile()) return null;
   const file = openSync(path, "r");
   try {
@@ -64,10 +64,16 @@ function headOf(path: string, id: string): { head: Head; from: number } | null {
     const from = 1 + start.subarray(0, readSync(file, start, 0, MAX_HEAD_BYTES, 0)).indexOf("\n");
     const { size } = fstatSync(file);
     const head = from === 0 ? null : parsed(start.toString("utf8", 0, from));
-    return head?.info.id === id && size === from + head.info.sizeBytes ? { head, from } : null;
+    return head && { head, from, size };
   } finally {
     closeSync(file);
   }
+}
+/** The same of the file `id`, null for one that is damaged. */
+function headOf(path: string, id: string) {
+  const found = begun(path);
+  if (found?.head.info.id !== id) return null;
+  return found.size === found.from + found.head.info.sizeBytes ? found : null;
 }
 
 /** A complete copy has its own id, the expected length and the exact bytes that were saved. */
@@ -89,7 +95,15 @@ type Held = NonNullable<ReturnType<AttachmentStore["held"]>>;
 const isFull = (error: unknown) =>
   ["ENOSPC", "EDQUOT"].includes((error as { code?: string } | null)?.code ?? "");
 
-type Stored = { bytes: number; at: number; name?: string; part?: true; unnamed?: true };
+/** `unchecked`: under its first name alone, and its bytes weren't looked at yet. */
+type Stored = {
+  bytes: number;
+  at: number;
+  name?: string;
+  part?: true;
+  unchecked?: true;
+  unnamed?: true;
+};
 
 /**
  * The files kept in the folder `dir`, each whole under its id, with those there from before. Only
@@ -124,13 +138,16 @@ function filesIn(dir: string) {
     const used = named.reduce((sum, each) => sum + each.bytes, bytes);
     return named.length < MAX_PENDING_ATTACHMENTS && used <= ENGINE_ATTACHMENTS.maxTotalBytes;
   };
-  /** What the copy at one of its names takes up, and since when; null for a damaged one or none. */
-  const sizeUp = (id: string, part: boolean): Stored | null => {
+  /**
+   * What the copy at one of its names takes up, and since when; null for a damaged one or none.
+   * `checks`: whether one under its first name is read whole for that.
+   */
+  const sizeUp = (id: string, part: boolean, checks: boolean): Stored | null => {
     const path = pathOf(id, part);
     // The name on the disk as it is, while a read or the rename is blocked.
     const pending = part ? { part: true as const } : {};
     try {
-      const head = (part ? wholeFile(path, id) : headOf(path, id))?.head;
+      const head = (part && checks ? wholeFile(path, id) : headOf(path, id))?.head;
       return head
         ? { bytes: head.info.sizeBytes, at: head.at, name: head.info.fileName, ...pending }
         : null;
@@ -146,12 +163,13 @@ function filesIn(dir: string) {
     }
   };
   /** Looks for one from before under both its names. */
-  const find = (id: string): boolean => {
+  const find = (id: string, checks = true): boolean => {
     if (!NAME.test(id) || id === writes || damaged.has(id)) return false;
-    let found = sizeUp(id, false);
+    let found = sizeUp(id, false, checks);
     if (!found) {
-      found = sizeUp(id, true);
-      if (found?.name !== undefined)
+      found = sizeUp(id, true, checks);
+      if (found?.name !== undefined && !checks) found.unchecked = true;
+      else if (found?.name !== undefined)
         try {
           renameSync(pathOf(id, true), pathOf(id));
           delete found.part;
@@ -160,6 +178,7 @@ function filesIn(dir: string) {
         }
     }
     if (found) stored.set(id, found);
+    else stored.delete(id);
     return found !== null;
   };
   /** Whether the folder was read for those from before. */
@@ -176,12 +195,14 @@ function filesIn(dir: string) {
       }
     }
     looked = true;
-    for (const id of new Set(names.map(idOf))) if (!stored.has(id)) find(id);
+    // A start takes no longer for what nothing asks for: `has` checks one once something does.
+    for (const id of new Set(names.map(idOf))) if (!stored.has(id)) find(id, false);
     damaged.clear();
   };
   const has = (id: string) => {
     look();
-    return stored.has(id) || (!looked && find(id));
+    const file = stored.get(id);
+    return file?.unchecked || (!file && !looked) ? find(id) : file !== undefined;
   };
   look();
   return {
@@ -251,8 +272,10 @@ function filesIn(dir: string) {
     },
     /**
      * As a page starts, with what its drafts and kept messages name, and what it has now (`held`).
-     * A lost reference can be the only thing missing after a crash. Only inspect named files for
-     * expiry or incomplete writes. If a read or listing failed, remove nothing on this start.
+     * A lost reference can be the only thing missing after a crash, so only named files expire. Of
+     * the others goes what can't be the last complete copy of a file: a second one of the very same
+     * bytes, and a write that was interrupted 24 hours ago or more. If a read or listing failed, this
+     * start removes nothing.
      */
     sweep(named: readonly string[], held: (id: string) => boolean) {
       look();
@@ -272,6 +295,29 @@ function filesIn(dir: string) {
           const found = headOf(path, id);
           const second = name !== id && names.includes(id) && wholeFile(pathOf(id), id) !== null;
           if (!found || second || found.head.at < now - KEPT_FILE_MS) gone.push(path);
+        }
+        const there = new Set(names);
+        /** What may still be read to tell, both copies of a file: the rest waits for the next start. */
+        let left = 2 * ENGINE_ATTACHMENTS.ceiling.bytes;
+        for (const name of names) {
+          const [id, path] = [idOf(name), join(dir, name)];
+          if (name === id || !NAME.test(id) || id === writes) continue;
+          if (named.includes(id) || held(id)) continue;
+          const found = begun(path);
+          // One that was renamed, or that another version of the app wrote.
+          if (found?.head.info.id !== id) continue;
+          const { info, sha256 } = found.head;
+          if (found.size < found.from + info.sizeBytes) {
+            if (lstatSync(path).mtimeMs <= now - DAY_MS) gone.push(path);
+            continue;
+          }
+          const both = 2 * info.sizeBytes;
+          if (!there.has(id) || both > left) continue;
+          if (headOf(pathOf(id), id)?.head.sha256 !== sha256) continue;
+          left -= both;
+          // What each says of its bytes isn't enough: they are read, and are the same.
+          const second = wholeFile(path, id)?.bytes;
+          if (second && wholeFile(pathOf(id), id)?.bytes.equals(second)) gone.push(path);
         }
       } catch {
         unsure = true;
@@ -331,7 +377,7 @@ export class WindowFiles extends AttachmentStore {
     }
   }
 
-  /** Only files the page names can expire when it starts. */
+  /** As the page starts, with the files it names: only those can expire. */
   sweepDisk(named: readonly string[]): void {
     this.disk?.sweep(named, (id) => this.held(id) !== undefined);
   }

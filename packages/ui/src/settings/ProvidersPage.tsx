@@ -25,6 +25,7 @@ import {
   RUNS_ON_WORDS,
   signedInDot,
   startsHereSaid,
+  stillRunning,
   usedUpLine,
 } from "../bots/runs-on-words.ts";
 import { WORKS_ON_WORDS } from "../bots/works-on-words.ts";
@@ -372,6 +373,12 @@ function BotRow({
         : account
           ? providerName(account, accounts.accounts)
           : undefined;
+  // While a job of it still runs where it moved from, its line says so in place of its label.
+  const { tasksByBot } = useClawtrateState();
+  const still =
+    account && bot.worksOn === undefined
+      ? stillRunning(bot.jobsOn, tasksByBot[bot.id] ?? [], account, accounts.accounts)
+      : null;
   const face = <Avatar bot={bot} className="providers-bot-face" />;
   const testId = `providers-bot-${bot.id}`;
   // Changed here only where the sheet can: on this computer, with its subscription read.
@@ -385,7 +392,7 @@ function BotRow({
     <SettingsOpenRow
       icon={face}
       title={bot.name}
-      line={bot.theme}
+      line={still ?? bot.theme}
       value={value && <span>{value}</span>}
       onOpen={onOpen}
       testId={testId}

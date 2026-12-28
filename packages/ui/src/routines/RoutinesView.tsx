@@ -75,7 +75,7 @@ import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
-import { runTask, useRunRefresh } from "./runHistory.ts";
+import { runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
@@ -101,6 +101,7 @@ import {
   ofBot,
   ROUTINE_SAID,
   ROUTINES_EMPTY,
+  RUN_CHATS,
   scheduleLine,
   teamHold,
   teamHoldWords,
@@ -151,7 +152,15 @@ const RunIcon = () => (
   </svg>
 );
 
-function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean }) {
+function OpenChat({
+  onClick,
+  waiting,
+  label = "Open chat",
+}: {
+  onClick: () => void;
+  waiting?: boolean;
+  label?: string;
+}) {
   return (
     <button
       type="button"
@@ -160,7 +169,7 @@ function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean
       data-variant={waiting ? "primary" : undefined}
       onClick={onClick}
     >
-      Open chat
+      {label}
     </button>
   );
 }
@@ -516,7 +525,7 @@ function Page({
               const outcome = run.waiting
                 ? { text: "Waiting for you", mark: "waiting" }
                 : runOutcome(run, true, awayWait(workMachines, run));
-              const at = when(run.runAt, now, viewer);
+              const { text: at } = runTime(run, (ms) => when(ms, now, viewer));
               return (
                 <li
                   key={runKey(run.jobId, run.runId, run.runAt)}
@@ -611,6 +620,7 @@ function RunView({
   gateway,
   routine,
   run,
+  runs,
   on,
   connected,
   reading,
@@ -622,6 +632,8 @@ function RunView({
   gateway: string;
   routine: Routine;
   run: RoutineRun;
+  /** The routine's runs, this one among them. */
+  runs: Read<RoutineRuns>;
   /** The machine the routine runs on. */
   on: string;
   connected: boolean;
@@ -703,19 +715,23 @@ function RunView({
               connected={connected}
               onOpenTask={onOpenTask}
               look="plain"
+              runs={runs}
             >
               {({ button, under }) => (
-                <>
-                  <div className="b-actions">
-                    {button}
-                    {chat}
-                    <GetHelpButton
-                      quiet={false}
-                      subject={{ botId: routine.botId, routine: routine.id }}
+                <div className="b-actions">
+                  {button}
+                  {key !== null && (
+                    <OpenChat
+                      label={RUN_CHATS.failed}
+                      onClick={() => onOpenTask(routine.botId, key)}
                     />
-                  </div>
+                  )}
+                  <GetHelpButton
+                    quiet={false}
+                    subject={{ botId: routine.botId, routine: routine.id }}
+                  />
                   {under}
-                </>
+                </div>
               )}
             </RunNow>
           ) : (
@@ -906,6 +922,7 @@ export function RoutinesView({
     if (match && !selected) onNav({ ...nav, run: match });
   }, [match, nav, onNav, selected]);
   const run = selected && (match ?? selected);
+  const runLabel = nav.run && runTime(run ?? nav.run, (ms) => when(ms, now, viewerZone())).text;
   // Said only from the routines' own engine, connected to it: its removal of the routine, or a
   // complete read of its list. A reconnect or another machine's list never says it.
   const fromOwner =
@@ -1285,8 +1302,8 @@ export function RoutinesView({
             </h1>
             <p>
               <Avatar bot={shown.bot} />
-              {nav.run
-                ? `${shown.bot.name} · ${capital(when(nav.run.runAt, now, viewerZone()))}`
+              {runLabel
+                ? `${shown.bot.name} · ${capital(runLabel)}`
                 : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>
@@ -1374,6 +1391,7 @@ export function RoutinesView({
                 gateway={gateway}
                 routine={shown.routine}
                 run={run}
+                runs={runs}
                 taskStatus={run.turn === "running" ? runTask(state, run)?.status : undefined}
                 announce={announce}
                 onOpenTask={onOpenTask}

@@ -113,7 +113,9 @@ test("F-757: signed out, Kiro's row signs in with a code on its page, and turns 
     await engine.open(page);
     const row = page.getByTestId("first-run").locator('[data-agent="kiro"]');
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(row.getByText("Not signed in", { exact: true })).toBeVisible();
+    await expect(
+      row.getByText("Needs a Kiro account, free or paid. Not signed in.", { exact: true }),
+    ).toBeVisible();
     await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "first-run-signed-out");
     // On this Mac too it goes by a code, for the kind of account chosen.

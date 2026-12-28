@@ -264,7 +264,7 @@ export function TeamRecovery({
           {runs &&
             button(
               starting ? RECOVERY.starting : RECOVERY.run,
-              () => void press(() => actions.runNow(routine)),
+              () => void press(async () => (await actions.runNow(routine)) !== null),
               resumes === null,
               starting,
             )}

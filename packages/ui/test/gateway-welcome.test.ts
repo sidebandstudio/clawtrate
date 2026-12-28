@@ -91,10 +91,10 @@ describe("the way back", () => {
   });
 });
 
-it("#5255: the page where a computer is chosen says whose plan the bots run on, and when they work", () => {
+it("#5255 #6640: the page where a computer is chosen says bots run on a plan or free models, and when they work", () => {
   const { html, rows } = list(undefined);
   expect(html).toContain(
-    "Your bots work on a computer you choose, on your own Claude or ChatGPT plan.",
+    "Your bots work on a computer you choose, with your own plan or free models.",
   );
   expect(rows.join("\n")).toContain("Bots work while Clawtrate is open and this Mac is awake.");
 });

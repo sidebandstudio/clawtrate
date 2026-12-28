@@ -1,10 +1,18 @@
 // A bot team's chat where nothing is said yet, and the way on from a chat the team no longer talks
-// in (#4322): one through the lead goes on as it began, once the team uses a Team chat.
-import { type Bot, type BotTeam, teamChatRows, type TeamChat } from "@clawtrate/core";
+// in (#4322): it goes on with the bots, the lead and the way they talk that it began with.
+import {
+  botTeamRows,
+  teamChatRows,
+  type Bot,
+  type BotTeam,
+  type BotTeamRow,
+  type TeamChat,
+} from "@clawtrate/core";
 import { useContext, useId, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { OpenTaskContext } from "../cards/context.tsx";
+import { joinNames } from "../format.ts";
 import { ChatCovered } from "../settings-close.ts";
 import { startsChats } from "../whose.ts";
 import { useOpenTeamChat } from "./useOpenTeamChat.ts";
@@ -25,7 +33,46 @@ export const SWITCHED_WORDS = {
   open: "Open Team chat",
 } as const;
 
-export function TeamStart({ team, chat }: { team: BotTeam; chat: TeamChat }) {
+export const EARLIER_WORDS = {
+  title: "The team changed.",
+  bots: (here: string, now: string) => `This chat still has ${here}. The team now has ${now}.`,
+  lead: (here: string, now: string) => `${now} leads the team now, and ${here} still leads here.`,
+  empty: "The current chat starts empty.",
+  open: "Open current chat",
+  /** By the message box: who gets what is written in the earlier chat. */
+  receives: (lead: string, others: string, route: TeamChat["route"]) => {
+    if (route === "open")
+      return `Messages here go to ${lead}, or the bot you name with @.${others && ` ${others} may still see them.`}`;
+    return `Messages here go to ${lead}${others && `, who may still ask ${others}`}.`;
+  },
+} as const;
+
+/** The bots of `rows` that are still there: a deleted one gets nothing in any chat. */
+const present = (rows: readonly BotTeamRow[]) => rows.flatMap((row) => row.bot ?? []);
+
+/** Who is in `chat` and in its team now, each lead first, and what changed since it began, if anything. */
+function changedSince(team: BotTeam, chat: TeamChat, bots: readonly Bot[]) {
+  const here = present(teamChatRows(team, chat, bots));
+  const now = present(botTeamRows(team, bots));
+  const changed = {
+    bots: here.length !== now.length || !now.every((bot) => here.includes(bot)),
+    lead: team.leadBotId !== chat.botIds[0],
+    route: team.route === "open" && chat.route !== "open",
+  };
+  const names = (each: readonly Bot[]) => joinNames(each.map((bot) => bot.name));
+  return changed.bots || changed.lead || changed.route
+    ? { ...changed, here: names(here), others: names(here.slice(1)), now: names(now) }
+    : null;
+}
+
+/** Who gets what is written in `chat`, once the team has changed since it began; else null. */
+export function teamReceives(team: BotTeam, chat: TeamChat, bots: readonly Bot[]): string | null {
+  const changed = changedSince(team, chat, bots);
+  const lead = bots.find((bot) => bot.id === chat.botIds[0]);
+  return changed && lead ? EARLIER_WORDS.receives(lead.name, changed.others, chat.route) : null;
+}
+
+export function TeamStart({ team, chat, lead }: { team: BotTeam; chat: TeamChat; lead: Bot }) {
   const bots = useClawtrateSelector((state) => state.bots);
   return (
     <div className="empty team-start">
@@ -37,6 +84,7 @@ export function TeamStart({ team, chat }: { team: BotTeam; chat: TeamChat }) {
         </span>
         <h2 className="empty-title">{team.name}</h2>
         {team.goal !== null && <p>{team.goal}</p>}
+        <TeamSwitched chat={chat} lead={lead} />
       </div>
     </div>
   );
@@ -50,18 +98,18 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
       bots,
       botHomeId,
       connection,
-      team: botTeams?.find((each) => each.id === chat.teamId),
+      team: botTeams?.find((each) => each.id === chat.teamId) ?? null,
     }),
     shallowEqual,
   );
   const { team, connection } = state;
-  const shown =
-    team?.route === "open" && chat.route !== "open" && !chat.atWork && team.leadBotId !== null;
+  const changed = team ? changedSince(team, chat, state.bots) : null;
+  const shown = changed !== null && !chat.atWork && team?.leadBotId !== null;
   // Settings opened meanwhile cancels the open: its answer would close Settings and lose its words.
   const covered = useContext(ChatCovered);
   const { opening, open } = useOpenTeamChat(state, shown && !covered ? team : null, openTask);
   const [error, setError] = useState<string | null>(null);
-  if (!shown || openTask === null) return null;
+  if (!shown || !team || openTask === null) return null;
   const { chatKey } = team;
   const currentLead = state.bots.find((bot) => bot.id === team.leadBotId);
   const mayOpen =
@@ -78,10 +126,18 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
+  const title = changed.bots || changed.lead ? EARLIER_WORDS.title : SWITCHED_WORDS.title;
+  const body = [
+    changed.bots
+      ? EARLIER_WORDS.bots(changed.here, changed.now)
+      : changed.lead && currentLead && EARLIER_WORDS.lead(lead.name, currentLead.name),
+    changed.route && SWITCHED_WORDS.body(lead.name, chatKey === null),
+    chatKey === null && !changed.route && EARLIER_WORDS.empty,
+  ];
   return (
     <section className="team-list team-switched" aria-labelledby={id} data-testid="team-switched">
-      <h2 id={id}>{SWITCHED_WORDS.title}</h2>
-      <p>{SWITCHED_WORDS.body(lead.name, chatKey === null)}</p>
+      <h2 id={id}>{title}</h2>
+      <p>{body.filter(Boolean).join(" ")}</p>
       {error !== null && <p role="alert">{error}</p>}
       <button
         type="button"
@@ -91,7 +147,7 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
         disabled={opening || !mayOpen}
         onClick={() => void switchChat()}
       >
-        {SWITCHED_WORDS.open}
+        {changed.route ? SWITCHED_WORDS.open : EARLIER_WORDS.open}
       </button>
     </section>
   );
