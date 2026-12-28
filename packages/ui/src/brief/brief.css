@@ -542,6 +542,10 @@
   color: var(--text-muted);
 }
 
+.rrepeat-chip + .rrepeat-label {
+  margin-top: var(--space-1);
+}
+
 .rrepeat-value {
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);

@@ -84,7 +84,7 @@ function ProposalHere({
       </Wrap>
     );
   const { now, routine, busy, note } = card;
-  const rows = (
+  const rows = (maySkip: boolean) => (
     <>
       <div className="rrepeat-field">
         <span className="rrepeat-label">Reads</span>
@@ -95,7 +95,7 @@ function ProposalHere({
       <div className="rrepeat-field">
         <span className="rrepeat-label">Nothing new</span>
         <p className="rproposal-text" data-testid="proposal-quiet">
-          {QUIET_WORDS}
+          {maySkip ? "Clawtrate may skip the brief." : QUIET_WORDS}
         </p>
       </div>
     </>

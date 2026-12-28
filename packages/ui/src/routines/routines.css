@@ -1075,6 +1075,10 @@
   white-space: nowrap;
 }
 
+.r-history .r-row-line[data-skip="empty"] {
+  white-space: normal;
+}
+
 .r-history .r-older {
   margin-top: var(--space-4);
 }

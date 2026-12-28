@@ -162,7 +162,7 @@ export function History({
                         )}
                         {run.name}
                       </span>
-                      <span className="r-row-line">
+                      <span className="r-row-line" data-skip={run.skip}>
                         {owner.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>
                     </span>

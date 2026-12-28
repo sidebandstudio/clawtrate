@@ -474,7 +474,7 @@ it.each([false, true])(
           checkInId,
           slot: due,
           status: "skipped-empty",
-          reason: "No updates.",
+          reason: "nothing new.",
           turnId: null,
           taskId: null,
         };
