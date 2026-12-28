@@ -21,8 +21,8 @@ export function standInMac(
      * driver takes as long over the text as a promise it gives back.
      */
     typing?: (count: number) => unknown;
-    /** Runs as each check of the Mac does, as between two pieces of a text. */
-    checking?: () => void;
+    /** Runs as each check of the Mac does, as between two pieces of a text. It can take time too. */
+    checking?: () => unknown;
     /** The helper doesn't say how much the keyboard and mouse were used. */
     silent?: true;
     /** Open screen sharing sessions. Undefined where the helper can't tell. */
@@ -102,7 +102,11 @@ export function standInMac(
   });
   const session = (viewer: boolean) =>
     macComputer(
-      async () => (mac.checking?.(), mac.check),
+      async () => {
+        const takes = mac.checking?.();
+        if (takes instanceof Promise) await takes;
+        return mac.check;
+      },
       async (where) => (where === "keyboard" ? mac.focus !== "Clawtrate" : where.x >= 80),
       start,
       undefined,

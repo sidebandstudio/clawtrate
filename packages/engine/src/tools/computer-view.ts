@@ -52,7 +52,8 @@ export const VIEW_UNAVAILABLE_CALLERS: Readonly<Record<string, DirectCall>> = {
 /** One pause for the entire Mac. Only the paired socket and view that took it may send input. */
 export function computerView(
   host: Pick<ComputerHost, "preview" | "controller" | "installation"> | null,
-  pause: () => Promise<ComputerResult> | undefined,
+  /** Resolves once nothing more of the bot's can reach the Mac. */
+  pause: () => Promise<void>,
   activity?: ReturnType<typeof computerActivity>,
   /** What a sentence calls the engine's computer now. */
   name?: () => string | undefined,
@@ -123,7 +124,8 @@ export function computerView(
       const hold: Hold = {
         stop: held?.stop ?? new AbortController(),
         ready: false,
-        transferring: !!held,
+        // From someone who has it. One still waiting for the bot to stop has nothing to pass on.
+        transferring: paused(),
       };
       if (paired) {
         const last = live.get(socket);
@@ -159,8 +161,8 @@ export function computerView(
       }
       held = hold;
       try {
-        // `held` stops new bot input. This ends what is on its way, and waits until it has ended.
-        await pause()?.catch(() => undefined);
+        // `held` stops new bot input. This ends what is on its way, and waits until the Mac has.
+        await pause();
         if (held !== hold) return refused;
         if (hold.remote) {
           // Bind this driver's pixel coordinates once. Keep only the size. Subsequent frames

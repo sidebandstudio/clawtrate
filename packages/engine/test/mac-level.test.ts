@@ -18,6 +18,7 @@ import { computerWords } from "../src/tools/computer-words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { addDevice, addPerson, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { heldBackMac } from "./held-back-mac.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 // A second credential that may read and operate but not manage.
@@ -1921,6 +1922,93 @@ describe("#6835: the bot's chat says that someone has control of the Mac", () =>
     expect(said.map(({ id }) => id)).toEqual([taskId]);
     await e.stop(taskId);
     expect(row(await e.shell())).not.toHaveProperty("macPaused");
+  });
+
+  describe.each(["linked", "this Mac"] as const)("over a slow way to the Mac (%s)", (way) => {
+    /** Its bot has looked, with the keyboard in TextEdit. `press` takes control. */
+    async function slow() {
+      const stand = standInMac("iVBORw0KGgoB");
+      stand.mac.focus = "TextEdit";
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const { mac: host, hold, release } = heldBackMac(way, { ...stand.host, activity });
+      const e = await using(host as ReturnType<typeof mac>);
+      // On its own connection: the press waits for its answer on the other.
+      const reader = await owner(e.e.engine.port);
+      const paused = async () => e.row(await e.e.shell(reader)).macPaused;
+      let answer: Frame | undefined;
+      /** Resolves once the stop has left the engine. It hasn't arrived at the Mac then. */
+      const press = () => {
+        const left = hold();
+        void e.control(true).then((frame) => (answer = frame));
+        return left;
+      };
+      const { mac, landed } = stand;
+      return { ...e, mac, landed, activity, press, release, paused, answered: () => answer };
+    }
+
+    it.each([
+      ["text", { action: "type", text: LONG }],
+      ["click", CLICK],
+      ["scroll", { action: "scroll", x: 120, y: 40, direction: "down", amount: 3 }],
+      ["drag", { action: "drag", x: 120, y: 40, to_x: 130, to_y: 50 }],
+    ])(
+      "#6835: %s that goes on because the stop is late: control is taken only once the Mac has stopped",
+      async (kind, action) => {
+        const { mac, landed, use, press, release, paused, answered, control } = await slow();
+        // In the middle of the text, or between the Mac's last checks and the input itself.
+        let checks = 0;
+        if (kind === "text")
+          mac.typing = (count) => {
+            if (count === 2) return press();
+            return new Promise((resolve) => setTimeout(resolve, 30));
+          };
+        else mac.checking = () => (++checks === 2 ? press() : undefined);
+        const calling = use(action);
+        const more = kind === "text" ? 3 : 1;
+        await waitFor(() => expect(landed.length).toBeGreaterThanOrEqual(more));
+        // The Mac went on after the press, so nobody is told yet that they have control.
+        expect(answered()).toBeUndefined();
+        expect(await paused()).toBeUndefined();
+        release();
+        await waitFor(() => expect(answered()).toMatchObject({ ...OK, value: true }));
+        const before = landed.length;
+        expect(before).toBeLessThan(10);
+        expect(await paused()).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(landed).toHaveLength(before);
+        await control(false);
+        const { said, error } = await calling;
+        expect(error).toBe(true);
+        expect(said).toMatch(
+          kind === "text"
+            ? /^Part of the text may have been typed already\..*Control returned\./
+            : /^Your last input may not have arrived\. Control returned\./,
+        );
+        expect(landed).toHaveLength(before);
+      },
+    );
+
+    it("#6835: a Mac that never says it stopped loses the bot's session after a few seconds, and nobody is told they have control", async () => {
+      const { mac, landed, use, press, release, paused, answered, activity } = await slow();
+      mac.typing = (count) => {
+        if (count === 2) press();
+        return new Promise((resolve) => setTimeout(resolve, 30));
+      };
+      const from = performance.now();
+      const calling = use({ action: "type", text: LONG.repeat(16) });
+      await waitFor(() => expect(answered()).toBeDefined());
+      expect(performance.now() - from).toBeLessThan(6000);
+      expect(answered()).toMatchObject({ ok: false });
+      expect(await calling).toEqual({ said: STOPPED, error: true });
+      expect(await paused()).toBeUndefined();
+      expect(await use(LOOK)).toEqual({ said: STOPPED, error: true });
+      // Its stream is closed. The app's own port still has the end of the session on its way.
+      if (way === "this Mac") release();
+      await waitFor(() => expect(activity).toHaveBeenLastCalledWith(null));
+      const before = landed.length;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(landed).toHaveLength(before);
+    });
   });
 
   it("#6835: after a restart neither says it", async () => {

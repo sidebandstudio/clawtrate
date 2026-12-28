@@ -21,7 +21,12 @@ export interface Driver {
     png?: string;
   }>;
   close(): void;
+  /** Resolves once its process is gone. Until then a piece of input it was at may still go in. */
+  gone?: Promise<void>;
 }
+
+/** How long a closed driver has to end by itself. */
+const END_MS = 500;
 
 function listening(path: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -97,17 +102,26 @@ export async function startDriver(
   const client = new Client({ name: "clawtrate", version: "1" });
   const session = randomUUID();
   const ended = new AbortController();
+  const { promise: gone, resolve: left } = Promise.withResolvers<void>();
+  let force: NodeJS.Timeout | undefined;
   const close = () => {
     if (ended.signal.aborted) return;
     ended.abort();
     child.stdin.destroy();
     child.kill();
+    force = setTimeout(() => child.kill("SIGKILL"), END_MS).unref();
     void client.close().catch(() => {});
   };
   child.stdin.once("error", close);
-  child.once("error", close);
+  child.once("error", () => {
+    close();
+    // One that never started has no end to wait for.
+    if (child.pid === undefined) left();
+  });
   child.once("close", () => {
     close();
+    clearTimeout(force);
+    left();
     rmSync(home, { force: true, recursive: true, maxRetries: 2 });
   });
   client.onclose = close;
@@ -159,7 +173,7 @@ export async function startDriver(
       { signal: startup },
     );
     await call("start_session", {}, startup);
-    return { call, close };
+    return { call, close, gone };
   } catch (error) {
     close();
     throw error;
