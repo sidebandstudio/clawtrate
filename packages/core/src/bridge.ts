@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
+import type { AppExportFile } from "./app-export.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -148,6 +149,7 @@ import {
   type AppDetail,
   type AppIcon,
   type AppOp,
+  type AppExport,
   type AppRecordsPage,
   type AppSource,
   type AppTint,
@@ -2154,7 +2156,7 @@ export type BridgeCommand =
   /** Removes one with its records, kept 30 days for `restoreApp`; `purgeApp` deletes it for good. */
   | { type: "removeApp"; appId: string; stamp: GatewayStamp }
   | { type: "restoreApp"; appId: string; stamp: GatewayStamp }
-  | { type: "purgeApp"; appId: string; stamp: GatewayStamp }
+  | { type: "purgeApp"; appId: string; removedAt: number; stamp: GatewayStamp }
   | { type: "listRemovedApps"; stamp: GatewayStamp }
   /**
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
@@ -2186,6 +2188,7 @@ export type BridgeCommand =
   /** The version it runs, or version `n`. */
   | { type: "readAppSource"; appId: string; n?: number; stamp: GatewayStamp }
   /** A part of its records, after the last part's `next`. */
+  | { type: "exportApp"; appId: string; after?: string; stamp: GatewayStamp }
   | { type: "readAppRecords"; appId: string; after?: string; stamp: GatewayStamp }
   /** What changed in them after the change `after`. */
   | { type: "readAppChanges"; appId: string; after: number; stamp: GatewayStamp }
@@ -2745,6 +2748,7 @@ export type BridgeResultByType = {
   setAppAccess: void;
   readApp: AppDetail;
   readAppSource: AppSource;
+  exportApp: AppExport;
   readAppRecords: AppRecordsPage;
   readAppChanges: AppChangesRead;
   readAppActivity: AppActivity;
@@ -2842,6 +2846,7 @@ export type ClawtrateBridge = {
    * save dialog). Absent where the host has none: a browser downloads instead.
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
    * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
@@ -6793,11 +6798,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "openedApp":
     case "removeApp":
     case "restoreApp":
-    case "purgeApp":
     case "readApp":
       return {
         type: command.type,
         appId: id(command.appId, "app"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "purgeApp":
+      return {
+        type: command.type,
+        appId: id(command.appId, "app"),
+        removedAt: count(command.removedAt, Number.MAX_SAFE_INTEGER, "removal time"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "listRemovedApps":
@@ -6875,6 +6886,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { n: count(command.n, Number.MAX_SAFE_INTEGER, "version") }),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "exportApp":
     case "readAppRecords":
       return {
         type: command.type,

@@ -76,6 +76,7 @@ const { markDownloaded } = await vi.importActual<typeof Save>("../src/main/save.
 type Chosen = { canceled: boolean; filePath?: string };
 type ChosenFolder = { canceled: boolean; filePaths: string[] };
 const electron = vi.hoisted(() => ({
+  apply: vi.fn(async (): Promise<unknown> => undefined),
   handlers: new Map<string, (event: unknown, raw?: unknown, origin?: unknown) => unknown>(),
   dialogs: [] as Array<{ options: { defaultPath: string }; answer: (chosen: Chosen) => void }>,
   /** The folder pickers shown and not answered yet. */
@@ -211,7 +212,7 @@ vi.mock("../src/host/runtime.ts", async () => {
       policy: {},
       // Each page's session has one task open.
       session: () => ({
-        apply: async () => undefined,
+        apply: electron.apply,
         openTasks: () => new Set(["task-1"]),
         dispose() {},
       }),
@@ -1132,6 +1133,47 @@ describe("the main process's save handler", () => {
       );
       return sender;
     };
+    it("#6634: an app export streams every page through the save dialog and leaves a failed export untouched", async () => {
+      const sender = await opened();
+      const target = join(folder(), "entries.json");
+      const save = () =>
+        electron.handlers.get("clawtrate:saveAppExport")!(
+          { sender },
+          {
+            name: "entries.json",
+            appId: "a",
+            collection: null,
+            stamp: STAMP,
+          },
+        );
+      for (const changed of [1, 2]) {
+        electron.apply
+          .mockResolvedValueOnce({
+            app: { collections: [] },
+            records: [{ id: "a" }],
+            changed: 1,
+            next: "a",
+          })
+          .mockResolvedValueOnce({ records: [{ id: "b" }], changed, next: null });
+        const result = save();
+        await dialogOpened();
+        answer({ canceled: false, filePath: target });
+        expect(await result).toMatchObject(
+          changed === 1 ? { status: "saved" } : { status: "failed", target: "unchanged" },
+        );
+        expect(electron.apply).toHaveBeenLastCalledWith({
+          type: "exportApp",
+          appId: "a",
+          stamp: STAMP,
+          after: "a",
+        });
+        expect(JSON.parse(readFileSync(target, "utf8")).records).toEqual([
+          { id: "a" },
+          { id: "b" },
+        ]);
+      }
+    });
+
     const saveHanded = (sender: EventEmitter, request: Record<string, unknown>) =>
       Promise.resolve().then(
         () =>

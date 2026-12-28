@@ -377,7 +377,7 @@ function cacheFor<K extends object, V>(
 /**
  * A work item with `hide` over what its action shows: its title, its input, its output, the title of
  * the record the engine's own call acted on, what a call used of a connected service, and what it
- * asked another bot.
+ * asked another bot. Also what a command does, whose words come from its title and its input.
  */
 export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const cache = cacheFor(itemCache, hide);
@@ -391,6 +391,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const askedFiles = hiddenIn(item.askedFiles, hide);
   const service = hiddenIn(item.service, hide);
+  const does = hiddenIn(item.does, hide);
   const t3Call = hiddenIn(item.t3Call, hide);
   const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
@@ -402,6 +403,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
     askedBot === item.askedBot &&
     askedFiles === item.askedFiles &&
     service === item.service &&
+    does === item.does &&
     t3Call === item.t3Call &&
     refusedFiles === item.refusedFiles
       ? item
@@ -415,6 +417,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(askedBot === undefined ? {} : { askedBot }),
           ...(askedFiles === undefined ? {} : { askedFiles }),
           ...(service === undefined ? {} : { service }),
+          ...(does === undefined ? {} : { does }),
           ...(t3Call === undefined ? {} : { t3Call }),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };

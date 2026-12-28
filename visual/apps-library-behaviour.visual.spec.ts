@@ -299,6 +299,73 @@ test.describe("apps, desktop", () => {
     expect(await sent(page, "useAppVersion")).toMatchObject([{ appId: "app-workouts", n: 3 }]);
   });
 
+  for (const which of ["earlier", "proposed"]) {
+    const preview = async (page: Page) => {
+      await openFixture(page, which === "earlier" ? "apps=some" : "apps=proposed");
+      await row(page, "Workouts").click();
+      if (which === "earlier") await more(page, "Workouts", "Designs…");
+      await view(page).getByRole("button", { name: "Preview" }).click();
+      await expect(view(page).getByText("Back to yours")).toBeVisible();
+    };
+
+    test(`#6634: the ${which} design on a copy cannot undo or export live entries`, async ({
+      page,
+    }) => {
+      await preview(page);
+      await more(page, "Workouts", "What changed…");
+      const sheet = page.getByTestId("app-history");
+      await expect(sheet.getByText("Show earlier changes")).toBeVisible();
+      await expect(sheet.getByRole("button", { name: "Undo" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await view(page).getByRole("button", { name: "More for Workouts" }).click();
+      await expect(page.getByRole("menuitem", { name: "Export…" })).toHaveCount(0);
+    });
+
+    test(`#6634: adopting the ${which} design elsewhere keeps this preview on its copy`, async ({
+      page,
+    }) => {
+      await preview(page);
+      const version = which === "earlier" ? 1 : 3;
+      await setState(
+        page,
+        version === 1
+          ? (state) => ({
+              ...state,
+              apps: state.apps!.map((app) => ({ ...app, version: 1 })),
+            })
+          : (state) => ({
+              ...state,
+              apps: state.apps!.map((app) => ({ ...app, version: 3, proposed: null })),
+            }),
+      );
+      await expect(view(page)).toContainText("This design is now in use");
+      const trial = surface(page).filter({ visible: true }).frameLocator("iframe");
+      await trial.getByRole("button", { name: "Log set" }).click();
+      await expect(trial.getByRole("button", { name: /^Remove Squat/ }).first()).toBeVisible();
+      expect(await sent(page, "writeApp")).toHaveLength(0);
+      await view(page).getByRole("button", { name: "Back to yours" }).click();
+      await expect(surface(page)).toHaveCount(1);
+    });
+  }
+
+  test("#6634: a web address as the app name keeps both export extensions", async ({ page }) => {
+    await openFixture(page, "apps=some");
+    await row(page, "Workouts").click();
+    await setState(page, (state) => ({
+      ...state,
+      apps: state.apps!.map((app) => ({ ...app, name: "https://example.org/Lifts?day=1" })),
+    }));
+    await more(page, "https://example.org/Lifts?day=1", "Export…");
+    for (const [format, name] of [
+      ["JSON", "Lifts.json"],
+      ["CSV", "Lifts - sets.csv"],
+    ]) {
+      const download = page.waitForEvent("download");
+      await page.getByRole("button", { name: `Save ${format}` }).click();
+      expect((await download).suggestedFilename()).toBe(name);
+    }
+  });
+
   test("#6634: Discard keeps the design in use", async ({ page }) => {
     await openFixture(page, "scene=main&apps=proposed");
     await row(page, "Workouts").click();
@@ -565,7 +632,9 @@ test.describe("apps, desktop", () => {
     await expect(sheet.getByRole("button", { name: /^Bot/ })).toHaveCount(0);
   });
 
-  test("#6634: a member gets More only when Pin needs the menu", async ({ page }) => {
+  test("#6634: a member can see history and export, and Pin joins them on a phone", async ({
+    page,
+  }) => {
     await openFixture(page, "scene=main&apps=some");
     await setState(page, (state) => ({
       ...state,
@@ -574,16 +643,19 @@ test.describe("apps, desktop", () => {
     await row(page, "Workouts").click();
     const button = view(page).getByRole("button", { name: "More for Workouts" });
     await expect(view(page).getByRole("button", { name: "Pin", exact: true })).toBeVisible();
-    await expect(button).toHaveCount(0);
+    const reads = ["Designs…", "What changed…", "Export…"];
+    await button.click();
+    await expect(page.getByRole("menuitem")).toHaveText(reads);
+    await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 390, height: 844 });
     await button.click();
-    await expect(page.getByRole("menuitem")).toHaveText(["Unpin"]);
+    await expect(page.getByRole("menuitem")).toHaveText(["Unpin", ...reads]);
   });
 
   test("#6634: a device that only reads opens an app and changes nothing", async ({ page }) => {
     await openFixture(page, "scene=main&apps=proposed&access=read");
     await row(page, "Workouts").click();
-    await expect(view(page).getByRole("button")).toHaveText(["", "Preview"]);
+    await expect(view(page).getByRole("button")).toHaveText(["", "", "Preview"]);
     await expect(edit(page)).toHaveCount(0);
     await row(page, "Apps").click();
     await expect(page.getByTestId("new-app")).toHaveCount(0);
@@ -685,6 +757,47 @@ test.describe("apps, desktop", () => {
       "What you set on this page goes for good after 30 days.",
     );
   });
+
+  for (const answer of ["success", "refusal"]) {
+    test(`#6634: a late design ${answer} leaves a newer preview open and focused`, async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=main&apps=proposed");
+      await row(page, "Workouts").click();
+      await page.evaluate((answer) => {
+        const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "useAppVersion") {
+            await new Promise<void>((resolve) =>
+              window.addEventListener("answer-design", () => resolve(), { once: true }),
+            );
+            if (answer === "refusal") throw new Error("That version isn't waiting for an answer.");
+          }
+          return invoke(command);
+        };
+      }, answer);
+      const preview = async (earlier: boolean) => {
+        if (earlier) await more(page, "Workouts", "Designs…");
+        const where = earlier ? page.getByTestId("app-history") : view(page);
+        await where.getByRole("button", { name: "Preview" }).click();
+      };
+      const back = view(page).getByRole("button", { name: "Back to yours" });
+      await preview(answer === "success");
+      await view(page)
+        .getByRole("button", { name: answer === "success" ? "Use this design" : "Use it" })
+        .click();
+      await back.click();
+      await preview(answer === "refusal");
+      await expect(back).toBeFocused();
+      await page.evaluate(() => window.dispatchEvent(new Event("answer-design")));
+      if (answer === "refusal")
+        await expect(view(page)).toContainText("That version isn't waiting for an answer.");
+      else await expect.poll(() => sent(page, "useAppVersion")).toHaveLength(1);
+      await expect(back).toBeFocused();
+      await expect(surface(page)).toHaveCount(2);
+    });
+  }
 
   test("#6634: a design discarded elsewhere stops being offered on refusal", async ({ page }) => {
     await openFixture(page, "scene=main&apps=proposed");

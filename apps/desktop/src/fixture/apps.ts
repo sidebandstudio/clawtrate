@@ -18,10 +18,11 @@ import {
   gatewayStamp,
   sameStamp,
   type AppAccess,
+  type AppChange,
+  type AppExport,
   type AppDetail,
   type AppOp,
   type AppRecord,
-  type AppRecordsPage,
   type AppSource,
   type AppSummary,
   type AppWriteOutcome,
@@ -68,7 +69,8 @@ interface Kept {
   values?: AppDetail["values"];
   records: Map<string, AppRecord>;
   /** The record each change was of, the first change first. */
-  changes: string[];
+  changes: { record: AppRecord; before?: AppRecord; op: AppOp["op"]; at: number }[];
+  versions: number;
   access: AppAccess[];
 }
 const kept = new Map<string, Kept>();
@@ -89,13 +91,14 @@ const summary = (
 
 const keep = (
   id: string,
-  given: Omit<Kept, "records" | "changes" | "access">,
+  given: Omit<Kept, "records" | "changes" | "access" | "versions">,
   records: AppRecord[] = [],
 ) =>
   kept.set(id, {
     ...given,
     records: new Map(records.map((record) => [record.id, record])),
-    changes: records.map((record) => record.id),
+    changes: records.map((record) => ({ record, op: "add", at: record.createdAt })),
+    versions: 1,
     access: [],
   });
 
@@ -112,8 +115,10 @@ export function appsScene(scene: AppsScene, state: ClawtrateState, now: number):
   });
   if (isAppList(scene)) {
     const listed = appsIn(scene, now);
-    for (const { id } of listed)
+    for (const { id, version } of listed) {
       if (!kept.has(id)) keep(id, shopping, id === "app-trips" ? [] : shoppingRecords(now));
+      kept.get(id)!.versions = version;
+    }
     return {
       ...withWorkoutsTask(state, now),
       // The gateway's own unnamed bot isn't an engine's.
@@ -194,7 +199,6 @@ function write(app: Kept, ops: readonly AppOp[]): AppWriteOutcome {
   const now = Date.now();
   for (const op of ops) {
     const was = app.records.get(op.id);
-    app.changes.push(op.id);
     if (op.op === "remove") app.records.delete(op.id);
     else if (op.op === "update" && was)
       app.records.set(op.id, {
@@ -209,6 +213,12 @@ function write(app: Kept, ops: readonly AppOp[]): AppWriteOutcome {
         ...{ revision: 1, createdAt: now, createdBy: you, updatedAt: now, updatedBy: you },
       });
     }
+    app.changes.push({
+      record: app.records.get(op.id) ?? was!,
+      ...(was && { before: was }),
+      op: op.op,
+      at: now,
+    });
   }
   return { outcome: "taken" };
 }
@@ -299,17 +309,31 @@ function answer(
     case "openedApp":
       return change({ openedAt: Date.now() });
     case "removeApp":
-      removed.set(appId, { ...listed!, removedAt: Date.now() });
+      removed.set(appId, {
+        ...listed!,
+        removedAt: Date.now(),
+        purgedAt: Date.now() + 30 * 86_400_000,
+        recordCount: app.records.size,
+      });
       put(apps.filter(({ id }) => id !== appId));
       return Promise.resolve();
     case "restoreApp": {
-      const { removedAt: _gone, ...back } = removed.get(appId)!;
+      const {
+        removedAt: _gone,
+        purgedAt: _expiry,
+        recordCount: _count,
+        ...back
+      } = removed.get(appId)!;
       removed.delete(appId);
       put([...apps, back]);
       return Promise.resolve();
     }
     case "useAppVersion":
-      return change({ version: command.n, proposed: null });
+      app.versions = Math.max(app.versions, command.n);
+      return change({
+        version: command.n,
+        proposed: listed!.proposed === command.n ? null : listed!.proposed,
+      });
     case "setAsideAppVersion":
       return change({ proposed: null });
     case "setAppAccess": {
@@ -319,6 +343,10 @@ function answer(
       return change({ updatedAt: listed!.updatedAt + 1 });
     }
     case "purgeApp":
+      if (removed.get(appId)?.removedAt !== command.removedAt)
+        return new Error(
+          "This app was restored and deleted again. Check its entries before deleting it for good.",
+        );
       removed.delete(appId);
       kept.delete(appId);
       return Promise.resolve();
@@ -335,12 +363,25 @@ function answer(
       return Promise.resolve({
         ...listed!,
         ...{ collections: app.collections, access: app.access, recordCount: app.records.size },
-        versions: [
-          {
-            ...{ n: 1, note: "", madeAt: listed!.updatedAt, state: "used", current: true },
-            madeBy: { kind: "bot", botId: OPEN_BOT, name: "Otto" },
-          },
-        ],
+        versions: Array.from({ length: app.versions }, (_, i) => ({
+          n: app.versions - i,
+          note:
+            appId === "app-workouts"
+              ? i
+                ? "Log sets by exercise"
+                : "Show a chart for each exercise"
+              : "",
+          madeAt: listed!.updatedAt - i * 7 * 86_400_000,
+          state: "used" as const,
+          current: app.versions - i === listed!.version,
+          madeBy: app.values
+            ? you
+            : {
+                kind: "bot" as const,
+                botId: listed!.botId,
+                name: state().bots.find((bot) => bot.id === listed!.botId)!.name,
+              },
+        })),
         ...(app.values && { values: app.values }),
       } satisfies AppDetail);
     case "readAppSource":
@@ -352,18 +393,75 @@ function answer(
       return Promise.resolve({
         ...{ n: command.n ?? 1, source: app.source, collections: app.collections },
       } satisfies AppSource);
+    case "undoAppChange": {
+      const entry = app.changes[command.change - 1]!;
+      const { id, values, collection } = entry.record;
+      if (app.changes.slice(command.change).some((each) => each.record.id === id))
+        return new Error("That entry changed since. Look at it again.");
+      write(app, [
+        entry.op === "remove"
+          ? { op: "add", id, collection, values }
+          : entry.before
+            ? { op: "update", id, set: entry.before.values, was: values }
+            : { op: "remove", id, revision: entry.record.revision },
+      ]);
+      return change({ changed: app.changes.length });
+    }
+    case "readAppActivity": {
+      const end = (command.before ?? app.changes.length + 1) - 1;
+      const start = Math.max(0, end - 50);
+      const changes = app.changes
+        .slice(start, end)
+        .reverse()
+        .map(({ record, op, at, before }, i): AppChange => ({
+          change: end - i,
+          at,
+          by: op === "remove" ? you : record.updatedBy,
+          op,
+          recordId: record.id,
+          collection: record.collection,
+          title: String(record.values.exercise ?? record.values.name ?? "entry"),
+          fields: app.collections
+            .find((c) => c.key === record.collection)!
+            .fields.filter(({ key }) =>
+              op === "update"
+                ? before!.values[key] !== record.values[key]
+                : key !== "exercise" && key !== "name" && record.values[key] != null,
+            )
+            .slice(0, op === "update" ? undefined : 3)
+            .map(({ key, type, label }) => ({
+              label,
+              type,
+              value: record.values[key]!,
+              ...(op === "update" && { before: before!.values[key]! }),
+            })),
+          undoable: !app.changes.slice(end - i).some((each) => each.record.id === record.id),
+        }));
+      return Promise.resolve({ changes, next: start ? start + 1 : null });
+    }
+    case "exportApp":
     case "readAppRecords": {
       const from = Number(command.after ?? 0);
       const all = [...app.records.values()];
       const next = from + APP_RECORDS_PAGE;
       return Promise.resolve({
+        ...(command.type === "exportApp" &&
+          !command.after && {
+            app: {
+              ...listed!,
+              kind: "html" as const,
+              source: app.source,
+              collections: app.collections,
+              ...(app.values && { values: app.values }),
+            },
+          }),
         records: all.slice(from, next),
         next: next < all.length ? String(next) : null,
         changed: app.changes.length,
-      } satisfies AppRecordsPage);
+      } satisfies AppExport);
     }
     case "readAppChanges": {
-      const ids = [...new Set(app.changes.slice(command.after))];
+      const ids = [...new Set(app.changes.slice(command.after).map((each) => each.record.id))];
       const records = ids.flatMap((id) => app.records.get(id) ?? []);
       if (sceneNow === "offline" || sceneNow === "held") set(connected(false, state()));
       if (sceneNow === "removed") setTimeout(() => put(apps.filter((each) => each !== listed)));

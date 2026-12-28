@@ -2165,6 +2165,15 @@ export interface WorkItem {
    */
   service?: ServiceCall;
   /**
+   * On a command: what it is known to do, read from all of it as its request's title is. `changes`:
+   * what it deletes, moves or writes over, `unclear` where which files or their folder isn't known.
+   * `reads`: for one that only reads, its program and file. `said`: the bot's own words for it, given
+   * only where all it reads is known to be in the bot's folder. Worked out as the item is sent, so one
+   * from before the engine said so has it too. None where nothing is known. An app from before it shows
+   * the command.
+   */
+  does?: { changes?: string; unclear?: true; reads?: string; said?: string };
+  /**
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
    * For a saved Gmail draft, who it is to: the first address and how many others. None on a failed

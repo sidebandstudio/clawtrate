@@ -6,6 +6,7 @@ import {
   type AppActivity,
   type AppChangesRead,
   type AppDetail,
+  type AppExport,
   type AppRecordsPage,
   type AppSource,
   type AppWriteOutcome,
@@ -88,9 +89,9 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.restore", { appId });
   },
-  async purgeApp({ appId, stamp }, { client }) {
+  async purgeApp({ appId, removedAt, stamp }, { client }) {
     keepsApps(client, stamp);
-    await client.command("app.purge", { appId });
+    await client.command("app.purge", { appId, removedAt });
   },
   async useAppVersion({ appId, n, stamp }, { client }) {
     keepsApps(client, stamp);
@@ -117,6 +118,8 @@ export const APP_COMMANDS = {
   readApp: ({ appId, stamp }, { client }) => read<AppDetail>(client, stamp, "app.get", { appId }),
   readAppSource: ({ appId, n, stamp }, { client }) =>
     read<AppSource>(client, stamp, "app.source", { appId, ...(n !== undefined && { n }) }),
+  exportApp: ({ appId, after, stamp }, { client }) =>
+    read<AppExport>(client, stamp, "app.export", { appId, ...(after !== undefined && { after }) }),
   readAppRecords: ({ appId, after, stamp }, { client }) =>
     read<AppRecordsPage>(client, stamp, "app.records", {
       ...{ appId, limit: APP_RECORDS_PAGE },

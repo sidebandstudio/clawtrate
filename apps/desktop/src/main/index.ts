@@ -1,7 +1,10 @@
 // Electron main process: hosts the core client and serves state to the renderer over IPC.
 
 import {
+  appExportParts,
+  isAppKey,
   batchSnapshots,
+  type BridgeCommand,
   type BridgeSession,
   diffState,
   parseBridgeCommand,
@@ -996,7 +999,7 @@ function askWhere(contents: WebContents, name: string) {
 async function saveHanded(
   contents: WebContents,
   name: string,
-  file: { size: number; pieces(): AsyncGenerator<Uint8Array> },
+  file: { size: number | null; pieces(): AsyncGenerator<Uint8Array> },
 ): Promise<SaveResult> {
   const gone = new AbortController();
   const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
@@ -1731,6 +1734,8 @@ async function startInterface(): Promise<void> {
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
+  const applyCommand = <C extends BridgeCommand>(session: BridgeSession, command: C) =>
+    sendsGoing.follow(command, session.apply(command));
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
     const command = parseBridgeCommand(raw);
     // The files a page added are this app's to keep or let go, whichever computer is in use by now.
@@ -1826,7 +1831,7 @@ async function startInterface(): Promise<void> {
       return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
-    return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
+    return applyCommand(session, command).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
@@ -1862,6 +1867,43 @@ async function startInterface(): Promise<void> {
   // engine its row was drawn from, never by its bytes or a path. Only a file of a task the page has
   // open, up to the engine's own limit, and one save of a file at a time.
   const handedSaves = new Set<string>();
+  ipcMain.handle(
+    "clawtrate:saveAppExport",
+    async (event, raw: unknown): Promise<HandedSaveResult> => {
+      const file = raw as {
+        appId?: unknown;
+        stamp?: unknown;
+        name?: unknown;
+        collection?: unknown;
+      } | null;
+      const session = sessions.get(event.sender.id);
+      if (!session || !file) throw new NotAvailable();
+      const command = parseBridgeCommand({
+        type: "exportApp",
+        appId: file.appId,
+        stamp: file.stamp,
+      });
+      const { collection } = file;
+      if (command.type !== "exportApp" || (collection !== null && !isAppKey(collection)))
+        throw new Error("Invalid app export.");
+      const key = JSON.stringify(["app", command.appId, collection]);
+      if (handedSaves.has(key)) return { status: "busy", message: ALREADY_SAVING };
+      handedSaves.add(key);
+      try {
+        return await saveHanded(event.sender, safeFileName(file.name), {
+          size: null,
+          async *pieces() {
+            const parts = appExportParts(collection, (after) =>
+              applyCommand(session, { ...command, ...(after !== undefined && { after }) }),
+            );
+            for await (const part of parts) yield Buffer.from(part);
+          },
+        });
+      } finally {
+        handedSaves.delete(key);
+      }
+    },
+  );
   ipcMain.handle("clawtrate:saveHanded", async (event, raw: unknown): Promise<HandedSaveResult> => {
     const file = raw as {
       taskId?: unknown;

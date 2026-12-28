@@ -10,6 +10,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
 import type { Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -112,10 +113,20 @@ export function markDownloaded(
 }
 
 /** What is at `path` now: absent, a digest of its bytes, or present but not read. */
-async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" | string> {
+async function look(
+  fs: SaveFs,
+  path: string,
+  written = false,
+): Promise<"absent" | "unreadable" | string> {
   try {
     const info = await fs.stat(path);
-    if (!info.isFile() || info.size > MAX_REMEMBERED_BYTES) return "unreadable";
+    if (!info.isFile()) return "unreadable";
+    if (info.size > MAX_REMEMBERED_BYTES) {
+      if (!written) return "unreadable";
+      const hash = createHash("sha256");
+      for await (const part of createReadStream(path, { end: info.size - 1 })) hash.update(part);
+      return hash.digest("hex");
+    }
     return digest(await fs.readFile(path));
   } catch (error) {
     return (error as { code?: string }).code === "ENOENT" ? "absent" : "unreadable";
@@ -294,7 +305,7 @@ async function writeAll(file: Awaited<ReturnType<PiecesFs["open"]>>, data: Uint8
 async function receive(
   fs: PiecesFs,
   path: string,
-  size: number,
+  size: number | null,
   pieces: AsyncIterable<Uint8Array>,
 ): Promise<string> {
   const hash = createHash("sha256");
@@ -303,11 +314,11 @@ async function receive(
     let at = 0;
     for await (const piece of pieces) {
       at += piece.length;
-      if (at > size) throw new Error(NOT_THE_FILE);
+      if (size !== null && at > size) throw new Error(NOT_THE_FILE);
       await writeAll(file, piece);
       hash.update(piece);
     }
-    if (at !== size) throw new Error(INCOMPLETE);
+    if (size !== null && at !== size) throw new Error(INCOMPLETE);
   } finally {
     await file.close();
   }
@@ -388,6 +399,7 @@ export async function writeNew(
 }
 
 /**
+ * For a generated export, size is null: only the generator knows when the last page arrives.
  * Write a file that arrives a piece at a time to `target`: each piece to a new file beside it as it
  * comes, marked (`mark`) and moved over the target only once exactly `size` bytes have come, then
  * read back. A piece that fails, fewer bytes than `size` or more, and the file beside it is removed
@@ -396,7 +408,7 @@ export async function writeNew(
 export async function writePieces(
   fs: PiecesFs,
   target: string,
-  size: number,
+  size: number | null,
   pieces: AsyncIterable<Uint8Array>,
   mark: Mark,
   signal?: AbortSignal,
@@ -444,7 +456,7 @@ async function outcome(
   wanted: string,
   failure: unknown,
 ): Promise<SaveResult> {
-  const after = await look(fs, target);
+  const after = await look(fs, target, failure === null);
   if (failure === null && after === wanted) return { status: "saved", name: basename(target) };
   const message =
     failure instanceof Error
