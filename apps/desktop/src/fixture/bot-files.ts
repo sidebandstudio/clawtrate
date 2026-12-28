@@ -18,6 +18,7 @@ import {
   type HandedFilesSaveResult,
   type HandedSaveResult,
   type SaveResult,
+  type Transcript,
 } from "@clawtrate/core";
 import type { TaskFile } from "@clawtrate/engine/wire";
 import { reviewsDraftPdf } from "../../../../tools/scripted-files.ts";
@@ -1032,16 +1033,23 @@ function wordDocumentRows(start: number): Exchange[] {
 }
 
 /** The document scene's reads: each file's bytes as the host hands them over. */
-function documentAnswer(artifactId: string): ChatFileRead | null {
+function documentAnswer(artifactId: string, chat?: Transcript): ChatFileRead | null {
   const file = documentFile(artifactId);
-  return file
-    ? {
-        status: "content",
-        mimeType: file.type,
-        bytes: file.data.length,
-        transfer: { id: null, chunks: 1, data: toBase64(file.data) },
-      }
-    : null;
+  if (!file) return null;
+  // A scene can grow a document in the chat without making a multi-megabyte sample.
+  // Like the engine client, decide whether it fits before returning any bytes.
+  const large = chat?.items.some((item) =>
+    item.files?.some(
+      (each) => each.artifactId === artifactId && (each.sizeBytes ?? 0) > MAX_CHAT_FILE_BYTES,
+    ),
+  );
+  if (large) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+  return {
+    status: "content",
+    mimeType: file.type,
+    bytes: file.data.length,
+    transfer: { id: null, chunks: 1, data: toBase64(file.data) },
+  };
 }
 
 /**
@@ -1190,9 +1198,9 @@ export const MAIL_FILE_TEXTS: Readonly<Record<string, { text: string; mimeType: 
 };
 
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
-export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
+export function botFileAnswer(command: { artifactId: string }, chat?: Transcript): ChatFileRead {
   const kind =
-    documentAnswer(command.artifactId) ??
+    documentAnswer(command.artifactId, chat) ??
     kindAnswer(command.artifactId) ??
     compareAnswer(command.artifactId) ??
     longAnswer(command.artifactId) ??
