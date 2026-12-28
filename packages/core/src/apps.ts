@@ -158,6 +158,11 @@ export interface AppDetail extends AppSummary {
   /** The other bots that may use its records. */
   access: AppAccess[];
   recordCount: number;
+  /**
+   * Of an app that was a page (`savePageAsApp`): what is set on it, which the engine keeps in place
+   * of records. Absent on every other.
+   */
+  values?: PageValues;
 }
 
 /** One change of its records, for its activity. */
@@ -178,6 +183,16 @@ export interface AppSource {
   n: number;
   source: string;
 }
+
+/**
+ * What became of a write. `refused`: the engine took none of it, and says why. `unsent`: it never
+ * went. `unknown`: it went and no answer came, so only the same write under the same id is safe.
+ */
+export type AppWriteOutcome =
+  | { outcome: "taken" }
+  | { outcome: "refused"; why: string }
+  | { outcome: "unsent" }
+  | { outcome: "unknown" };
 
 /** A part of an app's records, of every collection. */
 export interface AppRecordsPage {
@@ -202,21 +217,33 @@ export interface AppActivity {
   next: number | null;
 }
 
+/** What a page sets in its `localStorage`: each a key and a value of text. */
+export type PageValues = [string, string][];
+/** The most a page keeps, keys and values together, in UTF-8 bytes. */
+export const MAX_PAGE_VALUE_BYTES = 32 * 1024;
+/** The most keys a page keeps, as its worker allows. */
+export const MAX_PAGE_VALUE_KEYS = 1000;
+
 /**
- * The one collection of a page kept as an app (`savePageAsApp`): what a page writes to its
- * `localStorage`, each value in parts no longer than a text can be.
+ * The check of a page's values (#3918): at most `MAX_PAGE_VALUE_KEYS` keys and
+ * `MAX_PAGE_VALUE_BYTES` of UTF-8, keys and values together, each entry exactly a key and a value
+ * of text. Anything else is null and changes nothing. It is written the same in the page's worker
+ * and display (packages/engine/pages/), and packages/ui/test/page-values.test.ts holds the three
+ * to one table of cases.
  */
-export const APP_KEPT = "kept";
-export const APP_KEPT_COLLECTION: AppCollection = {
-  key: APP_KEPT,
-  label: "Kept",
-  one: "value",
-  fields: [
-    { key: "name", label: "Name", type: "text", required: true },
-    { key: "part", label: "Part", type: "number", required: true },
-    { key: "text", label: "Text", type: "text", required: true },
-  ],
-};
+export function pageValuesOf(pairs: unknown): PageValues | null {
+  if (!Array.isArray(pairs) || pairs.length > MAX_PAGE_VALUE_KEYS) return null;
+  let bytes = 0;
+  const values: PageValues = [];
+  for (const pair of pairs as unknown[]) {
+    if (!Array.isArray(pair) || pair.length !== 2) return null;
+    if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
+    bytes += utf8Length(pair[0]) + utf8Length(pair[1]);
+    if (bytes > MAX_PAGE_VALUE_BYTES) return null;
+    values.push([pair[0], pair[1]]);
+  }
+  return values;
+}
 
 const KEY = /^[a-z][a-zA-Z0-9]{0,39}$/;
 /** What a page reads on every record beside its values. */
