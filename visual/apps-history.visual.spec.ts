@@ -38,7 +38,10 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
       test("#6634: designs, a copy, activity in pages and a choice of export", async ({ page }) => {
         await start(page);
         await work(page);
-        await open(page, "Designs…");
+        await view(page).getByRole("button", { name: "More for Workouts" }).click();
+        await expect(page.getByRole("menu")).toBeVisible();
+        await shot(page, "menu");
+        await page.getByRole("menuitem", { name: "Designs…" }).click();
         await expect(history(page).getByText("Current")).toBeVisible();
         await shot(page, "designs");
         await history(page).getByRole("button", { name: "Preview" }).click();
@@ -89,6 +92,34 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await expect(history(page).getByText("Save CSV")).toBeVisible();
         await shot(page, "export");
         await close(page);
+      });
+      test("#6634: Undo and Restore announce the result, and a first design has no earlier preview", async ({
+        page,
+      }) => {
+        await start(page);
+        await work(page);
+        await open(page, "What changed…");
+        await history(page).getByRole("button", { name: "Undo" }).first().click();
+        await expect(history(page).getByRole("status")).toHaveText("Removed Squat");
+        await expect(history(page).getByText("Show earlier changes")).toBeVisible();
+        await shot(page, "undone");
+        await close(page);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await deleted(page);
+        await history(page).getByRole("button", { name: "Restore" }).click();
+        await expect(history(page).getByText("Restored Workouts")).toBeVisible();
+        await expect(history(page).getByText("No recently deleted apps")).toBeVisible();
+        await shot(page, "restored");
+        await page.keyboard.press("Escape");
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeFocused();
+        await view(page)
+          .getByRole("button", { name: /^Trips,/ })
+          .click();
+        await view(page).getByRole("button", { name: "More for Trips" }).click();
+        await page.getByRole("menuitem", { name: "Designs…" }).click();
+        await expect(history(page).getByText("No other designs yet")).toBeVisible();
+        await shot(page, "first");
       });
       test("#6634: recently deleted apps, cancelling a permanent deletion and confirming it", async ({
         page,
@@ -172,5 +203,6 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         }));
         await expect(history(page)).toHaveCount(0);
         await expect(view(page).getByText("This app isn't here")).toBeFocused();
+        await shot(page, "gone");
       });
     });
