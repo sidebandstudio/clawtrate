@@ -18,6 +18,9 @@ import {
   BackIcon,
   ChatIcon,
   EditIcon,
+  DownloadIcon,
+  HistoryIcon,
+  PaletteIcon,
   MoreIcon,
   PeopleIcon,
   PinIcon,
@@ -28,11 +31,12 @@ import { Menu, type MenuEntry } from "../Menu.tsx";
 import { RailDialog, RailNoticeLine, useActionRunner, type DialogSpec } from "../RailActions.tsx";
 import { startsChats } from "../whose.ts";
 import { AppAccessSheet } from "./AppAccessSheet.tsx";
+import { AppHistory, type HistoryPage } from "./AppHistory.tsx";
 import { AppLookSheet } from "./AppLookSheet.tsx";
-import { AppPage } from "./AppPage.tsx";
+import { AppPage, type AppPreview } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
-import { NewApp } from "./NewApp.tsx";
+import { NewApp, type AppRequest, type SetAppRequest } from "./NewApp.tsx";
 import { APP_WORDS, APPS_EMPTY, deleteBody, deleteTitle, NEW_APP } from "./words.ts";
 import "./apps.css";
 
@@ -40,6 +44,8 @@ import "./apps.css";
 const FIND_FROM = 9;
 
 export function AppsView({
+  request,
+  onRequest,
   state,
   nav,
   onNav,
@@ -53,6 +59,8 @@ export function AppsView({
   openBot,
   strip,
 }: {
+  request: AppRequest | null;
+  onRequest: SetAppRequest;
   state: ClawtrateState;
   nav: AppsNav;
   onNav: (nav: AppsNav) => void;
@@ -74,15 +82,15 @@ export function AppsView({
   const bridge = useBridge();
   const [announcer, announce] = useAnnouncer();
   const runner = useActionRunner(announce);
+  const [unsaved, setUnsaved] = useState(0);
+  const [preview, setPreview] = useState<AppPreview | null>(null);
   const [action, setAction] = useState<
+    | { kind: "history"; page: HistoryPage; app: string | null }
     | { kind: "menu"; app: string; trigger: HTMLElement; left: number; top: number }
     | { kind: "access" | "look" | "delete"; app: string; trigger: HTMLElement }
     | null
   >(null);
   const [making, setMaking] = useState(false);
-  // Closing the sheet keeps the draft with the bot it was meant for.
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [asked, setAsked] = useState("");
   const [query, setQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const viewRef = useRef<HTMLElement>(null);
@@ -105,6 +113,12 @@ export function AppsView({
     ((nav.app === null && (row as HTMLElement | null)) || heading.current)?.focus();
   }, [nav.app]);
 
+  useEffect(() => {
+    setAction(null);
+    setPreview(null);
+    if (nav.app && !app) heading.current?.focus();
+  }, [nav.app, app?.id]);
+
   const pin = (each: AppSummary) =>
     void runner.run(`${each.pinnedAt === null ? "pin" : "unpin"} ${each.name}`, async () => {
       await bridge.invoke({
@@ -116,7 +130,8 @@ export function AppsView({
       announce(each.pinnedAt === null ? `Pinned ${each.name}` : `Unpinned ${each.name}`);
     });
   const selected = action && all.find((each) => each.id === action.app);
-  if (state.apps && action && !selected) setAction(null);
+  if (state.apps && action?.app && !selected) setAction(null);
+  const history = action?.kind === "history" ? action.page : null;
   const menu = action?.kind === "menu" ? action : null;
   const deleting = action?.kind === "delete" ? selected : null;
   const [detail, setDetail] = useState<AppDetail | null>();
@@ -153,6 +168,7 @@ export function AppsView({
       returnTo,
       onConfirm: async () => {
         await bridge.invoke({ type: "removeApp", appId: each.id, stamp });
+        if (!viewRef.current) return;
         onNav(APPS_HOME);
         requestAnimationFrame(() => heading.current?.focus());
         runner.show({
@@ -186,10 +202,18 @@ export function AppsView({
     });
     const show = (kind: "access" | "look" | "delete") => () =>
       setAction({ kind, app: each.id, trigger });
+    const past = (page: HistoryPage) => () => setAction({ kind: "history", app: each.id, page });
     const open = app !== null;
     return [
       ...(interactive && (!open || narrow)
         ? [item(each.pinnedAt === null ? "Pin" : "Unpin", <PinIcon />, () => pin(each))]
+        : []),
+      ...(open
+        ? [
+            item("Designs…", <PaletteIcon />, past("Designs")),
+            item("What changed…", <HistoryIcon />, past("What changed")),
+            ...(preview ? [] : [item("Export…", <DownloadIcon />, past("Export"))]),
+          ]
         : []),
       ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, show("look"))] : []),
       ...(open ? [] : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
@@ -233,6 +257,36 @@ export function AppsView({
     </div>
   );
   const loading = state.apps === undefined;
+  const [hasRemoved, setHasRemoved] = useState(false);
+  const deletedButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (nav.app || history || !state.apps || state.connection.status !== "connected") return;
+    let here = true;
+    bridge.invoke({ type: "listRemovedApps", stamp: { gatewayId, target } }).then(
+      (removed) => {
+        if (!here) return;
+        if (!removed.length && deletedButton.current === document.activeElement)
+          heading.current?.focus();
+        setHasRemoved(removed.length > 0);
+      },
+      () => {},
+    );
+    return () => void (here = false);
+  }, [bridge, gatewayId, target, nav.app, history, state.apps, state.connection.status]);
+  const recentlyDeleted = hasRemoved && (
+    <button
+      ref={deletedButton}
+      type="button"
+      className="button a-deleted"
+      data-variant="quiet"
+      onClick={() => {
+        runner.dismiss();
+        setAction({ kind: "history", app: null, page: "Recently deleted" });
+      }}
+    >
+      <TrashIcon /> Recently deleted
+    </button>
+  );
   const newApp = (
     <button
       type="button"
@@ -240,12 +294,14 @@ export function AppsView({
       data-variant="primary"
       data-testid="new-app"
       onClick={() => {
-        setChosen(
-          chosen ??
-            makers.find((bot) => bot.id === openBot)?.id ??
-            makers.find((bot) => bot.isDefault)?.id ??
-            makers[0]!.id,
-        );
+        if (!request)
+          onRequest({
+            chosen:
+              makers.find((bot) => bot.id === openBot)?.id ??
+              makers.find((bot) => bot.isDefault)?.id ??
+              makers[0]!.id,
+            asked: "",
+          });
         setMaking(true);
       }}
     >
@@ -263,6 +319,10 @@ export function AppsView({
         back={backButton}
         heading={heading}
         chat={nav.chat}
+        preview={preview}
+        connected={state.connection.status === "connected"}
+        onPreview={setPreview}
+        onUnsaved={setUnsaved}
         interactive={interactive}
         manages={manages}
         narrow={narrow}
@@ -317,6 +377,7 @@ export function AppsView({
                   <h2>{APPS_EMPTY.title}</h2>
                   <p>{APPS_EMPTY.body}</p>
                   {makers.length > 0 && newApp}
+                  {recentlyDeleted}
                 </>
               )}
             </div>
@@ -349,6 +410,7 @@ export function AppsView({
               onOpen={(each) => onNav({ app: each.id, chat: false })}
               onMenu={openMenu}
             />
+            {recentlyDeleted}
           </div>
         )}
       </>
@@ -379,6 +441,23 @@ export function AppsView({
           }}
         />
       )}
+      {history && (history === "Recently deleted" ? nav.app === null : app) && (
+        <AppHistory
+          page={history}
+          unsaved={unsaved}
+          appId={nav.app}
+          version={app?.version}
+          stamp={stamp}
+          interactive={interactive && !preview}
+          manages={manages}
+          phone={phone}
+          onPreview={(n) => {
+            setAction(null);
+            setPreview({ n, proposed: false });
+          }}
+          onClose={() => setAction(null)}
+        />
+      )}
       {action?.kind === "delete" && deleting && detail !== undefined && (
         <RailDialog spec={remove(deleting, action.trigger)} onClose={() => setAction(null)} />
       )}
@@ -399,18 +478,16 @@ export function AppsView({
           onClose={() => setAction(null)}
         />
       )}
-      {making && chosen !== null && (
+      {making && request && (
         <NewApp
           bots={makers}
-          chosen={chosen}
-          onChoose={setChosen}
-          asked={asked}
-          onAsked={setAsked}
+          request={request}
+          onRequest={onRequest}
           onClose={() => setMaking(false)}
           onMade={(botId, key) => {
+            if (!viewRef.current) return;
             setMaking(false);
-            setAsked("");
-            setChosen(null);
+            onRequest(null);
             onMade(botId, key);
           }}
         />

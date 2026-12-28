@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import type { AppActivity } from "../packages/core/src/index.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { openTask } from "./handed.ts";
 import { startScriptEngine } from "./script-engine.ts";
@@ -111,6 +113,105 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await expect(page.getByText("That app is no longer available.", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Remove app", exact: true }).click();
     await expect(field).toHaveValue("Add a timer");
+  } finally {
+    await engine.stop();
+  }
+});
+
+test("#6634: seven entries survive trying and restoring both designs, undoing a removal and restoring the app", async ({
+  page,
+}) => {
+  const engine = await startScriptEngine();
+  try {
+    const { url } = engine;
+    const bot = await seedBot(url, "Pip", "full");
+    await seedTask(url, bot, "Exercises");
+    await openTask(page, url, "Pip", "Exercises");
+    const field = page.getByTestId("composer-input");
+    await field.fill("Make a workout tracker");
+    await field.press("Enter");
+    const card = page.getByTestId("app-card");
+    await card.getByRole("button", { name: "Save to Apps" }).click();
+    await card.getByRole("button", { name: "Open in Apps" }).click();
+    const view = page.getByTestId("apps-view");
+    const inside = view.locator("iframe:visible").contentFrame();
+    const entries = inside.getByRole("button", { name: /^Remove Squat/ });
+    const more = async (name: string) => {
+      await view.getByRole("button", { name: "More for Workouts" }).click();
+      await page.getByRole("menuitem", { name }).click();
+    };
+    for (let count = 1; count <= 7; count++) {
+      await inside.getByRole("button", { name: "Log set" }).click();
+      await expect(entries).toHaveCount(count);
+    }
+    await view.getByTestId("app-edit").click();
+    await field.fill("Call it Add set");
+    await field.press("Enter");
+    await view.getByRole("button", { name: "Use it" }).click({ timeout: 15000 });
+    await expect(inside.getByRole("button", { name: "Add set" })).toBeVisible();
+    const history = page.getByTestId("app-history");
+    for (const name of ["Log set", "Add set"]) {
+      await expect(entries).toHaveCount(7);
+      await more("Designs…");
+      await expect(history.getByText("Current")).toBeVisible();
+      await history.getByRole("button", { name: "Preview" }).click();
+      await expect(inside.getByRole("button", { name })).toBeVisible();
+      await expect(entries).toHaveCount(7);
+      await entries.first().click();
+      await expect(entries).toHaveCount(6);
+      await view.getByRole("button", { name: "Use this design" }).click();
+      await expect(inside.getByRole("button", { name })).toBeVisible();
+      await expect(entries).toHaveCount(7);
+    }
+    await entries.first().click();
+    await expect(entries).toHaveCount(6);
+    await more("What changed…");
+    const undo = history.getByRole("button", { name: "Undo" });
+    await expect(undo.first()).toHaveAccessibleDescription(/^Removed Squat/);
+    await undo.first().click();
+    await expect(history.getByText("Restored Squat")).toBeVisible();
+    await expect(undo).toHaveCount(7);
+    const { changes } = await seedCommand<AppActivity>(url, (stamp, state) => ({
+      type: "readAppActivity",
+      appId: state.apps![0]!.id,
+      stamp,
+    }));
+    expect(
+      await seedCommand(url, (stamp, state) => ({
+        type: "writeApp",
+        appId: state.apps![0]!.id,
+        stamp,
+        writeId: "another-edit",
+        ops: [{ op: "update", id: changes[0]!.recordId, was: { reps: 5 }, set: { reps: 6 } }],
+      })),
+    ).toMatchObject({ outcome: "taken" });
+    await undo.first().click();
+    await expect(history.getByRole("alert")).toContainText("That entry changed since.");
+    await expect(history.getByText("Changed Squat")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(entries).toHaveCount(7);
+    await more("Export…");
+    for (const format of ["JSON", "CSV"]) {
+      const download = page.waitForEvent("download");
+      await history.getByRole("button", { name: `Save ${format}` }).click();
+      const text = await readFile(await (await download).path(), "utf8");
+      if (format === "JSON") {
+        const { records } = JSON.parse(text);
+        expect(records).toHaveLength(7);
+        expect(records).toMatchObject(
+          Array.from({ length: 7 }, () => ({ values: { unit: "kg" } })),
+        );
+      } else expect(text.match(/"Squat"/g)).toHaveLength(7);
+    }
+    await page.keyboard.press("Escape");
+    await more("Delete…");
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await view.getByRole("button", { name: "Recently deleted" }).click();
+    await history.getByRole("button", { name: "Restore" }).click();
+    await expect(history.getByText("Restored Workouts")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await view.getByRole("button", { name: /^Workouts,/ }).click();
+    await expect(entries).toHaveCount(7);
   } finally {
     await engine.stop();
   }

@@ -803,7 +803,7 @@ describe("New bot on the engine", () => {
     );
     expect(create(signedOut)).toContain("disabled");
     expect(createLine(signedOut)).toBe(
-      "Codex isn't signed in on this Mac, so it can't run this bot.",
+      "Codex\u00a0·\u00a0Work isn't signed in on this Mac, so it can't run this bot.",
     );
     const missing = draw({ engine: true, chosen: "claude:claude" });
     expect(create(missing)).toContain("disabled");

@@ -1,3 +1,4 @@
+import { keepTabInside } from "./chat-focus.ts";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -115,6 +116,7 @@ import { placeOnce, type UnsentDraft } from "./bots/first-request-window.ts";
 import { endForm } from "./bots/bot-forms.ts";
 import { requestOver } from "./bots/request-kept.ts";
 import { useWithRequest } from "./bots/request-shown.ts";
+import { railTaskTitles } from "./rail-task-title.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
 import { namesHomes } from "./computer-title.ts";
 import { TitleHome } from "./TitleHome.tsx";
@@ -2801,6 +2803,11 @@ export function Conversation({
   // Bot notices keep their dismissals and pending actions when the task's composer is replaced.
   const [notesHost] = useState(() => document.createElement("div"));
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (beside?.over && active && active !== document.body && !sectionRef.current?.contains(active))
+      fieldRef.current?.focus({ preventScroll: true });
+  }, [beside?.over]);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
   const pageRequest = useRef<PageRequest>(null);
@@ -3152,6 +3159,10 @@ export function Conversation({
   const { bots, tasksByBot } = useClawtrateSelector(
     (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
     shallowEqual,
+  );
+  const teamTitle = useMemo(
+    () => team && task && railTaskTitles(tasksByBot[task.botId] ?? [], bots, botTeams)(task),
+    [team, task, tasksByBot, bots, botTeams],
   );
   const needs =
     bot &&
@@ -3617,7 +3628,7 @@ export function Conversation({
     body = (
       <TaskTranscript
         key={task.key}
-        task={task}
+        task={teamTitle ? { ...task, title: teamTitle } : task}
         bot={bot}
         state={transcriptState ?? "empty"}
         status={transcript?.status}
@@ -3742,6 +3753,9 @@ export function Conversation({
       className="conversation"
       id={beside && "app-chat"}
       aria-label="Conversation"
+      role={beside?.over ? "dialog" : undefined}
+      aria-modal={beside?.over || undefined}
+      onKeyDown={beside?.over ? keepTabInside : undefined}
       inert={inert}
       data-strip={strip ? "true" : undefined}
       onDragEnter={onDragOver}
@@ -3777,6 +3791,7 @@ export function Conversation({
           <TeamHeading
             key={task!.key}
             team={team}
+            name={teamTitle ?? team.name}
             chat={task!.teamChat!}
             lead={bot}
             machine={onHome}

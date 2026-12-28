@@ -298,6 +298,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "pasteSetupLink",
     "platform",
     "save",
+    "saveAppExport",
     "saveHanded",
     "saveHandedFiles",
     "send",
