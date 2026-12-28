@@ -180,6 +180,7 @@ const ids = new WeakMap();
 let serial = 0;
 let nodes = new Map();
 let pending = false;
+const edits = new WeakMap();
 let inlineSeen = false;
 const nodeId = (node) => {
   if (!ids.has(node)) ids.set(node, ++serial);
@@ -275,7 +276,7 @@ function draw() {
     const attrs = Array.from(node.attributes, (a) => [a.name, a.value]);
     const fields =
       node.localName === "input" || node.localName === "textarea" || node.localName === "select"
-        ? [node.value, !!node.checked]
+        ? [node.value, !!node.checked, edits.get(node) ?? 0]
         : null;
     return [
       id,
@@ -1071,6 +1072,7 @@ env.addEventListener("message", ({ data }) => {
     lose(pointer);
   };
   if (!node) return lift();
+  if (data.edit !== undefined) edits.set(node, data.edit);
   if (Array.isArray(data.scroll)) scrolled.set(node, data.scroll);
   if (data.type === "focusin") active = node;
   if (data.type === "focusout" && active === node) active = null;
