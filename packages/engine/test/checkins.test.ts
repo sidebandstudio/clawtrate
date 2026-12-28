@@ -22,6 +22,7 @@ import { connect, serve, SECRET } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const HALF_HOUR = 30 * MINUTE;
 const T0 = Date.UTC(2026, 11, 7, 9, 0);
 /** How late a cron run may still fire. */
 const GRACE = 10 * MINUTE;
@@ -673,8 +674,9 @@ describe("check-ins", () => {
 
   it("F-190: records why a question holds up the next run, even after it is answered", () => {
     const e = engine();
-    const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 });
-    e.command("checkin.run", { checkInId });
+    const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 + HALF_HOUR });
+    e.clock.set(T0 + HALF_HOUR);
+    e.scheduler.tick();
     const turnId = runs(e.record, checkInId)[0]!.turnId;
     e.command("turn.begin", { turnId, canSteer: false });
     const question = { turnId, requestId: "q1" };
@@ -685,7 +687,7 @@ describe("check-ins", () => {
       options: [],
       status: "open",
     });
-    e.clock.set(T0 + HOUR);
+    e.clock.set(T0 + HALF_HOUR + HOUR);
     e.scheduler.tick();
     const skipped = { status: "skipped-busy", reason: "the last run is waiting for you." };
     expect(runs(e.record, checkInId)).toMatchObject([
@@ -693,7 +695,7 @@ describe("check-ins", () => {
       { turn: { state: "running", waiting: true } },
     ]);
     e.command("request.answer", { ...question, answer: { text: "All of them." } });
-    e.clock.set(T0 + 2 * HOUR);
+    e.clock.set(T0 + HALF_HOUR + 2 * HOUR);
     e.scheduler.tick();
     const history = runs(e.record, checkInId);
     expect(history).toMatchObject([
@@ -711,16 +713,18 @@ describe("check-ins", () => {
     { asked: [], status: "skipped-busy" },
   ])("#5349: a last run that waits for $asked has the next one $status", ({ asked, status }) => {
     const e = engine();
-    const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
-    e.command("checkin.run", { checkInId });
+    const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 + HALF_HOUR });
+    e.clock.set(T0 + HALF_HOUR);
+    e.scheduler.tick();
     const turnId = runs(e.record, checkInId)[0]!.turnId;
     e.command("turn.begin", { turnId, canSteer: false });
     for (const kind of asked)
       e.command("turn.request", {
         ...{ turnId, requestId: kind, kind, prompt: "Which notes?", options: [], status: "open" },
       });
-    e.clock.set(T0 + HOUR);
-    e.command("checkin.fire", { checkInId, slot: T0 + HOUR, ends: turnId });
+    const slot = T0 + HALF_HOUR + HOUR;
+    e.clock.set(slot);
+    e.command("checkin.fire", { checkInId, slot, ends: turnId });
     expect(runs(e.record, checkInId).map((run) => run.status)).toEqual([status, "sent"]);
   });
 
@@ -736,7 +740,8 @@ describe("check-ins", () => {
         ...{ turnId, requestId: kind, kind, prompt: "Go on?", options: [], status: "open" },
       });
     ask("question");
-    e.clock.set(T0 + HOUR);
+    // A moment late, as a tick is: it is told from a run by hand.
+    e.clock.set(T0 + HOUR + 1);
     e.command("checkin.fire", { checkInId, slot: T0 + HOUR, ends: turnId });
     // It gave way, and asks for an approval before it ends.
     ask("approval");
@@ -1438,6 +1443,127 @@ describe("check-ins a bot made, and cron's fields", () => {
     expect(checkIn(e.record, id)?.lastStatus).toBe("sent");
     // A person's check-in runs as its schedule says.
     expect(timeline(e, person).map(([, status]) => status)).toEqual(["sent", "sent", "sent"]);
+  });
+
+  describe("#6701: Run now leaves the planned run in place", () => {
+    const DAILY = { kind: "cron", expression: "15 8 * * *", timeZone: "America/New_York" };
+    /** 8:15 AM in New York that day. */
+    const DUE = utc("2026-12-07T13:15");
+    /** A daily 8:15 report, made at 8:00 by a person or, stood in for, by its bot. */
+    function report(madeBy: string, more = {}, schedule: Record<string, unknown> = DAILY) {
+      const path = recordPath();
+      const e = engine(path);
+      e.clock.set(DUE - 15 * MINUTE);
+      const id = create(e, schedule, { target: "one-task", ...more });
+      const db = new DatabaseSync(path);
+      db.prepare("UPDATE check_ins SET made_by = ? WHERE id = ?").run(madeBy, id);
+      db.close();
+      const latest = () => runs(e.record, id)[0]!;
+      const begin = () =>
+        e.command("turn.begin", { turnId: latest().turnId, canSteer: false }).receipt;
+      const end = (fields: Record<string, unknown>) =>
+        e.command("turn.end", { turnId: latest().turnId, ...fields }).receipt;
+      /** Pressed two minutes before it is due. */
+      const pressed = () => {
+        e.clock.set(DUE - 2 * MINUTE);
+        expect(e.command("checkin.run", { checkInId: id }).receipt.error).toBeNull();
+        expect(begin().error).toBeNull();
+        expect(checkIn(e.record, id)?.nextRunAt).toBe(DUE);
+      };
+      const due = (at = DUE) => {
+        e.clock.set(at);
+        e.scheduler.tick();
+        e.scheduler.tick();
+      };
+      return { e, id, begin, end, pressed, due };
+    }
+    const failed = { status: "failed", failureKind: "other", failureMessage: "No file." };
+    const finished = { status: "finished" };
+
+    it.each([
+      { madeBy: "person", how: finished, state: "done" },
+      { madeBy: "person", how: failed, state: "failed" },
+      { madeBy: "bot", how: finished, state: "done" },
+      { madeBy: "bot", how: failed, state: "failed" },
+    ])(
+      "#6701: a $madeBy's 8:15 report arrives once after an 8:13 Run now that is $state",
+      ({ madeBy, how, state }) => {
+        const { e, id, begin, end, pressed, due } = report(madeBy);
+        pressed();
+        expect(end(how).error).toBeNull();
+        due();
+        expect(begin().error).toBeNull();
+        expect(end(finished).error).toBeNull();
+        due(DUE + MINUTE);
+        expect(runs(e.record, id)).toMatchObject([
+          { slot: DUE, firedAt: DUE, status: "sent", reason: null, turn: { state: "done" } },
+          { slot: DUE - 2 * MINUTE, status: "sent", turn: { state } },
+        ]);
+        // Both went to the routine's one chat, and tomorrow's time is where it was.
+        expect(e.record.shell().tasks).toHaveLength(1);
+        expect(sent(e.record, id)).toHaveLength(2);
+        expect(checkIn(e.record, id)?.nextRunAt).toBe(DUE + 24 * HOUR);
+      },
+    );
+
+    it.each(["person", "bot"])(
+      "#6701: a %s's 8:15 report still comes once while the 8:13 Run now works or waits",
+      (madeBy) => {
+        for (const target of ["one-task", "new-task"]) {
+          for (const kind of [undefined, "approval"]) {
+            const { e, id, pressed, due } = report(madeBy, { target });
+            pressed();
+            const turnId = runs(e.record, id)[0]!.turnId;
+            if (kind !== undefined)
+              e.command("turn.request", {
+                ...{ turnId, requestId: "r1", kind, prompt: "Go on?" },
+                ...{ options: [], status: "open" },
+              });
+            due();
+            expect(runs(e.record, id).map((run) => [run.slot, run.status])).toEqual([
+              [DUE, "sent"],
+              [DUE - 2 * MINUTE, "sent"],
+            ]);
+            // The one Run now started is left to work on.
+            expect(e.record.view((state) => state.turn(turnId!)?.status)).toBe("running");
+            // The next day's is still held up by a planned run that hasn't finished.
+            due(DUE + 24 * HOUR);
+            expect(runs(e.record, id)[0]).toMatchObject({ status: "skipped-busy" });
+          }
+        }
+      },
+    );
+
+    it("#6701: a bot's planned runs keep their ten minutes apart, whatever was run by hand between", () => {
+      const schedule = { ...DAILY, expression: "15,20 8 * * *" };
+      const { e, id, begin, end, pressed, due } = report("bot", {}, schedule);
+      pressed();
+      end(finished);
+      due();
+      begin();
+      end(finished);
+      e.clock.set(DUE + MINUTE);
+      e.command("checkin.run", { checkInId: id });
+      begin();
+      end(finished);
+      due(DUE + 5 * MINUTE);
+      expect(runs(e.record, id).map((run) => [run.slot, run.status])).toEqual([
+        [DUE + 5 * MINUTE, "skipped-too-soon"],
+        [DUE + MINUTE, "sent"],
+        [DUE, "sent"],
+        [DUE - 2 * MINUTE, "sent"],
+      ]);
+    });
+
+    it("#6701: a run by hand whose chat was deleted still isn't taken for a planned one", () => {
+      const { e, id, end, pressed, due } = report("bot", { target: "new-task" });
+      pressed();
+      end(finished);
+      const { taskId } = runs(e.record, id)[0]!;
+      expect(e.command("task.delete", { taskId }).receipt.error).toBeNull();
+      due();
+      expect(runs(e.record, id)[0]).toMatchObject({ slot: DUE, status: "sent" });
+    });
   });
 
   it("a name is one line with nothing hidden, measured in characters as a person sees them; text holds no NUL", () => {

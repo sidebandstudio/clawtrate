@@ -2318,6 +2318,8 @@ A run that comes due while the last one only waits for an answer to `ask_questio
 
 A run skipped while the previous turn is busy keeps `skipped-busy`. The engine records “the last run is waiting for you.” if that turn needs an answer at the time of the skip. Otherwise it records “Its last run has not finished.” Answering later leaves the recorded reason alone.
 
+Run now never moves the schedule or costs a planned run (#6701). Only planned runs hold up the next planned one and count toward the ten minutes a bot's own routine keeps between runs (`lastPlannedRun`). While a run by hand still works, or waits for an approval, the planned one is sent all the same: behind it where the routine keeps one chat, beside it otherwise. A run is told as planned by the id the scheduler commits its slot under. Runs by hand still count toward the bot's daily and weekly limits.
+
 A scheduled brief also skips as `skipped-busy` when its chat has a retry waiting for a usage reset or queued to run. Its record says “A retry is waiting in this chat.” The retry stays in place. Running the brief by hand still sends a new message, which cancels the pending retry as usual. Other routines keep that same rule for both manual and scheduled runs.
 
 Run now (`checkin.run`) is taken whether it sends the routine's message or is skipped as `skipped-busy`, and its `result` says which with `runOutcome`: `sent` or `skipped-busy`, read from the command's own `checkin.ran`. A repeat under the same id answers from the first one's events. Once the record no longer keeps them, the field is left out, as it is from an engine before it. The app then says the run isn't confirmed, and never sends another command to find out.
