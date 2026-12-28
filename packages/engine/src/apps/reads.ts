@@ -25,6 +25,7 @@ import {
   APP_GONE,
   APP_VERSION_GONE,
   REMOVED,
+  shapeWith,
   toChange,
   toRecord,
   toSummary,
@@ -32,7 +33,7 @@ import {
   type KeptApp,
   type KeptRecord,
 } from "./apps.ts";
-import { filled, grown } from "./shape.ts";
+import { filled } from "./shape.ts";
 
 /** Who asks, and the kinds of bot their app shows, every one unless given. */
 export interface AppReadFor {
@@ -172,7 +173,7 @@ const READS: Record<string, AppReader> = {
   "app.source"(_db, state, app, { n = app.version }) {
     const version = sourceOf(state, app, n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
-    const shape = grown(app.collections, version.adds);
+    const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
     const { kind, source } = version;
     return { value: { n: version.n, kind, source, ...shape } satisfies KeptAppSource };
