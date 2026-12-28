@@ -12,7 +12,7 @@ import {
   type ApprovalDecision,
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useCardEnv, useMinuteClock } from "./context.tsx";
+import { useCardEnv, useMinuteClock, type CardEnv } from "./context.tsx";
 import {
   allowLabel,
   approvalLine,
@@ -34,15 +34,17 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { SaveDraftCardView, DraftLetter } from "./SaveDraftCard.tsx";
+import { MacBlockedCard } from "./MacBlockedCard.tsx";
+import { macAwayLine, macBlockOf } from "./mac-blocked-words.ts";
 import { MAIL_TITLES, mailLineForOthers } from "./mail-words.ts";
 import { MailCardView } from "./MailCard.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
-import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
+import { allowedOn, atStart, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { aboutItsMac, macAsk } from "../needs-you/words.ts";
-import { unmarkedAllowWords } from "../others-chat-words.ts";
+import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
@@ -225,11 +227,30 @@ function SentWhole({ view }: { view: ApprovalView }) {
   );
 }
 
-function macResult(card: Approval, machine: string, checking: boolean): string | null {
+/** Who may ask the bot again after a no to its Mac card, and where: never this reader where they can't write. */
+function askAgain(env: CardEnv, bot: string): string {
+  const { scopes, onlyReads } = env.connection;
+  if (!env.othersChat && !onlyReads && scopes.includes("operate")) return `ask ${bot} again here`;
+  return env.whose
+    ? `${nameOf(env.whose)} can ask ${bot} again here, or you can start a new chat`
+    : `someone who can write here can ask ${bot} again`;
+}
+
+/**
+ * How the card for a bot's Mac ended: what was decided, for which bot, on which Mac and for how
+ * long. It says "in Clawtrate", as macOS gives its own permissions apart from this one.
+ */
+function macResult(
+  card: Approval,
+  machine: string,
+  checking: boolean,
+  env: CardEnv,
+): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
+  const bot = env.bot?.name ?? "the bot";
   // A yes to a bot on View only is one to looking.
-  const looks = card.action.macLevel === "view";
+  const use = card.action.macLevel === "view" ? "see" : "use";
   // Allow can precede installation or the final Mac check. Neither has succeeded yet. A restart
   // leaves such a card as it is for good, so the line shows only while its turn can still be
   // running the check.
@@ -238,11 +259,15 @@ function macResult(card: Approval, machine: string, checking: boolean): string |
   if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
     if (card.status !== "allowed" || macAccess !== "granted") return null;
-    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${looks ? "see" : "use"} it in every task.`;
+    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${use} it in every task.`;
   }
-  if (card.status !== "allowed") return "Mac access closed";
-  const allowed = looks ? "View only Mac access allowed" : "Mac access allowed";
-  return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
+  if (card.status === "denied")
+    return `Access to ${machine} wasn't allowed. To change that, ${askAgain(env, bot)}.`;
+  if (card.status !== "allowed") return `${atStart(bot)}'s request to ${use} ${machine} is closed.`;
+  const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
+  const long =
+    card.decision === "allow-always" ? "in every task" : forTask ? "for this task" : "for this run";
+  return `${atStart(bot)} was allowed in Clawtrate to ${use} ${machine} ${long}.`;
 }
 
 /** The card with the bot's Mac named as this device knows it (`macAsk`). */
@@ -362,6 +387,19 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       />
     );
 
+  const block = macBlockOf(card.action);
+  if (block)
+    return (
+      <MacBlockedCard
+        card={card}
+        block={block}
+        domId={domId}
+        section={section}
+        track={track}
+        resultRef={resolvedLine}
+      />
+    );
+
   if (card.action?.computer) {
     const mac = availableMac(env.connection);
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
@@ -371,7 +409,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
       const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
-      const result = macResult(card, machine, checking);
+      const result = macResult(card, machine, checking, env);
       if (!result) return null;
       return (
         <p
@@ -417,10 +455,15 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             Allow installs Clawtrate on it again.
           </p>
         )}
-        {remote && !consent && (
-          <p className="request-summary mac-away">
-            Use Screen Sharing if you’re away from {remote}.
-          </p>
+        {remote && !env.connected ? (
+          <p className="request-summary mac-away">{macAwayLine(remote)}</p>
+        ) : (
+          remote &&
+          !consent && (
+            <p className="request-summary mac-away">
+              Use Screen Sharing if you’re away from {remote}.
+            </p>
+          )
         )}
         {card.you?.answer === false ? (
           <>
@@ -571,34 +614,55 @@ function ComputerActions({
   };
   const consent = card.action?.computer === "consent";
   const reinstall = installsAgain(card);
+  // Only a card that offers Always allow can grant access beyond the run (computer.confirm). An
+  // engine from before the yes for one run offers none there.
+  const always = card.allowedDecisions.includes("allow-always");
+  const run = consent && !reinstall && card.allowedDecisions.includes("allow-run");
+  const allow = always ? "Allow for this task" : "Allow for this run";
   return (
     <>
       <div className="request-actions">
-        {!stopOnly && (
+        {!stopOnly && run && (
           <button
             type="button"
             className="button"
             data-variant="primary"
+            {...off}
+            onClick={() => void send("allow-run")}
+          >
+            Allow for this run
+          </button>
+        )}
+        {!stopOnly && card.allowedDecisions.includes("allow-once") && (
+          <button
+            type="button"
+            className="button"
+            data-variant={run ? undefined : "primary"}
             {...off}
             onClick={() => void send("allow-once")}
           >
             {reinstall
               ? "Allow"
               : consent
-                ? "Allow for this task"
+                ? allow
                 : remote
                   ? `Open Settings on ${remote}`
                   : "Open System Settings"}
           </button>
         )}
-        {consent && (
+        {consent && !reinstall && always && (
           <button
             type="button"
             className="button"
             {...off}
-            onClick={() => void send(reinstall ? "deny" : "allow-always")}
+            onClick={() => void send("allow-always")}
           >
-            {reinstall ? "Stop" : "Always allow"}
+            Always allow
+          </button>
+        )}
+        {consent && card.you?.decline !== false && (
+          <button type="button" className="button" {...off} onClick={() => void send("deny")}>
+            {reinstall ? "Stop" : "Don't allow"}
           </button>
         )}
       </div>

@@ -347,8 +347,8 @@ export interface PushNotifierOptions {
   clock: PushClock;
   /** The sender said `address` is no longer valid for the device `id`. */
   gone(id: string, address: string): void;
-  /** Whether the device `id` still keeps `address`: a retry is sent only then. */
-  keeps(id: string, address: string): boolean;
+  /** The device `id` as it is now, while it still keeps `address`: a retry is sent only then. */
+  kept(id: string, address: string): PushTarget | undefined;
   log?: (line: string) => void;
 }
 
@@ -360,7 +360,7 @@ export interface PushNotifier {
 }
 
 export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
-  const { url, clock, gone, keeps, log = () => {} } = options;
+  const { url, clock, gone, kept, log = () => {} } = options;
   const closing = new AbortController();
   let inFlight = 0;
   const timers = new Set<() => void>();
@@ -394,13 +394,18 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
     }
   };
 
-  const deliver = async (target: PushTarget, body: string): Promise<void> => {
-    let status = await attempt(body);
+  const bodyFor = ({ address, key, choices }: PushTarget, moment: PushMoment): string =>
+    pushBody(address, moment, key, choices?.botCode === true);
+
+  const deliver = async (target: PushTarget, moment: PushMoment): Promise<void> => {
+    let status = await attempt(bodyFor(target, moment));
     if ((status === undefined || status >= 500) && !closing.signal.aborted) {
       await wait(PUSH_RETRY_MS);
       // A device revoked, or one whose address went, meanwhile gets nothing more.
-      if (!keeps(target.id, target.address)) return;
-      status = await attempt(body);
+      const now = kept(target.id, target.address);
+      if (now === undefined) return;
+      // Made again: it may have asked for a code for the bot, or given another key, meanwhile.
+      status = await attempt(bodyFor(now, moment));
     }
     if (closing.signal.aborted) return;
     if (status === PUSH_GONE_STATUS) return gone(target.id, target.address);
@@ -417,8 +422,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
           continue;
         }
         inFlight += 1;
-        const botCode = target.choices?.botCode === true;
-        void deliver(target, pushBody(target.address, moment, target.key, botCode))
+        void deliver(target, moment)
           .catch(() => {})
           .finally(() => (inFlight -= 1));
       }

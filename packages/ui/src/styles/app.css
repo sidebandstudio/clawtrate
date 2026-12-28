@@ -216,7 +216,8 @@ textarea {
   color: var(--text);
 }
 
-.unfold:disabled {
+.unfold:disabled,
+.unfold[aria-disabled="true"] {
   cursor: default;
 }
 

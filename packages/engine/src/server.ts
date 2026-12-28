@@ -345,9 +345,17 @@ function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
   return (
     frame.kind === "bot.file.write" ||
     frame.kind === "bot.memory.item" ||
+    frame.kind === "bot.memory.edit" ||
+    frame.kind === "bot.memory.remove" ||
+    frame.kind === "bot.memory.put-back" ||
     frame.kind === "bot.memory.add" ||
+    frame.kind === "bot.memory.write" ||
     frame.kind === "profile.memory.item" ||
-    frame.kind === "profile.memory.add"
+    frame.kind === "profile.memory.edit" ||
+    frame.kind === "profile.memory.remove" ||
+    frame.kind === "profile.memory.put-back" ||
+    frame.kind === "profile.memory.add" ||
+    frame.kind === "profile.memory.write"
   );
 }
 
@@ -955,8 +963,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           url: push.url,
           clock,
           gone: (id, address) => devices.dropPush(id, address),
-          keeps: (id, address) =>
-            devices.pushTargets().some((each) => each.id === id && each.address === address),
+          kept: (id, address) =>
+            devices.pushTargets().find((each) => each.id === id && each.address === address),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
   const deviceConnected = (id: string): boolean =>
@@ -1260,6 +1268,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
+        ...((viewer.owner || viewer.person !== null) &&
+          viewer.scopes.includes("read") && {
+            savedAnswers: lastDeletion,
+          }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
@@ -1683,7 +1695,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { standing: role, scopes, person } = viewer;
     const none = { answer: false, decline: false };
     if (!scopes.includes("operate")) return none;
-    const { computer, macControl } = request.action ?? {};
+    const { computer, macControl, macBlocked } = request.action ?? {};
     // Opening System Settings is this card's answer, and skipping it is its no.
     if (computer !== undefined && computer !== "consent")
       return {
@@ -1705,7 +1717,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         mayAnswer(state, role, request, person, true) &&
         (request.ownerOnly !== true || scopes.includes("owner")) &&
         (request.byOwner !== true || (viewer.owner && viewer.t3Code)) &&
-        ((computer ?? macControl) === undefined || mayGrant(scopes, role, false)) &&
+        ((computer ?? macControl ?? macBlocked) === undefined || mayGrant(scopes, role, false)) &&
         (request.stopAsking === undefined || scopes.includes(commandScope("bot.update")!)) &&
         takenInWork(state, request.turnId, viewer.owner ? state.ownerPerson() : person),
       decline:
@@ -2516,7 +2528,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             return { t: "result", id, ok: false, reason: "not allowed" };
           const permission = request.action?.computer;
           // Giving a bot control of this Mac is the choice in Settings: whoever may make that may.
-          if (request.action?.macControl && !declines && !mayGrant(scopes, role, false))
+          // So may they have a bot that waits for the Mac look at it again.
+          const forMac = request.action?.macControl ?? request.action?.macBlocked;
+          if (forMac && !declines && !mayGrant(scopes, role, false))
             return { t: "result", id, ok: false, reason: "not allowed" };
           if (permission && (permission !== "consent" || !mayGrant(scopes, role, declines)))
             return { t: "result", id, ok: false, reason: "not allowed" };
@@ -2729,9 +2743,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               })
           : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
             ? (given: Payload) => deviceCallTable[kind]!(given, caller)
-            : Object.hasOwn(table, kind)
-              ? table[kind]
-              : undefined;
+            : kind === "messages.saved" || kind === "message.save"
+              ? (given: Payload) => {
+                  if (!scopes.includes("read") || (!caller.owner && person === null))
+                    return { refused: "not allowed" };
+                  const who = caller.owner ? null : person;
+                  return frame.t === "read"
+                    ? record.savedAnswers(who, connection.kinds, given)
+                    : record.saveAnswer(who, connection.kinds, given, clock.now());
+                }
+              : Object.hasOwn(table, kind)
+                ? table[kind]
+                : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -3689,6 +3712,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           macComputer: true as const,
           ...(options.macComputer === "access" && { macAccessOnly: true as const }),
         }),
+      ...(changesMac(connection) &&
+        Object.hasOwn(callers, "computer.task.end") && { macTaskAccess: true as const }),
       ...(options.virtualScreen && usesMac && { virtualScreen: true as const }),
       ...(deviceId !== undefined &&
         !connection.deviceHost &&
@@ -4448,7 +4473,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   schedulePing();
 
+  // A settlement can hide a deletion in the same shell's archived count.
+  let lastDeletion = 0;
   const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "task.deleted") lastDeletion = event.sequence;
     if (event.kind === "task.created") chatsFrom = undefined;
     peopleChanged(event);
     if (event.kind === "bot.purged") {

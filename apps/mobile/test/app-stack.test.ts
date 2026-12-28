@@ -3,6 +3,7 @@ import {
   gatewayStamp,
   initialState,
   type Bot,
+  type ClawtrateState,
   type Store,
   type Task,
 } from "@clawtrate/core";
@@ -17,7 +18,7 @@ import {
 import { selectionAsync } from "expo-haptics";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { EngineSocket } from "@clawtrate/engine-client";
+import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
 import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
 import { createDrafts } from "../src/drafts.ts";
@@ -40,6 +41,7 @@ import type { PickedFile } from "../src/host/pickers.ts";
 import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
+import type * as Connect from "../src/screens/Connect.tsx";
 import type { Home } from "../src/screens/Home.tsx";
 import type { BotProfile } from "../src/screens/BotProfile.tsx";
 import type { BotTasks } from "../src/screens/BotTasks.tsx";
@@ -92,6 +94,9 @@ vi.mock("@react-navigation/native-stack", async () =>
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
+  ScrollView: "ScrollView",
+  Image: "Image",
+  useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1, scale: 3 }),
   StatusBar: "StatusBar",
   Keyboard: { dismiss: () => {} },
   ActionSheetIOS: { showActionSheetWithOptions: native.picker, dismissActionSheet: vi.fn() },
@@ -112,7 +117,11 @@ vi.mock("react-native", async () => ({
     isReduceMotionEnabled: async () => true,
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaProvider: "SafeAreaProvider",
+  SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
 vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 // The stand-in runtimes here hold no engine to ask about a device that waits (`join-wait.test.ts`).
@@ -170,11 +179,15 @@ vi.mock("../src/window-shape.tsx", () => ({
     ),
   useWindowShape: () => native.shape,
 }));
-vi.mock("../src/screens/Connect.tsx", () => ({
+vi.mock("../src/screens/Connect.tsx", async (load) => ({
+  SessionEnded: (await load<typeof Connect>()).SessionEnded,
   Protocol: "Protocol",
   SetupCodeEntry: "SetupCodeEntry",
   Welcome: "Welcome",
 }));
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.1.0", SetupCodeScanner: "Scanner" }));
+vi.mock("../src/components/KeyboardPadding.tsx", () => ({ KeyboardPadding: "KeyboardPadding" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
 vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
 vi.mock("../src/components/BotCopy.tsx", async (load) => ({
@@ -185,7 +198,12 @@ vi.mock("../src/components/BotCopy.tsx", async (load) => ({
     return createElement("DuplicateSheet", { bot });
   },
 }));
-vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", EmptyPane: "EmptyPane" }));
+vi.mock("../src/components/ui.tsx", () => ({
+  Button: "Button",
+  EmptyPane: "EmptyPane",
+  PageTitle: "PageTitle",
+  Txt: "Txt",
+}));
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({
@@ -1101,6 +1119,41 @@ describe("F-207: a tapped notification", () => {
       paired("", "unnamed.example.ts.net"),
     ]);
     expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
+  });
+
+  it("#2074: the active computer's session ended and its deletion and Forget both fail: the other saved one still opens from that screen", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const ended = pair(machines, 1);
+    const store = createStore<ClawtrateState>({
+      ...ended.client.state,
+      connection: {
+        ...ended.client.state.connection,
+        status: "error",
+        error: { code: DEVICE_SESSION_ENDED, message: "", hint: null },
+      },
+    });
+    const forget = vi.fn(async () => {
+      throw new Error("The Keychain refused the delete.");
+    });
+    Object.assign(ended.client, { store, state: store.get() });
+    Object.assign(ended.engineSession!, { forget });
+    const other = pair(machines, 2);
+    machines.set([ended, other]);
+    native.base = ended;
+    const { root } = await draw();
+    const button = (testID: string) =>
+      root.find((node) => (node.type as unknown) === "Button" && node.props.testID === testID);
+    native.picker.mockImplementationOnce((_, choose) => choose(0));
+    await press(button("forget-computer"));
+    expect(forget).toHaveBeenCalledOnce();
+    expect(root.findAll((node) => node.props.testID === "forget-error")).not.toEqual([]);
+    expect(host(root, "Home")).toEqual([]);
+
+    expect(button("use-another-machine").props.label).toBe("Use another computer");
+    await press(button("use-another-machine"));
+    // On the other's Home, with the ended one still listed, to be forgotten later.
+    expect(host(root, "Home").map((home) => home.props.engineId)).toEqual(["engine-2", "engine-1"]);
+    expect(machines.get()).toEqual([ended, other]);
   });
 
   it("#3721: Home, Settings and taps distinguish identical bot and task IDs on same-named machines", async () => {

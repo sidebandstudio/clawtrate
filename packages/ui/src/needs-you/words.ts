@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import { questionStart } from "@clawtrate/engine/question-words";
 import { BOTS_COMPUTER } from "../bots-computer.ts";
+import { macBlockedWords, macBlockOf } from "../cards/mac-blocked-words.ts";
 import { macControlTitle } from "../cards/mac-control-words.ts";
 import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 import { SERVICE_NAMES } from "../connections/service-words.ts";
@@ -51,11 +52,16 @@ export const aboutItsMac = (of: { action?: { computer?: string }; setting?: stri
 export const macAsk = (words: string, on: string | undefined): string =>
   on === undefined ? words : words.replace(/this Mac(?!.*this Mac)/su, () => itsOwn(on));
 
+/** A macOS permission Clawtrate waits for on the bot's Mac: setup there, not a yes to the bot. */
+const isMacSetup = ({ action }: TaskAsking): boolean =>
+  action?.computer === "accessibility" || action?.computer === "recording";
+
 /** What allowing an approval does, from what the engine says it asks to do. */
 function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
   const action = asking.action;
   if (asking.stopAsking) return `Allowing gives ${bot} more access.`;
   if (action === undefined) return `${bot} waits until you allow or decline it.`;
+  if (action.macBlocked !== undefined) return `${bot} waits until someone checks again.`;
   if (action.computer !== undefined || action.macControl !== undefined) {
     const does = action.macControl ? "control" : action.macLevel === "view" ? "see" : "use";
     return `Allowing lets ${bot} ${does} ${on === undefined ? "this computer" : itsOwn(on)}.`;
@@ -116,30 +122,39 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
  */
 export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
-  const kind = asking.kind === "approval" ? "Approval" : "Question";
+  const setup = isMacSetup(asking);
+  const kind = setup ? "Mac setup" : asking.kind === "approval" ? "Approval" : "Question";
   // The engine's own question: the question, then what a yes allows.
   const [question, ...allows] = ownersLines(asking, asking.prompt);
-  const prompt = asking.stopAsking
-    ? stopAskingTitle(botName)
-    : asking.action?.macControl
-      ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
-      : oneLine(question ?? asksWords(asking, settled));
+  const block = macBlockOf(asking.action);
+  const prompt = block
+    ? macBlockedWords(block, botName, on === undefined ? "this Mac" : itsOwn(on), on === undefined)
+        .title
+    : asking.stopAsking
+      ? stopAskingTitle(botName)
+      : asking.action?.macControl
+        ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
+        : oneLine(question ?? asksWords(asking, settled));
   const asked = aboutItsMac(asking) ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change = row.service
     ? serviceChange(row.service, botName)
     : asking.kind !== "approval"
       ? `Your answer lets ${botName} go on.`
-      : asking.ownerOnly && on !== undefined
-        ? `${botName} waits until you allow it on ${on}.`
-        : allows.length > 0
-          ? oneLine(allows.join(" "))
-          : allowing(asking, botName, on);
+      : setup
+        ? `macOS has to allow this on ${on === undefined ? "this Mac" : itsOwn(on)} before ${botName} can go on.`
+        : asking.ownerOnly && on !== undefined
+          ? `${botName} waits until you allow it on ${on}.`
+          : allows.length > 0
+            ? oneLine(allows.join(" "))
+            : allowing(asking, botName, on);
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,
-    // It names a site, so the row shows it to its end.
-    ...(webAsk(asking.action, asking.prompt) && { whole: true }),
+    // It names a site, or the workspace its reply goes to, so the row shows it to its end.
+    ...((webAsk(asking.action, asking.prompt) || (row.service?.workspace && !settled)) && {
+      whole: true,
+    }),
     decision,
     change: settled ? null : change,
     from,

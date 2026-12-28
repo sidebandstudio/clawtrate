@@ -69,6 +69,8 @@ export const RUN_REPORT_MIGRATION = 125;
 export const TEAM_ROUTINE_MIGRATION = 126;
 /** Look up an original team chat after its chat row has gone. */
 export const TEAM_CHAT_RECEIPT_MIGRATION = 127;
+/** Each person's saved replies, separate from the task's shared history. */
+export const SAVED_ANSWERS_MIGRATION = 128;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2588,6 +2590,19 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     sql: `
       CREATE INDEX receipts_by_team_chat ON receipts (json_extract(made_json, '$[0]'))
       WHERE kind = 'botTeam.chat' AND status = 'accepted';
+    `,
+  },
+  {
+    version: SAVED_ANSWERS_MIGRATION,
+    sql: `
+      CREATE TABLE saved_answers (
+        person_id TEXT NOT NULL,
+        message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+        saved_at INTEGER NOT NULL,
+        save_id TEXT NOT NULL,
+        PRIMARY KEY (message_id, person_id)
+      );
+      CREATE INDEX saved_by_person ON saved_answers (person_id, saved_at, message_id);
     `,
   },
 ];

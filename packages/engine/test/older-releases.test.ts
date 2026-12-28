@@ -69,7 +69,7 @@ describe("the released apps checked against this engine", () => {
     expect(all).toBeGreaterThan(cards);
     // The last ones are counted for every release, so no other group may stand among them.
     expect(source.slice(all)).not.toMatch(/describe\.each\((?!PINNED\))/);
-    const count = (text: string) => text.match(/^ {4}it\(/gm)?.length ?? 0;
+    const count = (text: string) => text.match(/^(?: {2}| {4})it\(/gm)?.length ?? 0;
     const earlier = releases.filter((each) => !each.asks && !each.rowsOnly && !each.briefsOnly);
     const designers = releases.filter((each) => each.asks);
     const shown = releases.filter((each) => each.asks || each.rowsOnly);

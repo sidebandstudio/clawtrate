@@ -211,6 +211,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
             ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
             ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
+            ...(words(action.macBlocked) ? { macBlocked: action.macBlocked } : {}),
             ...(words(action.command) ? { command: action.command } : {}),
             ...(Array.isArray(action.paths) && action.paths.every(words)
               ? { paths: [...action.paths] }
@@ -295,6 +296,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     updatedAt,
     status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
+    readThrough: task.lastSequence,
+    ...(task.replyInProgress && { replyInProgress: true }),
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
     ...(task.pinned ? { pinned: true } : {}),
@@ -451,13 +454,15 @@ export function foldShell(
   showsPeople: boolean = PEOPLE,
   /** A machine's models, as last read (`createModelsThere`). */
   modelsOn: (machineId: string) => CatalogModel[] | undefined = () => undefined,
+  /** It names the Slack workspace of each (`EngineClientOptions.showsWorkspaces`). */
+  showsWorkspaces = false,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
   const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
-  const waits = showsServiceWaits ? serviceWaitsIn(shell) : undefined;
+  const waits = showsServiceWaits ? serviceWaitsIn(shell, showsWorkspaces) : undefined;
   for (const task of shell.tasks) {
     const serviceWaits = waits?.get(task.id);
     const row = taskOf(task, byId.get(task.botId));
@@ -546,6 +551,7 @@ export function foldShell(
   const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
@@ -558,6 +564,7 @@ export function foldShell(
     (didOnlyRead ? state.connection.scopes.includes("manage") : state.connection.canManage);
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
+    savedAnswers === state.connection.savedAnswers &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
@@ -601,6 +608,7 @@ export function foldShell(
     lan: _gone,
     tunnel: _tunnel,
     ownersDevice: _was,
+    savedAnswers: _saved,
     cantSetTurnLimit: _limit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
@@ -635,6 +643,7 @@ export function foldShell(
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(savedAnswers !== undefined && { savedAnswers }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),

@@ -812,7 +812,7 @@ describe("pushBody", () => {
       url: `http://127.0.0.1:${port}/notify`,
       clock: manualClock(),
       gone: () => {},
-      keeps: () => true,
+      kept: () => undefined,
       log: (line) => lines.push(line),
     });
     onTestFinished(() => notifier.close());
@@ -1951,6 +1951,31 @@ describe("notifications to a closed device", () => {
     }
     await settle();
     expect(sender.bodies).toHaveLength(1);
+    expect(lines).toEqual([]);
+  });
+
+  it("#6376: a retry carries a code for the bot when the device asked for one since the first attempt", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock, lines } = await engineWith([[say("One")]], { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    const device = await closedDevice(engine.port, me);
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(1);
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: device.token });
+    await until(peer, ({ t }) => t === "welcome");
+    const { key } = phoneKey();
+    expect(
+      await ask(peer, "call", "device.push.set", { address: ADDRESS, key, botCode: true }),
+    ).toEqual({ value: null });
+    while (sender.bodies.length < 2) {
+      clock.advance(PUSH_RETRY_MS);
+      await sleep(10);
+    }
+    const [first, retry] = sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
+    expect(first!.botId).toBe(botId);
+    expect(retry).toEqual({ ...first, botId: botCodeOf(key.auth, first!.engineId!, botId) });
     expect(lines).toEqual([]);
   });
 

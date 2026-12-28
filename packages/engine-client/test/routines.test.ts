@@ -4,11 +4,18 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
-import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
+import {
+  fieldsOf,
+  type NewRoutine,
+  type Routine,
+  type RoutineFields,
+  type RoutineSchedule,
+} from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
 import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
+import { deleteGuard } from "../../ui/src/routines/words.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
@@ -1076,5 +1083,217 @@ describe("routines on the engine", () => {
     });
     const own = routines.find((each) => each.name === "Morning check");
     expect(own && "importedFrom" in own).toBe(false);
+  });
+});
+
+describe("#6427: a routine another app changed", () => {
+  /** Two apps on one engine, each listing the routine one of them made. */
+  async function twoApps(options: Parameters<typeof peer>[1] = {}) {
+    const { address } = await engine([]);
+    const me = await peer(address, options);
+    const other = await peer(address, options);
+    const botId = await bot(me);
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-6427",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const shown = (app: Peer) =>
+      until(app.client, (state) => state.routines.routines.find((each) => each.id === id));
+    return { me, other, id, shown };
+  }
+  /** A Save from an editor opened on `shown`, with what the person changed. */
+  const save = (app: Peer, shown: Routine, edit: Partial<RoutineFields>) => {
+    const original = fieldsOf(shown);
+    return app.apply({
+      type: "updateRoutine",
+      id: shown.id,
+      original,
+      edit: { ...original, ...edit },
+      expected: { ...original, updatedAt: shown.updatedAt },
+      stamp: stamp(app.client),
+    });
+  };
+  const remove = (app: Peer, shown: Routine) =>
+    app.apply({
+      type: "removeRoutine",
+      id: shown.id,
+      ...deleteGuard(app.client.state.connection, shown),
+      listedOn: listedOn(app),
+      stamp: stamp(app.client),
+    });
+  const sentOf = (app: Peer, kind: string) => writes(app).filter((frame) => frame.kind === kind);
+  /** Each routine read this app sent and was answered, held until `release`. */
+  function holdReads(app: Peer) {
+    app.hold.when = (frame) =>
+      frame.t === "answer" &&
+      app.sockets.some(({ sent }) =>
+        sent.some(
+          (each) => each.t === "read" && each.kind === "checkin.get" && each.id === frame.id,
+        ),
+      );
+    return () => {
+      app.hold.when = null;
+      for (const { deliver } of app.hold.frames.splice(0)) deliver();
+    };
+  }
+
+  it("#6427: two apps saving at once: one saves, the other is asked, and no write goes without its guard", async () => {
+    const { me, other, id, shown } = await twoApps();
+    const [mine, theirs] = [await shown(me), await shown(other)];
+    await Promise.all([me, other].map((app) => app.apply({ type: "refreshRoutines" })));
+    const releaseMine = holdReads(me);
+    const releaseTheirs = holdReads(other);
+    const saving = save(me, mine, { name: "Evening check" });
+    const asked = save(other, theirs, { text: "Water the beds." });
+    // Both last reads are answered before either write goes.
+    await expect.poll(() => me.hold.frames.length > 0 && other.hold.frames.length > 0).toBe(true);
+    releaseMine();
+    expect(await saving).toMatchObject({ status: "saved", routine: { name: "Evening check" } });
+    releaseTheirs();
+    expect(await asked).toMatchObject({
+      status: "conflict",
+      current: { name: "Evening check", text: "Look at the garden beds." },
+    });
+    expect(await me.apply({ type: "readRoutine", id })).toMatchObject({
+      name: "Evening check",
+      text: "Look at the garden beds.",
+    });
+    const updates = [...sentOf(me, "checkin.update"), ...sentOf(other, "checkin.update")];
+    expect(updates).toHaveLength(2);
+    for (const frame of updates)
+      expect((frame.payload as { ifChange?: string }).ifChange).toBe(mine.change);
+    // Save mine anyway: held to the version it was shown, with only what the person changed.
+    const now = (await asked) as { current: Routine };
+    const again = await other.apply({
+      type: "updateRoutine",
+      id,
+      original: fieldsOf(theirs),
+      edit: { ...fieldsOf(theirs), text: "Water the beds." },
+      expected: { ...fieldsOf(now.current), updatedAt: null },
+      stamp: stamp(other.client),
+    });
+    expect(again).toMatchObject({
+      status: "saved",
+      routine: { name: "Evening check", text: "Water the beds." },
+    });
+  });
+
+  it("#6427: a delete held to the row the app showed keeps a routine another app changed, and asks about it as it is", async () => {
+    const { me, other, id, shown } = await twoApps();
+    const theirs = await shown(other);
+    expect(await save(me, await shown(me), { name: "Evening check" })).toMatchObject({
+      status: "saved",
+    });
+    const asked = await remove(other, theirs);
+    expect(asked).toMatchObject({ status: "conflict", current: { name: "Evening check" } });
+    expect(await other.apply({ type: "readRoutine", id })).toMatchObject({ name: "Evening check" });
+    expect(listed(other).find((each) => each.id === id)).toMatchObject({ name: "Evening check" });
+    // Only a new press, on the version it asked about, deletes it.
+    const now = (asked as { current: Routine }).current;
+    expect(await remove(other, now)).toMatchObject({ status: "removed", restorable: true });
+    expect(await other.apply({ type: "readRoutine", id })).toBeNull();
+    const removes = sentOf(other, "checkin.remove").map(
+      (frame) => (frame.payload as { ifChange?: string }).ifChange,
+    );
+    expect(removes).toEqual([theirs.change, now.change]);
+  });
+
+  it("#6427: a field changed away and back still counts as a change, for a save and for a delete", async () => {
+    const { me, other, id, shown } = await twoApps();
+    const theirs = await shown(other);
+    const away = await save(me, await shown(me), { name: "Evening check" });
+    if (away.status !== "saved") throw new Error("not saved");
+    expect(await save(me, away.routine, { name: "Morning check" })).toMatchObject({
+      status: "saved",
+      routine: { name: "Morning check" },
+    });
+    expect(await save(other, theirs, { text: "Water the beds." })).toMatchObject({
+      status: "conflict",
+      current: { name: "Morning check", text: "Look at the garden beds." },
+    });
+    expect(await remove(other, theirs)).toMatchObject({ status: "conflict" });
+    expect(await me.apply({ type: "readRoutine", id })).toMatchObject({
+      text: "Look at the garden beds.",
+    });
+  });
+
+  it("#6427: a delete question opened before a rename asks again with the new name, and a deleted one isn't said deleted by this app", async () => {
+    const { me, other, id, shown } = await twoApps();
+    // The question opens on the row as the app showed it.
+    const opened = await shown(other);
+    expect(await save(me, await shown(me), { name: "Evening check" })).toMatchObject({
+      status: "saved",
+    });
+    const asked = await remove(other, opened);
+    expect(asked).toMatchObject({ status: "conflict", current: { id, name: "Evening check" } });
+    // Deleted by the other app meanwhile: refused as any delete of a routine that is gone.
+    const now = (asked as { current: Routine }).current;
+    expect(await remove(me, now)).toMatchObject({ status: "removed" });
+    expect(await remove(other, now)).toEqual({
+      status: "refused",
+      error: "That routine does not exist.",
+    });
+  });
+
+  it.each(["before its write", "as it is read back"])(
+    "#6427: a save whose connection comes back without guards %s is saved, and asks about no change",
+    async (when) => {
+      let older = false;
+      const { me, shown } = await twoApps({
+        reshape(frame) {
+          if (!older) return;
+          if (frame.t === "welcome") delete frame.routineGuards;
+          if (frame.t === "answer") delete (frame.value as { changeId?: string } | null)?.changeId;
+        },
+      });
+      const mine = await shown(me);
+      await me.apply({ type: "refreshRoutines" });
+      const written = () => sentOf(me, "checkin.update").length > 0;
+      const release = holdReads(me);
+      const isRead = me.hold.when!;
+      me.hold.when = (frame) => (when === "before its write" || written()) && isRead(frame);
+      const saving = save(me, mine, { name: "Evening check" });
+      await expect.poll(() => me.hold.frames.length).toBeGreaterThan(0);
+      expect(written()).toBe(when !== "before its write");
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      older = true;
+      release();
+      me.clock.advance(RETRY_FIRST_MS);
+      expect(await saving).toMatchObject({ status: "saved", routine: { name: "Evening check" } });
+      expect(me.client.state.connection.routineGuards).toBe(false);
+      expect(
+        sentOf(me, "checkin.update").map((frame) => "ifChange" in (frame.payload as object)),
+      ).toEqual([when !== "before its write"]);
+    },
+  );
+
+  it("#6427: an engine that doesn't know guards still saves and deletes, with no guard sent", async () => {
+    const { me, other, id, shown } = await twoApps({
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.routineGuards;
+      },
+    });
+    expect(me.client.state.connection.routineGuards).toBe(false);
+    const theirs = await shown(other);
+    expect(await save(me, await shown(me), { name: "Evening check" })).toMatchObject({
+      status: "saved",
+    });
+    // As before: only the fields are compared, so another app's save of the same fields goes.
+    const now = await until(other.client, (state) =>
+      state.routines.routines.find((each) => each.id === id && each.name === "Evening check"),
+    );
+    expect(await save(other, now, { text: "Water the beds." })).toMatchObject({
+      status: "saved",
+      routine: { name: "Evening check", text: "Water the beds." },
+    });
+    expect(await remove(other, theirs)).toMatchObject({ status: "removed" });
+    expect(await me.apply({ type: "readRoutine", id })).toBeNull();
+    for (const frame of [...writes(me), ...writes(other)])
+      expect(frame.payload).not.toHaveProperty("ifChange");
   });
 });

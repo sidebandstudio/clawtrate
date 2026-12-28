@@ -148,6 +148,7 @@
 
 .rbrief-acts {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
@@ -352,6 +353,12 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   white-space: pre-line;
+}
+
+.rbrief-reply-words {
+  margin: var(--space-1) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .rbrief-quote-note {

@@ -150,7 +150,7 @@ describe("#1370: a table file in the pane", () => {
 
   it("#4223: an empty table has no rows, so a row an answer names is said to be missing", () => {
     const rows = (name: string, text: string) =>
-      rowsOf(name, content(contentPhase(file(name, null), null, bytes(text))));
+      rowsOf(content(contentPhase(file(name, null), null, bytes(text))));
     expect(rows("trail-log.csv", "")).toBe(0);
     expect(rows("trail-log.tsv", "")).toBe(0);
     expect(rows("trail-log.csv", "a,b\n1,2\n")).toBe(2);
