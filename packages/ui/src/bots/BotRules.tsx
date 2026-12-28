@@ -8,13 +8,15 @@ import type {
   Bot,
   BotRulesChange,
   ClawtrateBridge,
+  Task,
   WorkspaceEntry,
   WorkspacePage,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { rulePreview } from "./rule-preview.ts";
 import { AllowedList } from "./AllowedList.tsx";
 import { Select, StateDot } from "./parts.tsx";
 import {
@@ -112,6 +114,7 @@ const TONES = { ok: "ok", warn: "warn", bad: "danger" } as const;
 
 export function BotRules({
   bot,
+  task = null,
   name,
   agent,
   decides,
@@ -123,6 +126,7 @@ export function BotRules({
   onBack,
 }: {
   bot: Bot;
+  task?: Task | null;
   name: string;
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
@@ -151,6 +155,7 @@ export function BotRules({
   onBack: () => void;
 }) {
   const bridge = useBridge();
+  const state = useClawtrateState();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState("");
@@ -232,6 +237,11 @@ export function BotRules({
       return run(() => ask.save({ add: line.patterns, remove: taken }, "Rule added"));
     write(withRule(bot.rules, ...line.patterns), "Rule added", taken);
   };
+  const selected = choices.some((each) => each.value === choice);
+  const preview =
+    admin && selected && kind === "deny"
+      ? rulePreview(state, bot, task, agent, line?.patterns ?? [choice])
+      : null;
   const files = picked ?? bot.rules?.writeOnly ?? [];
   const off = !admin || busy;
   return (
@@ -383,12 +393,20 @@ export function BotRules({
           type="button"
           className="button"
           data-size="sm"
-          disabled={off || !choices.some((each) => each.value === choice)}
+          disabled={off || !selected}
           onClick={add}
         >
           Add
         </button>
       </div>
+      {preview && (
+        <div className="b-note" role="status">
+          <div className="b-row-main">
+            <span>{preview.summary}</span>
+            {preview.detail && <small>{preview.detail}</small>}
+          </div>
+        </div>
+      )}
       {cantAsk && <p className="b-hint">{cantAsk}</p>}
       {ruled && bot.tools === undefined && <p className="b-hint">{toolsLater(name)}</p>}
       {filesShown && (

@@ -26,7 +26,7 @@ const press = (page: Page, name: string) =>
 const select = (page: Page, name: "Bot" | "Account") =>
   card(page).getByRole("button", { name: new RegExp(`^${name}: `) });
 const access = (page: Page, name: string) =>
-  page.getByTestId("connections-account").getByRole("switch", { name, exact: true });
+  page.getByTestId("connections-account").getByRole("switch", { name });
 
 /**
  * Settings › Connections open on its list, from Otto's chat, where the engine offers Google: a job

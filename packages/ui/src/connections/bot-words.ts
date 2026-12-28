@@ -38,8 +38,9 @@ export type BotLine = { text: string; google: boolean; amber: boolean };
  * What a bot can use, across the accounts: only what is in effect, an ability set to Allow or an
  * Ask to send. With none, access turned off as the bot's setup changed says that. An account that
  * stops being connected keeps no grant, so it gives none. Where the engine offers nothing of
- * Google, that is said of what it holds. Then the `services` it answers in. Null while no engine
- * has said, or from one that can't say which grants work.
+ * Google, that is said of what it holds. Then the `services` it answers in, which stand alone where
+ * no engine has said which accounts there are. Null with neither, or from an engine that can't say
+ * which grants work.
  */
 export function botLine(
   accounts: readonly GoogleAccount[] | undefined,
@@ -47,8 +48,8 @@ export function botLine(
   offer?: GoogleOffer,
   services: readonly ChatServiceName[] = [],
 ): BotLine | null {
-  if (!accounts || accounts.some((each) => !each.grantsKnown)) return null;
-  const confirmed = accounts.filter((each) => each.confirmed);
+  if (accounts ? accounts.some((each) => !each.grantsKnown) : services.length === 0) return null;
+  const confirmed = (accounts ?? []).filter((each) => each.confirmed);
   const off = offer?.groups.length === 0;
   if (off && services.length === 0 && confirmed.some((each) => holds(each, botId)))
     return { text: ACCESS_WORDS.googleOff, google: true, amber: false };

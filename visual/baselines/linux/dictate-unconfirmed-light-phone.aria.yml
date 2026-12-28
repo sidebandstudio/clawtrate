@@ -1,0 +1,5 @@
+- button "Attach files"
+- textbox "Message Otto": Clear the transcode cache and keep the old copy
+- button "Dictate"
+- button "Send"
+- status: Dictation may have missed your last words. Check what it added.

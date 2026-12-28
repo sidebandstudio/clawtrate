@@ -249,23 +249,43 @@ export function withQuestions(
   // and the messages that wait. With no run going on, what an ended run wrote is drawn live until
   // history holds it (`chatRows`): before that.
   const shelf = new Set(shelfMessages(transcript).map((message) => message.id));
+  const waitsAt = (each: ShownRow) =>
+    each.kind === "running" || (each.kind === "outgoing" && shelf.has(each.id));
   let end = rows.findIndex(
     (each) =>
       (each.kind === "bot" &&
         (live === undefined ? each.id.startsWith("live:") : each.id === `live:${live}`)) ||
       each.kind === "ending" ||
-      each.kind === "running" ||
-      (each.kind === "outgoing" && shelf.has(each.id)),
+      waitsAt(each),
   );
   if (end < 0) end = rows.length;
+  let wait = rows.findIndex(waitsAt);
+  if (wait < 0) wait = rows.length;
+  // On the engine an open card waits after what its run wrote, before the running line and the
+  // messages that wait, or before its own run's ending: never above an earlier run's (#6442).
+  const before = new Map<number, RequestRow[]>();
+  for (const request of trailing) {
+    let at = end;
+    if (
+      connection.engine &&
+      (request.kind === "question" || request.kind === "approval-card") &&
+      request.card.status === "pending"
+    ) {
+      const own = rows.findIndex(
+        (each) => each.kind === "ending" && each.id === `ending:${request.card.runId}`,
+      );
+      at = own >= 0 && own < wait ? own : wait;
+    }
+    before.set(at, [...(before.get(at) ?? []), request]);
+  }
 
   const out: ChatShownRow[] = [];
   rows.forEach((each, index) => {
-    if (index === end) out.push(...trailing);
+    out.push(...(before.get(index) ?? []));
     out.push(inLine.get(index) ?? each);
     out.push(...(after.get(index) ?? []));
   });
-  if (end === rows.length) out.push(...trailing);
+  out.push(...(before.get(rows.length) ?? []));
   return out;
 }
 

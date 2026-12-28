@@ -138,6 +138,8 @@ export {
   type ContextPart,
   type TurnContext,
   type MemoryItems,
+  type MemoryItemSource,
+  type MemoryCut,
   type MemoryUnread,
   type BotReferences,
   type FileReadState,

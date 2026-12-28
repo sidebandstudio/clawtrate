@@ -1350,7 +1350,7 @@ const TranscriptView = memo(function TranscriptView({
 
   // Drawing more history moves just the start of the window. Keep the previous rows
   // intact so a prepend does not rebuild and reconcile every message already shown.
-  const { rows, starts } = useMemo(() => {
+  const { rows, starts, replies } = useMemo(() => {
     // A centred stamp before the first message, and wherever more than ten
     // minutes pass or the day changes.
     const rows: ReactNode[] = [];
@@ -1398,6 +1398,7 @@ const TranscriptView = memo(function TranscriptView({
     };
     // Save each message's first row, including a stamp or group that introduces it.
     const starts = new Map<string, number>();
+    const replies: string[] = [];
     // The messages with only files, by their first item: their rows are one message's.
     const filesOnly = new Map(
       withFiles.flatMap((message) => (message.alone ? [[message.first, message] as const] : [])),
@@ -1481,13 +1482,38 @@ const TranscriptView = memo(function TranscriptView({
       const by = item.handedTo ? null : writtenBy(item);
       const named = by !== lastBy;
       if (!live.echoes.has(item.id)) lastBy = by;
+      const incomplete = live.incomplete.has(item.id);
+      const turn = () => {
+        if (
+          item.role === "assistant" &&
+          !item.progress &&
+          !item.brief &&
+          (!item.team || item.team.kind === "lead") &&
+          !incomplete &&
+          !item.truncated &&
+          item.sender !== "check-in" &&
+          (!item.runId || ended.has(item.runId))
+        )
+          replies.push(item.id);
+        if (item.team?.kind === "lead")
+          return <Turn taskKey={task.key} item={item} incomplete={incomplete} />;
+        return (
+          <Turn
+            taskKey={task.key}
+            item={item}
+            live={live.briefItem === item.id}
+            incomplete={incomplete}
+            starter={starter}
+            to={item.team?.kind === "to" ? item.team.botId : undefined}
+            named={named}
+          />
+        );
+      };
       rows.push(
         <CardSlot key={item.id} item={item}>
           {item.team && item.team.kind !== "to" ? (
             <TeamRow item={item}>
-              {item.team.kind === "lead" && !live.echoes.has(item.id) && (
-                <Turn taskKey={task.key} item={item} incomplete={live.incomplete.has(item.id)} />
-              )}
+              {item.team.kind === "lead" && !live.echoes.has(item.id) && turn()}
             </TeamRow>
           ) : item.handedTo && !item.team ? (
             <HandedCard item={item} handed={item.handedTo} />
@@ -1522,15 +1548,7 @@ const TranscriptView = memo(function TranscriptView({
           ) : item.role === "system" ? (
             <SystemLine item={item} />
           ) : live.echoes.has(item.id) ? null : (
-            <Turn
-              taskKey={task.key}
-              item={item}
-              live={live.briefItem === item.id}
-              incomplete={live.incomplete.has(item.id)}
-              starter={starter}
-              to={item.team?.kind === "to" ? item.team.botId : undefined}
-              named={named}
-            />
+            turn()
           )}
         </CardSlot>,
       );
@@ -1552,7 +1570,7 @@ const TranscriptView = memo(function TranscriptView({
         item.runId &&
         answers.get(item.runId) === item.id &&
         !live.echoes.has(item.id) &&
-        !live.incomplete.has(item.id)
+        !incomplete
           ? ended.get(item.runId)
           : undefined;
       if (answered?.filesRead?.length)
@@ -1575,7 +1593,7 @@ const TranscriptView = memo(function TranscriptView({
     callRows(calls.after);
     changeLines(Infinity);
     addExchanges(items.length);
-    return { rows: rows.map(keptApart), starts };
+    return { rows: rows.map(keptApart), starts, replies };
   }, [
     withFiles,
     heldCalls,
@@ -1597,6 +1615,10 @@ const TranscriptView = memo(function TranscriptView({
     starter,
   ]);
   const cut = firstDrawn === null ? 0 : (starts.get(firstDrawn) ?? 0);
+  const drawnReplies = useMemo(
+    () => replies.filter((id) => starts.get(id)! >= cut),
+    [replies, starts, cut],
+  );
   const visible = useMemo(() => {
     // Continue backwards from the first page. Its rows stay in their original
     // sections, and an earlier page doesn't become one large block to lay out.
@@ -1630,6 +1652,7 @@ const TranscriptView = memo(function TranscriptView({
           taskKey={task.key}
           transcript={transcript}
           engineRuns={live.engineRuns}
+          drawnReplies={drawnReplies}
           lost={!liveOptions.current}
           readOnly={!liveOptions.interactive}
           effort={task.effort ?? null}

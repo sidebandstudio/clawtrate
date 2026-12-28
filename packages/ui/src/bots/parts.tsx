@@ -232,6 +232,7 @@ export function Select({
   describedBy,
   none,
   roomy = false,
+  whole = false,
   field = {},
   overPage = false,
 }: {
@@ -256,6 +257,8 @@ export function Select({
   none?: string;
   /** Its choices' notes stand on lines of their own, each half a row more. */
   roomy?: boolean;
+  /** What it shows can be cut short, and is whole under the pointer. */
+  whole?: boolean;
   /** Its place in a form: the id its label names, its own class, and the form's marks on it. */
   field?: Pick<ComponentProps<"button">, "id" | "className" | "aria-invalid"> & {
     [mark: `data-${string}`]: string | boolean | undefined;
@@ -496,7 +499,9 @@ export function Select({
         }}
       >
         {labelShown && <small>{label}</small>}
-        <span lang={now?.lang}>{shown}</span>
+        <span lang={now?.lang} title={whole ? shown : undefined}>
+          {shown}
+        </span>
         <ChevronIcon />
       </button>
       {open && rect && anchor && (

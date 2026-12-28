@@ -2320,9 +2320,14 @@ describe("#3617: what each role may ask for", () => {
       // It answers everyone but the original owner that it can't be told (`kept-always.test.ts`).
       "bot.kept-always",
       "bot.memory.item",
+      "bot.memory.edit",
+      "bot.memory.remove",
+      "bot.memory.put-back",
+      "bot.memory.source",
       "bot.memory.restore",
       "bot.memory.revert",
       "bot.memory.add",
+      "bot.memory.write",
       "bot.reference.add",
       "bot.reference.remove",
       "bot.skill.add",
@@ -2345,7 +2350,12 @@ describe("#3617: what each role may ask for", () => {
     // to the original owner (`seesProfile`), Slack and Discord to an owner, or to whoever linked it.
     const heldThere = [
       "profile.memory.item",
+      "profile.memory.edit",
+      "profile.memory.remove",
+      "profile.memory.put-back",
+      "profile.memory.source",
       "profile.memory.add",
+      "profile.memory.write",
       ...Object.keys(CALL_SCOPES).filter((kind) => kind.startsWith("serviceLinks.")),
     ];
     const members = [
@@ -4500,7 +4510,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     });
     e.end(mine.turnId);
     const listed = await list();
-    const chess = listed.find((item) => item.text === "Likes chess.")!.id;
+    const { id: chess, revision } = listed.find((item) => item.text === "Likes chess.")!;
     const plan = listed.find((item) => item.text === PLAN)!.id;
     addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
@@ -4511,7 +4521,10 @@ describe("#3617: the owner's profile on a shared engine", () => {
     const shut = { ok: false, reason: "Only the owner can change their profile." };
     for (const [kind, payload] of [
       ["bot.memory.add", { scope: "personal", text: "Likes tennis." }],
+      ["bot.memory.write", { scope: "personal", text: "Likes tennis." }],
       ["bot.memory.item", { id: chess, text: null }],
+      ["bot.memory.edit", { id: chess, revision, text: "Likes golf." }],
+      ["bot.memory.remove", { id: chess, revision }],
       ["bot.memory.restore", { turnId, text: TEA }],
       ["bot.memory.revert", { turnId, text: "Likes folk." }],
     ] as const)
@@ -4519,6 +4532,11 @@ describe("#3617: the owner's profile on a shared engine", () => {
         shut,
       );
     expect(e.aboutOwner()).toBe(before);
+    // Nor is it given what the file holds.
+    const chessSource = { botId: e.ada, id: chess, revision };
+    const read = await request(kits, "read", "bot.memory.source", chessSource);
+    expect(read).toMatchObject(shut);
+    expect(read).not.toHaveProperty("value");
     // The answer is the same whatever words a device guesses.
     const guess = { botId: e.ada, turnId, text: "Likes golf." };
     expect(await request(kits, "call", "bot.memory.restore", guess)).toMatchObject(shut);
@@ -4603,6 +4621,21 @@ describe("#3617: a chat's notes on a shared engine", () => {
           ok: false,
           reason: `This is ${whose}'s chat. Only ${whose} can write here.`,
         });
+      // An edit of the note as it is listed now, and the read it would start from.
+      const [note] = await listed(other);
+      const about = { botId: e.ada, id: note!.id, revision: note!.revision };
+      for (const [t, kind] of [
+        ["read", "bot.memory.source"],
+        ["call", "bot.memory.edit"],
+        ["call", "bot.memory.remove"],
+      ] as const)
+        expect(
+          await request(other, t, kind, { ...about, text: "Leave at ten." }),
+          `${kind} in ${whose}'s`,
+        ).toMatchObject({
+          ok: false,
+          reason: `This is ${whose}'s chat. Only ${whose} can write here.`,
+        });
       expect(notes()).toBe(before);
       // The bot's own memory is not one chat's.
       const own = { botId: e.ada, scope: "bot", text: `Is ${whose}'s too.` };
@@ -4672,6 +4705,10 @@ describe("#3617: a chat's notes on a shared engine", () => {
     expect(await add(me, "Leave at nine.")).toMatchObject({
       reason: "This is theo's chat. Only theo can write here.",
     });
+    const typed = { botId: e.ada, scope: "task", taskId, text: "Leave at nine.\nBy bus." };
+    expect(await request(me, "call", "bot.memory.write", typed)).toMatchObject({
+      reason: "This is theo's chat. Only theo can write here.",
+    });
     e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'theo'");
     expect(await add(kits, "Leave at nine.")).toMatchObject({
       reason: "This is the owner's chat. Only the owner can write here.",
@@ -4736,9 +4773,17 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
       ["profile.memory.item", { id: tea!.id, text: "Likes milk." }],
       // The same whatever it guesses.
       ["profile.memory.item", { id: "guess", text: null }],
+      ["profile.memory.edit", { id: tea!.id, revision: tea!.revision, text: "Likes milk." }],
+      ["profile.memory.remove", { id: tea!.id, revision: tea!.revision }],
+      ["profile.memory.put-back", { undo: "guess", text: TEA }],
       ["profile.memory.add", { text: TEA }],
+      ["profile.memory.write", { text: TEA }],
     ] as const)
       expect(await request(kits, "call", kind, payload), kind).toMatchObject(shut);
+    const about = { id: tea!.id, revision: tea!.revision };
+    const source = await request(kits, "read", "profile.memory.source", about);
+    expect(source).toMatchObject({ ok: false, reason: "Only the owner can see their profile." });
+    expect(source).not.toHaveProperty("value");
     expect(e.aboutOwner()).toBe(before);
     expect((await e.list(e.me)).items).toHaveLength(1);
 

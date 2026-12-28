@@ -110,6 +110,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory": "read",
   // The person's profile alone, with who saved each item.
   "profile.memory": "read",
+  // One of their items as its file holds it, which an edit starts from (#6382).
+  "bot.memory.source": "manage",
+  "profile.memory.source": "manage",
   // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
   "bot.memory.change": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
@@ -270,15 +273,26 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.kept-always.remove": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
+  // One item's source changed, only while its file is as it was listed (#6382).
+  "bot.memory.edit": "manage",
+  // One item removed as it was listed, and its Undo (#6390).
+  "bot.memory.remove": "manage",
+  "bot.memory.put-back": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.
   "bot.memory.restore": "manage",
   // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
   "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
+  // One added as the person typed it (#6451). An engine from before refuses it, and flattens nothing.
+  "bot.memory.write": "manage",
   // One item of the person's profile changed or removed, or added, with no bot named.
   "profile.memory.item": "manage",
+  "profile.memory.edit": "manage",
+  "profile.memory.remove": "manage",
+  "profile.memory.put-back": "manage",
   "profile.memory.add": "manage",
+  "profile.memory.write": "manage",
   // A file of the person's given to a bot to use, or taken out of its files again (#3857).
   "bot.reference.add": "manage",
   "bot.reference.remove": "manage",

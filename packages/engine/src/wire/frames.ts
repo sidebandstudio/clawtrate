@@ -684,6 +684,8 @@ export interface MessageReply {
 export interface AnsweredRequest {
   turnId: string;
   requestId: string;
+  /** The single final message of a finished turn that took this answer. */
+  replyId?: string;
 }
 
 /** How much of the message it answers a reply keeps. */
@@ -2748,10 +2750,21 @@ export type MemorySource =
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
+/**
+ * What `bot.memory.remove` answers (#6390): the item as its file held it, and `undo`, with which
+ * `bot.memory.put-back` puts exactly that back.
+ */
+export interface MemoryCut {
+  undo: string;
+  text: string;
+}
+
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
   /** The same while its file and text stay the same: what `bot.memory.item` names. */
   id: string;
+  /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
+  revision?: string;
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
@@ -2759,6 +2772,8 @@ export interface MemoryEntry {
   cantChange?: true;
   /** The size limit cuts it, or leaves it out, when the bot's next turn starts (#5363). */
   leftOut?: true;
+  /** `bot.memory.remove` refuses it: it is too large to come back with Undo (#6390). */
+  tooLarge?: true;
   /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
   file: string;
   text: string;
@@ -2810,6 +2825,8 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
+    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    revision?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;
@@ -4929,6 +4946,12 @@ export type ServerFrame =
        * id never has. Absent from an engine before it.
        */
       at?: number;
+      /**
+       * For `checkin.run`: whether it sent the routine's message or was skipped as its last run
+       * hadn't finished. Absent for any other run's status, once a repeat's events are no longer
+       * kept, and from an engine before it.
+       */
+      runOutcome?: "sent" | "skipped-busy";
     }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of

@@ -92,6 +92,14 @@ describe("Connections by bot", () => {
     expect(botLine([both], "pip", { groups: [], disconnect: true }, ["slack"])).toEqual(alone);
   });
 
+  it("#6358: where the engine shows no accounts, a bot's line has the services it answers in alone", () => {
+    expect(botLine(undefined, "pip", undefined, ["slack"])).toEqual({
+      text: "Slack",
+      google: false,
+      amber: false,
+    });
+  });
+
   it("#4249: removing all of a bot's access takes each account it holds something on", () => {
     const accounts = [
       account("desk", holding()),

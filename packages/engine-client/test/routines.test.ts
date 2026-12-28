@@ -314,7 +314,7 @@ describe("routines on the engine", () => {
     expect(runs[0]).toMatchObject({ jobId: id, status: "ok" });
     expect(listed(me)[0]).toMatchObject({ lastStatus: "ok", lastRunAt: runs[0]!.runAt });
     const calendar = await me.apply({ type: "readCalendarRuns", from: 0, to: Date.now() + 1 });
-    expect(calendar).toEqual({ runs, partial: false });
+    expect(calendar).toEqual({ runs, partial: false, ids: [id] });
 
     // Its conversation: the routine's message, then the bot's answer once the turn is done.
     const { sessionKey, runId, runAt } = runs[0]!;
