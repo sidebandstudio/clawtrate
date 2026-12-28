@@ -1688,6 +1688,7 @@ export function RoutinesView({
         <Editor
           state={state}
           target={editor}
+          onOpenTask={onOpenTask}
           onClose={closeEditor}
           {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {

@@ -4,6 +4,7 @@
 import {
   initialState,
   type Bot,
+  type BotTeam,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -141,11 +142,11 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
 }
 const draw = (chosen: string | null = null) => view(stateOf(LISTED), { bot: chosen });
 
-const editor = (editing?: Routine) => {
+const editor = (editing?: Routine, given?: ClawtrateState) => {
   // A dialog notes what had focus as it opens.
   vi.stubGlobal("document", { activeElement: null });
   onTestFinished(() => void vi.unstubAllGlobals());
-  const state = stateOf(editing === undefined ? LISTED : [editing]);
+  const state = given ?? stateOf(editing === undefined ? LISTED : [editing]);
   return render(
     state,
     createElement(Editor, {
@@ -603,4 +604,43 @@ describe("the Routines page on the engine", () => {
         "instruction here. To run it at other times, make a new routine and delete this one.",
     );
   });
+});
+
+it("#6762: before saving, the editor distinguishes a fresh task, a reused task and a missing chat", () => {
+  const current = routine("garden", "Count the plants", true);
+  const state = stateOf([current]);
+  state.bots = [{ ...bot, permissions: "ask" }];
+  expect(editor(undefined, state)).toContain("The next answer will be in a new task under Otto.");
+  expect(editor(current, state)).toContain("Otto asks before changes");
+  current.target = "other";
+  expect(editor(current, state)).toContain("the same task under Otto");
+  current.sharedSessionKey = "not-listed";
+  expect(editor(current, state)).toContain("The destination chat isn&#x27;t available");
+});
+
+it("#6762: a helper replaced before the run is named beside the full original destination", () => {
+  const current = routine("garden", "Weekly count", true);
+  current.target = "other";
+  current.sharedSessionKey = "original";
+  const task = {
+    key: "original",
+    title: "Review",
+    botId: bot.id,
+    teamChat: { teamId: "garden", route: "lead", botIds: [bot.id, "june"], atWork: false },
+  } as Task;
+  const state = stateOf([current], { tasks: [task] });
+  state.bots = [bot, { ...bot, id: "june", name: "June" }, { ...bot, id: "pip", name: "Pip" }];
+  state.botTeams = [
+    {
+      id: "garden",
+      name: "Review of the garden beds, supplies and planting plan",
+      members: [{ botId: bot.id }, { botId: "pip" }],
+    } as BotTeam,
+  ];
+  const html = editor(current, state);
+  expect(html).toContain(
+    "Review of the garden beds, supplies and planting plan with Otto and June",
+  );
+  expect(html).toContain("June isn&#x27;t in the team now. Pip joined the team.");
+  expect(html).not.toContain("The next answer will be");
 });

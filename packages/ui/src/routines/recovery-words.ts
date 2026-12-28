@@ -1,8 +1,19 @@
 // What a routine held for its bot team's chat says (#6496): on its page, and in that chat. Each line
 // says what the engine recorded or answers now, never what a title or a refusal's words suggest.
-import type { Routine, RoutineTeamChange } from "@clawtrate/core";
+import type { ClawtrateState, Routine, RoutineTeamChange, Task } from "@clawtrate/core";
+import { teamBotNames } from "../rail-task-title.ts";
 import { fullWhen, routineZone, zoneCity } from "./schedule.ts";
 import { zoneOf } from "./words.ts";
+
+/** Name the chat and its original bots in full, even when a sidebar row runs out of room. */
+export function teamPlace(state: ClawtrateState, task: Task): string | null {
+  const chat = task.teamChat;
+  if (!chat) return null;
+  const team = state.botTeams?.find(({ id }) => id === chat.teamId);
+  const members = teamBotNames(chat.botIds, state.bots, team);
+  const name = team && team.name !== task.title ? ` on ${team.name}` : "";
+  return `the team chat “${task.title}”${name} with ${members}`;
+}
 
 export const RECOVERY = {
   /** The chat it was made for is as it was again. */

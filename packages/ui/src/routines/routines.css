@@ -233,6 +233,7 @@
 
 .r-recovery p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .r-recovery [role="status"] p:first-child {

@@ -14,7 +14,7 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { couldnt } from "../task-menu.ts";
 import type { RoutineActions, RunNote } from "./Actions.tsx";
 import { useKeyedRead } from "./read.ts";
-import { changeWords, datedWhen, RECOVERY, stoppedRun } from "./recovery-words.ts";
+import { changeWords, datedWhen, RECOVERY, stoppedRun, teamPlace } from "./recovery-words.ts";
 import { switchNote } from "./refusals.ts";
 import { canManage } from "./runnable.ts";
 import { TEAM_HOLD, teamHold } from "./words.ts";
@@ -150,9 +150,10 @@ export function TeamRecovery({
         ? RECOVERY.changed
         : TEAM_HOLD.team.why;
   const changes = hold?.kind === "team" ? changeWords(check!.changes, nameOf) : [];
+  const place = confirmation && chat?.title === confirmation.chat && teamPlace(state, chat);
   const soFar = confirmation
     ? [
-        `It posts in ${confirmation.chat}, and ${confirmation.lead} leads. The team may have changed since you scheduled it.`,
+        `It posts in ${place || confirmation.chat}, and ${confirmation.lead} leads. The team may have changed since you scheduled it.`,
       ]
     : !check
       ? []

@@ -2310,6 +2310,8 @@ The purge takes the bot's tasks with no event for each. Every connection that fo
 
 ### Check-ins
 
+A schedule approval keeps `routineTarget` with the request. For `one-task`, the destination is the request's own task. For `new-task`, each run opens a new task under that bot. Older cards without this field give no destination preview.
+
 A person sees check-ins as routines: every line and refusal of the engine's about one that a person can read says routine (such as `The routine "<name>" was missed at <when>.`), while the code's names, commands, events and the bot's `schedule_check_in` tool keep check-in.
 
 A check-in's `madeBy` and `source` are the engine's to say, from how its command came in: a client's `checkin.create` is the person's, one the import commits under the engine's own ids is the import's and keeps its `source`, and one a bot schedules with its `schedule_check_in` tool is that bot's. A client's `checkin.create` that names `source`, and a `checkin.create` or `checkin.update` that names `madeBy`, is refused. A check-in the import made carries `importedFrom`, `"openclaw"` or `"hermes"`, in `checkins.list` and `checkin.get`, taken from the start of its `source`; the client's routine for it carries the same field (`Routine.importedFrom` in `packages/core/src/routines.ts`). Any other check-in has none.

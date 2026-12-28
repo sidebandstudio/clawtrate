@@ -516,3 +516,24 @@ it("#6775: only a team check without confirmation advises a new routine on the p
     expect(view.header()).toEqual([""]);
   }
 });
+
+it("#6762: before saving, a held routine names its original bots and the helper that changed", async () => {
+  const original = {
+    ...garden,
+    teamChat: { teamId: "garden", route: "lead" as const, botIds: ["otto", "june"], atWork: false },
+  };
+  const changes: Checked["changes"] = [
+    { kind: "left", botId: "june" },
+    { kind: "joined", botId: "poppy" },
+  ];
+  const view = await shown({ ...team, changes }, { state: stateOf(held, [newer, original]) });
+  const edit = view
+    .all("routine-actions")[0]!
+    .findAll((node) => node.type === "button" && textOf(node) === "Edit")[0]!;
+  await act(async () => (edit.props.onClick as () => void)());
+  const summary = drawnText(view.all("routine-summary")[0]!);
+  expect(summary).toContain("the team chat “Garden” with Otto and June");
+  expect(summary).toContain("June isn't in the team now. Poppy joined the team.");
+  expect(summary).not.toContain("The next answer will be");
+  expect(view.writes()).toEqual([]);
+});

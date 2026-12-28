@@ -44,6 +44,7 @@ import {
   type Problems,
   type WhenKind,
 } from "./draft.ts";
+import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
@@ -127,6 +128,7 @@ export function Editor({
   onSaved,
   onDetails,
   onUnsaved,
+  onOpenTask,
 }: {
   state: ClawtrateState;
   target: EditorTarget;
@@ -139,6 +141,7 @@ export function Editor({
   onDetails?: () => void;
   /** Told whether the editor holds changes that aren't saved, and that it doesn't as it closes. */
   onUnsaved?: (unsaved: boolean) => void;
+  onOpenTask?: (botId: string, key: string) => void;
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
@@ -956,6 +959,17 @@ export function Editor({
               {when}
               {!draft.locked && tzField}
               {more}
+              {connection.engine && bot && !theirs && !deleted && (
+                <RoutineSummary
+                  state={state}
+                  bot={bot}
+                  newTask={draft.target === "isolated"}
+                  taskKey={kept?.sharedSessionKey}
+                  routine={kept}
+                  leave={leave}
+                  openTask={onOpenTask}
+                />
+              )}
             </div>
           </fieldset>
           {mine && (
