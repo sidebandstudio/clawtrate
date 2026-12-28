@@ -10,6 +10,7 @@ import {
   type ScriptStep,
   type TurnInput,
 } from "@clawtrate/agents";
+import { WORKOUT_COLLECTIONS, workoutsHtml } from "../../../../tools/sample-apps.ts";
 import { AGENTS } from "@clawtrate/engine/wire";
 
 /** Long enough that only Stop ends the turn. */
@@ -314,6 +315,37 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
         input: { title: "Quiet night", needs_you: [], today: [], overnight: [] },
       },
       { type: "say", pieces: [BRIEF_TRIED] },
+    ];
+  if (text === "Make a workout tracker")
+    return [
+      {
+        type: "tool",
+        id: "make-workouts",
+        tool: "make_app",
+        input: {
+          name: "Workouts",
+          icon: "dumbbell",
+          tint: "green",
+          collections: WORKOUT_COLLECTIONS,
+          html: workoutsHtml(),
+        },
+      },
+      { type: "say", pieces: ["Here’s your tracker."] },
+    ];
+  const app = /^> About the app "Workouts" \(id (\S+)\)\n\nCall it Add set$/.exec(text)?.[1];
+  if (app)
+    return [
+      {
+        type: "tool",
+        id: "revise-workouts",
+        tool: "revise_app",
+        input: {
+          app,
+          note: "Call it Add set.",
+          html: workoutsHtml().replaceAll("Log set", "Add set"),
+        },
+      },
+      { type: "say", pieces: ["You can try the new design now."] },
     ];
   const page = /^publish page (\S+)$/i.exec(text)?.[1];
   if (page)
