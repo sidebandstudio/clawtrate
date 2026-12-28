@@ -59,6 +59,8 @@ import {
   askFirstLine,
   EFFORT_LABEL,
   levelWord,
+  neverAsksLine,
+  ruleAsksLine,
   unusedLine,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { botNotYet } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
@@ -90,6 +92,7 @@ import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
 import { ProfileRules } from "../components/ProfileRules.tsx";
 import {
   askOffer,
+  hasAskRule,
   pageSummary,
   RULES_LABEL,
   rulesOffered,
@@ -258,7 +261,8 @@ function BotSwitch({
 }: {
   id: string;
   label: string;
-  line: string;
+  /** What it does, on or off. */
+  line: string | ((on: boolean) => string);
   on: boolean;
   /** It can't be turned on: `line` says why. */
   off?: boolean;
@@ -282,12 +286,13 @@ function BotSwitch({
       setPending(null);
     }
   };
+  const turned = pending ?? on;
   return (
     <FormSwitch
       id={id}
       label={label}
-      line={failure ?? line}
-      on={pending ?? on}
+      line={failure ?? (typeof line === "string" ? line : line(turned))}
+      on={turned}
       held={!shown || pending !== null || off}
       onSwitch={change}
     />
@@ -1145,7 +1150,13 @@ export function BotProfile({
                         key={bot.id}
                         id="bot-ask-first"
                         label={ASK_FIRST_LABEL}
-                        line={notYet === null ? askFirstLine(name) : notYet}
+                        line={
+                          notYet ??
+                          ((on) => {
+                            if (on) return askFirstLine(name);
+                            return hasAskRule(bot) ? ruleAsksLine(name) : neverAsksLine(name);
+                          })
+                        }
                         off={notYet !== null && bot.permissions !== "ask"}
                         on={bot.permissions === "ask"}
                         shown={identityStamp}

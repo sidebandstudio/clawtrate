@@ -104,6 +104,7 @@ it("#6638: a form is whole after every start: its words, picture, permission, su
   const whole = {
     ...{ id: "a", name: "Moss", job: "Waters the beds", request: "Start with bed 3" },
     ...{ permissions: "ask", account: "opencode:opencode", model: "opencode/fern-free" },
+    ...{ start: "codex:work", named: "OpenCode" },
     ...{ firstOpenCodeModel: "opencode/fern-free", firstOpenCodeEffort: "low" },
     ...{ effort: "low", starters: ["sol"], jobs: { selected: "Gardener", saved: { "": "Beds" } } },
     picked: { provider: "opencode", model: "opencode/fern-free", effort: "low", typed: true },

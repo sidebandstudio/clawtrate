@@ -7,7 +7,7 @@
 // begins to quit, nothing the system asks opens or raises a window.
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
-import type { MenuItemConstructorOptions, Rectangle } from "electron";
+import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -42,6 +42,7 @@ type FakeWindow = {
   focused: boolean;
   closed: boolean;
   close(): void;
+  destroy(): void;
   show(): void;
   listeners: Map<string, Listener>;
 };
@@ -92,9 +93,13 @@ const recorded = vi.hoisted(() => ({
   engineStop: null as Promise<void> | null,
   /** How many times the app asked to quit. */
   quits: 0,
+  /** A question that holds the process, and one on a window. */
   ask: vi.fn<() => number>(),
+  sheet: vi.fn<(window: object, options: MessageBoxOptions) => Promise<{ response: number }>>(),
   tasks: {} as Record<string, Task[]>,
   store: null as Store<ClawtrateState> | null,
+  /** What the app asks of its own engine by itself. */
+  engineCall: vi.fn<(kind: string, payload: object) => Promise<unknown>>(),
   /** Set by a test: the window's session with the engine. */
   session: null as object | null,
   /** What the app does when macOS posts each of its own notifications. */
@@ -327,7 +332,11 @@ vi.mock("electron", () => {
         { workArea: { x: -1280, y: 30, width: 1280, height: 720 } },
       ],
     },
-    dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
+    dialog: {
+      showMessageBoxSync: recorded.ask,
+      showMessageBox: recorded.sheet,
+      showErrorBox() {},
+    },
     powerMonitor: app,
     // Subscriptions to macOS notifications, as the Low Power Mode and screensaver watches make
     // them: none is posted here.
@@ -350,6 +359,8 @@ vi.mock("electron", () => {
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
             "clawtrate:storage-written",
+            "clawtrate:drafts-changed",
+            "clawtrate:drafts-are",
           ].includes(channel)
         )
           recorded.handlers.set(channel, handler);
@@ -448,6 +459,7 @@ vi.mock("../src/host/runtime.ts", async () => {
             },
             store,
             handlingEvent: () => false,
+            call: recorded.engineCall,
             readNow: () => null,
             stop() {},
             setSetup() {},
@@ -525,6 +537,7 @@ beforeEach(() => {
   recorded.ranBefore = false;
   recorded.active = true;
   recorded.ask.mockReset().mockReturnValue(0);
+  recorded.sheet.mockReset();
   recorded.tasks = {};
   recorded.store = null;
   recorded.session = null;
@@ -1006,6 +1019,40 @@ it.each([
   },
 );
 
+it.each([
+  ["darwin", "before-quit"],
+  ["darwin", "before-quit-for-update"],
+  ["darwin", "shutdown"],
+  ["win32", "before-quit"],
+] as const)(
+  "#6853: the second copy of an unsent message has the last words before the app ends, on %s at %s",
+  async (os, event) => {
+    const { webContents } = await startWith(os, []);
+    const own = { sender: webContents, senderFrame: webContents.mainFrame };
+    const change = (value: string, by: object = own) =>
+      recorded.handlers.get("clawtrate:drafts-changed")!(
+        by,
+        [{ name: "clawtrate.draft.engine:e1|t1", value }],
+        false,
+      );
+    recorded.handlers.get("clawtrate:drafts-are")!(own, { id: null, drafts: [], aside: false });
+    change("Water the beds");
+    // Another page has no say in it, and isn't told what is there.
+    const other = { ...own, senderFrame: { ...own.senderFrame } };
+    change("Not the app's", other);
+    const ask = recorded.handlers.get("clawtrate:draft-copy")!;
+    await expect(ask(other)).rejects.toThrow();
+    if (event === "before-quit") quit();
+    else emit(event);
+    const text = readFileSync(join(dataDir, "unsent-words", "words"), "utf8");
+    expect(text).toContain("Water the beds");
+    expect(text).not.toContain("Not the app's");
+    expect(await ask(own)).toMatchObject({
+      drafts: [["clawtrate.draft.engine:e1|t1", "Water the beds"]],
+    });
+  },
+);
+
 it("#5865: the app page's word that it wrote something puts it on the disk soon, and no other page's does", async () => {
   const { webContents } = await startWith("darwin", []);
   const wrote = recorded.handlers.get("clawtrate:storage-written")!;
@@ -1469,6 +1516,11 @@ describe("Clawtrate links at startup", () => {
     const hello = vi.fn();
     const reply = recorded.handlers.get("clawtrate:hello")!({ sender: first.webContents });
     const answered = Promise.resolve(reply).then(hello);
+    // So does the second copy of unsent messages (#6853): the page asks for it first of all.
+    const copy = recorded.handlers.get("clawtrate:draft-copy")!({
+      sender: first.webContents,
+      senderFrame: first.webContents.mainFrame,
+    });
     emit("second-instance", {}, []);
     await Promise.resolve();
     expect(recorded.windows).toHaveLength(1);
@@ -1476,6 +1528,7 @@ describe("Clawtrate links at startup", () => {
     expect(recorded.calls).not.toContain("show");
     engineReady();
     await Promise.all([shown, answered]);
+    await expect(copy).resolves.toBeNull();
     expect(recorded.calls).toContain("show");
     expect(hello).toHaveBeenCalledWith(expect.objectContaining({ state: expect.any(Object) }));
     expect(fromPage(first)).toEqual(valid(1, "Early"));
@@ -2244,6 +2297,63 @@ describe("a Mac session in the menu bar", () => {
     expect(perform).not.toHaveBeenCalled();
   });
 
+  /** The engine's row of Otto's task, on the app's own connection to it. */
+  async function ottoHas(mac: Partial<Task>) {
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected", scopes: ["owner"] },
+      tasksByBot: { a: [{ key: "one", botId: "a", status: "running", ...mac } as Task] },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const top = () => labels()!.slice(0, 3);
+  const USING = ["Otto is using this Mac", "Take control", "Stop computer use"];
+  const PAUSED = ["Otto is paused on this Mac", "Watching", "Stop computer use"];
+
+  it("#6835: with another app in front, Take control and Watching are one call each, and the menu says only what the engine answered", async () => {
+    recorded.tasks = { a: [] };
+    recorded.engineCall.mockReset().mockResolvedValue(true);
+    const { window, host } = await session();
+    const stop = vi.fn();
+    await ottoHas({ usesMac: true });
+    // No bot is at this Mac yet, as far as the Mac's own host knows.
+    expect(labels()).not.toContain("Take control");
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    expect(top()).toEqual(USING);
+    window.minimized = true;
+    window.listeners.get("minimize")!();
+    click("Take control")();
+    expect(recorded.engineCall.mock.calls).toEqual([["computer.control", { take: true }]]);
+    expect(top()).toEqual(USING);
+    await ottoHas({ usesMac: true, macPaused: true });
+    expect(top()).toEqual(PAUSED);
+    click("Watching")();
+    expect(recorded.engineCall.mock.calls.slice(1)).toEqual([
+      ["computer.control", { take: false }],
+    ]);
+    await ottoHas({ usesMac: true });
+    expect(top()).toEqual(USING);
+    host.activity!(null);
+    await ottoHas({});
+    expect(labels()).not.toContain("Take control");
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("#6835: Take control in a menu that was open as the bot's use of the Mac ended does nothing", async () => {
+    recorded.tasks = { a: [] };
+    recorded.engineCall.mockReset().mockResolvedValue(true);
+    const { host } = await session();
+    await ottoHas({ usesMac: true });
+    host.activity!({ kind: "bot", name: "Otto", stop: vi.fn() });
+    await menu("menu-will-show");
+    const press = click("Take control");
+    host.activity!(null);
+    press();
+    expect(recorded.engineCall).not.toHaveBeenCalled();
+    await menu("menu-will-close");
+    expect(labels()).not.toContain("Take control");
+  });
+
   /** The person opens the item's menu, or it closes, as macOS tells it. */
   const menu = (event: "menu-will-show" | "menu-will-close") => {
     (recorded.tray as unknown as { emit(name: string): void }).emit(event);
@@ -2645,6 +2755,127 @@ describe("quitting with bots on this Mac", () => {
     quit();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
     expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  /** Otto works in the window in sight, and Quit was pressed: its question stands there. */
+  async function asked() {
+    recorded.tasks = { a: [open] };
+    const window = await startWith("darwin", []);
+    window.show();
+    let end!: (response: number) => void;
+    recorded.sheet.mockImplementation(
+      (_window, { signal }) =>
+        new Promise((resolve) => {
+          end = (response) => resolve({ response });
+          // Taken away by the app, it ends as cancelled.
+          signal?.addEventListener("abort", () => end(2));
+        }),
+    );
+    expect(quit()).toBe(true);
+    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+        buttons: ["Keep working", "Quit and stop", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+      }),
+    );
+    return {
+      window,
+      async answer(response: number) {
+        end(response);
+        await turn();
+      },
+      ends: () =>
+        recorded.store!.update((state) => ({
+          ...state,
+          tasksByBot: { a: [{ ...open, status: "done" }] },
+        })),
+    };
+  }
+  /** The app has gone: its next quit is held by nothing. */
+  const gone = () => vi.waitFor(() => expect(quit()).toBe(false));
+
+  it("#6308: the chat goes on behind the question, and Quit and stop still quits once the run is over", async () => {
+    const { window, answer, ends } = await asked();
+    const sender = window.webContents;
+    const send = vi.spyOn(sender, "send");
+    await recorded.handlers.get("clawtrate:hello")!({ sender });
+    ends();
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        "clawtrate:state-patch",
+        { tasksByBot: { set: { a: [expect.objectContaining({ status: "done" })] } } },
+        expect.any(String),
+      ),
+    );
+    expect(recorded.quits).toBe(0);
+    await answer(1);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await gone();
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.sheet).toHaveBeenCalledOnce();
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  it("#6308: Keep working on the window's question closes the window, and the run goes on", async () => {
+    const { window, answer } = await asked();
+    expect(recorded.calls).not.toContain("hide");
+    await answer(0);
+    expect(recorded.calls).toContain("hide");
+    expect([window.closed, recorded.quits]).toEqual([false, 0]);
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
+  it("#6308: a second quit while the question stands on the window asks nothing, and one after Cancel asks again", async () => {
+    const { window, answer } = await asked();
+    expect(quit()).toBe(true);
+    expect(recorded.sheet).toHaveBeenCalledOnce();
+    await answer(2);
+    expect([window.visible, recorded.quits]).toEqual([true, 0]);
+    expect(quit()).toBe(true);
+    expect(recorded.sheet).toHaveBeenCalledTimes(2);
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  it.each(["shutdown", "before-quit-for-update"])(
+    "#6308: %s takes the question off the window and goes ahead without an answer",
+    async (event) => {
+      await asked();
+      const { signal } = recorded.sheet.mock.calls[0]![1];
+      expect(signal!.aborted).toBe(false);
+      emit(event);
+      expect(signal!.aborted).toBe(true);
+      await gone();
+      expect(recorded.runtimeUse).toContain("engine.stop");
+      expect(recorded.sheet).toHaveBeenCalledOnce();
+      expect(recorded.ask).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["put away", (window: FakeWindow) => window.close()],
+    ["minimized", (window: FakeWindow) => (window.minimized = true)],
+  ])("#6308: with the window %s, the question is asked as before", async (_, leave) => {
+    recorded.tasks = { a: [open] };
+    recorded.ask.mockReturnValue(2);
+    const window = await startWith("darwin", []);
+    window.show();
+    leave(window);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledOnce();
+    expect(recorded.sheet).not.toHaveBeenCalled();
+  });
+
+  it("#6308: a window that goes with the question on it leaves the next quit to ask", async () => {
+    const { window } = await asked();
+    recorded.ask.mockReturnValue(2);
+    window.destroy();
+    await turn();
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledOnce();
   });
 });
 

@@ -251,8 +251,8 @@ export const FIRST_RUN_WORDS = {
   skip: "Skip for now",
   /** Home's button after Skip for now, while a sign-in waits. */
   resume: "Resume",
-  set: "You're set. Start makes your first bot.",
-  start: "Start",
+  set: "You're set.",
+  start: "Set up your first bot",
 };
 
 /**

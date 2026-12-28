@@ -74,26 +74,37 @@ async function firstRun({
     open?.update(draw());
   };
   const give = (change: Partial<EngineAgent>) => set({ engineAgents: [{ ...now(), ...change }] });
+  /** What the window isn't told yet, while it hears nothing. */
+  let unheard: Partial<EngineAgent> | undefined;
+  const tell = (change: Partial<EngineAgent>) => {
+    if (unheard) unheard = { ...unheard, ...change };
+    else give(change);
+  };
+  /** The engine says which one runs, and so takes a mark. */
+  const names = given.signingInId !== undefined;
   const begin = (attempt = `engine-${++others}`): AgentSignInStart => {
     running = attempt;
-    give({ signingIn: true });
+    tell({ signingIn: true, ...(names && { signingInId: running }) });
     return { result: "started", id: running };
   };
   const end = () => {
-    give({ signingIn: false, lastSignIn: "not-finished", lastSignInId: running! });
+    tell({
+      ...{ signingIn: false, ...(names && { signingInId: null }) },
+      ...{ lastSignIn: "not-finished", lastSignInId: running! },
+    });
     running = undefined;
   };
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "signInAgent") {
       calls.push(command);
-      if (holdStart) return new Promise((resolve) => answers.push(() => resolve(begin())));
-      return begin();
+      if (holdStart) return new Promise((resolve) => answers.push(() => resolve(begin(command.attempt))));
+      return begin(command.attempt);
     }
     if (command.type === "stopAgentSignIn") {
       calls.push(command);
       if (stops === "lost") throw new Error("The engine didn't answer.");
       if (stops === "held") await new Promise<void>((resolve) => heldStops.push(resolve));
-      if (running !== undefined) end();
+      if (running !== undefined && (command.attempt ?? running) === running) end();
       return undefined;
     }
     return new Promise(() => {});
@@ -125,6 +136,10 @@ async function firstRun({
     open!.root.findAll((node) => node.type === "button" && textOf(node) === words);
   return {
     calls: () => calls.map((call) => call.type),
+    /** The sign-in each start and stop named. */
+    named: () => calls.map((call) => ("attempt" in call ? call.attempt : undefined)),
+    /** The button itself: another one once it was put in anew. */
+    button: (words: string) => buttons(words)[0],
     buttons: (words: string) => buttons(words).length,
     press: async (words: string) => {
       expect(buttons(words), words).toHaveLength(1);
@@ -146,6 +161,17 @@ async function firstRun({
     set: (next: Partial<ClawtrateState>) => act(async () => set(next)),
     connection: () => state.connection,
     answerStart: () => act(async () => answers.shift()!()),
+    /** The one that runs ends by itself. */
+    end: () => act(async () => end()),
+    /** From now the window hears nothing of the engine's rows, or hears it all again. */
+    hears: (yes: boolean) =>
+      act(async () => {
+        const missed = unheard ?? {};
+        unheard = yes ? undefined : {};
+        if (yes) give(missed);
+      }),
+    /** Another window starts one. */
+    begin: () => act(async () => void begin()),
     running: () => running,
     /** Another window stops the one that runs and starts its own. */
     replace: () =>
@@ -358,5 +384,82 @@ describe("Skip for now while a sign-in here waits", () => {
     await window.press(W.skip);
     expect(window.home()).toEqual([]);
     expect(window.buttons("Get started")).toBe(1);
+  });
+});
+
+describe("Cancel on home, where the engine says which sign-in runs", () => {
+  const named = () => firstRun({ given: row({ signingInId: null }) });
+
+  it("#6650: ends the sign-in it shows, also another window's, says so, and is another button for each", async () => {
+    const window = await named();
+    await window.press(W.signIn);
+    await window.press(W.skip);
+    const first = window.button(W.cancel);
+    await window.replace();
+    const theirs = window.running();
+    expect(window.home()).toEqual([W.waitingFor(CLAUDE)]);
+    // A press begun on the first can't end this one.
+    expect(window.button(W.cancel)).not.toBe(first);
+    await window.press(W.cancel);
+    expect(window.named()[1]).toBe(theirs);
+    expect(window.running()).toBeUndefined();
+    expect(window.home()).toEqual([W.youCancelled(CLAUDE)]);
+  });
+
+  it("#6650: leaves one another window started since alone, and never says that one was cancelled", async () => {
+    const window = await named();
+    await window.press(W.signIn);
+    await window.press(W.skip);
+    window.stops("held");
+    await window.press(W.cancel);
+    await window.replace();
+    const theirs = window.running();
+    // The engine has the Cancel only now.
+    await window.answerStop();
+    expect(window.running()).toBe(theirs);
+    expect(window.home()).toEqual([W.waitingFor(CLAUDE)]);
+    await window.end();
+    expect(window.home()).toEqual([]);
+    expect(window.buttons("Get started")).toBe(1);
+    expect(window.calls()).toEqual(["signInAgent", "stopAgentSignIn"]);
+  });
+
+  it("#6650: pressed again after a lost answer, names the same sign-in, not one started since", async () => {
+    const window = await named();
+    await window.press(W.signIn);
+    await window.press(W.skip);
+    window.stops("lost");
+    await window.press(W.cancel);
+    expect(window.home()).toEqual([W.mayStillRunFor(CLAUDE)]);
+    await window.hears(false);
+    await window.replace();
+    const theirs = window.running();
+    window.stops("ends");
+    const [mine] = window.named();
+    await window.press(W.cancel);
+    expect(mine).toBeDefined();
+    expect(window.named()).toEqual([mine, mine, mine]);
+    expect(window.running()).toBe(theirs);
+    await window.hears(true);
+    expect(window.home()).toEqual([W.waitingFor(CLAUDE)]);
+    await window.end();
+    expect(window.home()).toEqual([]);
+  });
+
+  it("#6650: before the start is answered, is of that same sign-in, and of no later one", async () => {
+    const window = await firstRun({ given: row({ signingInId: null }), holdStart: true });
+    await window.press(W.signIn);
+    await window.press(W.skip);
+    await window.press(W.cancel);
+    const [mine, stopped] = window.named();
+    expect(mine).toBeDefined();
+    expect(stopped).toBe(mine);
+    // Its end is told under its own mark, with no answer to the start yet.
+    await window.give({ lastSignIn: "not-finished", lastSignInId: mine! });
+    expect(window.home()).toEqual([W.youCancelled(CLAUDE)]);
+    await window.begin();
+    expect(window.home()).toEqual([W.waitingFor(CLAUDE)]);
+    await window.end();
+    expect(window.home()).toEqual([]);
   });
 });

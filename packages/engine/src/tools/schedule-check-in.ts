@@ -51,6 +51,9 @@ interface Given {
   readonly new_task_each_time?: boolean | undefined;
 }
 
+/** The destination shown on the approval and sent to the record. */
+export const routineTarget = (each: unknown) => (each === true ? "new-task" : "one-task");
+
 /** The check-in a call schedules, as `checkin.schedule` takes it, or why its input can't be one. */
 function checkInOf(
   input: Given,
@@ -81,7 +84,7 @@ function checkInOf(
       taskId,
       text: input.text,
       schedule,
-      target: input.new_task_each_time === true ? "new-task" : "one-task",
+      target: routineTarget(input.new_task_each_time),
       ...(input.name === undefined ? {} : { name: input.name }),
     },
   };

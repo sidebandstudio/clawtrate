@@ -62,7 +62,7 @@ test.describe("The first run's first sentence", () => {
       await expect(shown.getByText(plans)).toBeVisible();
     }
     await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
-    await expect(shown.getByRole("button", { name: "Start" })).toBeEnabled();
+    await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeEnabled();
     await expect(shown.getByText(plans)).toHaveCount(0);
     // Check again on the other row: every row is looked at anew, and the sentence holds still.
     await agents(page, [row("claude", "looking"), row("codex", "looking")]);

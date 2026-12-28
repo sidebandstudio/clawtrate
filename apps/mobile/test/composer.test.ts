@@ -189,6 +189,8 @@ type Screen = {
   /** A task just created here: the chat opens with the field focused. */
   autoFocus?: boolean;
   newTask?: boolean;
+  starts?: string;
+  edit?: { id: string; remove: () => void };
   /** New task's Back with its menu of other tasks. */
   backMenu?: boolean;
   /** The screen's system navigation bar, which New task and a chat set. */
@@ -225,6 +227,8 @@ async function draw(
     task,
     bot,
     newTask,
+    edit,
+    starts,
     backMenu,
     autoFocus,
     state: shape,
@@ -239,6 +243,8 @@ async function draw(
     const state = shape ? shape(live) : live;
     return newTask
       ? createElement(NewTask, {
+          edit,
+          starts,
           state,
           bot: bot ?? BOT,
           choices: state.connection.engine ? state.bots : undefined,
@@ -248,6 +254,7 @@ async function draw(
           onOwnMark,
         })
       : createElement(Chat, {
+          edit,
           state,
           bot: BOT,
           task:
@@ -1029,6 +1036,80 @@ describe("drafts on the engine (F-073)", () => {
 });
 
 describe("a new task on the engine (F-282)", () => {
+  it("#6634: New app starts the request once and keeps the person's edits", async () => {
+    const screen = { newTask: true, starts: "Make me an app: " };
+    const drawn = await drawOn(await engineChat([]), screen);
+    expect(field(drawn).props.value).toBe(screen.starts);
+    await type(drawn, "Track my workouts");
+    await drawn.update(screen);
+    expect(field(drawn).props.value).toBe("Track my workouts");
+  });
+
+  it.each(["Make me an app: ", "Track runs"])(
+    "#6634: switching New app with %s protects another bot’s draft",
+    async (words) => {
+      const chat = await engineChat([]);
+      const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+      await drafts.ready;
+      const where = draftKey(chat.me.client.state.connection, "app:pip");
+      drafts.set(where, "Grow herbs");
+      const drawn = await drawOn(
+        chat,
+        {
+          newTask: true,
+          starts: "Make me an app: ",
+          state: (state) => ({ ...state, bots: [BOT, { ...BOT, id: "pip", name: "Pip" }] }),
+        },
+        drafts,
+      );
+      await type(drawn, words);
+      await press(one(drawn, "new-task-bot"));
+      await press(one(drawn, "choose-pip"));
+      expect(drafts.get(where)).toBe("Grow herbs");
+      await act(async () => drawn.renderer.unmount());
+      expect(drafts.get(where)).toBe(
+        words === "Track runs" ? "Grow herbs\n\nTrack runs" : "Grow herbs",
+      );
+    },
+  );
+
+  it("#6634: an unavailable app leaves the tag and the person's own words in either composer", async () => {
+    for (const newTask of [false, true]) {
+      const chat = await engineChat([]);
+      const edit = { id: "gone", remove: vi.fn() };
+      const drawn = await drawOn(chat, { newTask, edit });
+      await sendText(drawn, "Use larger labels");
+      await settle(() => all(drawn, "composer-notice").length === 1);
+      expect(texts(drawn, "composer-notice").join("")).toContain(
+        "That app is no longer available.",
+      );
+      expect(field(drawn).props.value).toBe("Use larger labels");
+      expect(drawn.commands.find((c) => c.type === "sendMessage")).toMatchObject({
+        app: "gone",
+        text: "Use larger labels",
+      });
+      expect(drawn.commands.some((c) => c.type === "newTask")).toBe(newTask);
+      expect(edit.remove).not.toHaveBeenCalled();
+      await press(one(drawn, "composer-app"));
+      expect(edit.remove).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("#6634: a refused edit keeps its new task separate from another app's", async () => {
+    const chat = await engineChat([]);
+    const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+    const requests = [];
+    for (const id of ["one", "two", "one"]) {
+      const drawn = await drawOn(chat, { newTask: true, edit: { id, remove: vi.fn() } }, drafts);
+      await sendText(drawn, "Larger labels");
+      await settle(() => all(drawn, "composer-notice").length === 1);
+      requests.push(drawn.commands.find((command) => command.type === "sendMessage")!.key);
+      await act(async () => drawn.renderer.unmount());
+    }
+    expect(requests[0]).not.toBe(requests[1]);
+    expect(requests[2]).toBe(requests[0]);
+  });
+
   it("F-708: the bot picker has a 44-point touch target at normal text size", async () => {
     const drawn = await drawOn(await engineChat([]), { newTask: true });
     const picker = one(drawn, "new-task-bot");

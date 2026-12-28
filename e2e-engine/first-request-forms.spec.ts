@@ -77,7 +77,10 @@ const bots = (page: Page, name: RegExp) =>
 
 /** A bot there already, so New bot isn't first setup. */
 async function firstBot(page: Page) {
-  await page.getByTestId("first-run").getByRole("button", { name: "Start" }).click();
+  await page
+    .getByTestId("first-run")
+    .getByRole("button", { name: "Set up your first bot" })
+    .click();
   const { dialog, name, job } = parts(page);
   await name.fill("Ostrel");
   await job.fill("Keeps the other notes.");

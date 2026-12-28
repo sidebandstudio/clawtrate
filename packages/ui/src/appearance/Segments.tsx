@@ -19,11 +19,15 @@ export function Segments<T extends string>({
   disabled?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  // With no choice yet, Tab enters on the first button and the arrows start there too.
-  const at = Math.max(
-    0,
-    choices.findIndex((choice) => (value === null ? !choice.off : choice.id === value)),
-  );
+  // Tab enters on the chosen one. With none chosen, or that one off, on the first that can be.
+  const on = choices.findIndex((choice) => choice.id === value);
+  const at =
+    on !== -1 && !choices[on]!.off
+      ? on
+      : Math.max(
+          0,
+          choices.findIndex((choice) => !choice.off),
+        );
   const onKey = (event: KeyboardEvent) => {
     const last = choices.length - 1;
     const to = {

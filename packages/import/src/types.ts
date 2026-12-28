@@ -40,11 +40,13 @@ export type LeftReason =
    * Files not found: a bot's workspace that is missing or can't be read. Counted for every bot read,
    * one that doesn't come over included.
    */
-  | "workspacesNotFound";
+  | "workspacesNotFound"
+  /** Instruction and memory files that are there and can't be opened. The next import looks again. */
+  | "filesUnreadable";
 
 /**
  * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
- * its place by now, or it can't be read any more. The next import looks again.
+ * its place by now, or it is gone. The next import looks again.
  */
 export type GoneReason = "filesChanged" | "filesVanished" | "skillsUnreadable";
 

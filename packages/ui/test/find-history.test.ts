@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   earlierReader,
   findHistory,
+  foldedMatches,
   matchIndex,
   matchPlace,
   searchEarlier,
@@ -113,4 +114,18 @@ it("#6505: a prepended hit keeps the selected occurrence in its original message
   expect(matchIndex(next, place)).toBe(2);
   expect(matchIndex(next, null)).toBe(0);
   expect(matchIndex([hit("note:0")], place)).toBe(0);
+});
+
+it("#6601: Find counts what a block of code holds behind Show all, and never what it shows", () => {
+  const lines = Array.from({ length: 20 }, (_, n) => `step ${n + 1}`);
+  const block = (at: number, words: string) =>
+    lines.map((line, n) => (n === at - 1 ? words : line)).join("\n") + "\n";
+  expect(foldedMatches(block(16, "open the quarry gate"), "Quarry")).toBe(1);
+  expect(foldedMatches(block(20, "quarry, then the QUARRY road"), "quarry")).toBe(2);
+  // The last line shown is searched where it is drawn.
+  expect(foldedMatches(block(15, "open the quarry gate"), "quarry")).toBe(0);
+  expect(foldedMatches(lines.join("\n"), "step")).toBe(5);
+  // Not folded, or nothing to look for.
+  expect(foldedMatches("open the quarry gate\n", "quarry")).toBe(0);
+  expect(foldedMatches(lines.join("\n"), "")).toBe(0);
 });

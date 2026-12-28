@@ -486,10 +486,15 @@ it("#6729: with its agent's own signed out, only a subscription whose own look f
     return [engineState(account, "this Mac"), engineCreateLine(account, true, "this Mac")];
   };
   expect(said("ready")).toEqual([null, null]);
-  for (const own of [undefined, "unchecked", "not-signed-in", "not-found"])
-    expect(said(own), own).toEqual([
-      ...["Not signed in", "Codex isn't signed in on this Mac, so it can't run this bot."],
-    ]);
+  // Under Create, only what was found of that subscription itself (#6485).
+  const signedOut = "Codex isn't signed in on this Mac, so it can't run this bot.";
+  for (const [own, line] of [
+    [undefined, signedOut],
+    ["unchecked", "Codex hasn't been checked yet, so it can't run this bot."],
+    ["not-signed-in", signedOut],
+    ["not-found", "Codex isn't on this Mac, so it can't run this bot."],
+  ] as const)
+    expect(said(own), own).toEqual(["Not signed in", line]);
 });
 
 it("#6729: one that is used up, moved or never signed in is passed over, and one used up before is not", () => {

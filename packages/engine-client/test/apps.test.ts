@@ -200,7 +200,8 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "restoreApp", ...on(me, appId) });
     expect(app(me, appId)).toMatchObject({ name: "My lifts" });
     await me.apply({ type: "removeApp", ...on(me, appId) });
-    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    const [deleted] = await removed();
+    await me.apply({ type: "purgeApp", ...on(me, appId), removedAt: deleted!.removedAt });
     expect(await removed()).toEqual([]);
   });
 
@@ -233,7 +234,9 @@ describe("apps, against an engine", () => {
     const page = open(me, appId);
     await vi.waitFor(() => expect(page.reps()).toEqual([5]));
     const after = app(me, appId)!.changed;
-    await me.apply({ type: "useAppVersion", ...on(me, appId), n: 2 });
+    const accept = { type: "useAppVersion", ...on(me, appId), proposalOnly: true } as const;
+    await me.apply({ ...accept, n: 2 });
+    await expect(me.apply({ ...accept, n: 1 })).rejects.toThrow("That version isn't waiting");
     expect(await me.apply({ type: "readAppChanges", ...on(me, appId), after })).toEqual({
       reset: true,
     });
@@ -267,6 +270,15 @@ describe("apps, against an engine", () => {
     await me.apply({ type: "undoAppChange", ...on(me, appId), change: changes[0]!.change });
     const { records } = await me.apply({ type: "readAppRecords", ...on(me, appId) });
     expect(records).toMatchObject([{ id: "a", values: { done: false } }]);
+    expect(await me.apply({ type: "exportApp", ...on(me, appId) })).toMatchObject({
+      app: { name: "Lifts", collections: [SETS] },
+      records,
+      next: null,
+    });
+    expect(await me.apply({ type: "exportApp", ...on(me, appId), after: "a" })).toMatchObject({
+      records: [],
+      next: null,
+    });
   });
 
   it("#6634: a connection cut as an edit goes out sends it again under its id and edits once", async () => {
@@ -337,7 +349,8 @@ describe("apps, against an engine", () => {
     expect(await me.apply({ type: "setAppValues", ...set } as never)).toEqual({ outcome: "taken" });
     expect(await values()).toEqual([["rent", "950"]]);
     await me.apply({ type: "removeApp", ...on(me, appId) });
-    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    const [deleted] = await me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    await me.apply({ type: "purgeApp", ...on(me, appId), removedAt: deleted!.removedAt });
     await vi.waitFor(() => expect(pageFile(other.client)).toEqual(file));
   });
 
