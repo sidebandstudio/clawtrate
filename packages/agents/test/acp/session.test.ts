@@ -730,6 +730,26 @@ describe("a setting taken only when the agent confirms it", () => {
   const RESTORED = { resumeSessionId: "ses_old", model: "local/large", mode: "plan" };
 
   it.each(["session/load", "session/resume"])(
+    "#6839: a model update right after %s wins over the older model in its answer",
+    async (method) => {
+      const acp = new ScriptedAcp(method === "session/load" ? OPENCODE_CAPABILITIES : NO_LOAD);
+      acp.on(method, ({ id }) => {
+        acp.send({ jsonrpc: "2.0", id, result: { configOptions: CONFIG } });
+        acp.update(
+          {
+            sessionUpdate: "config_option_update",
+            configOptions: withValues({ model: "local/large" }),
+          },
+          RESTORED.resumeSessionId,
+        );
+      });
+      const { session, heard } = await open(acp, RESTORED);
+      expect(heard.events[0]).toMatchObject({ model: "local/large" });
+      await session.close();
+    },
+  );
+
+  it.each(["session/load", "session/resume"])(
     "sets the saved mode and model again, confirmed, before the first prompt after %s",
     async (method) => {
       const acp = new ScriptedAcp(method === "session/load" ? OPENCODE_CAPABILITIES : NO_LOAD);

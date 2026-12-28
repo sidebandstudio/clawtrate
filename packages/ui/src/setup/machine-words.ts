@@ -27,7 +27,7 @@ const awake = (here: string, inApp: boolean) =>
 
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots work on a computer you choose, on your own Claude or ChatGPT plan.",
+  lead: "Your bots work on a computer you choose, with your own plan or free models.",
   part: "Where your bots live",
   more: "You can add more later.",
   choose: (name: string) => `Use ${name}`,

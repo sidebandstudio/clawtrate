@@ -6,6 +6,7 @@ import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/sta
 import type { Payload, Reader } from "../types.ts";
 import { MAX_MESSAGE_COMMAND_ID_CHARS, routineRunReason } from "../wire/frames.ts";
 import {
+  BY_HAND,
   REMOVED_KEEP_MS,
   toCheckIn,
   toRun,
@@ -17,6 +18,8 @@ import {
   type RunTurn,
   type ShownCheckIn,
 } from "./state.ts";
+import { HELPER_ROUTINES } from "./helper.ts";
+import { teamHold } from "./team-target.ts";
 
 const text = (payload: Payload, key: string): string | undefined => {
   const value = payload[key];
@@ -103,6 +106,12 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   );
 }
 
+/** A run's row, read with `BY_HAND AS by_hand`. */
+const runIn = (row: Record<string, unknown>): Omit<ListedRun, "turn"> => ({
+  ...toRun(row),
+  ...(row.by_hand === 1 && { manual: true as const }),
+});
+
 /** Each run of `page` with its turn as its row says now, or null when it started none still kept. */
 function withTurns<T extends CheckInRun>(
   db: DatabaseSync,
@@ -139,21 +148,26 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * A page of the check-ins, or of one bot's, oldest first, each with its text cut to a preview;
    * `next` is the cursor of the page after, or null.
    */
-  "checkins.list"(db, payload) {
+  "checkins.list"(db, payload, state) {
     const botId = payload.botId === undefined ? null : text(payload, "botId");
     const pages = paging(payload);
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const deleting = botId !== null && payload.forDelete === true;
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (? IS NULL OR bot_id = ?)
+        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
-      .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
-    const checkIns = rows.slice(0, pages.limit).map(inList);
-    const last = checkIns.at(-1);
+      .all({ bot: botId }, ...afterValues(pages.after), pages.limit + 1);
+    // Page over candidates even when every team on this page was already blocked.
+    const page = rows.slice(0, pages.limit);
+    const checkIns = page
+      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, toCheckIn(row)))
+      .map(inList);
+    const last = page.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
-    return { value: { checkIns, next: more ? { at: last.createdAt, id: last.id } : null } };
+    return { value: { checkIns, next: more ? { at: last.created_at, id: last.id } : null } };
   },
 
   /**
@@ -230,13 +244,13 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (removed) return { value: { runs: [], next: null } };
     const rows = db
       .prepare(
-        `SELECT * FROM check_in_runs WHERE check_in_id = ?
+        `SELECT *, ${BY_HAND} AS by_hand FROM check_in_runs WHERE check_in_id = ?
            AND (? = 0 OR status = 'sent')
            AND (? IS NULL OR fired_at < ? OR (fired_at = ? AND id < ?))
          ORDER BY fired_at DESC, id DESC LIMIT ?`,
       )
       .all(checkInId, payload.sentOnly === true ? 1 : 0, ...afterValues(after), pages.limit + 1);
-    const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(toRun));
+    const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
@@ -273,7 +287,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name FROM check_in_runs
+        `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name, ${BY_HAND} AS by_hand
+         FROM check_in_runs
            JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
          WHERE check_ins.paused_reason IS NOT 'bot-removed' AND check_ins.removed_at IS NULL
            AND (? IS NULL OR check_ins.bot_id = ?)
@@ -283,7 +298,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       )
       .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
     const page = rows.slice(0, pages.limit).map((row) => ({
-      ...toRun(row),
+      ...runIn(row),
       botId: String(row.bot_id),
       name: String(row.name),
     }));

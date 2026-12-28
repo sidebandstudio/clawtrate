@@ -239,12 +239,12 @@ describe("New bot's first request", () => {
     }
   });
 
-  it("#3734: with a request, Create and ask sends it and Create beside it sends nothing", () => {
+  it("#3734: with a request, Create and ask sends it and Create only sends nothing", () => {
     const html = draw(FIRST_REQUEST_EXAMPLE);
     expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
-    expect(button(html, "create-only")?.[1]).toBe(CREATE);
+    expect(button(html, "create-only")?.[1]).toBe("Create only");
     expect(html).toContain(`>${FIRST_REQUEST_EXAMPLE.replaceAll("'", "&#x27;")}</textarea>`);
-    expect(text(html)).toContain("Create and ask sends this to Ada once. Create doesn't.");
+    expect(text(html)).toContain("Create and ask sends this to Ada once. Create only doesn't.");
     // A filled field offers no example over what was written.
     expect(text(html)).not.toContain(FILL_EXAMPLE);
     // The job and the subscription are their own: the request is neither.
@@ -835,8 +835,23 @@ describe("New bot's first request", () => {
     expect(text(blank)).not.toContain("Create and set up");
     const asked = draw("Plan my week.", true);
     expect(button(asked, "create")?.[1]).toBe(CREATE_AND_ASK);
-    expect(button(asked, "create-only")?.[1]).toBe("Create bot");
-    expect(text(asked)).toContain("Create and ask sends this to Juniper once. Create bot doesn't.");
+    expect(button(asked, "create-only")?.[1]).toBe("Create only");
+    expect(text(asked)).toContain(
+      "Create and ask sends this to Juniper once. Create only doesn't.",
+    );
+  });
+
+  it("#6764: both forms make Create and ask primary and Create only quiet for a question", () => {
+    for (const first of [true, false]) {
+      const filled = draw("What needs my attention?", first);
+      expect(button(filled, "create")?.[0]).toContain('data-variant="primary"');
+      expect(button(filled, "create")?.[1]).toBe("Create and ask");
+      expect(button(filled, "create-only")?.[0]).toContain('data-variant="quiet"');
+      expect(button(filled, "create-only")?.[1]).toBe("Create only");
+      const blank = draw("  ", first);
+      expect(button(blank, "create-only")).toBeNull();
+      expect(button(blank, "create")?.[1]).toBe(first ? "Create bot" : "Create");
+    }
   });
 
   it("#3734: with starters ticked, the words name the bots made and the one bot asked", () => {

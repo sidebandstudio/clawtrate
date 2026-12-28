@@ -174,6 +174,9 @@
       - text: Time zone
       - 'button "Time zone: New York"': New York
       - group: More
+    - paragraph:
+      - text: The next answer will be in a new task under Otto. The run may wait for approval.
+      - button "Bot settings"
     - text: Creating it doesn't run it.
     - button "Cancel"
     - button "Create routine"

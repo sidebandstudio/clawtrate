@@ -104,7 +104,7 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(spoke(again!.id)).toMatchObject({ person: spoke(first!.id).person, allowed: "manage" });
   });
 
-  it("#5276: takes its files, quotes, links and the reply it belonged to along", async () => {
+  it("#5276: takes its files, quotes, links, app reference and the reply it belonged to along", async () => {
     const e = engine();
     const linked = String(e.ok("task.create", { botId: "bo", title: "Tide" }).events[0]?.taskId);
     const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
@@ -120,7 +120,16 @@ describe("#5276: a message sent again when the plan resets", () => {
       )
       .run(taskId);
     const quotes = [{ messageId: "answer", at: 0, text: "Which", comment: "This one." }];
-    const more = { files: ["note"], links: [linked], replyTo: "answer", quotes };
+    const made = {
+      name: "Notes",
+      icon: "book",
+      tint: "blue",
+      collections: [],
+      kind: "jsx",
+      source: "export default () => null",
+    };
+    const app = e.ok("app.make", { botId: "ada", taskId, ...made }).receipt.made[0]!;
+    const more = { files: ["note"], links: [linked], replyTo: "answer", quotes, app };
     const sent = e.ok("message.send", { taskId, text: "Read it", ...more }).receipt.made[0]!;
     const chat = { taskId, turnId: e.stops(sent) };
     expect(e.press(chat).error).toBeNull();
@@ -133,6 +142,7 @@ describe("#5276: a message sent again when the plan resets", () => {
       links: [{ taskId: linked }],
       replyTo: { messageId: "answer" },
       quotes: first!.quotes,
+      app,
     });
     // A copy of its own: deleting either message leaves the other its file.
     expect(again!.files[0]!.id).not.toBe("note");

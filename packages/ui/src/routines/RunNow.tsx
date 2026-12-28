@@ -2,50 +2,101 @@
 // same words, how that went, with the way to the chat the new run is in. Who shows it says when it
 // is offered: on a missed run's line (`RunMissed.tsx`), and on a failed run (`failedRunOffer` in
 // `runnable.ts`).
-import type { ConnectionState, Routine, Task } from "@clawtrate/core";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import type { ConnectionState, Routine, RoutineRun, RoutineRuns, Task } from "@clawtrate/core";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNowUntil } from "../bots/UsedUp.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
 import { useClawtrateState } from "../bridge.tsx";
 import { shownStamp } from "../stamp.ts";
 import { RunAtLimit, RunNoteLine, useRoutineActions } from "./Actions.tsx";
-import { running, startedChat } from "./runnable.ts";
+import type { Read } from "./read.ts";
+import { running } from "./runnable.ts";
+import { runOutcome } from "./schedule.ts";
+import { newRunWords, RUN_CHATS } from "./words.ts";
 
 const NO_TASKS: readonly Task[] = [];
 
-/** Before its press: the bot's chats, so the run's own is the new one, and the routine as it was. */
-type Started = { chats: ReadonlySet<string>; last: Routine };
+/**
+ * The run its press started: its id and its chat, where the engine named them, and the routine as it
+ * was before.
+ */
+type Started = { runId: string | null; chat: string | undefined; last: Routine };
+
+/** Whether the record says how the run ended. */
+const ended = (run: RoutineRun) =>
+  run.status !== "ok" || (run.turn !== undefined && run.turn !== "running");
+
+/**
+ * What the record says of the run `runId`, in the words its row in Runs has, and announced once it
+ * ends or waits for the person. Null without that very run's record: another run's is never told as
+ * its own. An ending, once read, stays; anything else is told only while its next read is on its way.
+ */
+function useNewRun(
+  runs: Read<RoutineRuns> | undefined,
+  runId: string | null,
+  announce: (text: string) => void,
+): string | null {
+  const { workMachines } = useClawtrateState();
+  const [last, setLast] = useState<RoutineRun | null>(null);
+  const found =
+    runId !== null && runs?.status === "ready"
+      ? runs.value.runs.find((each) => each.runId === runId)
+      : undefined;
+  if (found && found !== last) setLast(found);
+  const run = found ?? (last && (ended(last) || runs?.status === "loading") ? last : null);
+  const words =
+    run &&
+    newRunWords(
+      run.waiting ? "Waiting for you" : runOutcome(run, true, awayWait(workMachines, run)).text,
+    );
+  const told = run && (run.waiting || ended(run)) ? words : null;
+  useEffect(() => {
+    if (told !== null) announce(told);
+  }, [told, announce]);
+  return words;
+}
 
 /** A run its press started, as Routines says it, with the chat it is in when that isn't this one. */
 function StartedRun({
   routine,
   started,
+  recorded,
   chat,
+  onPage,
   onOpen,
 }: {
   routine: Routine;
   started: Started;
+  /** What that run's own record says of it (`useNewRun`). */
+  recorded: string | null;
   chat: string | undefined;
+  /** On the failed run's page, which has the way to that run's chat too: each says whose it is. */
+  onPage: boolean;
   onOpen: ((botId: string, key: string) => void) | undefined;
 }) {
-  const said = running(routine)
+  const now = running(routine)
     ? "Running"
     : routine.lastRunAt === started.last.lastRunAt && routine.lastStatus === started.last.lastStatus
       ? "Queued"
       : null;
+  const said = recorded ?? (now && `${now} ${routine.name}`);
   const elsewhere = onOpen && chat !== undefined;
   if (!said && !elsewhere) return null;
   return (
-    <p className="r-hint r-run-note" data-testid="missed-run-started">
-      {said && `${said} ${routine.name}`}
+    <p
+      className={onPage ? "r-hint r-run-note b-actions" : "r-hint r-run-note"}
+      data-testid="missed-run-started"
+    >
+      {said}
       {elsewhere && (
         <button
           type="button"
-          className="button engine-line-run"
+          className={onPage ? "button" : "button engine-line-run"}
           data-size="sm"
-          aria-label={`Open chat: ${routine.name}`}
+          aria-label={onPage ? undefined : `Open chat: ${routine.name}`}
           onClick={() => onOpen(routine.botId, chat)}
         >
-          Open chat
+          {onPage ? RUN_CHATS.started : "Open chat"}
         </button>
       )}
     </p>
@@ -66,6 +117,7 @@ export function RunNow({
   connected,
   onOpenTask,
   look,
+  runs,
   children,
 }: {
   routineId: string;
@@ -81,8 +133,10 @@ export function RunNow({
   taskKey: string | null;
   connected: boolean;
   onOpenTask: ((botId: string, key: string) => void) | undefined;
-  /** At the end of a line, or a card's first button. */
+  /** At the end of a line, a card's first button, or on a failed run's page. */
   look: "line" | "primary" | "plain";
+  /** The routine's runs as this place reads them, to say how the new one went. */
+  runs?: Read<RoutineRuns>;
   children: (parts: RunNowParts) => ReactNode;
 }) {
   const { routines, tasksByBot, connection, accounts, bots } = useClawtrateState();
@@ -108,12 +162,12 @@ export function RunNow({
   const actions = {
     ...hook,
     runNow: async (each: Routine, pastWeek?: boolean) => {
-      const before = { chats: new Set(tasks.map(({ key }) => key)), last: each };
       const ran = await hook.runNow(each, pastWeek);
-      if (ran) setStarted(before);
+      if (ran) setStarted({ runId: ran.runId, chat: ran.sessionKey, last: each });
       return ran;
     },
   };
+  const recorded = useNewRun(runs, started?.runId ?? null, announce);
   const note = actions.runs[routineId];
   const run = routine?.enabled ? "Run now" : "Run once now";
   // The button goes as the routine runs: what is said under it takes the focus from the press.
@@ -125,7 +179,9 @@ export function RunNow({
     focused.current = presses.current;
     under.current.focus({ preventScroll: true });
   });
-  const chat = started && held && startedChat(held, tasks, started.chats);
+  // Only while it is listed: not before the list has it, nor once it is settled, deleted or closed
+  // to this person.
+  const chat = tasks.find(({ key }) => key === started?.chat && key !== taskKey)?.key;
   const button = (primary: boolean) =>
     routine &&
     !started && (
@@ -161,7 +217,9 @@ export function RunNow({
           <StartedRun
             routine={held}
             started={started}
-            chat={chat === null || chat === taskKey ? undefined : chat}
+            recorded={recorded}
+            chat={chat}
+            onPage={look === "plain"}
             onOpen={onOpenTask}
           />
         )}

@@ -286,6 +286,8 @@ export interface Message {
   reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /** On a person's message written from an app (`message.send`'s `app`): that app, by its id. */
+  app?: string;
   quotes?: MessageQuote[];
   /**
    * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
@@ -2163,6 +2165,15 @@ export interface WorkItem {
    */
   service?: ServiceCall;
   /**
+   * On a command: what it is known to do, read from all of it as its request's title is. `changes`:
+   * what it deletes, moves or writes over, `unclear` where which files or their folder isn't known.
+   * `reads`: for one that only reads, its program and file. `said`: the bot's own words for it, given
+   * only where all it reads is known to be in the bot's folder. Worked out as the item is sent, so one
+   * from before the engine said so has it too. None where nothing is known. An app from before it shows
+   * the command.
+   */
+  does?: { changes?: string; unclear?: true; reads?: string; said?: string };
+  /**
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
    * For a saved Gmail draft, who it is to: the first address and how many others. None on a failed
@@ -2492,6 +2503,8 @@ export interface AgentRequest {
    * `prompt` says it too, for an app from before this. None on any other card.
    */
   toBot?: { chat?: ChatGoing };
+  /** A routine awaiting approval. One task is this request's own chat. */
+  routineTarget?: "one-task" | "new-task";
   /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
   answeredBy?: PersonShown;
   /**
@@ -3239,6 +3252,12 @@ export interface ShellBot {
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
   /**
+   * Its archived tasks whose own yes to the engine's Mac still stands (`ShellTask.mayUseMac`), to a
+   * connection that may change Mac access (`computer.set`) alone; present only when at least one.
+   * `computer.task.end` ends each, archived as it is. An app from before it ignores it.
+   */
+  settledMac?: { id: string; title: string; createdAt: number }[];
+  /**
    * The machine bots work on it works on, by its session's id (`Shell.machines`), to a connection
    * with `manage` alone; not there for one that works on the engine's own computer.
    */
@@ -3866,6 +3885,10 @@ export interface ShellTask extends Task {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give Clawtrate this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac (`computer.control`). */
+  macPaused?: true;
+  /** Beside `macPaused`, while the bot waits for that Mac. Without it, it is at other work. */
+  macWaits?: true;
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
    * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.

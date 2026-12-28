@@ -12,6 +12,7 @@ import {
   NOW,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   settle,
   SIZES,
@@ -342,6 +343,51 @@ for (const size of [WIDE, PHONE]) {
       await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
       await sheet.getByRole("button", { name: "Create team" }).click();
       await expect(settings.getByText("2 bots · Otto leads")).toBeVisible();
+    });
+  });
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`a late Undo, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test(`#6594: the team chosen while Undo finishes stays shown, ${size.name}`, async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", "many");
+      // The team is listed again at once, and the answer waits for `answerUndo`.
+      await page.evaluate(() => {
+        type Host = {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          answerUndo(): void;
+        };
+        const host = window as unknown as Host;
+        const { invoke } = host.clawtrateFixture;
+        const { promise, resolve } = Promise.withResolvers<void>();
+        host.answerUndo = resolve;
+        host.clawtrateFixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type === "restoreBotTeam") await promise;
+          return answer;
+        };
+      });
+      const name = settings.locator("#sp-team-name");
+      await settings.getByTestId("remove-team").click();
+      await expect(name).toHaveText("Release check");
+      await settings.getByTestId("rail-notice").getByRole("button", { name: "Undo" }).click();
+      await settings.getByTestId("choose-team").click();
+      await page.getByRole("menuitemradio", { name: "Release check" }).click();
+      await expect(name).toHaveText("Release check");
+      await expect(settings.getByTestId("remove-team")).toBeDisabled();
+      await page.evaluate(() => (window as unknown as { answerUndo(): void }).answerUndo());
+      await expect(settings.getByTestId("remove-team")).toBeEnabled();
+      await expect(name).toHaveText("Release check");
+      await settings.getByTestId("choose-team").click();
+      await expect(page.getByRole("menuitemradio")).toHaveText(["Real estate", "Release check"]);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      const pictureName = `settings-bot-teams-late-undo-dark-${size.name}.png`;
+      await pictureOnly(page).toHaveScreenshot(pictureName);
     });
   });
 }
@@ -1086,6 +1132,46 @@ test.describe("bot teams, one size", () => {
       await expect(dialog.getByTestId("delete-teams")).toHaveText(line);
       await expect(dialog).toHaveAccessibleDescription(new RegExp(line));
     }
+  });
+
+  test("#6595: with Ask me first turned off, the keyboard reaches Work on its own, which asks and is canceled", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "asks");
+    // Pip's agent can't ask where it runs.
+    await page.evaluate(() => {
+      type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const agent = state.accounts.bindings.find((each) => each.botId === "pip")!.provider;
+        const accounts = state.accounts.accounts.map((each) =>
+          each.provider === agent ? { ...each, asksNotYet: true as const } : each,
+        );
+        return { ...state, accounts: { ...state.accounts, accounts } };
+      });
+    });
+    const choice = settings.getByTestId("lead-permission");
+    const ask = choice.getByRole("radio", { name: "Ask me first" });
+    const own = choice.getByRole("radio", { name: "Work on its own" });
+    await expect(ask).toBeDisabled();
+    await expect(ask).toBeChecked();
+    await settings.getByTestId("edit-team").focus();
+    const inChoice = () => choice.evaluate((node) => node.contains(document.activeElement));
+    for (let presses = 0; presses < 12 && !(await inChoice()); presses++)
+      await page.keyboard.press("Tab");
+    await expect(own).toBeFocused();
+    const question = page.getByRole("alertdialog", { name: "Let Pip work on its own?" });
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await expect(own).toBeFocused();
+    await expect(question).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toHaveCount(0);
+    await expect(own).toBeFocused();
+    await expect(own).not.toBeChecked();
+    await expect(ask).toBeChecked();
   });
 
   test("#4322: an engine that keeps no teams lists no Bot teams page", async ({ page }) => {

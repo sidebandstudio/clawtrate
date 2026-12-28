@@ -68,7 +68,7 @@ import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
-import { History } from "./History.tsx";
+import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
@@ -100,6 +100,7 @@ import {
   ofBot,
   ROUTINE_SAID,
   ROUTINES_EMPTY,
+  RUN_CHATS,
   scheduleLine,
   teamHold,
   teamHoldWords,
@@ -150,7 +151,15 @@ const RunIcon = () => (
   </svg>
 );
 
-function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean }) {
+function OpenChat({
+  onClick,
+  waiting,
+  label = "Open chat",
+}: {
+  onClick: () => void;
+  waiting?: boolean;
+  label?: string;
+}) {
   return (
     <button
       type="button"
@@ -159,7 +168,7 @@ function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean
       data-variant={waiting ? "primary" : undefined}
       onClick={onClick}
     >
-      Open chat
+      {label}
     </button>
   );
 }
@@ -526,7 +535,7 @@ function Page({
                     className={run.waiting ? "r-row-main" : "r-run"}
                     data-testid="run-row"
                     data-run-at={run.runAt}
-                    aria-label={`${at}${run.manual ? ", started by hand" : ""}, ${outcome.text}`}
+                    aria-label={`${at}${run.manual ? `, ${STARTED_BY_HAND}` : ""}, ${outcome.text}`}
                     onClick={() => onRun(run)}
                   >
                     <span className="r-row-mark">
@@ -537,7 +546,7 @@ function Page({
                     <span className="r-run-text">
                       <span className="r-run-when">
                         {capital(at)}
-                        {run.manual && <span className="r-faint"> · started by hand</span>}
+                        {run.manual && <span className="r-faint"> · {STARTED_BY_HAND}</span>}
                       </span>
                       <span
                         className="r-run-how"
@@ -606,6 +615,7 @@ function RunView({
   gateway,
   routine,
   run,
+  runs,
   on,
   connected,
   reading,
@@ -617,6 +627,8 @@ function RunView({
   gateway: string;
   routine: Routine;
   run: RoutineRun;
+  /** The routine's runs, this one among them. */
+  runs: Read<RoutineRuns>;
   /** The machine the routine runs on. */
   on: string;
   connected: boolean;
@@ -696,19 +708,23 @@ function RunView({
               connected={connected}
               onOpenTask={onOpenTask}
               look="plain"
+              runs={runs}
             >
               {({ button, under }) => (
-                <>
-                  <div className="b-actions">
-                    {button}
-                    {chat}
-                    <GetHelpButton
-                      quiet={false}
-                      subject={{ botId: routine.botId, routine: routine.id }}
+                <div className="b-actions">
+                  {button}
+                  {key !== null && (
+                    <OpenChat
+                      label={RUN_CHATS.failed}
+                      onClick={() => onOpenTask(routine.botId, key)}
                     />
-                  </div>
+                  )}
+                  <GetHelpButton
+                    quiet={false}
+                    subject={{ botId: routine.botId, routine: routine.id }}
+                  />
                   {under}
-                </>
+                </div>
               )}
             </RunNow>
           ) : (
@@ -1280,7 +1296,7 @@ export function RoutinesView({
             <p>
               <Avatar bot={shown.bot} />
               {runLabel
-                ? `${shown.bot.name} · ${capital(runLabel)}`
+                ? `${shown.bot.name} · ${capital(runLabel)}${run?.manual ? ` · ${STARTED_BY_HAND}` : ""}`
                 : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>
@@ -1368,6 +1384,7 @@ export function RoutinesView({
                 gateway={gateway}
                 routine={shown.routine}
                 run={run}
+                runs={runs}
                 taskStatus={run.turn === "running" ? runTask(state, run)?.status : undefined}
                 announce={announce}
                 onOpenTask={onOpenTask}
@@ -1689,6 +1706,17 @@ export function RoutinesView({
         <Editor
           state={state}
           target={editor}
+          onOpenTask={onOpenTask}
+          onKeepTeam={(routine, proof) => {
+            closeEditor();
+            void actions.setEnabled(
+              routine,
+              routine.unconfirmedTeam !== true,
+              false,
+              undefined,
+              proof,
+            );
+          }}
           onClose={closeEditor}
           {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {

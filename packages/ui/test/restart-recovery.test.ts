@@ -18,6 +18,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { questionNote, resolvedView } from "../src/cards/model.ts";
 import { recoveryReasonLine, restartNoteOf } from "../src/live.ts";
 import { ResumedNote, RunEnding } from "../src/LiveTurn.tsx";
+import { markPrivate } from "../src/private-files.ts";
 
 // The failed call a run that called a Clawtrate tool stays in view with, as the conversation's feed
 // says; none unless a test names one.
@@ -82,7 +83,7 @@ const transcript = (run: Run, progress = false) => {
   } as unknown as Transcript;
 };
 
-async function mount(run: Run) {
+async function mount(run: Run, engine: string | null = null) {
   const invoked: BridgeCommand[] = [];
   const connection = {
     ...initialState.connection,
@@ -90,6 +91,7 @@ async function mount(run: Run) {
     engine: true as const,
     computer: "this Mac",
     connectedAt: NOW,
+    ...(engine !== null && { gatewayId: engine }),
   };
   const state = { ...initialState, connection, bots: [OTTO] };
   const bridge = {
@@ -149,6 +151,32 @@ describe("a run the engine stopped when it restarted", () => {
     expect(buttons.map(words)).toEqual(["Try again"]);
     await act(() => (buttons[0]!.props.onClick as () => void)());
     expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1" }]);
+  });
+
+  it("#6804: Try again first reads what a message was sent under, only in a chat with a private file", async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return kept.size;
+      },
+      key: (at: number) => [...kept.keys()][at] ?? null,
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const again = { type: "sendAgain", key: KEY, messageId: "m1" };
+    const look = { ...{ type: "takeBackMessage", key: KEY, messageId: "m1" }, look: true };
+    markPrivate(`engine:one|${KEY}`, `message-send:${"a".repeat(32)}`, [0]);
+    for (const [engine, commands] of [
+      ["one", [{ ...look, replyQuotes: true }, again]],
+      ["two", [again]],
+    ] as const) {
+      const { renderer, invoked } = await mount(stopped(true), engine);
+      const [button] = renderer.root.findAllByType("button");
+      await act(async () => (button!.props.onClick as () => void)());
+      expect(invoked).toEqual(commands);
+    }
   });
 
   it("#6093: one whose message went again says the same line, with nothing to send again", async () => {

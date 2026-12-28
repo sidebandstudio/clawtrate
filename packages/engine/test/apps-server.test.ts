@@ -149,6 +149,7 @@ describe("apps on the wire", () => {
     expect(await writer.next()).toMatchObject({ t: "welcome" });
     for (const peer of [writer, await owner(s.port, ["claude"])]) {
       expect(await read(peer, "app.records", { appId })).toMatchObject({ ok: false });
+      expect(await read(peer, "app.activity", { appId })).toMatchObject({ ok: false });
       const ops = [{ op: "remove", id: "a", revision: 1 }];
       for (const result of [
         await command(peer, "app.write", { appId, ops }),
@@ -194,6 +195,10 @@ describe("apps on the wire", () => {
     expect(size()).toBe(MAX_APP_WRITE_BYTES);
     expect(await command(peer, "app.write", { appId, ops })).toMatchObject({ ok: true });
     expect(s.get(appId).changed).toBe(2 * MAX_APP_OPS);
+    const { changes, next } = s.activity(appId);
+    expect(changes.length).toBeLessThan(MAX_APP_OPS);
+    expect(next).toBe(changes.at(-1)!.change);
+    expect(s.activity(appId, { before: next }).changes[0]!.change).toBe(next! - 1);
   });
 
   it("#6634: no client makes or revises one, or writes as a bot or the engine", async () => {
@@ -267,7 +272,7 @@ describe("apps on the wire", () => {
       peer.send({ t: "follow", stream: "task", taskId });
       const { sequence } = await nextOf(peer, "task.snapshot");
       if (expire) s.ok("apps.expire", { before: s.clock.now });
-      else s.ok("app.purge", { appId });
+      else s.ok("app.purge", { appId, removedAt: s.clock.now });
       const cleared = { kind: "file.app", taskId, payload: { fileId, app: null } };
       expect(s.record().eventsAfter(Number(sequence), { taskId })).toMatchObject([cleared]);
       const live = await peer.next();
@@ -322,6 +327,31 @@ it("#6634: a removed app goes for good after 30 days, and so does an older chang
   expect(s.records(kept).records).toHaveLength(1);
 });
 
+it("#6634: a cleanup that fails is tried again a minute later", async () => {
+  const s = await appSetUp();
+  const clock = manualClock();
+  const removed = s.make();
+  s.ok("app.remove", { appId: removed });
+  const record = s.record();
+  const uploads = createUploads({
+    ...{ record, files: createFileStore(tempDir("app-files-")), sweep: () => {} },
+    ...{ home: tempDir("app-home-"), clock },
+  });
+  onTestFinished(() => uploads.close());
+  const { commit } = record;
+  const tried: string[] = [];
+  vi.spyOn(record, "commit").mockImplementation((given) => {
+    tried.push(given.kind);
+    if (tried.length === 1) throw new Error("database or disk is full");
+    return commit.call(record, given);
+  });
+  clock.advance(30 * 24 * 60 * 60 * 1000 + 60_000);
+  expect(s.read("apps.removed", {})).toMatchObject({ apps: [{ id: removed }] });
+  clock.advance(60_000);
+  expect(tried).toEqual(["apps.expire", "apps.expire"]);
+  expect(s.read("apps.removed", {})).toEqual({ apps: [] });
+});
+
 it("#6634: a bot moves only after its apps, including pages from chats, are deleted for good", async () => {
   const from = await otherComputer();
   const taskId = from.chat("Lifts");
@@ -340,10 +370,10 @@ it("#6634: a bot moves only after its apps, including pages from chats, are dele
   expect(from.record.view((state) => state.bot(from.botId)?.status)).toBe("ready");
   const move = () => moveTo({ ...home, working: true }, from);
   const remove = async (appId: string) => {
-    from.commit("app.remove", { appId });
+    const removedAt = from.commit("app.remove", { appId }).events[0]!.occurredAt;
     await expect(move()).rejects.toThrow(HAS_APPS);
     expect(drop()).toBe(HAS_APPS);
-    from.commit("app.purge", { appId });
+    from.commit("app.purge", { appId, removedAt });
   };
   await remove(receipt.made[0]!);
   const { events } = from.commit("file.send", {

@@ -23,7 +23,7 @@
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Use your Claude or ChatGPT plan, or choose a free model under More agents.
   - heading "What your bots run on" [level=3]
-  - button "Set up both"
+  - button "Set up Claude Code and Codex"
   - list:
     - listitem:
       - paragraph: Claude Code
@@ -36,5 +36,5 @@
     - listitem:
       - button "More agents"
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

@@ -12,6 +12,8 @@ export type Why = {
   tone?: "warn";
   /** The draft's words before what is said of it, where they can be put back. */
   original?: string;
+  /** Its message holds a file added beside a secret: `reason` may name that (`keptReason`). */
+  private?: true;
 };
 /** What is said, and the words of the draft it is said of. */
 type Said = { words: string; lines: readonly Why[] };
@@ -50,6 +52,15 @@ const OF_SEVERAL = [
     },
   },
 ];
+const FIXED = OF_SEVERAL.flatMap(({ one, all }) => [one.reason, all.reason]);
+const PRIVATE_REASON =
+  "It has a private file. Check the message and its files before you send it again.";
+/**
+ * The reason that is kept for a message with a file added beside a secret (#6804): one of the app's
+ * own that names nothing, never another's, as an engine's may name the file in any form.
+ */
+export const keptReason = (reason: string | null): string | null =>
+  reason === null || FIXED.includes(reason) ? reason : PRIVATE_REASON;
 type Line = Omit<Why, "id">;
 /** Said of a draft whose dictated words were never settled; `original`, where they replaced some. */
 export const checkDictated = (original: string | null): Omit<Why, "id"> => ({
@@ -64,7 +75,11 @@ function withLine(lines: readonly Why[], line: Why): Why[] {
     same(each, line) || (both !== undefined && (same(each, both.one) || same(each, both.all)));
   const others = lines.filter((each) => !alike(each));
   const several = both !== undefined && others.length < lines.length;
-  return [...others, { ...line, ...(several && both.all) }];
+  const isPrivate = line.private || lines.some((each) => alike(each) && each.private);
+  return [
+    ...others,
+    { ...line, ...(several && both.all), ...(isPrivate && { private: true as const }) },
+  ];
 }
 /** By draft key, once looked for in the browser's storage: null for none. */
 const said = new Map<string, Said | null>();
@@ -95,8 +110,12 @@ function put(key: string, now: Said | null): void {
   said.set(key, now);
   try {
     // With the words it is said of, so for a secret's it stays in this window, as they do.
-    if (now && !isSecretDraft(key)) storage().setItem(keptAt(key), JSON.stringify(now));
-    else storage().removeItem(keptAt(key));
+    if (now && !isSecretDraft(key)) {
+      const lines = now.lines.map((line) =>
+        line.private ? { ...line, reason: keptReason(line.reason) } : line,
+      );
+      storage().setItem(keptAt(key), JSON.stringify({ ...now, lines }));
+    } else storage().removeItem(keptAt(key));
   } catch {
     // Storage may be full or unavailable; it is still said in this window.
   }
@@ -115,13 +134,15 @@ function linesFor(key: string, words: string): readonly Why[] {
   return now.lines.map(({ original: _, ...line }) => line);
 }
 /** Says it of the draft as it is now, beside what is said of what else came back to it. */
-export function sayWhy(key: string, { title, reason, tone, original }: Line): void {
+export function sayWhy(key: string, line: Line): void {
+  const { title, reason, tone, original } = line;
   const id = `why:${Date.now()}:${Math.random()}`;
   const words = readDraft(key);
   const lines = withLine(linesFor(key, words), {
     ...{ id, title, reason },
     ...(tone && { tone }),
     ...(original !== undefined && { original }),
+    ...(line.private && { private: true as const }),
   });
   put(key, { words, lines });
 }

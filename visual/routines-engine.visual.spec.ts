@@ -5,11 +5,13 @@
 // delivered elsewhere. The routines are the fixture's, made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateBridge, ClawtrateState, RoutineRuns } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, pictureOnly, settle, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
 type RunScene =
+  | "spring"
   | "no-brief"
   | "confirm"
   | "held"
@@ -160,6 +162,7 @@ async function onEngine(page: Page, scene?: RunScene) {
         ...state.routines,
         routines: state.routines.routines
           .filter((each) => each.name === "Morning digest" || each.name === "Plan the week")
+          .filter((each) => scene !== "spring" || each.name === "Morning digest")
           .map((each) => {
             const paused = each.name === "Plan the week";
             const { sharedSessionKey: _, ...rest } = each;
@@ -190,6 +193,12 @@ async function onEngine(page: Page, scene?: RunScene) {
               // Sent for their bots' computer, which isn't connected; the one-time one is off since.
               ...(scene === "waits" ? { lastTurn: "running" as const, waitsFor: "laptop" } : {}),
               nextRunAt: paused ? null : each.nextRunAt,
+              ...(scene === "spring" && {
+                schedule: { ...each.schedule, expr: "30 2 * * *", tz: "America/New_York" },
+                nextRunAt: Date.parse("2027-03-14T07:30:00Z"),
+                lastRunAt: null,
+                lastStatus: null,
+              }),
               ...(paused &&
                 scene === "confirm" && {
                   pausedReason: "team-lost" as const,
@@ -255,6 +264,62 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Routines on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
     const phone = size.phone === true;
+
+    test("#6503: both editors and Calendar show the shifted Sunday run", async ({ page }) => {
+      await page.clock.setFixedTime(new Date("2027-03-13T17:00:00Z"));
+      await page.goto("/?scene=main&routines=on&access=admin&theme=dark");
+      await page.locator(".app").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await onEngine(page, "spring");
+      if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const panel = view(page);
+      const capture = async (scene: string) => {
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`routine-clock-${scene}-dark-${size.name}.png`);
+      };
+      const editor = page.getByTestId("routine-editor");
+      const checkEditor = async (from: "schedule" | "calendar") => {
+        const time = editor.getByLabel("Time", { exact: true });
+        const preview = editor.getByTestId("preview");
+        await expect(time).toHaveValue("02:30");
+        await expect(preview).toContainText("Next run · Sun Mar 14 at 3:30 AM");
+        await preview.scrollIntoViewIfNeeded();
+        await expect(time).toBeInViewport();
+        await expect(preview).toBeInViewport();
+        await capture(`editor-${from}`);
+        await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(editor).toBeHidden();
+      };
+
+      const row = panel.getByTestId("routine-row").filter({ hasText: "Morning digest" });
+      await row.locator(".r-row-main").click();
+      await checkEditor("schedule");
+      await panel.getByRole("button", { name: "Calendar", exact: true }).click();
+      await panel.getByRole("radio", { name: "3 days" }).click();
+      const event = (when: string) =>
+        panel.getByRole("button", { name: `Morning digest, Marlow, ${when}`, exact: true });
+      const sunday = event("Sun Mar 14 3:30 AM");
+      const monday = event("Mon Mar 15 2:30 AM");
+      await expect(panel.getByTestId("occurrence")).toHaveCount(2);
+      await expect(sunday.locator("time")).toHaveAttribute("datetime", "2027-03-14T07:30:00.000Z");
+      await expect(monday.locator("time")).toHaveAttribute("datetime", "2027-03-15T06:30:00.000Z");
+      await expect(sunday.locator("time")).toHaveText("3:30 AM");
+      await expect(monday.locator("time")).toHaveText("2:30 AM");
+      await expect(sunday).toBeInViewport();
+      await expect(monday).toBeInViewport();
+      await capture("calendar");
+      await sunday.click();
+      await checkEditor("calendar");
+      const changes = await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        return clawtrateFixture.sent
+          .map(({ type }) => type)
+          .filter((type) => /^(create|update|set|run|remove|restore)(Brief)?Routine/u.test(type));
+      });
+      expect(changes).toEqual([]);
+    });
 
     test("#6494: the routine row says when a finished run posted no brief", async ({ page }) => {
       await routines(page, phone, "no-brief");

@@ -1,0 +1,43 @@
+/* Apps in the sidebar (RailApps.tsx), above Routines and drawn as its row is (app.css). */
+.rail > .rail-apps {
+  padding-bottom: 0;
+}
+
+.rail > .rail-apps > .rail-app {
+  --app-tile: 20px;
+  /* Its name lines up with "Apps", whose icon is smaller. */
+  gap: 9px;
+  min-height: 34px;
+  font-weight: var(--weight-regular);
+}
+
+.rail > .rail-apps > .rail-app[aria-current="page"] {
+  font-weight: var(--weight-medium);
+}
+
+.rail-app > span:last-child:not(.app-tile) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-input="touch"] .rail > .rail-apps > .rail-app {
+  min-height: var(--tap-min);
+}
+
+.rail[data-width="pictures"] > .rail-apps {
+  gap: 2px;
+}
+
+.rail[data-width="pictures"] > .rail-apps > .rail-app {
+  --app-tile: 28px;
+  height: 40px;
+}
+
+/* A short window keeps its room for the bots: "Apps" is the way to each app. */
+@media (max-height: 640px) {
+  .rail[data-width="pictures"] > .rail-apps > .rail-app {
+    display: none;
+  }
+}

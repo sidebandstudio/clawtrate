@@ -100,17 +100,22 @@ async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<Bot
   return { ...read, leads: leads.map(({ name, chats }) => ({ team: name, chats })) };
 }
 
-/** The bot's routines as the engine has them now. One whose only run is over is neither. */
+/** Ask for dependent team routines too. Older engines list only the bot's own. */
 async function routinesNow(client: EngineClient, botId: string): Promise<BotRoutinesNow> {
-  const listed = await listAll(client, botId);
+  const listed = await listAll(client, botId, true);
   return {
     on: listed
       .filter((each) => each.enabled)
-      .map(({ id, name, schedule, nextRunAt }) => ({
+      .map(({ id, name, schedule, nextRunAt, botId: owner }) => ({
         ...{ id, name, nextRunAt },
+        ...(owner !== botId && { lead: client.bot(owner)?.name ?? owner }),
         schedule: scheduleOf(schedule),
       }))
-      .sort((a, b) => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)),
+      .sort(
+        (a, b) =>
+          (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) ||
+          Number(a.lead !== undefined) - Number(b.lead !== undefined),
+      ),
     paused: listed.filter((each) => !each.enabled && each.pausedReason !== null).length,
   };
 }

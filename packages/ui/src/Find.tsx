@@ -1,7 +1,8 @@
 // Find in the open conversation. Cmd/Ctrl+F opens a field in the title pill's
 // place; every match is highlighted, the current one more strongly, and Enter
 // and Shift+Enter step through them. Matches inside a folded group of steps
-// count too, and the group opens when its match becomes the current one.
+// count too, and the group opens when its match becomes the current one. So do
+// those in the end of a block of code behind Show all.
 
 import {
   useCallback,
@@ -13,10 +14,17 @@ import {
   type RefObject,
 } from "react";
 import { MAX_SEARCH_QUERY_CHARS } from "@clawtrate/core";
-import { matchIndex, matchPlace, searchEarlier, type findHistory } from "./find-history.ts";
+import {
+  foldedMatches,
+  matchIndex,
+  matchPlace,
+  searchEarlier,
+  type findHistory,
+} from "./find-history.ts";
 import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
+import { cutBlocks } from "./work/code-lines.ts";
 import { foldCase } from "./work/reader-find.ts";
 
 const ALL = "clawtrate-find";
@@ -34,8 +42,9 @@ export const HighlightClass = (
   globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
 ).Highlight;
 
-/** Hidden reaction tips and the page loader are not conversation text. */
-const UNSEEN = '.reaction-tip, [data-testid="earlier-loading"], [data-testid="earlier-not-shown"]';
+/** Hidden reaction tips, the page loader and a block's Show all are not conversation text. */
+const UNSEEN =
+  '.reaction-tip, .reply-code > .unfold, [data-testid="earlier-loading"], [data-testid="earlier-not-shown"]';
 
 /** The nearest ancestor of `node` under `root` that is not laid out inline: its block. */
 function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Element {
@@ -133,6 +142,25 @@ export function findRanges(root: Element, needle: string, skip?: string): Range[
   return ranges;
 }
 
+/**
+ * Every match in the chat, in its order. One in the end of a block of code behind Show all has no
+ * text to mark yet: it stands as an empty range at the end of the block's `pre`.
+ */
+function findInChat(root: Element | null, needle: string): Range[] {
+  if (!root) return [];
+  const ranges = findRanges(root, needle, UNSEEN);
+  const folded = [...root.querySelectorAll(".reply-code > pre")].flatMap((pre) => {
+    const count = foldedMatches(cutBlocks.get(pre)?.text ?? "", needle);
+    if (count === 0) return [];
+    const end = document.createRange();
+    end.selectNodeContents(pre);
+    end.collapse(false);
+    return Array.from({ length: count }, () => end);
+  });
+  if (folded.length === 0) return ranges;
+  return [...ranges, ...folded].sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
+}
+
 /** Open the folded groups around a node, so a match inside one is drawn. Whether any was closed. */
 function reveal(node: Node): boolean {
   let opened = false;
@@ -196,13 +224,25 @@ export function FindBar({
   }, []);
   const queryRef = useRef(query);
   const rescan = useCallback(() => {
-    const root = scope.current?.querySelector(".transcript-inner");
-    const found = root ? findRanges(root, queryRef.current, UNSEEN) : [];
+    const root = scope.current?.querySelector(".transcript-inner") ?? null;
+    const found = findInChat(root, queryRef.current);
     setCurrent(matchIndex(found, place.current));
     if (found.length && !place.current) leave();
     else again.current = true;
     setRanges(found);
   }, [scope, leave]);
+
+  // Looked at once more before the next paint, after a commit whose blocks of code say only at its
+  // end what they hold back: a new page's, and one just shown whole for its match.
+  const [looks, setLooks] = useState(0);
+  const lookAgain = useCallback(() => setLooks((n) => n + 1), []);
+  /** Whether the person's own move is what showed a block whole. */
+  const unfolding = useRef(false);
+  useLayoutEffect(() => {
+    if (looks === 0 || !queryRef.current) return;
+    rescan();
+    if (unfolding.current) again.current = false;
+  }, [looks, rescan]);
 
   // Recheck the new page before painting its count. Observe live updates between pages.
   useLayoutEffect(() => {
@@ -217,7 +257,7 @@ export function FindBar({
     const section = scope.current;
     if (!section) return;
     let searched = section.querySelector(".transcript-inner");
-    if (queryRef.current) rescan();
+    if (queryRef.current) lookAgain();
     const observer = new MutationObserver((changes) => {
       if (!queryRef.current) return;
       const root = section.querySelector(".transcript-inner");
@@ -225,11 +265,11 @@ export function FindBar({
       if (root === searched && !changes.some(({ target }) => root?.contains(target))) return;
       searched = root;
       again.current = true;
-      show(root ? findRanges(root, queryRef.current, UNSEEN) : []);
+      show(findInChat(root, queryRef.current));
     });
     observer.observe(section, { childList: true, characterData: true, subtree: true });
     return () => observer.disconnect();
-  }, [scope, show, first, history, available, connectedAt, rescan]);
+  }, [scope, show, first, history, available, connectedAt, lookAgain]);
 
   // Draw the highlights and bring the current match into view.
   useLayoutEffect(() => {
@@ -244,8 +284,19 @@ export function FindBar({
       if (match) registry.set(CURRENT, new HighlightClass(match));
       else registry.delete(CURRENT);
     }
+    const unfolded = unfolding.current;
+    unfolding.current = false;
     if (!match) return;
-    const opened = reveal(match.startContainer);
+    const opened = reveal(match.startContainer) || unfolded;
+    // A match behind Show all starts at its block, any other in a text.
+    const from = match.startContainer;
+    const cut = from instanceof Element ? cutBlocks.get(from) : undefined;
+    if (cut) {
+      unfolding.current = moved;
+      cut.showAll();
+      lookAgain();
+      return;
+    }
     prepareHistoryJump(match.startContainer);
     const scroller = scope.current?.querySelector<HTMLElement>(".transcript");
     if (!scroller) return;
@@ -261,7 +312,7 @@ export function FindBar({
     // Only for the person's move: a run that ends folds its updates, and a chat that follows its end
     // goes on to the answer though the search run again opens them (#4410).
     if (opened && moved) keepRevealed(scroller);
-  }, [matches, current, scope]);
+  }, [matches, current, scope, lookAgain]);
 
   useLayoutEffect(
     () => () => {
@@ -315,8 +366,8 @@ export function FindBar({
           setQuery(event.target.value);
           if (!available) return;
           setCurrent(0);
-          const root = scope.current?.querySelector(".transcript-inner");
-          const found = root ? findRanges(root, event.target.value, UNSEEN) : [];
+          const root = scope.current?.querySelector(".transcript-inner") ?? null;
+          const found = findInChat(root, event.target.value);
           if (found.length > 0) leave();
           show(found);
         }}

@@ -1,0 +1,21 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - status
+  - dialog "Who can use it":
+    - heading "Who can use it" [level=2]
+    - button "Close"
+    - paragraph: A bot set to Off can't see what you keep in this app.
+    - text: Pip Reads and changes Juniper
+    - 'button "Juniper: Off"': "Off"
+    - text: Marlow
+    - 'button "Marlow: Off"': "Off"
+    - text: Otto
+    - 'button "Otto: Off"': "Off"
+    - text: Quartermaster of the Family Calendar and Errands
+    - 'button "Quartermaster of the Family Calendar and Errands: Off"': "Off"
+- status
