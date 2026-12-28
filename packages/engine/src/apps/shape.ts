@@ -116,15 +116,15 @@ function grownField(
       };
     }
   }
-  const required = given.required === true;
-  const fallback = given.default ?? was?.default;
+  const required = was?.required || given.required === true;
+  const fallback = given.default === undefined ? was?.default : given.default;
   const field: AppField = {
     ...{ key, label, type },
     ...(required && { required }),
     ...(options && { options }),
-    ...(fallback != null && { default: fallback as AppValue }),
+    ...(fallback !== undefined && { default: fallback as AppValue }),
   };
-  if (fallback != null) {
+  if (fallback !== undefined) {
     const why = unfit(field, fallback);
     if (why !== undefined) return { refused: `The default of ${key} doesn't fit: ${why}` };
     // Older entries read as the default they were first given.
@@ -225,7 +225,7 @@ export function whole(
   const values = filled(collection, given);
   const missing = collection.fields.find((field) => field.required && values[field.key] === null);
   if (missing !== undefined) return { refused: `${missing.label} is needed.` };
-  return Buffer.byteLength(JSON.stringify(values)) > MAX_APP_RECORD_BYTES
+  return Buffer.byteLength(JSON.stringify(given)) > MAX_APP_RECORD_BYTES
     ? { refused: APP_RECORD_LARGE }
-    : { values };
+    : { values: given };
 }

@@ -11,7 +11,7 @@ import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts
 import type { Scope } from "../src/wire/frames.ts";
 
 /** No app was kept before its migration (`APPS_MIGRATION`). */
-const BEFORE_APPS = `DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_records;
+const BEFORE_APPS = `DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_removed_records; DROP TABLE app_records;
   DROP TABLE app_versions; DROP TABLE apps; ALTER TABLE messages DROP COLUMN app_id;`;
 const BEFORE_SAVED_ANSWERS = `${BEFORE_APPS} DROP TABLE saved_answers;`;
 /** Before team chat receipts could be found by task id. */

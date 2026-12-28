@@ -26,6 +26,7 @@ import {
   APP_ICONS,
   MAX_APP_CHANGES,
   MAX_APP_OPS,
+  MAX_APP_RECORD_BYTES,
   MAX_APP_RECORDS,
   MAX_APP_SOURCE_BYTES,
   MAX_APP_VERSIONS,
@@ -33,6 +34,7 @@ import {
   type AppChangesRead,
   type AppRecord,
 } from "../src/wire/frames.ts";
+import { MAX_CLIENT_FRAME_BYTES } from "../src/wire/protocol.ts";
 import { appSetUp, JSX, OWNER, SETS, type AppSetUp } from "./app-record.ts";
 import { addPerson, recordAt } from "./helpers.ts";
 
@@ -55,7 +57,7 @@ describe("an app", () => {
       ...{ taskId: s.taskId, pinnedAt: null, openedAt: null, version: 1, proposed: null },
       ...{ changed: 0, updatedAt: s.clock.now },
     };
-    expect(s.record().shell().apps).toEqual([summary]);
+    expect(s.shell().apps).toEqual([summary]);
     expect(s.get(id)).toEqual({
       ...summary,
       ...{ collections: [SETS], recordCount: 0, access: [] },
@@ -90,7 +92,7 @@ describe("an app", () => {
       expect(s.send("app.make", { ...good, ...bad }).error).toBe(APP_SOURCE_BAD);
     for (const bad of [{ botId: "june" }, { botId: "nobody" }, { taskId: "none" }])
       expect(s.send("app.make", { ...good, ...bad }).error).toBe(APP_NOT_HERE);
-    expect(s.record().shell().apps).toEqual([]);
+    expect(s.shell().apps).toEqual([]);
   });
 
   it("#6634: is saved, renamed, pinned and opened", async () => {
@@ -115,7 +117,7 @@ describe("an app", () => {
     s.add(appId, "a");
     s.ok("app.remove", { appId });
     const removedAt = s.clock.now;
-    expect(s.record().shell().apps).toEqual([]);
+    expect(s.shell().apps).toEqual([]);
     for (const kind of ["app.get", "app.records", "app.source", "app.export", "app.activity"])
       expect(s.answer(kind, { appId })).toEqual({ refused: APP_GONE });
     expect(s.write(appId, add("b")).error).toBe(APP_GONE);
@@ -137,8 +139,8 @@ describe("an app", () => {
     const first = s.make();
     s.db.exec(
       `WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_APPS})
-       INSERT INTO apps (id, bot_id, name, icon, tint, saved, collections_json, version, made_at,
-         updated_at) SELECT 'x' || i, 'pip', 'X', 'box', 'blue', 1, '[]', 1, 0, 0 FROM n`,
+       INSERT INTO apps (id, bot_id, name, icon, tint, saved, collections_json, version, updated_at)
+       SELECT 'x' || i, 'pip', 'X', 'box', 'blue', 1, '[]', 1, 0 FROM n`,
     );
     const more = { botId: "pip", taskId: s.taskId, name: "X", icon: "box", tint: "blue" };
     const made = () => s.send("app.make", { ...more, kind: "html", source: "<p>" }).error;
@@ -335,6 +337,28 @@ describe("a write", () => {
     ).toBeNull();
   });
 
+  it("#6634: a full write fits one client frame with escaped text in both set and was", async () => {
+    const s = await appSetUp();
+    const fields = ["exercise", "b", "c"].map((key) => ({ key, label: key, type: "text" }));
+    const appId = s.make({ collections: [{ ...SETS, fields }] });
+    const full = (value: string) => {
+      const values = { exercise: value.repeat(4000), b: value.repeat(4000), c: "" };
+      values.c = "x".repeat(MAX_APP_RECORD_BYTES - Buffer.byteLength(JSON.stringify(values)));
+      return values;
+    };
+    const was = full('"');
+    const values = full("\\");
+    const ids = Array.from({ length: MAX_APP_OPS }, (_, i) => String(i).padStart(64, "0"));
+    const ops = ids.map((id) => set(id, values, was));
+    const frame = { t: "command", id: appId, kind: "app.write", payload: { appId, ops } };
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThan(MAX_CLIENT_FRAME_BYTES);
+    s.ok("app.write", { appId, ops: ids.map((id) => add(id, was)) });
+    s.ok("app.write", frame.payload);
+    expect(s.write(appId, add("large", { ...values, c: values.c + "x" })).error).toBe(
+      APP_RECORD_LARGE,
+    );
+  });
+
   it("#6634: leaves no value in an event, a receipt or a refusal", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -356,7 +380,7 @@ describe("a write", () => {
       expect(JSON.stringify(s.db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(
         secret,
       );
-    expect(JSON.stringify(s.record().shell())).not.toContain(secret);
+    expect(JSON.stringify(s.shell())).not.toContain(secret);
   });
 });
 
@@ -426,15 +450,83 @@ describe("a version", () => {
     expect(s.records(appId).records.at(-1)!.values).toMatchObject({ unit: "kg", effort: 7 });
   });
 
-  it("#6634: that ran before can always be used again, also once a later one asks for less", async () => {
+  it("#6634: renaming a required field or widening a required choice keeps it required", async () => {
+    const s = await appSetUp();
+    const side = { key: "side", type: "choice", label: "Side", options: ["Left"], required: true };
+    const appId = s.make({ collections: [{ ...SETS, fields: [SETS.fields[0], side] }] });
+    const fields = [
+      { key: "exercise", label: "Name" },
+      { key: "side", options: ["Right"] },
+    ];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    expect(s.write(appId, add("a", { exercise: null, side: "Left" })).error).toBe(
+      "Name is needed.",
+    );
+    expect(s.write(appId, add("a")).error).toBe("Side is needed.");
+    s.add(appId, "a", { side: "Right" });
+  });
+
+  it("#6634: defaults stay on the shape and never crowd out writes to an entry", async () => {
     const s = await appSetUp();
     const appId = s.make();
-    revise(s, appId, { adds: [{ key: "sets", fields: [{ key: "exercise", label: "Name" }] }] });
-    expect(s.write(appId, add("a", { exercise: null })).error).toBeNull();
-    s.ok("app.version.use", { appId, n: 1 });
-    expect(s.get(appId).version).toBe(1);
-    expect(s.records(appId).records[0]!.values.exercise).toBeNull();
-    expect(s.answer("app.source", { appId, n: 1 })).toHaveProperty("value");
+    s.add(appId, "a", { reps: 1 });
+    const fields = Array.from({ length: 5 }, (_, i) => ({
+      key: "note" + i,
+      label: "Note",
+      type: "text",
+      default: "x".repeat(4000),
+    }));
+    const change = (given: unknown[]) =>
+      revise(s, appId, { adds: [{ key: "sets", fields: given }] });
+    expect(change(fields).error).toBeNull();
+    expect(s.write(appId, set("a", { reps: 2 }, { reps: 1 })).error).toBeNull();
+    s.add(appId, "b", { reps: 2 });
+    for (const id of ["a", "b"])
+      expect(s.record().view((state) => state.appRecord(appId, id)?.values)).toEqual({
+        exercise: "Squat",
+        reps: 2,
+      });
+    expect(change([{ key: "note0", label: "First" }]).error).toBeNull();
+    for (const value of ["different", null])
+      expect(change([{ key: "note0", default: value }]).error).toContain("has a default already");
+    expect(s.records(appId).records[0]!.values.note0).toBe(fields[0]!.default);
+    expect(
+      s.write(appId, set("a", { note0: "ok" }, { note0: fields[0]!.default })).error,
+    ).toBeNull();
+  });
+
+  it("#6634: catching up across shape growth starts over only when the new version runs", async () => {
+    const s = await appSetUp();
+    for (const saved of [false, true]) {
+      const appId = s.make();
+      for (const id of ["a", "b"]) s.add(appId, id);
+      if (saved) s.ok("app.save", { appId });
+      const first = s.records(appId, { limit: 1 });
+      const fields = [{ key: "unit", label: "Unit", type: "text", default: "kg" }];
+      const adds = [{ key: "sets", fields }];
+      expect(revise(s, appId, { adds }).error).toBeNull();
+      if (saved) {
+        expect(s.changes(appId, first.changed)).toEqual({
+          records: [],
+          removed: [],
+          changed: first.changed,
+        });
+        s.ok("app.version.use", { appId, n: 2 });
+      }
+      const page = s.records(appId, { after: first.next });
+      expect(page.records[0]!.values.unit).toBe("kg");
+      expect(s.changes(appId, first.changed)).toEqual({ reset: true });
+      expect(page.changed).toBe(first.changed + 1);
+      expect(s.activity(appId).changes).toHaveLength(2);
+      fields[0]!.label = "Units";
+      expect(revise(s, appId, { adds }).error).toBeNull();
+      if (saved) s.ok("app.version.use", { appId, n: 3 });
+      expect(s.changes(appId, page.changed)).toEqual({
+        records: [],
+        removed: [],
+        changed: page.changed,
+      });
+    }
   });
 
   it("#6634: that leaves a field out keeps its values, and can widen a choice", async () => {
@@ -610,8 +702,8 @@ describe("catching up", () => {
   it("#6634: comes in parts when much changed, none of them past what it holds", async () => {
     const s = await appSetUp();
     const appId = s.make();
-    for (let part = 0; part < 5; part += 1)
-      s.write(appId, ...Array.from({ length: 100 }, (_, i) => add(`r${part}-${i}`)));
+    for (let part = 0; part < 500 / MAX_APP_OPS; part += 1)
+      s.write(appId, ...Array.from({ length: MAX_APP_OPS }, (_, i) => add(`r${part}-${i}`)));
     const first = s.changes(appId, 0) as Exclude<AppChangesRead, { reset: true }>;
     expect(first.records).toHaveLength(200);
     expect(first.changed).toBe(200);
@@ -624,8 +716,8 @@ describe("catching up", () => {
     const fields = ["a", "b", "c"].map(text);
     const appId = s.make({ collections: [{ key: "big", label: "Big", one: "one", fields }] });
     const long = "x".repeat(4000);
-    for (let part = 0; part < 2; part += 1) {
-      const ops = Array.from({ length: 100 }, (_, i) => ({
+    for (let part = 0; part < 200 / MAX_APP_OPS; part += 1) {
+      const ops = Array.from({ length: MAX_APP_OPS }, (_, i) => ({
         ...{ op: "add", id: `r${part}-${i}`, collection: "big" },
         values: { a: long, b: long, c: long },
       }));
@@ -639,17 +731,34 @@ describe("catching up", () => {
     expect(followed(s, appId)).toHaveLength(200);
   });
 
+  it("#6634: only undo can bring back a removed id, even after changes expire", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a");
+    s.ok("app.undo", { appId, change: 1 });
+    s.ok("apps.expire", { before: s.clock.now });
+    s.reopen();
+    expect(s.activity(appId).changes).toEqual([]);
+    expect(s.write(appId, add("a")).error).toBe(APP_ENTRY_REMOVED);
+    s.add(s.make(), "a");
+    s.ok("app.remove", { appId });
+    s.ok("app.purge", { appId });
+    expect(s.db.prepare("SELECT * FROM app_removed_records").all()).toEqual([]);
+  });
+
   it("#6634: starts over once its place is further back than the changes kept", async () => {
     const s = await appSetUp();
     const appId = s.make();
-    for (let part = 0; part <= MAX_APP_CHANGES / 100; part += 1)
-      s.write(appId, ...Array.from({ length: 100 }, (_, i) => add(`r${part}-${i}`)));
-    const total = MAX_APP_CHANGES + 100;
+    s.ok("app.write", { appId, ops: [add("gone"), { op: "remove", id: "gone", revision: 1 }] });
+    for (let part = 0; part <= MAX_APP_CHANGES / MAX_APP_OPS; part += 1)
+      s.write(appId, ...Array.from({ length: MAX_APP_OPS }, (_, i) => add(`r${part}-${i}`)));
+    expect(s.write(appId, add("gone")).error).toBe(APP_ENTRY_REMOVED);
+    const total = 2 + MAX_APP_CHANGES + MAX_APP_OPS;
     expect(s.db.prepare("SELECT COUNT(*) AS n FROM app_changes").get()).toEqual({
       n: MAX_APP_CHANGES,
     });
-    expect(s.changes(appId, 99)).toEqual({ reset: true });
-    expect(s.changes(appId, 100)).not.toEqual({ reset: true });
+    expect(s.changes(appId, total - MAX_APP_CHANGES - 1)).toEqual({ reset: true });
+    expect(s.changes(appId, total - MAX_APP_CHANGES)).not.toEqual({ reset: true });
     s.ok("apps.expire", { before: s.clock.now });
     expect(s.changes(appId, total - 1)).toEqual({ reset: true });
     expect(s.changes(appId, total)).toEqual({ records: [], removed: [], changed: total });
@@ -714,11 +823,7 @@ describe("what goes with an app's chat and bot", () => {
     s.ok("app.save", { appId: saved });
     s.add(saved, "a");
     s.ok("task.archive", { taskId: s.taskId });
-    const ids = () =>
-      s
-        .record()
-        .shell()
-        .apps!.map(({ id }) => id);
+    const ids = () => s.shell().apps!.map(({ id }) => id);
     expect(ids()).toEqual([unsaved, saved]);
     s.ok("task.delete", { taskId: s.taskId });
     expect(ids()).toEqual([saved]);
@@ -731,7 +836,7 @@ describe("what goes with an app's chat and bot", () => {
     s.ok("app.save", { appId });
     s.add(appId, "a");
     await s.settled("bot.remove", { botId: "pip" });
-    expect(s.record().shell().apps).toEqual([]);
+    expect(s.shell().apps).toEqual([]);
     expect(s.answer("app.records", { appId })).toEqual({ refused: APP_GONE });
     expect(s.write(appId, add("b")).error).toBe(APP_GONE);
     await s.settled("bot.restore", { botId: "pip" });
@@ -746,8 +851,8 @@ describe("what goes with an app's chat and bot", () => {
     const s = await appSetUp();
     s.ok("app.save", { appId: s.make() });
     await s.settled("bot.duplicate", { botId: "pip", name: "Pip two" });
-    expect(s.record().shell().bots).toHaveLength(3);
-    expect(s.record().shell().apps).toMatchObject([{ botId: "pip" }]);
+    expect(s.shell().bots).toHaveLength(3);
+    expect(s.shell().apps).toMatchObject([{ botId: "pip" }]);
   });
 });
 
@@ -780,6 +885,24 @@ describe("a page kept as an app", () => {
     s.ok("app.purge", { appId });
     expect(file()).not.toHaveProperty("app");
     expect(s.send("app.save-page", page).error).toBeNull();
+  });
+
+  it("#6634: deleting an older app leaves the page linked to the one it was saved as since", async () => {
+    const s = await appSetUp();
+    const page = { taskId: s.taskId, fileId: s.page(), source: "<p>" };
+    const first = s.ok("app.save-page", page);
+    s.ok("app.remove", { appId: first });
+    const second = s.ok("app.save-page", page);
+    const before = s.record().snapshot(s.taskId).sequence;
+    s.ok("app.purge", { appId: first });
+    expect(s.record().eventsAfter(before, { taskId: s.taskId })).toEqual([]);
+    expect(s.record().snapshot(s.taskId).messages.at(-1)!.file?.app).toBe(second);
+    s.ok("app.remove", { appId: second });
+    const third = s.ok("app.save-page", page);
+    s.ok("app.remove", { appId: third });
+    s.ok("app.restore", { appId: second });
+    s.ok("apps.expire", { before: s.clock.now });
+    expect(s.record().snapshot(s.taskId).messages.at(-1)!.file?.app).toBe(second);
   });
 
   it("#6634: is only a page handed over in that chat", async () => {
@@ -842,8 +965,8 @@ it("#6634: an app of a bot the reader's app can't show isn't there", async () =>
 it("#6634: an export has the app with its first page, and every entry", async () => {
   const s = await appSetUp();
   const appId = s.make();
-  for (let part = 0; part < 3; part += 1)
-    s.write(appId, ...Array.from({ length: 100 }, (_, i) => add(`r${part}-${i}`)));
+  for (let part = 0; part < 300 / MAX_APP_OPS; part += 1)
+    s.write(appId, ...Array.from({ length: MAX_APP_OPS }, (_, i) => add(`r${part}-${i}`)));
   const first = s.read<{ next: string; records: unknown[] }>("app.export", { appId });
   expect(first).toMatchObject({
     app: { name: "Lifts", collections: [SETS], source: JSX, kind: "jsx", version: 1 },
@@ -857,7 +980,7 @@ it("#6634: a record from before apps opens, and takes one", async () => {
   const s = await appSetUp();
   recordAt(s.db, APPS_MIGRATION - 1);
   s.reopen();
-  expect(s.record().shell().apps).toEqual([]);
+  expect(s.shell().apps).toEqual([]);
   s.add(s.make(), "a");
 });
 
