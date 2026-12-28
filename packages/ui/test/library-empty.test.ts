@@ -116,6 +116,7 @@ async function library(transcript: Transcript, ...answers: Array<TaskFileList | 
           bridge,
           botId: "otto",
           bot: "Otto",
+          bots: [],
           taskKey: KEY,
           transcript,
           visible: true,
