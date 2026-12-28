@@ -381,7 +381,9 @@ Object.assign(Element.prototype, {
   hasPointerCapture(pointerId) {
     return captures.get(pointerId) === this;
   },
-  scrollIntoView() {},
+  scrollIntoView() {
+    if (asApp) afterDraw({ scrollIntoView: nodeId(this) });
+  },
 });
 // Where a person scrolled each element. Set by a script, the drawn element scrolls too.
 const scrolled = new WeakMap();
@@ -1026,6 +1028,8 @@ env.pageFailed = (error, stack) =>
 env.addEventListener("error", (event) => failed(event, event.message));
 env.addEventListener("unhandledrejection", (event) => failed(event, event.reason));
 env.addEventListener("message", ({ data }) => {
+  const interaction = /^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type);
+  if (asApp && (data.ping || interaction)) env.pageApp.checkDay?.();
   if (data.ping) {
     send({ pong: true });
     return;
@@ -1060,7 +1064,7 @@ env.addEventListener("message", ({ data }) => {
     }
     return;
   }
-  if (/^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type)) start();
+  if (interaction) start();
   const pointer = /^pointer/.test(data.type) ? data.props?.pointerId : undefined;
   if (data.type === "pointerdown") down.add(pointer);
   const held = captures.get(pointer);
