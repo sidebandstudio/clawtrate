@@ -429,12 +429,16 @@ describe("Model and permissions", () => {
     const off = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "full" } });
     expect(off).toContain("Ask before changes");
     expect(off).toContain(
-      "Ada asks you before it changes anything or runs a command that changes something.",
+      "Ada can change or delete files and run commands without checking with you.",
     );
+    expect(off).not.toContain("Ada asks you before");
     expect(switchOf(off)).toContain('aria-checked="false"');
     expect(switchOf(off)).not.toContain("disabled");
     const on = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "ask" } });
     expect(switchOf(on)).toContain('aria-checked="true"');
+    expect(on).toContain(
+      "Ada asks you before it changes anything or runs a command that changes something.",
+    );
   });
 
   it("#5467: says what to update while the bot's program here is too old to ask", () => {

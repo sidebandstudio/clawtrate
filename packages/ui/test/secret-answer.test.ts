@@ -357,6 +357,22 @@ it("#4124: a secret answer whose question was answered elsewhere or skipped stay
   }
 });
 
+it("#6447: a secret answer whose run ends with the question open stays in the box, goes nowhere and is never stored", async () => {
+  const stopped = event(4, "turn.ended", { turnId: "u1", status: "stopped" });
+  const on = await box(asked(true));
+  await on.type(KEY);
+  await on.show(applyEvents(asked(true), [stopped]));
+  expect([on.value(), on.says(), on.canSend()]).toEqual([KEY, CLOSED, false]);
+  for (const keys of KEYS) await on.send(keys);
+  expect([on.sent(), kept()]).toEqual([[], ""]);
+  // Begun once its run is over, words are a message as anywhere else.
+  await on.clear();
+  await on.type(BEGUN);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: BEGUN }]);
+  await on.end();
+});
+
 it("#4124: once the box was emptied, by hand or with Clear, what is typed next is a message like any other", async () => {
   for (const empties of [(on: Box) => on.type(""), (on: Box) => on.clear()]) {
     const record = asked(true);

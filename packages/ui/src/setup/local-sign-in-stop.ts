@@ -1,11 +1,12 @@
 // Cancel of a sign-in on this computer, until the engine confirms it. Leaving setup ends no sign-in,
 // so these are kept beside the page: opened again, it still says so, and starts no other meanwhile.
-import type {
-  AgentSignInStart,
-  ClawtrateBridge,
-  EngineAgent,
-  EngineAgentKind,
-  GatewayStamp,
+import {
+  randomId,
+  type AgentSignInStart,
+  type ClawtrateBridge,
+  type EngineAgent,
+  type EngineAgentKind,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -57,11 +58,40 @@ export const sameComputer = (a: GatewayStamp, b: GatewayStamp): boolean =>
     : a.target === b.target;
 
 /**
+ * The mark of the sign-in a page shows, for its Cancel: its own while it waits for one, else that of
+ * the one the engine says runs. An engine that can't stop one by its mark says none.
+ */
+export const shownAttempt = (
+  row: EngineAgent,
+  mine: { signIn?: string | undefined; attempt?: string | undefined } | undefined,
+): string | undefined =>
+  row.signingInId === undefined ||
+  mine?.signIn === "pending" ||
+  mine?.signIn === "started" ||
+  mine?.signIn === "running"
+    ? mine?.attempt
+    : (row.signingInId ?? undefined);
+
+/**
+ * What a Cancel adds to name the sign-in it ends, where the engine takes a mark: then it ends that
+ * one or none. With no mark known, a new one is given, so it never ends another's. An older engine
+ * ends whichever runs.
+ */
+const stopOf = (row: EngineAgent, attempt: string | undefined): { attempt?: string } =>
+  row.signingInId === undefined ? {} : { attempt: attempt ?? randomId() };
+
+/** Whether the engine's row says another sign-in runs than the one `attempt` names. */
+export const anotherRuns = (row: EngineAgent, attempt: string | undefined): boolean =>
+  row.signingInId != null && row.signingInId !== attempt;
+
+/**
  * Whether the engine's row says that sign-in is over. Only what it says counts: an engine that
  * started again has no look and no end to tell of, and that is no word that this one stopped.
  */
 function isOver(stop: Stop, row: EngineAgent): boolean {
   if (row.state === "ready") return true;
+  // Its own end, also while one started since runs.
+  if (stop.attempt !== undefined && row.lastSignInId === stop.attempt) return true;
   if (row.signingIn || stop.starting) return false;
   if (stop.checked && row.lookedAt != null && row.lookedAt !== stop.checked.lookedAt) return true;
   const mark = row.lastSignInId;
@@ -106,8 +136,14 @@ export function useLocalStops(
     set(
       read().flatMap((stop) => (stop.id !== id ? stop : next === null ? [] : { ...stop, ...next })),
     );
+  /** None while another sign-in runs: the page shows that one, with its own Cancel. */
   const of = (agent: EngineAgentKind): Stop | undefined =>
-    here.find((stop) => stop.agent === agent && !over.includes(stop));
+    here.find((stop) => {
+      const row = rowOf(stop);
+      return (
+        stop.agent === agent && !over.includes(stop) && !(row && anotherRuns(row, stop.attempt))
+      );
+    });
   return {
     of,
     cancel(row: EngineAgent, attempt: string | undefined, start?: Promise<AgentSignInStart>) {
@@ -122,20 +158,27 @@ export function useLocalStops(
           ...{ id, agent, profileId, on: { gatewayId, target }, pending: true, attempt },
           ...{ starting: start !== undefined, before: row.lastSignInId, ran: row.signingIn },
         };
-        set([...read().filter((each) => !over.includes(each)), stop]);
+        // In place of one this agent had: over, or of a sign-in before the one that runs now.
+        const before = here.filter((each) => each.agent === agent || over.includes(each));
+        set([...read().filter((each) => !before.includes(each)), stop]);
         start?.then(
           (answer) =>
             change(
               id,
               // "Already": one runs, so this isn't over either.
-              answer.result === "failed" ? null : { starting: false, attempt: answer.id },
+              answer.result === "failed"
+                ? null
+                : { starting: false, attempt: attempt ?? answer.id },
             ),
           () => change(id, { starting: false }),
         );
       }
       // The engine has the start before the stop, so either answer, that it ended the sign-in or
       // that none runs, confirms it. Without one nothing is known.
-      const named = profileId === undefined ? {} : { profileId };
+      const named = {
+        ...(profileId !== undefined && { profileId }),
+        ...stopOf(row, was ? was.attempt : attempt),
+      };
       bridge.invoke({ type: "stopAgentSignIn", agent, ...named }).then(
         () => change(id, null),
         () => change(id, { pending: false }),

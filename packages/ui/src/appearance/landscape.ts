@@ -88,9 +88,12 @@ export function landscape(theme: Theme, mode: Mode) {
       ? THEMES.find(
           (each) =>
             gallery[each.id]?.[0] === theme.scene &&
+            // A copy from before seeds were kept drew its own details once either side changed.
             // An inferred picture can have a gallery theme's colours but its own details.
-            (theme.seed === undefined || theme.seed === seedOf(each.id)) &&
-            (sameColours(each, "dark") || sameColours(each, "light")),
+            (theme.seed === undefined
+              ? sameColours(each, "dark") && sameColours(each, "light")
+              : theme.seed === seedOf(each.id) &&
+                (sameColours(each, "dark") || sameColours(each, "light"))),
         )
       : undefined;
   // Both sides keep the original's details, a changed side in its own colours.

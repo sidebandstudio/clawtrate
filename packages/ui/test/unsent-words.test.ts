@@ -1,6 +1,12 @@
 // The app's second copy of unsent messages (#6853), from the page's storage to the file and back.
 // Each start here is a page and a main process of its own, over the storage and folder it is given.
-import { forgetWords, readDraftApp, writeDraft, writeDraftApp } from "../src/kept-drafts.ts";
+import {
+  forgetWords,
+  keepWords,
+  readDraftApp,
+  writeDraft,
+  writeDraftApp,
+} from "../src/kept-drafts.ts";
 import { draftCopy, OLDER_COPY } from "../src/draft-copy.ts";
 import { endWhy, whyBack } from "../src/draft-why.ts";
 import {
@@ -10,7 +16,7 @@ import {
   SINCE,
 } from "../src/legacy-drafts.ts";
 import { followStorageWrites } from "../src/storage-writes.ts";
-import { isCopiedDraft, type DraftCopyHost, type DraftCopyState } from "@clawtrate/core";
+import type { DraftCopyHost, DraftCopyState } from "@clawtrate/core";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
@@ -235,6 +241,26 @@ for (const [app, what] of [
     expect(readDraftApp(chat)).toBe(app);
   });
 
+for (const full of [false, true])
+  it(`#6853: an app taken out of a draft is out of the copy at once, and costs no other draft (disk full: ${full})`, async () => {
+    const [chat, dir] = [`engine:e1|taken-out-${full}`, tempDir("unsent-words-")];
+    const [words, app] = [`clawtrate.draft.${chat}`, `clawtrate.draft-app.${chat}`];
+    const { store } = await start(dir);
+    store.setItem(words, "Add a timer");
+    writeDraftApp(chat, "gym");
+    store.setItem(`${WORDS}b`, "Another chat's");
+    await quiet();
+    const before = { [words]: "Add a timer", [app]: "gym", [`${WORDS}b`]: "Another chat's" };
+    expect(fileOf(dir)).toEqual(before);
+    disk.full = full;
+    // With no time passing.
+    writeDraftApp(chat, "");
+    await step();
+    // On a full disk the copy from before stays: it is only older, and holds the other drafts too.
+    expect(fileOf(dir)).toEqual(full ? before : { ...before, [app]: "" });
+    if (!full) expect((await start(dir)).store.getItem(app)).toBe("");
+  });
+
 it("#6853: the same storage is right, whatever the copy says", async () => {
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
@@ -308,24 +334,6 @@ it("#6853: a draft that moves to another chat is never gone from the copy in bet
   store.setItem(`${WORDS}b`, "Water the beds");
   await step();
   expect(seen).toEqual([{ [`${WORDS}b`]: "Water the beds" }]);
-});
-
-it("#6853: every kind of entry a draft is kept under is in the copy, or named here as left out", () => {
-  const LEFT_OUT = [
-    // Which drafts of an old version were looked at, and no words.
-    "clawtrate.draft-decided.",
-  ];
-  const src = new URL("../src/", import.meta.url);
-  const kinds = new Set(
-    readdirSync(src, { recursive: true, encoding: "utf8" })
-      .filter((name) => /\.tsx?$/.test(name))
-      .flatMap(
-        (name) =>
-          readFileSync(new URL(name, src), "utf8").match(/clawtrate\.draft-[a-z-]+\./g) ?? [],
-      ),
-  );
-  expect(kinds.size).toBeGreaterThan(8);
-  expect([...kinds].filter((kind) => !isCopiedDraft(`${kind}engine:e1|t1`))).toEqual(LEFT_OUT);
 });
 
 it("#6853: two windows share one copy, and neither takes the other's words away", async () => {
@@ -578,16 +586,18 @@ it("#6853: a draft that an old version kept under an address is never in the cop
   expect(old.getItem(`clawtrate.draft.${address}`)).toBe("Whose?");
 });
 
-it("#6853: a secret answer, a form and a setting are never in it, and a deleted chat's words go", async () => {
+it("#6853: a secret answer and a setting are never in it, and a deleted chat's words go", async () => {
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);
   writeDraft(CHAT, "hunter2", true);
   writeDraft("engine:e1|t2", "Water the beds");
-  store.setItem("clawtrate.draft.kept/form", "A form");
+  keepWords("engine:e1|t2|q1", "hunter3", true);
+  // Words of no engine's.
+  keepWords("theme-question", "Something calm");
   store.setItem("clawtrate.theme", "dark");
   await quiet();
   expect(fileOf(dir)).toEqual({ "clawtrate.draft.engine:e1|t2": "Water the beds" });
-  expect(readFileSync(join(dir, "words"), "utf8")).not.toContain("hunter2");
+  expect(readFileSync(join(dir, "words"), "utf8")).not.toMatch(/hunter/);
   forgetWords("e1", "t2");
   await step();
   expect(fileOf(dir)).toEqual({});

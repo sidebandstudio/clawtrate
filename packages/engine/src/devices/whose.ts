@@ -146,7 +146,11 @@ export function notWritten(
       : undefined;
   const given = kind === "checkin.line.undo" ? wordsPutBack(state, payload.messageId) : payload;
   // Its unread runs are its person's alone, and so is keeping it on all the same.
-  const runs = kind === "checkin.run" || kind === "checkin.confirmTeam" || kind === "checkin.keep";
+  const runs =
+    kind === "checkin.run" ||
+    kind === "checkin.run.reviewed" ||
+    kind === "checkin.confirmTeam" ||
+    kind === "checkin.keep";
   if (given === undefined || (!runs && kind !== "checkin.update" && given === payload))
     return other;
   const checkIn = state.checkIn(String(given.checkInId));

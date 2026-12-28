@@ -217,6 +217,7 @@ import {
   AnswersNext,
   TEAM_BOX_WORDS,
   teamAtRows,
+  teamSendName,
   whoMaySee,
   type OpenChatBox,
 } from "./team-chat/at-team.tsx";
@@ -271,6 +272,7 @@ import {
 import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
+import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
 import { draggedThread } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
@@ -1261,7 +1263,7 @@ export function Composer({
   );
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
-  const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
+  const [chosenTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
   const setHandTo = useCallback(
     (next: HandTo | null) => {
       const home = homeToWrite();
@@ -1272,6 +1274,12 @@ export function Composer({
   );
   const handToOffered = useClawtrateSelector((state) => state.connection.handTo === true);
   const bots = useClawtrateSelector((state) => state.bots);
+  // By the name it has now, also in a draft kept from before it was renamed.
+  const handTo = useMemo(() => {
+    const now = bots.find((each) => each.id === chosenTo?.botId);
+    if (chosenTo === null || now === undefined || now.name === chosenTo.name) return chosenTo;
+    return { ...chosenTo, name: now.name, insert: `@${now.name}` };
+  }, [chosenTo, bots]);
   /** The library skill this composer attached to the task, for its line and Undo (F-071). */
   const [attached, setAttached] = useState<{
     name: string;
@@ -1472,6 +1480,9 @@ export function Composer({
     const seen = Object.fromEntries(fresh.map(({ link, title }) => [link.key, title]));
     setTitlesSeen((current) => ({ ...current, ...seen }));
   }, [linked, titlesSeen]);
+  // Those the message can't go with, and the line that says to take them off.
+  const linksGone = useGoneLinks(taskKeys, refusedLinks);
+  const linksGoneNote = goneLinksNote(linksGone.map((key) => titlesSeen[key]));
   /**
    * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
    * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
@@ -2137,7 +2148,9 @@ export function Composer({
   // keeps every message back is why Send waits.
   const secretTo = secretAnswerTo(draftKey);
   const secretAsks = transcript?.questions.some(
-    ({ id, status }) => id === secretTo && status === "pending",
+    // On the engine only the run that asked takes it.
+    ({ id, status, runId: by }) =>
+      id === secretTo && status === "pending" && (!engine || by === runId),
   );
   // Nothing asks for a secret any more: the message set aside for one is back, but never into it.
   const comesBack = transcript !== undefined && secret === null && secretTo === null;
@@ -2280,7 +2293,7 @@ export function Composer({
     (refused
       ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
-        linkRefused ??
+        (linkRefused && (linksGoneNote ?? linkRefused)) ??
         quotesRefused ??
         readingRefused ??
         whole ??
@@ -3752,8 +3765,12 @@ export function Composer({
   // Straight to another bot, Send neither steers this task's run nor waits for it.
   const sendAlone = handTo !== null || view.mode === "send";
   const sendLabel =
-    openChat && sendAlone
-      ? TEAM_BOX_WORDS.sendTo(handTo?.name ?? bot.name)
+    team !== null
+      ? teamSendName(
+          handTo?.name ?? bot.name,
+          sendAlone ? "send" : view.mode,
+          view.answers !== null,
+        )
       : handTo !== null
         ? sendName("send")
         : view.mode === "hold"
@@ -4184,11 +4201,15 @@ export function Composer({
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
-  const fieldName = reading
-    ? askAboutFile(bot.name)
-    : openChat && handTo !== null && !view.offline
-      ? TEAM_BOX_WORDS.message(handTo.name)
-      : view.placeholder;
+  // In a team's chat the field names the bot chosen with "@", unless it says messages wait offline.
+  const fieldName =
+    team !== null && handTo !== null
+      ? view.offline && !viewOf.holding
+        ? view.placeholder
+        : TEAM_BOX_WORDS.message(handTo.name)
+      : reading
+        ? askAboutFile(bot.name)
+        : view.placeholder;
   // In a team's open chat Stop ends everyone, and takes Send's place while there is nothing to send.
   const stopsAll = openChat !== null && mayStop && !hasContent;
   // On a phone the menu is a sheet from the foot of the screen.
@@ -4375,7 +4396,7 @@ export function Composer({
                       key={key}
                       className="thread-link"
                       data-state={chip.state === "open" ? undefined : chip.state}
-                      data-tone={linkRefusal ? "danger" : undefined}
+                      data-tone={linkRefusal || linksGone.includes(key) ? "danger" : undefined}
                       data-testid="thread-chip"
                     >
                       {linkRefusal?.state ? (
@@ -4385,6 +4406,15 @@ export function Composer({
                           <b title={title}>{title}</b>
                           <span className="thread-link-why">{linkRefusal.reason}</span>
                         </>
+                      ) : chip.state === "open" && key !== taskKey ? (
+                        <button
+                          type="button"
+                          className="thread-link-open"
+                          aria-label={`Open ${title}`}
+                          onClick={() => threadLinks?.open(chip.botId, key, focusRef.current)}
+                        >
+                          <ThreadChipFace chip={{ ...chip, title }} />
+                        </button>
                       ) : (
                         <ThreadChipFace chip={{ ...chip, title }} />
                       )}
@@ -4490,7 +4520,14 @@ export function Composer({
                   );
                 })}
               </ul>
-              {tooMuch && <p className="attachments-note">{refusalReason}</p>}
+              {linksGoneNote && (
+                <p className="attachments-note" role="status">
+                  {linksGoneNote}
+                </p>
+              )}
+              {tooMuch && (
+                <p className="attachments-note">{linksGoneNote ? whole : refusalReason}</p>
+              )}
             </div>
           )}
           {batchRefusal?.limit === fileLimit && (
@@ -4721,6 +4758,14 @@ export function Composer({
                 // A fast transcription can put Send under the second click on Done.
                 if (event.detail > 1) return;
                 if (event.detail > 0 && from !== null && from !== linkWordsIn.current) return;
+                // Pressed with the keyboard, Send goes as the message does: the box has the keyboard
+                // from this press on, so nothing it moves to meanwhile loses it (#6488).
+                if (
+                  event.detail === 0 &&
+                  document.activeElement === event.currentTarget &&
+                  reachable(focusRef.current)
+                )
+                  focusRef.current?.focus({ preventScroll: true });
                 void sendAs(view.mode);
               }}
               onPointerDown={(event) => {
