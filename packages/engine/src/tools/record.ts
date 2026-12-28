@@ -951,8 +951,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const ofTeam = target === "one-task" && state.teamDestination(task.id) !== undefined;
     const inChat =
       ofTeam || state.chatService(task.id) !== undefined ? [] : state.chatFiles(task.id);
-    const said = command.payload.files;
-    const ids = Array.isArray(said) ? said.map(String) : [];
+    const chosen = command.payload.files;
+    const ids = Array.isArray(chosen) ? chosen.map(String) : [];
     if (ofTeam && ids.length > 0) return { refused: NO_TEAM_FILES };
     if (!ids.every((id) => inChat.some((file) => file.id === id)))
       return { refused: FILE_NOT_HERE };
