@@ -1,0 +1,286 @@
+// Apps on the iPhone (#6634): the list, an app's page, who can use one, and the places on Home.
+// Every name is invented.
+
+import "./row-gestures.ts";
+import {
+  APP_ICONS,
+  initialState,
+  type AppSummary,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { createElement, type ReactElement } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AppActions } from "../src/app-actions.ts";
+import { APP_SYMBOLS, appLine, APPS_WORDS as W, keptApps } from "../src/presentation/apps.ts";
+import { AppAccess } from "../src/screens/AppAccess.tsx";
+import { AppPage } from "../src/screens/AppPage.tsx";
+import { Apps } from "../src/screens/Apps.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  Text: "Text",
+  ScrollView: "ScrollView",
+  Pressable: "Pressable",
+  Modal: "Modal",
+  Alert: { alert: (title: string) => void alerts.push(title) },
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => true,
+  },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+}));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
+vi.mock("../src/components/ChatMenuButton.tsx", () => ({ ChatMenuButton: "ChatMenuButton" }));
+vi.mock("../src/components/AppFrame.tsx", () => ({ AppFrame: "AppFrame" }));
+vi.mock("../src/runtime.ts", () => {
+  const runtime = {
+    send: (command: BridgeCommand) => send(command),
+    client: { store: { get: () => latest } },
+    redact: (text: string) => text,
+    engine: true,
+  };
+  return { useRuntime: () => runtime };
+});
+
+const alerts = vi.hoisted(() => [] as string[]);
+const NOW = Date.UTC(2026, 10, 29, 12);
+const bot = (id: string, name: string) => ({ id, name }) as Bot;
+const otto = bot("otto", "Otto");
+const pip = bot("pip", "Pip");
+const app = (id: string, extra: Partial<AppSummary> = {}): AppSummary => ({
+  id,
+  botId: otto.id,
+  name: id,
+  icon: "dumbbell",
+  tint: "blue",
+  saved: true,
+  taskId: null,
+  pinnedAt: null,
+  openedAt: null,
+  version: 1,
+  proposed: null,
+  changed: 0,
+  updatedAt: NOW - 60_000,
+  ...extra,
+});
+const withApps = (
+  apps: AppSummary[],
+  connection: Partial<ClawtrateState["connection"]> = {},
+): ClawtrateState => ({
+  ...initialState,
+  bots: [otto, pip],
+  apps,
+  connection: {
+    ...initialState.connection,
+    status: "connected",
+    engine: true,
+    apps: true,
+    canOperate: true,
+    canManage: true,
+    gatewayId: "garden",
+    target: 2,
+    connectedAt: NOW,
+    ...connection,
+  },
+});
+
+let latest: ClawtrateState;
+let view: ReactTestRenderer;
+const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
+const actions = {
+  pin: vi.fn(),
+  rename: vi.fn(),
+  remove: vi.fn(),
+  deleted: null,
+  undo: vi.fn(),
+  forget: vi.fn(),
+} satisfies AppActions;
+afterEach(async () => {
+  await act(async () => view.unmount());
+  vi.clearAllMocks();
+  alerts.length = 0;
+});
+
+async function draw(state: ClawtrateState, screen: ReactElement) {
+  latest = state;
+  await act(async () => {
+    view = create(createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen));
+  });
+}
+const ofType = (name: string) => (node: ReactTestInstance) => (node.type as unknown) === name;
+const byId = (id: string) =>
+  view.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const rows = () =>
+  view.root.findAll(ofType("Button")).filter((node) => /^app-/.test(node.props.testID ?? ""));
+const swipes = () =>
+  view.root
+    .findAll(ofType("SwipeActions.Actions"))
+    .map((side) => [
+      side.props.edge,
+      ...side.findAll(ofType("Button")).map((each) => each.props.label),
+    ]);
+
+describe("the list of apps", () => {
+  const list = (state: ClawtrateState, more: Partial<Parameters<typeof Apps>[0]> = {}) =>
+    draw(
+      state,
+      createElement(Apps, {
+        state,
+        now: NOW,
+        actions,
+        onBack: () => {},
+        onOpen: () => {},
+        onNew: () => {},
+        ...more,
+      }),
+    );
+
+  it("#6634: lists what was saved, the pinned first, each said with its bot and when it changed", async () => {
+    const onOpen = vi.fn();
+    await list(
+      withApps([
+        app("Old", { updatedAt: NOW - 3_600_000 }),
+        app("Draft", { saved: false }),
+        app("New"),
+        app("Reading", { botId: pip.id, pinnedAt: 5, proposed: 2 }),
+      ]),
+      { onOpen },
+    );
+    expect(rows().map((row) => modifierOf(row.props, "accessibilityLabel"))).toEqual([
+      `Reading, Pip · ${W.newDesign}`,
+      expect.stringMatching(/^New, Otto · /),
+      expect.stringMatching(/^Old, Otto · /),
+    ]);
+    act(() => rows()[0]!.props.onPress());
+    expect(onOpen).toHaveBeenCalledWith("Reading");
+  });
+
+  it("#6634: a row pins on one side, and deletes and renames on the other", async () => {
+    const kept = app("Workouts");
+    await list(withApps([kept]));
+    expect(swipes()).toEqual([
+      ["leading", W.pin],
+      ["trailing", W.delete, W.rename],
+    ]);
+    act(() =>
+      view.root
+        .findAll(ofType("Button"))
+        .find((b) => b.props.label === W.delete)!
+        .props.onPress(),
+    );
+    expect(actions.remove).toHaveBeenCalledWith(kept);
+  });
+
+  it("#6634: a phone that may only read has neither, one that may not manage only pins", async () => {
+    await list(withApps([app("Workouts")], { canManage: false }));
+    expect(swipes()).toEqual([["leading", W.pin]]);
+    await act(async () => view.unmount());
+    await list(withApps([app("Workouts")], { canManage: false, canOperate: false }));
+    expect(swipes()).toEqual([]);
+  });
+
+  it("#6634: says what an app is for while there is none, and offers Undo after a delete", async () => {
+    await list(withApps([]));
+    expect(byId("apps-empty")[0]!.props.description).toBe(W.empty);
+    await act(async () => view.unmount());
+    await list(withApps([]), { actions: { ...actions, deleted: app("Workouts") } });
+    expect(byId("apps-empty")).toEqual([]);
+    act(() => byId("app-undo")[0]!.props.onPress());
+    expect(actions.undo).toHaveBeenCalledOnce();
+  });
+});
+
+describe("an app's page", () => {
+  const page = (state: ClawtrateState) =>
+    draw(
+      state,
+      createElement(AppPage, {
+        state,
+        app: state.apps![0]!,
+        actions,
+        covered: false,
+        onBack: () => {},
+        backLabel: W.back,
+        onEdit: () => {},
+        onAccess: () => {},
+      }),
+    );
+  const menu = () =>
+    view.root
+      .findAll(ofType("ChatMenuButton"))
+      .flatMap((button) => button.props.menu.rows.map((row: { title: string }) => row.title));
+
+  it("#6634: its menu and Edit follow what the phone may do", async () => {
+    await page(withApps([app("Workouts")]));
+    expect(menu()).toEqual([W.pin, W.rename, W.who, W.delete]);
+    expect(byId("app-edit")).toHaveLength(1);
+    await act(async () => view.unmount());
+    await page(withApps([app("Workouts", { pinnedAt: 1 })], { canManage: false }));
+    expect(menu()).toEqual([W.unpin]);
+    await act(async () => view.unmount());
+    await page(withApps([app("Workouts")], { status: "disconnected" }));
+    expect(menu()).toEqual([]);
+    expect(byId("app-edit")).toEqual([]);
+    expect(view.root.findAll(ofType("AppFrame"))).toHaveLength(1);
+  });
+});
+
+describe("who can use an app", () => {
+  const access = async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "readApp" ? { access: [{ botId: pip.id, level: "read" }] } : undefined,
+    );
+    const state = withApps([app("Workouts")]);
+    await draw(state, createElement(AppAccess, { state, app: state.apps![0]!, onClose: () => {} }));
+  };
+  const picker = () => view.root.find(ofType("Picker"));
+
+  it("#6634: its own bot reads and changes it, and the others do what is chosen", async () => {
+    await access();
+    expect(view.root.find(ofType("LabeledContent")).props.label).toBe("Otto");
+    expect(picker().props).toMatchObject({ label: "Pip", selection: "read" });
+    await act(async () => picker().props.onSelectionChange("change"));
+    expect(send).toHaveBeenLastCalledWith({
+      type: "setAppAccess",
+      appId: "Workouts",
+      botId: pip.id,
+      level: "change",
+      stamp: { gatewayId: "garden", target: 2 },
+    });
+    expect(picker().props.selection).toBe("change");
+  });
+
+  it("#6634: a choice the engine refuses goes back to what it was, and says so", async () => {
+    await access();
+    send.mockRejectedValueOnce(new Error("no"));
+    await act(async () => picker().props.onSelectionChange("none"));
+    expect(picker().props.selection).toBe("read");
+    expect(alerts).toHaveLength(1);
+  });
+});
+
+it("#6634: every icon a bot can pick has its own symbol", () => {
+  expect(new Set(APP_ICONS.map((icon) => APP_SYMBOLS[icon])).size).toBe(APP_ICONS.length);
+});
+
+it("#6634: pinned apps keep the order they were pinned in, whatever changed since", () => {
+  const apps = [app("b", { pinnedAt: 2, updatedAt: NOW }), app("a", { pinnedAt: 1 }), app("c")];
+  expect(keptApps({ apps }).map(({ id }) => id)).toEqual(["a", "b", "c"]);
+  expect(keptApps({})).toEqual([]);
+  expect(appLine(app("x", { botId: "gone", proposed: 2 }), [otto], NOW, (text) => text)).toBe(
+    W.newDesign,
+  );
+});
