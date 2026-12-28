@@ -2036,7 +2036,6 @@ export function Composer({
   );
   /** A secret was asked for since the file picker was last opened: what it brings may be part of that. */
   const secretSincePick = useRef(false);
-  const pickerOpens = () => void (secretSincePick.current = secretNow.current !== null);
   useLayoutEffect(() => {
     secretNow.current = secret;
     if (secret !== null) secretSincePick.current = true;
@@ -3463,6 +3462,7 @@ export function Composer({
   if (batchRefusal && batchRefusal.limit !== fileLimit)
     setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
+  const pickerOpens = () => void (secretSincePick.current = secretNow.current !== null);
   const addFiles = useCallback(
     (list: FileList | File[], asked = false, insteadOf?: string) => {
       // Added while a secret is asked for (`asked`: since the picker opened), or typed: it may be part of that.
