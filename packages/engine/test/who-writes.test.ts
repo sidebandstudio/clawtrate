@@ -1117,6 +1117,9 @@ describe("#3617: a routine is the person's its words are from", () => {
         const said = who === "nobody" ? UNMARKED : routineOf(name);
         expect(await request(peer, "checkin.update", words), who).toMatchObject(said);
         expect(await request(peer, "checkin.run", { checkInId }), who).toMatchObject(said);
+        // #6571: nor what its runs are given to read.
+        const files = { checkInId, files: [] };
+        expect(await request(peer, "checkin.update", files), who).toMatchObject(said);
         // The words as they are, sent along with a new time, change nothing of them.
         const time = {
           checkInId,

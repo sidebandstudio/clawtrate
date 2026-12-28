@@ -422,15 +422,21 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
 export function copyFiles(db: DatabaseSync, event: StoredEvent): void {
   const copies = Array.isArray(event.payload.copies) ? (event.payload.copies as FileCopy[]) : [];
   // Only a handoff between two tasks of the same bot sets this, from its recorded binding.
+  const { copiedFromRoutine } = event.payload;
   const source =
     typeof event.payload.copiedFromTask === "string" ? event.payload.copiedFromTask : event.taskId;
+  // A routine's run is given the copies its routine keeps, which are in no task.
+  const held =
+    typeof copiedFromRoutine === "string"
+      ? { where: "check_in_files WHERE id = ? AND check_in_id = ?", of: copiedFromRoutine }
+      : { where: "files WHERE id = ? AND task_id = ?", of: source };
   for (const { id, from } of copies) {
     const made = db
       .prepare(
         `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
-         SELECT ?, ?, ?, name, type, size, hash, ? FROM files WHERE id = ? AND task_id = ?`,
+         SELECT ?, ?, ?, name, type, size, hash, ? FROM ${held.where}`,
       )
-      .run(id, event.taskId, String(event.payload.messageId), event.occurredAt, from, source);
+      .run(id, event.taskId, String(event.payload.messageId), event.occurredAt, from, held.of);
     if (made.changes !== 1) throw new Error(`${event.kind} copies no file`);
   }
 }

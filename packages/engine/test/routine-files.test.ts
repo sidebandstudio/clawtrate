@@ -1,0 +1,386 @@
+// The files a routine keeps (#6571), on a whole engine with scripted agents: the exact copy the
+// person confirmed goes with each run and on to another bot, across a restart, and one that is gone
+// stops the routine until it is chosen again.
+import {
+  type AgentAdapter,
+  type OpenSessionInput,
+  ScriptedAgent,
+  type TurnInput,
+} from "@clawtrate/agents";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { namedFiles } from "../src/checkins/files.ts";
+import { startEngine, type CheckIn, type CheckInRun } from "../src/index.ts";
+import { ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
+import type { FilesForRoutine } from "../src/wire/frames.ts";
+import { BEFORE_ROUTINE_FILES } from "./helpers.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+keepFolderHelper();
+
+const HOUR = 60 * 60_000;
+const NAME = "Delivery.xlsx";
+const FIRST = "first sheet, 290 in all";
+const SECOND = "second sheet, 250 in all";
+const HOURLY = { kind: "every", ms: HOUR, anchor: 0 };
+const TEXT = `Ask Fern to count ${NAME} and report the total.`;
+const MISSING = `${NAME} is missing. Choose it again.`;
+
+let ids = 0;
+async function ask(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
+  const id = `r-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.id === id && (frame.t === "result" || frame.t === "answer")) return frame;
+  }
+}
+async function done(...asked: Parameters<typeof ask>): Promise<Frame> {
+  const frame = await ask(...asked);
+  expect(frame.ok, `${asked[2]}: ${JSON.stringify(frame)}`).toBe(true);
+  return frame;
+}
+const read = async <T>(peer: Peer, kind: string, payload: Frame): Promise<T> =>
+  (await done(peer, "read", kind, payload)).value as T;
+
+/** An agent that keeps each turn and session it is given; with `hold`, no turn ends. */
+function agent(hold = false) {
+  const turns: TurnInput[] = [];
+  const opened: OpenSessionInput[] = [];
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    async openSession(input) {
+      opened.push(input);
+      const say = { type: "say" as const, pieces: ["Got it."] };
+      const session = await new ScriptedAgent({
+        turns: Array.from({ length: 9 }, () =>
+          hold ? [{ type: "pause" as const, ms: 1 }, say] : [say],
+        ),
+        clock: { sleep: () => new Promise(() => {}) },
+      }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn: (turn) => (turns.push(turn), session.startTurn(turn)),
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  return { adapter, turns, opened };
+}
+
+/** Nova with two chats that each hold a different file of one name, and Fern, on one engine. */
+async function twoChats() {
+  const root = realpathSync.native(tempDir("engine-routine-files-"));
+  const home = join(root, "home");
+  // A folder of the person's no bot was given, with a file of that name too.
+  mkdirSync(join(root, "elsewhere"));
+  const other = join(root, "elsewhere", NAME);
+  writeFileSync(other, "not this one");
+  const before = statSync(other, { bigint: true });
+  const untouched = () => {
+    const now = statSync(other, { bigint: true });
+    expect([now.mtimeNs, now.ctimeNs, now.atimeNs]).toEqual([
+      before.mtimeNs,
+      before.ctimeNs,
+      before.atimeNs,
+    ]);
+  };
+  const clock = manualClock();
+  const start = async (hold = false) => {
+    const nova = agent(hold);
+    const fern = agent();
+    const started = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map([
+        ["codex", nova.adapter],
+        ["claude", fern.adapter],
+      ]),
+      env: {},
+      clock,
+    });
+    onTestFinished(() => started.close());
+    return { started, peer: await owner(started.port), nova, fern };
+  };
+  const first = await start();
+  const { peer, nova } = first;
+  const bot = async (name: string, kind: string) => {
+    const made = await done(peer, "command", "bot.create", {
+      ...{ name, job: "", agent: kind, permissions: "full" },
+    });
+    return (made.made as string[])[0]!;
+  };
+  const novaId = await bot("Nova", "codex");
+  const fernId = await bot("Fern", "claude");
+  await vi.waitFor(async () => {
+    const made = await ask(peer, "command", "task.create", { botId: fernId });
+    expect(made.ok).toBe(true);
+  });
+  const put = async (taskId: string, text: string, to = peer, name = NAME) => {
+    const bytes = Buffer.from(text);
+    const begun = await done(to, "call", "file.put.begin", { taskId, name, size: bytes.length });
+    const { uploadId } = begun.value as Frame;
+    const piece = { uploadId, offset: 0, bytes: bytes.toString("base64") };
+    await done(to, "call", "file.put.piece", piece);
+    const ended = await done(to, "call", "file.put.end", { uploadId });
+    return String((ended.value as Frame).fileId);
+  };
+  const chat = async (text: string) => {
+    let taskId = "";
+    await vi.waitFor(async () => {
+      const made = await ask(peer, "command", "task.create", { botId: novaId });
+      expect(made.ok).toBe(true);
+      taskId = (made.made as string[])[0]!;
+    });
+    const fileId = await put(taskId, text);
+    const before = nova.turns.length;
+    await done(peer, "command", "message.send", { taskId, text: "Here.", files: [fileId] });
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(before + 1));
+    return { taskId, fileId };
+  };
+  const a = await chat(FIRST);
+  const b = await chat(SECOND);
+  const stored = (text: string) =>
+    join(home, "files", createHash("sha256").update(text).digest("hex"));
+  return { home, clock, start, first, novaId, a, b, put, stored, untouched };
+}
+
+const create = async (peer: Peer, payload: Frame) =>
+  (
+    (
+      await done(peer, "command", "checkin.create", {
+        ...{ name: "Daily stock", text: TEXT, schedule: HOURLY, target: "new-task" },
+        ...payload,
+      })
+    ).made as string[]
+  )[0]!;
+const routine = (peer: Peer, checkInId: string) =>
+  read<CheckIn>(peer, "checkin.get", { checkInId });
+const runs = async (peer: Peer, checkInId: string) =>
+  (await read<{ runs: CheckInRun[] }>(peer, "checkin.runs", { checkInId })).runs;
+const given = (turn: TurnInput) =>
+  (turn.files ?? []).map((file) => [file.name, readFileSync(file.path, "utf8")]);
+
+/** The tools the agent was given in the session. */
+async function toolsOf({ toolServer }: OpenSessionInput) {
+  const mcp = new Client({ name: "test", version: "1" });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(toolServer!.url), {
+      requestInit: { headers: { Authorization: `Bearer ${toolServer!.bearerToken}` } },
+    }),
+  );
+  onTestFinished(() => mcp.close());
+  return mcp;
+}
+
+describe("a routine's own files", () => {
+  it("#6571: a run after a restart, and the bot it asks, get the copy chosen in that chat", async () => {
+    const e = await twoChats();
+    const { peer } = e.first;
+    const found = await read<FilesForRoutine>(peer, "checkin.files", {
+      ...{ taskId: e.a.taskId, text: TEXT },
+    });
+    expect(found).toMatchObject({ uses: [{ id: e.a.fileId, name: NAME }], choose: [] });
+    const id = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    expect(await routine(peer, id)).toMatchObject({ files: [{ name: NAME, size: FIRST.length }] });
+    // The routine keeps its copy whatever becomes of the chat.
+    await done(peer, "command", "task.delete", { taskId: e.a.taskId });
+    await e.first.started.close();
+
+    const { peer: again, nova, fern } = await e.start(true);
+    e.clock.advance(HOUR);
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(1));
+    expect(given(nova.turns[0]!)).toEqual([[NAME, FIRST]]);
+
+    const mcp = await toolsOf(nova.opened[0]!);
+    const path = nova.turns[0]!.files![0]!.path;
+    const sent = await mcp.callTool({
+      name: "message_bot",
+      arguments: { bot: "Fern", message: "Count these.", files: [path] },
+    });
+    expect(sent.isError, JSON.stringify(sent)).not.toBe(true);
+    await vi.waitFor(() => expect(fern.turns).toHaveLength(1));
+    expect(given(fern.turns[0]!)).toEqual([[NAME, FIRST]]);
+    expect((await runs(again, id)).map(({ status }) => status)).toEqual(["sent"]);
+    e.untouched();
+  });
+
+  it("#6571: a missing file stops the routine once, by name, until another copy is chosen", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const id = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    const kept = (await routine(peer, id)).files![0]!.id;
+    const turns = nova.turns.length;
+    rmSync(e.stored(FIRST));
+
+    e.clock.advance(HOUR);
+    await vi.waitFor(async () => expect(await runs(peer, id)).toHaveLength(1));
+    expect((await runs(peer, id))[0]).toMatchObject({
+      ...{ status: "failed", reason: MISSING, taskId: null, turnId: null },
+    });
+    // The times after it pass without another prompt, and Run now says the same.
+    e.clock.advance(HOUR);
+    await vi.waitFor(async () => expect((await routine(peer, id)).nextRunAt).toBe(3 * HOUR));
+    expect(await runs(peer, id)).toHaveLength(1);
+    expect(await ask(peer, "command", "checkin.run", { checkInId: id })).toMatchObject({
+      ...{ ok: false, reason: MISSING },
+    });
+    expect(await routine(peer, id)).toMatchObject({ enabled: true, files: [{ lost: true }] });
+    expect(nova.turns).toHaveLength(turns);
+
+    // Its other words can change; the file stays missing, never its namesake in the other chat.
+    await done(peer, "command", "checkin.update", { checkInId: id, name: "Stock" });
+    expect((await routine(peer, id)).files).toMatchObject([{ id: kept, lost: true }]);
+
+    const fileId = await e.put(e.b.taskId, "third sheet");
+    await done(peer, "command", "checkin.update", { checkInId: id, files: [fileId] });
+    const files = (await routine(peer, id)).files!;
+    expect(files).toEqual([
+      { ...files[0], name: NAME, size: "third sheet".length, id: expect.not.stringMatching(kept) },
+    ]);
+    expect(files[0]).not.toHaveProperty("lost");
+    // At its next time, not at once.
+    expect(nova.turns).toHaveLength(turns);
+    e.clock.advance(HOUR);
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
+    expect(given(nova.turns.at(-1)!)).toEqual([[NAME, "third sheet"]]);
+    e.untouched();
+  });
+
+  it("#6571: Run now finds a file gone and names it, and the next time says nothing more", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const id = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    const turns = nova.turns.length;
+    rmSync(e.stored(FIRST));
+    expect(await ask(peer, "command", "checkin.run", { checkInId: id })).toMatchObject({
+      ...{ ok: false, reason: MISSING },
+    });
+    e.clock.advance(HOUR);
+    await vi.waitFor(async () => expect((await routine(peer, id)).nextRunAt).toBe(2 * HOUR));
+    expect(await runs(peer, id)).toEqual([]);
+    expect(nova.turns).toHaveLength(turns);
+  });
+
+  it("#6571: two files of one name in a chat are the person's to tell apart", async () => {
+    const e = await twoChats();
+    const { peer } = e.first;
+    const newer = await e.put(e.a.taskId, SECOND);
+    await done(peer, "command", "message.send", {
+      ...{ taskId: e.a.taskId, text: "And this.", files: [newer] },
+    });
+    const found = await read<FilesForRoutine>(peer, "checkin.files", {
+      ...{ taskId: e.a.taskId, text: TEXT },
+    });
+    expect(found).toMatchObject({
+      uses: [],
+      choose: [{ name: NAME, files: [{ id: newer }, { id: e.a.fileId }] }],
+    });
+  });
+
+  it("#6571: a routine its bot makes keeps the file its words name, and asks which of two", async () => {
+    const e = await twoChats();
+    await e.first.started.close();
+    const { peer, nova } = await e.start(true);
+    const { taskId } = e.a;
+    await done(peer, "command", "message.send", { taskId, text: "Do that every day." });
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(1));
+    const mcp = await toolsOf(nova.opened[0]!);
+    const schedule = async (files?: string[]) => {
+      const result = await mcp.callTool({
+        name: "schedule_check_in",
+        arguments: {
+          text: TEXT,
+          every_minutes: 60,
+          new_task_each_time: true,
+          ...(files && { files }),
+        },
+      });
+      return { error: result.isError === true, text: JSON.stringify(result.content) };
+    };
+    expect(await schedule([e.b.fileId])).toMatchObject({ error: true });
+    expect(await schedule()).toMatchObject({ error: false });
+    const all = async () =>
+      (await read<{ checkIns: { id: string }[] }>(peer, "checkins.list", { botId: e.novaId }))
+        .checkIns;
+    const [made] = await all();
+    expect((await routine(peer, made!.id)).files).toMatchObject([{ from: e.a.fileId, name: NAME }]);
+
+    // Another of that name comes into the chat: the bot is told to ask, and nothing is made.
+    const newer = await e.put(taskId, SECOND, peer);
+    await done(peer, "command", "message.send", { taskId, text: "And this.", files: [newer] });
+    const unsure = await schedule();
+    expect(unsure.error).toBe(true);
+    for (const said of [newer, e.a.fileId, "Ask the person which one"])
+      expect(unsure.text).toContain(said);
+    expect(await all()).toHaveLength(1);
+    expect(await schedule([newer])).toMatchObject({ error: false });
+    const second = (await all()).find(({ id }) => id !== made!.id)!;
+    expect((await routine(peer, second.id)).files).toMatchObject([{ from: newer }]);
+  });
+
+  it("#6571: a copy of a routine, also one just deleted, keeps the same bytes", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const id = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    const [kept] = (await routine(peer, id)).files!;
+    expect(kept).toMatchObject({ from: e.a.fileId });
+    await done(peer, "command", "checkin.remove", { checkInId: id });
+    const copy = await create(peer, { botId: e.novaId, files: [kept!.id] });
+    const turns = nova.turns.length;
+    e.clock.advance(HOUR);
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
+    expect(given(nova.turns.at(-1)!)).toEqual([[NAME, FIRST]]);
+    expect((await routine(peer, copy)).files).toMatchObject([{ from: kept!.id }]);
+  });
+
+  it("#6571: a routine from before is the same after the upgrade, with no files", async () => {
+    const e = await twoChats();
+    const id = await create(e.first.peer, { botId: e.novaId });
+    const before = await routine(e.first.peer, id);
+    await e.first.started.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    db.exec(BEFORE_ROUTINE_FILES);
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(
+      String(ROUTINE_FILES_MIGRATION - 1),
+    );
+    db.close();
+    const { peer } = await e.start();
+    expect(await routine(peer, id)).toEqual(before);
+    expect(before).not.toHaveProperty("files");
+  });
+
+  it("#6571: a routine takes only files of its bot's own chats, and none without them runs as before", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const turns = nova.turns.length;
+    const refused = await ask(peer, "command", "checkin.create", {
+      ...{ botId: e.novaId, name: "Stock", text: TEXT, schedule: HOURLY },
+      files: [join(e.home, "..", "elsewhere", NAME)],
+    });
+    expect(refused).toMatchObject({ ok: false, reason: "That file is not in this task." });
+    const id = await create(peer, { botId: e.novaId, target: "one-task" });
+    expect(await routine(peer, id)).not.toHaveProperty("files");
+    e.clock.advance(HOUR);
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
+    expect(nova.turns.at(-1)!.files ?? []).toEqual([]);
+  });
+});
+
+it("#6571: a file is named by its whole name alone, the longer of two first", () => {
+  const files = [{ name: "plan.pdf" }, { name: "Old plan.pdf" }, { name: "sum.xlsx" }];
+  const uses = (text: string) => namedFiles(text, files).uses.map(({ name }) => name);
+  expect(uses("Read Old plan.pdf.")).toEqual(["Old plan.pdf"]);
+  expect(uses('Use "SUM.XLSX", then plan.pdf')).toEqual(["sum.xlsx", "plan.pdf"]);
+  expect(uses("my-plan.pdf, plan.pdf.bak, docs/plan.pdf and the plan")).toEqual([]);
+});

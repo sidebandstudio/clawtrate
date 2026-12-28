@@ -809,6 +809,41 @@ export interface HandedFile {
   document?: TaskDocument;
 }
 
+/** A file a routine keeps, given to each of its runs. */
+export interface RoutineFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Its bytes are gone: the routine doesn't run until it is chosen again or removed. */
+  lost?: true;
+  /** The file it was copied from, as `checkin.create` or `checkin.update` named it. */
+  from?: string;
+}
+
+/** A file of a chat, as `checkin.files` offers it to a routine. The id is of those exact bytes. */
+export interface ChatFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** When it came into the chat, in milliseconds since the epoch. */
+  at: number;
+  by: "person" | "bot";
+}
+
+/** `checkin.files` gives at most this many files of one name, the newest. */
+export const SAME_NAME_MAX = 20;
+
+/**
+ * What `checkin.files` answers of a chat and a routine's words: the files the words name, `uses`,
+ * and those they can't tell apart, `choose`: the files of one name that differ.
+ */
+export interface FilesForRoutine {
+  uses: ChatFile[];
+  choose: { name: string; files: ChatFile[] }[];
+}
+
 /** `task.exchange` answers at most this many messages a page, and this many when none is asked. */
 export const EXCHANGE_PAGE = 50;
 /**
@@ -4795,6 +4830,12 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take `files`, the ids of the files each run is given,
+       * and `checkin.files` says which a chat has. An engine without it ignores them, so an app
+       * offers a routine's files only after this.
+       */
+      routineFiles?: true;
       /**
        * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
        * were pressed on, and write its receipt on its line or refuse whole. An engine without it

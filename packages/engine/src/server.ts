@@ -379,6 +379,8 @@ export interface EngineServerOptions {
   /** Gives every scope; at least `MIN_SECRET_CHARS` long. Never logged, never sent. */
   ownerSecret: string;
   host?: string;
+  /** The ids of a routine's files whose bytes are gone, of those not known to be; none without it. */
+  lostFiles?: (checkInId: string) => string[];
   /** The engine's own key: `/key` answers with it, and every `welcome` names it. */
   key?: EngineKey;
   /** 0, the default, lets the system pick. */
@@ -2543,6 +2545,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
       const from = fromOf(scopes, deviceId);
+      // Run now never starts without a file of the routine: one gone is found and named first.
+      const lost =
+        kind === "checkin.run" ? (options.lostFiles?.(String(payload.checkInId)) ?? []) : [];
+      if (lost.length > 0)
+        record.commit({
+          id: `${REPORT_ID_PREFIX}checkin-lost:${randomUUID()}`,
+          kind: "checkin.lost",
+          payload: { checkInId: payload.checkInId, lost },
+          at: clock.now(),
+        });
       const { committed, receipt, events } = record.commit({
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
@@ -3659,6 +3671,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      routineFiles: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,

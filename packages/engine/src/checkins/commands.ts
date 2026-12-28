@@ -11,10 +11,19 @@ import {
 } from "../turns/commands.ts";
 import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
-import { isOffered, NOT_OFFERED_LINE, PLAN_SKIPPED, type ChatService } from "../wire/frames.ts";
+import {
+  isOffered,
+  MAX_MESSAGE_FILES,
+  NOT_OFFERED_LINE,
+  PLAN_SKIPPED,
+  type ChatService,
+  type RoutineFile,
+} from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { chosenFiles, lostLine, sameFiles } from "./files.ts";
 import { reworded } from "./words.ts";
 import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
+import { nameRefusal } from "../tools/put.ts";
 import type {
   Command,
   Decider,
@@ -191,7 +200,8 @@ const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
  * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
  * limit. `out`: its bot's plan, used up at `at`, when the run came due. `ends`: the turn that only
  * waits for an answer, which gives way to this run where it is the last run's and waits for no approval.
- * `asleep`: the computer slept when a missed run was due.
+ * `asleep`: the computer slept when a missed run was due. `lost`: its files found gone just now,
+ * which keep it from starting.
  */
 function run(
   state: StateView,
@@ -206,6 +216,7 @@ function run(
   out?: { plan: PlanOut; at: number },
   ends?: string,
   asleep = false,
+  lost: readonly RoutineFile[] = [],
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -274,7 +285,8 @@ function run(
     ready(state, checkIn.botId) &&
     unrunnable === undefined &&
     pastLimit === undefined &&
-    out === undefined;
+    out === undefined &&
+    lost.length === 0;
   if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
     // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
     // It comes first, so nothing of it counts as missed either.
@@ -337,6 +349,11 @@ function run(
         kind: "routine-plan-out",
         plan,
       });
+  } else if (lost.length > 0) {
+    // Nothing is made for it, and no other file of that name is taken. Until it is chosen again
+    // the times it comes due pass without a word (`checkin.fire`): this is the one time it is said.
+    status = "failed";
+    reason = lostLine(lost);
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -346,6 +363,10 @@ function run(
       checkInId: checkIn.id,
       ...from,
       ...(speaker && { speaker }),
+      ...(checkIn.files && {
+        files: checkIn.files.map((file) => ({ ...file, from: file.id })),
+        copiedFromRoutine: checkIn.id,
+      }),
       botId: checkIn.botId,
     });
     events.push(...sent.events);
@@ -373,7 +394,8 @@ function run(
   };
   // The tools end that turn's question calls on it (`tools/server.ts`).
   const gaveWay = givesWay && status === "sent" ? { ends } : {};
-  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay };
+  const gone = status === "failed" && lost.length > 0 ? { lost: lost.map((file) => file.id) } : {};
+  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay, ...gone };
   events.push({ kind: "checkin.ran", payload });
   return { events, effects };
 }
@@ -527,6 +549,10 @@ function firstRun(schedule: Schedule, at: number): number | string {
   return nextRun(schedule, at) ?? "That time has passed.";
 }
 
+/** Those of the routine's files that `ids`, the engine's own, say are gone. */
+const foundLost = (checkIn: CheckIn | undefined, ids: unknown): RoutineFile[] =>
+  Array.isArray(ids) ? (checkIn?.files?.filter(({ id }) => ids.includes(id)) ?? []) : [];
+
 function checkInOf(state: StateView, command: Command): CheckIn | undefined {
   const id = text(command.payload, "checkInId");
   return id === undefined ? undefined : state.checkIn(id);
@@ -570,6 +596,21 @@ const afterFiring = (checkIn: CheckIn, at: number): number | null =>
 const MADE_BY_REFUSED = "Who made a routine is not given: the engine sets it.";
 /** Why a client's `checkin.create` that names a source is refused: only the import gives one. */
 const SOURCE_REFUSED = "A routine's source is the import's to give, not a client's.";
+
+/** The files of a routine that came here without their bytes, from a move, to be chosen again. */
+const lostFilesOf = (given: unknown, newId: () => string): RoutineFile[] =>
+  (Array.isArray(given) ? given.slice(0, MAX_MESSAGE_FILES) : []).flatMap((file) =>
+    isObject(file) && nameRefusal(file.name) === undefined
+      ? [
+          {
+            id: newId(),
+            name: file.name as string,
+            type: typeof file.type === "string" ? file.type : "application/octet-stream",
+            size: Number.isSafeInteger(file.size) ? (file.size as number) : 0,
+          },
+        ]
+      : [],
+  );
 
 /**
  * A check-in from a command's payload, made by `by`; one with a `source` is the import's. Only the
@@ -622,7 +663,21 @@ export function createCheckIn(
     sourceId,
     ...(chat === null ? {} : { taskId: chat }),
   };
-  return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
+  // After the routine's own id, which is the first a create makes.
+  const files =
+    payload.files === undefined
+      ? undefined
+      : chosenFiles(state, botId, payload.files, newId, { from: command.from });
+  if (files !== undefined && "refused" in files) return files;
+  const lostFiles = imported ? lostFilesOf(payload.lostFiles, newId) : [];
+  const kept = {
+    ...(files !== undefined && files.files.length > 0 && { files: files.files }),
+    ...(lostFiles.length > 0 && { lostFiles }),
+  };
+  return {
+    events: [{ kind: "checkin.created", payload: { checkIn, ...kept } }, ...(files?.drops ?? [])],
+    effects: [],
+  };
 }
 
 /** The check-in commands. */
@@ -674,8 +729,18 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       }
     }
     const given = { ...fieldsGiven, ...brief };
-    if (Object.keys(given).length === 0) return NOTHING;
-    const fields: Payload = { ...given, changeId: newId() };
+    const changeId = newId();
+    const chosen =
+      command.payload.files === undefined
+        ? undefined
+        : chosenFiles(state, checkIn.botId, command.payload.files, newId, {
+            from: command.from,
+            current: checkIn.files,
+          });
+    if (chosen !== undefined && "refused" in chosen) return chosen;
+    const files = chosen && !sameFiles(checkIn.files, chosen.files) ? chosen : undefined;
+    if (Object.keys(given).length === 0 && files === undefined) return NOTHING;
+    const fields: Payload = { ...given, changeId };
     if (fieldsGiven.schedule !== undefined && checkIn.enabled) {
       const next = firstRun(fieldsGiven.schedule, command.at);
       if (typeof next === "string") return { refused: next };
@@ -692,12 +757,28 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (receipt !== undefined && "refused" in receipt) return receipt;
     const words = reworded(checkIn, given as Payload);
     const event = changed(checkIn, fields);
+    if (files !== undefined) event.payload.files = files.files;
     if (words.length > 0) {
       const rest = !(words.includes("name") && words.includes("text"));
       const named = words.join() === "name";
       event.payload.speaker = { ...SENDER, ...(rest && { rest }), ...(named && { named }) };
     }
-    return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };
+    return {
+      events: [event, ...(receipt ? [receipt.event] : []), ...(files?.drops ?? [])],
+      effects: [],
+    };
+  },
+
+  /**
+   * The engine's, before Run now: the files of the routine whose bytes it found gone. Run now is
+   * refused with their names, and no time it comes due says them again.
+   */
+  "checkin.lost"(state, command) {
+    const checkIn = checkInOf(state, command);
+    const lost = foundLost(checkIn, command.payload.lost).map((file) => file.id);
+    if (checkIn === undefined || lost.length === 0) return NOTHING;
+    const event = changed(checkIn, {});
+    return { events: [{ ...event, payload: { ...event.payload, lost } }], effects: [] };
   },
 
   /**
@@ -822,6 +903,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
     const unrunnable = whyNotRun(state, checkIn);
     if (unrunnable !== undefined) return { refused: unrunnable };
+    const lost = checkIn.files?.filter((file) => file.lost) ?? [];
+    if (lost.length > 0) return { refused: lostLine(lost) };
     // A person's Run now is new work: refused at the bot's weekly limit, as their message is.
     const pastWeek = personPastWeek(state, state.bot(checkIn.botId)!, command);
     if (pastWeek !== undefined) return pastWeek;
@@ -830,8 +913,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
 
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
-   * connected, or when `two` computers have connected on its join, and `ends`, the last run's turn
-   * when that only waits for an answer. Its command id is made from the
+   * connected, or when `two` computers have connected on its join, `ends`, the last run's turn
+   * when that only waits for an answer, and `lost`, its files whose bytes were found gone. Its command id is made from the
    * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
    * nothing.
    */
@@ -849,6 +932,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
+    // A file of it is gone and that was said: its times pass until the person chooses it again.
+    if (checkIn.files?.some((file) => file.lost)) {
+      const passed = next === null ? { nextRunAt: null, enabled: false } : { nextRunAt: next };
+      return { events: [changed(checkIn, passed)], effects: [] };
+    }
+    const lost = foundLost(checkIn, command.payload.lost);
     const machine = text(command.payload, "away");
     const away =
       machine &&
@@ -864,7 +953,10 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
     const asleep = command.payload.asleep === true;
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends, asleep);
+    return run(
+      ...([state, checkIn, slot, due, newId, next, tooSoon] as const),
+      ...([away, pastLimit, out, ends, asleep, lost] as const),
+    );
   },
 
   /**

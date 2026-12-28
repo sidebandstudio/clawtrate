@@ -13,6 +13,7 @@ import {
   type Routine,
   type RoutineFields,
   type RoutineWrite,
+  type Task,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
@@ -49,6 +50,8 @@ import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
+import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
+import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -122,6 +125,7 @@ function Field({
 export function Editor({
   state,
   target,
+  openChat = null,
   onClose,
   onSaved,
   onDetails,
@@ -129,6 +133,8 @@ export function Editor({
 }: {
   state: ClawtrateState;
   target: EditorTarget;
+  /** The chat open beside Routines, whose files the instructions may name. */
+  openChat?: Task | null;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
   /**
@@ -230,9 +236,33 @@ export function Editor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
+  // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
+  const chat =
+    openChat?.botId === draft.botId && !openChat.channel
+      ? openChat
+      : state.tasksByBot[draft.botId]?.find((each) => each.isMain === true);
+  const canFile = admin && connection.routineFiles === true && !theirs;
+  const fileChat = canFile ? (chat?.key ?? null) : null;
+  const named = useNamedFiles(
+    // An instruction left as it was adds nothing to a routine that is already made.
+    mode.mode === "new" || draft.text !== original?.text ? fileChat : null,
+    draft.text,
+    stamp,
+  );
+  const files = draftFiles(draft, named.found);
+  const filesShown = JSON.stringify([files, named.failed]);
+  // Save pressed before the chat was looked at: with nothing new found it goes on, else the person
+  // sees the files first.
+  const [pressed, setPressed] = useState<{ shown: string } | "look" | null>(null);
+  const [adding, setAdding] = useState(false);
+  const problemsAt = (at: number, asNew: boolean): Problems => {
+    const file = filesProblem(files, asNew);
+    return { ...problems(draft, at), ...(file === undefined ? {} : { files: file }) };
+  };
+  const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, mode.mode === "new");
+  const filesError = errors.files ?? (pressed === "look" ? ROUTINE_FILES.look : undefined);
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
@@ -278,7 +308,7 @@ export function Editor({
     });
   };
   const focusError = (found: Problems) => {
-    const first = (["name", "text", "when", "cron"] as const).find((each) => found[each]);
+    const first = (["name", "text", "files", "when", "cron"] as const).find((each) => found[each]);
     if (!first) return;
     if (first === "cron")
       bodyRef.current
@@ -291,12 +321,14 @@ export function Editor({
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt);
+    setPressed(null);
+    const found = problemsAt(submittedAt, asNew);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;
     }
     const fields = fieldsOfDraft(draft);
+    if (files.files.length > 0) fields.files = files.files;
     if (original && against && (against.payload !== "agentTurn" || against.textCut))
       fields.text = original.text;
     setAccepted(against);
@@ -366,6 +398,17 @@ export function Editor({
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
       .finally(() => clearTimeout(timer));
   };
+
+  useEffect(() => {
+    if (pressed === null || pressed === "look" || !named.settled) return;
+    if (pressed.shown === filesShown) submit();
+    else {
+      setPressed("look");
+      focusField("files");
+    }
+    // `submit` is made each render, and reads this one's draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pressed, named.settled, filesShown]);
 
   /** Reads only: does the gateway show what this save asked for? */
   const check = async () => {
@@ -894,7 +937,7 @@ export function Editor({
                   className="input"
                   id="e-name"
                   data-field="name"
-                  data-b-focus={theirs ? undefined : ""}
+                  data-b-focus={theirs || files.files.some((each) => each.lost) ? undefined : ""}
                   maxLength={MAX_NAME_CHARS}
                   autoComplete="off"
                   placeholder="Morning briefing"
@@ -948,6 +991,22 @@ export function Editor({
                 </p>
               )}
             </Field>
+            {(fileChat !== null || files.files.length > 0) && (
+              <Files
+                draft={draft}
+                found={named.found}
+                failed={named.failed}
+                chat={fileChat}
+                chatName={chat?.isMain === true ? null : (chat?.title ?? null)}
+                botName={botName}
+                now={now}
+                stamp={stamp}
+                readOnly={!canFile}
+                error={filesError}
+                onDraft={setDraft}
+                onAdding={setAdding}
+              />
+            )}
             <div className="r-timing">
               {when}
               {!draft.locked && tzField}
@@ -1013,8 +1072,8 @@ export function Editor({
                   type="button"
                   className="button r-primary"
                   data-variant="primary"
-                  disabled={saving}
-                  onClick={() => submit()}
+                  disabled={saving || adding}
+                  onClick={() => (named.settled ? submit() : setPressed({ shown: filesShown }))}
                 >
                   {saving ? "Saving…" : mode.mode === "new" ? "Create routine" : "Save changes"}
                 </button>

@@ -163,6 +163,7 @@ import {
   type ArchiveResult,
 } from "./task-actions.ts";
 import {
+  MAX_FILE_NAME_CHARS,
   MAX_FILES_READ_PER_RUN,
   MAX_ID_CHARS,
   MAX_MESSAGE_LINE_CHARS,
@@ -222,6 +223,7 @@ import type { SetupOffer } from "./setup.ts";
 import {
   BRIEF_READS,
   MAX_DRAFT_KEY_CHARS,
+  MAX_ROUTINE_FILES,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
   type BriefDelivery,
@@ -235,6 +237,8 @@ import {
   type NewRoutine,
   type Routine,
   type RoutineFields,
+  type RoutineFile,
+  type RoutineFilesNamed,
   type RoutineRevision,
   type RoutineRemove,
   type RoutineKeep,
@@ -1010,6 +1014,10 @@ export type BridgeCommand =
    * by the draft's key, against `input`. Refused when any other gateway answers.
    */
   | { type: "checkRoutineCreate"; key: string; input: RoutineFields; stamp: GatewayStamp }
+  /** The files of the chat `key` that a routine's instruction names, before it is saved; reads only. */
+  | { type: "readRoutineFiles"; key: string; text: string; stamp: GatewayStamp }
+  /** A file the host holds, sent up for a routine: the save that names it keeps it. */
+  | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
   | {
       type: "checkRoutineUpdate";
@@ -2282,6 +2290,8 @@ export type BridgeResultByType = {
   readRoutineCreate: string | null;
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
+  readRoutineFiles: RoutineFilesNamed;
+  addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: Routine | null;
   updateRoutine: RoutineWrite;
@@ -4130,7 +4140,26 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
     schedule: routineSchedule(value.schedule),
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
+    ...(value.files === undefined ? {} : { files: routineFiles(value.files) }),
   };
+}
+
+function routineFiles(value: unknown): RoutineFile[] {
+  if (!Array.isArray(value) || value.length > MAX_ROUTINE_FILES)
+    throw new Error("invalid routine files");
+  return value.map((each) => {
+    const file = record(each, "routine file");
+    if (typeof file.size !== "number" || !Number.isFinite(file.size) || file.size < 0)
+      throw new Error("invalid file size");
+    return {
+      id: id(file.id, "file id"),
+      name: shortText(file.name, MAX_FILE_NAME_CHARS, "file name"),
+      type: shortText(file.type, MAX_FILE_NAME_CHARS, "file type"),
+      size: file.size,
+      ...(file.lost === true ? { lost: true as const } : {}),
+      ...(file.from === undefined ? {} : { from: id(file.from, "file id") }),
+    };
+  });
 }
 
 function shortText(value: unknown, max: number, what: string): string {
@@ -4315,6 +4344,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "checkRoutineCreate",
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
         input: routineFields(record(command.input, "routine")),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readRoutineFiles":
+      return {
+        type: "readRoutineFiles",
+        key: sessionKey(command.key),
+        text: shortText(command.text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "addRoutineFile":
+      return {
+        type: "addRoutineFile",
+        key: sessionKey(command.key),
+        attachmentId: id(command.attachmentId, "attachment id"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "checkRoutineUpdate":

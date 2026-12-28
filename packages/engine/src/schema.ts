@@ -69,6 +69,8 @@ export const RUN_REPORT_MIGRATION = 125;
 export const TEAM_ROUTINE_MIGRATION = 126;
 /** Look up an original team chat after its chat row has gone. */
 export const TEAM_CHAT_RECEIPT_MIGRATION = 127;
+/** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
+export const ROUTINE_FILES_MIGRATION = 128;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2588,6 +2590,27 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     sql: `
       CREATE INDEX receipts_by_team_chat ON receipts (json_extract(made_json, '$[0]'))
       WHERE kind = 'botTeam.chat' AND status = 'accepted';
+    `,
+  },
+  {
+    version: ROUTINE_FILES_MIGRATION,
+    // The files each run of a routine is given, by the hash of their bytes: they stay when the chat
+    // they came from is deleted. `lost_at`: when their bytes were found gone. `from_id`: the file
+    // each was copied from, null for one that came with its routine. No routine from before has one.
+    sql: `
+      CREATE TABLE check_in_files (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        lost_at INTEGER,
+        from_id TEXT
+      );
+      CREATE INDEX check_in_files_by_check_in ON check_in_files (check_in_id, ordinal);
+      CREATE INDEX check_in_files_by_hash ON check_in_files (hash);
     `,
   },
 ];

@@ -2282,7 +2282,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const carry = async (turn: Running, held: Held, message: Message) => {
     if (files === undefined || message.files.length === 0) return [];
     // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
-    if (message.fromBot !== null) throw new LineError(NO_FILES_THERE);
+    if (message.fromBot !== null && message.checkInId === null) throw new LineError(NO_FILES_THERE);
     const moved = (turn.carrying = new AbortController());
     try {
       const ids = message.files.map((file) => file.id);

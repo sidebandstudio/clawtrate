@@ -50,6 +50,7 @@ import {
   taskFileReaders,
 } from "./bots/work.ts";
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
+import { newlyLost } from "./checkins/files.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import type { WaitForYes } from "./devices/devices.ts";
 import type { TerminalWay } from "./devices/mark.ts";
@@ -868,6 +869,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
+    const lostFiles = (checkInId: string) =>
+      newlyLost(
+        held.view((state) => state.keptFiles(checkInId)),
+        files.path,
+      );
     accounts = googleAccounts(record, options.google);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
@@ -1070,6 +1076,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       !tools.computer &&
       virtualScreen(env, record, names.own);
     server = await startEngineServer({
+      lostFiles,
       record,
       ownerSecret,
       key,
@@ -1364,6 +1371,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
+        lostFiles,
         ...(machines && {
           away: (botId) => {
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);

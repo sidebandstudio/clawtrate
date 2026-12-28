@@ -4,11 +4,19 @@ import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
-import { MAX_MESSAGE_COMMAND_ID_CHARS } from "../wire/frames.ts";
+import {
+  MAX_MESSAGE_COMMAND_ID_CHARS,
+  type ChatFile,
+  type FilesForRoutine,
+  MAX_MESSAGE_FILES,
+  SAME_NAME_MAX,
+} from "../wire/frames.ts";
+import { CHECKIN_TEXT_MAX_BYTES } from "./commands.ts";
+import { chatFiles, namedFiles, type KnownFile } from "./files.ts";
 import {
   REMOVED_KEEP_MS,
-  toCheckIn,
   toRun,
+  wholeCheckIn,
   type CheckIn,
   type CheckInRun,
   type HistoryRun,
@@ -42,9 +50,10 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
 /** A check-in's row as a list gives it, its text cut to a preview. */
-const inList = (row: Record<string, unknown>): ListedCheckIn => {
-  const { text: whole, ...rest } = listed(toCheckIn(row));
-  return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
+const inList = (db: DatabaseSync, row: Record<string, unknown>): ListedCheckIn => {
+  const { text: whole, files, ...rest } = listed(wholeCheckIn(db)(row));
+  const lost = files?.some((file) => file.lost) ? { lostFile: true as const } : {};
+  return { ...rest, ...lost, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
 };
 
 /** A turn's status as a run tells it: a queued turn is still under way. */
@@ -113,7 +122,34 @@ function withTurns<T extends CheckInRun>(
   }));
 }
 
+const inChat = ({ hash: _, ...file }: KnownFile): ChatFile => file;
+
 export const CHECKIN_READERS: Record<string, Reader> = {
+  /**
+   * The files of the chat `taskId` that a routine saying `text` would be given, and those it could
+   * be: the person confirms them, and `checkin.create` names them by id. None of a chat from Slack
+   * or Discord.
+   */
+  "checkin.files"(db, payload) {
+    const taskId = text(payload, "taskId");
+    const words = payload.text ?? "";
+    if (taskId === undefined || typeof words !== "string") return { refused: "Bad read." };
+    if (Buffer.byteLength(words) > CHECKIN_TEXT_MAX_BYTES) return { refused: "Bad read." };
+    if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) === undefined)
+      return { refused: "That task does not exist." };
+    const service = db.prepare("SELECT 1 FROM messages WHERE task_id = ? AND via IS NOT NULL");
+    const files = service.get(taskId) === undefined ? chatFiles(db, taskId) : [];
+    const { uses, choose } = namedFiles(words, files);
+    const value: FilesForRoutine = {
+      uses: uses.slice(0, MAX_MESSAGE_FILES).map(inChat),
+      choose: choose.slice(0, MAX_MESSAGE_FILES).map((each) => ({
+        name: each.name,
+        files: each.files.slice(0, SAME_NAME_MAX).map(inChat),
+      })),
+    };
+    return { value };
+  },
+
   /** The routine made by this create alone. Missing or refused commands prove nothing. */
   "checkin.created"(db, payload) {
     const commandId = text(payload, "commandId");
@@ -144,7 +180,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY created_at, id LIMIT ?`,
       )
       .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
-    const checkIns = rows.slice(0, pages.limit).map(inList);
+    const checkIns = rows.slice(0, pages.limit).map((row) => inList(db, row));
     const last = checkIns.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { checkIns, next: more ? { at: last.createdAt, id: last.id } : null } };
@@ -181,7 +217,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY came.sequence`,
       )
       .all(since as number, botId, after.at, after.at, after.id);
-    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(row) }));
+    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(db, row) }));
     return { value: { head, joined } };
   },
 
@@ -193,7 +229,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
         ? undefined
         : db.prepare("SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL").get(checkInId);
     if (row === undefined) return { refused: "That routine does not exist." };
-    return { value: listed(toCheckIn(row)) };
+    return { value: listed(wholeCheckIn(db)(row)) };
   },
 
   /**

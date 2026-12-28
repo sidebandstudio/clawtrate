@@ -96,6 +96,7 @@ import {
   nextRunZoneWords,
   omittedWords,
   ROUTINE_SAID,
+  ROUTINE_FILES,
   ROUTINES_EMPTY,
   scheduleLine,
   UNDO,
@@ -307,6 +308,7 @@ function Page({
   unread,
   oldRuns,
   runsRef,
+  onChooseFile,
 }: {
   routine: Routine;
   runs: Read<RoutineRuns>;
@@ -326,6 +328,8 @@ function Page({
   /** What settles the chats of its old runs, and the heading it hands focus to (`OldRuns`). */
   oldRuns: ReactNode;
   runsRef: RefObject<HTMLHeadingElement | null>;
+  /** Opens the editor to choose a file that is gone; absent where this person can't. */
+  onChooseFile?: (() => void) | undefined;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
@@ -363,12 +367,23 @@ function Page({
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
   const { workMachines } = useClawtrateState();
+  const lost = routine.files?.some((file) => file.lost) === true;
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   return (
     <>
       {folderWait ?? (
         <p className="r-state" role="status" data-testid="routine-state">
-          {routine.runningAt !== null ? (
+          {lost ? (
+            <>
+              <span className="glyph" data-state="failed" aria-hidden="true" />
+              {ROUTINE_FILES.lost(routine.files!)}
+              {onChooseFile && (
+                <button type="button" className="button" data-size="sm" onClick={onChooseFile}>
+                  Choose again
+                </button>
+              )}
+            </>
+          ) : routine.runningAt !== null ? (
             <>
               <span className="glyph" data-state="working" aria-hidden="true" />
               Running since {when(routine.runningAt, now, zoneOf(routine))}
@@ -429,6 +444,14 @@ function Page({
               <dd data-testid="routine-next">
                 {nextRunWords(routine, now)}
                 {nextZone && <small>{nextZone}</small>}
+              </dd>
+            </div>
+          )}
+          {routine.files && !lost && (
+            <div>
+              <dt>Files</dt>
+              <dd data-testid="routine-files">
+                {routine.files.map((file) => file.name).join(", ")}
               </dd>
             </div>
           )}
@@ -775,6 +798,7 @@ export function RoutinesView({
   narrow,
   phone,
   openBot = null,
+  openChat = null,
   reading,
   onUnsaved,
 }: {
@@ -792,6 +816,8 @@ export function RoutinesView({
   phone: boolean;
   /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
   openBot?: string | null;
+  /** That bot's open chat, whose files a routine's instructions may name. */
+  openChat?: Task | null;
   /** How the window reads chats, for a run read here. */
   reading: Reading;
   /** Told whether the open editor holds changes that aren't saved. */
@@ -1341,6 +1367,11 @@ export function RoutinesView({
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
                 runsRef={runsRef}
+                onChooseFile={
+                  live && admin && !live.cantReword && state.connection.routineFiles
+                    ? () => edit({ mode: "edit", routine: live })
+                    : undefined
+                }
                 unread={
                   live && (
                     <UnreadRunsLine
@@ -1586,6 +1617,7 @@ export function RoutinesView({
         <Editor
           state={state}
           target={editor}
+          openChat={openChat}
           onClose={closeEditor}
           {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {

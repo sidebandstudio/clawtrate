@@ -121,7 +121,13 @@ import {
 
 export const MCP_PATH = "/mcp";
 /** What may leave a stored file that nothing holds. */
-const SWEPT_AFTER = new Set(["task.deleted", "bot.purged", "turn.cancelled", "file.dropped"]);
+const SWEPT_AFTER = new Set([
+  "task.deleted",
+  "bot.purged",
+  "turn.cancelled",
+  "file.dropped",
+  "checkin.purged",
+]);
 /** A request's body is read up to this many bytes; a longer one is answered 413. */
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /**
@@ -599,9 +605,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   // A turn's end ends what waits on it, and so does a Stop of it: an answer given meanwhile is a
   // message, not one for a call being cut off. A question it asked stays open. The files of a deleted
-  // task, a purged bot, a cancelled message and a dropped file go.
+  // task, a purged bot or routine, a cancelled message and a dropped file go, and those a routine is
+  // given no more.
   const unsubscribe = record.subscribe((event) => {
-    if (SWEPT_AFTER.has(event.kind)) sweepFiles();
+    if (
+      SWEPT_AFTER.has(event.kind) ||
+      (event.payload.files !== undefined && event.kind === "checkin.changed")
+    )
+      sweepFiles();
     if (event.kind === "computer.changed" && event.payload.on === false)
       computer?.revoke(event.payload.botId);
     // An Undo that takes the bot's own yes back ends its use of the Mac, as the switch does.

@@ -345,6 +345,8 @@ export function sendToTask(
     /** A bot's reply that came back: the task it was written in. */
     fromTask?: string;
     files?: NamedFile[];
+    /** The routine that keeps the `files` it copies; without it, they are the task's own. */
+    copiedFromRoutine?: string;
     links?: TaskLink[];
     byClient?: true;
     replyTo?: MessageReply;
