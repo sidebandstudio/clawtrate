@@ -35,6 +35,7 @@ const file = (id: string, name: string, size: number, lost = false): RoutineFile
 });
 const PLANS = [file("p1", "Plan.pdf", 82_000), file("p2", "Plan.pdf", 91_000)];
 const IDS = ["p1", "p2"];
+const STAYS = "If you save now, they stay as they are and no new ones are added.";
 const routine = (over: Partial<Routine> = {}): Routine => ({
   ...{ id: "r1", botId: "otto", name: "Stock", enabled: true, text: "Count it.", textCut: false },
   schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
@@ -99,7 +100,11 @@ async function shown(
             ...{ id: command.id, stamp: command.stamp },
             answer: (files, change = "c1") =>
               act(async () =>
-                resolve({ ...routine({ id: command.id, change }), fileIds: files.map((each) => each.id), files }),
+                resolve({
+                  ...routine({ id: command.id, change }),
+                  fileIds: files.map((each) => each.id),
+                  files,
+                }),
               ),
             fail: (reason) => act(async () => reject(new Error(reason))),
           }),
@@ -219,6 +224,7 @@ it("#6698: an edit made without the files read leaves them, and names none as re
   // The page's own answer is not the editor's: it reads what the routine has as it opens.
   await view.reads[1]!.fail("not allowed");
   expect(view.said("files")).toContain("Couldn't read the files. not allowed");
+  expect(view.said("files")).toContain(STAYS);
   await view.type("e-name", "Daily stock");
   await view.press("Save changes");
   const [write] = view.writes("updateRoutine");
@@ -245,6 +251,8 @@ it("#6698: a copy is made with the files of the routine it copies, never quietly
   const view = await shown(stateOf([from]), {}, target);
   expect(view.named("Create routine")[0]!.props.disabled).toBe(true);
   await view.reads[0]!.fail("not allowed");
+  // Nothing of it is made yet, so there is nothing for a save to leave as it is.
+  expect(view.said("files")).not.toContain(STAYS);
   await view.press("Create routine");
   expect(view.writes("createRoutine")).toEqual([]);
   expect(view.said("files")).toContain("Read the files again, or leave them out.");

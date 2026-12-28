@@ -1215,6 +1215,7 @@ export function Editor({
               <UnreadFiles
                 read={own}
                 error={filesError}
+                stays={!making && filesUnread(draft)}
                 onRetry={(retry) => {
                   focusField("files");
                   retry();

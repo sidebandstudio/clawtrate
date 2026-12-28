@@ -135,11 +135,14 @@ const leaveOut = (draft: Draft, name: string): Draft => ({
 export function UnreadFiles({
   read,
   error,
+  stays,
   onRetry,
   onLeaveOut,
 }: {
   read: RoutineFiles;
   error: string | undefined;
+  /** A save now leaves them, and looks for none the instructions name. */
+  stays: boolean;
   onRetry: (retry: () => void) => void;
   /** For a routine still to be made: go on without them. */
   onLeaveOut?: (() => void) | undefined;
@@ -167,6 +170,7 @@ export function UnreadFiles({
             <p className="r-hint">
               {ROUTINE_FILES.unread} {read.error}
             </p>
+            {stays && <p className="r-hint">{ROUTINE_FILES.asTheyAre}</p>}
             <div className="r-inline">
               <button
                 type="button"

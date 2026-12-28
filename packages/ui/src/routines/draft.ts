@@ -584,10 +584,7 @@ export function whenWords(fields: RoutineFields): string {
 }
 
 /** A draft or its fields with the files it has, once they are read. */
-export function withFiles<T extends Pick<Draft, "files" | "fileIds">>(
-  of: T,
-  files: RoutineFile[],
-) {
+export function withFiles<T extends Pick<Draft, "files" | "fileIds">>(of: T, files: RoutineFile[]) {
   const { fileIds: _, ...rest } = of;
   return { ...rest, files };
 }

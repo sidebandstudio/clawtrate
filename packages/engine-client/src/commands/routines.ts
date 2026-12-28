@@ -19,7 +19,7 @@ import {
   ROUTINE_FAILURES,
   sameStamp,
   savedAs,
-  filesUnread,
+  fileIdsIn,
   utf8Length,
   withFilesOf,
   withoutRoutineFiles,
@@ -653,7 +653,7 @@ function checkInFields(fields: RoutineFields, keys: readonly (keyof RoutineField
     ...(keys.includes("text") ? { text: fields.text } : {}),
     ...(keys.includes("schedule") ? { schedule: engineSchedule(fields.schedule, Date.now()) } : {}),
     ...(keys.includes("target") ? { target } : {}),
-    ...(keys.includes("files") ? { files: (fields.files ?? []).map((file) => file.id) } : {}),
+    ...(keys.includes("files") ? { files: fileIdsIn(fields).map((file) => file.id) } : {}),
   };
 }
 const EVERY_FIELD = ["name", "text", "schedule", "target", "delivery"] as const;
@@ -670,11 +670,6 @@ function briefing(client: EngineClient): EngineClient {
 /** Files go only to an engine that keeps them: any other would save the routine without them. */
 const keepsFiles = (client: EngineClient) => client.state.connection.routineFiles === true;
 const NO_ROUTINE_FILES = { status: "not-sent", reason: "changed" } as const;
-/** A copy of a routine whose files weren't read: it would be made without them, and say nothing. */
-const FILES_NOT_READ = {
-  status: "refused",
-  error: "The files of the routine it copies couldn't be read, so nothing was made.",
-} as const;
 
 /** The routine as written, once the list is read again. */
 async function saved(client: EngineClient, id: string) {
@@ -931,8 +926,8 @@ export const ROUTINE_COMMANDS = {
   async createRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
-    if (filesUnread(command.input)) return FILES_NOT_READ;
-    const withFiles = (command.input.files?.length ?? 0) > 0;
+    // An editor that shows no files names them by id alone, and the engine copies those bytes.
+    const withFiles = fileIdsIn(command.input).length > 0;
     if (withFiles && !keepsFiles(client)) return NO_ROUTINE_FILES;
     let made: string;
     try {

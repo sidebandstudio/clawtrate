@@ -67,6 +67,8 @@ export const ROUTINE_FILES = {
   failed: "Couldn't look for files in this chat. Add the ones it needs.",
   loading: "Loading files…",
   unread: "Couldn't read the files.",
+  /** Beside that, for a routine that is already made. */
+  asTheyAre: "If you save now, they stay as they are and no new ones are added.",
   /** Read, but of a version made since the editor opened. */
   changed: "The files show with the new version.",
   /** A save that would have to know them. */

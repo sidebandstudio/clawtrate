@@ -874,10 +874,62 @@ describe("routines on the engine", () => {
     expect(await me.apply({ type: "checkRoutineUpdate", ...about })).toMatchObject({
       status: "matches",
     });
-    // A copy made from it would start without the file, so none is made.
-    const before = writes(me).length;
-    expect(await send({ ...edit, botId })).toMatchObject({ status: "refused" });
-    expect(writes(me)).toHaveLength(before);
+  });
+
+  it("#6698: an editor that shows no files saves a deleted routine as a new one with its files, by their ids", async () => {
+    const { address } = await engine([]);
+    const store = new HostStore();
+    const me = await peer(address, { policy: { attachments: store } });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const add = (text: string) =>
+      me.apply({
+        type: "addRoutineFile",
+        ...{ key, stamp: stamp(me.client) },
+        attachmentId: store.add({ fileName: PLAN, mimeType: "text/plain" }, text.length, () =>
+          Buffer.from(text).toString("base64"),
+        ).id,
+      });
+    const files = [await add("first"), await add("other")];
+    const create = (input: NewRoutine, draft: string) =>
+      me.apply({ type: "createRoutine", input, key: draft, stamp: stamp(me.client) });
+    const made = await create({ ...routine(botId), files }, "draft-first");
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    // What the iPhone's editor opened with, before the routine was deleted elsewhere.
+    const { fileIds } = listed(me)[0]!;
+    const { change: _, ...fields } = fieldsOf(listed(me)[0]!);
+    expect(fields).toMatchObject({ fileIds });
+    expect(fields).not.toHaveProperty("files");
+    const listedNow = { listedOn: listedOn(me), stamp: stamp(me.client) };
+    await me.apply({ type: "removeRoutine", id, ...listedNow });
+    expect(listed(me)).toEqual([]);
+
+    const input = { ...fields, botId };
+    const again = await create(input, "draft-again");
+    if (again.status !== "saved") throw new Error(again.status);
+    expect(again.routine.id).not.toBe(id);
+    expect(again.routine.files).toMatchObject(
+      fileIds!.map((from) => ({ from, name: PLAN, size: 5 })),
+    );
+    // Its answer lost, that save is found, though its copies have ids of their own.
+    const check = (asked: NewRoutine) =>
+      me.apply({
+        type: "checkRoutineCreate",
+        ...{ input: asked, key: "draft-again", stamp: stamp(me.client) },
+      });
+    expect(await check(input)).toMatchObject({
+      ...{ status: "matches", routine: { id: again.routine.id } },
+    });
+    // The two are told apart, though they share a name and a size.
+    const other = { ...input, fileIds: fileIds!.toReversed() };
+    expect(await check(other)).toEqual({ status: "missing" });
+
+    // One the engine no longer has is refused, and nothing is made without it.
+    const gone = await create({ ...input, fileIds: [fileIds![0]!, randomUUID()] }, "draft-gone");
+    expect(gone).toMatchObject({ status: "refused" });
+    expect(listed(me)).toHaveLength(1);
   });
 
   it("#6571: an engine that keeps no files is sent none, and no routine is made without them", async () => {

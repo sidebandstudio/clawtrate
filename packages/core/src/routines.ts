@@ -906,22 +906,19 @@ export function withFilesOf(original: RoutineFields, edit: RoutineFields): Routi
   return { ...said, ...filesIn(original) };
 }
 
+type FileId = Pick<RoutineFile, "id" | "from">;
+
 /** The same files in the same order: a saved one is also the file it was copied from, never a namesake. */
-export const sameRoutineFiles = (a: RoutineFile[] = [], b: RoutineFile[] = []): boolean =>
+export const sameRoutineFiles = (a: readonly FileId[] = [], b: readonly FileId[] = []): boolean =>
   a.length === b.length &&
   a.every((file, at) => {
     const other = b[at]!;
     return file.id === other.id || file.from === other.id || file.id === other.from;
   });
 
-const idsIn = ({ files, fileIds }: Files): readonly string[] =>
-  files?.map((file) => file.id) ?? fileIds ?? [];
-
-/** The same files: where one side's weren't read, by the ids alone, which name exact bytes. */
-const sameFilesIn = (a: Files, b: Files): boolean =>
-  filesUnread(a) || filesUnread(b)
-    ? idsIn(a).join() === idsIn(b).join()
-    : sameRoutineFiles(a.files, b.files);
+/** Its files by their ids, which name exact bytes, whether they were read or not. */
+export const fileIdsIn = ({ files, fileIds = [] }: Files): readonly FileId[] =>
+  files ?? fileIds.map((id) => ({ id }));
 
 /** The fields of `b` that differ from `a`. */
 export function changedFields(a: RoutineFields, b: RoutineFields): Array<keyof RoutineFields> {
@@ -929,7 +926,7 @@ export function changedFields(a: RoutineFields, b: RoutineFields): Array<keyof R
     key === "schedule"
       ? !sameSchedule(a.schedule, b.schedule)
       : key === "files"
-        ? !sameFilesIn(a, b)
+        ? !sameRoutineFiles(fileIdsIn(a), fileIdsIn(b))
         : a[key] !== b[key],
   );
 }
