@@ -16,6 +16,7 @@ import {
   allowedDecides,
   allowedPageLead,
   allowedRemoved,
+  hasAskRule,
   keptAlwaysLine,
   keptRuleRemoved,
   keptRulesLead,
@@ -167,7 +168,11 @@ export function AllowedSection({
     (runsComputer(connection) && bots.some((bot) => bot.canUseMac === true)) ||
     bots.some((bot) => bot.allowed !== undefined && decidesThere(state, bot) === undefined);
   const free = bots.filter((bot) => neverAsksNow(state, bot));
-  const never = neverAskWords(free.map((bot) => bot.name));
+  const isRuled = (bot: Bot) => hasAskRule(bot) && neverAsksNow(state, bot);
+  // One with a rule to ask is named apart: it is never said not to ask.
+  const lines = [free.filter((bot) => !isRuled(bot)), free.filter(isRuled)].filter(
+    (each) => each.length > 0,
+  );
   return (
     <div ref={page} className="b-allowed" data-testid="allowed-section">
       {listed.some(hasRows) && (
@@ -175,6 +180,7 @@ export function AllowedSection({
           {allowedPageLead(home && homeInside(home), {
             kept: listed.some((bot) => keptBy(bot).found !== undefined),
             removes: removable,
+            ruled: listed.some((bot) => hasRows(bot) && isRuled(bot)),
           })}
         </p>
       )}
@@ -200,7 +206,7 @@ export function AllowedSection({
                   remove(
                     bot,
                     { type: "removeAllowedAction", action },
-                    allowedRemoved(bot.name, bot.permissions !== "full", decides),
+                    allowedRemoved(bot.name, bot.permissions !== "full", decides, hasAskRule(bot)),
                   )
                 }
                 mac={
@@ -253,26 +259,37 @@ export function AllowedSection({
           </Fragment>
         );
       })}
-      {free.length > 0 && (
-        <p className="b-hint b-allowed-never" data-testid="never-ask">
-          {free.slice(0, never.named).map((bot, index) => (
-            <Fragment key={bot.id}>
-              {never.between[index]}
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => {
-                  onClose();
-                  requestBotSettings(bot.id, "rules");
-                }}
-              >
-                {bot.name}
-              </button>
-            </Fragment>
-          ))}
-          {never.after}
-        </p>
-      )}
+      {lines.map((named) => {
+        const ruled = named.some(isRuled);
+        const words = neverAskWords(
+          named.map((bot) => bot.name),
+          ruled,
+        );
+        return (
+          <p
+            key={ruled ? "ruled" : "never"}
+            className="b-hint b-allowed-never"
+            data-testid={ruled ? "rule-asks" : "never-ask"}
+          >
+            {named.slice(0, words.named).map((bot, index) => (
+              <Fragment key={bot.id}>
+                {words.between[index]}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    onClose();
+                    requestBotSettings(bot.id, "rules");
+                  }}
+                >
+                  {bot.name}
+                </button>
+              </Fragment>
+            ))}
+            {words.after}
+          </p>
+        );
+      })}
     </div>
   );
 }

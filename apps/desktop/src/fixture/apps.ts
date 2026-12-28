@@ -6,10 +6,18 @@
 //   offline   as filled, and the connection goes once an app has its records
 //   unsaved   as filled, with one set logged on this device that never got in
 //   chat      Workouts as Otto just made it, not saved yet, in the open task
+// and for the sidebar, the library and what is done to an app (app-lists.ts):
+//   some      five: two pinned, two opened lately, and one that only the library lists
+//   many      fourteen, three of them pinned
+//   long      the longest names an app can have, pinned, with a new design waiting
+//   proposed  as some, with a new design of Workouts waiting
+//   one-bot   as none, with one bot to ask
+//   failing   as proposed, and every change to an app is refused
 import {
   APP_RECORDS_PAGE,
   gatewayStamp,
   sameStamp,
+  type AppAccess,
   type AppDetail,
   type AppOp,
   type AppRecord,
@@ -30,6 +38,7 @@ import {
   workoutRecords,
   workoutsHtml,
 } from "../../../../tools/sample-apps.ts";
+import { appsIn, isAppList, LISTS, withWorkoutsTask } from "./app-lists.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
 import { exchanged } from "./engine-task.ts";
 
@@ -45,6 +54,7 @@ const SCENES = [
   "removed",
   "refused",
   "held",
+  ...LISTS,
 ] as const;
 export type AppsScene = (typeof SCENES)[number];
 export const isAppsScene = (value: string | null): value is AppsScene =>
@@ -59,6 +69,7 @@ interface Kept {
   records: Map<string, AppRecord>;
   /** The record each change was of, the first change first. */
   changes: string[];
+  access: AppAccess[];
 }
 const kept = new Map<string, Kept>();
 const removed = new Map<string, RemovedApp>();
@@ -76,11 +87,16 @@ const summary = (
   ...app,
 });
 
-const keep = (id: string, given: Omit<Kept, "records" | "changes">, records: AppRecord[] = []) =>
+const keep = (
+  id: string,
+  given: Omit<Kept, "records" | "changes" | "access">,
+  records: AppRecord[] = [],
+) =>
   kept.set(id, {
     ...given,
     records: new Map(records.map((record) => [record.id, record])),
     changes: records.map((record) => record.id),
+    access: [],
   });
 
 export function appsScene(scene: AppsScene, state: ClawtrateState, now: number): ClawtrateState {
@@ -94,6 +110,18 @@ export function appsScene(scene: AppsScene, state: ClawtrateState, now: number):
     ...{ source: budgetHtml(), collections: [] },
     values: filled ? [["deposit", "on"]] : [],
   });
+  if (isAppList(scene)) {
+    const listed = appsIn(scene, now);
+    for (const { id } of listed)
+      if (!kept.has(id)) keep(id, shopping, id === "app-trips" ? [] : shoppingRecords(now));
+    return {
+      ...withWorkoutsTask(state, now),
+      // The gateway's own unnamed bot isn't an engine's.
+      bots: state.bots.filter(({ id }) => (scene === "one-bot" ? id === "pip" : id !== "main")),
+      connection: { ...state.connection, engine: true, computer: "Devbox", apps: true },
+      apps: listed.map((app) => ({ ...app, changed: kept.get(app.id)!.changes.length })),
+    };
+  }
   const looks = { id: "app-workouts", name: "Workouts", icon: "dumbbell", tint: "lime" } as const;
   const apps: AppSummary[] =
     scene === "none"
@@ -251,11 +279,21 @@ function answer(
   if (!here()) return new Error("Not connected.");
   if (!app) return new Error("This app isn’t here any more.");
   const listed = apps.find(({ id }) => id === appId);
+  if (
+    sceneNow === "failing" &&
+    !["openedApp", "writeApp"].includes(command.type) &&
+    !/^read/.test(command.type)
+  )
+    return new Error("The engine didn't take it.");
   switch (command.type) {
     case "saveApp":
       return change({ saved: true });
     case "renameApp":
-      return change({ name: command.name, icon: command.icon, tint: command.tint });
+      return change({
+        name: command.name ?? listed!.name,
+        icon: command.icon ?? listed!.icon,
+        tint: command.tint ?? listed!.tint,
+      });
     case "pinApp":
       return change({ pinnedAt: command.pinned ? Date.now() : null });
     case "openedApp":
@@ -269,6 +307,16 @@ function answer(
       removed.delete(appId);
       put([...apps, back]);
       return Promise.resolve();
+    }
+    case "useAppVersion":
+      return change({ version: command.n, proposed: null });
+    case "setAsideAppVersion":
+      return change({ proposed: null });
+    case "setAppAccess": {
+      const { botId, level } = command;
+      const others = app.access.filter((each) => each.botId !== botId);
+      app.access = level === "none" ? others : [...others, { botId, level }];
+      return change({ updatedAt: listed!.updatedAt + 1 });
     }
     case "purgeApp":
       removed.delete(appId);
@@ -286,7 +334,7 @@ function answer(
     case "readApp":
       return Promise.resolve({
         ...listed!,
-        ...{ collections: app.collections, access: [], recordCount: app.records.size },
+        ...{ collections: app.collections, access: app.access, recordCount: app.records.size },
         versions: [
           {
             ...{ n: 1, note: "", madeAt: listed!.updatedAt, state: "used", current: true },
@@ -319,7 +367,7 @@ function answer(
       const records = ids.flatMap((id) => app.records.get(id) ?? []);
       if (sceneNow === "offline" || sceneNow === "held") set(connected(false, state()));
       if (sceneNow === "removed") setTimeout(() => put(apps.filter((each) => each !== listed)));
-      if (sceneNow !== "unsaved") sceneNow = "filled";
+      if (sceneNow !== "failing" && sceneNow !== "unsaved") sceneNow = "filled";
       return Promise.resolve({
         records,
         removed: ids.filter((id) => !app.records.has(id)),

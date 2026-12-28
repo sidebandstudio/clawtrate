@@ -47,6 +47,7 @@ export type KeptSend = {
    * `id` is the one it goes out under. It is "sent" while it stays in the chat.
    */
   edit?: string;
+  app?: string;
   /**
    * Taken out by a Stop and settle that isn't over, from an engine that doesn't say when it was
    * written: how many waited then, up to it. Of what waits still, the first `left - 1` are earlier.

@@ -173,6 +173,41 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(shown.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
       await picture(page, "ready", size.name);
     });
+
+    test("a Cancel the engine doesn't confirm says so, with Check again and Cancel", async ({
+      page,
+    }) => {
+      await firstRun(page, [row("claude", "not-signed-in"), row("codex", "not-signed-in")]);
+      const claude = agentRow(page, "claude");
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      await agents(page, [
+        row("claude", "not-signed-in", { signingIn: true }),
+        row("codex", "not-signed-in"),
+      ]);
+      await expect(claude).toContainText("Waiting for Claude Code");
+      await release(page, "signInAgent", { result: "started", id: "one" });
+      await answers(page, { stopAgentSignIn: "refuse", refreshAccounts: undefined });
+      await claude.getByRole("button", { name: "Cancel" }).click();
+      await expect(claude.getByRole("status")).toHaveText("Sign-in may still be running.");
+      await expect(claude).toContainText(
+        "Couldn't confirm that it stopped, so check again or cancel it again.",
+      );
+      await expect(claude.getByRole("button")).toHaveText(["Check again", "Cancel"]);
+      await picture(page, "cancel-unconfirmed", size.name);
+      await claude.getByRole("button", { name: "Cancel" }).click();
+      await expect(claude.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      expect(await calls(page)).toEqual([
+        { type: "stopAgentSignIn", agent: "claude" },
+        { type: "stopAgentSignIn", agent: "claude" },
+      ]);
+      // The engine's own record of how that sign-in ended settles it.
+      await agents(page, [
+        row("claude", "not-signed-in", { lastSignIn: "not-finished", lastSignInId: "one" }),
+        row("codex", "not-signed-in"),
+      ]);
+      await expect(claude).toContainText("Sign-in didn't finish.");
+      await expect(claude.getByRole("button")).toHaveText(["Sign in", "Check again"]);
+    });
   });
 
   test.describe(`The engine's first run, light, at ${size.name}`, () => {

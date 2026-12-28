@@ -1573,6 +1573,14 @@ export function NewBot({
       />
     </div>
   );
+  // Runs on owns the choice. Back shows what this draft would do, including a blocked choice.
+  const jobPermission =
+    provider && !canAskFirst
+      ? DECIDES_WORDS.text(agentWord(provider))
+      : permitted === "full"
+        ? worksFreeLine(runsOn)
+        : (cantAsk ?? askFirstLine(name));
+  const missingJob = jobMissing && !jobGiven(draft.job);
   // New bot's job field. First setup offers the same one, which may be left empty there.
   const jobField = (optional: boolean) => (
     <textarea
@@ -1585,9 +1593,13 @@ export function NewBot({
       placeholder={JOB_EXAMPLE}
       value={draft.job}
       disabled={preparing || held}
-      aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
+      aria-invalid={missingJob || undefined}
       aria-describedby={
-        [jobMissing && !jobGiven(draft.job) && "b-job-error", firstAccess && "b-first-access"]
+        [
+          missingJob && "b-job-error",
+          firstAccess && "b-first-access",
+          !optional && connection.engine && "b-job-permission",
+        ]
           .filter(Boolean)
           .join(" ") || undefined
       }
@@ -1924,9 +1936,14 @@ export function NewBot({
         )}
         {jobLabel}
         {jobField(false)}
-        {jobMissing && !jobGiven(draft.job) && (
+        {missingJob && (
           <p className="b-field-error" id="b-job-error" role="alert">
             A job is required.
+          </p>
+        )}
+        {connection.engine && (
+          <p className="b-hint" id="b-job-permission" data-testid="permission-line">
+            {jobPermission}
           </p>
         )}
         <AvatarPicker

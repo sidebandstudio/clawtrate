@@ -32,7 +32,7 @@ import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
-import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
+import { allowedRemoved, askOffer, hasAskRule, rulesOffered, rulesSeen } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
@@ -772,7 +772,8 @@ export function BotSettings({
               action,
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
-            announce(allowedRemoved(name, bot.permissions !== "full", decidesThere(state, bot)));
+            const decides = decidesThere(state, bot);
+            announce(allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot)));
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
@@ -887,6 +888,7 @@ export function BotSettings({
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
               notYet={notYet}
               without={bot.asksWithout ?? null}
+              ruled={hasAskRule(bot)}
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({

@@ -309,8 +309,8 @@ button.brand {
   transform: none;
 }
 
-/* An app offer's release notes can push Update engine below a short window. */
-.update-panel:has(.engine-update) {
+/* Long release notes can push the actions below a short window. */
+.update-panel:has(.engine-update, .update-panel-lines) {
   max-height: calc(100dvh - 80px);
   overflow: auto;
   scroll-padding-block: 16px;
@@ -362,6 +362,13 @@ button.brand {
 
 .update-panel-lines li + li {
   margin-top: 4px;
+}
+
+.update-panel .update-panel-more {
+  margin: 8px 0 0 18px;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .update-panel-foot {
