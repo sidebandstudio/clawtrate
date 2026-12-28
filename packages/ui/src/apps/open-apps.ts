@@ -28,7 +28,10 @@ export interface OpenApp {
 const open = new Map<string, OpenApp>();
 let made = 0;
 
-/** What isn't in yet, kept as a draft is: on this device, past a restart. */
+/**
+ * What isn't in yet, kept as a draft is: on this device, past a restart. shortcut: two browser tabs
+ * on one app keep one list, the last to write it; give each its own if the app gets more windows.
+ */
 const keptAt = (id: string) => `clawtrate.app-writes.${id}`;
 const unsaved = new Map<string, string>();
 const storeOf = (id: string) => ({

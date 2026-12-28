@@ -21,7 +21,7 @@ import {
   type ClawtrateState,
   type RemovedApp,
 } from "@clawtrate/core";
-import { budgetHtml } from "../../../../tools/budget-page.ts";
+import { BUDGET, budgetHtml } from "../../../../tools/budget-page.ts";
 import {
   SHOPPING_COLLECTIONS,
   SHOPPING_HTML,
@@ -198,9 +198,31 @@ function answer(
   if (command.type === "savePageAsApp") {
     if (!here()) return new Error("Not connected.");
     const id = `app-page-${++pagesSaved}`;
-    const { name, icon, tint } = command;
-    keep(id, { source: budgetHtml(), collections: [], values: [] });
-    put([...apps, summary({ id, name, icon, tint }, Date.now())]);
+    const { key, artifactId, values } = command;
+    keep(id, { source: budgetHtml(), collections: [], values });
+    const now = state();
+    const open = now.transcripts[key]!;
+    const looks = { id, name: BUDGET.title, icon: "globe", tint: "blue" } as const;
+    set({
+      ...now,
+      apps: [...apps, summary(looks, Date.now())],
+      transcripts: {
+        ...now.transcripts,
+        [key]: {
+          ...open,
+          items: open.items.map((item) =>
+            item.files?.some((file) => file.artifactId === artifactId)
+              ? {
+                  ...item,
+                  files: item.files.map((file) =>
+                    file.artifactId === artifactId ? { ...file, app: id } : file,
+                  ),
+                }
+              : item,
+          ),
+        },
+      },
+    });
     return Promise.resolve({ appId: id });
   }
   if (!("appId" in command)) return null;

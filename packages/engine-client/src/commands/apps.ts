@@ -62,10 +62,10 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.save", { appId });
   },
-  async savePageAsApp({ key, artifactId, name, icon, tint, stamp }, { client, mine }) {
+  async savePageAsApp({ key, artifactId, values, stamp }, { client, mine }) {
     keepsApps(client, stamp);
-    const page = { taskId: mine(key), fileId: artifactId };
-    const { made } = await client.command("app.save-page", { ...page, name, icon, tint });
+    const page = { taskId: mine(key), fileId: artifactId, values };
+    const { made } = await client.command("app.save-page", page);
     return { appId: made[0]! };
   },
   async renameApp({ appId, name, icon, tint, stamp }, { client }) {
@@ -112,7 +112,8 @@ export const APP_COMMANDS = {
     written(client, stamp, "app.write", { appId, ops }, writeId),
   setAppValues: ({ appId, writeId, values, stamp }, { client }) =>
     written(client, stamp, "app.values.set", { appId, values }, writeId),
-  listRemovedApps: ({ stamp }, { client }) => read<RemovedApp[]>(client, stamp, "apps.removed", {}),
+  listRemovedApps: async ({ stamp }, { client }) =>
+    (await read<{ apps: RemovedApp[] }>(client, stamp, "apps.removed", {})).apps,
   readApp: ({ appId, stamp }, { client }) => read<AppDetail>(client, stamp, "app.get", { appId }),
   readAppSource: ({ appId, n, stamp }, { client }) =>
     read<AppSource>(client, stamp, "app.source", { appId, ...(n !== undefined && { n }) }),
