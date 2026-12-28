@@ -122,6 +122,7 @@ describe("apps, against an engine", () => {
   it("#6634: the state lists them, and each press on one is what the engine then has", async () => {
     const { me, appId } = await setUp();
     expect(me.client.state.connection.apps).toBe(true);
+    expect(me.client.state.connection.engineStartId).toEqual(expect.any(String));
     expect(app(me, appId)).toMatchObject({ name: "Lifts", saved: false, version: 1, changed: 0 });
     await me.apply({ type: "saveApp", ...on(me, appId) });
     await me.apply({
