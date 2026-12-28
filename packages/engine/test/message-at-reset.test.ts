@@ -104,7 +104,7 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(spoke(again!.id)).toMatchObject({ person: spoke(first!.id).person, allowed: "manage" });
   });
 
-  it("#5276: takes its files, quotes, links and the reply it belonged to along", async () => {
+  it("#5276: takes its files, quotes, links, app reference and the reply it belonged to along", async () => {
     const e = engine();
     const linked = String(e.ok("task.create", { botId: "bo", title: "Tide" }).events[0]?.taskId);
     const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
