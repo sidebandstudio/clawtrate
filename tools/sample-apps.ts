@@ -253,8 +253,8 @@ async function save() {
   button.textContent = app.connected ? "Saving…" : "Not saved yet";
   try {
     await sets.add({ exercise, weight, reps, date: dayOf(clock()) });
-    keep("weight", "");
-    keep("reps", "");
+    if (number("weight") === weight) keep("weight", "");
+    if (number("reps") === reps) keep("reps", "");
   } catch (error) {
     say(error.message);
   }
@@ -288,7 +288,7 @@ document.addEventListener("click", (event) => {
 for (const id of ["weight", "reps"]) {
   el(id).addEventListener("input", () => keep(id, el(id).value));
   el(id).addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !el("save").disabled) save();
+    if (event.key === "Enter" && !event.isComposing && !el("save").disabled) save();
   });
 }
 const nearest = (event) => {
@@ -399,8 +399,10 @@ async function add() {
   el("add").disabled = true;
   try {
     await items.add({ name });
-    el("name").value = "";
-    localStorage.removeItem("name");
+    if (el("name").value.trim() === name) {
+      el("name").value = "";
+      localStorage.removeItem("name");
+    }
   } catch (error) {
     said(error);
   }
@@ -410,7 +412,7 @@ el("add").addEventListener("click", add);
 el("name").value = localStorage.getItem("name") || "";
 el("name").addEventListener("input", () => localStorage.setItem("name", el("name").value));
 el("name").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") add();
+  if (event.key === "Enter" && !event.isComposing) add();
 });
 app.subscribe(draw);
 draw();

@@ -560,6 +560,7 @@
         const props = {};
         for (const key of [
           "key",
+          "isComposing",
           "code",
           "altKey",
           "ctrlKey",

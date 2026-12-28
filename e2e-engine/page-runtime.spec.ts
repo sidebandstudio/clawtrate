@@ -1,6 +1,7 @@
 // Drive the production page shell with the engine's compiled bytes. No app
 // bridge, host APIs, test builds of React or bot program are involved here.
 import { test, expect, type Page } from "@playwright/test";
+import { MAX_APP_OPS } from "../packages/core/src/apps.ts";
 import { pageRuntime } from "../packages/engine/pages/build.ts";
 import { compilePage } from "../packages/engine/src/tools/page.ts";
 
@@ -832,6 +833,49 @@ test("#6634: an app's page lists its records as they change, and a write resolve
   await expect(app.locator("output")).toHaveText("The entry was discarded.");
 });
 
+test("#6634: an older paint from another device leaves each new control edit in place", async ({
+  page,
+}) => {
+  const html = `<input><textarea></textarea><input type="date"><input type="checkbox">
+    <select><option>a</option><option>b</option></select><output></output>
+    <script>
+      app.subscribe(() => document.querySelector("output").textContent = app.records("sets").items.length);
+      document.addEventListener("keydown", event => {
+        if (event.isComposing) document.querySelector("output").textContent = event.target.value;
+      });
+    </script>`;
+  const frame = await mount(page, { html }, [], { app: { connected: true } });
+  const fields = frame.locator("input, textarea, select");
+  await expect(fields).toHaveCount(5);
+  // Hold the edits until after the worker's next paint, as if it was already on the way.
+  await fields.evaluateAll((elements) => {
+    const post = Worker.prototype.postMessage;
+    const held: (() => void)[] = [];
+    Worker.prototype.postMessage = function (message) {
+      held.push(() => this.postMessage(message));
+    };
+    for (const [i, el] of (elements as HTMLInputElement[]).entries()) {
+      if (el.type === "checkbox") el.checked = true;
+      else el.value = ["87.5", "茶", "2026-02-01", "", "b"][i]!;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: i === 1 }));
+    }
+    Worker.prototype.postMessage = post;
+    document.addEventListener("keydown", () => held.forEach((send) => send()), {
+      once: true,
+      capture: true,
+    });
+  });
+  await tellApp(page, { appRecords: { changed: [set("a", 8, 1)], removed: [] } });
+  await expect(frame.locator("output")).toHaveText("1");
+  await expect(fields.nth(0)).toHaveValue("87.5");
+  await expect(fields.nth(1)).toHaveValue("茶");
+  await expect(fields.nth(2)).toHaveValue("2026-02-01");
+  await expect(fields.nth(3)).toBeChecked();
+  await expect(fields.nth(4)).toHaveValue("b");
+  await fields.nth(1).dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(frame.locator("output")).toHaveText("茶");
+});
+
 test("#6634: a page that isn't an app has no records, and nothing it sends asks for any", async ({
   page,
 }) => {
@@ -861,7 +905,7 @@ test("#6634: an app's page asks for changes of its records alone, and can't floo
     ask({ n: 104, ops: [{ ...add, values: { deep: { x: 1 } } }] });
     ask({ n: 105, ops: [{ ...add, values: { note: "n".repeat(4001) } }] });
     ask({ n: 106, ops: [{ ...add, values: { "not-a-key": 1 } }] });
-    ask({ n: 107, ops: Array(101).fill(add) });
+    ask({ n: 107, ops: Array(${MAX_APP_OPS + 1}).fill(add) });
     ask({ n: "108", ops: [add] });
     ask({ n: 109, ops: [{ op: "remove", id: "x".repeat(65) }] });
     ask(null); ask(7);

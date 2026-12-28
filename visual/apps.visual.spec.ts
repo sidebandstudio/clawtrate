@@ -109,6 +109,22 @@ test.describe("Apps, what isn't in", () => {
     expect((await sent(page)).map(({ type }) => type)).toEqual(["writeApp"]);
   });
 
+  test("#6634: finishing a saved item leaves the next one being typed in the shopping list", async ({
+    page,
+  }) => {
+    await openFixture(page, ALONE("offline", "app-shopping"));
+    await expect(surface(page).getByText("Not connected")).toBeVisible();
+    const item = inside(page).getByLabel("Item", { exact: true });
+    await item.fill("Tea");
+    await item.press("Enter");
+    await expect(page.getByRole("group", { name: "1 entry not saved" })).toBeVisible();
+    await item.fill("Rice");
+    await connected(page, true);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(inside(page).getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+    await expect(item).toHaveValue("Rice");
+  });
+
   test("#6634: an entry from before a restart waits for the person, who can let it go", async ({
     page,
   }) => {
