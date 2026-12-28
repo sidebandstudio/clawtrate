@@ -121,12 +121,12 @@ test("#4791: a message taken back has its file again after the page is opened an
 test("#6623: “And west”, taken back into an empty box, is there once wherever the app ended, and goes once with its files", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Tansy");
+  const botId = await seedBot(URL, "Alkanet");
   const open = async (on: Page) => {
     await on.goto(URL);
     await on
       .getByTestId("bot-list")
-      .getByRole("button", { name: /^Tansy(,|$)/ })
+      .getByRole("button", { name: /^Alkanet(,|$)/ })
       .click();
     await expect(field(on)).toBeVisible();
   };
@@ -214,8 +214,8 @@ test("#6623: “And west”, taken back into an empty box, is there once whereve
         await field(next).press("Alt+Enter");
         await expect(field(next)).toHaveValue("");
         await expect.poll(queued).toEqual([["And west\nAnd west", "north.txt", "south.txt"]]);
-        await next.getByRole("button", { name: "Stop Tansy" }).click();
-        await expect(next.getByRole("button", { name: "Stop Tansy" })).toHaveCount(0);
+        await next.getByRole("button", { name: "Stop Alkanet" }).click();
+        await expect(next.getByRole("button", { name: "Stop Alkanet" })).toHaveCount(0);
       }
       await next.close();
     }
