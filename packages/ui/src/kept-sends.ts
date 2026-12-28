@@ -11,6 +11,7 @@ import {
   type OutgoingMessage,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { asPressed, earlierReturns } from "./came-back.ts";
 import type { HandTo } from "./hand-to.ts";
 import { keptDraft, onDropped, storage } from "./kept-drafts.ts";
 import type { HeldQuote } from "./quotes.ts";
@@ -53,8 +54,9 @@ export type KeptSend = {
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
   /**
-   * Its words go back into the draft in the next write (#6623): how long the draft
-   * was on disk before that, counting a blank as empty. A boolean once the next start checked it.
+   * Its words go back into the draft in the next write (#6623). Normally the length without
+   * trailing space. A negative length marks the end of earlier returns when this one goes
+   * after them in place of a blank tail. A boolean once the next start checked it.
    */
   into?: number | boolean;
   /**
@@ -202,7 +204,7 @@ export function keepSend(key: string, send: KeptSend) {
     },
     /** Its words go into the draft `home` in the next write. */
     goesInto(home: string) {
-      if (!ended && !mine.dropped && kept) put(name, goingInto(home, send));
+      if (!ended && !mine.dropped && kept) put(name, goingInto(keptDraft(home), send));
     },
     /** Its engine answered, or its words are back in the box. */
     settled() {
@@ -236,16 +238,16 @@ export function keepSend(key: string, send: KeptSend) {
   };
 }
 
-/** `send` as it is kept while its words go into the draft `home`: no longer than before, for a full store. */
-function goingInto(home: string, { emptied: _, ...send }: KeptSend): KeptSend {
-  const words = keptDraft(home);
-  return { ...send, into: words.trim() ? words.length : 0 };
+/** Keep just one number in place of `emptied`, so a full store needn't fit another copy. */
+function goingInto(box: string, { emptied: _, ...send }: KeptSend, after = 0): KeptSend {
+  return { ...send, into: after ? -after : box.trimEnd().length };
 }
 /** Whether the words of `send` got into the draft `home` before the app ended (`into`). */
 function gotInto(home: string, { into, text }: KeptSend): boolean {
   if (typeof into !== "number") return into === true;
   const words = keptDraft(home);
-  return words.length !== into && words.includes(text.trim());
+  if (into < 0) return words.startsWith(`\n${text}`, -into);
+  return words.trimEnd().length !== into && words.includes(text.trim());
 }
 
 function put(name: string, send: KeptSend): boolean {
@@ -582,7 +584,16 @@ async function recoverOnce(
       return false;
     }
     const said = settle(send, became, isBehind(keys, send), (home) => {
-      if (send.edit !== undefined || send.said) put(name, goingInto(home, send));
+      if (send.edit === undefined && !send.said) return;
+      const box = keptDraft(home);
+      // A restart loses the order remembered by cameBack. Restore just the earlier part
+      // when the blank tail is still there, so this write can itself be interrupted.
+      if (typeof into === "number" && into < 0) {
+        const tail = box.slice(-into);
+        if (box.length === -into || (tail.startsWith("\n") && !tail.trim()))
+          asPressed(home, send.at, box.slice(0, -into));
+      }
+      put(name, goingInto(box, send, earlierReturns(home, send.at, box)));
     });
     unwritten.delete(send.id);
     if (said === null) {

@@ -8,15 +8,28 @@ type Part = { at: number; text: string };
 const front = new Map<string, readonly Part[]>();
 const whole = (parts: readonly Part[]) => parts.map(({ text }) => text).join("\n");
 
+/** The returned messages still at the front, and any words typed after them. */
+function splitBox(key: string, box: string) {
+  const stood = front.get(key) ?? [];
+  const words = whole(stood);
+  const there = words !== "" && `${box}\n`.startsWith(`${words}\n`) ? stood : [];
+  const typed = there.length > 0 ? box.slice(words.length + 1) : box;
+  return { there, typed, words };
+}
+
+/** Where a return goes after earlier messages in place of a blank tail, or zero otherwise. */
+export function earlierReturns(key: string, at: number, box: string): number {
+  const { there, typed, words } = splitBox(key, box);
+  if (!there.length || typed.trim() || there.some((part) => part.at > at)) return 0;
+  return words.length;
+}
+
 /**
  * The words `box` of the draft `key` with the message pressed `at` back in them, and `from` where it
  * goes in. One whose words were changed since counts as typed.
  */
 export function cameBack(key: string, back: Part, box: string): { text: string; from: number } {
-  const stood = front.get(key) ?? [];
-  const words = whole(stood);
-  const there = words !== "" && `${box}\n`.startsWith(`${words}\n`) ? stood : [];
-  const typed = there.length > 0 ? box.slice(words.length + 1) : box;
+  const { there, typed } = splitBox(key, box);
   const before = there.filter(({ at }) => at <= back.at);
   const parts = [...before, back, ...there.slice(before.length)];
   front.set(key, parts);

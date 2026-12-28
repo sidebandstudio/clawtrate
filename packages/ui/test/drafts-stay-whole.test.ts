@@ -692,6 +692,53 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     }
   });
 
+  it.each(["A", "y"])(
+    "#6623: replacing a space after the earlier return “%s” with “y” survives two quits in order",
+    async (firstText) => {
+      const common = { emptied: true, handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+      const said = { title: "Back in the box", reason: null };
+      const first = { ...common, id: "s1", at: 1, said, text: firstText };
+      const edit = { ...common, id: "s2", at: 2, edit: "m2", text: "y" };
+      const key = `clawtrate.draft-sending.${SCOPE}|t1|`;
+      for (const send of [first, edit]) kept.set(key + send.id, JSON.stringify(send));
+
+      const engine = { took: true, away: true };
+      const app = await startApp(engine);
+      await app.open(QUIET, false);
+      expect(app.words()).toBe(firstText);
+      const before = `${firstText}\n `;
+      const after = `${firstText}\ny`;
+      await app.type(before);
+      const ends = await endsOf(engine, () => app.online());
+      expect(app.words()).toBe(after);
+      expect(app.sent).toEqual([]);
+      await app.close();
+
+      const cuts = new Map<string, End>();
+      for (const end of ends) {
+        const saved = new Map(end.storage);
+        if (saved.get(key + edit.id)?.includes('"into"')) cuts.set(saved.get(HOME)!, end);
+      }
+      expect([...cuts.keys()]).toEqual([before, after]);
+      for (const end of cuts.values()) {
+        restore(end);
+        const next = await startApp(engine);
+        const second = await endsOf(engine, () => next.open());
+        expect(next.words()).toBe(after);
+        expect(next.sent).toEqual([]);
+        await next.close();
+        for (const cut of second) {
+          restore(cut);
+          const again = await startApp(engine);
+          await again.open();
+          expect(again.words()).toBe(after);
+          expect(again.sent).toEqual([]);
+          await again.close();
+        }
+      }
+    },
+  );
+
   it("#6623: the same words typed before the engine answers are the person's own, and stay beside those that came back", async () => {
     const engine = { took: false };
     const app = await startApp(engine);
