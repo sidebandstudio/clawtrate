@@ -1993,6 +1993,12 @@ export interface Turn {
    */
   runsOn?: string;
   /**
+   * On a running turn: whether its agent was asked to run fast, whatever its bot or task was changed
+   * to since. False too where that was asked for and the model can't. Not there on a turn an earlier
+   * version began.
+   */
+  fast?: boolean;
+  /**
    * Its run took steps this page leaves out, as it was read with `steps: false`. Only in such a page
    * of `task.history`, and never on a turn that took none.
    */

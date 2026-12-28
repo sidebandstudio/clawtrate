@@ -2366,6 +2366,18 @@ export type Transcript = TaskActivity & {
    * `runs`; kept for views that only draw one streaming bubble.
    */
   live: { runId: string; text: string } | null;
+  /**
+   * On the engine, while a run of the task goes on: what that run began on, whatever its bot or task was
+   * changed to since. Its subscription by the engine's id for it (an account's `subscription`), the
+   * computer it runs on when that isn't the engine's own, by the engine's id for it (`Bot.worksOn`),
+   * and whether it runs fast. Each is not there where the engine doesn't say.
+   */
+  running?: {
+    runId: string;
+    subscription?: string;
+    worksOn?: string;
+    fast?: boolean;
+  };
   /** Recipient runs that this task's bot-to-bot sends name, where this connection saw them. */
   linkedRuns: Record<string, LinkedRun>;
   /** Messages from other sessions in this task's history (inter-session provenance). */

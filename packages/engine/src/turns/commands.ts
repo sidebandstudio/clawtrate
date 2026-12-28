@@ -2285,7 +2285,10 @@ const RUNNER: Record<string, Decider> = {
     const on = state.startsOn(turn.id, command.payload);
     const payload = {
       turnId: turn.id,
-      ...(on && { runsOn: runsOnOf(turn.taskId, on) }),
+      ...(on && {
+        runsOn: runsOnOf(turn.taskId, on),
+        fast: on.fast && command.payload.fastUnavailable !== true,
+      }),
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
       ...(subscriptionId === undefined ? {} : { subscriptionId }),

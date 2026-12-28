@@ -96,7 +96,8 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
   ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model,
   (SELECT value FROM meta WHERE key = 'asks-turn:' || turns.id) AS meant_for_json,
   (SELECT value FROM meta WHERE key = CASE turns.status WHEN 'running' THEN 'began-turn:'
-    ELSE 'sent-turn:' END || turns.id) AS runs_on_json FROM turns`;
+    ELSE 'sent-turn:' END || turns.id) AS runs_on_json,
+  (SELECT fast_unavailable FROM tasks WHERE tasks.id = turns.task_id) AS fast_unavailable FROM turns`;
 
 /**
  * How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`), from the handoff
@@ -158,8 +159,14 @@ export const toTurn = (row: Row): Turn => ({
     : { meantFor: JSON.parse(String(row.meant_for_json)) as MeantFor }),
   ...(row.runs_on_json == null
     ? {}
-    : { runsOn: runsOnOf(String(row.task_id), JSON.parse(String(row.runs_on_json)) as SentFor) }),
+    : wordsFor(row, JSON.parse(String(row.runs_on_json)) as SentFor)),
   ...recoveryOfRow(row),
+});
+
+/** A row's `runsOn`, and on the task's running turn, the last it began, its `fast`. */
+const wordsFor = (row: Row, on: SentFor): Pick<Turn, "runsOn" | "fast"> => ({
+  runsOn: runsOnOf(String(row.task_id), on),
+  ...(row.status === "running" && { fast: on.fast && row.fast_unavailable !== 1 }),
 });
 
 /** A row's recovery summary, kept as JSON; nothing when it has none, or one that can't be read. */

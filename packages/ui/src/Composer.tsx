@@ -68,6 +68,7 @@ import {
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { NextRun } from "./NextRun.tsx";
 import {
   givenBack,
   HAND_TO_WORDS,
@@ -2068,6 +2069,10 @@ export function Composer({
           };
   // Said with the way back, while the words could be the answer from here.
   const saysMessage = !!behind?.answers && handTo === null && holding === null;
+  // The run that words typed now go on in: they answer what it asked. Once it has ended, its question
+  // is answered by a message like any other.
+  const answered = handTo === null && view.mode === "hold" && live?.id === view.answers?.runId;
+  const running = transcript?.running?.runId === runId ? transcript?.running : undefined;
   const boxOf = useRef(draftKey);
   useLayoutEffect(() => {
     // As a stand-in's conversation arrives, the box is drawn once without the words kept there.
@@ -4727,6 +4732,17 @@ export function Composer({
               <ArrowUpIcon />
             </button>
           </div>
+          {(handTo === null || toBot) && (
+            <NextRun
+              bot={toBot ?? bot}
+              taskKey={handTo === null ? taskKey : null}
+              answered={answered}
+              running={handTo === null && live ? { ...running, runId: live.id } : undefined}
+              announce={onAnnounce}
+              onNotice={onNotice}
+              refocus={() => focusRef.current?.focus()}
+            />
+          )}
           {menu && !touch && (
             <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
           )}

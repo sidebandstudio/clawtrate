@@ -1627,6 +1627,9 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   outbox: list(MAX_OUTBOX, OUTGOING),
   questions: list(MAX_PENDING_QUESTIONS_PER_TASK + MAX_SETTLED_QUESTION_COUNT, QUESTION),
   approvals: list(MAX_PENDING_APPROVAL_COUNT + MAX_SETTLED_APPROVAL_COUNT, APPROVAL),
+  running: object<NonNullable<Transcript["running"]>>()({
+    ...{ runId: ID, subscription: ID, worksOn: ID, fast: FLAG },
+  }),
   approvalAccess: ENUM,
   approvalSources: map(3, 16, ENUM),
   steerAliases: map(MAX_STEER_ALIAS_COUNT, MAX_ID_CHARS, ID),
