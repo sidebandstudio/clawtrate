@@ -77,8 +77,9 @@ async function engine(reply: (folder: string) => string) {
     files.release(hash);
     return String((sent.events[0]?.payload.file as { id: string }).id);
   };
-  const run = async () => {
-    pieces[0] = reply(folder);
+  /** The next turn, its reply `words` or else what `reply` gives. */
+  const run = async (words = reply(folder)) => {
+    pieces[0] = words;
     commit("message.send", { taskId, text: "Show me the before and after" });
     await worker.drain();
     return record.snapshot(taskId);
@@ -242,7 +243,17 @@ describe("files a bot's reply links in its own folder", () => {
       const { messages } = await e.run();
       const copy = messages.at(-1)?.file;
       expect(copy).toMatchObject({ name: path.split("/").at(-1), size: PDF.byteLength });
+      // The other file's card is no earlier version of it.
+      expect(copy).not.toHaveProperty("updates");
       expect(messages.at(-2)?.text).toBe(`[Copy](${link(e.record.engineId, e.taskId, copy?.id)})`);
+      // Changed after that, each updates its own: the other file's card, linked at both paths, is
+      // still the earlier version of its own file.
+      writeFileSync(join(e.folder, path), "%PDF-1.7 revised copy");
+      const revised = (await e.run()).messages.at(-1)?.file;
+      expect(revised).toMatchObject({ name: copy?.name, updates: copy?.id });
+      writeFileSync(join(e.folder, "drafts", "essay.pdf"), "%PDF-1.7 revised essay");
+      const again = (await e.run("[Essay](drafts/essay.pdf)")).messages.at(-1)?.file;
+      expect(again).toMatchObject({ name: "essay.pdf", updates: essay });
     },
   );
 
