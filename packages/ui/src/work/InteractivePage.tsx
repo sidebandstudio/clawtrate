@@ -11,9 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  APP_NAME_MAX_CHARS,
   gatewayStamp,
-  randomId,
   type AppFrame,
   type AppSession,
   type ChatFile,
@@ -438,20 +436,12 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   useEditsTick();
   const keepsApps =
     connection.apps === true && connection.status === "connected" && connection.canManage;
-  // The page as it is, with what is set on it here.
-  const saveAsApp = async (page: ChatFile) => {
-    const stamp = gatewayStamp(connection);
-    const artifactId = page.artifactId!;
-    const looks = { icon: "box", tint: "blue" } as const;
-    const { appId } = await bridge.invoke({
-      ...{ type: "savePageAsApp", key: taskKey, artifactId, stamp },
-      ...{ name: titleOf(page).slice(0, APP_NAME_MAX_CHARS), ...looks },
+  // The page as it is, with what is set on it here. Its file names its app from then on.
+  const saveAsApp = (artifactId: string) =>
+    bridge.invoke({
+      ...{ type: "savePageAsApp", key: taskKey, artifactId, stamp: gatewayStamp(connection) },
+      values: pageValues(pageResult(taskKey, artifactId)),
     });
-    const values = pageValues(pageResult(taskKey, artifactId));
-    if (values.length > 0)
-      await bridge.invoke({ type: "setAppValues", appId, writeId: randomId(), values, stamp });
-    return appId;
-  };
   const items = transcript?.items ?? NO_ITEMS;
   // Met before the page is drawn, so its notes are there on a new version from its first draw.
   const files = useMemo(() => meetVersions(pageFiles(items)), [items]);
@@ -557,8 +547,8 @@ function PageSheet({
   transcript: Transcript | undefined;
   /** The engine gives a bot the page its edits are for. Without that they can't be applied. */
   revises: boolean;
-  /** Makes an app of a version, and answers with its id. */
-  onSaveAsApp?: (file: ChatFile) => Promise<string>;
+  /** Makes an app of a version. */
+  onSaveAsApp?: (version: string) => Promise<unknown>;
 } & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
@@ -580,7 +570,6 @@ function PageSheet({
   // Pages with natural height shrink or grow to fit after the first paint.
   const [height, setHeight] = useState(720);
   const [controls, setControls] = useState(false);
-  const [saved, setSaved] = useState<{ version: string | null; appId: string } | null>(null);
   const [appNote, savingApp, saveApp] = useSaving();
   const openApp = useContext(OpenAppContext);
   const [revision, restart] = useState(0);
@@ -657,6 +646,8 @@ function PageSheet({
   const under = drawn?.late;
   const title = titleOf(shownFile);
   const version = shownFile.artifactId;
+  // The first version saved is drawn as its app; this is one of the others.
+  const appId = [...earlier, file].find((each) => each.artifactId === version)?.app;
   const result = version === null ? undefined : pageResult(taskKey, version);
   const live = useLiveFrame((visible || expanded) && drawn !== null, expanded, true);
   const inline = useRef<HTMLDivElement>(null);
@@ -776,37 +767,29 @@ function PageSheet({
             <div className="interactive-tools">
               <span className="interactive-title">{title}</span>
               <span className="interactive-status" role="status">
-                {appNote ??
-                  (saved?.version === version && !openApp ? "In Apps" : tools.note?.(shownFile))}
+                {appNote ?? (appId && !openApp ? "In Apps" : tools.note?.(shownFile))}
               </span>
-              {saved && saved.version === version
-                ? openApp && (
-                    <button
-                      type="button"
-                      className="button"
-                      data-size="sm"
-                      onClick={() => openApp(saved.appId)}
-                    >
-                      Open in Apps
-                    </button>
-                  )
-                : onSaveAsApp &&
-                  controls &&
-                  drawn !== null && (
-                    <button
-                      type="button"
-                      className="button"
-                      data-size="sm"
-                      aria-disabled={savingApp || undefined}
-                      onClick={() =>
-                        saveApp(async () =>
-                          setSaved({ version, appId: await onSaveAsApp(shownFile) }),
-                        )
-                      }
-                    >
-                      Save as app
-                    </button>
-                  )}
+              {appId && openApp && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => openApp(appId)}
+                >
+                  Open in Apps
+                </button>
+              )}
+              {!appId && onSaveAsApp && controls && drawn !== null && version !== null && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  aria-disabled={savingApp || undefined}
+                  onClick={() => saveApp(() => onSaveAsApp(version))}
+                >
+                  Save as app
+                </button>
+              )}
               {tools.onStop && (
                 <button
                   type="button"

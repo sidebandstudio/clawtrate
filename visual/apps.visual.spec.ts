@@ -31,11 +31,34 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
       test(`#6634: Workouts, ${scene}`, async ({ page }) => {
         await openFixture(page, ALONE(scene));
         await expect(inside(page).getByRole("button", { name: "Log set" })).toBeEnabled();
-        if (scene === "empty") await expect(inside(page).getByText("No sets yet")).toBeVisible();
+        if (scene === "empty")
+          await expect(inside(page).getByText("Your squat strength over time")).toBeVisible();
         else await expect(inside(page).getByRole("img", { name: /^Squat, one-rep/ })).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`app-${scene}-dark-${size.name}.png`);
       });
+
+    test("#6634: a set's weight and reps are typed, and its form lines up with the page", async ({
+      page,
+    }) => {
+      await openFixture(page, ALONE("filled"));
+      const weight = inside(page).getByLabel("Weight, kg", { exact: true });
+      const reps = inside(page).getByLabel("Reps", { exact: true });
+      await expect(weight).toHaveValue("102.5");
+      await expect(weight).toHaveAttribute("inputmode", "decimal");
+      await expect(reps).toHaveAttribute("inputmode", "numeric");
+      await weight.fill("87,5");
+      await reps.fill("8");
+      await reps.press("Enter");
+      await expect(
+        inside(page).getByRole("button", { name: "Remove Squat 87.5 kg × 8" }),
+      ).toBeVisible();
+      const left = async (selector: string) =>
+        (await inside(page).locator(selector).boundingBox())!.x;
+      expect(await left("#pick [aria-pressed=true]")).toBe(
+        await left(size.phone ? "#form" : "#best"),
+      );
+    });
 
     test("#6634: an app in its chat runs there and is saved to Apps", async ({ page }) => {
       await openFixture(page, `${CHAT}&apps=chat`);
@@ -105,10 +128,17 @@ test.describe("Apps, what isn't in", () => {
     await expect(sheet.frameLocator("iframe").locator("#left")).toHaveText(BUDGET.left.on);
     await expect(page).toHaveScreenshot("app-from-page-dark-1440.png");
     await sheet.getByRole("button", { name: "Save as app" }).click();
-    await expect(sheet.getByText("In Apps")).toBeVisible();
-    expect(await sent(page)).toMatchObject([
-      { type: "savePageAsApp", name: BUDGET.title },
-      { type: "setAppValues", values: [["deposit", "on"]] },
-    ]);
+    const card = page.getByTestId("app-card");
+    await expect(card.getByText("In Apps")).toBeVisible();
+    await expect(sheet).toHaveCount(0);
+    await expect(inside(page).getByRole("switch", { name: BUDGET.toggle })).toBeChecked();
+    await expect(inside(page).locator("#left")).toHaveText(BUDGET.left.on);
+    await inside(page).getByRole("switch", { name: BUDGET.toggle }).uncheck();
+    await expect
+      .poll(() => sent(page))
+      .toMatchObject([
+        { type: "savePageAsApp", values: [["deposit", "on"]] },
+        { type: "setAppValues", values: [["deposit", "off"]] },
+      ]);
   });
 });

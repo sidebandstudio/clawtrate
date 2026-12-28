@@ -60,7 +60,7 @@ main{display:grid;grid-template:"pick pick" auto "best log" auto "past log" 1fr/
 #plot text{font-size:12px;fill:var(--muted-foreground);font-variant-numeric:tabular-nums}
 #tip{position:absolute;top:-6px;padding:6px 10px;border-radius:10px;background:var(--foreground);color:var(--background);font-size:13px;white-space:nowrap;pointer-events:none;transform:translateX(-50%)}
 #tip b{font-weight:600}
-.none{display:grid;place-content:center;gap:4px;height:100%;border-radius:18px;background:var(--soft);text-align:center;color:var(--muted-foreground)}
+.none{display:grid;place-content:center;height:100%;padding:0 24px;border-radius:18px;text-wrap:balance;background:var(--soft);text-align:center;color:var(--muted-foreground)}
 #log{grid-area:log;align-self:start;display:grid;gap:20px}
 #form{display:grid;gap:10px;padding:14px;border-radius:20px;background:var(--soft)}
 .step{display:grid;grid-template-columns:48px 1fr 48px;align-items:center;gap:4px}
@@ -87,8 +87,9 @@ main{display:grid;grid-template:"pick pick" auto "best log" auto "past log" 1fr/
 #all{margin-top:10px;padding:0 16px;border-radius:22px}
 @media(max-width:640px){
 main{grid-template:"pick" auto "log" auto "best" auto "past" auto/minmax(0,1fr);gap:20px;padding:14px 16px 24px}
-#pick{gap:2px;margin:0 -6px}
+#pick{gap:0;margin-right:-8px}
 #pick button{padding:0 11px}
+#plot.empty{height:112px}
 }
 </style></head><body><main>
 <div id="pick" role="group" aria-label="Exercise"></div>
@@ -195,8 +196,9 @@ function draw() {
 
 function plot() {
   const box = el("plot");
+  box.className = points.length === 0 ? "empty" : "";
   if (points.length === 0) {
-    box.innerHTML = '<div class="none">' + (sets.loading ? "Loading…" : "No sets yet") + "</div>";
+    box.innerHTML = '<div class="none">' + (sets.loading ? "Loading…" : "Your " + exercise.toLowerCase() + " strength over time shows here after your first set.") + "</div>";
     return;
   }
   if (!width) return;
@@ -352,7 +354,7 @@ li button{width:44px;background:none;color:var(--muted-foreground);font-size:18p
 h2{margin:24px 0 4px;font-size:13px;color:var(--muted-foreground)}
 .none{padding:36px 0;text-align:center;color:var(--muted-foreground)}
 </style></head><body><main>
-<div class="add"><input id="name" aria-label="Item" placeholder="Milk" maxlength="80"><button id="add" class="main">Add</button></div>
+<div class="add"><input id="name" aria-label="Item" placeholder="Add an item" maxlength="80"><button id="add" class="main">Add</button></div>
 <p id="said" role="status" class="mute small" hidden></p>
 <ul id="left"></ul><p id="none" class="none" hidden></p><h2 id="heading" hidden></h2><ul id="got"></ul>
 </main>
