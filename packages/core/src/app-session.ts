@@ -4,6 +4,7 @@ import {
   APP_TEXT_MAX_CHARS,
   MAX_APP_OPS,
   appOpsOf,
+  appValuesOf,
   isAppKey,
   pageValuesOf,
   type AppChangesRead,
@@ -394,6 +395,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     }
   }
 
+  const missingEntry = (change: AppWriteChange) =>
+    "ops" in change && change.ops.some((op) => op.op === "update" && !records.has(op.id));
+
   function write(change: AppWriteChange, reply: Write["reply"]): void {
     if (trial) {
       if ("ops" in change) tryHere(change.ops);
@@ -401,11 +405,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     }
     if (writes.length >= MAX_APP_WRITES) return reply(TOO_MANY);
     const order = Math.max(Date.now(), (writes.at(-1)?.order ?? 0) + 1);
+    const missing = missingEntry(change);
     writes.push({
       ...{ id: randomId(), order, change, seen: snapshot(change) },
-      stands: "queued",
+      stands: missing ? "held" : "queued",
       again: false,
-      refused: null,
+      refused: missing ? NO_RECORD : null,
       reply,
     });
     keepWrites();
@@ -438,16 +443,20 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   function onRecord(op: Exclude<PageOp, { op: "add" }>, until?: Write): AppOp | null {
     const { id } = op;
     const record = records.get(id);
-    if (!record) return null;
-    if (op.op === "remove") return { op: "remove", id, revision: record.revision };
-    const values = { ...record.values };
+    if (op.op === "remove") return record ? { op: "remove", id, revision: record.revision } : null;
+    if (!record && (!op.seen || trial)) return null;
+    const was = wasOf(op.set, op.seen ?? record!.values);
     for (const write of writes) {
       if (write === until) break;
-      if ("ops" in write.change)
-        for (const each of write.change.ops)
-          if (each.id === id && each.op === "update") Object.assign(values, each.set);
+      if (!("ops" in write.change)) continue;
+      for (const each of write.change.ops) {
+        if (each.id !== id || each.op !== "update") continue;
+        for (const key of Object.keys(was))
+          if (Object.hasOwn(each.set, key) && (!op.seen || was[key] === each.was[key]))
+            was[key] = each.set[key]!;
+      }
     }
-    return { op: "update", id, set: op.set, was: wasOf(op.set, values) };
+    return { op: "update", id, set: op.set, was };
   }
 
   let recent: number[] = [];
@@ -563,7 +572,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         asked = true;
       } else {
         for (const each of writes) {
-          if (!held(each)) continue;
+          if (!held(each) || missingEntry(each.change)) continue;
           if (each.refused !== null || each.stands === "blocked") {
             if (!current(each)) continue;
             // The engine keeps its refusal under the first id.
@@ -597,17 +606,30 @@ const wasOf = (set: AppValues, values: AppValues): AppValues =>
 
 type PageOp =
   | { op: "add"; collection: string; values: AppValues }
-  | { op: "update"; id: string; set: AppValues }
+  | { op: "update"; id: string; set: AppValues; seen?: AppValues }
   | { op: "remove"; id: string };
 
 function pageOpsOf(value: unknown): PageOp[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_APP_OPS) return null;
   const ops = value.map((each): PageOp | null => {
-    const { op, id, collection, values, set } = asRecord(each) ?? {};
+    const { op, id, collection, values, set, seen } = asRecord(each) ?? {};
     if (op === "add" && isAppKey(collection) && asRecord(values))
       return { op, collection, values: values as AppValues };
     if (typeof id !== "string") return null;
-    if (op === "update" && asRecord(set)) return { op, id, set: set as AppValues };
+    if (op === "update") {
+      const fields = appValuesOf(set);
+      if (!fields) return null;
+      if (seen === undefined) return { op, id, set: fields };
+      const prior = appValuesOf(seen);
+      const keys = Object.keys(fields);
+      if (
+        !prior ||
+        Object.keys(prior).length !== keys.length ||
+        !keys.every((key) => Object.hasOwn(prior, key))
+      )
+        return null;
+      return { op, id, set: fields, seen: prior };
+    }
     return op === "remove" ? { op, id } : null;
   });
   return ops.includes(null) ? null : (ops as PageOp[]);

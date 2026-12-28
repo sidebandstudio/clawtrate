@@ -603,8 +603,12 @@ if (asApp) {
           const [id] = await write({ op: "add", collection: key, values });
           return collections.get(key)?.records.get(id) ?? null;
         },
-        update: async (id, set) => {
-          await write({ op: "update", id, set });
+        update: async (entry, set) => {
+          const id = typeof entry === "string" ? entry : entry.id;
+          const op = { op: "update", id, set };
+          if (typeof entry !== "string")
+            op.seen = Object.fromEntries(Object.keys(set).map((key) => [key, entry[key] ?? null]));
+          await write(op);
           return collections.get(key)?.records.get(id) ?? null;
         },
         remove: async (id) => void (await write({ op: "remove", id })),
@@ -1072,11 +1076,13 @@ env.addEventListener("message", ({ data }) => {
     lose(pointer);
   };
   if (!node) return lift();
+  // A keyup can still carry the value that the page cleared on keydown.
+  if (data.value !== undefined && node.localName !== "select" && data.edit !== edits.get(node))
+    userEdit(node, "value", data.value);
   if (data.edit !== undefined) edits.set(node, data.edit);
   if (Array.isArray(data.scroll)) scrolled.set(node, data.scroll);
   if (data.type === "focusin") active = node;
   if (data.type === "focusout" && active === node) active = null;
-  if (data.value !== undefined && node.localName !== "select") userEdit(node, "value", data.value);
   if (data.checked !== undefined) {
     if (node.type === "radio" && data.checked && node.name)
       for (const other of document.querySelectorAll('input[type="radio"]')) {

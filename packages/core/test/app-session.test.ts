@@ -561,20 +561,85 @@ describe("what a page writes", () => {
     expect(here.seen.replies.has(n)).toBe(true);
   });
 
-  it("#6634: a write names what was there, and two quick ones on a field don't refuse each other", async () => {
-    const { page: here, engine, session } = await opened({ a: { reps: 1, kg: 50 } });
-    const update = (set: object) => ({ op: "update", id: "a", set });
-    here.write(update({ reps: 2 }));
-    here.write(update({ reps: 3 }));
-    here.write({ op: "remove", id: "a" });
+  it.each(["unchanged", "changed", "removed"])(
+    "#6634: an edit from a draft when the record is %s keeps the values the person saw",
+    async (state) => {
+      const { page: here, session, engine, follow } = await opened({ a: { note: "Walk" } });
+      const seen = here.seen.items.get("a")!.values;
+      if (state === "removed") engine.take({ op: "remove", id: "a", revision: 1 });
+      if (state === "changed")
+        engine.take({ op: "update", id: "a", set: { note: "Run" }, was: seen });
+      follow();
+      await settled();
+      const n = here.write({ op: "update", id: "a", seen, set: { note: "Swim" } });
+      await settled();
+      if (state === "unchanged") {
+        expect(engine.records.get("a")?.values.note).toBe("Swim");
+        expect(here.seen.replies.get(n)).toEqual([]);
+        return;
+      }
+      expect(session.state).toMatchObject({ unsaved: 1, why: expect.any(String) });
+      expect(here.seen.replies.has(n)).toBe(false);
+      if (state === "changed") {
+        expect(engine.records.get("a")?.values.note).toBe("Run");
+        session.retry();
+        await settled();
+        expect(engine.records.get("a")?.values.note).toBe("Swim");
+      } else {
+        expect(engine.writes).toEqual([]);
+        session.discard();
+        expect(here.seen.replies.get(n)).toBe("The entry was discarded.");
+      }
+    },
+  );
+
+  it("#6634: a queued edit cannot make a draft from an older value current", async () => {
+    const { page: here, session } = await opened({ a: { reps: 4 } });
+    here.write({ op: "update", id: "a", set: { reps: 5 }, seen: { reps: 4 } });
+    here.write({ op: "update", id: "a", set: { reps: 6 }, seen: { reps: 1 } });
     await settled();
-    expect(engine.writes.map(({ change }) => ("ops" in change ? change.ops[0] : null))).toEqual([
-      { op: "update", id: "a", set: { reps: 2 }, was: { reps: 1 } },
-      { op: "update", id: "a", set: { reps: 3 }, was: { reps: 2 } },
-      { op: "remove", id: "a", revision: 3 },
-    ]);
-    expect([engine.records.size, session.state.unsaved]).toEqual([0, 0]);
+    expect(here.reps()).toEqual([5]);
+    expect(session.state.unsaved).toBe(1);
   });
+
+  it.each(["retry", "discard"])(
+    "#6634: two edits of one item wait together after a refusal until %s",
+    async (action) => {
+      const { page: here, session, engine } = await opened({ a: { reps: 1 } });
+      engine.take({ op: "update", id: "a", set: { reps: 4 }, was: { reps: 1 } });
+      for (const reps of [2, 3])
+        here.write({ op: "update", id: "a", set: { reps }, seen: { reps: 1 } });
+      await settled();
+      expect(session.state.unsaved).toBe(2);
+      session[action]();
+      await settled();
+      expect(here.reps()).toEqual([action === "retry" ? 3 : 4]);
+      expect(session.state.unsaved).toBe(0);
+    },
+  );
+
+  it.each(["id", "item"])(
+    "#6634: two quick edits by %s on a field don't refuse each other",
+    async (kind) => {
+      const { page: here, engine, session } = await opened({ a: { reps: 1, kg: 50 } });
+      const update = (set: object) => ({
+        op: "update",
+        id: "a",
+        set,
+        ...(kind === "item" && { seen: { reps: 1 } }),
+      });
+      here.write(update({ reps: 2 }));
+      here.write(update({ reps: 3 }));
+      here.write({ op: "remove", id: "a" });
+      await settled();
+      expect(engine.writes.map(({ change }) => ("ops" in change ? change.ops[0] : null))).toEqual([
+        { op: "update", id: "a", set: { reps: 2 }, was: { reps: 1 } },
+        { op: "update", id: "a", set: { reps: 3 }, was: { reps: 2 } },
+        { op: "remove", id: "a", revision: 3 },
+      ]);
+      expect([engine.records.size, session.state.unsaved]).toEqual([0, 0]);
+    },
+  );
 
   it.each(["unchanged", "already shown"])(
     "#6634: a remove after an %s edit cannot delete a later change from another device",
@@ -827,6 +892,9 @@ describe("what a page writes", () => {
   it("#6634: anything a page says in another shape reaches no engine", async () => {
     const { page: here, engine } = await opened({ a: { reps: 1 } });
     const refused = [
+      ...[null, {}, { reps: [] }, { reps: 1, kg: 50 }].map((seen) => [
+        { op: "update", id: "a", set: { reps: 3 }, seen },
+      ]),
       [],
       [{ op: "drop", id: "a" }],
       [{ op: "add", collection: "sets", values: { id: "mine" } }],
