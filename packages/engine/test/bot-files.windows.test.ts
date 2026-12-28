@@ -401,21 +401,16 @@ describe("#4325: a message to another bot carries files", () => {
     expect(result).toEqual({ error: false, text: "Tag: QA-7\nTOTAL=239" });
   });
 
-  // The engine sends a file between two bots and starts another turn for the reply.
-  it(
-    "#4325: the other bot's reply comes back as any does, and the engine goes on",
-    async () => {
-      const e = await engine({ files: { "report.pdf": "%PDF report" } });
-      await e.send(["report.pdf"]);
-      await vi.waitFor(() => expect(e.fern.turns).toHaveLength(1));
-      e.nova.release();
-      await vi.waitFor(() => expect(e.nova.turns).toHaveLength(2));
-      const task = await e.shown(e.taskId);
-      expect((task.messages as Frame[]).at(-1)).toMatchObject({ role: "bot", text: "Got it." });
-      expect((task.messages as Frame[]).at(-2)).toMatchObject({ fromBot: e.fernId, files: [] });
-    },
-    process.platform === "win32" ? 60_000 : undefined,
-  );
+  it("#4325: the other bot's reply comes back as any does, and the engine goes on", async () => {
+    const e = await engine({ files: { "report.pdf": "%PDF report" } });
+    await e.send(["report.pdf"]);
+    await vi.waitFor(() => expect(e.fern.turns).toHaveLength(1));
+    e.nova.release();
+    await vi.waitFor(() => expect(e.nova.turns).toHaveLength(2));
+    const task = await e.shown(e.taskId);
+    expect((task.messages as Frame[]).at(-1)).toMatchObject({ role: "bot", text: "Got it." });
+    expect((task.messages as Frame[]).at(-2)).toMatchObject({ fromBot: e.fernId, files: [] });
+  });
 
   it("#4325: a name that is taken gets a number, and nothing is overwritten", async () => {
     const e = await engine({
@@ -670,30 +665,25 @@ describe("#4325: an engine that stops half-way", () => {
     expect(e.stored()).toEqual([]);
   });
 
-  // This closes the engine mid-delivery and starts it again on the same files.
-  it(
-    "#4325: once the message is kept, the next start puts every file there before the bot reads it",
-    async () => {
-      const e = await engine({ files: { "report.pdf": "%PDF report", "notes.md": "Notes" } });
-      const open = e.fern.holdOpening();
-      await e.send(["report.pdf", "notes.md"]);
-      await vi.waitFor(() => expect(e.fern.opened).toHaveLength(1));
-      expect(e.received()).toEqual({});
-      const closed = e.started.close();
-      open();
-      await closed;
-      expect(e.received()).toEqual({});
-      const fern = agent();
-      await e.start(fern);
-      await vi.waitFor(() => expect(fern.turns).toHaveLength(1));
-      expect(fern.turns[0]!.files!.map(({ path }) => basename(path))).toEqual([
-        "report.pdf",
-        "notes.md",
-      ]);
-      expect(e.received()).toEqual({ "report.pdf": "%PDF report", "notes.md": "Notes" });
-    },
-    process.platform === "win32" ? 60_000 : undefined,
-  );
+  it("#4325: once the message is kept, the next start puts every file there before the bot reads it", async () => {
+    const e = await engine({ files: { "report.pdf": "%PDF report", "notes.md": "Notes" } });
+    const open = e.fern.holdOpening();
+    await e.send(["report.pdf", "notes.md"]);
+    await vi.waitFor(() => expect(e.fern.opened).toHaveLength(1));
+    expect(e.received()).toEqual({});
+    const closed = e.started.close();
+    open();
+    await closed;
+    expect(e.received()).toEqual({});
+    const fern = agent();
+    await e.start(fern);
+    await vi.waitFor(() => expect(fern.turns).toHaveLength(1));
+    expect(fern.turns[0]!.files!.map(({ path }) => basename(path))).toEqual([
+      "report.pdf",
+      "notes.md",
+    ]);
+    expect(e.received()).toEqual({ "report.pdf": "%PDF report", "notes.md": "Notes" });
+  });
 
   it("#4325: with some of the files there, puts the rest there and none twice", () => {
     const folder = tempDir("received-");
@@ -778,7 +768,6 @@ describe("#4325: an engine that stops half-way", () => {
     return { start: e.start, taskId: taskId!, received };
   }
 
-  // Both cases copy the live engine home and restart the engine from that interrupted copy.
   it.each([false, true])(
     "#4325: killed with one of two copies made, it starts again with each file there once and the run goes on (still linked: %s)",
     async (linked) => {
@@ -794,7 +783,6 @@ describe("#4325: an engine that stops half-way", () => {
       expect(readFileSync(join(received, "report.pdf"), "utf8")).toBe("%PDF report");
       expect(readFileSync(join(received, "notes.md"), "utf8")).toBe("Notes");
     },
-    process.platform === "win32" ? 60_000 : undefined,
   );
 
   it("#4325: on a full disk the run says why, no file is left there, and the bot is given nothing", async () => {

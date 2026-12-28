@@ -640,76 +640,71 @@ it("#6174: what CLAUDE.md or a settings file names is no change while that file 
   }
 });
 
-// The engine server records 26 runs while six folders become unreadable and readable again.
-it(
-  "#6174: a folder that can't be opened for a moment is no change, and what a run changed in it is told once it can be, as that run's",
-  async () => {
-    const e = await engine();
-    await skill(e, e.me, "invoices");
-    for (const folder of ["memory", "references", ".claude/commands", "site"])
-      mkdirSync(e.file(folder), { recursive: true });
-    e.write("memory/tides.md", "High at noon.\n");
-    e.write("references/map.txt", "North.\n");
-    e.write(".claude/commands/go.md", "Go.\n");
-    e.write("site/AGENTS.md", "Be quick.\n");
+it("#6174: a folder that can't be opened for a moment is no change, and what a run changed in it is told once it can be, as that run's", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  for (const folder of ["memory", "references", ".claude/commands", "site"])
+    mkdirSync(e.file(folder), { recursive: true });
+  e.write("memory/tides.md", "High at noon.\n");
+  e.write("references/map.txt", "North.\n");
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.write("site/AGENTS.md", "Be quick.\n");
+  e.looks();
+  const all = [
+    ["skills", "skills/invoices/SKILL.md", "skill"],
+    ["skills/invoices", "skills/invoices/SKILL.md", "skill"],
+    ["memory", "memory/tides.md", "memory"],
+    ["references", "references/map.txt", "file"],
+    [".claude", ".claude/commands/go.md", "instructions"],
+    ["site", "site/AGENTS.md", "instructions"],
+  ] as const;
+  const before = await e.changes(e.me);
+  for (const [name] of all) {
+    const folder = holds(e.file(name));
+    const run = e.runs(KITS);
+    open.add(folder);
+    run.ends();
+    // One that begins while it is held, and ends once it isn't.
+    const next = e.runs(THEOS);
+    open.delete(folder);
+    next.ends();
     e.looks();
-    const all = [
-      ["skills", "skills/invoices/SKILL.md", "skill"],
-      ["skills/invoices", "skills/invoices/SKILL.md", "skill"],
-      ["memory", "memory/tides.md", "memory"],
-      ["references", "references/map.txt", "file"],
-      [".claude", ".claude/commands/go.md", "instructions"],
-      ["site", "site/AGENTS.md", "instructions"],
-    ] as const;
-    const before = await e.changes(e.me);
-    for (const [name] of all) {
-      const folder = holds(e.file(name));
-      const run = e.runs(KITS);
-      open.add(folder);
-      run.ends();
-      // One that begins while it is held, and ends once it isn't.
-      const next = e.runs(THEOS);
-      open.delete(folder);
-      next.ends();
-      e.looks();
-      expect(await e.changes(e.me), name).toEqual(before);
-    }
-    for (const [name, inside, what] of all) {
-      const folder = holds(e.file(name));
-      const run = e.runs(KITS);
-      writeFileSync(e.file(inside), `Changed under ${name}.\n`);
-      open.add(folder);
-      run.ends();
-      open.delete(folder);
-      e.looks();
-      const told = (await e.changes(e.me)).filter((each) => each.what === what);
-      expect(told[0], name).toMatchObject({ what, run: { by: { name: "kit" } } });
-      const at = (await e.changes(e.me)).map((each) => each.at);
-      e.runs(THEOS).ends();
-      e.looks();
-      expect(
-        (await e.changes(e.me)).map((each) => each.at),
-        name,
-      ).toEqual(at);
-    }
-    // Changed by a run that began while it couldn't be opened, also when the look before it couldn't
-    // open it either.
-    for (const [from, name, looks] of [
-      [THEOS, "theo", 0],
-      [KITS, "kit", 2],
-    ] as const) {
-      const folder = holds(e.file("skills"));
-      open.add(folder);
-      for (let look = 0; look < looks; look++) e.looks();
-      const run = e.runs(from);
-      open.delete(folder);
-      e.write("skills/invoices/SKILL.md", `By a run of ${name}.\n`);
-      run.ends();
-      expect((await e.changes(e.me))[0]).toMatchObject({ what: "skill", run: { by: { name } } });
-    }
-  },
-  process.platform === "win32" ? 60_000 : undefined,
-);
+    expect(await e.changes(e.me), name).toEqual(before);
+  }
+  for (const [name, inside, what] of all) {
+    const folder = holds(e.file(name));
+    const run = e.runs(KITS);
+    writeFileSync(e.file(inside), `Changed under ${name}.\n`);
+    open.add(folder);
+    run.ends();
+    open.delete(folder);
+    e.looks();
+    const told = (await e.changes(e.me)).filter((each) => each.what === what);
+    expect(told[0], name).toMatchObject({ what, run: { by: { name: "kit" } } });
+    const at = (await e.changes(e.me)).map((each) => each.at);
+    e.runs(THEOS).ends();
+    e.looks();
+    expect(
+      (await e.changes(e.me)).map((each) => each.at),
+      name,
+    ).toEqual(at);
+  }
+  // Changed by a run that began while it couldn't be opened, also when the look before it couldn't
+  // open it either.
+  for (const [from, name, looks] of [
+    [THEOS, "theo", 0],
+    [KITS, "kit", 2],
+  ] as const) {
+    const folder = holds(e.file("skills"));
+    open.add(folder);
+    for (let look = 0; look < looks; look++) e.looks();
+    const run = e.runs(from);
+    open.delete(folder);
+    e.write("skills/invoices/SKILL.md", `By a run of ${name}.\n`);
+    run.ends();
+    expect((await e.changes(e.me))[0]).toMatchObject({ what: "skill", run: { by: { name } } });
+  }
+});
 
 it("#6174: a skill saved while the skills can't be opened is its saver's, once, and none of a run that goes on", async () => {
   const e = await engine();
