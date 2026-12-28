@@ -72,6 +72,9 @@ export const TEAM_CHAT_RECEIPT_MIGRATION = 127;
 /** Each person's saved replies, separate from the task's shared history. */
 export const SAVED_ANSWERS_MIGRATION = 128;
 
+/** The apps' tables (`apps/apps.ts`). */
+export const APPS_MIGRATION = 129;
+
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
   {
@@ -2603,6 +2606,84 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         PRIMARY KEY (message_id, person_id)
       );
       CREATE INDEX saved_by_person ON saved_answers (person_id, saved_at, message_id);
+    `,
+  },
+  {
+    version: APPS_MIGRATION,
+    // An app, the versions of its page, its records, their changes for Undo and for a client that
+    // was away, and the other bots that may use them. All of it goes with the app's row.
+    sql: `
+      CREATE TABLE apps (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT,
+        file_id TEXT,
+        name TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        tint TEXT NOT NULL,
+        saved INTEGER NOT NULL,
+        collections_json TEXT NOT NULL,
+        values_json TEXT,
+        version INTEGER NOT NULL,
+        proposed INTEGER,
+        changed INTEGER NOT NULL DEFAULT 0,
+        shape_changed INTEGER NOT NULL DEFAULT 0,
+        record_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        pinned_at INTEGER,
+        opened_at INTEGER,
+        removed_at INTEGER
+      );
+      CREATE TABLE app_versions (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('jsx', 'html')),
+        source TEXT NOT NULL,
+        adds_json TEXT NOT NULL,
+        note TEXT NOT NULL,
+        made_at INTEGER NOT NULL,
+        made_by TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('used', 'proposed', 'set-aside')),
+        PRIMARY KEY (app_id, n)
+      );
+      CREATE TABLE app_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        values_json TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        mixed INTEGER NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
+      CREATE TABLE app_removed_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
+      CREATE TABLE app_changes (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        change INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        by_json TEXT NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('add', 'update', 'remove')),
+        record_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        before_json TEXT,
+        after_json TEXT,
+        PRIMARY KEY (app_id, change)
+      );
+      CREATE INDEX app_changes_by_record ON app_changes (app_id, record_id, change);
+      CREATE INDEX app_changes_by_time ON app_changes (at);
+      CREATE TABLE app_access (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('read', 'change')),
+        PRIMARY KEY (app_id, bot_id)
+      );
     `,
   },
 ];

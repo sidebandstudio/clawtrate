@@ -908,7 +908,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         answer: null,
         action: { kind: "access" as const, macBlocked },
         options: [
-          { id: "allow_once", label: "Check again" },
+          { id: "check_again", label: "Check again" },
           { id: "decline", label: "Not now" },
         ],
       });
@@ -931,6 +931,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("heading")).toHaveText("This Mac is locked");
       await expect(line).toHaveText("Unlock it, then check again.");
       await picture(card, `mac-local-locked-dark-${size.name}.png`);
+
+      // #6631: going to the request puts the keyboard on Check again, not on the "i" before it.
+      await page.keyboard.press("ControlOrMeta+j");
+      await expect(check).toBeFocused();
+      // On the Mac itself a lost connection is said too, and coming back checks nothing.
+      await connection({ status: "reconnecting" });
+      await expect(line).toHaveText(
+        "Clawtrate isn't connected, so this shows the last it found on this Mac.",
+      );
+      await expect(check).toBeDisabled();
+      await picture(card, `mac-local-locked-away-dark-${size.name}.png`);
+      await connection({ status: "connected" });
+      await expect(line).toHaveText("Unlock it, then check again.");
 
       await pairedMac(page);
       for (const [block, title, does] of [
@@ -976,7 +989,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // Installing the app is never said to be the last step.
       await expect(card.getByRole("note")).toHaveText(
         "Otto's request waits here. Check again only looks at Studio Mac and allows nothing. " +
-          "macOS may then ask there for Accessibility and Screen Recording, and Otto may need your OK.",
+          "macOS may then ask there for Accessibility and Screen Recording. " +
+          "If Otto still needs your OK, it asks separately.",
       );
       await picture(card, `mac-paired-absent-info-dark-${size.name}.png`);
       await page.keyboard.press("Escape");
@@ -1012,7 +1026,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .toMatchObject([{ approvalId: "turn-1:absent", decision: "allow-once" }]);
       await turnIs(page, {
         ...held,
-        requests: [{ ...absent, status: "answered", answer: { optionId: "allow_once" } }],
+        requests: [{ ...absent, status: "answered", answer: { optionId: "check_again" } }],
       });
       const settled = transcript(page).getByText(
         "Clawtrate wasn't installed on Studio Mac when Otto asked to use it.",

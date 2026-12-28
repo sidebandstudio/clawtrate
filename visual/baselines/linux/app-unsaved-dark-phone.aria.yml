@@ -1,0 +1,6 @@
+- heading "Workouts" [level=1]
+- iframe
+- group "1 entry not saved":
+  - status: 1 entry not saved
+  - button "Discard"
+  - button "Try again"

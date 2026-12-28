@@ -32,10 +32,13 @@
 //   &t3code=on, &t3code=missing …                  T3 Code in Connections (t3code.ts)
 //   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
 //   &teams=one, &teams=lead-gone …                  Settings' Bot teams on the engine (bot-teams.ts)
+//   &apps=filled, &apps=chat …                     apps and their records (apps.ts)
+//   ?sheet=app&apps=filled&app=app-workouts        one app by itself, in the whole window
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
 import {
   App,
+  AppSurface,
   BridgeProvider,
   requestUsagePage,
   rosterKey,
@@ -45,6 +48,7 @@ import {
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
+import { appsScene, connected, isAppsScene } from "./apps.ts";
 import { answerBudgetEdits, type BudgetAnswer } from "./bot-pages.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
 import { CARD_TASKS, isCardScene } from "./cards.ts";
@@ -336,6 +340,9 @@ if (isT3CodeScene(t3CodeName)) bridge.setState((state) => t3CodeScene(t3CodeName
 // The engine's bot teams in Settings (`teams=`).
 const teamsName = params.get("teams");
 if (isBotTeamsScene(teamsName)) bridge.setState((state) => botTeamsScene(teamsName, state));
+// The engine's apps (`apps=`).
+const appsName = params.get("apps");
+if (isAppsScene(appsName)) bridge.setState((state) => appsScene(appsName, state, Date.now()));
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them; `none` offers none.
 if (params.has("calls"))
   bridge.setState((state) =>
@@ -353,6 +360,8 @@ Object.assign(window, {
   // What happens to it without a press here (service-waits.ts).
   clawtrateWaits: (step: Parameters<typeof waitsStep>[0]) =>
     bridge.setState((state) => waitsStep(step, state)),
+  // Whether an app's engine is there, from now on (apps.ts).
+  clawtrateConnected: (up: boolean) => bridge.setState((state) => connected(up, state)),
   // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
   clawtrateBudgetEdits: (answer: BudgetAnswer) =>
     bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),
@@ -372,14 +381,24 @@ Object.assign(window, {
   windowFullScreen,
 });
 
-// The sheet has no app around it to apply the theme from the address.
-if (params.get("sheet") === "avatars")
-  document.documentElement.dataset.theme = params.get("theme") ?? "dark";
+const appShown = bridge.getState().apps?.find(({ id }) => id === params.get("app"));
+// A sheet has no app around it to apply the theme from the address.
+if (params.has("sheet")) document.documentElement.dataset.theme = params.get("theme") ?? "dark";
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BridgeProvider bridge={bridge}>
       {params.get("sheet") === "avatars" ? (
         <AvatarSheet />
+      ) : params.get("sheet") === "app" && appShown ? (
+        <div
+          className="app"
+          style={{ display: "grid", gridTemplate: "auto minmax(0, 1fr) / 1fr", height: "100dvh" }}
+        >
+          <h1 style={{ margin: 0, padding: "14px 24px 0", font: "600 17px var(--font-ui)" }}>
+            {appShown.name}
+          </h1>
+          <AppSurface app={appShown} trial={params.has("trial") ? 2 : undefined} />
+        </div>
       ) : (
         <SendAskOffered value={params.has("sendchoice")}>
           <App

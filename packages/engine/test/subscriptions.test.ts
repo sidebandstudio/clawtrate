@@ -1805,7 +1805,7 @@ describe("limits", () => {
     try {
       replay.exec("DELETE FROM subscription_state");
       expect(storedOf(record)).toBeNull();
-      SUBSCRIPTION_PROJECTORS["subscription.limits.seen"]!(replay, event);
+      SUBSCRIPTION_PROJECTORS["subscription.limits.seen"]!(replay, event, {});
       expect(storedOf(record)).toEqual({ ...legacy, seenAt: at });
     } finally {
       replay.close();

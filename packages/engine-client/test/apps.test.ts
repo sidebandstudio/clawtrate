@@ -1,0 +1,316 @@
+// The apps as the client keeps them and the page's commands on them, against a real engine in this
+// process; and an app open on two devices (`createAppSession`), each through its own connection.
+import { join } from "node:path";
+import {
+  createAppSession,
+  type AppCollection,
+  type AppLink,
+  type AppToPage,
+  type ChatFile,
+  type PageRecord,
+} from "@clawtrate/core";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { RETRY_FIRST_MS } from "../src/index.ts";
+import { openRecord } from "../../engine/src/record.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const SETS: AppCollection = {
+  ...{ key: "sets", label: "Sets", one: "set" },
+  fields: [
+    { key: "lift", label: "Lift", type: "text", required: true },
+    { key: "reps", label: "Reps", type: "number" },
+    { key: "done", label: "Done", type: "yesno", default: false },
+    {
+      key: "unit",
+      label: "Unit",
+      type: "choice",
+      options: ["kg", "lb"],
+      default: "kg",
+      required: true,
+    },
+  ],
+};
+const PAGE = "<p>Budget</p><input>";
+
+/** An engine with Lifts, an app its bot made in its chat, and a page the bot published there. */
+async function make() {
+  const first = await engine([
+    [
+      {
+        ...{ type: "tool", id: "page", tool: "render_page" },
+        input: { html: PAGE, title: "Budget" },
+      },
+      { type: "say", pieces: ["Here."] },
+    ],
+  ]);
+  const maker = await peer(first.address);
+  const botId = await bot(maker);
+  const { key } = await maker.apply({ type: "createTask", botId, text: "Budget", label: null });
+  await maker.apply({ type: "openSession", key });
+  await until(maker.client, ({ transcripts }) =>
+    transcripts[key]?.items.some((item) => (item.files?.length ?? 0) > 0),
+  );
+  maker.client.stop();
+  await first.close();
+  // A bot's tools make an app: no client can.
+  const record = openRecord(join(first.home, "record.sqlite"));
+  const { receipt } = record.commit({
+    ...{ id: "make-lifts", kind: "app.make", at: Date.now() },
+    payload: {
+      ...{ botId, taskId: key, name: "Lifts", icon: "dumbbell", tint: "green" },
+      ...{ collections: [SETS], kind: "html", source: "<p>Lifts</p>" },
+    },
+  });
+  record.close();
+  expect(receipt.error).toBeNull();
+  return { home: first.home, key, botId, appId: receipt.made[0]! };
+}
+
+async function setUp() {
+  const { home, key, appId } = await make();
+  const { address } = await engine([], { home });
+  const me = await peer(address);
+  await until(me.client, ({ apps }) => apps);
+  return { address, me, key, appId };
+}
+const on = (me: Peer, appId: string) => ({ appId, stamp: stamp(me.client) });
+const app = (me: Peer, appId: string) => me.client.state.apps?.find(({ id }) => id === appId);
+const add = (id: string, reps = 5) =>
+  ({ op: "add", id, collection: "sets", values: { lift: "Squat", reps } }) as const;
+
+/** The app open on a device, and what its page has. */
+function open(me: Peer, appId: string) {
+  const link: AppLink = {
+    records: (after) =>
+      me.apply({ type: "readAppRecords", ...on(me, appId), ...(after && { after }) }),
+    changes: (after) => me.apply({ type: "readAppChanges", ...on(me, appId), after }),
+    write: (writeId, change) =>
+      "ops" in change
+        ? me.apply({ type: "writeApp", ...on(me, appId), writeId, ...change })
+        : me.apply({ type: "setAppValues", ...on(me, appId), writeId, ...change }),
+  };
+  const gatewayId = me.client.state.connection.gatewayId!;
+  const session = createAppSession({ appId, gatewayId, link });
+  session.follow(me.client.state);
+  const stop = me.client.store.subscribe(() => session.follow(me.client.state));
+  onTestFinished(() => {
+    stop();
+    session.close();
+  });
+  const records = new Map<string, PageRecord>();
+  const replies: AppToPage[] = [];
+  const frame = session.open((message) => {
+    if ("appReply" in message) replies.push(message);
+    if (!("appRecords" in message)) return;
+    const { reset, changed, removed } = message.appRecords;
+    if (reset) records.clear();
+    for (const record of changed) records.set(record.id, record);
+    for (const id of removed) records.delete(id);
+  });
+  let n = 0;
+  return {
+    session,
+    records,
+    replies,
+    say: (op: object) => frame.receive({ appWrite: { n: ++n, ops: [op] } }),
+    reps: () => [...records.values()].map(({ values }) => values.reps),
+    ids: () => [...records.keys()],
+  };
+}
+
+describe("apps, against an engine", () => {
+  it("#6634: the state lists them, and each press on one is what the engine then has", async () => {
+    const { me, appId } = await setUp();
+    expect(me.client.state.connection.apps).toBe(true);
+    expect(me.client.state.connection.engineStartId).toEqual(expect.any(String));
+    expect(app(me, appId)).toMatchObject({ name: "Lifts", saved: false, version: 1, changed: 0 });
+    await me.apply({ type: "saveApp", ...on(me, appId) });
+    await me.apply({
+      ...{ type: "renameApp", ...on(me, appId), name: "My lifts", icon: "flame", tint: "pink" },
+    });
+    await me.apply({ type: "pinApp", ...on(me, appId), pinned: true });
+    await me.apply({ type: "openedApp", ...on(me, appId) });
+    expect(app(me, appId)).toMatchObject({
+      ...{ name: "My lifts", icon: "flame", tint: "pink", saved: true },
+      ...{ pinnedAt: expect.any(Number), openedAt: expect.any(Number) },
+    });
+    expect(await me.apply({ type: "readApp", ...on(me, appId) })).toMatchObject({
+      ...{ collections: [SETS], recordCount: 0, versions: [{ n: 1, current: true }] },
+    });
+    expect(await me.apply({ type: "readAppSource", ...on(me, appId) })).toMatchObject({
+      ...{ n: 1, source: expect.stringContaining("<p>Lifts</p>"), collections: [SETS] },
+    });
+
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    expect(me.client.state.apps).toEqual([]);
+    const removed = () => me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    expect(await removed()).toMatchObject([{ id: appId, removedAt: expect.any(Number) }]);
+    await me.apply({ type: "restoreApp", ...on(me, appId) });
+    expect(app(me, appId)).toMatchObject({ name: "My lifts" });
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    expect(await removed()).toEqual([]);
+  });
+
+  it("#6634: using a version reloads older sets with the new default and keeps omitted field settings", async () => {
+    const { home, appId, botId } = await make();
+    const record = openRecord(join(home, "record.sqlite"));
+    const adds = [
+      {
+        key: "sets",
+        fields: [
+          { key: "unit", label: "Weight unit" },
+          { key: "rest", type: "number", label: "Rest", default: 90 },
+        ],
+      },
+    ];
+    const payload = { botId, appId, kind: "html", source: "<p>Rest</p>", note: "Rest", adds };
+    record.commit({ id: "save", kind: "app.save", at: Date.now(), payload: { appId } });
+    const { receipt } = record.commit({
+      id: "revise",
+      kind: "app.revise",
+      at: Date.now(),
+      payload,
+    });
+    record.close();
+    expect(receipt.error).toBeNull();
+    const { address } = await engine([], { home });
+    const me = await peer(address);
+    await until(me.client, ({ apps }) => apps);
+    await me.apply({ type: "writeApp", ...on(me, appId), writeId: "start", ops: [add("a")] });
+    const page = open(me, appId);
+    await vi.waitFor(() => expect(page.reps()).toEqual([5]));
+    const after = app(me, appId)!.changed;
+    await me.apply({ type: "useAppVersion", ...on(me, appId), n: 2 });
+    expect(await me.apply({ type: "readAppChanges", ...on(me, appId), after })).toEqual({
+      reset: true,
+    });
+    await vi.waitFor(() =>
+      expect(page.records.get("a")?.values).toMatchObject({ rest: 90, unit: "kg" }),
+    );
+    const { collections } = await me.apply({ type: "readApp", ...on(me, appId) });
+    expect(collections[0]!.fields).toContainEqual({ ...SETS.fields.at(-1), label: "Weight unit" });
+  });
+
+  it("#6634: a write says what became of it, and one sent again under its id lands once", async () => {
+    const { me, appId } = await setUp();
+    const write = (writeId: string, ops: object[]) =>
+      me.apply({ type: "writeApp", ...on(me, appId), writeId, ops: ops as never });
+    for (let twice = 0; twice < 2; twice++)
+      expect(await write("write-1", [add("a")])).toEqual({ outcome: "taken" });
+    expect(app(me, appId)).toMatchObject({ changed: 1 });
+    // `was` is what a page reads, a default among it.
+    const done = { op: "update", id: "a", set: { done: true }, was: { done: false } };
+    expect(await write("write-2", [done])).toEqual({ outcome: "taken" });
+    const late = { op: "update", id: "a", set: { lift: "Row" }, was: { lift: "Bench" } };
+    expect(await write("write-3", [late])).toEqual({
+      ...{ outcome: "refused", why: expect.any(String) },
+      record: { id: "a", now: expect.objectContaining({ revision: 2 }) },
+    });
+    const { changes } = await me.apply({ type: "readAppActivity", ...on(me, appId) });
+    expect(changes.map(({ op, title, by }) => [op, title, by])).toEqual([
+      ["update", "Squat", { kind: "person", you: true }],
+      ["add", "Squat", { kind: "person", you: true }],
+    ]);
+    await me.apply({ type: "undoAppChange", ...on(me, appId), change: changes[0]!.change });
+    const { records } = await me.apply({ type: "readAppRecords", ...on(me, appId) });
+    expect(records).toMatchObject([{ id: "a", values: { done: false } }]);
+  });
+
+  it("#6634: a connection cut as an edit goes out sends it again under its id and edits once", async () => {
+    const { me, appId } = await setUp();
+    await me.apply({ type: "writeApp", ...on(me, appId), writeId: "start", ops: [add("a")] });
+    const page = open(me, appId);
+    await vi.waitFor(() => expect(page.reps()).toEqual([5]));
+    me.cut.after = ({ kind }) => kind === "app.write";
+    page.say({ op: "update", id: "a", set: { reps: 8 } });
+    await vi.waitFor(() =>
+      expect(page.session.state).toMatchObject({ connected: false, unsaved: 1 }),
+    );
+    me.clock.advance(RETRY_FIRST_MS);
+    await vi.waitFor(() => expect(page.replies).toEqual([{ appReply: { n: 1, ids: [] } }]));
+    const writes = me.sockets.flatMap(({ sent }) =>
+      sent.filter(({ kind, id }) => kind === "app.write" && id !== "start"),
+    );
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toEqual(writes[0]);
+    expect(page.reps()).toEqual([8]);
+    expect(app(me, appId)?.changed).toBe(2);
+  });
+
+  it("#6634: a refusal without the current record says nothing about whether it was removed", async () => {
+    const { me, address, appId } = await setUp();
+    await me.apply({ type: "writeApp", ...on(me, appId), writeId: "start", ops: [add("a")] });
+    const other = await peer(address, {
+      reshape(frame) {
+        if (frame.kind === "app-record-changed") delete frame.record;
+      },
+    });
+    await until(other.client, ({ apps }) => apps);
+    const result = await other.apply({
+      type: "writeApp",
+      ...on(other, appId),
+      writeId: "late",
+      ops: [{ op: "update", id: "a", set: { reps: 7 }, was: { reps: 4 } }],
+    });
+    expect(result).toEqual({ outcome: "refused", why: expect.any(String) });
+  });
+
+  it("#6634: a page saved as an app has what was set on it, and its file names the app", async () => {
+    const { me, key, address } = await setUp();
+    await me.apply({ type: "openSession", key });
+    const file = await until(me.client, ({ transcripts }) =>
+      transcripts[key]?.items.flatMap((item) => (item.files ?? []) as ChatFile[]).at(0),
+    );
+    expect(file.app).toBeUndefined();
+    const other = await peer(address);
+    await other.apply({ type: "openSession", key });
+    const pageFile = (client: Peer["client"]) =>
+      client.state.transcripts[key]?.items
+        .flatMap((item) => item.files ?? [])
+        .find((each) => each.artifactId === file.artifactId);
+    await vi.waitFor(() => expect(pageFile(other.client)).toEqual(file));
+    const { appId } = await me.apply({
+      ...{ type: "savePageAsApp", key, artifactId: file.artifactId!, stamp: stamp(me.client) },
+      values: [["rent", "900"]],
+    });
+    expect(app(me, appId)).toMatchObject({ saved: true, taskId: key });
+    await until(me.client, ({ transcripts }) =>
+      transcripts[key]?.items.some((item) => item.files?.some((each) => each.app === appId)),
+    );
+    await vi.waitFor(() => expect(pageFile(other.client)?.app).toBe(appId));
+    const values = async () => (await me.apply({ type: "readApp", ...on(me, appId) })).values;
+    expect(await values()).toEqual([["rent", "900"]]);
+    const set = { ...on(me, appId), writeId: "values-1", values: [["rent", "950"]] };
+    expect(await me.apply({ type: "setAppValues", ...set } as never)).toEqual({ outcome: "taken" });
+    expect(await values()).toEqual([["rent", "950"]]);
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    await me.apply({ type: "purgeApp", ...on(me, appId) });
+    await vi.waitFor(() => expect(pageFile(other.client)).toEqual(file));
+  });
+
+  it("#6634: what one device logs is on the other, and a set changed on both waits for the person", async () => {
+    const { me, address, appId } = await setUp();
+    const other = await peer(address);
+    await until(other.client, ({ apps }) => apps);
+    const [mac, phone] = [open(me, appId), open(other, appId)];
+    mac.say({ op: "add", collection: "sets", values: { lift: "Squat", reps: 5 } });
+    await vi.waitFor(() => expect(phone.reps()).toEqual([5]));
+    expect(mac.reps()).toEqual([5]);
+
+    // The phone changes the set the Mac has changed, before it hears of it.
+    other.hold.when = ({ t }) => t === "shell";
+    const [id] = mac.ids();
+    mac.say({ op: "update", id, set: { reps: 6 } });
+    await vi.waitFor(() => expect(mac.replies).toHaveLength(2));
+    phone.say({ op: "update", id, set: { reps: 7 } });
+    await vi.waitFor(() => expect(phone.session.state.unsaved).toBe(1));
+    expect(phone.session.state.why).toEqual(expect.any(String));
+    expect(phone.reps()).toEqual([6]);
+    other.hold.when = null;
+    for (const { deliver } of other.hold.frames.splice(0)) deliver();
+    phone.session.retry();
+    await vi.waitFor(() => expect(mac.reps()).toEqual([7]));
+    await vi.waitFor(() => expect(phone.session.state.unsaved).toBe(0));
+  });
+});

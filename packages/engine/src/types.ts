@@ -1,6 +1,7 @@
 import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
+import type { AppView } from "./apps/apps.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
 import type { MakeView } from "./bots/make.ts";
@@ -93,6 +94,8 @@ export interface NewEvent {
   kind: string;
   taskId?: string;
   payload: Payload;
+  /** What only its projector is given: private words, or a size, the log must not keep. */
+  beside?: Payload;
 }
 
 export interface NewEffect {
@@ -196,6 +199,7 @@ export interface StateView
     MakeView,
     BotTeamView,
     BotTeamChatView,
+    AppView,
     CheckInView,
     ChangesView,
     DeletedView,
@@ -209,6 +213,7 @@ export interface StateView
     AskedUpdateView {
   readonly engineId: string;
   modelsThere: ModelsThere;
+  movingBots: ReadonlySet<string>;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -793,7 +798,7 @@ export type Decision =
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
 
 /** Changes the state rows for one event, inside the command's transaction. */
-export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
+export type Projector = (db: DatabaseSync, event: StoredEvent, beside: Payload) => void;
 
 export interface CommitResult {
   /** False for an earlier decision or a conflict with an account or grant command id. */

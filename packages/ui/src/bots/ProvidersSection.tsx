@@ -31,6 +31,7 @@ import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
+import { useUsedUpClock } from "./used-up-clock.ts";
 import { FreeModelChoice, PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
   BackTo,
@@ -913,25 +914,3 @@ const samePlace = (a: Place, b: Place) =>
 
 /** A removal's answer: its folder, the machine's name when it was pressed, and its engine. */
 type Removal = { folder: FolderRemoval; machine: string; place: Place };
-
-/**
- * The time the rows' used-up marks are judged at: now, and again the moment the nearest of their
- * resets comes, so each mark ends on its own clock. Nothing is written when one does.
- */
-function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
-  const [now, setNow] = useState(() => Date.now());
-  const next = Math.min(
-    ...accounts.flatMap((each) =>
-      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
-        ? [each.out.until]
-        : [],
-    ),
-  );
-  useEffect(() => {
-    if (next === Infinity) return;
-    // No longer than a timer can hold: a far reset is waited for in steps.
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1));
-    return () => clearTimeout(timer);
-  }, [next, now]);
-  return now;
-}
