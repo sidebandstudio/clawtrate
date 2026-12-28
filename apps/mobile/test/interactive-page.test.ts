@@ -82,7 +82,7 @@ vi.mock("../src/bot-files.ts", () => ({
 }));
 const store = createStore<ClawtrateState>({
   ...initialState,
-  apps: [{ id: "counter", changed: 0 } as AppSummary],
+  apps: ["counter", "saved"].map((id) => ({ id, changed: 0 }) as AppSummary),
   connection: {
     ...initialState.connection,
     status: "connected" as const,
@@ -93,6 +93,8 @@ const store = createStore<ClawtrateState>({
 });
 const client = { store };
 const send = vi.fn(async (command: BridgeCommand) => {
+  if (command.type === "readApp" && command.appId === "saved")
+    return { values: [["name", "Pear"]] };
   if (command.type === "writeApp") return { outcome: "taken" };
   if (command.type === "readAppSource")
     return { source: "<p>Start</p>", n: command.n, collections: [] };
@@ -635,17 +637,20 @@ it("#6634: Save as app stays out of a chat the person can only read", async () =
   }
 });
 
-it("#6634: a stopped app starts again with its draft and ignores the old page", async () => {
+async function mountApp(appId = "counter") {
   await act(async () => {
-    renders.push(
-      create(createElement(AppFrame, { appId: "counter", version: 2, title: "Counter" })),
-    );
+    renders.push(create(createElement(AppFrame, { appId, version: 2, title: "Counter" })));
   });
-  const { say, button, drawn } = controls(renders[0]!);
-  await say({ ready: true });
+  const page = controls(renders[0]!);
+  await page.say({ ready: true });
+  await page.say({ opened: true });
+  await page.say({ started: true });
+  return page;
+}
+
+it("#6634: a stopped app starts again with its draft and ignores the old page", async () => {
+  const { say, button, drawn } = await mountApp();
   expect(lastOpened()).toBe("2.0");
-  await say({ opened: true });
-  await say({ started: true });
   await say({ kept: [["name", "Gro"]] });
   await say({ error: true });
   await act(async () => button("app-page-retry").props.onPress());
@@ -658,15 +663,7 @@ it("#6634: a stopped app starts again with its draft and ignores the old page", 
 });
 
 it("#6634: offline entries wait for the connection and save once without a tap", async () => {
-  await act(async () => {
-    renders.push(
-      create(createElement(AppFrame, { appId: "counter", version: 2, title: "Counter" })),
-    );
-  });
-  const { say, drawn } = controls(renders[0]!);
-  await say({ ready: true });
-  await say({ opened: true });
-  await say({ started: true });
+  const { say, drawn } = await mountApp();
   const state = store.get();
   await act(async () => {
     store.set({ ...state, connection: { ...state.connection, status: "reconnecting" } });
@@ -686,4 +683,26 @@ it("#6634: offline entries wait for the connection and save once without a tap",
   }
   expect(drawn.root.findAllByProps({ testID: "app-unsaved" })).toHaveLength(0);
   expect(send.mock.calls.filter(([command]) => command.type === "writeApp")).toHaveLength(1);
+});
+
+it("#6634: discarding a saved page edit reopens the last saved values and ignores the old page", async () => {
+  const { say, button } = await mountApp("saved");
+  const state = store.get();
+  await act(async () => {
+    store.set({ ...state, connection: { ...state.connection, status: "reconnecting" } });
+  });
+  try {
+    await say({ kept: [["name", "Pearl"]] });
+    expect(opens()).toHaveLength(1);
+    const version = lastOpened();
+    await act(async () => button("app-unsaved-discard").props.onPress());
+    expect(lastOpened()).not.toBe(version);
+    expect(opens().at(-1)).toContain('"kept":[["name","Pear"]]');
+    await say({ version, kept: [["name", "Pearl"]] });
+  } finally {
+    await act(async () => {
+      store.set(state);
+    });
+  }
+  expect(send.mock.calls.some(([command]) => command.type === "setAppValues")).toBe(false);
 });

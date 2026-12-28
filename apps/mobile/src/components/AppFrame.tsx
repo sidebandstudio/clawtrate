@@ -136,7 +136,7 @@ function Page({
   const { redact } = useRuntime();
   const theme = useTheme();
   const { fontScale } = useWindowDimensions();
-  const { status, connected, unsaved, why } = useSyncExternalStore(
+  const { status, connected, unsaved, why, valuesVersion } = useSyncExternalStore(
     session.subscribe,
     () => session.state,
   );
@@ -152,7 +152,7 @@ function Page({
   const lostAt = useRef(0);
   const run = (code: string) => web.current?.injectJavaScript(`window.page?.${code}; true;`);
   // Each start of the page is a version of its own to the host: what one before it says is dropped.
-  const version = `${source.n}.${starts}`;
+  const version = `${source.n}.${starts + valuesVersion}`;
 
   useEffect(() => {
     if (!ready) return;
