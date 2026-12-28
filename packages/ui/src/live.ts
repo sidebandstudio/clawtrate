@@ -747,7 +747,8 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
-    // The guide is requested before the bot writes make_app's input, which can take most of the run.
+    // A bot asks for the guide before it writes an app's source, which can take most of the run. It may
+    // still change an app it has, so the words fit both.
     const last = run.steps.findLast((step) => step.kind === "tool");
     const preparing =
       options.engine &&
@@ -762,7 +763,7 @@ export function statusLineFor(
         : options.loadsTools
           ? actionWords.PHRASES.loadingTools
           : preparing
-            ? "Preparing to make an app"
+            ? "Working on an app"
             : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,

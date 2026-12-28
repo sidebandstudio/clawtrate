@@ -167,9 +167,9 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
     },
   );
 
-  it("#6984: the app guide signals preparation until the next call", () => {
+  it("#6984: the app guide says an app is being worked on until the next call", () => {
     const guide = own("list_apps", "App guide", { status: "done" });
-    expect(viewOf([guide]).phrase).toBe("Preparing to make an app");
+    expect(viewOf([guide]).phrase).toBe("Working on an app");
     expect(viewOf([guide, own("make_app")], { quiet: true }).phrase).toBe("Making an app");
     expect(viewOf([guide, own("list_apps", undefined, { status: "done" })]).phrase).toBe(
       "Thinking",
