@@ -308,8 +308,7 @@ describe("what a link lets the bot it is sent to read", () => {
       { sender: "check-in" },
       { broughtOver: true },
     ];
-    for (const none of others)
-      expect(after({ ...own, ...none, links: link("open") })).toBe(line);
+    for (const none of others) expect(after({ ...own, ...none, links: link("open") })).toBe(line);
   });
 
   it("#6479: a message to another bot says nothing of Unlink, which ends nothing from this chat", () => {
