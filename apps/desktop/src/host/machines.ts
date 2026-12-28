@@ -78,7 +78,7 @@ import {
   UPDATE_WAITING_TIMEOUT_MS,
   type ConnectFailed,
   type ConnectResult,
-  type ConnectRoute,
+  type ForwardRoute,
   type NewKey,
   type PhoneAddress,
   type StepId,
@@ -94,7 +94,7 @@ import { windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
 import { keyedSocket, keyUrl, showsKey } from "./key-way.ts";
-import { throughSocket, throughStream } from "./machine-socket.ts";
+import { overOwnForward, throughSocket, throughStream } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import {
   botHome,
@@ -1637,11 +1637,22 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const here = async (engineId: string) => options.runsHere?.(engineId);
   /** How each machine's client dials: a later connection may bring the same client a new way. */
   const dials = new WeakMap<EngineClient, (url: string) => EngineSocket>();
+  /**
+   * How each asks whether its engine still answers, over an SSH connection of its own, and what is
+   * done with the forward it is on once that proved dead: a dial through it would get nowhere.
+   */
+  const asks = new WeakMap<EngineClient, { beside(url: string): EngineSocket; silent(): void }>();
+  const watched = (client: () => EngineClient) => ({
+    liveness: true,
+    beside: (url: string) => (asks.get(client())?.beside ?? dials.get(client())!)(url),
+    wentSilent: () => asks.get(client())?.silent(),
+  });
   /** Without `dial` it is only the machine's until its first connection, which brings its own. */
   const deviceClient = (device: PairedDevice, dial = (url: string) => open("", url)) => {
     const client: EngineClient = createEngineClient({
       device,
       open: (url) => dials.get(client)!(url),
+      ...watched(() => client),
       here,
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
@@ -1878,7 +1889,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * signs in first, in the forward's own time, and `watching` hears of the check that holds it. Once
    * that try is over nobody would see one, and it has no time for it.
    */
-  const wayIn = ({ socketPath, dial }: ConnectRoute, watching: Watching) => {
+  const wayIn = ({ socketPath, dial }: ForwardRoute, watching: Watching) => {
     const plain =
       socketPath !== null
         ? (address: string) => open(socketPath, address)
@@ -1960,8 +1971,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const way = wayIn(made, watching);
     const url = engineUrl(`127.0.0.1:${made.enginePort}`);
     const openMs = pair === undefined ? joinWaitMs : FORWARD_TIMEOUT_MS;
+    /** The end of each forward made only to ask by (`asks`). */
+    let asked = Promise.resolve();
     const held: Held = {
-      close: made.close,
+      close: async () => void (await Promise.all([made.close(), asked])),
       dial: (link) =>
         // A URL leaves out the port its scheme has anyway.
         Number(new URL(link.url).port || 80) === made.enginePort ? way(url, link.key!) : null,
@@ -2109,7 +2122,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       let sent = false;
       /** This try is over: no other connection is made for the code. */
       let over = false;
-      const pairing = createEngineClient({
+      const pairing: EngineClient = createEngineClient({
         pair: { code: given?.link.code ?? code, name: deviceName },
         onPaired: (session) => (paired = session),
         open: (address) => {
@@ -2133,6 +2146,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           };
           return opened;
         },
+        ...watched(() => pairing),
         here,
         waits: true,
         reconnect: false,
@@ -2188,6 +2202,24 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       reconnect(machine);
     };
     if (pair !== undefined) held.dropped = dropped;
+    asks.set(next, {
+      beside(address) {
+        // Over streams each dial is an SSH connection of its own already.
+        if (made.socketPath === null) return way(address, itsKey ?? machine.kept?.key);
+        // With no `onCheck`: a check of Tailscale's is only ever asked for by a reconnect.
+        const its = overOwnForward(
+          (stop) =>
+            transport.forward(name, made.enginePort, {
+              timeoutMs: FORWARD_TIMEOUT_MS,
+              signal: stop,
+            }),
+          (forward) => wayIn(forward, watching)(address, itsKey ?? machine.kept?.key),
+        );
+        asked = Promise.all([asked, its.ended]).then(() => {});
+        return its.socket;
+      },
+      silent: dropped,
+    });
     // The new connection would hold it, and through it every way before that one.
     ownWay = undefined;
     const before = { client: machine.client, forward: machine.forward, kept: machine.kept };

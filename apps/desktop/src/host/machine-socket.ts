@@ -4,6 +4,7 @@
 import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { EngineSocket } from "@clawtrate/engine-client";
+import type { Forward, ForwardFailed } from "@clawtrate/machines";
 import { WebSocket } from "ws";
 
 /**
@@ -16,6 +17,61 @@ export function throughSocket(socketPath: string, url: string): EngineSocket {
   return new WebSocket(`ws+unix://${socketPath}:${pathname}`, {
     headers: { host },
   }) as unknown as EngineSocket;
+}
+
+/**
+ * A socket to an engine over a forward of its own, which `make` makes and which goes with it: the
+ * forward in use may be what died. `ended`: once nothing of either is left, after its close.
+ */
+export function overOwnForward(
+  make: (signal: AbortSignal) => Promise<Forward | ForwardFailed>,
+  dial: (forward: Forward) => EngineSocket,
+): { socket: EngineSocket; ended: Promise<void> } {
+  const stop = new AbortController();
+  const ended = Promise.withResolvers<void>();
+  let under: EngineSocket | null = null;
+  let forward: Forward | null = null;
+  const socket: EngineSocket = {
+    get readyState() {
+      return under?.readyState ?? (stop.signal.aborted ? WebSocket.CLOSED : WebSocket.CONNECTING);
+    },
+    send: (data) => under?.send(data),
+    close: () => end(),
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  const end = () => {
+    if (stop.signal.aborted) return;
+    stop.abort();
+    if (under !== null) {
+      under.onopen = under.onclose = null;
+      under.close();
+    }
+    // One still being made ends by the signal, and what came of it is closed below.
+    if (forward !== null) void forward.close().then(ended.resolve, ended.resolve);
+    socket.onclose?.(undefined as never);
+  };
+  void make(stop.signal).then(
+    async (made) => {
+      if (made.state !== "forwarded" || stop.signal.aborted) {
+        if (made.state === "forwarded") await made.close().catch(() => {});
+        ended.resolve();
+        return end();
+      }
+      forward = made;
+      under = dial(made);
+      under.onerror = () => {};
+      under.onclose = end;
+      under.onopen = () => socket.onopen?.(undefined as never);
+    },
+    () => {
+      ended.resolve();
+      end();
+    },
+  );
+  return { socket, ended: ended.promise };
 }
 
 /**

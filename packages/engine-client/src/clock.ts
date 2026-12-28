@@ -44,6 +44,17 @@ export const SILENT_MS = 45_000;
 export const STALL_MS = 5_000;
 export const RESUME_MS = 10_000;
 
+/**
+ * An engine asked at once whether it is still there (`askNow`) has this long before a second
+ * connection is opened beside the first (#5870).
+ */
+export const ASK_MS = 5_000;
+/**
+ * Once the engine answers beside it, the first connection has this long for its own answer: an
+ * engine that was busy answers both in the same moment, in either order.
+ */
+export const BESIDE_MS = 1_000;
+
 /** The first wait before a reconnect; each failed one doubles it, up to `RETRY_MAX_MS`. */
 export const RETRY_FIRST_MS = 500;
 export const RETRY_MAX_MS = 30_000;

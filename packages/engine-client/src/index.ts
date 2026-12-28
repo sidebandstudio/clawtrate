@@ -17,6 +17,8 @@ export {
   PAIR_CODE_REFUSED,
 } from "./fold/connection.ts";
 export {
+  ASK_MS,
+  BESIDE_MS,
   PING_AFTER_MS,
   RESTART_RETRY_MS,
   RESUME_MS,

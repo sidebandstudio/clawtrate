@@ -245,6 +245,8 @@ export async function peer(
     people?: boolean;
     holdsQueued?: boolean;
     liveness?: boolean;
+    /** Its host opens a second connection to ask by (`askNow`); each is among `sockets` too. */
+    beside?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
     /** What the host gives this viewer. */
@@ -260,6 +262,25 @@ export async function peer(
   let destination = address;
   const cut: Peer["cut"] = { after: null };
   const hold: Hold = { when: null, frames: [] };
+  const open = (url: string) => {
+    const socket = new WebSocket(url === address ? destination : url);
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    const opened = { requested: url, socket, sent: [] as Record<string, unknown>[], closed };
+    sockets.push(opened);
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      options.rewrite?.(frame);
+      opened.sent.push(frame);
+      if (options.withhold?.(frame)) return;
+      send(JSON.stringify(frame));
+      if (cut.after?.(frame)) {
+        cut.after = null;
+        socket.terminate();
+      }
+    }) as typeof socket.send;
+    return apart(socket, options.drop, hold, options.reshape);
+  };
   const client = createEngineClient({
     ...(options.pair
       ? { pair: options.pair, onPaired() {} }
@@ -275,25 +296,8 @@ export async function peer(
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
-    open(url) {
-      const socket = new WebSocket(url === address ? destination : url);
-      const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-      const opened = { requested: url, socket, sent: [] as Record<string, unknown>[], closed };
-      sockets.push(opened);
-      const send = socket.send.bind(socket);
-      socket.send = ((data: string) => {
-        const frame = JSON.parse(data) as Record<string, unknown>;
-        options.rewrite?.(frame);
-        opened.sent.push(frame);
-        if (options.withhold?.(frame)) return;
-        send(JSON.stringify(frame));
-        if (cut.after?.(frame)) {
-          cut.after = null;
-          socket.terminate();
-        }
-      }) as typeof socket.send;
-      return apart(socket, options.drop, hold, options.reshape);
-    },
+    open,
+    ...(options.beside && { beside: open }),
   });
   onTestFinished(() => client.stop());
   const session = createEngineSession(client, options.policy, clock, options.recovery);
