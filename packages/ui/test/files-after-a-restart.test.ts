@@ -1282,6 +1282,25 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
     await later.quit();
   });
 
+  it("stays sent when the answer doesn't name the message, and is still known to Edit", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const ever = everKept(dir);
+    const app = await start(engine, dir);
+    const at = await begun(app);
+    app.answer = async () => null;
+    await at.press();
+    expect(app.sent).toEqual([WHOLE]);
+    expect([at.words(), at.chips()]).toEqual(["", []]);
+    app.back = {
+      ...{ text: WHOLE.text, attachments: onEngine, sendId: sends(app)[0]!.sendId! },
+    };
+    await at.ask(WAITS);
+    await at.edit();
+    expect(shown(at.chips())).toEqual(ORDER);
+    expect(ever()).not.toMatch(PRIVATE);
+    await app.quit();
+  });
+
   it("is unnamed in a message that Stop and settle leaves beside a draft for another bot", async () => {
     const [engine, dir] = [engineId(), folder()];
     const ever = everKept(dir);

@@ -2691,7 +2691,7 @@ export function Composer({
           return;
         }
         for (const listener of [...sentListeners]) listener(taskKey);
-        const { messageId } = await out(
+        const answer = await out(
           bridge.invoke({
             type: "sendMessage",
             key: taskKey,
@@ -2704,7 +2704,8 @@ export function Composer({
             ...links,
           }),
         );
-        if (marks) privateSent(draftHome(draftKey), sendId, messageId);
+        // It went, whatever its answer says: without the engine's id, Edit goes by `sendId` alone.
+        if (marks) privateSent(draftHome(draftKey), sendId, answer?.messageId);
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that
         // file is still the one open. A step to another file meanwhile keeps that one.

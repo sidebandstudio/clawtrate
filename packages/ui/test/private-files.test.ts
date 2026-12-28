@@ -2,9 +2,9 @@
 // them they were, and by what the engine gives back of the message, never what they are called.
 import { sendAgainId, type BridgeCommand } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAgain } from "../src/edit-waiting.ts";
 import { forgetWords } from "../src/kept-drafts.ts";
 import {
-  beforeAgain,
   endFinished,
   endPrivate,
   filesBack,
@@ -133,8 +133,9 @@ describe("#6804: which of a sent message's files were added beside a secret", ()
   it("a Try again goes on when what it was sent under can't be read", async () => {
     const key = chat();
     markPrivate(key, SEND, [1]);
-    const bridge = { invoke: () => Promise.reject(new Error("That message is not waiting.")) };
-    await expect(beforeAgain(bridge as never, key, "t1", "m1")).resolves.toBeUndefined();
+    const refused = () => Promise.reject(new Error("That message is not waiting."));
+    for (const invoke of [refused, async () => null])
+      await expect(beforeAgain({ invoke } as never, key, "t1", "m1")).resolves.toBeUndefined();
     expect(privates(key, "m1", SEND)).toEqual(DOOR);
   });
 

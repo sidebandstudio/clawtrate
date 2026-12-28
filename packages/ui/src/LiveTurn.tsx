@@ -86,8 +86,8 @@ import {
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
 import { draftHome } from "./Composer.tsx";
+import { beforeAgain } from "./edit-waiting.ts";
 import { NO_ROOM, useNoRoom } from "./kept-sends.ts";
-import { beforeAgain } from "./private-files.ts";
 import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";

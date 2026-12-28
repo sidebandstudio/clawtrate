@@ -2,12 +2,7 @@
 // so nothing kept on this device says it. The engine is given it with the message, as the person
 // meant, and gives it back with Edit. Which of the message's files it was is kept here meanwhile, by
 // the id the message was sent under and by place alone: no name, and nothing of what is in it.
-import {
-  sendAgainPrefix,
-  type AttachmentInfo,
-  type BridgeResultByType,
-  type ClawtrateBridge,
-} from "@clawtrate/core";
+import { sendAgainPrefix, type AttachmentInfo, type BridgeResultByType } from "@clawtrate/core";
 import { onDropped, storage } from "./kept-drafts.ts";
 
 /** What such a file is called wherever it is kept, and so once the window that had its name is gone. */
@@ -145,21 +140,13 @@ export function endFinished(key: string, messageIds: readonly string[]): void {
     if (mark.ids.some((id) => messageIds.includes(id))) remove(name);
 }
 
-/**
- * Before the message `messageId` is tried again: what goes then is known by its id, which may not
- * be known here yet. Undefined, with nothing to wait for, in a chat that has no such file.
- */
-export function beforeAgain(
-  bridge: Pick<ClawtrateBridge, "invoke">,
-  key: string,
-  taskKey: string,
-  messageId: string,
-): Promise<void> | undefined {
+/** Whether the chat has such a file, and nothing says yet if it is in the message `messageId`. */
+export function mayBePrivate(key: string, messageId: string): boolean {
   const marks = marksOf(key);
-  if (marks.length === 0 || marks.some(({ mark }) => mark.ids.includes(messageId))) return;
-  const look = { type: "takeBackMessage", key: taskKey, messageId, look: true } as const;
-  return bridge.invoke({ ...look, replyQuotes: true }).then(
-    ({ sendId }) => void known(marksOf(key), messageId, sendId),
-    () => {},
-  );
+  return marks.length > 0 && !marks.some(({ mark }) => mark.ids.includes(messageId));
+}
+
+/** The message `messageId` went under `sendId`: where it has such a file, it is known by both. */
+export function learnPrivate(key: string, messageId: string, sendId?: string | null): void {
+  known(marksOf(key), messageId, sendId);
 }
