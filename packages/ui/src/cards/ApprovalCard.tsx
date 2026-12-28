@@ -546,7 +546,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             {outcome.winner ? ` ${outcome.winner}` : ""}
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
-          <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
+          <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
           <SentWhole view={view} />
           {card.draft && <DraftLetter draft={card.draft} />}
           {!view.saysAll && !view.ownSetting && (
@@ -980,7 +980,7 @@ function PendingApproval({
           </code>
         </p>
       )}
-      <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
+      <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
       {!view.asked?.command && reasons}
       {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}

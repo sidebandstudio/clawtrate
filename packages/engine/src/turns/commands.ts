@@ -368,6 +368,8 @@ export function sendToTask(
     work?: number;
     /** It holds someone else's words. */
     others?: true;
+    /** Its turn runs where its bot works now, on its subscription, or not at all (`heldTo`). */
+    held?: true;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -565,6 +567,22 @@ export const lineIn = (
 /** Why a message meant for a turn on a machine wasn't run once its bot left that machine. */
 export const LEFT_ITS_MACHINE =
   "This bot no longer works where this message was for, so it wasn't run. Send it again to run it where the bot works now.";
+
+/** Why Try again on a run that ended signed out sends nothing: never which plan, or which computer. */
+export const NOT_AS_IT_RAN =
+  "This bot's setup changed since that run, so it wasn't tried again. Send your message again to run it now.";
+
+/**
+ * Whether the bot of `taskId` still works where its failed turn `turnId` ran, on the subscription
+ * that one ran on: what a message sent `asRun` that turn needs.
+ */
+function runsAsItRan(state: StateView, taskId: string, turnId: unknown): boolean {
+  const turn = typeof turnId === "string" ? state.turn(turnId) : undefined;
+  if (turn?.taskId !== taskId || turn.status !== "failed" || turn.subscriptionId === undefined)
+    return false;
+  const bot = state.bot(state.task(taskId)?.botId ?? "");
+  return bot?.subscription === turn.subscriptionId && bot.worksOn === (turn.worksOn ?? null);
+}
 
 /**
  * Whether the turn ran on a machine, and its bot no longer works there on the same subscription:
@@ -1519,6 +1537,10 @@ const PERSON: Record<string, Decider> = {
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
+    // Tried again only as that run ran: a client can press before it hears its bot moved.
+    const held = command.payload.asRun !== undefined;
+    if (held && !runsAsItRan(state, taskId, command.payload.asRun))
+      return { refused: NOT_AS_IT_RAN };
     const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
@@ -1538,10 +1560,12 @@ const PERSON: Record<string, Decider> = {
       ...(call && { call }),
     };
     const running = state.runningTurn(taskId);
-    // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it.
+    // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So
+    // does one sent `asRun`: the running turn may be on another subscription.
     if (
       running === undefined ||
       command.payload.queue === true ||
+      held ||
       !running.canSteer ||
       running.stopRequested ||
       filesWait(running, carries.files) ||
@@ -1552,7 +1576,7 @@ const PERSON: Record<string, Decider> = {
       const bot = state.bot(task.botId);
       const pastWeek = bot && personPastWeek(state, bot, command);
       if (pastWeek !== undefined) return pastWeek;
-      return sendToTask(state, taskId, body, newId, carries);
+      return sendToTask(state, taskId, body, newId, { ...carries, ...(held && { held }) });
     }
     const messageId = newId();
     const ordinal = nextOrdinal(state, taskId);
@@ -1748,6 +1772,7 @@ const PERSON: Record<string, Decider> = {
     }
     if (running !== undefined) {
       const joins =
+        state.heldTo(turn.id) === undefined &&
         !filesWait(running, message.files) &&
         mayJoin(state, running, command, { queued: message.id }) &&
         wordsMayJoin(state, running.id, { turnId: turn.id });

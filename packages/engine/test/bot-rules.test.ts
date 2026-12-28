@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
+import { COPY_TEXT, FIGURES_TEXT, LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -202,6 +202,24 @@ describe("#3548: a bot's rules on the engine", () => {
     expect(held).toContain(LEARN_TEXT);
     expect(held).not.toContain(SKILL_TEXT);
     expect(await told(["skills"])).toContain(SKILL_TEXT);
+  });
+
+  it("#6570: a bot whose rules refuse it commands is not told to work figures out with one", async () => {
+    const say = [{ type: "say" as const, pieces: ["Noted."] }];
+    const agent = new ScriptedAgent({ turns: [say] });
+    const { peer, botId, opened } = await engineWith("claude", agent);
+    const told = async (deny: string[]) => {
+      await command(peer, "bot.update", { botId, rules: { deny } });
+      await shownBot(peer, botId, (each) => (each.rules as Frame)?.deny !== undefined);
+      const taskId = made(await command(peer, "task.create", { botId, title: "Plan" }));
+      await command(peer, "message.send", { taskId, text: "Add these up" });
+      await ended(peer, taskId);
+      return opened.at(-1)?.instructions ?? "";
+    };
+    expect(await told(["web"])).toContain(FIGURES_TEXT);
+    const held = await told(["web", "shell"]);
+    expect(held).toContain(COPY_TEXT);
+    expect(held).not.toContain("with a command");
   });
 
   it("#3548: does not run a bot whose agent's program can't hold its rules, and says why", async () => {

@@ -470,6 +470,7 @@ export const VISUAL_SHARED_PATHS = [
   "e2e/pick-from.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",
+  "packages/core/test/sent-attachments-rows.ts",
   "packages/ui/test/docx-fixtures.ts",
   "packages/ui/test/pptx-fixtures.ts",
   "packages/ui/test/studio-design.ts",

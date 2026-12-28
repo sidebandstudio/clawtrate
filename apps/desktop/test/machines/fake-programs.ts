@@ -177,6 +177,8 @@ export function fakes(
   windows = false,
 ): Fakes {
   const root = tempDir("ctm-");
+  // A temporary folder inside an ES module package would make Node reject ssh.exe.
+  writeFileSync(join(root, "package.json"), '{"type":"commonjs"}');
   const dir = join(root, "bin");
   const home = join(root, "home");
   mkdirSync(dir);

@@ -37,7 +37,7 @@ it("#5865: each change to the page's storage is told once it is made, and anothe
   expect(other.getItem("a")).toBe("b");
 });
 
-it("#5864: a message about to leave its box is told to go to the disk at once, and nothing else is", () => {
+it("#5864: sending asks for an immediate write, while typing and ending the send can wait", () => {
   class Storage {
     setItem() {}
     removeItem() {}
@@ -51,4 +51,27 @@ it("#5864: a message about to leave its box is told to go to the disk at once, a
   page.setItem("clawtrate.draft.engine:e1|t1", "Water the beds");
   page.removeItem("clawtrate.draft-sending.engine:e1|t1|s1");
   expect(told).toEqual([true, false, false]);
+});
+
+it("#6448: a draft's local file list goes to disk at once when files are added or removed", () => {
+  class Storage {
+    setItem() {}
+    removeItem() {}
+  }
+  const page = new Storage() as unknown as globalThis.Storage;
+  vi.stubGlobal("Storage", Storage);
+  vi.stubGlobal("localStorage", page);
+  const told: boolean[] = [];
+  followStorageWrites((atOnce) => told.push(atOnce));
+  const files = "clawtrate.draft-held-files.engine:e1|t1";
+  page.setItem(files, '[{"id":"a"}]');
+  page.setItem(files, '[{"id":"a"},{"id":"b"}]');
+  page.setItem(files, '[{"id":"b"}]');
+  page.removeItem(files);
+  page.setItem("clawtrate.draft.engine:e1|t1", "More words");
+  expect(told).toEqual([true, true, true, true, false]);
+  // Their order goes with them.
+  page.setItem("clawtrate.draft-file-order.engine:e1|t1", '["a","b"]');
+  page.removeItem("clawtrate.draft-file-order.engine:e1|t1");
+  expect(told.slice(5)).toEqual([true, true]);
 });

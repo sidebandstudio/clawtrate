@@ -455,6 +455,12 @@ export interface StateView
   pendingRetries(
     of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
   ): Retry[];
+  /**
+   * The subscription a turn that has not ended may run on, never another: that of the failed turn
+   * its message was sent again as (`message.send`'s `asRun`). It starts only while its bot still
+   * works on that turn's computer too. Undefined for any other turn.
+   */
+  heldTo(turnId: string): string | undefined;
   /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
   turnHome(turnId: string): string | null;
   /**

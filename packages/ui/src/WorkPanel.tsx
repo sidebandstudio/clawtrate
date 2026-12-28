@@ -520,6 +520,7 @@ export const WorkPanel = memo(function WorkPanel({
               bridge={bridge}
               botId={bot.id}
               bot={name}
+              bots={bots}
               taskKey={task.key}
               transcript={transcript}
               visible={tab === "files"}
