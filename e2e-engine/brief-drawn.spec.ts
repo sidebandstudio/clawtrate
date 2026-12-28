@@ -254,8 +254,9 @@ test("#6368: a brief answers once (#3534) and shows that reply after a later run
     expect(commands).toEqual([]);
     await expect(again.getByRole("button", { name: "Show reply" })).toHaveCount(0);
     await again.getByRole("button", { name: "Details" }).click();
-    await again.getByRole("button", { name: "Check earlier messages" }).click();
+    await again.getByRole("button", { name: "Check earlier messages" }).press("Enter");
     await expect(again.getByTestId("brief-reply")).toContainText("Watered the bed you chose.");
+    await expect(again.getByRole("button", { name: "Hide reply" })).toBeFocused();
     await expect(again.getByTestId("brief-reply")).toContainText("North bed");
     await expect(again).not.toContainText("Hello from the scripted bot.");
     await expect(again.locator(".rbrief-section-name")).toHaveText("Needs you");

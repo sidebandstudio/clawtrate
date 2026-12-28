@@ -15,10 +15,12 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type {
   Bot,
@@ -586,19 +588,35 @@ function cardTask(row: BriefRow): { botId: string; taskId: string; several: bool
   return { ...first, several: tasks.some((each) => each.taskId !== first.taskId) };
 }
 
-function EarlierReply({ taskKey }: { taskKey: string }) {
+function EarlierReply({
+  taskKey,
+  disclosure,
+}: {
+  taskKey: string;
+  disclosure: RefObject<HTMLButtonElement | null>;
+}) {
   const bridge = useBridge();
   const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  const check = useRef<HTMLButtonElement>(null);
+  // What the lookup finds takes this button's place, and the focus on it.
+  useLayoutEffect(() => {
+    const button = check.current;
+    return () => {
+      if (document.activeElement === button) disclosure.current?.focus();
+    };
+  }, [disclosure]);
   return (
     <div className="rbrief-quote-note">
       {state === "failed"
         ? "Couldn't load earlier messages. "
         : "This question may be further back. "}
       <button
+        ref={check}
         type="button"
         className="unfold"
-        disabled={state === "loading"}
+        aria-disabled={state === "loading" || undefined}
         onClick={() => {
+          if (state === "loading") return;
           setState("loading");
           void bridge.send({ type: "loadEarlier", key: taskKey }).then(
             () => setState("idle"),
@@ -630,6 +648,7 @@ function NeedsYouCard({
   const [answering, setAnswering] = useState(false);
   const [checking, setChecking] = useState<string | null>(null);
   const answerButton = useRef<HTMLButtonElement>(null);
+  const disclosure = useRef<HTMLButtonElement>(null);
   const whyNot = useId();
   const { row, questions, waiting } = resolved;
   // Once none is waiting, a question settled outside the tasks held here opens its own task.
@@ -737,6 +756,7 @@ function NeedsYouCard({
         )}
         {details && (
           <button
+            ref={disclosure}
             type="button"
             className="unfold"
             aria-expanded={expanded}
@@ -784,7 +804,7 @@ function NeedsYouCard({
             <p className="rbrief-reply-words">{reply.words}</p>
           </div>
         ) : earlier && task ? (
-          <EarlierReply taskKey={task.key} />
+          <EarlierReply taskKey={task.key} disclosure={disclosure} />
         ) : (
           <p className="rbrief-quote-note">
             {error ?? (elsewhere ? "Loading…" : "No reply to show here.")}
