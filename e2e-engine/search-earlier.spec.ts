@@ -14,7 +14,7 @@ import {
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom } from "./viewer.ts";
 
-test("#6505: opening a search hit reads the earlier page before reporting the chat limit", async ({
+test("#6505: Search reads earlier pages and opens the latest reply past the limit despite a saved place", async ({
   page,
 }) => {
   const engine = await startScriptEngine();
@@ -51,11 +51,31 @@ test("#6505: opening a search hit reads the earlier page before reporting the ch
       await expect(found(page)).toHaveAttribute("data-message", middle);
       expect(await inView(page, 0)).toBe(true);
     }
+    // Leave a place in the most recent page. Ordinary navigation should restore it.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const tasks = page.getByRole("list", { name: "Bayberry's tasks" });
+    const birch = tasks.getByRole("button", { name: "Birch log", exact: true });
+    const entry = transcript(page).getByText("Entry 80", { exact: true });
+    await entry.evaluate((row) => row.scrollIntoView({ block: "center" }));
+    await expect(entry).toBeInViewport();
+    await expect(page.getByTestId("jump-latest")).toBeVisible();
+    await birch.click();
+    await expect(birch).toHaveAttribute("aria-current", "true");
+    await tasks.getByRole("button", { name: "Alder log", exact: true }).click();
+    await expect(entry).toBeInViewport();
+    await birch.click();
+    await expect(birch).toHaveAttribute("aria-current", "true");
     await search(page, "PEBBLE");
     await rows(page).filter({ hasText: "Seven PEBBLE stones" }).click();
     await expect(palette(page)).toContainText("earlier than");
-    await expect(palette(page)).toContainText("Open the task at its latest");
+    const latest = rows(page).filter({ hasText: "Open the task at its latest" });
+    await expect(latest).toBeVisible();
     await expect(transcript(page).getByText("Seven PEBBLE stones", { exact: true })).toHaveCount(0);
+    await latest.click();
+    await expect(palette(page)).toHaveCount(0);
+    await expect(transcript(page).getByText("Entry 110", { exact: true })).toBeInViewport();
+    await expect(transcript(page).locator("[data-message]").last()).toBeInViewport();
+    await expect(page.getByTestId("jump-latest")).toHaveCount(0);
   } finally {
     await engine.stop();
   }

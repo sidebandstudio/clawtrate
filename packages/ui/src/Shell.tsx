@@ -1985,6 +1985,13 @@ export function Shell({
         keepFocus.current = true;
         setPanel(false);
       } else setWorkWide(false);
+      if (target.kind === "task" && target.latest) {
+        // The reader asked for the end, even when the chat is already open partway up.
+        setReveal(null);
+        setLanded(null);
+        setLeft(null);
+        returnTo(target.key, null);
+      }
       if (target.kind === "message") forgetLastRead(chatOn(scopeHere, target.key));
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);

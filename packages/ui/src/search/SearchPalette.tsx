@@ -108,7 +108,7 @@ import "./search.css";
 /** Where an opened result goes; the shell takes it there. */
 export type SearchTarget =
   | { kind: "bot"; botId: string }
-  | { kind: "task"; botId: string; key: string }
+  | { kind: "task"; botId: string; key: string; latest?: true }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
@@ -1983,7 +1983,12 @@ export function SearchPalette({
                       if (gone) setOpening({ ...opening, status: "gone", line: gone });
                       else {
                         if (opened.current === opening.key) opened.current = null;
-                        onOpen({ kind: "task", botId: opening.hit.botId, key: opening.key });
+                        onOpen({
+                          kind: "task",
+                          botId: opening.hit.botId,
+                          key: opening.key,
+                          latest: true,
+                        });
                       }
                     },
                   },
