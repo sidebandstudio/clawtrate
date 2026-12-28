@@ -7,6 +7,7 @@ import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { connect, createServer as createRelay, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
+import { HOLD_MS } from "../src/room.ts";
 import { createJournal, last } from "./journal.ts";
 import { ME } from "./listener/gateway-stand-in.ts";
 import {
@@ -640,10 +641,11 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
       await interact(CHANNELS[where], { type: 2, data });
     },
-    async types(text, where = "own", { thread, file, again, late } = {}) {
+    async types(text, where = "own", { thread, file, again, late = 0 } = {}) {
       const channel = CHANNELS[where];
+      const old = late >= HOLD_MS;
+      const id = late > 0 && { id: idAt(world.now() - late) };
       if (way === "command") {
-        const id = late && { id: idAt(world.now() - late) };
         const options = [
           { type: 3, name: "question", value: text },
           ...(file ? [{ type: 11, name: "file", value: fileOf(file).id }] : []),
@@ -654,15 +656,17 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       }
       // The listener lets go of one that is so old. So it is late for the engine alone, whose clock
       // was moved on with the service's and stays where it is.
-      if (late) world.pass(-late);
+      if (old) world.pass(-late);
+      const own = !old && id;
       const attachments = file ? [fileOf(file)] : [];
       const message =
         where === "own"
-          ? server.direct(text, { attachments })
+          ? server.direct(text, { attachments, ...own })
           : server.message({
               content: `<@${ME}> ${text}`,
               channel_id: thread ?? channel,
               attachments,
+              ...own,
             });
       const one = gateway.happen("MESSAGE_CREATE", message);
       last = message;
