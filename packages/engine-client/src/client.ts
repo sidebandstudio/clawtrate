@@ -799,6 +799,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const stopped = new Promise<null>((resolve) => (ended = () => resolve(null)));
   /** Whether each snapshot so far said which command sent a message (`holds`). */
   let namesCommands = true;
+  /** The engine sends one large chat at a time, as one that echoes `settledPrompts` does. */
+  let sendsInTurn = false;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -1018,6 +1020,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        sendsInTurn = false;
         // The agent kinds this app reads, before the shell: an engine sends nothing of another.
         // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
@@ -1033,6 +1036,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it joins the pieces of a long frame: any other app is sent it whole.
         // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        // It comes before the first shell, which needs to know `sendsInTurn`.
         send({
           t: "call",
           id: KINDS_CALL_ID,
@@ -1118,6 +1122,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
+        if (frame.id === KINDS_CALL_ID && frame.ok)
+          sendsInTurn =
+            (frame.value as { settledPrompts?: unknown } | null)?.settledPrompts === true;
         // A refusal can quote what it was sent, this device's own credential too.
         return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
@@ -1140,11 +1147,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const before = store.get();
-        // A team can hide or reveal past steps without moving the chat's cursor.
-        if (frame.ownersAlone !== before.connection.ownersAlone) {
+        // A team can hide or reveal past steps without moving the chat's cursor. An older engine
+        // sends every chat asked for at once, and would drop a slow connection again and again.
+        if (sendsInTurn && frame.ownersAlone !== before.connection.ownersAlone) {
           cachedRecords.clear();
           for (const taskId of records.keys()) client.reload(taskId);
-        } else if (frame.ownersDevice !== before.connection.ownersDevice) {
+        } else if (sendsInTurn && frame.ownersDevice !== before.connection.ownersDevice) {
           cachedRecords.clear();
           for (const [taskId, held] of records) {
             // An owner-only card can include the address of a computer.

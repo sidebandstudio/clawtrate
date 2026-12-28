@@ -8,7 +8,15 @@ import type { UnclaimedRoutine } from "@clawtrate/core";
 import { PEOPLE } from "@clawtrate/engine/people";
 import { expect, it, onTestFinished } from "vitest";
 import type { WebSocket } from "ws";
-import { addDevice, addPerson, openTestRecord } from "../../engine/test/helpers.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  openTestRecord,
+  taskIdOf,
+  testRecord,
+} from "../../engine/test/helpers.ts";
 import { owner as localOwner, serve } from "../../engine/test/socket.ts";
 import { DEVICE_SESSION_ENDED, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
@@ -298,3 +306,37 @@ it.each([
     }
   },
 );
+
+it("#5913: from an older engine, open chats go on from their cursors when the first teammate joined meanwhile", async () => {
+  const path = join(tempDir("older-engine-"), "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  const credential = addDevice(record, db, null, ["read", "operate", "manage"]);
+  db.close();
+  const { port } = await serve(record);
+  // An engine from before `settledPrompts` doesn't echo it.
+  const reshape = ({ t, value }: Record<string, unknown>) => {
+    if (t === "answer") delete (value as Record<string, unknown> | null)?.settledPrompts;
+  };
+  const phone = await peer(`ws://127.0.0.1:${port}/ws`, { credential, reshape });
+  const { client } = phone;
+  const chats = ["a", "b", "c"].map((id) => taskIdOf(createTask(record, id)));
+  for (const key of chats) {
+    client.follow(key);
+    await until(client, (state) => state.transcripts[key]?.status === "ready");
+  }
+  phone.sockets.at(-1)!.socket.terminate();
+  await until(client, (state) => state.connection.status === "reconnecting");
+  const payload = { personId: "sam", name: "Sam", role: "member" };
+  const joined = record.commit({ id: "join", kind: "person.join", payload, at: Date.now() });
+  expect(joined.receipt.status).toBe("accepted");
+  phone.clock.advance(RETRY_FIRST_MS);
+  await until(client, (state) => state.connection.ownersAlone);
+  await until(client, ({ transcripts }) =>
+    chats.every((key) => transcripts[key]?.status === "ready" && !transcripts[key].behind),
+  );
+  expect(phone.sockets).toHaveLength(2);
+  expect(phone.sockets[1]!.sent.filter(({ stream }) => stream === "task")).toEqual(
+    chats.map((taskId) => ({ t: "follow", stream: "task", taskId, after: expect.any(Number) })),
+  );
+});

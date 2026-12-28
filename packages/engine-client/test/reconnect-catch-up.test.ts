@@ -97,6 +97,9 @@ function setUp(extra?: { cacheClosedTasks?: number }) {
       protocol: 1,
       scopes: ["owner", "operate", "manage"],
     });
+  /** The engine says that it sends large chats one at a time. */
+  const inTurn = () =>
+    give({ t: "answer", id: "kinds-read", ok: true, value: { settledPrompts: true } });
   const connect = async (url = "ws://engine.invalid/ws", engineId?: string) => {
     await client.connect({ url, token: "example", ...(engineId ? { engineId } : {}) });
     socket.onopen!();
@@ -118,6 +121,7 @@ function setUp(extra?: { cacheClosedTasks?: number }) {
     client,
     give,
     welcome,
+    inTurn,
     connect,
     inSync,
     openThenDrop,
@@ -339,6 +343,7 @@ describe("a followed task after the engine connection comes back", () => {
     const it = setUp();
     await it.connect();
     it.welcome("engine-1");
+    it.inTurn();
     it.give({ ...shell, ownersDevice: true });
     it.client.follow("t1");
     const card = {
@@ -363,6 +368,7 @@ describe("a followed task after the engine connection comes back", () => {
     const it = setUp({ cacheClosedTasks: 1 });
     await it.connect();
     it.welcome("engine-1");
+    it.inTurn();
     it.give({ ...shell, ownersAlone: true });
     it.client.follow("t1");
     it.give({ ...snapshot, messages: [message] });
