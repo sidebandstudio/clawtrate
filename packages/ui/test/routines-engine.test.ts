@@ -169,8 +169,8 @@ describe("the Routines page on the engine", () => {
     const engine = draw();
     expect(engine).toContain("New routine");
     expect(rows(engine)).toEqual([
-      "Morning check runs on schedule: true",
-      "Brought over runs on schedule: false",
+      "Morning check, Otto, runs on schedule: true",
+      "Brought over, Otto, runs on schedule: false",
     ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
   });

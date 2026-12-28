@@ -188,7 +188,7 @@ describe("Run now on a missed run's line", () => {
     expect(line.words()).toContain("Starting…");
     await line.answer({ status: "started", runId: null });
     expect(line.button()).toBeUndefined();
-    expect(line.said).toContain("Queued Morning brief");
+    expect(line.said).toContain("Queued Morning brief for ada");
   });
 
   it("#5255: a run that started is said under the line, with the way to its own chat", async () => {

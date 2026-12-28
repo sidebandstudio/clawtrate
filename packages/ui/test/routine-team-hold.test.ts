@@ -168,7 +168,7 @@ describe("a routine held for its bot team's chat, under Routines", () => {
       const view = await shown(stateOf([lost], [garden], admin), { phone });
       const [row] = view.all("routine-held");
       expect(textOf(row!)).toBe(`${TEAM_HOLD[hold].why}Runs and details`);
-      const button = view.named("Runs and details for Morning check", row);
+      const button = view.named("Runs and details for Morning check, Otto", row);
       expect(button.props).toMatchObject({ type: "button" });
       expect([button.props.disabled, button.props.tabIndex]).toEqual([undefined, undefined]);
       await view.press(button);
@@ -188,11 +188,11 @@ describe("a routine held for its bot team's chat, under Routines", () => {
     expect(rows).toHaveLength(2);
     for (const row of rows)
       expect(view.buttons(row).map(view.nameOf).slice(1)).toEqual([
-        "Morning check runs on schedule",
-        "More for Morning check",
-        "Runs and details for Morning check",
+        "Morning check, Otto, runs on schedule",
+        "More for Morning check, Otto",
+        "Runs and details for Morning check, Otto",
       ]);
-    await view.press(view.named("Runs and details for Morning check", rows[1]));
+    await view.press(view.named("Runs and details for Morning check, Otto", rows[1]));
     expect(view.nav().routine).toBe("r2");
   });
 
