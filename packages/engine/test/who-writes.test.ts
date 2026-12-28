@@ -298,12 +298,12 @@ describe("#3617: each person writes only in their own chats", () => {
     const { me, kit } = e.peers;
     expect(await request(me, "app.save-page", page)).toMatchObject(chatOf("kit"));
     const appId = e.done("app.save-page", { ...page, source: "<p>" }, FROM.kit).receipt.made[0];
-    e.done("app.remove", { appId }, FROM.kit);
+    const removedAt = e.done("app.remove", { appId }, FROM.kit).events[0]!.occurredAt;
     for (const kind of ["app.restore", "app.purge"])
       expect(await request(me, kind, { appId, taskId: e.chat(FROM.me) })).toMatchObject(
         chatOf("kit"),
       );
-    expect(await request(kit, "app.purge", { appId })).toMatchObject({ ok: true });
+    expect(await request(kit, "app.purge", { appId, removedAt })).toMatchObject({ ok: true });
   });
 
   it("#3617: a new name of the owner's or a person's is in whose chat it is", async () => {
@@ -445,7 +445,7 @@ const WRITES_NOT = [
   // A call on from its start.
   ...["call.settle", "call.end", "call.heard", "call.feedback"],
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
-  ...["checkin.update", "checkin.line.undo", "checkin.run"],
+  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.run.reviewed"],
   ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
   ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.

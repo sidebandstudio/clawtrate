@@ -2,7 +2,11 @@
   - heading "Disk almost full on the media box" [level=1]
   - paragraph: "Context: 18,432 of 128,000 tokens"
   - text: Today 2:00 AM
-  - paragraph:
-    - text: "“Nightly backup check” didn't run today: Claude Code was used up until 2:20 AM."
+  - paragraph: "“Nightly backup check” didn't run today: Claude Code was used up until 2:20 AM."
+  - 'group "What Run now runs: Nightly backup check"':
+    - paragraph: Nightly backup check
+    - paragraph: Check last night's backup finished and that its size is in line with the week before.
+    - paragraph: Runs in a new chat with Otto
+    - paragraph: Runs the saved routine once and leaves its schedule as it is.
     - 'button "Run now: Nightly backup check"': Run now
   - status

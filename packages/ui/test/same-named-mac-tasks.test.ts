@@ -4,7 +4,7 @@
 import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it } from "vitest";
-import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ComputerUsePage } from "../src/settings/ComputerUsePage.tsx";
 import { act, bridgeFor, create, setUpRailWorld, waitUntil } from "./rail-harness.ts";
@@ -136,6 +136,100 @@ it("#6661: of two tasks with one title, access goes from the one picked, which a
     for (const key of [newer, ...mains]) expect(await look(key)).toBe(false);
     expect(await look(older)).toBe(true);
   });
+});
+
+it("#6608: a settled task's access is listed and removed without reopening it or starting work, and reopened it asks again", async () => {
+  let pictures = 0;
+  const { address, clock } = await engine(LOOKS, {
+    computerHost: {
+      async perform({ action }) {
+        if (action !== "screenshot") return { status: "ready" };
+        pictures += 1;
+        return { status: "picture", width: 160, height: 90, png: "AAAA" };
+      },
+      close() {},
+    },
+  });
+  const me = await peer(address);
+  const finch = await bot(me, "Finch");
+  const task = (key: string) => me.client.state.tasksByBot[finch]?.find((each) => each.key === key);
+  const settled = () => me.client.state.bots.find(({ id }) => id === finch)?.settledMac ?? [];
+  const keys: string[] = [];
+  // Three tasks of one title, each allowed on its own. The first two are then settled.
+  for (let n = 0; n < 3; n += 1) {
+    const { key } = await me.apply({ type: "newTask", botId: finch, label: SHELF });
+    keys.push(key);
+    await me.apply({ type: "openSession", key });
+    await me.apply({ type: "sendMessage", key, mode: "auto", attachmentIds: [], text: "Look." });
+    await until(me.client, () => task(key)?.asking?.action?.computer === "consent");
+    await me.apply({
+      ...{ type: "resolveApproval", key, approvalId: task(key)!.asking!.requestId },
+      ...{ decision: "allow-once", expiresInDays: null },
+    } as BridgeCommand & { type: "resolveApproval" });
+    await until(me.client, () => task(key)?.mayUseMac === true && task(key)?.status !== "running");
+    clock.step(3_600_000);
+  }
+  const [gone, kept, open] = keys as [string, string, string];
+  const archive = (type: "archiveTask" | "restoreTask", key: string) =>
+    me.apply({
+      ...{ type, key, stamp: stamp(me.client) },
+      ...(type === "archiveTask" && { stop: false }),
+    } as BridgeCommand & { type: "archiveTask" });
+  for (const key of [gone, kept]) await archive("archiveTask", key);
+  await until(me.client, () => task(gone) === undefined && task(kept) === undefined);
+  const seen = pictures;
+
+  const pressed: BridgeCommand[] = [];
+  const real = bridgeFor(me);
+  const bridge = {
+    ...real,
+    invoke: (command: BridgeCommand) => {
+      pressed.push(command);
+      return real.invoke(command);
+    },
+  } as ClawtrateBridge;
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(ComputerUsePage, { announce() {}, openTask() {} }),
+      }),
+    );
+  });
+  const row = (key: string) =>
+    tree.root.findAllByProps({ "data-testid": `computer-use-task-${key}` })[0];
+  const buttons = (key: string) => row(key)?.findAll((node) => node.type === "button") ?? [];
+  const names = keys.map((key) => String(buttons(key).at(-1)?.props["aria-label"]));
+  expect(names.every((name) => name.startsWith(`Remove access from ${SHELF}, Finch, `))).toBe(true);
+  expect(new Set(names).size).toBe(3);
+
+  await act(async () => (buttons(gone).at(-1)!.props.onClick as () => void)());
+  await waitUntil(() => row(gone) === undefined, "the settled task's access to go");
+  // Reviewing and removing it opened, reopened and sent nothing, and the others are as they were.
+  expect(pressed).toMatchObject([{ type: "endTaskMac", key: gone }]);
+  expect(pressed).toHaveLength(1);
+  expect([task(gone), task(kept)]).toEqual([undefined, undefined]);
+  expect(pictures).toBe(seen);
+  expect(settled().map(({ key }) => key)).toEqual([kept]);
+  expect(task(open)?.mayUseMac).toBe(true);
+
+  // Reopened, the other looks as before, and the one asks again before it looks.
+  await acted(async () => {
+    for (const key of [kept, gone]) {
+      await archive("restoreTask", key);
+      await until(me.client, () => task(key) !== undefined);
+      await me.apply({ type: "openSession", key });
+      await me.apply({ type: "sendMessage", key, mode: "auto", attachmentIds: [], text: "Look." });
+      if (key === kept)
+        await until(me.client, () => pictures > seen && task(key)?.status !== "running");
+      else await until(me.client, () => task(key)?.asking?.action?.computer === "consent");
+    }
+  });
+  expect(pictures).toBe(seen + 1);
+  expect(task(gone)?.mayUseMac).not.toBe(true);
+  expect(task(kept)?.mayUseMac).toBe(true);
+  expect(settled()).toEqual([]);
 });
 
 /** `act` around work whose answer is wanted. */

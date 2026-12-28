@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
+import { SHOPPING_COLLECTIONS, SHOPPING_HTML } from "../../../tools/sample-apps.ts";
 import {
   ScriptedAgent,
   STARTED_TASK_ADDRESS,
@@ -170,6 +171,7 @@ export const ENGINE_LINK_UPDATE = "Update the review";
 /** A page a filer publishes with `render_page` rather than handing it over: a switch and a count. */
 export const PAGE_PATH = "pages/tally.html";
 export const PAGE_TITLE = "Tally";
+const SHOPPING_PATH = "pages/shopping.html";
 const PAGE = `<!doctype html><html><body style="margin:0;padding:16px;font:17px system-ui">
 <button id="remind" aria-pressed="false">Reminders off</button>
 <button id="count">Count 0</button>
@@ -190,6 +192,7 @@ export const FILED: Readonly<Record<string, string>> = {
   [ATTACH_PDF_PATH]: reviewsDraftPdf(),
   [ATTACH_TEXT_PATH]: ATTACH_NOTE,
   [PAGE_PATH]: PAGE,
+  [SHOPPING_PATH]: SHOPPING_HTML,
 };
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
@@ -1147,6 +1150,14 @@ async function filer(input: OpenSessionInput): Promise<AgentSession> {
         mkdirSync(dirname(join(input.cwd, path)), { recursive: true });
         writeFileSync(join(input.cwd, path), FILED[path]!);
         if (path === PAGE_PATH) await callTool(server, "render_page", { path, title: PAGE_TITLE });
+        else if (path === SHOPPING_PATH)
+          await callTool(server, "make_app", {
+            path,
+            name: "Groceries",
+            icon: "cart",
+            tint: "orchid",
+            collections: SHOPPING_COLLECTIONS,
+          });
         else await callTool(server, "send_file", { path });
       }
     })()
@@ -2015,6 +2026,20 @@ export function engineSendFiles(
       ids.push(ended.fileId);
     }
     await client.command("message.send", { taskId: key, text, files: ids });
+  });
+}
+
+export async function engineShoppingList(url: string, credential: string, botId: string) {
+  const key = await engineTask(url, credential, botId, "Shopping list");
+  await engineHandOver(url, credential, key, [SHOPPING_PATH]);
+  return asOwner(url, credential, async (client) => {
+    const appId = await settled(
+      client,
+      "the shopping list",
+      (state) => state.apps?.find((app) => app.taskId === key)?.id,
+    );
+    await client.command("app.save", { appId });
+    return appId;
   });
 }
 

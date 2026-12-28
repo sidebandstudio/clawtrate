@@ -811,7 +811,9 @@ export function stateView(
       const row = stmt(db, SQL_TITLE).get(taskId);
       if (row?.title_person != null) return row.title_person === person;
       const words = stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined;
-      return row !== undefined && row.title_source !== "person" && words;
+      // A person typed these, for the chat or for its team, and nobody known did.
+      const typed = row?.title_source === "person" || row?.title_source === "team";
+      return row !== undefined && !typed && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
     othersFiles: () => othersFiles(db),

@@ -80,5 +80,6 @@
     - listitem:
       - button "Watering the plants, Marlow, changed Tue": Watering the plants Marlow · Tue
       - button "More for Watering the plants"
+  - button "Recently deleted"
   - status
 - status

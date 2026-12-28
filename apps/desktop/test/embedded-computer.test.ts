@@ -176,3 +176,33 @@ it("#3348: ending the utility process clears its menu and refuses both late and 
   expect(f.show).toHaveBeenCalledTimes(2);
   expect(f.replies).toEqual([]);
 });
+
+it("#6835: input that Take control ends stops at the app in the middle of a text, and the same session goes on", async () => {
+  const f = connection();
+  const typed: string[] = [];
+  f.perform.mockImplementationOnce(async (_, stop) => {
+    for (const piece of ["one", "two", "three"]) {
+      if (stop.aborted) return { status: "failed" };
+      typed.push(piece);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    return { status: "sent" };
+  });
+  f.engine.activity!(f.bot);
+  const taken = new AbortController();
+  const input = f.engine.perform(type, taken.signal);
+  for (const data of f.requests.splice(0)) f.send(data);
+  expect(typed).toEqual(["one"]);
+  taken.abort();
+  expect(await input).toEqual({ status: "failed" });
+  await f.flush();
+  await f.flush();
+  expect(typed).toEqual(["one"]);
+  // The menu keeps the bot, and what it does next goes through.
+  expect(f.show).toHaveBeenCalledOnce();
+  expect(f.stop).not.toHaveBeenCalled();
+  const next = f.engine.perform(type, signal);
+  await f.flush();
+  expect(await next).toEqual({ status: "ready" });
+  f.end();
+});

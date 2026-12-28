@@ -548,6 +548,8 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /** Those of the commands of these turns, each by its turn's id, a NUL and its own. */
+  commandInputs(turnIds: readonly string[]): ReadonlyMap<string, unknown>;
   /**
    * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
    * proved them, that name none and were never done: in the order made, one that failed last.
@@ -689,12 +691,12 @@ export interface StateView
   macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
-  /** The first file the task's bot handed over in it with these bytes, by their hash. */
-  handedFile(taskId: string, hash: string): string | undefined;
+  /** The file last handed over in the task from this path with these bytes, by their hash. */
+  handedFile(taskId: string, path: string, hash: string): string | undefined;
   /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
   filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
-  /** The delivery most recently handed or linked at this path in the task. */
-  handedAtPath(taskId: string, pathHash: string): string | undefined;
+  /** The delivery of the file at this path most recently handed or linked in the task. */
+  handedAtPath(taskId: string, path: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /** The SHA-256 of that file's bytes, by which the engine keeps them. */

@@ -1,0 +1,172 @@
+// What a missed run's line shows before Run now: the routine as the engine has it at this moment,
+// its whole instruction and where it runs. The line can be older than an edit. Each read comes with
+// the engine's guard for exactly what it gave, and a run is only ever started with that guard.
+import { isRoutineRunGuard, type ConnectionState, type Routine, type Task } from "@clawtrate/core";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { useBridge } from "../bridge.tsx";
+import { useKeyedRead } from "./read.ts";
+import { RUN_REVIEW as W } from "./words.ts";
+
+export type RunReview =
+  | { status: "checking" }
+  | { status: "failed"; error: string }
+  /** It can't be run from here, and why. Nothing of the routine is shown with it. */
+  | { status: "blocked"; why: string }
+  | { status: "ready"; routine: Routine; runGuard: string };
+
+/**
+ * Reads the routine for its review, and again whenever the connection or the routine as listed is
+ * another. Null, with nothing read, while Run now isn't offered. The second value reads again.
+ */
+export function useRunReview(
+  listed: Routine | null,
+  connected: boolean,
+  connection: ConnectionState,
+  listedOn: number,
+  /** Whether the routine as just read may still be run from here. */
+  offered: (fresh: Routine) => boolean,
+): [RunReview | null, () => void] {
+  const bridge = useBridge();
+  const { gatewayId, target, connectedAt, clientId, deviceId, hello } = connection;
+  const key =
+    listed &&
+    connected &&
+    gatewayId !== null &&
+    JSON.stringify([
+      ...[gatewayId, target, connectedAt, clientId, deviceId, hello, listedOn],
+      ...[listed.id, listed.botId, listed.change, listed.name, listed.text, listed.enabled],
+      ...[listed.target, listed.sharedSessionKey, listed.deliver],
+    ]);
+  const [read, again] = useKeyedRead(
+    key || null,
+    () =>
+      bridge.invoke({
+        type: "readRoutine",
+        id: listed!.id,
+        review: true,
+        stamp: { gatewayId, target },
+      }),
+    bridge,
+  );
+  if (!listed) return [null, again];
+  if (read.status === "loading") return [{ status: "checking" }, again];
+  if (read.status === "error") return [{ status: "failed", error: read.error }, again];
+  const routine = read.value;
+  const blocked = (why: string): [RunReview, () => void] => [{ status: "blocked", why }, again];
+  if (routine === null) return blocked(W.unread);
+  if (!offered(routine)) return blocked(W.notNow);
+  if (routine.textCut) return blocked(W.tooLong);
+  if (!isRoutineRunGuard(routine.runGuard)) return blocked(W.noGuard);
+  return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
+}
+
+/** Where a run of it goes, by the chat's own name where that is listed. */
+function runsIn(routine: Routine, tasks: readonly Task[], here: string | null, bot: string) {
+  const key = routine.sharedSessionKey;
+  const chat = tasks.find((each) => each.key === key);
+  const phone = routine.deliver?.phone ? W.phone : "";
+  if (routine.target === "isolated") return W.newChat(bot) + phone;
+  if (key === undefined) return W.firstChat(bot) + phone;
+  if (key === here) return W.thisChat(bot) + phone;
+  return (chat ? W.namedChat(chat.title, bot) : W.unlistedChat(bot)) + phone;
+}
+
+export function RunReviewCard({
+  review,
+  tasks,
+  taskKey,
+  bot,
+  button,
+  held,
+  onReveal,
+  onAgain,
+}: {
+  review: RunReview;
+  /**
+   * What is said in place of the routine until the person asks to see it: another instruction than
+   * the one they had, or a press that ran nothing. A press meant for what stood here before finds
+   * no Run now, only the button that shows it.
+   */
+  held: "held" | "changed" | "refused" | null;
+  onReveal: () => void;
+  /** The routine's bot's chats. */
+  tasks: readonly Task[];
+  /** The chat this stands in. */
+  taskKey: string | null;
+  bot: string;
+  /** Run now, for what is shown here. */
+  button: ReactNode;
+  onAgain: () => void;
+}) {
+  const card = useRef<HTMLDivElement>(null);
+  // Shown by its button, which goes: the keyboard goes to what it showed, and not to Run now.
+  const asked = useRef(false);
+  useLayoutEffect(() => {
+    if (!asked.current || !card.current) return;
+    asked.current = false;
+    card.current.focus({ preventScroll: true });
+  });
+  if (review.status !== "ready")
+    return (
+      <div className="run-review" data-testid="run-review" data-status={review.status}>
+        <p className="run-review-said" role="status">
+          {review.status === "checking"
+            ? W.checking
+            : review.status === "failed"
+              ? W.failed(review.error)
+              : review.why}
+        </p>
+        {review.status !== "checking" && (
+          <button type="button" className="button" data-size="sm" onClick={onAgain}>
+            Check again
+          </button>
+        )}
+      </div>
+    );
+  if (held !== null)
+    return (
+      <div className="run-review" data-testid="run-review" data-status="held">
+        <p
+          className={held === "refused" ? "r-hint r-run-note" : "run-review-said"}
+          role="status"
+          data-testid={held === "refused" ? "run-note" : undefined}
+          data-tone={held === "refused" ? "danger" : undefined}
+        >
+          {W[held]}
+        </p>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => {
+            asked.current = true;
+            onReveal();
+          }}
+        >
+          {W.reveal}
+        </button>
+      </div>
+    );
+  const { routine } = review;
+  return (
+    <div
+      ref={card}
+      tabIndex={-1}
+      className="run-review"
+      role="group"
+      aria-label={W.label(routine.name)}
+      data-testid="run-review"
+      data-status="ready"
+    >
+      <p className="run-review-name" data-testid="run-review-name">
+        {routine.name}
+      </p>
+      <p className="run-review-text" data-testid="run-review-text">
+        {routine.text}
+      </p>
+      <p data-testid="run-review-where">{runsIn(routine, tasks, taskKey, bot)}</p>
+      <p className="run-review-said">{W.once(routine.enabled)}</p>
+      {button}
+    </div>
+  );
+}

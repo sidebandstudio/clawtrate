@@ -188,6 +188,25 @@ beforeEach(() => {
 });
 
 describe("#6385: Calendar's past runs", () => {
+  it("#6705: Calendar names the manual attempt and keeps its scheduled neighbor at the same time", () => {
+    const runs = [
+      run({ turn: "done" }),
+      { ...SKIPPED, manual: true, runAt: at(16, 9) },
+      { ...FAILED, manual: true },
+    ];
+    const html = week({ runs, partial: false, ids: ["r1"] });
+    expect(html).toContain('aria-label="Water the figs, Otto, Wed Dec 16 9:00 AM, Done"');
+    const skipped = "Started by hand · Skipped: Its last run has not finished.";
+    expect(html).toContain(`aria-label="Water the figs, Otto, Wed Dec 16 9:00 AM, ${skipped}"`);
+    expect(html).toContain(`title="9:00 AM, ${skipped}"`);
+    const byHand = '<span class="r-faint">Started by hand · </span>';
+    expect(html).toContain(`>${byHand}Skipped: Its last run has not finished.</small>`);
+    // Only how it went is red.
+    expect(html).toContain(
+      `<small data-tone="danger">${byHand}Failed: That bot is not ready.</small>`,
+    );
+  });
+
   it("#6385: a past run is at the time it was due and says how it went, as History says it", () => {
     const runs = [LATE, SKIPPED, FAILED, EARLIER];
     const html = week({ runs, partial: false, ids: ["r1"] });

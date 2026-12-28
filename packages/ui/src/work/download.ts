@@ -10,10 +10,8 @@ export type DownloadOutcome =
   /** `busy`: the host is still saving this file from an earlier press; `announcement` says so, alone. */
   | { ok: false; announcement: string; detail: string | null; busy?: true };
 
-function browserDownload(name: string, data: Uint8Array): void {
-  const copy = new Uint8Array(data.length);
-  copy.set(data);
-  const url = URL.createObjectURL(new Blob([copy.buffer], { type: "application/octet-stream" }));
+export function browserDownload(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -31,7 +29,7 @@ export async function downloadBytes(
   data: Uint8Array,
 ): Promise<DownloadOutcome | null> {
   if (!bridge.save) {
-    browserDownload(name, data);
+    browserDownload(name, new Blob([new Uint8Array(data)], { type: "application/octet-stream" }));
     return { ok: true, announcement: `Downloaded ${name}` };
   }
   const buffer = new ArrayBuffer(data.length);
@@ -47,8 +45,16 @@ export function saveHandedFile(
   return hostSave(file.name, () => bridge.saveHanded!(file));
 }
 
+/** Save a file of a bot's folder on the engine, the same way. */
+export function saveWorkFile(
+  bridge: ClawtrateBridge,
+  file: Parameters<NonNullable<ClawtrateBridge["saveWorkFile"]>>[0],
+): Promise<DownloadOutcome | null> {
+  return hostSave(file.name, () => bridge.saveWorkFile!(file));
+}
+
 /** How a save the host made ended, in words; null when its dialog was closed. */
-async function hostSave(
+export async function hostSave(
   name: string,
   save: () => Promise<HandedSaveResult>,
 ): Promise<DownloadOutcome | null> {

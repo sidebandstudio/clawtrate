@@ -2,11 +2,14 @@
 // task, or always, and how the task's is taken back. A whole engine with its owner and a paired
 // device on their own sockets. The agent and the Mac are stand-ins in memory.
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ComputerHost } from "../src/computer.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { withArchivedTasks } from "../src/tasks/state.ts";
+import { RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const PICTURE = { status: "picture", width: 160, height: 90, png: "AAAA" } as const;
@@ -38,6 +41,12 @@ async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
   return (frame.made as string[])[0]!;
 }
 
+/** The settled tasks of Ada's that still have access, as `peer` is told; undefined where it isn't. */
+const settledOf = (shell: { bots: Frame[] }): unknown[] | undefined =>
+  (shell.bots.find((bot) => bot.name === "Ada")!.settledMac as Frame[] | undefined)?.map(
+    ({ id }) => id,
+  );
+
 /** The Mac as the app's own engine reaches it, and as a standalone engine finds the app on it. */
 const MACS = {
   local: (): ComputerHost => ({ perform: vi.fn(async () => PICTURE), close: vi.fn() }),
@@ -50,7 +59,7 @@ const MACS = {
 type From = keyof typeof MACS;
 
 /** An engine on which Ada and Bo take two screenshots a run. `from`: whose app answers. */
-async function studio(from: From, home = join(tempDir("engine-run-"), "home")) {
+async function studio(from: From, home = join(tempDir("engine-run-"), "home"), people = false) {
   const computerHost = MACS[from]();
   /** Set, a run waits for it between its two pictures. */
   const held: { until?: Promise<void> } = {};
@@ -76,6 +85,7 @@ async function studio(from: From, home = join(tempDir("engine-run-"), "home")) {
     clock: manualClock(),
     computer: { host: "studio", os: "macOS", arch: "arm64" },
     control: { platform: "darwin" },
+    people,
     computerHost,
   });
   let closed: Promise<void> | undefined;
@@ -152,6 +162,7 @@ async function studio(from: From, home = join(tempDir("engine-run-"), "home")) {
   };
   return {
     ...{ me, desk, app, welcome, bots, home, close, pictures, hold },
+    ...{ computerHost, port: engine.port },
     ...{ task, record, ask, card, answer, ended, allowed, canUse, end, shell },
   };
 }
@@ -198,6 +209,32 @@ describe.each(["local", "paired"] as const)(
         expect(await s.ended(taskId, 1)).toEqual({ said: SAW, cards: 1 });
       }
       expect(await s.allowed()).toEqual([one]);
+    });
+
+    it(`#6608: a settled task's access to the ${from} Mac is told to who may end it, and only that one ends`, async () => {
+      const s = await studio(from);
+      const [one, other, plain] = [await s.task(), await s.task(), await s.task()];
+      for (const taskId of [one, other]) {
+        await s.ask(taskId);
+        await s.answer(await s.card(taskId, 1), "allow_once");
+        await s.ended(taskId, 1);
+      }
+      for (const taskId of [one, other, plain])
+        expect(await send(s.me, "command", "task.archive", { taskId })).toMatchObject({ ok: true });
+      const settled = async () => settledOf(await s.shell(s.app));
+      expect((await settled())!.sort()).toEqual([one, other].sort());
+      expect(await s.allowed()).toEqual([]);
+      const pictures = s.pictures();
+      expect(await s.end(one)).toMatchObject({ ok: true });
+      expect(await settled()).toEqual([other]);
+      expect((await s.shell()).tasks.some(({ id }) => id === one)).toBe(false);
+      expect(await send(s.me, "command", "task.restore", { taskId: one })).toMatchObject({
+        ok: true,
+      });
+      await s.ask(one);
+      await s.card(one, 2);
+      expect(s.pictures()).toBe(pictures);
+      expect(await settled()).toEqual([other]);
     });
 
     it(`#6463: ending one task's access to the ${from} Mac leaves the others as they are and gives none`, async () => {
@@ -322,3 +359,203 @@ it("#6463: the welcome says that one task's access can be ended, to an app that 
     macTaskAccess: true,
   });
 });
+
+/** The id of the option a card offers under `label`. */
+const offered = (card: Frame, label: string) =>
+  String((card.options as Frame[]).find((each) => each.label === label)!.id);
+
+it("#6630: a rule set while an app that didn't open waits refuses the press, and the run may go on once it is gone", async () => {
+  const s = await studio("local");
+  const botId = s.bots.Ada;
+  await send(s.me, "call", "computer.set", { botId, on: true });
+  vi.mocked(s.computerHost.perform).mockResolvedValueOnce({ status: "unopened" });
+  const go = s.hold();
+  const taskId = await s.task();
+  await s.ask(taskId);
+  const card = await vi.waitFor(async () => {
+    const [request] = (await s.record(taskId)).requests;
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const rules = (deny: string[] | null) =>
+    send(s.me, "command", "bot.update", { botId, rules: deny && { deny } });
+  expect(await rules(["mcp__clawtrate__computer"])).toMatchObject({ ok: true });
+  expect(await s.answer(card, offered(card, "Check again"))).toMatchObject({ ok: true });
+  await vi.waitFor(async () =>
+    expect((await s.record(taskId)).messages.at(-1)?.text).toBe(RULED_OUT),
+  );
+  expect(s.pictures()).toBe(1);
+  // The same run, after its rules allow the Mac again.
+  expect(await rules(null)).toMatchObject({ ok: true });
+  go();
+  expect(await s.ended(taskId, 1)).toEqual({ said: SAW, cards: 1 });
+  expect(s.pictures()).toBe(2);
+});
+
+it("#6630: a run that was refused its press still leaves the Mac to another task that has it since", async () => {
+  const s = await studio("local");
+  for (const botId of Object.values(s.bots))
+    await send(s.me, "call", "computer.set", { botId, on: true });
+  const perform = vi.mocked(s.computerHost.perform);
+  perform.mockResolvedValueOnce({ status: "unopened" });
+  const go = s.hold();
+  const [one, other] = [await s.task(), await s.task("Bo")];
+  await s.ask(one);
+  const card = await vi.waitFor(async () => {
+    const [request] = (await s.record(one)).requests;
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const rules = (deny: string[] | null) =>
+    send(s.me, "command", "bot.update", { botId: s.bots.Ada, rules: deny && { deny } });
+  await rules(["mcp__clawtrate__computer"]);
+  await s.answer(card, offered(card, "Check again"));
+  await vi.waitFor(async () => expect((await s.record(one)).messages.at(-1)?.text).toBe(RULED_OUT));
+  await rules(null);
+  const picture = Promise.withResolvers<typeof PICTURE>();
+  perform.mockImplementationOnce(() => picture.promise);
+  await s.ask(other);
+  await vi.waitFor(() => expect(s.pictures()).toBe(2));
+  // The first run's next call needs no press, so only the check as it takes the Mac can hold it.
+  go();
+  expect((await s.ended(one, 1)).said).toBe("studio is already in use.");
+  expect(s.pictures()).toBe(2);
+  expect(perform.mock.lastCall![1].aborted).toBe(false);
+  picture.resolve(PICTURE);
+  expect(await s.ended(other, 1)).toEqual({ said: SAW, cards: 0 });
+});
+
+it("#6630: access removed from a task settled while it waited isn't given back by its request, and it asks anew", async () => {
+  const s = await studio("local");
+  const taskId = await s.task();
+  await s.ask(taskId);
+  await s.answer(await s.card(taskId, 1), "allow_once");
+  await s.ended(taskId, 1);
+  vi.mocked(s.computerHost.perform).mockResolvedValueOnce({ status: "unopened" });
+  await s.ask(taskId);
+  const waits = await vi.waitFor(async () => {
+    const request = (await s.record(taskId)).requests[1];
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const pictures = s.pictures();
+  expect(await send(s.me, "command", "task.archive", { taskId, stop: true })).toMatchObject({
+    ok: true,
+  });
+  expect(settledOf(await s.shell())).toEqual([taskId]);
+  expect(await s.end(taskId)).toMatchObject({ ok: true });
+  expect(await s.answer(waits, offered(waits, "Check again"))).toMatchObject({ ok: false });
+  expect(settledOf(await s.shell())).toBeUndefined();
+  await send(s.me, "command", "task.restore", { taskId });
+  expect(await s.allowed()).toEqual([]);
+  await s.ask(taskId);
+  await s.card(taskId, 3);
+  expect(s.pictures()).toBe(pictures);
+});
+
+it("#6608: a settled task's access goes with the bot's switch, a higher level and the task, and a late Remove gives none", async () => {
+  const s = await studio("local");
+  const settle = async () => {
+    const taskId = await s.task();
+    await s.ask(taskId);
+    await s.answer(await s.card(taskId, 1), "allow_once");
+    await s.ended(taskId, 1);
+    await send(s.me, "command", "task.archive", { taskId });
+    expect(settledOf(await s.shell())).toEqual([taskId]);
+    return taskId;
+  };
+  const botId = s.bots.Ada;
+  const switched = await settle();
+  await send(s.me, "call", "computer.set", { botId, on: false });
+  expect(settledOf(await s.shell())).toBeUndefined();
+  // A screen from before that still shows it: Remove changes nothing, and gives nothing back.
+  expect(await s.end(switched)).toMatchObject({ ok: true });
+  expect(settledOf(await s.shell())).toBeUndefined();
+
+  await send(s.me, "call", "computer.level", { botId, level: "view" });
+  await settle();
+  await send(s.me, "call", "computer.level", { botId, level: "control" });
+  expect(settledOf(await s.shell())).toBeUndefined();
+
+  const deleted = await settle();
+  await send(s.me, "command", "task.delete", { taskId: deleted });
+  expect(settledOf(await s.shell())).toBeUndefined();
+  expect(await s.end(deleted)).toMatchObject({ ok: false });
+});
+
+it("#6608: a bot's settled tasks with access come last settled first, one page of them, and an older one follows as one goes", () => {
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+  db.exec(`CREATE TABLE bots (id TEXT, works_on TEXT);
+    CREATE TABLE tasks (id TEXT, bot_id TEXT, title TEXT, created_at INTEGER, archived_at INTEGER, can_use_mac INTEGER);
+    INSERT INTO bots VALUES ('ada', NULL), ('away', 'machine-1');`);
+  const add = db.prepare("INSERT INTO tasks VALUES (?, ?, 'Look', 1, ?, ?)");
+  for (let n = 0; n < 60; n += 1) add.run(`t${n}`, "ada", n, 1);
+  add.run("open", "ada", null, 1);
+  add.run("asks", "ada", 99, 0);
+  add.run("elsewhere", "away", 99, 1);
+  const read = (computer: boolean) =>
+    withArchivedTasks(db, [{ id: "ada" }, { id: "away" }], computer).map(({ settledMac }) =>
+      settledMac?.map(({ id }) => id),
+    );
+  const from = (n: number) => Array.from({ length: 50 }, (_, index) => `t${n - index}`);
+  expect(read(true)).toEqual([from(59), undefined]);
+  db.exec("UPDATE tasks SET can_use_mac = 0 WHERE id = 't59'");
+  expect(read(true)).toEqual([from(58), undefined]);
+  expect(read(false)).toEqual([undefined, undefined]);
+});
+
+it("#6608: an Owner who becomes a Manager is told of no settled task's access and can't end it", async () => {
+  const s = await studio("paired", undefined, true);
+  const taskId = await s.task();
+  await s.ask(taskId);
+  await s.answer(await s.card(taskId, 1), "allow_once", s.me);
+  await s.ended(taskId, 1);
+  await send(s.me, "command", "task.archive", { taskId });
+  const { value } = await send(s.me, "call", "person.invite", { name: "Robin", role: "owner" });
+  const { code } = value as { code: string };
+  const joins = async (hello: Frame) => {
+    const peer = await connect(s.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, ...hello });
+    return { peer, welcome: await peer.next() };
+  };
+  const robin = await joins({ pair: { code, name: "Robin's Mac" } });
+  expect(settledOf(await s.shell(robin.peer))).toEqual([taskId]);
+  s.me.send({ t: "read", id: "people", kind: "people.list", payload: {} });
+  const { value: list } = await until(s.me, (frame) => frame.id === "people");
+  const personId = (list as { people: Frame[] }).people.find(({ name }) => name === "Robin")!.id;
+  expect(
+    await send(s.me, "command", "person.role.set", { personId, role: "manager" }),
+  ).toMatchObject({ ok: true });
+  await robin.peer.closed;
+  const { token } = robin.welcome.device as { token: string };
+  const again = await joins({ credential: token });
+  expect(again.welcome).toMatchObject({ t: "welcome" });
+  expect(settledOf(await s.shell(again.peer))).toBeUndefined();
+  expect(await s.end(taskId, again.peer)).toMatchObject({ ok: false });
+  // It stands as it was for who may end it.
+  expect(settledOf(await s.shell())).toEqual([taskId]);
+  expect(await s.end(taskId, s.me)).toMatchObject({ ok: true });
+  expect(settledOf(await s.shell())).toBeUndefined();
+});
+
+it.each(["Stop", "settling it"] as const)(
+  "#6608: %s while a task asks for the Mac leaves no access behind, and a late yes gives none",
+  async (how) => {
+    const s = await studio("local");
+    const taskId = await s.task();
+    await s.ask(taskId);
+    const card = await s.card(taskId, 1);
+    if (how === "Stop") await send(s.me, "command", "turn.stop", { turnId: card.turnId });
+    await vi.waitFor(async () =>
+      expect(await send(s.me, "command", "task.archive", { taskId, stop: true })).toMatchObject({
+        ok: true,
+      }),
+    );
+    expect(await s.answer(card, "allow_once")).toMatchObject({ ok: false });
+    expect(settledOf(await s.shell())).toBeUndefined();
+    expect(s.pictures()).toBe(0);
+    await send(s.me, "command", "task.restore", { taskId });
+    expect(await s.allowed()).toEqual([]);
+  },
+);

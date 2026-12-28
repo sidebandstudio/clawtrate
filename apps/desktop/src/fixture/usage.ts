@@ -16,6 +16,8 @@
 //                                                             in the range, no run ever
 //   &usage=historygaps|historywait                            the same, with work that reported nothing
 //                                                             or has no price, or 7d never answered
+//   &usage=historyremoved                                     the same, with Otto's runs on a removed
+//                                                             subscription and a new one of its name
 //   &week=uncounted|unreported                                on the engine, this week for a bot's
 //                                                             limit: some runs said nothing of
 //                                                             what they used, or none ever do
@@ -69,6 +71,7 @@ export type UsageParams = {
     | "historynone"
     | "historygaps"
     | "historywait"
+    | "historyremoved"
     | null;
   budget: "none" | "warn" | "reached" | "daily" | "invalid" | "elsewhere" | "recountfailed" | null;
   plimit: "near" | "reached" | "words" | null;
@@ -104,6 +107,7 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "historynone",
       "historygaps",
       "historywait",
+      "historyremoved",
     ]),
     budget: pick("budget", [
       "none",
@@ -375,6 +379,13 @@ function report(
 
 /** A few runs by the sample bots, all on the one plan: Marlow's program reported nothing. */
 function workCounts(since: number, params: UsageParams, now: number): WorkCounts {
+  // The subscription removed had Otto's cleanup, and the new one of its name everything since.
+  const account = (task: string) =>
+    params.usage !== "historyremoved"
+      ? "codex:codex"
+      : task === "Weekly cleanup"
+        ? "shop-1"
+        : "codex:shop-2";
   const row = (
     botId: string,
     taskTitle: string,
@@ -390,7 +401,7 @@ function workCounts(since: number, params: UsageParams, now: number): WorkCounts
       use: {
         taskKey: `use:${taskTitle}`,
         taskTitle,
-        account: "codex:codex",
+        account: account(taskTitle),
         counted,
         partly,
         unreported,
@@ -622,13 +633,18 @@ export function usageCommand(
   }
 }
 
+/** The last name of the subscription removed with `usage=historyremoved`: too long for the filter. */
+const REMOVED_NAME = "Harbor Street bakery orders";
+
 /**
  * What the engine's runs used, hour by hour or day by day, made up: two subscriptions, four bots
  * and a deleted one, a run now and then that reported nothing or only part, and some runs on an
  * agent's default model, which has no price. Claude Code's give their own cost, and Codex's none.
  * Counting began 60 days ago, so the first month of 90 days is unknown. With `usage=historygaps`,
  * Quartermaster's runs report nothing, nor do Claude Code's two days ago, and the deleted bot's
- * have no price. The same buckets give the same figures on every run.
+ * have no price. With `usage=historyremoved`, Otto's runs were on `shop-1` until it was removed, then
+ * with Pip's on `codex:shop-2`, which has its name. The same buckets give the same figures on every
+ * run.
  */
 function usageHistory(range: UsageRange, params: UsageParams, now: number): UsageHistory {
   const hourly = range === "24h";
@@ -695,5 +711,10 @@ function usageHistory(range: UsageRange, params: UsageParams, now: number): Usag
       });
     });
   }
+  if (params.usage === "historyremoved")
+    for (const row of rows)
+      if (row.botId === "otto" && row.bucket < count / 2)
+        Object.assign(row, { account: "shop-1", accountName: REMOVED_NAME });
+      else if (row.botId === "otto" || row.botId === "pip") row.account = "codex:shop-2";
   return { range, starts, countedFrom, rows };
 }

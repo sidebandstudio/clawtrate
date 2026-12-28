@@ -646,7 +646,7 @@ describe("bringing bots over", () => {
     const first = { tasks: tasksOf(e), files: filesUnder(e.botsRoot) };
     const sequence = e.record.shell().sequence;
 
-    // At once: nothing changes but the import's own row.
+    // At once: nothing changes but the import's own row, with each bot it finished in the log.
     const again = await importAll(e);
     expect(again.status).toBe("done");
     expect(tasksOf(e)).toEqual(first.tasks);
@@ -655,6 +655,9 @@ describe("bringing bots over", () => {
     // One that takes over a second also counts how far it is.
     expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
       "import.started",
+      "import.landed",
+      "import.landed",
+      "import.landed",
       "import.ended",
     ]);
 
@@ -1327,6 +1330,25 @@ describe("bringing bots over", () => {
     });
     const served = (await ask(e.peer, "read", "import.result", { importId: row.id })) as ImportRow;
     expect(served.bots.map((bot) => bot.items)).toEqual(row.bots.map((bot) => bot.items));
+  });
+
+  it("#6688: an ordinary file beside a bot's instructions stays, and is listed by where it is", async () => {
+    const made = makeHome();
+    write(join(made.mainWorkspace, "packing-list.csv"), "item,count\nsocks,4\n");
+    write(join(made.mainWorkspace, "skills/brew/ratios.txt"), "One to sixteen.\n");
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const bot = (await importAll(e)).bots[0]!;
+    expect(treeHash(made.root)).toEqual(before);
+    const folder = join(e.botsRoot, bot.botId as string);
+    // The skill's own file came, and the list is nowhere in the bot's folder.
+    const here = readdirSync(folder, { recursive: true }).map(String);
+    expect(here.filter((each) => each.endsWith("ratios.txt"))).toHaveLength(1);
+    expect(here.filter((each) => each.includes("packing-list"))).toEqual([]);
+    expect(bot.items).toContainEqual({
+      code: "filesBeside",
+      where: join("workspace", "packing-list.csv"),
+    });
   });
 
   it("lists a chat by its title as it is, even one that reads as a path in the home", async () => {
@@ -2619,6 +2641,8 @@ describe("a bot's main chat", () => {
     const kinds = e.record.eventsAfter(sequence).map((each) => each.kind);
     expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
       "import.started",
+      "import.landed",
+      "import.landed",
       "import.ended",
     ]);
     expect(e.agent.started).toHaveLength(1);

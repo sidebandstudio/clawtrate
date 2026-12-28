@@ -77,7 +77,7 @@ test("#3844: Pip asks June: the line names June and the exact request while June
   expect(`${given.text}\n${given.context ?? ""}`).not.toContain("Steps:");
 });
 
-test("#4887: Open in June puts a long message in the middle as it is drawn, not as it is written", async ({
+test("#4887: Open in June shows a message longer than the chat drawn, from its own line at the top", async ({
   page,
 }) => {
   const pip = await e.bot("Pip");
@@ -93,15 +93,23 @@ test("#4887: Open in June puts a long message in the middle as it is drawn, not 
   await lines(page).getByRole("button", { name: "Open this message in June's task" }).click();
   const received = page.getByTestId("received-card");
   await expect(received.locator("table")).toBeVisible();
-  await expect(received.locator(":scope > summary")).toBeFocused();
-  // Put in the middle again now, it stays where it is.
-  const moved = await received.evaluate((card) => {
+  const summary = received.locator(":scope > summary");
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  // Put at the top again now, it stays where it is, with nothing over its line.
+  const placed = await received.evaluate((card) => {
     const scroller = card.closest('[data-testid="transcript"]')!;
     const top = scroller.scrollTop;
-    card.scrollIntoView({ block: "center" });
-    return [top > 0, Math.abs(scroller.scrollTop - top) <= 1];
+    card.scrollIntoView({ block: "start" });
+    const line = card.querySelector("summary")!;
+    const { left, right, top: from, bottom } = line.getBoundingClientRect();
+    return {
+      taller: card.clientHeight > scroller.clientHeight,
+      stays: Math.abs(scroller.scrollTop - top) <= 1,
+      inSight: line.contains(document.elementFromPoint((left + right) / 2, (from + bottom) / 2)),
+    };
   });
-  expect(moved).toEqual([true, true]);
+  expect(placed).toEqual({ taller: true, stays: true, inSight: true });
 });
 
 test("#3844: words Pip says before it asks June never take the line away: it shows while June works, once June answered and after a reload", async ({
