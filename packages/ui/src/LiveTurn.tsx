@@ -16,7 +16,18 @@ import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
-import { AgentUpdate } from "./setup/FirstRun.tsx";
+import { AgentUpdate, FirstRun } from "./setup/FirstRun.tsx";
+import {
+  canCheck,
+  canRetry,
+  canStop,
+  checkRunPlan,
+  closeCheck,
+  noteSignIn,
+  planForRun,
+  signInState,
+  type RunCheck,
+} from "./setup/run-sign-in.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
@@ -36,7 +47,16 @@ import {
   type RunRawRead,
   type Transcript,
 } from "@clawtrate/core";
-import { Fragment, memo, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { CardEnvContext } from "./cards/context.tsx";
@@ -614,6 +634,29 @@ function RunEndingCard({
   const { copied: requestCopied, copy: copyRequestId } = useCopied();
   const requestRef = useRef<HTMLPreElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
+  const [check, setCheck] = useState<RunCheck | null>(null);
+  // A new viewer can have the same machine, welcome and task as the one that opened this.
+  const [viewer, setViewer] = useState(bridge);
+  if (viewer !== bridge) {
+    setViewer(bridge);
+    setCheck(null);
+  }
+  const activeCheck = useRef<RunCheck | null>(null);
+  useLayoutEffect(() => {
+    activeCheck.current = check?.closed ? null : check;
+    return () => {
+      activeCheck.current = null;
+    };
+  }, [check]);
+  const source = { connection, accounts, bots, engineAgents: programs.engineAgents };
+  if (
+    check &&
+    (check.plan.runId !== run.id ||
+      check.plan.botId !== bot.id ||
+      check.plan.subscription !== run.error?.subscription ||
+      !canCheck(source, check.plan))
+  )
+    setCheck(null);
   const recoveryRef = useRef<HTMLButtonElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   // "Try again at …" and Cancel take each other's place: focus follows once the press is through.
@@ -955,10 +998,14 @@ function RunEndingCard({
         }
       : null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
-  const tryAgain = (pastWeek = false) => {
+  // `asRan`: only while the bot works as the run did, on its plan and computer.
+  const tryAgain = (pastWeek = false, asRan = false) => {
     if (!resend || behind) return;
     beforeRetry();
-    const past = pastWeek && { pastWeekLimit: true as const };
+    const past = {
+      ...(pastWeek && { pastWeekLimit: true as const }),
+      ...(asRan && { asRun: run.id }),
+    };
     const again = notRun
       ? bridge.invoke({
           type: "retryNotRun",
@@ -986,18 +1033,20 @@ function RunEndingCard({
             });
     void again.catch(retryRefused).finally(() => setRetrying(false));
   };
-  const refusedAtLimit = atLimit && (
-    <WeekLimitRefusal
-      at={atLimit}
-      title={NOT_SENT_AGAIN}
-      replaces
-      announce={announce}
-      fallbackFocus={retryRef}
-      disabled={retrying || behind}
-      onSend={() => tryAgain(true)}
-      onOver={() => setAtLimit(null)}
-    />
-  );
+  const refusedOver = (send: typeof tryAgain) =>
+    atLimit && (
+      <WeekLimitRefusal
+        at={atLimit}
+        title={NOT_SENT_AGAIN}
+        replaces
+        announce={announce}
+        fallbackFocus={retryRef}
+        disabled={retrying || behind}
+        onSend={() => send(true)}
+        onOver={() => setAtLimit(null)}
+      />
+    );
+  const refusedAtLimit = refusedOver(tryAgain);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const askHelp = openHelp && (
@@ -1007,8 +1056,8 @@ function RunEndingCard({
     />
   );
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
-  // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
-  // with Try again. That page and record are the engine's computer's alone: of a turn on another
+  // setup for a missing program, or a fresh check of the failed run's own plan. Try again stays
+  // on the card. That page and record are the engine's computer's alone: of a turn on another
   // one, only Try again is offered, for once it is put right there.
   const agent = binding?.provider;
   const missing = run.error?.kind === "not-found";
@@ -1027,12 +1076,41 @@ function RunEndingCard({
     const name = AGENT_FACTS[agent].name;
     // Ready only by a look that ended after the turn did: an earlier one said ready before it failed.
     const look = programs.engineAgents?.find((each) => each.agent === agent);
-    const ready =
-      there === undefined &&
-      look?.state === "ready" &&
-      typeof look.lookedAt === "number" &&
-      run.endedAt !== null &&
-      look.lookedAt > run.endedAt;
+    const plan =
+      missing || there !== undefined
+        ? null
+        : planForRun(source, bot.id, run.id, run.endedAt, run.error?.subscription);
+    const account = plan && accounts.accounts.find((each) => each.id === plan.profileId);
+    const status = plan && account && look && signInState(plan, look, account, check);
+    const ready = missing
+      ? there === undefined &&
+        look?.state === "ready" &&
+        look.checkFailed === undefined &&
+        typeof look.lookedAt === "number" &&
+        run.endedAt !== null &&
+        look.lookedAt > run.endedAt
+      : status === "ready";
+    const canRepair =
+      connection.canManage && runsComputer(connection) && (missing || plan !== null);
+    const checkAgain = () => {
+      activeCheck.current = null;
+      if (plan)
+        void checkRunPlan(
+          plan,
+          () => bridge.getState(),
+          (command) => bridge.invoke(command),
+          setCheck,
+        );
+    };
+    // A press goes by the record as it is then: the bot can have moved to another computer or plan
+    // since the card was drawn. This app may not have heard, or not be told, so the engine holds it
+    // to the run's own plan and computer. One from before can't: there a default's goes as it did.
+    const tryHere = (pastWeek?: boolean) => {
+      if (!plan) return tryAgain(pastWeek);
+      const now = bridge.getState();
+      if (!canRetry(now, plan, check)) return;
+      tryAgain(pastWeek, now.connection.sendsAsRun || plan.subscription !== plan.agent);
+    };
     const retries = ready || there !== undefined;
     return (
       <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
@@ -1047,14 +1125,12 @@ function RunEndingCard({
             {retryError}
           </p>
         )}
-        {retries && refusedAtLimit}
+        {retries && refusedOver(tryHere)}
         {retries && runNow?.button && <div className="fr-acts">{runNow.button}</div>}
         {retries && runNow?.under}
-        {(retries
-          ? resend !== null && !refusing
-          : (connection.canManage && runsComputer(connection)) || askHelp) && (
+        {(retries ? resend !== null && !refusing : canRepair || askHelp) && (
           <div className="fr-acts">
-            {(retries || (connection.canManage && runsComputer(connection))) && (
+            {(retries || canRepair) && (
               <button
                 ref={retryRef}
                 type="button"
@@ -1062,7 +1138,9 @@ function RunEndingCard({
                 data-size="sm"
                 data-variant="primary"
                 disabled={retries && (retrying || behind)}
-                onClick={retries ? () => tryAgain() : () => requestAgentsPage(agent)}
+                onClick={
+                  retries ? () => tryHere() : missing ? () => requestAgentsPage(agent) : checkAgain
+                }
               >
                 {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
               </button>
@@ -1070,6 +1148,31 @@ function RunEndingCard({
             {/* Also for someone who can't sign it in: Get help says who can. */}
             {!retries && askHelp}
           </div>
+        )}
+        {check && !check.closed && canRepair && plan && look && account && status && (
+          <FirstRun
+            agents={[look]}
+            accounts={accounts.accounts}
+            computer={where}
+            away={!connection.scopes.includes("owner")}
+            hello={connection.hello}
+            first={false}
+            opened={look.agent}
+            repair={{
+              account,
+              status,
+              checkAgain,
+              current: () =>
+                activeCheck.current?.plan === check.plan && canCheck(bridge.getState(), check.plan),
+              canStop: () => canStop(bridge.getState(), check.plan),
+              note: (answer) => setCheck((was) => noteSignIn(was, check, answer)),
+            }}
+            onStart={() => {}}
+            onClose={() => {
+              activeCheck.current = null;
+              setCheck(closeCheck);
+            }}
+          />
         )}
       </div>
     );

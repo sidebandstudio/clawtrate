@@ -433,7 +433,7 @@ describe("#4657: the engine's rules for View only", () => {
       expect(card).toMatchObject({
         prompt: "Ada wants to see this Mac",
         action: { computer: "consent", macLevel: "view" },
-        options: [{ id: "allow_once" }, { id: "always_allow" }],
+        options: [{ id: "allow_run" }, { id: "allow_once" }, { id: "always_allow" }],
       });
       await e.answer(card, option);
       expect(await calling).toMatchObject({ error: false });
@@ -668,6 +668,7 @@ describe("#4657: the engine's rules for View only", () => {
       ["computer.level", { level: "view" }],
       ["computer.level.undo", { changeId: "x" }],
       ["computer.set", { on: true }],
+      ["computer.task.end", { taskId: "x" }],
     ] as const)
       expect(await send(other, "call", kind, { botId: e.botId, ...more })).toMatchObject({
         ok: false,

@@ -17,7 +17,7 @@ import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
-import type { ApprovalCard } from "./approvals.ts";
+import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
@@ -143,6 +143,8 @@ export type ConnectionState = {
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
   macAccessOnly?: boolean;
+  /** The engine says which tasks have a yes of their own to its Mac, and can end one's. */
+  macTaskAccess?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
@@ -216,6 +218,11 @@ export type ConnectionState = {
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
    */
   queueSends?: boolean;
+  /**
+   * The engine can hold a message sent again to the plan and computer its failed run had (its
+   * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
+   */
+  sendsAsRun?: boolean;
   /**
    * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
    * connection that may operate. False on a gateway and on an engine from before: "@" only names a
@@ -330,6 +337,8 @@ export type ConnectionState = {
    * changes nothing else. `canManage` is false with it.
    */
   onlyReads?: true;
+  /** An older engine counts a chat held out of sight as read. The window marks new replies there. */
+  needsUnreadMark?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -709,6 +718,8 @@ export type TaskAskingAction = {
   macLevel?: "view";
   /** The bot asks for control of the Mac it may only look at (`ApprovalAction.macControl`). */
   macControl?: "asked" | "given";
+  /** The bot waits for a Mac it couldn't start using (`ApprovalAction.macBlocked`). */
+  macBlocked?: NonNullable<ApprovalAction["macBlocked"]>;
   command?: string;
   paths?: string[];
   tool?: string;
@@ -3083,6 +3094,8 @@ export interface TaskServiceWait {
   service: ChatServiceName;
   /** What the place is called there; null when it has no name to say. */
   place: string | null;
+  /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
+  workspace?: string;
   /** When the message got here. */
   at: number;
 }

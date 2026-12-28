@@ -5,10 +5,13 @@ import type { BridgeCommand } from "@clawtrate/core";
 import { createEngineSession } from "@clawtrate/engine-client";
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import type * as Sync from "node:fs";
@@ -22,7 +25,7 @@ import { answerWaitingFiles, KEPT_FILE_MS, WindowFiles } from "../src/host/waiti
 /**
  * A disk with no room left (`full`): a file is begun there and its bytes aren't taken. `held`: what
  * another program holds, by the end of its path: it can't be opened (`open`), read whole (`read`),
- * listed (`list`) or asked about (`stat`), with this error.
+ * listed (`list`), renamed (`rename`) or asked about (`stat`), with this error.
  */
 const disk = vi.hoisted(() => ({
   full: false,
@@ -41,6 +44,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...real,
     openSync: unless("open", real.openSync),
+    renameSync: unless("rename", real.renameSync),
     readFileSync: unless("read", real.readFileSync as (...given: unknown[]) => unknown),
     readdirSync: unless("list", real.readdirSync as (...given: unknown[]) => unknown),
     statSync: unless("stat", real.statSync as (...given: unknown[]) => unknown),
@@ -96,6 +100,9 @@ async function kept(files: WindowFiles, name: string, bytes?: Buffer, type?: str
   return id;
 }
 const inFolder = (dir: string) => (existsSync(dir) ? readdirSync(dir).toSorted() : []);
+/** Makes a file one from so long ago. */
+const age = (dir: string, name: string, ms: number) =>
+  utimesSync(join(dir, name), new Date(), new Date(Date.now() - ms));
 /** The bytes of a file as a message would take them. */
 function bytesOf(files: WindowFiles, id: string) {
   files.bring([id], 1);
@@ -263,6 +270,7 @@ it("#6134: a file that can't be opened as the app starts and turns out damaged i
   disk.held = null;
   after.bring([id], 1);
   expect(after.missing([id])).toEqual([id]);
+  start(dir).sweepDisk([id]);
   expect(inFolder(dir)).toEqual([]);
 });
 
@@ -275,11 +283,14 @@ it("#6134: with the folder not to be read as the app starts, its files are there
   const gone = "11111111-2222-4333-8444-555555555555";
   expect(after.missing([named, gone])).toEqual([gone]);
   disk.held = null;
-  expect(inFolder(dir)).toEqual([named, orphan].toSorted());
+  age(dir, orphan, 14 * 24 * 60 * 60_000);
   expect(after.missing([named])).toEqual([]);
+  // What couldn't be read once says nothing sure of the rest until the next start.
   after.sweepDisk([named]);
-  expect(inFolder(dir)).toEqual([named]);
+  expect(inFolder(dir)).toEqual([named, orphan].toSorted());
   expect(bytesOf(after, named)).toEqual(NOTES);
+  start(dir).sweepDisk([named]);
+  expect(inFolder(dir)).toEqual([named, orphan].toSorted());
 });
 
 it.each([
@@ -325,12 +336,145 @@ it.each([
   },
 );
 
-it("#6134: a file the app was still writing as it ended is none, and goes", async () => {
+it("#6448: a draft still has a complete file after a restart during the last disk write", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  // The bytes reached the disk but the process ended before the rename.
+  renameSync(join(dir, id), join(dir, id + ".part"));
+  const after = start(dir);
+  after.sweepDisk([id]);
+  expect(after.renew([id])).toEqual([]);
+  expect(bytesOf(after, id)).toEqual(NOTES);
+  expect(after.belongTo([id], HOME)).toBe(true);
+  expect(after.belongTo([id], "another")).toBe(false);
+  const again = start(dir);
+  expect(bytesOf(again, id)).toEqual(NOTES);
+  again.release([id]);
+  expect(inFolder(dir)).toEqual([]);
+});
+
+it("#6448: a completed write wins over a second copy, and a whole file that nothing names stays", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "first.txt");
+  const gone = await kept(start(dir), "second.txt");
+  renameSync(join(dir, gone), join(dir, gone + ".part"));
+  const duplicate = readFileSync(join(dir, id));
+  duplicate[duplicate.length - 1]! ^= 1;
+  writeFileSync(join(dir, id + ".part"), duplicate);
+  const after = start(dir);
+  after.sweepDisk([id]);
+  expect(inFolder(dir)).toEqual([id, gone].toSorted());
+  expect(bytesOf(after, id)).toEqual(NOTES);
+});
+
+it("#6448: a whole copy under its first name is used where the other is damaged", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  const bytes = readFileSync(join(dir, id));
+  writeFileSync(join(dir, id + ".part"), bytes);
+  bytes[bytes.length - 1]! ^= 1;
+  writeFileSync(join(dir, id), bytes);
+  for (const files of [start(dir), start(dir)]) {
+    files.sweepDisk([id]);
+    age(dir, id + ".part", 14 * 24 * 60 * 60_000);
+    expect(bytesOf(files, id)).toEqual(NOTES);
+  }
+});
+
+it.each(["truncated", "changed", "wrong id"])(
+  "#6448: a %s temporary file cannot return as a draft attachment",
+  async (damage) => {
+    const dir = folder();
+    const id = await kept(start(dir), "plan.txt");
+    const part = join(dir, id + ".part");
+    renameSync(join(dir, id), part);
+    const bytes = readFileSync(part);
+    if (damage === "truncated") truncateSync(part, bytes.length - 1);
+    if (damage === "changed") {
+      bytes[bytes.length - 1]! ^= 1;
+      writeFileSync(part, bytes);
+    }
+    if (damage === "wrong id")
+      renameSync(part, join(dir, "11111111-2222-4333-8444-555555555555.part"));
+    const after = start(dir);
+    expect(after.missing([id])).toEqual([id]);
+    after.sweepDisk([]);
+    expect(inFolder(dir)).toHaveLength(1);
+    expect(start(dir).missing([id])).toEqual([id]);
+  },
+);
+
+it("#6448: a blocked rename keeps the right copy with each draft until it is sent or discarded", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "notes.txt");
+  const other = await kept(start(dir), "report.txt");
+  renameSync(join(dir, id), join(dir, id + ".part"));
+  disk.held = { path: id + ".part", from: ["rename"], code: "EBUSY" };
+  const after = start(dir);
+  expect(inFolder(dir).sort()).toEqual([id + ".part", other].sort());
+  after.sweepDisk([id, other]);
+  expect(bytesOf(after, id)).toEqual(NOTES);
+  after.release([id]);
+  expect(inFolder(dir)).toEqual([other]);
+  disk.held = null;
+  expect(bytesOf(start(dir), other)).toEqual(NOTES);
+});
+
+it("#6448: a temporary read error at restart lets the draft try its complete copy later", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  const part = id + ".part";
+  renameSync(join(dir, id), join(dir, part));
+  disk.held = { path: part, from: ["open", "read"], code: "EBUSY" };
+  const after = start(dir);
+  after.sweepDisk([id]);
+  expect(after.renew([id])).toEqual([]);
+  disk.held = null;
+  expect(bytesOf(after, id)).toEqual(NOTES);
+  after.release([id]);
+  expect(inFolder(dir)).toEqual([]);
+});
+
+it("#6448: an old complete temporary copy survives a blocked listing and a restart without its reference", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  renameSync(join(dir, id), join(dir, id + ".part"));
+  age(dir, id + ".part", 8 * 24 * 60 * 60_000);
+  disk.held = { path: "waiting-files", from: ["list"], code: "EMFILE" };
+  const blocked = start(dir);
+  blocked.sweepDisk([id]);
+  expect(bytesOf(blocked, id)).toEqual(NOTES);
+  disk.held = null;
+  const next = start(dir);
+  next.sweepDisk([]);
+  expect(bytesOf(next, id)).toEqual(NOTES);
+});
+
+it("#6448: a complete copy still under its first name outlives a start that can't list the folder", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  // The app ended after the last byte and before the rename.
+  renameSync(join(dir, id), join(dir, id + ".part"));
+  disk.held = { path: "waiting-files", from: ["list"], code: "EMFILE" };
+  const blocked = start(dir);
+  // The page lets go of the names of files that this says are lost.
+  const named = [id].filter((each) => !blocked.renew([id]).includes(each));
+  blocked.sweepDisk(named);
+  disk.held = null;
+  const after = start(dir);
+  after.sweepDisk(named);
+  expect(named).toEqual([id]);
+  expect(after.renew([id])).toEqual([]);
+  expect(bytesOf(after, id)).toEqual(NOTES);
+});
+
+it("#6134: a named file interrupted before its last byte is discarded", async () => {
   const dir = folder();
   const id = await kept(start(dir), "plan.txt");
   const half = "11111111-2222-4333-8444-555555555555.part";
   writeFileSync(join(dir, half), "half of");
   const after = start(dir);
+  after.sweepDisk([id, half.slice(0, -5)]);
   expect(inFolder(dir)).toEqual([id]);
   expect(after.missing([id])).toEqual([]);
 });
@@ -376,7 +520,7 @@ it("#6134: the folder holds no more files than a window may have waiting", async
   expect(inFolder(dir)).toHaveLength(64);
 });
 
-it("#6134: at a start, what no message names goes, but for a file added just now", async () => {
+it("#6134 #6448: a start leaves files without a reference even when their copies are old", async () => {
   const dir = folder();
   const before = start(dir);
   const [named, orphan] = [await kept(before, "plan.txt"), await kept(before, "beds.txt")];
@@ -384,9 +528,74 @@ it("#6134: at a start, what no message names goes, but for a file added just now
   const after = start(dir);
   const added = await kept(after, "ferns.txt");
   after.sweepDisk([named]);
-  expect(after.missing([named, orphan, added])).toEqual([orphan]);
-  expect(inFolder(dir)).toEqual([named, added, "notes.md"].toSorted());
+  expect(inFolder(dir)).toEqual([named, orphan, added, "notes.md"].toSorted());
+  for (const id of [named, orphan]) age(dir, id, 2 * KEPT_FILE_MS);
+  const last = start(dir);
+  last.sweepDisk([]);
+  expect(last.missing([named, orphan, added])).toEqual([]);
+  expect(inFolder(dir)).toEqual([named, orphan, added, "notes.md"].toSorted());
 });
+
+it("#6448: files without a reference stay even when they take up more than 1 GB", () => {
+  const dir = folder();
+  mkdirSync(dir, { recursive: true });
+  const HOUR = 60 * 60_000;
+  /** One of 400 MB, with nothing in it. */
+  const big = (digit: number, ms: number) => {
+    const id = "00000000-2222-4333-8444-555555555555".replace("0", `${digit}`);
+    const info = { id, fileName: "big.bin", mimeType: "text/plain", sizeBytes: 400_000_000 };
+    const head = `${JSON.stringify({ info, at: Date.now(), sha256: "" })}\n`;
+    writeFileSync(join(dir, id), head);
+    truncateSync(join(dir, id), head.length + info.sizeBytes);
+    age(dir, id, ms);
+    return id;
+  };
+  expect(3 * 400_000_000).toBeGreaterThan(1024 ** 3);
+  const [first, second, third] = [big(1, 23 * HOUR), big(2, 22 * HOUR), big(3, HOUR)];
+  start(dir).sweepDisk([]);
+  expect(inFolder(dir)).toEqual([first, second, third]);
+  age(dir, second, 25 * HOUR);
+  age(dir, third, 26 * HOUR);
+  start(dir).sweepDisk([]);
+  expect(inFolder(dir)).toEqual([first, second, third]);
+});
+
+it("#6448: files that nothing names don't keep a new one off the disk", async () => {
+  const dir = folder();
+  const before = start(dir);
+  for (let at = 0; at < 64; at += 1) await kept(before, `${at}.txt`);
+  const after = start(dir);
+  after.sweepDisk([]);
+  await kept(after, "more.txt");
+  expect(inFolder(dir)).toHaveLength(65);
+});
+
+it.each([
+  ["the folder", "waiting-files", "list"],
+  ["a file", "", "open"],
+])(
+  "#6448: while %s can't be read as the app starts, that start removes nothing",
+  async (_, path, how) => {
+    const dir = folder();
+    const [named, orphan] = [
+      await kept(start(dir), "plan.txt"),
+      await kept(start(dir), "beds.txt"),
+    ];
+    const half = "11111111-2222-4333-8444-555555555555.part";
+    writeFileSync(join(dir, half), "half of");
+    age(dir, orphan, 14 * 24 * 60 * 60_000);
+    const all = [named, orphan, half].toSorted();
+    const references = [named, half.slice(0, -5)];
+    disk.held = { path: path || named, from: [how], code: "EBUSY" };
+    const after = start(dir);
+    after.sweepDisk(references);
+    disk.held = null;
+    after.sweepDisk(references);
+    expect(inFolder(dir)).toEqual(all);
+    start(dir).sweepDisk(references);
+    expect(inFolder(dir)).toEqual([named, orphan].toSorted());
+  },
+);
 
 it("#6134: a file is kept for 30 days", async () => {
   const dir = folder();
@@ -420,6 +629,7 @@ it("#6134: the window's page is answered which of its files are on the disk", as
   });
   expect(statSync(join(dir, first)).ino).toBe(ino);
   const after = start(dir);
+  for (const id of [first, second]) age(dir, id, 14 * 24 * 60 * 60_000);
   answerWaitingFiles({ type: "sweepAttachments", attachmentIds: [second] }, after, () => false);
-  expect(inFolder(dir)).toEqual([second]);
+  expect(inFolder(dir)).toEqual([first, second].toSorted());
 });

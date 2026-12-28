@@ -26,7 +26,13 @@ import { runStepKey } from "../cards/raw-reads.ts";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
+import {
+  ARTIFACT_WORDS,
+  contentDigest,
+  isPreviewedPicture,
+  kindOf,
+  typeWords,
+} from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { useExactCopy } from "./exact-copy.ts";
@@ -55,6 +61,7 @@ import {
   hasPreview,
   kindScope,
   sourceWhy,
+  useOffice,
   WorkspaceKind,
 } from "./WorkspaceKind.tsx";
 import {
@@ -360,6 +367,9 @@ export function Reader({
   const pdf = useMemo(() => drawnPdf(name, held), [name, held]);
   const [undrawnPdf, setUndrawnPdf] = useState<typeof pdf>(null);
   const pdfShown = pdf !== null && undrawnPdf !== pdf ? pdf : null;
+  // An Office file it sent whole is drawn the same way, with Save there while it is read.
+  const office = useOffice(name, held);
+  const wholeShown = pdfShown ?? office.shown;
   // Its zoom: Fit width until the person chooses another, and the scale it draws at; its page
   // field and zoom in the head when the viewer is wide enough, else in the bar under its pages.
   const [zoom, setZoom] = useState<Zoom>("fit");
@@ -374,15 +384,19 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  // Where it was read last in this session, and in which view (F-634). A PDF's content is its
-  // digest, as a handed-over PDF's is: its page and zoom are kept for that content only.
+  // Where it was read last in this session, and in which view (F-634). The content of a file drawn
+  // whole is its digest, as a handed-over one's is: its page and zoom are kept for that content only.
   const where = useFileWhere(bridge, source);
-  const pdfVersion = useMemo(() => (pdfShown ? contentDigest(pdfShown.data) : null), [pdfShown]);
+  const wholeVersion = useMemo(
+    () => (wholeShown ? contentDigest(wholeShown.data) : null),
+    [wholeShown],
+  );
+  const pdfVersion = pdfShown ? wholeVersion : null;
   const [view, setView] = useReadPlace(
     where,
     null,
     initialView,
-    shown?.hash ?? pdfVersion,
+    shown?.hash ?? wholeVersion,
     bodyRef,
   );
   // A PDF reopens at the zoom it was read at, for the same content, as a handed-over one does:
@@ -401,30 +415,40 @@ export function Reader({
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
   // End the old search before drawing new content. Otherwise Find scrolls back to its match
   // after the reader has returned to the start.
-  const version = engine && source.kind === "workspace" ? (shown?.hash ?? pdfVersion) : null;
+  const version = engine && source.kind === "workspace" ? (shown?.hash ?? wholeVersion) : null;
   const [searchVersion, setSearchVersion] = useState(version);
   const resetFind = searchVersion !== version;
   if (resetFind) setSearchVersion(version);
   const tools = useReaderTools({
-    scope: resetFind ? null : kindScope(drawn, shown, current, name),
+    scope: resetFind
+      ? null
+      : kindScope(drawn ?? office.shown, shown, office.shown ? "preview" : current, name),
     pdf: !resetFind && pdfShown !== null,
     view: current ?? "",
-    drawn: pdfShown ?? shown,
+    drawn: wholeShown ?? shown,
     bodyRef,
     headingRef,
   });
-  // A PDF has the whole window as a handed-over one does, and a selection in it is quoted in the
-  // message field of the chat the Library is open beside.
+  // A PDF or an Office file has the whole window as a handed-over one does, also while a new
+  // version of it is read. A selection in a PDF is quoted in the message field of the chat the
+  // Library is open beside.
   const hasPdf = pdfShown !== null;
-  const whole = wide && hasPdf;
+  const hasWhole = wholeShown !== null || office.reading;
+  const whole = wide && hasWhole;
   const gatewayId = where?.gateway.gatewayId ?? null;
   const taskKey = source.key;
   const asks = useMemo(() => ({ gatewayId, taskKey: taskKey ?? "" }), [gatewayId, taskKey]);
   const fileKey = `library:${where?.fileKey ?? path}`;
+  const heldType = held?.facts.mimeType ?? null;
   const asked = useMemo(
     (): ReadingFile | null =>
-      pdfShown && { key: fileKey, name, type: "application/pdf", data: pdfShown.data },
-    [pdfShown, fileKey, name],
+      wholeShown && {
+        key: fileKey,
+        name,
+        type: hasPdf ? "application/pdf" : (heldType ?? "application/octet-stream"),
+        data: wholeShown.data,
+      },
+    [wholeShown, hasPdf, heldType, fileKey, name],
   );
   const readingView = useReadingView({
     bridge,
@@ -434,7 +458,7 @@ export function Reader({
     bodyRef,
     place: taskKey === null ? null : asks,
     file: asked,
-    paged: true,
+    paged: hasPdf,
   });
   const { action: ask } = useAskAboutThis({
     bridge,
@@ -443,14 +467,14 @@ export function Reader({
     place: asks,
     announce,
   });
-  // The whole window ends when the PDF is closed, or is no longer drawn.
+  // The whole window ends when the file is closed, or is no longer drawn.
   const onWideRef = useRef(onWide);
   useEffect(() => {
     onWideRef.current = onWide;
   });
   useEffect(() => {
-    if (hasPdf) return () => onWideRef.current(false);
-  }, [hasPdf]);
+    if (hasWhole) return () => onWideRef.current(false);
+  }, [hasWhole]);
   const { headRef, headWidth } = useHeadWidth();
   const pdfOpen = tools.pdf?.open ?? null;
   const pdfField = tools.pdf?.fieldRef ?? null;
@@ -469,7 +493,7 @@ export function Reader({
       reading: readingView.pages,
       onPage: readingView.onPage,
       // The page it was read at, for the same content.
-      place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
+      place: where && wholeVersion !== null ? { where, version: wholeVersion } : null,
     }),
     [
       zoom,
@@ -478,7 +502,7 @@ export function Reader({
       pdfField,
       pdfClose,
       where,
-      pdfVersion,
+      wholeVersion,
       readingView.pages,
       readingView.onPage,
     ],
@@ -533,9 +557,9 @@ export function Reader({
   return (
     <div
       ref={rootRef}
-      className={pdfShown ? "reader artifact-reader" : "reader"}
+      className={pdfShown || whole ? "reader artifact-reader" : "reader"}
       tabIndex={whole ? -1 : undefined}
-      data-body={pdfShown ? "pdf" : undefined}
+      data-body={pdfShown || whole ? wholeShown?.body : undefined}
       data-testid="file-reader"
       onKeyDown={(event) => {
         // A PDF's zoom keys, from anywhere in the reader, as for a PDF handed over: ⌘ or Ctrl with
@@ -547,8 +571,9 @@ export function Reader({
           return;
         }
         if (tools.onKeyDown(event)) return;
-        // Select-all takes a PDF's own text, as in one handed over.
-        if (pdfShown && selectAllKey(event) && !editable(event.target)) {
+        // Select-all takes the file's own text, as in one handed over: in a PDF, and in the whole
+        // window.
+        if ((pdfShown || whole) && selectAllKey(event) && !editable(event.target)) {
           event.preventDefault();
           selectPageText(bodyRef.current);
           return;
@@ -562,9 +587,9 @@ export function Reader({
           bot={bot}
           title={name}
           pill={null}
-          slot={setSlot}
+          slot={pdfShown || (office.shown?.pptx?.slides.length ?? 0) > 1 ? setSlot : null}
           find={tools.find}
-          zoom={<ZoomGroup zoom={pdfZoom} scale={scale} />}
+          zoom={pdfShown ? <ZoomGroup zoom={pdfZoom} scale={scale} /> : null}
           download={<SaveButton name={name} onSave={() => void save()} />}
           onClose={() => onWide(false)}
         />
@@ -594,6 +619,7 @@ export function Reader({
               <>
                 {tools.button}
                 {bytes && <SaveButton name={name} onSave={() => void save()} />}
+                {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
             )}
             {shown?.text !== null && shown?.text !== undefined && (
@@ -677,7 +703,8 @@ export function Reader({
       )}
       {tools.bar}
       <Outcome
-        outcome={pdfShown ? null : outcome}
+        outcome={wholeShown || office.reading ? null : outcome}
+        why={office.why}
         name={name}
         bot={bot}
         loadedAt={loadedAt}
@@ -701,13 +728,13 @@ export function Reader({
           botId={source.botId}
         />
       )}
-      {loading && !shown && !outcome && (
+      {((loading && !shown && !outcome) || office.reading) && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
           <div className="skeleton-row" />
           <div className="skeleton-row" />
         </div>
       )}
-      {pdfShown && (
+      {wholeShown && (
         <div
           className="reader-body"
           ref={bodyRef}
@@ -719,8 +746,8 @@ export function Reader({
           {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
               that keeps its place for that version, as a file opened afresh does. */}
           <ArtifactBodyView
-            key={pdfVersion}
-            phase={pdfShown}
+            key={wholeVersion}
+            phase={wholeShown}
             name={name}
             view="preview"
             wrap={false}
@@ -879,6 +906,7 @@ function SourceLine({
 
 function Outcome({
   outcome,
+  why,
   name,
   bot,
   loadedAt,
@@ -892,6 +920,8 @@ function Outcome({
   onSave,
 }: {
   outcome: FileRead | null;
+  /** Why a file it sent whole can't be shown (`useOffice`); null when it is only its kind. */
+  why: string | null;
   name: string;
   bot: string;
   loadedAt: number | null;
@@ -939,14 +969,18 @@ function Outcome({
     );
   }
   if (outcome.status !== "cannot-show") return null;
+  const { mimeType } = facts ?? outcome.facts;
   return (
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">
         {onSave
-          ? isPreviewedPicture(name, (facts ?? outcome.facts).mimeType)
-            ? ARTIFACT_WORDS.pictureNotDrawn
-            : ARTIFACT_WORDS.noPreview
+          ? (why ??
+            (isPreviewedPicture(name, mimeType)
+              ? ARTIFACT_WORDS.pictureNotDrawn
+              : kindOf(name, mimeType) === "pdf"
+                ? ARTIFACT_WORDS.pdfNotShown
+                : ARTIFACT_WORDS.noPreview))
           : engine
             ? engineLimitSentence(name, outcome.limit)
             : limitSentence(name, outcome.limit, bot)}

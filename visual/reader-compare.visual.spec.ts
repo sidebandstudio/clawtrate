@@ -5,6 +5,7 @@
 import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { test, type Page } from "@playwright/test";
+import type { Fixture } from "./link-chips-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -14,8 +15,24 @@ const NOTES = "trail-notes.md";
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 
 /** The scene, with the second of the three notes open in the reader. */
-async function openNotes(page: Page) {
+async function openNotes(page: Page, sameTime = false) {
   await openFixture(page, `scene=artifact-compare&${OTTO_DISK}&panel=closed`, "dark");
+  if (sameTime) {
+    await page.evaluate((name) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const key = "agent:otto:disk-space";
+      clawtrateFixture.setState((state) => {
+        const task = state.transcripts[key]!;
+        const items = task.items.map((item) =>
+          item.files?.some((file) => file.name === name)
+            ? { ...item, timestamp: Date.UTC(2026, 11, 1, 9, 30, 5) }
+            : item,
+        );
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...task, items } } };
+      });
+    }, NOTES);
+    await settle(page);
+  }
   const opener = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(NOTES, { exact: true }) })
@@ -116,6 +133,39 @@ const tsv = {
 for (const size of [WIDE, PHONE]) {
   test.describe(`reader compare ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1370: files delivered together keep their labels and changes when swapped", async ({
+      page,
+    }) => {
+      await openNotes(page, true);
+      await compareWith(page);
+      const compare = reader(page).getByTestId("compare");
+      // Equal timestamps change list order. The original is smaller than either revision.
+      await reader(page)
+        .getByRole("button", { name: /^trail-notes\.md .*1\.4 KB$/ })
+        .click();
+      const sides = compare.locator(".compare-sides p");
+      const removed = compare.locator('.diff-line[data-kind="del"]', { hasText: "Start before" });
+      const added = compare.locator('.diff-line[data-kind="add"]', { hasText: "Start before" });
+      await expect(sides).toHaveText([
+        /^− trail-notes.*Chosen file$/,
+        /^\+ trail-notes.*Open file$/,
+      ]);
+      await expect(removed).toContainText("7:00");
+      await expect(added).toContainText("6:30");
+      await compare.getByRole("button", { name: "Swap" }).click();
+      await expect(sides).toHaveText([
+        /^− trail-notes.*Open file$/,
+        /^\+ trail-notes.*Chosen file$/,
+      ]);
+      await expect(removed).toContainText("6:30");
+      await expect(added).toContainText("7:00");
+      expect(
+        await sides.evaluateAll((lines) =>
+          lines.every((line) => line.scrollWidth <= line.clientWidth + 1),
+        ),
+      ).toBe(true);
+    });
 
     test("#6367: compare reordered tables from Files without carrying over Source tools", async ({
       page,

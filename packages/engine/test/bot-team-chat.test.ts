@@ -20,7 +20,7 @@ import {
   unfinishedIntro,
   unfinishedTurnText,
 } from "../src/turns/handoff.ts";
-import { OPEN_CHAT_TEXT } from "../src/situation.ts";
+import { FIGURES_TEXT, NAMED_FILE_TEXT, OPEN_CHAT_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import type { Message } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
@@ -874,6 +874,18 @@ describe("a bot team through the engine", () => {
     expect(await next("Once more")).not.toContain("bot team");
     await e.command("botTeam.remove", { teamId: e.teamId });
     expect(await next("And now")).toContain("This task is no longer for a bot team.");
+  });
+
+  it("#6570: a lead and its helper are each told of named files, the Trash and figures as their first session starts", async () => {
+    const e = await engine({ pip: [[ASK_JUNE], []], june: [[{ type: "say", pieces: ["Two."] }]] });
+    await e.command("message.send", { taskId: e.chat, text: "Go" });
+    await e.happened("message.sent", (each) => each.text === "Two.");
+    expect(e.opened.pip![0]).toContain("and you lead it.");
+    expect(e.opened.june![0]).toContain("led by the bot Pip.");
+    for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
+      expect(e.opened.pip![0]!.split(words)).toHaveLength(2);
+      expect(e.opened.june![0]!.split(words)).toHaveLength(2);
+    }
   });
 
   it("#4322: the lead's program is given a helper's unfinished run as Clawtrate's word, then its late answer as the helper's", async () => {

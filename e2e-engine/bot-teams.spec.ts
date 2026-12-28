@@ -77,3 +77,31 @@ test("#4322: a person makes a bot team, opens its chat with the example in the b
   await expect(settings.getByText("2 bots · Pip leads")).toBeVisible();
   await expect.poll(() => viewer.state().botTeams?.[0]?.chatKey).toBe(chat);
 });
+
+test("#6467: open Bot teams beside Routines with a full or folded sidebar and return to the draft", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Hazel");
+  await seedBot(own.url, "Mars");
+  await page.goto(own.url);
+  await expect(page.getByTestId("bot-list")).toContainText("Mars");
+  const rail = page.getByRole("navigation", { name: "Bots" });
+  const teams = rail.getByRole("button", { name: "Bot teams", exact: true });
+  const draft = page.getByTestId("composer-input");
+  await draft.fill("Save the apartment shortlist for me");
+  const before = viewer.state().botTeams;
+  for (const folded of [false, true]) {
+    if (folded) await rail.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(rail.getByRole("button", { name: "Routines", exact: true })).toBeVisible();
+    await expect(teams).toBeVisible();
+    if (folded) await teams.press("Enter");
+    else await teams.click();
+    await expect(page.getByTestId("settings").getByTestId("new-team")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(draft).toHaveValue("Save the apartment shortlist for me");
+    await expect(
+      rail.getByRole("button", { name: folded ? "Expand sidebar" : "Collapse sidebar" }),
+    ).toBeVisible();
+    expect(viewer.state().botTeams).toEqual(before);
+  }
+});

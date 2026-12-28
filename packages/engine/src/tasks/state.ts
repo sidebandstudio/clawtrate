@@ -29,7 +29,7 @@ import {
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
-import { ITEMS, toItem } from "../turns/state.ts";
+import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
@@ -221,6 +221,7 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(action.computer === undefined ? {} : { computer: action.computer }),
     ...(action.macLevel === undefined ? {} : { macLevel: action.macLevel }),
     ...(action.macControl === undefined ? {} : { macControl: action.macControl }),
+    ...(action.macBlocked === undefined ? {} : { macBlocked: action.macBlocked }),
     ...(action.command === undefined
       ? {}
       : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),
@@ -605,6 +606,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
     keepDeletedRuns(db, taskId, event.occurredAt);
+    dropHeldIn(db, taskId);
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(
         `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)`,

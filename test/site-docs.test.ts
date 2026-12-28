@@ -234,3 +234,15 @@ it("#5730: the download page and the docs say to move Clawtrate to Applications,
     "If it says “Couldn’t install”, quit Clawtrate, drag it from Downloads to Applications and open it again. Your bots, chats and settings stay.",
   );
 });
+
+it("#6644: the Mac download page and the setup guide say OpenCode's free models need no plan", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const download = readFileSync(new URL("../download/mac/index.html", DOCS), "utf8");
+  const plans = download.split('class="own-plan"')[1]!.split("</p>")[0]!;
+  expect(plain(plans)).toContain(
+    "a paid Claude plan, or any ChatGPT plan. OpenCode also has free models that don't need a plan.",
+  );
+  expect(plain(page)).toContain(
+    "OpenCode. Choose Set up, then Use free models. You don’t need a plan for these.",
+  );
+});

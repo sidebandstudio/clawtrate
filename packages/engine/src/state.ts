@@ -51,6 +51,7 @@ import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
+  heldTo,
   isChatNote,
   latestAttempt,
   queueTurn,
@@ -927,6 +928,7 @@ export function stateView(
         .all()
         .map((row) => String(row.task_id)),
     ...retryView(db),
+    heldTo: (turnId) => heldTo(db, turnId),
     ...runLimitView(db),
     ...weekLimitView(db),
     ...botView(db, botsRoot),

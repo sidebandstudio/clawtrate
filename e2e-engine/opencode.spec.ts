@@ -206,12 +206,12 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
     });
 
     // Its first message runs on OpenCode's own default, asking nothing for a model first,
-    // and asks before changes as a new bot does (#3747).
+    // and works without asking as a new bot does (#6564).
     await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
     expect(engine.opened.filter((each) => each.agent === "opencode")).toContainEqual({
       agent: "opencode",
       model: "bravo/large",
-      permissionMode: "ask",
+      permissionMode: "full-access",
     });
 
     if (!(await page.getByTestId("work-panel").isVisible()))

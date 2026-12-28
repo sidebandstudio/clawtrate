@@ -44,6 +44,7 @@ const drawn = (phase: ArtifactPhase) =>
     createElement(ArtifactView, {
       file: file(),
       bot: "Otto",
+      sender: "Otto",
       sentAt: null,
       phase,
       view: "preview",

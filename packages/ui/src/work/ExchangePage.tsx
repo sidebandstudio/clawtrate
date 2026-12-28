@@ -30,6 +30,7 @@ import { CUT_WORDS } from "../message-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import type { ArtifactRequest } from "./artifact-request.ts";
+import { fileSender, senderName } from "./file-sender.ts";
 import { choose, WorkLinksContext, type WorkLinks } from "./links.tsx";
 import { useFocusAfterLoss } from "./open-focus.ts";
 import { ReadingContext } from "./reading.ts";
@@ -56,7 +57,7 @@ export function ExchangePage({
   const [held, setHeld] = useState<HeldExchange | null>(null);
   const [failed, setFailed] = useState<Failed>(null);
   const [said, setSaid] = useState("");
-  const [file, setFile] = useState<{ request: ArtifactRequest; bot: string } | null>(null);
+  const [file, setFile] = useState<ArtifactRequest | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const fileTitleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -144,7 +145,6 @@ export function ExchangePage({
   // A file takes the list's place, read from its message's task; Back returns to the list where it
   // was, on the file.
   const left = useRef<{ top: number; from: HTMLElement | null } | null>(null);
-  const messages = held?.messages;
   const links = useMemo<WorkLinks>(
     () => ({
       filesOf: () => null,
@@ -157,22 +157,10 @@ export function ExchangePage({
         const pressed = document.activeElement;
         const from = pressed instanceof HTMLElement && row?.contains(pressed) ? pressed : row;
         left.current = { top: listRef.current?.scrollTop ?? 0, from };
-        const { artifactId } = asked.file;
-        const message = messages?.find(
-          ({ taskKey, files }) =>
-            taskKey === asked.taskKey && files.some((each) => each.artifactId === artifactId),
-        );
-        setFile({
-          bot: message?.botId === me.id ? me.name : other.name,
-          request: {
-            ...asked,
-            openedOn: shownStamp(bridge.getState().connection),
-            nonce: 0,
-          },
-        });
+        setFile({ ...asked, openedOn: shownStamp(bridge.getState().connection), nonce: 0 });
       },
     }),
-    [bridge, messages, me, other],
+    [bridge],
   );
   useLayoutEffect(() => {
     if (file) return fileTitleRef.current?.focus({ preventScroll: true });
@@ -235,10 +223,11 @@ export function ExchangePage({
           {/* The pane keeps its width: only a file open in Library asks for the reading one. */}
           <ReadingContext.Provider value={nothing}>
             <ArtifactReader
-              key={file.request.file.artifactId}
+              key={file.file.artifactId}
               bridge={bridge}
-              request={file.request}
-              bot={file.bot}
+              request={file}
+              bot={other.name}
+              sender={senderName(file.sender, other.name, bots)}
               backLabel="Back to the exchange"
               onBack={() => setFile(null)}
               announce={setSaid}
@@ -304,6 +293,7 @@ export function ExchangePage({
                           <MessageFiles
                             taskKey={message.taskKey}
                             files={message.files}
+                            sender={fileSender(from.id, from.name)}
                             sentAt={message.at}
                           />
                         </div>

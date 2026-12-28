@@ -87,6 +87,7 @@ const looks: AgentRequest = {
   prompt: "Otto wants to see this Mac",
   action: { kind: "access", computer: "consent", macLevel: "view" },
   options: [
+    { id: "allow_run", label: "Allow for this run" },
     { id: "allow_once", label: "Allow for this task" },
     { id: "always_allow", label: "Always allow" },
   ],
@@ -184,7 +185,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const shown = await chat(page, record("What is on the screen?", looks), theme);
         const card = shown.getByTestId("approval-card");
         await expect(card.getByRole("heading")).toHaveText("Otto wants to see this Mac");
-        await expect(card.getByRole("button", { name: /allow/iu })).toHaveCount(2);
+        await expect(card.getByRole("button", { name: /allow/iu })).toHaveText([
+          "Allow for this run",
+          "Allow for this task",
+          "Always allow",
+          "Don't allow",
+        ]);
         await picture(card, name("card"));
       });
 

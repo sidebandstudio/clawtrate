@@ -42,6 +42,7 @@ import {
 import {
   BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
+  BOT_REPLACED,
   CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
@@ -326,6 +327,13 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.call("computer.set", { botId: command.botId, on: command.on });
   },
+  async endTaskMac(command, { client }) {
+    heldTo(client, command.stamp);
+    // An engine from before it can end only all of a bot's at once.
+    if (client.state.connection.macTaskAccess !== true) throw new NotAvailable();
+    // The task need not be open here.
+    await client.call("computer.task.end", { taskId: command.key });
+  },
   async setBotMacLevel(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, level } = command;
@@ -408,12 +416,20 @@ export const BOT_COMMANDS = {
   },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, permissions } = command;
+    const { botId, permissions, createdAt } = command;
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
+    if (createdAt !== undefined && bot.createdAt !== createdAt)
+      throw new Error(CHANGED_WHILE_CHOOSING);
     // Nothing changed: nothing is written.
     if (bot.permissions === permissions) return;
-    await client.command("bot.update", { botId, permissions });
+    // The engine checks it again, for a bot replaced while this was on its way.
+    const held = createdAt === undefined ? {} : { madeAt: createdAt };
+    await client.command("bot.update", { botId, permissions, ...held }).catch((error: unknown) => {
+      if (error instanceof EngineRefusal && error.reason === BOT_REPLACED)
+        throw new Error(CHANGED_WHILE_CHOOSING);
+      throw error;
+    });
   },
   async setBotRunLimit(command, { client }) {
     heldTo(client, command.stamp);
