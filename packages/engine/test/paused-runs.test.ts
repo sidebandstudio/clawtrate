@@ -1,16 +1,30 @@
 // The engine pauses its runs for the app's update (`Engine.pauseRuns`): no run starts while it is on,
 // and what waited starts once it ends, whether it was let go, lapsed or ended with the engine.
-import { ScriptedAgent, type AgentAdapter, type AgentEvent } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentEvent,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { cpSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { RUNS_PAUSED_MS, startEngine } from "../src/start.ts";
+import { MAX_LANES } from "../src/worker.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
+const DONE: ScriptStep = { type: "say", pieces: ["Done."] };
+const PUBLISH: ScriptStep = {
+  type: "tool",
+  id: "brief",
+  tool: "publish_brief",
+  input: { title: "Morning", needs_you: [], today: [], overnight: [] },
+};
+
 /**
- * A bot's agent that keeps what each run was given, and holds the runs whose text says so. `end`
- * ends the programs that run, after which none can be started.
+ * A bot's agent that keeps what each run was given, and holds the runs whose text says so; a
+ * brief's run publishes its brief. `end` ends the programs that run, after which none can be started.
  */
 function agent() {
   const given: string[] = [];
@@ -19,15 +33,14 @@ function agent() {
   const listeners = new Set<(event: AgentEvent) => void>();
   const ended = Promise.withResolvers<void>();
   const held = new Promise<void>((resolve) => (release = resolve));
-  const scripted = new ScriptedAgent({
-    turns: Array.from({ length: 5 }, () => [{ type: "say" as const, pieces: ["Done."] }]),
-  });
+  const scripted = new ScriptedAgent({ turns: [] });
   const adapter: AgentAdapter = {
     kind: scripted.kind,
     capabilities: () => scripted.capabilities(),
     async openSession(input) {
       if (gone) throw new Error("It could not be started.");
-      const session = await scripted.openSession(input);
+      const turns: ScriptStep[][] = [];
+      const session = await new ScriptedAgent({ turns }).openSession(input);
       return {
         subscribe(listener) {
           listeners.add(listener);
@@ -35,8 +48,11 @@ function agent() {
         },
         async startTurn(turn) {
           given.push(
-            ["Long work", "Hello", "Look around"].find((text) => turn.text.includes(text))!,
+            ["Long work", "Hello", "Look around", "Brief me"].find((text) =>
+              turn.text.includes(text),
+            )!,
           );
+          turns.push(turn.text.includes("Brief me") ? [PUBLISH, DONE] : [DONE]);
           if (turn.text.includes("Long work")) await Promise.race([held, ended.promise]);
           if (gone) return;
           return session.startTurn(turn);
@@ -192,4 +208,68 @@ it("#6093: a run whose agent program ends while the runs are paused was stopped 
     expect(frame.turns).toMatchObject([{ status: "stopped" }, { status: "finished" }]);
     break;
   }
+});
+
+it("#5962: a quiet brief that news reaches while it waits for a place, with the runs paused, starts once they are let go and not before", async () => {
+  const { engine, peer, given, release } = await start();
+  const ada = await command(peer, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+  const bo = await command(peer, "bot.create", { name: "Bo", job: "Helps.", agent: "codex" });
+  const checkInId = await command(peer, "checkin.create", {
+    botId: ada,
+    name: "Morning brief",
+    text: "Brief me",
+    target: "one-task",
+    schedule: { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" },
+    purpose: "brief",
+    reads: [{ kind: "routines" }],
+    deliver: { chat: true, phone: false, skipEmpty: true },
+  });
+  const routine = async (): Promise<Frame> => {
+    const id = `r-${++ids}`;
+    peer.send({ t: "read", id, kind: "checkin.get", payload: { checkInId } });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.id === id) return frame.value as Frame;
+    }
+  };
+  const morning = async () => {
+    const slot = (await routine()).nextRunAt as number;
+    clock.advance(slot - clock.now());
+    return slot;
+  };
+  // The first morning always runs, and publishes the brief a quiet one is measured from.
+  await morning();
+  await vi.waitFor(async () => expect(await routine()).toMatchObject({ lastStatus: "sent" }));
+  await rounds(peer);
+  expect(given).toEqual(["Brief me"]);
+  // Bo's work, which the brief doesn't read, holds every place a chat's run can take: the brief's
+  // check waits for one.
+  for (let lane = 0; lane < MAX_LANES; lane += 1) {
+    const taskId = await command(peer, "task.create", { botId: bo, title: `Work ${lane}` });
+    await command(peer, "message.send", { taskId, text: "Long work" });
+  }
+  await vi.waitFor(() =>
+    expect(given.filter((text) => text === "Long work")).toHaveLength(MAX_LANES),
+  );
+  const slot = await morning();
+  await rounds(peer);
+  // Nothing new yet: the slot stays due while the brief waits to be checked.
+  expect(await routine()).toMatchObject({ nextRunAt: slot, lastStatus: "sent" });
+  // News for the brief, then a place for its check.
+  await command(peer, "checkin.create", {
+    botId: bo,
+    name: "Standup",
+    text: "Look around",
+    schedule: { kind: "once", at: slot + 60 * 60_000 },
+  });
+  engine.pauseRuns!(true);
+  release();
+  await vi.waitFor(async () => expect((await routine()).nextRunAt).toBeGreaterThan(slot));
+  await rounds(peer);
+  expect(await routine()).toMatchObject({ lastStatus: "sent" });
+  expect(given.filter((text) => text === "Brief me")).toHaveLength(1);
+  engine.pauseRuns!(false);
+  await vi.waitFor(() => expect(given.filter((text) => text === "Brief me")).toHaveLength(2));
+  await rounds(peer);
+  expect(given.filter((text) => text === "Brief me")).toHaveLength(2);
 });
