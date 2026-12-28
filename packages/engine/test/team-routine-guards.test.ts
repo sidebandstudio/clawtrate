@@ -781,3 +781,44 @@ it.each(["archive", "delete"])(
     expect(turn(queued.taskId!).status).toBe("running");
   },
 );
+
+it("#6496: a hold ends its helpers' waiting runs and retries for good, and leaves the person's message", () => {
+  const e = world();
+  const turnId = e.due();
+  e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+  const [first, second, timed] = [1, 2, 3].map(() => e.asks(turnId, { replyBack: true }));
+  const limit = e.turn(timed!).id;
+  e.ok("turn.begin", { turnId: limit, subscriptionId: "codex" });
+  const resetsAt = e.clock.now() + 3 * HOUR;
+  e.ok("turn.end", { turnId: limit, status: "failed", failureKind: "usage-limit", resetsAt });
+  e.ok("turn.retry.schedule", { turnId: limit });
+  e.ok("turn.end", { turnId, status: "finished" });
+  e.ok("message.send", { taskId: e.chat, text: "And the totals?" });
+  const mine = e.turn(e.chat);
+  const waiting = [first!, second!].map((taskId) => e.turn(taskId));
+  expect(waiting.map(({ status }) => status)).toEqual(["queued", "queued"]);
+
+  const why = e.change(waiting[0]!.id);
+  const slot = e.record.view((state) => state.checkIn(e.checkInId)!.nextRunAt!);
+  e.clock.jump(slot);
+  e.ok("checkin.fire", { checkInId: e.checkInId, slot });
+  for (const { id, taskId } of waiting)
+    expect(e.turn(taskId)).toMatchObject({ id, ...failedWith(why) });
+  expect(e.record.view((state) => state.retryOf(limit))).toMatchObject({
+    ...{ state: "cancelled", why: "not-runnable" },
+  });
+  expect(e.turn(e.chat)).toMatchObject({ id: mine.id, status: "queued" });
+  // Both ends are told in the chat, each in a place of its own.
+  const places = e.record.snapshot(e.chat).messages.map(({ ordinal }) => ordinal);
+  expect(new Set(places).size).toBe(places.length);
+
+  // The team put back as it was, and the routine turned on again: none of them goes.
+  const members = [member("finch", "Collect"), member("poppy", "Check totals")];
+  e.ok("botTeam.update", { teamId: e.teamId, revision: 2, leadBotId: "finch", members });
+  e.ok("checkin.enable", { checkInId: e.checkInId });
+  for (const { id } of waiting)
+    expect(kinds(e.ok("turn.begin", { turnId: id, subscriptionId: "codex" }))).toEqual([]);
+  e.clock.jump(resetsAt);
+  expect(kinds(e.ok("turn.retry", { turnId: limit }))).toEqual([]);
+  expect(e.turn(timed!).id).toBe(limit);
+});

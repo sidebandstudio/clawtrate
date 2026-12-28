@@ -22,7 +22,7 @@ import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
-import { teamRunRefusal } from "../checkins/team-target.ts";
+import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
@@ -41,6 +41,7 @@ import {
 } from "./speaker.ts";
 import { personPastWeek } from "./week-limit.ts";
 import {
+  cancelled,
   cancelRetriesForMessage,
   deleteAttempts,
   folderHolds,
@@ -2037,6 +2038,50 @@ const failedForTeam = (
   return RUNNER["turn.end"]!(state, { ...command, payload }, newId);
 };
 
+/** For several runs ended in one write: two can be told of in one task, each line in its own place. */
+function placing(): (event: NewEvent) => NewEvent {
+  /** How many messages these ends write in each task. */
+  const told = new Map<string | undefined, number>();
+  return (event) => {
+    const { ordinal } = event.payload;
+    if (typeof ordinal !== "number") return event;
+    const before = told.get(event.taskId) ?? 0;
+    told.set(event.taskId, before + 1);
+    return { ...event, payload: { ...event.payload, ordinal: ordinal + before } };
+  };
+}
+
+/**
+ * What a routine held for its team still has waiting, in its chat and its helpers' tasks, ended in
+ * the write that records the hold: each run not begun, and each retry whose time hasn't come. Its
+ * team can be confirmed or put back before their computer or that time is, and neither then starts
+ * them. A run already begun goes on, held to the team as it is (`teamRunRefusal`).
+ */
+export function endWaitingRuns(
+  state: StateView,
+  command: Command,
+  checkInId: string,
+  why: string,
+  newId: () => string,
+): Decided {
+  const all: Decided = { events: [], effects: [] };
+  const placed = placing();
+  const its = (turnId: string) => scheduledTeamOf(state, turnId)?.id === checkInId;
+  for (const taskId of state.tasksAtWork()) {
+    for (const turn of state.activeTurns(taskId)) {
+      if (turn.status !== "queued" || !its(turn.id)) continue;
+      const ended = failedForTeam(state, command, turn, why, newId);
+      if ("refused" in ended) continue;
+      all.events.push(...ended.events.map(placed));
+      all.effects.push(...ended.effects);
+    }
+    for (const retry of state.pendingRetries({ taskId }))
+      if (retry.state === "scheduled" && its(retry.turnId))
+        all.events.push(cancelled(retry, "not-runnable"));
+  }
+  return all;
+}
+
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
   "turn.begin"(state, command, newId) {
@@ -2802,16 +2847,7 @@ const RUNNER: Record<string, Decider> = {
       (turn) => turn.status === "queued" && turn.worksOn !== undefined,
     );
     const { events } = recovered;
-    /** How many messages these ends write in each task. */
-    const told = new Map<string | undefined, number>();
-    /** Two bots' runs can be told of in one task: each line there has a place of its own. */
-    const placed = (event: NewEvent): NewEvent => {
-      const { ordinal } = event.payload;
-      if (typeof ordinal !== "number") return event;
-      const before = told.get(event.taskId) ?? 0;
-      told.set(event.taskId, before + 1);
-      return { ...event, payload: { ...event.payload, ordinal: ordinal + before } };
-    };
+    const placed = placing();
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
       if (turn.status === "queued" && turn.worksOn !== undefined) continue;

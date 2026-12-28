@@ -30,8 +30,15 @@ async function ask(peer: Peer, kind: string, payload: Frame, t = "read"): Promis
   }
 }
 
-/** A routine in the chat of a team of two, made at `from`, and that team's other chat of its name. */
-function team(schedule: Frame = { kind: "every", ms: HOUR, anchor: NOON }, from = NOON) {
+/**
+ * A routine in the chat of a team of two, made at `from`, and that team's other chat of its name.
+ * `elsewhere`: its bots work on another computer, joined to this engine.
+ */
+function team(
+  schedule: Frame = { kind: "every", ms: HOUR, anchor: NOON },
+  from = NOON,
+  elsewhere = false,
+) {
   const path = recordPath();
   let record = testRecord(path, { newId: randomUUID });
   onTestFinished(() => record.close());
@@ -42,6 +49,10 @@ function team(schedule: Frame = { kind: "every", ms: HOUR, anchor: NOON }, from 
     db.prepare(
       "INSERT INTO bots(id,name,picture_json,agent,permissions,created_at,status) VALUES (?,?,'null','codex','full',0,'ready')",
     ).run(id, id);
+  if (elsewhere) {
+    addDevice(record, db, null, ["work"]);
+    db.exec("UPDATE bots SET works_on = (SELECT id FROM devices), subscription = 'codex'");
+  }
   const send = (kind: string, payload: Frame) =>
     record.commit({ kind, payload, at: ++at, id: randomUUID() }).receipt;
   const ok = (kind: string, payload: Frame) => {
@@ -61,14 +72,15 @@ function team(schedule: Frame = { kind: "every", ms: HOUR, anchor: NOON }, from 
   const checkInId = String(db.prepare("SELECT id FROM check_ins").get()!.id);
   const routine = () => record.view((state) => state.checkIn(checkInId)!);
   const clock = { now: () => at, after: () => () => {} };
+  const turns = () => record.snapshot(taskId).turns;
   return {
-    ...{ db, send, ok, teamId, taskId, second, checkInId, routine },
+    ...{ db, send, ok, teamId, taskId, second, checkInId, routine, turns },
     update: (patch: Frame) => ok("botTeam.update", { teamId, revision: 1, ...patch }),
     pass: (ms: number) => (at += ms),
-    /** Its next run comes, and the engine looks. */
-    due: () => {
+    /** Its next run comes, and the engine looks: `sent` is how many runs that starts. */
+    due: (sent = 0) => {
       at = routine().nextRunAt!;
-      expect(createCheckInScheduler({ record, clock }).tick()).toBe(0);
+      expect(createCheckInScheduler({ record, clock }).tick()).toBe(sent);
       return at;
     },
     /** The engine opened again; `legacy` as an update from before a routine kept its team opens it. */
@@ -350,6 +362,46 @@ it("#6496: only the person can bind the reviewed team and resume at a future slo
   expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: false });
   p.ok("botTeam.update", { teamId: p.teamId, revision: 2, members: [lead, checker] });
   expect(p.send("checkin.run", command).error).toBe(CHANGED);
+});
+
+it("#6496: a run left waiting for a computer ends at the hold, and keeping the team starts one run at the next planned time", async () => {
+  const p = team(undefined, undefined, true);
+  p.due(1);
+  const [old] = p.turns();
+  const machineId = old!.worksOn;
+  expect(old).toMatchObject({ status: "queued", worksOn: expect.any(String) });
+  // Its start found the computer gone, so only that computer's return starts it.
+  p.db.exec("UPDATE effects SET status = 'succeeded' WHERE kind = 'turn.start'");
+  const starts = () =>
+    p.db
+      .prepare("SELECT payload_json FROM effects WHERE kind = 'turn.start' AND status = 'pending'")
+      .all()
+      .map((row) => JSON.parse(String(row.payload_json)).turnId as string);
+
+  p.update({ members: [lead, { ...checker, role: "Draft" }] });
+  p.restart(true);
+  p.due();
+  const { hold, reason } = (await p.check()).value as { hold: string; reason: string };
+  expect(hold).toBe("team-lost");
+  const proof = await review(p);
+  expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
+  const next = p.routine().nextRunAt!;
+
+  // The computer is back before that time: the old run is not started, and can't begin.
+  p.pass(HOUR / 2);
+  expect(p.send("machine.back", { machineId }).status).toBe("accepted");
+  expect(starts()).toEqual([]);
+  p.send("turn.begin", { turnId: old!.id, subscriptionId: "codex" });
+  expect(p.turns()).toMatchObject([
+    { id: old!.id, status: "failed", failureMessage: reason, startedAt: null },
+  ]);
+
+  expect(p.due(1)).toBe(next);
+  const run = p.turns().at(-1)!;
+  expect(p.turns().map(({ id }) => id)).toEqual([old!.id, run.id]);
+  expect(starts()).toEqual([run.id]);
+  p.send("turn.begin", { turnId: run.id, subscriptionId: "codex" });
+  expect(p.turns().at(-1)).toMatchObject({ id: run.id, status: "running" });
 });
 
 it.each(["role", "member", "lead", "access", "deleted", "archived"])(

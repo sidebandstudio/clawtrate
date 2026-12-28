@@ -6,6 +6,7 @@ import { runsIn } from "../devices/writes.ts";
 import { planOutUntil, subscriptionName } from "../subscriptions/record.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import {
+  endWaitingRuns,
   needsSubscription,
   sendToTask,
   whyCommandRefused,
@@ -978,7 +979,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
     const slot = slotToFire(schedule, due, command.at);
     // Decide the slot once, before anything can create a replacement chat, end a question
-    // or add a line there. No turn or task was started by this attempt.
+    // or add a line there. No turn or task was started by this attempt. What an earlier run left
+    // waiting ends with it, so nothing of it starts once the team is kept or put back.
     const hold = teamHold(state, checkIn, command.at);
     if (hold) {
       const run: Omit<CheckInRun, "firedAt"> = {
@@ -998,7 +1000,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
         changeId: newId(),
       };
       const payload = { checkInId: checkIn.id, run, fields };
-      return { events: [{ kind: "checkin.ran", payload }], effects: [] };
+      const { events, effects } = endWaitingRuns(state, command, checkIn.id, hold.reason, newId);
+      return { events: [...events, { kind: "checkin.ran", payload }], effects };
     }
     // One a bot made fires no sooner than the bot's minimum after its last fire, whatever its
     // schedule or a change of the clock says.
