@@ -240,6 +240,7 @@ export async function createDesktopBridge(
       tasks.send(command).then(answered) as Promise<BridgeResultFor<typeof command>>,
     attach: (file) => api.attach(file),
     save: (file) => api.save(file),
+    saveAppExport: (file) => api.saveAppExport(file),
     saveHanded: (file) => api.saveHanded(file),
     saveHandedFiles: (files) => api.saveHandedFiles(files),
     openPicture: (file) => api.openPicture(file),

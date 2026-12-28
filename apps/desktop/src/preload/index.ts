@@ -2,6 +2,7 @@
 // objects cross the bridge.
 
 import type {
+  AppExportFile,
   AppSettingAnswer,
   AppSettingAsk,
   DesktopUpdates,
@@ -75,6 +76,7 @@ export type DesktopHostApi = {
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
   save(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  saveAppExport(file: AppExportFile): Promise<HandedSaveResult>;
   /** Save a file a bot handed over on the engine, by its ids: the main process reads its bytes. */
   saveHanded(file: {
     taskId: string;
@@ -301,6 +303,7 @@ const api: DesktopHostApi = {
   send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
+  saveAppExport: (file) => ipcRenderer.invoke("clawtrate:saveAppExport", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
   saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),

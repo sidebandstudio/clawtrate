@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
+import type { AppExportFile } from "./app-export.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -2765,6 +2766,7 @@ export type ClawtrateBridge = {
    * save dialog). Absent where the host has none: a browser downloads instead.
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
    * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.

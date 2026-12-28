@@ -1,6 +1,8 @@
 // Electron main process: hosts the core client and serves state to the renderer over IPC.
 
 import {
+  appExportParts,
+  isAppKey,
   batchSnapshots,
   type BridgeSession,
   diffState,
@@ -996,7 +998,7 @@ function askWhere(contents: WebContents, name: string) {
 async function saveHanded(
   contents: WebContents,
   name: string,
-  file: { size: number; pieces(): AsyncGenerator<Uint8Array> },
+  file: { size: number | null; pieces(): AsyncGenerator<Uint8Array> },
 ): Promise<SaveResult> {
   const gone = new AbortController();
   const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
@@ -1862,6 +1864,43 @@ async function startInterface(): Promise<void> {
   // engine its row was drawn from, never by its bytes or a path. Only a file of a task the page has
   // open, up to the engine's own limit, and one save of a file at a time.
   const handedSaves = new Set<string>();
+  ipcMain.handle(
+    "clawtrate:saveAppExport",
+    async (event, raw: unknown): Promise<HandedSaveResult> => {
+      const file = raw as {
+        appId?: unknown;
+        stamp?: unknown;
+        name?: unknown;
+        collection?: unknown;
+      } | null;
+      const session = sessions.get(event.sender.id);
+      if (!session || !file) throw new NotAvailable();
+      const command = parseBridgeCommand({
+        type: "exportApp",
+        appId: file.appId,
+        stamp: file.stamp,
+      });
+      const { collection } = file;
+      if (command.type !== "exportApp" || (collection !== null && !isAppKey(collection)))
+        throw new Error("Invalid app export.");
+      const key = JSON.stringify(["app", command.appId, collection]);
+      if (handedSaves.has(key)) return { status: "busy", message: ALREADY_SAVING };
+      handedSaves.add(key);
+      try {
+        return await saveHanded(event.sender, safeFileName(file.name), {
+          size: null,
+          async *pieces() {
+            const parts = appExportParts(collection, (after) =>
+              session.apply({ ...command, ...(after !== undefined && { after }) }),
+            );
+            for await (const part of parts) yield Buffer.from(part);
+          },
+        });
+      } finally {
+        handedSaves.delete(key);
+      }
+    },
+  );
   ipcMain.handle("clawtrate:saveHanded", async (event, raw: unknown): Promise<HandedSaveResult> => {
     const file = raw as {
       taskId?: unknown;
