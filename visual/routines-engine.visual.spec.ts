@@ -36,8 +36,7 @@ async function onEngine(page: Page, scene?: RunScene) {
           status: "read",
           hold: {
             kind: "team-lost",
-            reason:
-              "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.",
+            reason: "The original team chat couldn't be confirmed, so nothing was sent.",
           },
           changes: [],
           chat: null,

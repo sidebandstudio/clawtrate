@@ -294,6 +294,7 @@ type TypeBefore =
   | "deleteMessage"
   | "cancelQueued"
   | "sendQueuedNow"
+  | "sendQueuedWith"
   | "takeBackMessage"
   | "unlinkThread"
   | "sendAgain"

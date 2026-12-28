@@ -1004,6 +1004,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             // The record was closed first: the next start's `turns.recover` starts them.
           }
         },
+        saidSignIns: () => runner?.lookAtHeld(),
         lost: (machineId) => lostAt.set(machineId, clock.now()),
         twoConnected: (machineId) => joinRows.twoConnected(machineId),
         foundTwo: (machineId) => joinRows.setTwoConnected(machineId),
@@ -1301,6 +1302,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         limitReads,
         hasOnlyFree: (agent) => programs?.foundOnlyFree(agent) === true,
         agents,
+        signIns: {
+          isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
+          lookAt: async (id) => programs?.lookAt(id),
+        },
         resolveBot,
         live,
         loading,
@@ -1343,6 +1348,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         log?.(ANEW_LEFT_LINE);
       }
       if (!options.chat?.work) endWork(opened.db, clock.now());
+      programs?.subscribe(runner.lookAtHeld);
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {

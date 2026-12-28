@@ -27,8 +27,8 @@
             - listitem:
               - button "Main"
             - listitem:
-              - button "Real estate"
-              - button "Settle Real estate"
+              - button "Pip, Otto and Marlow"
+              - button "Settle Pip, Otto and Marlow"
             - listitem:
               - button "Trip to the coast in March, last run failed": Trip to the coast in March
               - button "Settle Trip to the coast in March"
@@ -68,7 +68,9 @@
       - button "Reply in a thread to your message"
       - button "More for your message"
     - group: Messaged Otto · Is $620,000 a fair price for 14 Willow Lane? Compare it with homes sold nearby. Replied
+    - button "Open this message in Otto's task": Open in Otto
     - group: Messaged Marlow · When can 14 Willow Lane be toured this week? Replied
+    - button "Open this message in Marlow's task": Open in Marlow
     - group: Message from Marlow · Thursday at 5:30 PM or Saturday at 10:00 AM. Both are open for a tour of 30 minutes. Completed
     - group: Message from Otto · $608,000 to $624,000 is a fair range. The asking price of $620,000 is near its top. Completed
     - group "Pip":
@@ -87,6 +89,7 @@
       - paragraph: In this chat, your messages still go to Pip by default. Start a message with @ to send just that message to another bot. Any bot on the team may see messages in the Team chat. It starts empty.
       - button "Open Team chat"
     - status
+  - text: Messages here go to Pip, who may still ask Otto and Marlow.
   - button "Attach files"
   - textbox "Message Pip"
   - button "Send" [disabled]

@@ -21,6 +21,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "message.at-reset": "operate",
   "queued.cancel": "operate",
   "queued.send-now": "operate",
+  "queued.send-with": "operate",
   "queued.take-back": "operate",
   "message.delete": "operate",
   "message.unlink": "operate",

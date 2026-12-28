@@ -69,6 +69,8 @@ export interface CheckIn {
   enabled: boolean;
   /** Why it is off, when it was turned off rather than finished. */
   pausedReason: PauseReason | null;
+  /** A personal pause that also needs its original team checked after an update. */
+  unconfirmedTeam?: true;
   /** Null while it is off or has no run left. */
   nextRunAt: number | null;
   lastRunAt: number | null;
@@ -186,6 +188,10 @@ export const toCheckIn = (row: Row): CheckIn => ({
   taskId: orNull(row.task_id, String),
   enabled: row.enabled === 1,
   pausedReason: orNull(row.team_hold ?? row.paused_reason, String) as PauseReason | null,
+  ...(row.enabled === 0 &&
+    row.paused_reason === "person" &&
+    row.team_hold === null &&
+    row.team_target === "unconfirmed" && { unconfirmedTeam: true as const }),
   nextRunAt: orNull(row.next_run_at, Number),
   lastRunAt: orNull(row.last_run_at, Number),
   lastStatus: orNull(row.last_status, String) as RunStatus | null,
@@ -420,8 +426,9 @@ export function checkInView(db: DatabaseSync): CheckInView {
         (row) => ({ taskId: String(row.task_id), revision: Number(row.revision) }),
         `SELECT i.task_id, t.revision FROM check_ins i JOIN bot_team_chats c ON c.task_id = i.task_id
          JOIN bot_teams t ON t.id = c.team_id AND t.removed_at IS NULL
-         WHERE i.id = ? AND i.team_target = 'unconfirmed' AND i.team_hold = 'team-lost'
-           AND i.paused_reason IS NULL AND i.enabled = 0 AND i.removed_at IS NULL
+         WHERE i.id = ? AND i.team_target = 'unconfirmed' AND i.enabled = 0 AND i.removed_at IS NULL
+           AND ((i.team_hold = 'team-lost' AND i.paused_reason IS NULL)
+             OR (i.team_hold IS NULL AND i.paused_reason = 'person'))
            AND i.team_confirm_chat = json_array(c.task_id, c.team_id)`,
         id,
       ),

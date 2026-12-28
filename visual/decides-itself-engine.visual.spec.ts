@@ -21,6 +21,7 @@ const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const CHAT = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const TITLE = "Otto won't be held to asking first on Kiro.";
 const TEXT = "Kiro decides by itself when it asks.";
+const HERE = "Your next message in this chat uses Kiro. The conversation so far goes along.";
 
 type Host = {
   clawtrateFixture: {
@@ -126,6 +127,12 @@ async function runsOn(page: Page) {
   return sheet;
 }
 const question = (page: Page) => page.getByRole("alertdialog", { name: TITLE });
+/** The yes to what the change does in the open chat, where nothing else is asked. */
+const change = (page: Page) =>
+  page
+    .getByRole("alertdialog", { name: /^Change to / })
+    .getByRole("button", { name: "Change", exact: true })
+    .click();
 
 /** Otto's own move from Kiro to Claude Code, the last line of its chat. */
 const movedItself = (page: Page) =>
@@ -165,7 +172,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await onEngine(page, "claude", "ask");
         const sheet = await runsOn(page);
         await sheet.getByRole("radio", { name: /^Kiro/ }).click();
-        await expect(question(page)).toContainText(TEXT);
+        await expect(question(page)).toContainText(`${TEXT} ${HERE}`);
         await expect(question(page).getByRole("button")).toHaveText(["Cancel", "Change to Kiro"]);
         expect(await sent(page)).toEqual([]);
         await picture(question(page), `decides-itself-runs-on-${theme}-${size.name}.png`);
@@ -191,7 +198,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(sheet).not.toContainText(TITLE);
         await sheet.getByRole("radio", { name: /^Kiro/ }).click();
         await expect(sheet.getByText(`${TITLE} ${TEXT}`)).toBeVisible();
-        await expect(move).toHaveAccessibleDescription(`${TITLE} ${TEXT}`);
+        await expect(move).toHaveAccessibleDescription(`${HERE} ${TITLE} ${TEXT}`);
         await picture(page, `decides-itself-works-on-${theme}-${size.name}.png`);
         await move.click();
         await expect(sheet).toHaveCount(0);
@@ -269,11 +276,12 @@ test.describe("An agent that decides when it asks", () => {
       await onEngine(page, "claude", permissions);
       const sheet = await runsOn(page);
       await sheet.getByRole("radio", { name }).click();
+      await change(page);
       await expect(sheet).toHaveCount(0);
-      const [change, ...more] = await sent(page);
+      const [changed, ...more] = await sent(page);
       expect(more).toEqual([]);
-      expect(change).toMatchObject({ type: "changeBotAccount", account });
-      expect(change).not.toHaveProperty("withoutAsking");
+      expect(changed).toMatchObject({ type: "changeBotAccount", account });
+      expect(changed).not.toHaveProperty("withoutAsking");
     }
   });
 
@@ -285,6 +293,7 @@ test.describe("An agent that decides when it asks", () => {
     const sheet = await runsOn(page);
     await refuse(page, { words: "Nothing was changed.", asksNow: true });
     await sheet.getByRole("radio", { name: /^Kiro/ }).click();
+    await change(page);
     await expect(question(page)).toBeVisible();
     await expect(sheet.getByRole("alert")).toHaveCount(0);
     await question(page).getByRole("button", { name: "Change to Kiro" }).click();

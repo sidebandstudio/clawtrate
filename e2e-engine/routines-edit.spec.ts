@@ -907,13 +907,13 @@ test("#6427: a delete question opened before another viewer's rename asks again 
   await view(page).getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   const dialog = page.getByTestId("routine-delete");
-  await expect(dialog.getByRole("heading")).toHaveText("Delete Mugwort delete?");
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Mugwort delete for Mugwort?");
   await change(made, { name: "Mugwort renamed" });
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog.getByTestId("delete-changed")).toHaveText(
     "This routine changed. Check it before deleting it.",
   );
-  await expect(dialog.getByRole("heading")).toHaveText("Delete Mugwort renamed?");
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Mugwort renamed for Mugwort?");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   expect(await readBack(made.id)).toMatchObject({ name: "Mugwort renamed" });
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
@@ -939,7 +939,7 @@ test("#6427: Delete of a routine changed and changed back since its row showed i
   await expect(dialog.getByTestId("delete-changed")).toHaveText(
     "This routine changed. Check it before deleting it.",
   );
-  await expect(dialog.getByRole("heading")).toHaveText("Delete Feverfew hour?");
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Feverfew hour for Feverfew?");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   const notice = view(page).getByTestId("rail-notice");
   await expect(notice).toHaveCount(0);
@@ -947,7 +947,7 @@ test("#6427: Delete of a routine changed and changed back since its row showed i
   bridge.freeze(false);
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(notice).toContainText("Deleted “Feverfew hour”");
+  await expect(notice).toContainText("Deleted “Feverfew hour” for Feverfew");
   await expect(row(page, made.name)).toHaveCount(0);
   expect(await readBack(made.id)).toBeNull();
 });
@@ -1112,7 +1112,9 @@ test("a delete from a routine's page that answers after the person went to Calen
   await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
   await expect(view(page)).toHaveAttribute("data-r", "calendar");
   reply();
-  await expect(view(page).getByTestId("rail-notice")).toContainText("Deleted “Lupine noon”");
+  await expect(view(page).getByTestId("rail-notice")).toContainText(
+    "Deleted “Lupine noon” for Lupine",
+  );
   await expect(view(page)).toHaveAttribute("data-r", "calendar");
 });
 
@@ -1127,12 +1129,12 @@ test("an Undo that fails while History is shown says why in the notice", async (
   await openRoutines(page);
   await row(page, made.name).getByRole("switch").click();
   const notice = view(page).getByTestId("rail-notice");
-  await expect(notice).toContainText("Paused “Bryony hour”");
+  await expect(notice).toContainText("Paused “Bryony hour” for Bryony");
   await view(page).getByRole("button", { name: "History", exact: true }).click();
   const held = bridge.holdCommand("setRoutineEnabled", false);
   await notice.getByRole("button", { name: "Undo" }).click();
   (await held)({ status: "refused", error: "Can't switch now." });
-  await expect(notice).toContainText("Couldn't resume: Can't switch now.");
+  await expect(notice).toContainText("Couldn't resume “Bryony hour” for Bryony: Can't switch now.");
 });
 
 test("an Undo of a delete that wasn't sent can be tried again, and then puts the routine back", async ({
@@ -1149,7 +1151,7 @@ test("an Undo of a delete that wasn't sent can be tried again, and then puts the
   await row(page, made.name).locator(".r-row-main").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete routine" }).click();
   const notice = view(page).getByTestId("rail-notice");
-  await expect(notice).toContainText("Deleted “Parsley hour”");
+  await expect(notice).toContainText("Deleted “Parsley hour” for Parsley");
   const held = bridge.holdCommand("restoreRoutine", false);
   await notice.getByRole("button", { name: "Undo" }).click();
   (await held)({ status: "not-sent", reason: "offline" });
@@ -1168,20 +1170,22 @@ test("an Undo of a pause starts nothing once another window changed the routine'
   await openRoutines(page);
   await row(page, made.name).getByRole("switch").click();
   const notice = view(page).getByTestId("rail-notice");
-  await expect(notice).toContainText("Paused “Old words”");
+  await expect(notice).toContainText("Paused “Old words” for Evergreen");
   const paused = (await readBack(made.id))!;
   expect(paused.enabled).toBe(false);
   // Another window renames it and changes its instruction, leaving it paused.
   await change(paused, { text: "Use the newly prepared list.", name: "New words" });
   await expect(row(page, "New words")).toBeVisible();
-  await expect(notice).toContainText("Paused “Old words”");
+  await expect(notice).toContainText("Paused “Old words” for Evergreen");
   await notice.getByRole("button", { name: "Undo" }).click();
   await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
   await expect
     .poll(
       async () =>
         (await readBack(made.id))?.enabled === true ||
-        (await notice.innerText()).includes("Couldn't resume: it changed meanwhile."),
+        (await notice.innerText()).includes(
+          "Couldn't resume “Old words” for Evergreen: it changed meanwhile.",
+        ),
     )
     .toBe(true);
   expect(await readBack(made.id)).toMatchObject({

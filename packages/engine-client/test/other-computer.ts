@@ -12,13 +12,14 @@ export const SIGNED_IN = async () => ({ found: true as const, signedIn: true });
 
 /**
  * Its bots' `codex` there, which runs `turns`, and what moves the bot `botId` there, or back on
- * `subscription`.
+ * `subscription`. `canSteer`: a run there takes a message while it goes.
  */
 export async function otherComputer(
   e: Awaited<ReturnType<typeof engine>>,
   owner: Peer,
   turns: ScriptStep[][] = [],
   name = "Old mill",
+  canSteer = false,
 ) {
   const home = join(tempDir("other-computer-"), "work");
   setWork(home, { on: true });
@@ -27,17 +28,21 @@ export async function otherComputer(
   await joinHome(home, at, code, name);
   const machineId = readWork(home).home!.id;
   const permissionModes = ["ask", "full-access"] as const;
-  const capabilities = { asksEveryTime: true as const, permissionModes };
+  const capabilities = { asksEveryTime: true as const, permissionModes, canSteer };
   const agent = Object.assign(new ScriptedAgent({ turns, capabilities }), { look: SIGNED_IN });
-  const stop = new AbortController();
-  const work = startWork({
-    ...{ home, agents: new Map([["codex", agent]]), signal: stop.signal },
-    env: { PATH: "/usr/bin", HOME: "/made/up" },
-  });
-  onTestFinished(async () => {
-    stop.abort();
-    await work.done;
-  });
+  const start = () => {
+    const stop = new AbortController();
+    const { done } = startWork({
+      ...{ home, agents: new Map([["codex", agent]]), signal: stop.signal },
+      env: { PATH: "/usr/bin", HOME: "/made/up" },
+    });
+    return () => {
+      stop.abort();
+      return done;
+    };
+  };
+  let leave = start();
+  onTestFinished(async () => void (await leave()));
   await owner.client.call("agents.look", {});
   // A move is refused until the computer has said that its agent is signed in.
   await until(owner.client, (state) =>
@@ -48,6 +53,9 @@ export async function otherComputer(
   return {
     agent,
     machineId,
+    /** Its Clawtrate quits, and opens again. */
+    leave: () => leave(),
+    rejoin: () => void (leave = start()),
     move: (botId: string) => relocate(botId, machineId, "codex"),
     back: (botId: string, subscription: string) => relocate(botId, null, subscription),
   };

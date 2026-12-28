@@ -2,7 +2,6 @@
 // bound. Every name is made up.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  dropPins,
   forgetHeldPins,
   matchingKeys,
   MAX_PIN_KEY_CHARS,
@@ -268,14 +267,22 @@ describe("F-783: the store on this device", () => {
     expect(stored.size).toBe(0);
   });
 
-  it("drops gone files' pins, and writes nothing when none of them is pinned", () => {
+  it("#6741: checking an unrelated file writes nothing and unpinning leaves the chat copy alone", () => {
+    const sent = sentFilePin({ artifactId: "copy", messageId: "m1", name: "a.md" }, "main")!;
+    const read = () => readPins("gateway:g1", null, "otto");
     togglePin("gateway:g1", null, "otto", ["path:a.md"], 1);
     togglePin("gateway:g1", null, "otto", ["path:b.md"], 2);
+    togglePin("gateway:g1", null, "otto", [sent], 3);
     writes.length = 0;
-    dropPins("gateway:g1", null, "otto", ["path:c.md"]);
+    expect(pinRank(read(), ["path:c.md"])).toBeUndefined();
     expect(writes).toEqual([]);
-    dropPins("gateway:g1", null, "otto", ["path:a.md"]);
-    expect(readPins("gateway:g1", null, "otto")).toEqual([{ key: "path:b.md", at: 2 }]);
+    togglePin("gateway:g1", null, "otto", ["path:a.md"], 4);
+    forgetHeldPins();
+    expect(read()).toEqual([
+      { key: sent, at: 3 },
+      { key: "path:b.md", at: 2 },
+    ]);
+    expect(writes).toEqual(["clawtrate.libraryPins:gateway:g1:otto"]);
   });
 
   it("moves pins kept under the gateway's address to its identity once it is known", () => {

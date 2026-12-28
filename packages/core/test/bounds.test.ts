@@ -38,6 +38,7 @@ import {
 } from "../src/state-bounds.ts";
 import { MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
 import type { ClawtrateState, RoutineMade } from "../src/types.ts";
+import { KNOWN_AGENTS, SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/wire/frames.ts";
 import { ENGINE_ROW_TITLE_CHARS, engineRowTitle, type Step } from "../src/runs.ts";
 
 describe("the totals", () => {
@@ -228,6 +229,17 @@ it("#3637: a running reply keeps its call and only the stored prefix that fits i
   expect(storedRunPrefix("abc", "ab")).toBe(2);
   expect(storedRunPrefix("a🌻", "a🌱")).toBe(1);
   expect(storedRunPrefix("one", "two")).toBe(0);
+});
+
+it("#6726: what a waiting message was sent for stays whole at the engine's longest", () => {
+  const uuid = "3f2b8c1e-5d47-4a90-b6e2-9c0d7f1a2b34";
+  for (const agent of KNOWN_AGENTS) {
+    for (const subscriptionId of [uuid, agent]) {
+      const name = '"'.repeat(SUBSCRIPTION_NAME_MAX_CHARS);
+      const meantFor = { agent, subscriptionId, name, worksOn: uuid };
+      expect(enforce(OUTGOING, { meantFor })).toEqual({ meantFor });
+    }
+  }
 });
 
 describe("a step's engine fields", () => {
@@ -590,4 +602,10 @@ it("#6674: the approval keeps how much of the chat goes with a bot’s message",
     const kept = enforce(APPROVAL, { plugin: { toBot } });
     expect(kept.plugin.toBot).toEqual(toBot);
   }
+});
+
+it("#6775: the routine sent to the screen keeps a personal pause and its team check", () => {
+  const routine = { enabled: false, unconfirmedTeam: true };
+  const kept = enforce(STATE, { routines: { routines: [routine] } }) as ClawtrateState;
+  expect(kept.routines.routines).toEqual([routine]);
 });

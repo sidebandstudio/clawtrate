@@ -9,7 +9,6 @@ type Asks = (typeof ASK_FIRST_CHOICES)[number]["id"];
 export function AskFirstChoice({
   value,
   notYet,
-  free = null,
   why,
   disabled,
   onChoose,
@@ -17,8 +16,6 @@ export function AskFirstChoice({
   value: Asks | undefined;
   /** Its agent can't ask before changes yet. */
   notYet: boolean;
-  /** What working without asking means, while that is chosen. */
-  free?: string | null;
   /** Why it can't, or what to do first; null for nothing. */
   why: string | null;
   disabled: boolean;
@@ -35,7 +32,6 @@ export function AskFirstChoice({
         onChoose={onChoose}
         disabled={disabled}
       />
-      {free !== null && <p className="b-hint">{free}</p>}
       {why !== null && (
         <p className="b-hint" role="status">
           {why}

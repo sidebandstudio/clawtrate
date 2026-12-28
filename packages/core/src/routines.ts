@@ -164,6 +164,8 @@ export type Routine = {
    * was made for changed; `team-lost`, that chat is gone or couldn't be confirmed.
    */
   pausedReason?: "imported" | "team" | "team-lost";
+  /** The person paused it and the engine still needs to check the original team. */
+  unconfirmedTeam?: true;
   /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */
   importedFrom?: "openclaw" | "hermes";
   /**

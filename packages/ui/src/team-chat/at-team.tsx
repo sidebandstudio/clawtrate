@@ -7,11 +7,21 @@ import "./open-chat.css";
 /** The bots of the open chat, its lead first, and whether anything was said there yet. */
 export type OpenChatBox = { botIds: readonly string[]; empty: boolean };
 
+const ON_TEAM = "Any bot on the team";
+/**
+ * Who may see what is said in a Team chat that began with `botIds`: once those aren't the bots on
+ * the team (`members`), the chat's own, a former helper among them and not the one in its place (#6676).
+ */
+export const whoMaySee = (botIds: readonly string[], members: readonly string[]): string =>
+  botIds.length === members.length && botIds.every((botId) => members.includes(botId))
+    ? ON_TEAM
+    : "Any bot in this chat";
+
 export const TEAM_BOX_WORDS = {
   leads: "Leads, and answers when nobody is named",
   stillLeads: "Still leads here, and answers when nobody is named",
   only: (bot: string) => `Only ${bot} answers`,
-  goesTo: (bot: string) => `Only ${bot} answers. Any bot on the team may see messages here.`,
+  goesTo: (bot: string, who = ON_TEAM) => `Only ${bot} answers. ${who} may see messages here.`,
   first: (lead: string) =>
     `${lead} answers, or the bot you name with @. Any bot on the team may see messages here.`,
   answers: (bot: string) => `${bot} answers.`,
