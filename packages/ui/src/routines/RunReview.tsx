@@ -5,7 +5,7 @@ import { isRoutineRunGuard, type ConnectionState, type Routine, type Task } from
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
 import { useKeyedRead } from "./read.ts";
-import { RUN_REVIEW as W } from "./words.ts";
+import { ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
 
 export type RunReview =
   | { status: "checking" }
@@ -35,7 +35,7 @@ export function useRunReview(
     JSON.stringify([
       ...[gatewayId, target, connectedAt, clientId, deviceId, hello, listedOn],
       ...[listed.id, listed.botId, listed.change, listed.name, listed.text, listed.enabled],
-      ...[listed.target, listed.sharedSessionKey, listed.deliver],
+      ...[listed.target, listed.sharedSessionKey, listed.deliver, listed.files],
     ]);
   const [read, again] = useKeyedRead(
     key || null,
@@ -55,6 +55,7 @@ export function useRunReview(
   const blocked = (why: string): [RunReview, () => void] => [{ status: "blocked", why }, again];
   if (routine === null) return blocked(W.unread);
   if (!offered(routine)) return blocked(W.notNow);
+  if (routine.files?.some((file) => file.lost)) return blocked(ROUTINE_FILES.lost(routine.files));
   if (routine.textCut) return blocked(W.tooLong);
   if (!isRoutineRunGuard(routine.runGuard)) return blocked(W.noGuard);
   return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
@@ -164,6 +165,11 @@ export function RunReviewCard({
       <p className="run-review-text" data-testid="run-review-text">
         {routine.text}
       </p>
+      {routine.files && (
+        <p data-testid="run-review-files">
+          {W.files(routine.files.map((file) => file.name).join(", "))}
+        </p>
+      )}
       <p data-testid="run-review-where">{runsIn(routine, tasks, taskKey, bot)}</p>
       <p className="run-review-said">{W.once(routine.enabled)}</p>
       {button}

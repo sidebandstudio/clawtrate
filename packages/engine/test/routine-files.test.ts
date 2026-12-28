@@ -441,6 +441,40 @@ describe("a routine's own files", () => {
     expect(nova.turns).toHaveLength(turns);
   });
 
+  it("#6571: a reviewed run is given the files it was reviewed with, and a file changed or gone since starts nothing", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const id = await create(peer, { botId: e.novaId, files: [e.a.fileId] });
+    const review = () =>
+      read<CheckIn & { runGuard: string }>(peer, "checkin.get", { checkInId: id, review: true });
+    const press = ({ runGuard }: { runGuard: string }) =>
+      ask(peer, "command", "checkin.run.reviewed", { checkInId: id, runGuard });
+    const turns = nova.turns.length;
+    const before = await review();
+    expect(before.files).toMatchObject([{ name: NAME, size: FIRST.length }]);
+
+    // A file of the same name takes its place in another window, with not a word changed.
+    await done(peer, "command", "checkin.update", { checkInId: id, files: [e.b.fileId] });
+    expect(await press(before)).toMatchObject({
+      ...{ ok: false, reason: "the routine has changed since." },
+    });
+    expect(nova.turns).toHaveLength(turns);
+    expect(await press(await review())).toMatchObject({ ok: true, runOutcome: "sent" });
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
+    expect(given(nova.turns.at(-1)!)).toEqual([[NAME, SECOND]]);
+
+    // Gone between the review and the press: named at that press, and at the next.
+    await vi.waitFor(async () => expect((await runs(peer, id))[0]?.turn?.state).toBe("done"));
+    const last = await review();
+    rmSync(e.stored(SECOND));
+    for (const reviewed of [last, await review()])
+      expect(await press(reviewed)).toMatchObject({ ok: false, reason: MISSING });
+    expect((await review()).files).toMatchObject([{ name: NAME, lost: true }]);
+    expect(await press(await review())).toMatchObject({ ok: false, reason: MISSING });
+    expect(nova.turns).toHaveLength(turns + 1);
+    expect(await runs(peer, id)).toHaveLength(1);
+  });
+
   it("#6571: two files of one name in a chat are the person's to tell apart", async () => {
     const e = await twoChats();
     const { peer } = e.first;

@@ -234,6 +234,26 @@ it.each([
   },
 );
 
+it("#6571: the review names the files its run is given, and offers no run while one is missing", async () => {
+  const file = (name: string) => ({ id: name, name, type: "text/plain", size: 5 });
+  const files = [file("Delivery.xlsx"), file("Shelves.csv")];
+  const view = await drawn();
+  await view.detail({ files });
+  expect(view.said("run-review-files")).toBe("Files: Delivery.xlsx, Shelves.csv");
+  // Another file in its place is another review, though the list tells of no other change.
+  await view.list({ files: [file("Delivery.xlsx")] });
+  expect(view.reads).toHaveLength(2);
+  await view.detail({ files: [{ ...files[0]!, lost: true }], runGuard: B });
+  expect(view.status()).toBe("blocked");
+  expect(view.all()).toContain(
+    "Delivery.xlsx is missing. This routine won't run until you choose it again.",
+  );
+  expect(view.button("Run now")).toBeUndefined();
+  const none = await drawn();
+  await none.detail();
+  expect(none.said("run-review-files")).toBeNull();
+});
+
 it("#6501: a refused stale press explains the change once beside Review and clears on review", async () => {
   const view = await drawn();
   await view.detail();

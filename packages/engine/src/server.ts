@@ -2636,7 +2636,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const from = fromOf(scopes, deviceId);
       // Run now never starts without a file of the routine: one gone is found and named first.
       const lost =
-        kind === "checkin.run" ? (options.lostFiles?.(String(payload.checkInId)) ?? []) : [];
+        kind === "checkin.run" || kind === "checkin.run.reviewed"
+          ? (options.lostFiles?.(String(payload.checkInId)) ?? [])
+          : [];
       if (lost.length > 0)
         record.commit({
           id: `${REPORT_ID_PREFIX}checkin-lost:${randomUUID()}`,

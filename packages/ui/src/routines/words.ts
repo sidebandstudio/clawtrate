@@ -86,6 +86,8 @@ export const RUN_REVIEW = {
   /** The engine gave no guard: the chat it runs in is archived or gone, or it is an older engine. */
   noGuard:
     "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+  /** The files its run is given, by name. */
+  files: (names: string) => `Files: ${names}`,
   newChat: (bot: string) => `Runs in a new chat with ${bot}`,
   firstChat: (bot: string) => `Runs in its own chat with ${bot}, made at its first run`,
   thisChat: (bot: string) => `Runs in this chat with ${bot}`,
