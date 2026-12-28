@@ -1695,7 +1695,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { standing: role, scopes, person } = viewer;
     const none = { answer: false, decline: false };
     if (!scopes.includes("operate")) return none;
-    const { computer, macControl } = request.action ?? {};
+    const { computer, macControl, macBlocked } = request.action ?? {};
     // Opening System Settings is this card's answer, and skipping it is its no.
     if (computer !== undefined && computer !== "consent")
       return {
@@ -1717,7 +1717,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         mayAnswer(state, role, request, person, true) &&
         (request.ownerOnly !== true || scopes.includes("owner")) &&
         (request.byOwner !== true || (viewer.owner && viewer.t3Code)) &&
-        ((computer ?? macControl) === undefined || mayGrant(scopes, role, false)) &&
+        ((computer ?? macControl ?? macBlocked) === undefined || mayGrant(scopes, role, false)) &&
         (request.stopAsking === undefined || scopes.includes(commandScope("bot.update")!)) &&
         takenInWork(state, request.turnId, viewer.owner ? state.ownerPerson() : person),
       decline:
@@ -2528,7 +2528,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             return { t: "result", id, ok: false, reason: "not allowed" };
           const permission = request.action?.computer;
           // Giving a bot control of this Mac is the choice in Settings: whoever may make that may.
-          if (request.action?.macControl && !declines && !mayGrant(scopes, role, false))
+          // So may they have a bot that waits for the Mac look at it again.
+          const forMac = request.action?.macControl ?? request.action?.macBlocked;
+          if (forMac && !declines && !mayGrant(scopes, role, false))
             return { t: "result", id, ok: false, reason: "not allowed" };
           if (permission && (permission !== "consent" || !mayGrant(scopes, role, declines)))
             return { t: "result", id, ok: false, reason: "not allowed" };
@@ -3686,6 +3688,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
+      sendsAsRun: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
       shellChanges: true,
@@ -3710,6 +3713,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           macComputer: true as const,
           ...(options.macComputer === "access" && { macAccessOnly: true as const }),
         }),
+      ...(changesMac(connection) &&
+        Object.hasOwn(callers, "computer.task.end") && { macTaskAccess: true as const }),
       ...(options.virtualScreen && usesMac && { virtualScreen: true as const }),
       ...(deviceId !== undefined &&
         !connection.deviceHost &&

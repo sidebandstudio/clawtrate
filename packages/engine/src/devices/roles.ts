@@ -169,6 +169,7 @@ export const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   // Where a bot works, and the sign-in there it runs on.
   "bot.relocate",
   "computer.set",
+  "computer.task.end",
   "computer.level",
   "computer.level.undo",
   "computer.settings",
@@ -245,13 +246,14 @@ export const doesOwners = (standing: Standing | undefined): boolean =>
   roleRefusal(standing, "setting.undo") === undefined;
 
 /**
- * Whether the approval is about this computer's use: a yes to it, an install it needs, or control
- * for a bot that may only look.
+ * Whether the approval is about this computer's use: a yes to it, an install it needs, control for a
+ * bot that may only look, or one more look at a Mac that couldn't be used.
  */
 const forThisMac = ({ action }: Pick<AgentRequest, "action">): boolean =>
   action?.computer !== undefined ||
   action?.installClawtrate === true ||
-  action?.macControl !== undefined;
+  action?.macControl !== undefined ||
+  action?.macBlocked !== undefined;
 
 /**
  * Whether a yes to the approval may be this person's: never a Member's or a device's that is

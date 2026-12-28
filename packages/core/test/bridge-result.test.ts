@@ -342,7 +342,6 @@ type TypeBefore =
   | "runRoutineNow"
   | "removeRoutine"
   | "restoreRoutine"
-  | "refreshAccounts"
   | "loadModelCatalog"
   | "refreshModels"
   | "startSignIn"
@@ -424,6 +423,12 @@ describe("BridgeResultFor", () => {
     expectTypeOf<
       BridgeResultFor<Extract<BridgeCommand, { type: "disconnectAccount" }>>
     >().toEqualTypeOf<{ folder?: FolderRemoval } | void>();
+  });
+
+  it("#6507: a refresh may answer with just the named subscription, agent and state", () => {
+    expectTypeOf<
+      BridgeResultFor<Extract<BridgeCommand, { type: "refreshAccounts" }>>
+    >().toEqualTypeOf<{ subscription: string; agent: string; state: string } | void>();
   });
 
   it("has an entry for every command's type", () => {

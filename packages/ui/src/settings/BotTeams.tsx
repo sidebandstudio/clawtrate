@@ -32,7 +32,6 @@ import {
 } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
-import { asksFirstNow } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import {
@@ -51,13 +50,15 @@ import {
 import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { CoveredBot } from "../settings-close.ts";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
+import { useOpenTeamChat } from "../team-chat/useOpenTeamChat.ts";
 import { holdWords } from "../unsent-here.ts";
 import { startsChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
 import { DESCRIBE_TEAM_WORDS, DescribeTeam } from "./DescribeTeam.tsx";
+import { LeadPermission } from "./LeadPermission.tsx";
 import {
   PageAction,
   SettingsCard,
@@ -90,11 +91,9 @@ export const TEAM_PAGE_WORDS = {
   chooseOpenRoute: (lead: string) =>
     `${lead} answers you, and everyone's answers stand in the chat. Uses more of your plans.`,
   openReads:
-    "Everyone on the team reads what is said here, including what a bot found in your accounts.",
+    "Any bot on the team may see messages here, including details from your accounts. Helpers may get only part of the chat.",
   chatStays: "The chat you have stays as it began.",
   startsNew: "Open chat starts a new one.",
-  leadAsks: (lead: string) =>
-    `${lead} asks before changes, so you'll get a card before each message it sends to the team.`,
   botRemoved: (name: string) => `${name} was removed.`,
   closed: (name: string, lead: string) =>
     `${name} doesn't take messages from ${lead}. Allow them in ${name}'s settings first.`,
@@ -148,6 +147,143 @@ type Step = "bots" | "roles";
 /** No teams: one list, the same every time. */
 const NO_TEAMS: readonly BotTeam[] = [];
 
+/** Creating the empty task and handing it the draft are separate. A lost answer
+ * can leave a task in the list, but its position never tells us which one it was. */
+function useProposalChat(
+  onOpenTask: OpenTask | null,
+  team: BotTeam | null,
+  describing: boolean,
+  editing: boolean,
+) {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pending = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    setOpening(false);
+    setError(null);
+    return () => {
+      const cancel = pending.current;
+      pending.current = null;
+      cancel?.();
+    };
+  }, [bridge, describing, editing, team?.id, onOpenTask]);
+
+  const open = async (bot: Bot, words: string) => {
+    if (!onOpenTask || pending.current || editing) return;
+    const current = () => {
+      const live = bridge.getState();
+      const { connection } = live;
+      const recipient = live.bots.find((each) => each.id === bot.id);
+      return (
+        live.botHomeId === state.botHomeId &&
+        connection.deviceId === state.connection.deviceId &&
+        sameShown(shownStamp(state.connection), shownStamp(connection)) &&
+        connection.gatewayId !== null &&
+        connection.status === "connected" &&
+        !connection.saved &&
+        connection.canManage &&
+        connection.canOperate &&
+        connection.botTeamProposals === true &&
+        recipient !== undefined &&
+        recipient.worksOn === undefined &&
+        recipient.createdAt === bot.createdAt &&
+        startsChats(connection, recipient) &&
+        (!team ||
+          live.botTeams?.some((each) => each.id === team.id && each.revision === team.revision))
+      );
+    };
+    const changed =
+      "The computer, bot or team changed. Check your choice before trying again. Nothing was sent.";
+    if (!current()) {
+      setError(changed);
+      return;
+    }
+    const unconfirmed = `Couldn't confirm a new chat with ${bot.name}. Nothing was sent. Check the bot's chats before trying again.`;
+    setOpening(true);
+    setError(null);
+    let wake: (() => void) | undefined;
+    const stop = () => {
+      unsubscribe();
+      wake?.();
+    };
+    const unsubscribe = bridge.subscribe(() => {
+      if (current()) {
+        wake?.();
+        return;
+      }
+      stop();
+      pending.current = null;
+      setOpening(false);
+      setError(changed);
+    });
+    pending.current = stop;
+    try {
+      const { key } = await bridge.invoke({ type: "newTask", botId: bot.id, label: null });
+      if (pending.current !== stop) return;
+      if (!current() || !key || state.tasksByBot[bot.id]?.some((task) => task.key === key)) {
+        setError(changed);
+        return;
+      }
+      // A command result can beat the desktop's list. The next list can
+      // also be past a deletion. Never use a linked stand-in as confirmation.
+      const listed = () => bridge.getState().tasksByBot[bot.id]?.find((task) => task.key === key);
+      if (!listed()) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2000);
+          wake = () => {
+            if (pending.current === stop && current() && !listed()) return;
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        if (pending.current !== stop) return;
+      }
+      const task = listed();
+      const record = bridge.getState().transcripts[key];
+      // The list can still say empty after the transcript has caught a first message.
+      const empty =
+        record === undefined
+          ? task?.noMessages
+          : record.sessionKey === key &&
+            record.status === "ready" &&
+            !record.behind &&
+            !record.hasMore &&
+            record.items.length === 0 &&
+            record.outbox.length === 0 &&
+            record.runs.length === 0 &&
+            !record.live;
+      if (
+        !current() ||
+        !task ||
+        task.botId !== bot.id ||
+        task.cantWrite ||
+        task.isMain ||
+        task.teamChat ||
+        task.routine ||
+        task.startedBy ||
+        task.startedByBot ||
+        task.status !== "idle" ||
+        !empty
+      ) {
+        setError(unconfirmed);
+        return;
+      }
+      onOpenTask(bot.id, key, words);
+    } catch {
+      if (pending.current === stop) setError(unconfirmed);
+    } finally {
+      if (pending.current === stop) {
+        stop();
+        pending.current = null;
+        setOpening(false);
+      }
+    }
+  };
+  return { opening, error, open };
+}
+
 export function BotTeamsSection({
   announce,
   openedAtRef,
@@ -155,7 +291,7 @@ export function BotTeamsSection({
   onOpenTask,
 }: {
   announce: (text: string) => void;
-  /** What Settings was opened at: a team's id, from the card a bot proposed it on. */
+  /** What Settings was opened at: a team's id from its chat or proposal. */
   openedAtRef?: RefObject<string | null>;
   onOpenBot?: ((botId: string) => void) | null;
   onOpenTask: OpenTask | null;
@@ -165,17 +301,18 @@ export function BotTeamsSection({
   const state = useClawtrateState();
   const { botTeams, bots, connection, tasksByBot } = state;
   const teams = botTeams ?? NO_TEAMS;
-  const [chosen, setChosen] = useState<string | null>(null);
-  useEffect(() => {
-    if (!openedAtRef?.current) return;
-    setChosen(openedAtRef.current);
-    openedAtRef.current = null;
+  const [chosen, setChosen] = useState(() => openedAtRef?.current ?? null);
+  useLayoutEffect(() => {
+    if (openedAtRef) openedAtRef.current = null;
   }, [openedAtRef]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [describing, setDescribing] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState(false);
   const notices = useActionRunner(announce);
-  const team = teams.find((each) => each.id === chosen) ?? teams[0] ?? null;
+  const team = (chosen === null ? teams[0] : teams.find((each) => each.id === chosen)) ?? null;
+  const { opening, cancelOpen, open } = useOpenTeamChat(state, team, onOpenTask);
+  const busy = changing || opening;
+  useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
   const rows = team === null ? [] : botTeamRows(team, bots);
   const lead = rows.find((row) => row.lead && row.bot !== null) ?? null;
 
@@ -185,6 +322,7 @@ export function BotTeamsSection({
 
   const save = async (of: BotTeam | null, settings: BotTeamSettings) => {
     const at = await stamp();
+    let savedId: string;
     try {
       if (of === null) {
         const { teamId } = await bridge.invoke({
@@ -192,7 +330,7 @@ export function BotTeamsSection({
           team: settings,
           stamp: at,
         });
-        setChosen(teamId);
+        savedId = teamId;
       } else {
         await bridge.invoke({
           type: "updateBotTeam",
@@ -201,6 +339,7 @@ export function BotTeamsSection({
           team: settings,
           stamp: at,
         });
+        savedId = of.id;
       }
     } catch (failure) {
       // Refused, or its answer was lost: the team as it is now says whether this save was kept,
@@ -213,21 +352,32 @@ export function BotTeamsSection({
         if (changed) setSheet((open) => open && { ...open, team: changed });
         throw failure;
       }
-      setChosen(kept.id);
+      savedId = kept.id;
     }
+    setChosen(savedId);
     setSheet(null);
-    notices.show({ text: `${of === null ? "Created" : "Updated"} ${settings.name}`, tone: "info" });
+    // This line sits above Open chat. Removing it on a timer moves the button under the pointer.
+    notices.show({
+      text: `${of === null ? "Created" : "Updated"} ${settings.name}`,
+      tone: "info",
+      stays: true,
+      still: () =>
+        bridge
+          .getState()
+          .botTeams?.some((each) => each.id === savedId && each.name === settings.name) === true,
+    });
   };
 
   const once = async (what: string, action: () => Promise<void>) => {
     if (busy) return;
-    setBusy(true);
+    setChanging(true);
     await notices.run(what, action);
-    setBusy(false);
+    setChanging(false);
   };
   const remove = (gone: BotTeam) =>
     once("remove this team", async () => {
       await bridge.invoke({ type: "removeBotTeam", teamId: gone.id, stamp: await stamp() });
+      setChosen((id) => (id === gone.id ? null : id));
       toTitle();
       notices.show({
         text: TEAM_PAGE_WORDS.removed,
@@ -240,25 +390,27 @@ export function BotTeamsSection({
       await bridge.invoke({ type: "restoreBotTeam", teamId: gone.id, stamp: await stamp() });
       setChosen(gone.id);
     });
-  const openChat = (of: BotTeam, words?: string) =>
-    void once("open the chat", async () => {
-      const { key, botId } = await bridge.invoke({
-        type: "openBotTeamChat",
-        teamId: of.id,
-        stamp: await stamp(),
-      });
-      onOpenTask?.(botId, key, words);
-    });
+  const openChat = (words?: string) => {
+    if (busy || fresh.opening) return;
+    void notices.run("open the chat", () => open(starts, words));
+  };
 
   const { canManage, gatewayId } = connection;
   const asked = botToAsk(bots, tasksByBot, useContext(CoveredBot));
-  const asks =
+  const proposals =
     canManage &&
     connection.canOperate &&
     connection.botTeamProposals === true &&
     onOpenBot !== null &&
-    gatewayId !== null &&
-    asked !== undefined;
+    gatewayId !== null;
+  const asks = proposals && asked !== undefined;
+  useEffect(() => {
+    if (!proposals) setDescribing(false);
+  }, [proposals]);
+  const fresh = useProposalChat(onOpenTask, describing ? null : team, describing, sheet !== null);
+  const available = bots.filter((bot) => bot.worksOn === undefined && startsChats(connection, bot));
+  const canCreate = onOpenTask !== null && connection.status === "connected" && !connection.saved;
+  const changeBot = asked && available.find((bot) => bot.id === asked.id);
   /**
    * That bot's chat, with words to finish in a message box that holds nothing, or only such words
    * of this page, unchanged: they may name another team. A description the person gave goes after
@@ -306,6 +458,7 @@ export function BotTeamsSection({
               className="button"
               data-variant="primary"
               data-testid="describe-team"
+              disabled={fresh.opening}
               onClick={() => setDescribing(true)}
             >
               <SparkIcon />
@@ -324,10 +477,20 @@ export function BotTeamsSection({
         </PageAction>
       )}
       <div className="sp-teams" data-testid="bot-teams">
-        {notices.notice && (
+        {notices.notice && notices.notice.still?.() !== false && (
           <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
         )}
-        {team === null && botTeams && (
+        {team === null && chosen !== null && (
+          <div className="sp-teams-none" role="status">
+            <h4>{botTeams ? "That team is unavailable." : "Waiting for the team…"}</h4>
+            {teams.length > 0 && (
+              <button type="button" className="button" onClick={() => setChosen(null)}>
+                Show other teams
+              </button>
+            )}
+          </div>
+        )}
+        {team === null && chosen === null && botTeams && (
           <div className="sp-teams-none">
             <span className="empty-mark">
               <ChatsIcon />
@@ -345,7 +508,11 @@ export function BotTeamsSection({
                   labelShown={false}
                   value={team.id}
                   choices={teams.map((each) => ({ value: each.id, label: each.name }))}
-                  onChoose={setChosen}
+                  onChoose={(id) => {
+                    if (id !== team.id && notices.notice?.stays) notices.dismiss();
+                    cancelOpen();
+                    setChosen(id);
+                  }}
                   testId="choose-team"
                 />
                 {removeTeam}
@@ -375,8 +542,8 @@ export function BotTeamsSection({
                         type="button"
                         className="button"
                         data-testid="open-team-chat"
-                        disabled={busy}
-                        onClick={() => (starts ? openChat(team) : onOpenTask!(lead.botId, read!))}
+                        disabled={busy || fresh.opening}
+                        onClick={() => openChat()}
                       >
                         <ChatsIcon />
                         Open chat
@@ -422,6 +589,12 @@ export function BotTeamsSection({
                   <TeamBot key={row.botId} row={row} lead={lead} />
                 ))}
               </SettingsCard>
+              {lead?.bot && (
+                <LeadPermission
+                  lead={lead.bot}
+                  mates={rows.flatMap((row) => (row.lead ? [] : (row.bot ?? [])))}
+                />
+              )}
               {team.example !== null && (
                 <SettingsCard testId="team-example">
                   <SettingsRow icon={<SparkIcon />} title="Example task" line={team.example}>
@@ -431,8 +604,8 @@ export function BotTeamsSection({
                         className="button"
                         data-size="sm"
                         data-testid="try-in-chat"
-                        disabled={busy}
-                        onClick={() => openChat(team, team.example!)}
+                        disabled={busy || fresh.opening}
+                        onClick={() => openChat(team.example!)}
                       >
                         <TryIcon />
                         Try in chat
@@ -450,16 +623,9 @@ export function BotTeamsSection({
                       icon={<MessageIcon />}
                       title="Messages"
                       line={
-                        <>
-                          {team.route === "open"
-                            ? TEAM_PAGE_WORDS.messagesOpen(lead.name)
-                            : TEAM_PAGE_WORDS.messages(lead.name)}
-                          {lead.bot && asksFirstNow(state, lead.bot) && (
-                            <span className="sp-team-why">
-                              {TEAM_PAGE_WORDS.leadAsks(lead.name)}
-                            </span>
-                          )}
-                        </>
+                        team.route === "open"
+                          ? TEAM_PAGE_WORDS.messagesOpen(lead.name)
+                          : TEAM_PAGE_WORDS.messages(lead.name)
                       }
                     >
                       {connection.botTeamOpen === true && (
@@ -473,11 +639,31 @@ export function BotTeamsSection({
                       title="Ask a bot to change this team"
                       line="Review a new goal, lead or role."
                       testId="ask-team-change"
+                      off={fresh.opening}
                       onOpen={() => ask(asked.id, TEAM_PAGE_WORDS.change(team.name))}
+                    />
+                  )}
+                  {asks && canCreate && changeBot && (
+                    <SettingsOpenRow
+                      icon={<ChatsIcon />}
+                      title="Ask in a new chat"
+                      line={
+                        fresh.opening
+                          ? "Opening a new chat…"
+                          : `Draft a request to change this team with ${changeBot.name}. Nothing is sent.`
+                      }
+                      testId="ask-team-new-chat"
+                      off={busy || fresh.opening}
+                      onOpen={() => void fresh.open(changeBot, TEAM_PAGE_WORDS.change(team.name))}
                     />
                   )}
                 </SettingsCard>
               </SettingsGroup>
+            )}
+            {!describing && fresh.error && (
+              <p role="alert" className="sp-team-note">
+                {fresh.error}
+              </p>
             )}
             <p className="sp-team-note">
               <LockIcon />
@@ -487,10 +673,22 @@ export function BotTeamsSection({
           </>
         )}
       </div>
-      {describing && asks && (
+      {describing && proposals && (
         <DescribeTeam
-          bots={bots.filter((bot) => bot.worksOn === undefined)}
-          asked={asked.id}
+          key={JSON.stringify([gatewayId, connection.target, state.botHomeId])}
+          bots={available}
+          asked={asked?.id ?? ""}
+          opening={fresh.opening}
+          problem={fresh.error}
+          onFresh={
+            canCreate
+              ? (bot, goal) =>
+                  void fresh.open(
+                    bot,
+                    goal === "" ? TEAM_PAGE_WORDS.describe : TEAM_PAGE_WORDS.described(goal),
+                  )
+              : null
+          }
           onClose={() => setDescribing(false)}
           onAsk={(botId, goal) =>
             goal === ""
@@ -728,10 +926,6 @@ export function BotTeamSheet({
   const lead =
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
-  const engineAgents = useClawtrateSelector((state) => state.engineAgents);
-  const bindings = useClawtrateSelector((state) => state.accounts.bindings);
-  const leadAsks =
-    lead?.bot != null && asksFirstNow({ engineAgents, accounts: { bindings } }, lead.bot);
   const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
   const [route, setRoute] = useState<TeamChat["route"]>(team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
@@ -1030,8 +1224,12 @@ export function BotTeamSheet({
                   }}
                   testId="team-lead"
                 />
-                {lead && leadAsks && (
-                  <p className="b-hint">{TEAM_PAGE_WORDS.leadAsks(lead.name)}</p>
+                {lead?.bot && (
+                  <LeadPermission
+                    lead={lead.bot}
+                    mates={mayLead.flatMap(({ bot }) => (bot && bot.id !== lead.id ? [bot] : []))}
+                    paused={busy || gone !== null}
+                  />
                 )}
               </div>
               {mayBeOpen && (

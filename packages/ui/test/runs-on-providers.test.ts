@@ -12,6 +12,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
+  type EngineAgent,
   type GatewayAccount,
   type HostInfo,
   type Run,
@@ -1212,11 +1213,16 @@ describe("a bot whose subscription is used up", () => {
       return [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((each) => each[1]);
     };
     const [, juniper, marlow] = BOTS as [Bot, Bot, Bot];
-    const plain = folded();
-    const signedOutRun = { message: "", kind: "not-signed-in" };
+    // The agents' rows come with the accounts, from the same shell.
+    const plain = { ...folded(), engineAgents: SHELL.agents as unknown as EngineAgent[] };
+    const signedOutRun = { message: "", kind: "not-signed-in", subscription: "codex" };
     const missingRun = { message: "", kind: "not-found" };
     expect(all(marlow, signedOutRun, plain)).toEqual(["Sign in", "Get help"]);
     expect(all(marlow, signedOutRun, plain, false)).toEqual(["Get help"]);
+    // A run that doesn't say which plan it was on, or whose bot has another now: none is guessed.
+    const unnamed = { ...signedOutRun, subscription: undefined };
+    expect(all(marlow, unnamed, plain)).toEqual(["Get help"]);
+    expect(all(marlow, { ...signedOutRun, subscription: "side" }, plain)).toEqual(["Get help"]);
     expect(all(marlow, missingRun, plain)).toEqual(["Set up", "Get help"]);
     const limit = failed("usage-limit", UNTIL).error;
     const spent = recordWith({ work: UNTIL });

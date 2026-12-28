@@ -1,0 +1,6 @@
+- region "Clawtrate isn't installed on Studio Mac":
+  - heading "Clawtrate isn't installed on Studio Mac" [level=2]
+  - button "About checking again"
+  - paragraph: Can't reach Studio Mac, so this shows the last it said.
+  - button "Check again" [disabled]
+  - button "Not now" [disabled]

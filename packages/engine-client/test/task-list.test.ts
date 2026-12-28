@@ -567,3 +567,15 @@ it("#5365: with its answer lost and the engine left since, settling ends as not 
   await expect(settling).rejects.toThrow(OutcomeUnknownError);
   expect(asked).toHaveBeenCalledTimes(1);
 });
+
+it("#6505: Search checks Settled only on the connection it asked on", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const botId = await bot(me);
+  const current = { ...stamp(me.client), hello: me.client.state.connection.hello };
+  const request = { type: "listArchived", botId, stamp: current } as const;
+  await expect(me.apply(request)).resolves.toEqual({ tasks: [], more: false });
+  await expect(
+    me.apply({ ...request, stamp: { ...current, hello: current.hello + 1 } }),
+  ).rejects.toThrow();
+});

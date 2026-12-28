@@ -117,6 +117,9 @@ export type Committed = {
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
+/** Said when a run can't be tried again only as it ran, on an engine that would run it anywhere. */
+export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
+
 type Support = Pick<
   ConnectionState,
   | "replyQuotes"
@@ -127,6 +130,7 @@ type Support = Pick<
   | "botTeamProposals"
   | "botEdits"
   | "queueSends"
+  | "sendsAsRun"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -141,6 +145,9 @@ export function canRepeat(
 ): boolean {
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
+  // One held to its failed run's plan and computer would run wherever its bot is now.
+  if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
+    return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;

@@ -209,6 +209,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 // A paired manager gets only the listed Mac operations, only on a host that offers them.
 const MAC_CALLS = {
   "computer.set": "owner",
+  // One task's own yes, ended.
+  "computer.task.end": "owner",
   // What a bot may do on this Mac, and its own change of that, put back.
   "computer.level": "owner",
   "computer.level.undo": "owner",
@@ -221,6 +223,7 @@ const MAC_CALLS = {
 /** Those of a host that offers no view of its screen. */
 const MAC_ACCESS_CALLS: ReadonlySet<string> = new Set([
   "computer.set",
+  "computer.task.end",
   "computer.level",
   "computer.level.undo",
   "computer.settings",

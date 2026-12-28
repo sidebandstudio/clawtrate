@@ -266,7 +266,7 @@ export function Settings({
   initialService?: AskedService | null;
   /** Told the service whose page in Connections is on screen, and null for none. */
   onServiceShown?: (service: ChatServiceName | null) => void;
-  /** With `initialSection`: the row it opens at, by its test id, with focus on its control. */
+  /** The row to focus by test id, or the team id when opening Bot teams. */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
@@ -284,7 +284,8 @@ export function Settings({
   // Settings is two parts, the list and the section: in the shell they stand in different places.
   const navRef = useRef<HTMLElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
-  const openedAtRef = useRef(initialRow);
+  const openedAtRef = useRef(initialSection === "teams" ? null : initialRow);
+  const teamAtOpen = useRef(initialSection === "teams" ? initialRow : null);
   const parts = () => [navRef.current, sectionRef.current];
   /** The first element in Settings that matches: the section's first, then the list's. */
   const find = (selector: string) =>
@@ -489,7 +490,8 @@ export function Settings({
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
       // Opened at a row (search found it by its words): that row's control, in view.
-      const row = initialRow ? find(`[data-testid="${initialRow}"]`) : null;
+      const row =
+        initialRow && initialSection !== "teams" ? find(`[data-testid="${initialRow}"]`) : null;
       if (row) return void focusAtRow(row, find("#b-section-title"));
       find("#b-section-title")?.focus();
     };
@@ -743,9 +745,9 @@ export function Settings({
           body: (
             <BotTeamsSection
               announce={announce}
-              openedAtRef={openedAtRef}
+              openedAtRef={teamAtOpen}
               onOpenBot={onOpenBot}
-              onOpenTask={onOpenTask}
+              onOpenTask={sectionShown ? onOpenTask : null}
             />
           ),
           foot: null,
