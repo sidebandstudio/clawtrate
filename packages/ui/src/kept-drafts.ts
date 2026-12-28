@@ -31,6 +31,12 @@ export function draftKeys(start: string): string[] {
   }
   return [...keys].filter((key) => key.startsWith(start));
 }
+/** A return interrupted in another window needs the old draft before this window writes. */
+let beforeWrite: ((key: string) => void) | undefined;
+export function beforeDraftWrite(check: (key: string) => void): void {
+  beforeWrite = check;
+}
+
 /** Two drafts for one box, one under the other. */
 export const both = (first: string, then: string): string =>
   first && then ? `${first}\n${then}` : first || then;
@@ -45,6 +51,7 @@ export function writeDraft(key: string, text: string, secret = false, earlier = 
   let since = memoryOnly && text ? Date.now() : 0;
   try {
     const kept = memoryOnly ? earlier : both(earlier, text);
+    beforeWrite?.(key);
     if (kept) storage().setItem(`clawtrate.draft.${key}`, kept);
     else storage().removeItem(`clawtrate.draft.${key}`);
   } catch {

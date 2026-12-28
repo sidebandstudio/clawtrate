@@ -668,6 +668,145 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     },
   );
 
+  const box = `${SCOPE}|t1`;
+  const bot = { botId: "fern", name: "Fern", insert: "@Fern" };
+  const recipient = `clawtrate.draft-hand-to.${box}`;
+  async function interruptEdit(draft: string, written: boolean) {
+    if (draft) kept.set(HOME, draft);
+    const engine = { took: false };
+    const app = await startApp(engine);
+    const ends = await endsOf(engine, () => app.takeBack("Edit"));
+    await app.close();
+    const cut = ends.find(({ storage, took }) => {
+      const words = new Map(storage).get(HOME) ?? "";
+      return (
+        took &&
+        (words !== draft) === written &&
+        storage.some(
+          ([key, value]) => key.startsWith("clawtrate.draft-sending.") && value.includes('"into"'),
+        )
+      );
+    });
+    expect(cut).toBeDefined();
+    restore(cut!);
+    return engine;
+  }
+
+  it.each([true, false])(
+    "#6623: after Edit wrote the words, another window chose a recipient: %s",
+    async (later) => {
+      if (!later) kept.set(recipient, JSON.stringify(bot));
+      const engine = await interruptEdit("", true);
+      if (later) {
+        await openWindow();
+        const other = await import("../src/hand-to.ts");
+        other.writeDraftHandTo(box, bot);
+      }
+      for (let start = 0; start < 2; start++) {
+        const next = await startApp(engine);
+        await next.open();
+        expect(kept.get(recipient)).toBe(later ? JSON.stringify(bot) : undefined);
+        expect(next.holds()).toEqual({
+          words: ["And west"],
+          files: ["north", "south"],
+          quotes: ["Beds first."],
+        });
+        expect(next.sent).toEqual([]);
+        await next.close();
+      }
+    },
+  );
+
+  it.each([
+    ["And west gate", false, "And west gate!"],
+    ["And west", false, "And west!"],
+    ["", false, "And west"],
+    ["And west", true, "And west\n\nAnd west!"],
+  ] as const)(
+    "#6623: another window types over %j after an interrupted Edit (words written: %s)",
+    async (draft, written, typed) => {
+      const other = await openWindow();
+      const engine = await interruptEdit(draft, written);
+      const ends = await endsOf(engine, async () => other.writeDraft(box, typed));
+      expect(kept.get(HOME)).toBe(typed);
+      for (const end of ends) {
+        restore(end);
+        const old = new Map(end.storage).get(HOME) ?? "";
+        const words = written ? old.split("\n\n") : ["And west", ...(old ? [old] : [])];
+        for (let start = 0; start < 2; start++) {
+          const next = await startApp(engine);
+          await next.open();
+          expect(next.holds()).toEqual({
+            words,
+            files: ["north", "south"],
+            quotes: ["Beds first."],
+          });
+          expect(next.sent).toEqual([]);
+          await next.close();
+        }
+      }
+    },
+  );
+
+  it("#6623: an older marker and a longer overlapping draft still need the edit", async () => {
+    const common = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+    const edit = { ...common, id: "s2", at: 2, edit: "m2", into: 13, text: "And west" };
+    kept.set(HOME, "And west gate!");
+    kept.set(`clawtrate.draft-sending.${box}|s2`, JSON.stringify(edit));
+    const app = await startApp({ took: true });
+    await app.open();
+    expect(app.words()).toBe("And west\nAnd west gate!");
+    expect(app.sent).toEqual([]);
+    await app.close();
+  });
+
+  it("#6623: a missing return keeps its place while the box is closed", async () => {
+    const common = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+    const edit = { ...common, id: "s2", at: 2, edit: "m2", into: -1, text: "y" };
+    kept.set(HOME, "A\n ");
+    kept.set(`clawtrate.draft-sending.${box}|s2`, JSON.stringify(edit));
+    const engine = { took: true };
+    const closed = await startApp(engine);
+    await closed.openWithNoBox();
+    await closed.close();
+    const again = await startApp(engine);
+    await again.open();
+    expect(again.words()).toBe("A\ny");
+    expect(again.sent).toEqual([]);
+    await again.close();
+  });
+
+  it.each([
+    ["A", " ", "A\ny"],
+    ["y", " ", "y\ny"],
+    ["A", "later", "A\ny\nlater"],
+    ["A", "y", "A\ny"],
+  ])(
+    "#6623: two interrupted writes keep the insertion after %j with %j following it",
+    async (earlier, tail, expected) => {
+      const common = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+      const first = { ...common, id: "s1", at: 1, edit: "m1", into: 0, text: earlier };
+      const edit = { ...common, id: "s2", at: 2, edit: "m2", into: -1, text: "y" };
+      kept.set(HOME, `${earlier}\n${tail}`);
+      for (const send of [first, edit])
+        kept.set(`clawtrate.draft-sending.${box}|${send.id}`, JSON.stringify(send));
+      const engine = { took: true };
+      const app = await startApp(engine);
+      const ends = await endsOf(engine, () => app.open());
+      expect(app.words()).toBe(expected);
+      expect(app.sent).toEqual([]);
+      await app.close();
+      for (const end of ends) {
+        restore(end);
+        const again = await startApp(engine);
+        await again.open();
+        expect(again.words()).toBe(expected);
+        expect(again.sent).toEqual([]);
+        await again.close();
+      }
+    },
+  );
+
   it("#6623: replacing a blank of the same length with Edit survives a quit on either side of the write", async () => {
     kept.set(HOME, " ");
     const engine = { took: false, text: "y" };

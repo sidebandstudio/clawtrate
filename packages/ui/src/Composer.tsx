@@ -545,12 +545,13 @@ export function keepTakenBack(
   if (secretAnswerTo(home) !== null) kept.typed = typed.text;
   else if (kept.typed !== typed.text) writeWords(home, kept.typed, { answers: null });
   const front = kept.typed.trim() ? `${kept.refused}\n\n` : kept.refused;
+  // Finish addressing it before marking the text write. A later choice belongs to the person.
+  writeDraftHandTo(home, kept.handTo);
   copy?.goesInto(home);
   writeWords(home, kept.typed.trim() ? front + kept.typed : front, {
     ...{ answers: null, message: true },
     at: { from: 0, to: front.length },
   });
-  writeDraftHandTo(home, kept.handTo);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
@@ -1462,6 +1463,7 @@ export function Composer({
       const begun = typed.text.trim() !== "" && !held;
       // A secret answer goes to no bot: no name goes in front of it.
       if (!held && back.typed !== typed.text) setText(back.typed, { answers: null });
+      setHandTo(back.handTo);
       copy?.goesInto(home);
       if (answers !== null && begun) {
         // Never into a message: that one stays kept, and is back once the answer went.
@@ -1469,7 +1471,6 @@ export function Composer({
         dictatedAt.current = { ...dictatedAt.current, start: length, end: length };
         setText(back.refused, { answers, at: { from: 0, to: length } });
       } else restoreWords(back.refused, from, answers);
-      setHandTo(back.handTo);
     },
     [restoreWords, setText, setHandTo],
   );
@@ -1633,11 +1634,12 @@ export function Composer({
         return why;
       }
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
+      // A completed write already had its recipient. Another window may have chosen one since.
+      if (!there) setHandTo(send.handTo);
       if (!there && send.text !== "") {
         goesInto(home);
         restoreSent(send.at, send.text);
       }
-      if (!there || send.into) setHandTo(send.handTo);
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
         ({

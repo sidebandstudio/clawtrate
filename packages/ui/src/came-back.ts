@@ -14,14 +14,13 @@ function splitBox(key: string, box: string) {
   const words = whole(stood);
   const there = words !== "" && `${box}\n`.startsWith(`${words}\n`) ? stood : [];
   const typed = there.length > 0 ? box.slice(words.length + 1) : box;
-  return { there, typed, words };
+  return { there, typed };
 }
 
-/** Where a return goes after earlier messages in place of a blank tail, or zero otherwise. */
+/** Where a return goes after earlier messages, ahead of any later typing. */
 export function earlierReturns(key: string, at: number, box: string): number {
-  const { there, typed, words } = splitBox(key, box);
-  if (!there.length || typed.trim() || there.some((part) => part.at > at)) return 0;
-  return words.length;
+  const { there } = splitBox(key, box);
+  return whole(there.filter((part) => part.at <= at)).length;
 }
 
 /**

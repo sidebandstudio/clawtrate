@@ -13,7 +13,7 @@ import {
 import { useSyncExternalStore } from "react";
 import { asPressed, earlierReturns } from "./came-back.ts";
 import type { HandTo } from "./hand-to.ts";
-import { keptDraft, onDropped, storage } from "./kept-drafts.ts";
+import { beforeDraftWrite, keptDraft, onDropped, storage } from "./kept-drafts.ts";
 import type { HeldQuote } from "./quotes.ts";
 
 /** What became of one, as the host says it. */
@@ -54,11 +54,13 @@ export type KeptSend = {
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
   /**
-   * Its words go back into the draft in the next write (#6623). Normally the length without
-   * trailing space. A negative length marks the end of earlier returns when this one goes
-   * after them in place of a blank tail. A boolean once the next start checked it.
+   * Its words go back into the draft in the next write (#6623). The old length without
+   * trailing space, then a boolean once checked. On disk a negative length stands
+   * for a blank tail after earlier returns (`read`).
    */
   into?: number | boolean;
+  /** Length of earlier returns before this one, even after checking an interrupted write. */
+  after?: number;
   /**
    * A new bot's first request (#6638): when its engine made that bot. Its id may be another bot's
    * by the next start, which is never given these words (`endSends`).
@@ -204,7 +206,7 @@ export function keepSend(key: string, send: KeptSend) {
     },
     /** Its words go into the draft `home` in the next write. */
     goesInto(home: string) {
-      if (!ended && !mine.dropped && kept) put(name, goingInto(keptDraft(home), send));
+      if (!ended && !mine.dropped && kept) goingInto(home, name, send);
     },
     /** Its engine answered, or its words are back in the box. */
     settled() {
@@ -238,17 +240,68 @@ export function keepSend(key: string, send: KeptSend) {
   };
 }
 
-/** Keep just one number in place of `emptied`, so a full store needn't fit another copy. */
-function goingInto(box: string, { emptied: _, ...send }: KeptSend, after = 0): KeptSend {
-  return { ...send, into: after ? -after : box.trimEnd().length };
+// A draft can change in another window before recovery. Point that window to the one
+// write it must check against the old words, even if it is about to type identical ones.
+const writingAt = (home: string) => `clawtrate.draft-writing.${home}`;
+const nextWrite = new Map<string, string>();
+function goingInto(
+  home: string,
+  name: string,
+  { emptied: _, after: _after, ...send }: KeptSend,
+  after = 0,
+) {
+  const box = keptDraft(home);
+  try {
+    checkWriting(home, name);
+    storage().setItem(writingAt(home), name);
+    nextWrite.set(home, name);
+  } catch {
+    // When storage is full the smaller marker can still fit in place of emptied.
+  }
+  const into = box.trimEnd().length;
+  if (after && into <= after) put(name, { ...send, into: -after });
+  else put(name, { ...send, into, ...(after && { after }) });
 }
-/** Whether the words of `send` got into the draft `home` before the app ended (`into`). */
-function gotInto(home: string, { into, text }: KeptSend): boolean {
+
+/** Whether the write inserted the whole message where it was going, before any later typing. */
+function gotInto(home: string, { into, text, after = 0 }: KeptSend): boolean {
   if (typeof into !== "number") return into === true;
-  const words = keptDraft(home);
-  if (into < 0) return words.startsWith(`\n${text}`, -into);
-  return words.trimEnd().length !== into && words.includes(text.trim());
+  const words = keptDraft(home).trimEnd();
+  const from = after ? after + 1 : 0;
+  if (after && words[after] !== "\n") return false;
+  if (into <= after) {
+    const line = text.trimEnd();
+    return words.slice(from) === line || words.startsWith(`${text}\n`, from);
+  }
+  const added = words.length - into;
+  return (
+    (added === text.length + 1 && words.startsWith(`${text}\n`, from)) ||
+    (added === text.length + 2 && words.startsWith(`${text}\n\n`, from))
+  );
 }
+
+function checked(home: string, send: KeptSend): KeptSend {
+  const into = !unwritten.has(send.id) && gotInto(home, send);
+  return { ...send, into };
+}
+function checkWriting(home: string, mine?: string) {
+  const key = writingAt(home);
+  const name = storage().getItem(key);
+  if (!name || name === mine || !isKeptSend(name)) return;
+  const send = read(name);
+  if (send && typeof send.into === "number" && !put(name, checked(home, send))) {
+    // Make room for the answer before this window changes the words.
+    storage().removeItem(key);
+    put(name, checked(home, send));
+    return;
+  }
+  storage().removeItem(key);
+}
+beforeDraftWrite((home) => {
+  const mine = nextWrite.get(home);
+  nextWrite.delete(home);
+  checkWriting(home, mine);
+});
 
 function put(name: string, send: KeptSend): boolean {
   try {
@@ -263,6 +316,8 @@ function put(name: string, send: KeptSend): boolean {
 function remove(name: string): void {
   try {
     storage().removeItem(name);
+    const home = name.slice(START.length, name.lastIndexOf("|"));
+    if (storage().getItem(writingAt(home)) === name) storage().removeItem(writingAt(home));
     removed();
   } catch {
     // Storage may be unavailable: then none is kept there.
@@ -284,6 +339,11 @@ function read(name: string): KeptSend | null {
   try {
     const kept = JSON.parse(storage().getItem(name) ?? "null") as KeptSend | null;
     if (typeof kept?.id !== "string" || typeof kept.text !== "string") return null;
+    // Keep the position separate so deciding whether the words arrived cannot erase it.
+    if (typeof kept.into === "number" && kept.into < 0) {
+      kept.after = -kept.into;
+      kept.into = 0;
+    }
     return {
       ...kept,
       tasks: texts(kept.tasks),
@@ -586,14 +646,11 @@ async function recoverOnce(
     const said = settle(send, became, isBehind(keys, send), (home) => {
       if (send.edit === undefined && !send.said) return;
       const box = keptDraft(home);
-      // A restart loses the order remembered by cameBack. Restore just the earlier part
-      // when the blank tail is still there, so this write can itself be interrupted.
-      if (typeof into === "number" && into < 0) {
-        const tail = box.slice(-into);
-        if (box.length === -into || (tail.startsWith("\n") && !tail.trim()))
-          asPressed(home, send.at, box.slice(0, -into));
-      }
-      put(name, goingInto(box, send, earlierReturns(home, send.at, box)));
+      // A restart loses the order remembered by cameBack. Restore just the earlier part.
+      const { after } = kept;
+      if (after && (box.length === after || box[after] === "\n"))
+        asPressed(home, send.at, box.slice(0, after));
+      goingInto(home, name, send, earlierReturns(home, send.at, box));
     });
     unwritten.delete(send.id);
     if (said === null) {
@@ -622,7 +679,8 @@ async function recoverOnce(
     let known = false;
     // Not connected, or no answer in time: asked again on the next connection, or after a pause.
     await alone(send.id, async () => {
-      known = await over(name, send);
+      const current = read(name);
+      known = !current || (await over(name, current));
     }).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
@@ -642,9 +700,7 @@ async function recoverOnce(
       await alone(send.id, () => {
         const current = read(name);
         if (!current || typeof current.into !== "number") return;
-        const into = !unwritten.has(send.id) && gotInto(keys[0]!, current);
-        saved = put(name, { ...current, into });
-        if (saved) send.into = into;
+        saved = put(name, checked(keys[0]!, current));
       });
       if (!saved) return false;
     }
