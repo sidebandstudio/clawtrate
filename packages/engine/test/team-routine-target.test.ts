@@ -599,6 +599,25 @@ it.each(["paused", "held", "unconfirmed", "missing"])(
   },
 );
 
+it("#6783: Pause pressed while the helper is gone lasts through every Undo, until the person resumes", () => {
+  const p = scheduled();
+  const due = p.get().nextRunAt;
+  const off = { enabled: false, pausedReason: "team", nextRunAt: null };
+  p.removeHelper();
+  // From a window that still shows it on.
+  expect(p.run("checkin.disable")).toMatchObject({ status: "accepted", error: null });
+  expect(p.get()).toMatchObject(off);
+  p.restart();
+  p.restoreHelper();
+  expect(p.get()).toMatchObject(off);
+  p.removeHelper();
+  p.restoreHelper();
+  expect(p.get()).toMatchObject(off);
+  expect(p.last()).toBeUndefined();
+  expect(p.run("checkin.enable").status).toBe("accepted");
+  expect(p.get()).toMatchObject({ enabled: true, pausedReason: null, nextRunAt: due });
+});
+
 it("#6783: a one-time team report due during the deletion stays off after Undo", () => {
   const p = scheduled();
   const at = p.get().nextRunAt!;
