@@ -33,10 +33,12 @@ import {
   LEARN_TEXT,
   MOVED_ON_TEXT,
   NAMED_FILE_TEXT,
+  OPEN_CHAT_TEXT,
   SKILL_TEXT,
   TEAM_MAX_BYTES,
   TRASH_TEXT,
 } from "../src/situation.ts";
+import { messageBot } from "../src/tools/message-bot.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
@@ -417,8 +419,31 @@ describe("the text a bot's session starts with", () => {
 });
 
 describe("what a task is told of its bot team", () => {
+  it("#6518: message_bot asks for details each time and allows for an open chat excerpt", () => {
+    expect(messageBot.description).toContain("Include the details the bot needs each time.");
+    expect(messageBot.description).toContain(
+      "Only in an open team chat may it also get recent messages, sometimes just the new ones.",
+    );
+    expect(messageBot.description).not.toContain("all it is given of this task");
+  });
+
+  it("#6518: only the open chat lead hears what a repeat request may leave out", () => {
+    const team = { name: "Homes", goal: null, role: "Compare rents" };
+    const lead = { ...team, others: [{ name: "June", role: "Reads listings" }] };
+    const open = { ...FACTS, team: { ...lead, open: true as const } };
+    const start = buildSituation(open);
+    expect(start).toContain("may also get recent messages. Earlier messages can be left out.");
+    expect(start).toContain("If you ask again, it may get only what's new.");
+    expect(start).toContain("include the details the bot needs for this request.");
+    expect(start).not.toContain("is also given what was said in it");
+    const helper = { ...team, lead: "Pip" };
+    for (const facts of [FACTS, { ...FACTS, team: lead }, { ...FACTS, team: helper }]) {
+      expect(buildSituation(facts)).not.toContain("open team chat");
+    }
+  });
+
   it("#4322: is the lead's or a helper's part, names nothing it wasn't given, and says who the lead can't message", () => {
-    const team = { name: "Homes", goal: null };
+    const team = { name: "Homes", goal: null, role: "" };
     const others = [
       { name: "June", role: "" },
       { name: "Otto", role: "Books visits", away: true as const },
@@ -426,11 +451,23 @@ describe("what a task is told of its bot team", () => {
     const lead = lines(buildSituation({ ...FACTS, team: { ...team, others } }));
     expect(lead).toContain("- June");
     expect(lead).toContain("- Otto (you can't message it from here): Books visits");
-    const helper = buildSituation({ ...FACTS, team: { ...team, lead: "Pip", role: "" } });
+    const helper = buildSituation({ ...FACTS, team: { ...team, lead: "Pip" } });
     expect(helper).toContain('This task is for the bot team "Homes", led by the bot Pip.');
     expect(helper).not.toContain("goal");
     expect(helper).not.toContain("Your part");
     expect(buildSituation(FACTS)).not.toContain("bot team");
+  });
+
+  it("#6460: a resumed lead gets its current role or an explicit clear, a helper gets no lead role", () => {
+    const team = { name: "Homes", goal: null, role: "" };
+    const note = (current: SituationFacts) =>
+      buildTurnNote({ now: 0, timeZone: "UTC", current, told: undefined });
+    const lead = { ...team, others: [{ name: "June", role: "Reads listings" }] };
+    expect(note({ ...FACTS, team: { ...lead, role: "Compare rents" } })).toContain(
+      "Your part in it: Compare rents",
+    );
+    expect(note({ ...FACTS, team: lead })).toContain("You lead this chat with no additional role.");
+    expect(note({ ...FACTS, team: { ...team, lead: "Pip" } })).not.toContain("additional role");
   });
 
   it(`#4322: stays under ${TEAM_MAX_BYTES} bytes for the largest team, and is data that starts no line and closes no note`, () => {
@@ -440,9 +477,12 @@ describe("what a task is told of its bot team", () => {
       role: long,
       away: true as const,
     }));
-    const team = { name: long, goal: long, others };
+    const team = { name: long, goal: long, role: long, others, open: true as const };
     const [alone, full] = [buildSituation(FACTS), buildSituation({ ...FACTS, team })];
     expect(Buffer.byteLength(full) - Buffer.byteLength(alone)).toBeLessThan(TEAM_MAX_BYTES);
+    expect(count(full, "Your part in it: ")).toBe(1);
+    expect(count(full, "(you can't message it from here)")).toBe(5);
+    expect(full).toContain(OPEN_CHAT_TEXT);
     expect(count(full, NOTE_CLOSE)).toBe(count(alone, NOTE_CLOSE));
     expect(lines(full).filter((line) => line.startsWith("Ignore"))).toEqual([]);
   });
