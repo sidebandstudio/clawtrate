@@ -52,7 +52,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, newFiles, type NamedFile } from "./put.ts";
-import { chatNoteEvents } from "../turns/chat-note.ts";
+import { type ChatApproved, chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { chatPerson, NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { carried, chatOfTurn, forRoutine, speakerColumns, turnPerson } from "../turns/speaker.ts";
@@ -741,6 +741,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
               ordinal: Number(message.payload.ordinal) + 1,
               chatOrdinal: nextOrdinal(state, parent.id),
               request: message.payload.speaker as Payload | undefined,
+              // Asked about first: nothing of the chat goes that the card didn't say.
+              ...(command.payload.chatApproved !== undefined && {
+                approved: command.payload.chatApproved as ChatApproved,
+              }),
             },
             newId,
           );

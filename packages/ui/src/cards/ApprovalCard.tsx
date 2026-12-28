@@ -39,7 +39,7 @@ import { MacBlockedCard } from "./MacBlockedCard.tsx";
 import { macAwayLine, macBlockOf } from "./mac-blocked-words.ts";
 import { MAIL_TITLES, mailLineForOthers } from "./mail-words.ts";
 import { MailCardView } from "./MailCard.tsx";
-import { MessageFiles } from "./MessageFiles.tsx";
+import { ConversationSent, MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, atStart, availableMac, engineMachine, machineName } from "../format.ts";
@@ -605,6 +605,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
           <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
+          <ConversationSent toBot={card.plugin?.toBot} />
           <SentWhole view={view} />
           {card.draft && <DraftLetter draft={card.draft} />}
           {!view.saysAll && !view.ownSetting && (
@@ -791,7 +792,10 @@ function PendingApproval({
   );
   const [whole, setWhole] = useState<WholeText | null>(null);
   // Allow needs the whole text on screen: read, and its disclosure open.
-  const [fullOpen, setFullOpen] = useState(false);
+  // A message to another bot is on screen whole from the start: the card lists all that goes.
+  const [fullOpen, setFullOpen] = useState(
+    card.plugin?.toBot !== undefined && card.plugin.detail !== null,
+  );
   const [reading, setReading] = useState<"idle" | "loading" | "failed">("idle");
   const [checking, setChecking] = useState(false);
   const alwaysButton = useRef<HTMLButtonElement>(null);
@@ -1073,6 +1077,7 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
+      <ConversationSent toBot={card.plugin?.toBot} />
       {!view.asked?.command && reasons}
       {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}

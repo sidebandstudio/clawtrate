@@ -831,6 +831,17 @@ export interface ChatGiven {
   more?: true;
 }
 
+/** How much of the chat a bot's message is sent from would go with it (`AgentRequest.toBot`). */
+export interface ChatGoing {
+  /** How many messages, the newest. */
+  messages: number;
+  /**
+   * Not all of it: earlier ones stay behind, for their size or number or as that bot was given them
+   * before, or a long one goes shortened.
+   */
+  part?: true;
+}
+
 /** Where a message stands in the exchange: when it was sent, then the order they were made in. */
 export interface ExchangePlace {
   at: number;
@@ -2406,6 +2417,12 @@ export interface AgentRequest {
    * finds them in `prompt`, or is offered no yes when they don't fit there.
    */
   files?: AskedFile[];
+  /**
+   * On the engine's card for a message to another bot: what goes with it besides its text and
+   * `files`, as it was when it asked. A yes sends nothing of the chat that isn't said here. Its
+   * `prompt` says it too, for an app from before this. None on any other card.
+   */
+  toBot?: { chat?: ChatGoing };
   /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
   answeredBy?: PersonShown;
   /**

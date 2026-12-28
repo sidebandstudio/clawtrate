@@ -8,7 +8,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { ASKED_IN_CHAT, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import type { EngineRecord } from "../src/index.ts";
 import { COMPUTERS_WORDS, notOwnersLine } from "../src/tools/computers.ts";
-import { chatNoteText, taskHistory } from "../src/turns/chat-note.ts";
+import { type ChatApproved, chatGoing, chatNoteText, taskHistory } from "../src/turns/chat-note.ts";
 import {
   HANDOFF_MAX_CHARS,
   HANDOFF_MESSAGE_CHARS,
@@ -123,10 +123,16 @@ function homes({ route = "open", people = true }: { route?: BotTeamRoute; people
     ends(run);
   };
   /** The run of `botId` that `from`'s run asks for, queued; the call waits when `waits`. */
-  const asks = (from: At, botId: string, text = "Look", waits = false): At => {
+  const asks = (
+    from: At,
+    botId: string,
+    text = "Look",
+    waits = false,
+    chatApproved?: ChatApproved,
+  ): At => {
     const { taskId, turnId } = from;
     const startedBy = { botId: from.botId, taskId, turnId, tool: "message_bot" };
-    const made = commit("task.start", { botId, text, replyBack: !waits, startedBy });
+    const made = commit("task.start", { botId, text, replyBack: !waits, startedBy, chatApproved });
     const helper = made.receipt.made[0]!;
     return { botId, taskId: helper, turnId: turns(helper)[0]!.id };
   };
@@ -723,6 +729,91 @@ describe("#4322: what a bot asked from an open chat is given", () => {
     expect(last().text).toBe(
       "Otto wasn't given what was said here: an agent's own command goes to it alone.",
     );
+  });
+
+  describe("#6674: a yes to the card for a bot's message sends what the card listed of the chat", () => {
+    /** What the card for a message from Pip's run to `botId` lists, and what a yes to it is for. */
+    const card = (e: Homes, run: At, botId: string) =>
+      e.record().view((state) => {
+        const [source, target] = [state.task(run.taskId)!, state.bot(botId)!];
+        return chatGoing(state, { source, target, turnId: run.turnId })!;
+      });
+    const yes = (e: Homes, run: At, botId: string, { approved }: { approved: ChatApproved }) =>
+      e.asks(run, botId, "Look", false, approved);
+    const texts = (note: string | undefined) => entries(note).map(([, text]) => text);
+
+    it.each([false, true])(
+      "#6674: with none listed, the line says nothing new was said only while that is so (late reply: %s)",
+      (late) => {
+        const e = homes();
+        const run = e.says(e.chat(), "First");
+        expect(texts(e.given(e.asks(run, "june")))).toEqual(["First"]);
+        const otto = e.asks(run, "otto");
+        const asked = card(e, run, "june");
+        expect(asked).toEqual({ approved: { ids: [], left: 0 } });
+        if (late) {
+          e.begin(otto.botId, otto.taskId);
+          e.answers(otto, "LATE-4410");
+        }
+        const again = yes(e, run, "june", asked);
+        expect(e.lineIn(again.taskId)!.text).toBe(
+          late
+            ? 'Nothing more of what was said in the bot team "Homes" goes with this: the card didn\'t list it.'
+            : 'Nothing new was said in the bot team "Homes" since June was last given it.',
+        );
+        expect(e.given(again)).not.toContain("LATE-4410");
+      },
+    );
+
+    it("#6674: whether the bot may be given the chat is checked again after the yes", () => {
+      const e = homes();
+      const chat = e.chat();
+      e.answers(e.says(chat, "First", SAM), "Yes");
+      const run = e.says(chat, "Second");
+      const asked = card(e, run, "june");
+      expect(asked.said).toEqual({ messages: 3 });
+      e.db.exec(`UPDATE bots SET permissions = 'full' WHERE id = 'june'`);
+      expect(e.given(yes(e, run, "june", asked))).toBeUndefined();
+      expect(e.messages(chat).at(-1)!.text).toBe(
+        "June wasn't given what was said here: June makes changes without asking, and sam wrote here.",
+      );
+    });
+
+    it("#6674: a bot that could be given it only since the card is given none, and the chat says why", () => {
+      const e = homes();
+      const chat = e.chat();
+      const run = e.says(chat, "First");
+      const closed = e.db.prepare("UPDATE bots SET closed_to_json = ? WHERE id = 'june'");
+      closed.run('["pip"]');
+      const asked = card(e, run, "june");
+      expect(asked.said).toBeUndefined();
+      closed.run("[]");
+      expect(e.given(yes(e, run, "june", asked))).toBeUndefined();
+      expect(e.messages(chat).at(-1)!.text).toBe(
+        "June wasn't given what was said here: June doesn't take messages from Pip.",
+      );
+    });
+
+    it("#6674: however much is said while the card waits, what it listed still goes, and no more", () => {
+      const e = homes();
+      const chat = e.chat();
+      const run = e.says(chat, "First");
+      const asked = card(e, run, "june");
+      const insert = e.db.prepare(
+        `INSERT INTO messages (id, task_id, role, text, status, ordinal, created_at, by_client)
+         VALUES (?, ?, 'person', ?, 'whole', ?, ?, 1)`,
+      );
+      const now = Date.UTC(2026, 11, 3);
+      for (let i = 0; i <= HANDOFF_READ_MESSAGES; i += 1)
+        insert.run(`late-${i}`, chat, `Late ${i}`, 1000 + i, now + i);
+      const helper = yes(e, run, "june", asked);
+      expect(e.lineIn(helper.taskId)!.chatGiven).toEqual({
+        ...{ kind: "team-chat-given", messages: 1, left: 0 },
+      });
+      const note = e.given(helper);
+      expect(texts(note)).toEqual(["First"]);
+      expect(note).not.toContain("left out");
+    });
   });
 
   it("#4322: a restart between the request and the run changes nothing of what is given or whose it is", () => {

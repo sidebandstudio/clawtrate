@@ -343,6 +343,8 @@ export function engineToolPrompt(
     readonly timeZone?: string;
     readonly asks?: boolean;
     readonly from?: string;
+    /** With `message_bot`: how much of the chat it is sent from goes with it; absent for none. */
+    readonly chat?: "whole" | "part";
   } = {},
 ): string {
   const kept = quoted(known.routineName);
@@ -361,7 +363,13 @@ export function engineToolPrompt(
     case "message_bot": {
       const to = named(known.botName) ?? quoted(input.bot) ?? "a bot";
       const files = Array.isArray(input.files) ? input.files.length : 0;
-      const sent = files === 0 ? "" : ` with ${files} file${files === 1 ? "" : "s"}`;
+      const goes = [
+        ...(files === 0 ? [] : [`${files} file${files === 1 ? "" : "s"}`]),
+        ...(known.chat === undefined
+          ? []
+          : [`${known.chat === "part" ? "part of " : ""}the conversation so far`]),
+      ];
+      const sent = goes.length === 0 ? "" : ` with ${goes.join(" and ")}`;
       return joined(`Message ${to}${sent}`, firstWords(input.message));
     }
     case "make_bot": {

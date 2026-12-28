@@ -171,6 +171,16 @@ function stamp(at: number, zone: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
+/** An entry's words as they are given, before they are cut to `HANDOFF_MESSAGE_CHARS`. */
+function wordsGiven({ text }: Pick<HandoffEntry, "text">, inQuotes: boolean): string {
+  const said = guardMarks(text.trim());
+  return inQuotes ? quotedLines(said) : said;
+}
+
+/** Whether an entry whose every line is quoted is given shortened. */
+export const quotedTooLong = (entry: Pick<HandoffEntry, "text">): boolean =>
+  wordsGiven(entry, true).length > HANDOFF_MESSAGE_CHARS;
+
 /** Every line of `text` after ">", whatever ends a line in it. */
 export const quotedLines = (text: string): string =>
   text === "" ? "" : `> ${text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u).join("\n> ")}`;
@@ -178,8 +188,7 @@ export const quotedLines = (text: string): string =>
 function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {
   // Cut once its lines are quoted, which lengthens it. A ">" of ours could part a mark someone wrote
   // or end one they began, so its marks are guarded on both sides of that.
-  const said = guardMarks(entry.text.trim());
-  const text = cutUnits(inQuotes ? quotedLines(said) : said, HANDOFF_MESSAGE_CHARS);
+  const text = cutUnits(wordsGiven(entry, inQuotes), HANDOFF_MESSAGE_CHARS);
   // Each name in quotation marks, as whoever sent a file chose its name.
   const names = `Files: ${entry.files.map((name) => JSON.stringify(named(name))).join(", ")}`;
   const files = entry.files.length === 0 ? [] : [inQuotes ? quotedLines(names) : names];

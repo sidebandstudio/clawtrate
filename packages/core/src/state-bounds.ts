@@ -906,6 +906,7 @@ const pluginDetail = object<PluginApprovalDetail>()({
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile),
+  toBot: json(MAX_RECORD_CHARS),
   severity: NAME,
   pluginId: NAME,
   toolName: ID,
