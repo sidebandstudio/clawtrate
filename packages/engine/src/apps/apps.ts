@@ -784,6 +784,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined) return { refused: APP_GONE };
     const version = state.appVersion(app.id, payload.n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
+    if (payload.proposalOnly === true && version.n !== app.proposed)
+      return { refused: APP_VERSION_NOT_PROPOSED };
     if (version.n === app.version) return NOTHING;
     if (version.state !== "used" && version.n !== app.proposed)
       return { refused: APP_VERSION_NOT_PROPOSED };

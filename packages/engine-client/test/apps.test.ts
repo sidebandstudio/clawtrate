@@ -234,7 +234,9 @@ describe("apps, against an engine", () => {
     const page = open(me, appId);
     await vi.waitFor(() => expect(page.reps()).toEqual([5]));
     const after = app(me, appId)!.changed;
-    await me.apply({ type: "useAppVersion", ...on(me, appId), n: 2 });
+    const accept = { type: "useAppVersion", ...on(me, appId), proposalOnly: true } as const;
+    await me.apply({ ...accept, n: 2 });
+    await expect(me.apply({ ...accept, n: 1 })).rejects.toThrow("That version isn't waiting");
     expect(await me.apply({ type: "readAppChanges", ...on(me, appId), after })).toEqual({
       reset: true,
     });
