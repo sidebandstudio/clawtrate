@@ -684,6 +684,12 @@ export interface TurnRunner {
    * program can't be started waits. Off, a run left so ends as it would have; a Stop ends it at once.
    */
   leaveEnded(on: boolean): void;
+  /**
+   * Writes now what the runs going on have shown and not written yet, and ends none of them. The
+   * engine's own close asks for it in the same step in which its record stops taking commands: by
+   * `close`, which comes after, nothing can be written.
+   */
+  save(): void;
   /** Sign-ins have changed: a turn that asks where to go runs once it can on what it was sent for. */
   lookAtHeld(): void;
   /**
@@ -4602,6 +4608,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const ends = endsLater;
       endsLater = on ? (ends ?? new Map()) : undefined;
       if (!on) for (const end of ends?.values() ?? []) end();
+    },
+    save() {
+      for (const turn of active.values()) {
+        dropEcho(turn);
+        writeUnwritten(turn);
+      }
     },
     async close() {
       closing = true;
