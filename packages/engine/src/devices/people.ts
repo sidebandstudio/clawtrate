@@ -102,6 +102,7 @@ export const PEOPLE_PROJECTORS: Record<string, Projector> = {
       String(payload.personId),
     );
     handOverMarks(db, String(payload.personId));
+    db.prepare("DELETE FROM saved_answers WHERE person_id = ?").run(String(payload.personId));
   },
 };
 

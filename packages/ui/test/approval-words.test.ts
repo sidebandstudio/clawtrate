@@ -6,7 +6,7 @@ import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import type { AgentRequest } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
-import { approvalView, questionNote } from "../src/cards/model.ts";
+import { approvalLine, approvalView, questionNote, resolvedView } from "../src/cards/model.ts";
 
 const card = (prompt: string, action?: ApprovalCard["action"]) =>
   ({
@@ -26,7 +26,7 @@ describe("F-721: the desktop's approval card on the engine", () => {
   it("leads with what the bot wants to do, the call under it in code", () => {
     const command = "rm -rf ~/Downloads/old-receipts";
     const view = approvalView(card(command, { kind: "command", command }), [], ada, "this Mac");
-    expect(view.title).toBe("Ada wants to run a command");
+    expect(view.title).toBe("Delete old-receipts, and everything inside if it's a folder?");
     expect(view.summary).toMatchObject({ lead: "", code: command, codeFull: null });
     expect(view.exact).toEqual({ label: "Command", text: command });
 
@@ -179,6 +179,87 @@ describe("#4168: an engine tool's card opens on its whole text", () => {
       label: "Cut",
       value: "Only its first 20,000 characters are shown.",
     });
+  });
+});
+
+describe("#6585: a request to delete a folder", () => {
+  const command = 'cd /srv/bots && rm -r "/srv/bots/old_seeds" && echo done';
+  const reason = "Clear away one old list";
+  const asked = (change: Partial<ApprovalCard> = {}, text = command) => {
+    const action = { kind: "command", command: text, reason, botReason: true } as const;
+    return { ...card(text, action), ...change };
+  };
+  const view = (each: ApprovalCard) => approvalView(each, [], ada, "this Mac");
+
+  it("#6585: names the folder from the command, and what the bot says of it as the bot's", () => {
+    expect(view(asked())).toMatchObject({
+      title: "Delete old_seeds, and everything inside if it's a folder?",
+      reason,
+      reasonLabel: "Ada's explanation",
+      asked: { text: command },
+      exact: { label: "Command", text: command },
+      once: true,
+    });
+    expect(view(asked()).rows).toContainEqual({ label: "Ada's explanation", value: reason });
+    expect(view(asked({}, "rm -r *.log")).title).toBe("This deletes files. Check the command.");
+    // Whose words they are isn't known of an older engine's request.
+    expect(view(card(command, { kind: "command", command, reason })).reasonLabel).toBeNull();
+  });
+
+  it("#6585: once it is over, its line names the same deletion beside how it was answered", () => {
+    const line = (each: ApprovalCard) => approvalLine(each, view(each));
+    const denied = asked({ status: "denied", declineLabel: "Don't allow" });
+    expect(line(denied)).toBe("Delete old_seeds, and everything inside if it's a folder");
+    expect(resolvedView(denied, [], ada, undefined, "this Mac")).toMatchObject({
+      tag: "Not allowed",
+      sentence: "Not allowed. Nothing was done.",
+    });
+    expect(view(denied).exact?.text).toBe(command);
+    expect(line(asked({ status: "denied" }, "cd /srv && rm -r *.log"))).toBe(
+      "Delete files: rm -r *.log",
+    );
+    // A command that isn't known to change or only read files starts at what it does.
+    expect(line(asked({ status: "allowed" }, "cd /srv/bots && df -h"))).toBe("df -h");
+  });
+});
+
+describe("#6585: a request to only read a file", () => {
+  const folder = "/srv/bots/ada";
+  const command = `cd "${folder}" && unzip -p "${folder}/Orders.xlsx" xl/worksheets/sheet1.xml`;
+  const reason = "Read the sheet in Orders.xlsx";
+  const said = { reason, botReason: true } as const;
+  const asked = (more: object, status: ApprovalCard["status"] = "pending", text = command) => ({
+    ...card(text, { kind: "command", command: text, ...more }),
+    status,
+  });
+  const view = (each: ApprovalCard) => approvalView(each, [], ada, "this Mac");
+  const line = (each: ApprovalCard) => approvalLine(each, view(each));
+
+  it("#6585: is called what the bot says of it once, over the whole command", () => {
+    const waits = view(asked({ ...said, folder }));
+    expect(waits).toMatchObject({ title: reason, reason: null, asked: { text: command } });
+    expect(waits.exact?.text).toBe(command);
+    expect(waits.rows).toContainEqual({ label: "Ada's explanation", value: reason });
+    expect(line(asked({ ...said, folder }, "denied"))).toBe(reason);
+  });
+
+  it("#6585: with no words from the bot, names the program and the file", () => {
+    expect(view(asked({ folder })).title).toBe("Run unzip Orders.xlsx?");
+    expect(line(asked({ folder }, "allowed"))).toBe("unzip Orders.xlsx");
+    // Kept by an older engine, which didn't say what the bot's folder is.
+    const older = asked({ reason }, "denied");
+    expect(line(older)).toBe(`unzip ${folder}/Orders.xlsx`);
+    expect(view(older).exact?.text).toBe(command);
+  });
+
+  it("#6585: names a change or another folder's file over the bot's words, which stay its own", () => {
+    for (const [text, title] of [
+      [`${command} && rm Orders.xlsx`, "Delete Orders.xlsx, and run more commands?"],
+      ["cat /etc/hosts", "Run cat /etc/hosts?"],
+    ] as const)
+      expect(view(asked({ ...said, folder }, "pending", text))).toMatchObject({
+        ...{ title, reason, reasonLabel: "Ada's explanation" },
+      });
   });
 });
 

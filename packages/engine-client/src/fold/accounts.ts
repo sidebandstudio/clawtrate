@@ -171,6 +171,7 @@ function accountOf(
           ...(subscription.lastSignInId == null
             ? {}
             : { ownLastSignInId: subscription.lastSignInId }),
+          ...(subscription.lookedAt === undefined ? {} : { ownLookedAt: subscription.lookedAt }),
         }
       : {}),
     subscription: subscription.id,

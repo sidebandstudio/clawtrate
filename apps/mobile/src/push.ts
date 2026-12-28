@@ -17,10 +17,13 @@
 // launch, so the sender keeps it, and a computer it can't reach then still holds a live one. A
 // computer removed without hearing it would keep sending to it, so the phone then moves to a new
 // address, which the computers left are given. The Keychain refuses the address while the phone is
-// locked: nothing registers then, and the app coming to the front tries again.
+// locked: nothing registers then, and the app coming to the front tries again. An engine whose
+// welcome says `pushBotCode` is asked to name the bot by a code only this phone can match (#6376),
+// so the names go under each bot's code from this key, and under its id for an older engine.
 
 import { createStore, QUIET_HOURS_DEFAULT, type QuietHours, type Store } from "@clawtrate/core";
 import { EngineRefusal, type EngineClient } from "@clawtrate/engine-client";
+import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from "expo-crypto";
 import { viewerZone } from "../../../packages/ui/src/routines/schedule.ts";
 import type { Permission, PushHost } from "./host/push.ts";
 import type { ReadsStore } from "./reads.ts";
@@ -44,6 +47,20 @@ export type PushChoices = {
 };
 
 const NONE_OFF: PushChoices = { offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT };
+
+/** The bot's code in a notification, as the engine's `botCodeOf` makes it from the key's `auth`. */
+const botCodeOf = async (auth: string, engineId: string, botId: string) =>
+  (
+    await digestStringAsync(
+      CryptoDigestAlgorithm.SHA256,
+      ["clawtrate-bot-code-1", auth, engineId, botId].join(":"),
+      { encoding: CryptoEncoding.BASE64 },
+    )
+  )
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    // Base64url: the padding falls past the 22 characters kept.
+    .slice(0, 22);
 
 export type Push = {
   /** The engine let this phone in again: it hears what iOS says now. */
@@ -145,7 +162,7 @@ export function createPush(
       const registered = await addressNow();
       const key = briefs && words.get() ? await briefs.key() : null;
       const { offKinds, off, quiet } = choices.get();
-      const kinds = engine.store.get().connection.pushKinds;
+      const { pushKinds: kinds, pushBotCode } = engine.store.get().connection;
       // Turned off while registering: the clear that followed stands, and so does the address
       // without its key.
       if (permission.get() === "granted") {
@@ -156,6 +173,7 @@ export function createPush(
           ...(offKinds.length > 0 && kinds && { offKinds }),
           ...(off.length > 0 && { off }),
           ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
+          ...(pushBotCode && { botCode: true }),
         });
         // Written once an engine took the key: a computer let go of takes nothing.
         writeNames();
@@ -192,11 +210,20 @@ export function createPush(
     const engineId = connection.gatewayId;
     if (forgotten || !briefs || !words.get() || !engineId) return;
     if (named[0] === bots && named[1] === engineId) return;
-    named = [bots, engineId];
-    const names = Object.fromEntries(bots.map(({ id, name }) => [id, name]));
-    // A failure is tried again at the next change.
-    void briefs
-      .names(engineId, JSON.stringify({ engineId, names }))
+    const mine: typeof named = (named = [bots, engineId]);
+    void (async () => {
+      const { auth } = await briefs.key();
+      const names: Record<string, string> = {};
+      for (const { id, name } of bots) {
+        names[id] = name;
+        names[await botCodeOf(auth, engineId, id)] = name;
+      }
+      // Switched off, or on again with a new key, meanwhile: these codes are the old key's. A
+      // computer let go of meanwhile takes nothing.
+      if (named === mine && !forgotten)
+        await briefs.names(engineId, JSON.stringify({ engineId, names }));
+    })()
+      // A failure is tried again at the next change.
       .catch(() => (named = [null, null]));
   };
   engine.store.subscribe(writeNames);

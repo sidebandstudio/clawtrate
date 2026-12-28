@@ -17,7 +17,7 @@ import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
-import type { ApprovalCard } from "./approvals.ts";
+import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
@@ -115,6 +115,8 @@ export type ConnectionState = {
    */
   canOperate: boolean;
   replyQuotes?: boolean;
+  /** An away sign-in can be stopped by the attempt its starter named. */
+  signInAttempts?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
   /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
@@ -141,6 +143,8 @@ export type ConnectionState = {
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
   macAccessOnly?: boolean;
+  /** The engine says which tasks have a yes of their own to its Mac, and can end one's. */
+  macTaskAccess?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
@@ -214,6 +218,11 @@ export type ConnectionState = {
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
    */
   queueSends?: boolean;
+  /**
+   * The engine can hold a message sent again to the plan and computer its failed run had (its
+   * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
+   */
+  sendsAsRun?: boolean;
   /**
    * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
    * connection that may operate. False on a gateway and on an engine from before: "@" only names a
@@ -312,6 +321,8 @@ export type ConnectionState = {
   tunnel?: TunnelState;
   /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
   ownersDevice?: true;
+  /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
+  savedAnswers?: number;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
@@ -326,6 +337,8 @@ export type ConnectionState = {
    * changes nothing else. `canManage` is false with it.
    */
   onlyReads?: true;
+  /** An older engine counts a chat held out of sight as read. The window marks new replies there. */
+  needsUnreadMark?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -705,6 +718,8 @@ export type TaskAskingAction = {
   macLevel?: "view";
   /** The bot asks for control of the Mac it may only look at (`ApprovalAction.macControl`). */
   macControl?: "asked" | "given";
+  /** The bot waits for a Mac it couldn't start using (`ApprovalAction.macBlocked`). */
+  macBlocked?: NonNullable<ApprovalAction["macBlocked"]>;
   command?: string;
   paths?: string[];
   tool?: string;
@@ -730,6 +745,8 @@ export type TaskAsking = {
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */
   inWords?: true;
+  /** What a command changes or only reads (`commandTitle`), read from all of it. */
+  title?: string;
 };
 
 export type Task = {
@@ -784,6 +801,10 @@ export type Task = {
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
    */
   unreadMarker?: number | null;
+  /** The last event this viewer saw for the task, before sending its read. */
+  readThrough?: number;
+  /** The last reply can grow without changing the time it was first shown. */
+  replyInProgress?: true;
   /**
    * The reasoning effort the task asks for (`thinkingLevel` on its session
    * row), as the gateway names it. Absent when the task records none.
@@ -1338,6 +1359,8 @@ export type TranscriptItem = {
    * marked them.
    */
   progress?: true;
+  /** For a reply with a run, Save answer must still wait for the run to finish. */
+  answerToSave?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
@@ -1467,6 +1490,8 @@ export type AnsweredQuestion = {
   /** The question card's id (`QuestionCard.id`). */
   id: string;
   question: string;
+  /** Only when the engine identified one final reply to this answer. */
+  replyId?: string;
 };
 
 /**
@@ -1514,6 +1539,12 @@ export type EngineAgent = {
    */
   signInCommand?: string;
   installing: boolean;
+  /** What an install does now, while the engine knows it. */
+  installStep?: InstallStep;
+  /** The size of its download, in the installer's own words, when it gives one. */
+  installSize?: string;
+  /** It has gone on for half a minute. */
+  installSlow?: true;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
@@ -1715,6 +1746,12 @@ export type ImportResult = {
 /** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
 export type ImportLeftItem = { code: string; where: string; count?: number };
 
+/**
+ * A step of an install: the engine fetches its maker's installer, that downloads the program and
+ * puts it in place, and the engine looks whether it is there.
+ */
+export type InstallStep = "fetch" | "download" | "place" | "check";
+
 /** How `installAgent` or `updateAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
   | { result: "already" | "installed" }
@@ -1729,6 +1766,8 @@ export type AgentInstallEnd =
         | "not-supported"
         | "download-failed"
         | "cannot-start";
+      /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
+      during?: InstallStep;
     };
 
 /** The longest question `askAgent` takes, as the engine bounds it. */
@@ -3071,6 +3110,8 @@ export interface TaskServiceWait {
   service: ChatServiceName;
   /** What the place is called there; null when it has no name to say. */
   place: string | null;
+  /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
+  workspace?: string;
   /** When the message got here. */
   at: number;
 }

@@ -1,0 +1,245 @@
+// A message sent again only as its failed run ran (`message.send`'s `asRun`): on that run's
+// subscription and computer, or not at all. Each command is committed as the server, the runner or
+// the worker commits it, so a bot can move at any moment of it. Names are made up.
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent } from "@clawtrate/agents";
+import { expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createTurnRunner, Live } from "../src/index.ts";
+import type { TurnRunnerOptions } from "../src/turns/runner.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { manualClock } from "./socket.ts";
+
+const CHANGED =
+  "This bot's setup changed since that run, so it wasn't tried again. Send your message again to run it now.";
+
+/** Ada, on the subscription `plan`, with a chat whose message failed for want of its sign-in. */
+function signedOut(on: "work" | "codex" | "there" = "work") {
+  const path = recordPath();
+  let record = testRecord(path, { newId: randomUUID });
+  onTestFinished(() => record.close());
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  db.prepare(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+     VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
+  ).run();
+  let now = 1000;
+  const commit = (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: randomUUID(), kind, payload, at: ++now });
+  const ok = (kind: string, payload: Record<string, unknown>) => {
+    const result = commit(kind, payload);
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const folder = tempDir("as-it-ran-");
+  const home = join(folder, "Work");
+  mkdirSync(home);
+  const work = String(
+    ok("subscription.add", { agent: "codex", name: "Work", home }).receipt.made[0],
+  );
+  const plan = on === "work" ? work : "codex";
+  if (plan === work) ok("bot.update", { botId: "ada", subscription: work });
+  const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+  /** As the server commits a move to another computer once it found it ready. */
+  const relocate = () =>
+    ok("bot.relocate", { botId: "ada", worksOn: "machine-1", subscription: "codex", there });
+  const here = { ready: ["codex"] };
+  const back = () =>
+    ok("bot.relocate", { botId: "ada", worksOn: null, subscription: "codex", there: here });
+  if (on === "there") relocate();
+  const failed = () => {
+    const taskId = String(ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    ok("message.send", { taskId, text: "Read the note" });
+    const { id: turnId } = record.snapshot(taskId).turns[0]!;
+    ok("turn.begin", { turnId, subscriptionId: plan });
+    const why = { failureKind: "not-signed-in", failureMessage: "Not signed in." };
+    ok("turn.end", { turnId, status: "failed", ...why });
+    return { taskId, turnId };
+  };
+  const { taskId, turnId } = failed();
+  const again = (more: Record<string, unknown> = {}) =>
+    commit("message.send", { taskId, text: "Read the note", asRun: turnId, ...more });
+  const counts = (of = taskId) => {
+    const { messages, turns } = record.snapshot(of);
+    return [messages.filter(({ role }) => role === "person").length, turns.length];
+  };
+  const kept = () => db.prepare("SELECT key FROM meta WHERE key LIKE 'held-turn:%'").all().length;
+  const restart = () => {
+    record.close();
+    record = testRecord(path, { newId: randomUUID });
+  };
+  /** Runs what waits, as the engine does; gives what the agent was started on, here or there. */
+  const run = async () => {
+    const agent = new ScriptedAgent({ turns: [[], [], []], capabilities: { canSteer: true } });
+    const clock = manualClock();
+    clock.advance(1_000_000);
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["codex", agent]]),
+      resolveBot: async () => {
+        const subscription = record.view((state) => state.bot("ada"))!.subscription;
+        const named = subscription === work && { home };
+        return { folder, agent: "codex", instructions: "Be brief.", subscription, ...named };
+      },
+      live: new Live(),
+      clock,
+      // The other computer is linked, and runs the same agent.
+      machines: {
+        linked: () => true,
+        dropped: () => false,
+        cut: () => false,
+        sendsFiles: () => false,
+        adapter: () => agent,
+        models: () => null,
+      } as unknown as NonNullable<TurnRunnerOptions["machines"]>,
+    });
+    onTestFinished(() => runner.close());
+    await record.startWorker({ handlers: runner.handlers, now: clock.now }).drain();
+    return agent.started.map(({ text }) => text);
+  };
+  const last = () => record.snapshot(taskId).turns.at(-1)!;
+  return {
+    ...{
+      work,
+      taskId,
+      turnId,
+      commit,
+      ok,
+      failed,
+      again,
+      relocate,
+      back,
+      counts,
+      kept,
+      restart,
+      run,
+      last,
+    },
+  };
+}
+
+it("#6507: a run tried again as it ran makes one message and one turn, which runs once on its plan", async () => {
+  const e = signedOut();
+  expect(e.again().receipt.status).toBe("accepted");
+  expect(e.counts()).toEqual([2, 2]);
+  expect(e.last().status).toBe("queued");
+  expect(await e.run()).toEqual(["Read the note"]);
+  expect(e.last()).toMatchObject({ status: "finished", subscriptionId: e.work });
+  expect(e.kept()).toBe(0);
+});
+
+it.each(["work", "codex"] as const)(
+  "#6507: once its bot works on another computer, a run on %s tried again makes no message and no turn, and the refusal names no computer",
+  async (plan) => {
+    const e = signedOut(plan);
+    e.relocate();
+    for (const more of [{}, { pastWeekLimit: true }, { queue: true }]) {
+      const { receipt, events } = e.again(more);
+      expect([receipt.status, receipt.error, events]).toEqual(["refused", CHANGED, []]);
+    }
+    expect(e.counts()).toEqual([1, 1]);
+    expect(await e.run()).toEqual([]);
+  },
+);
+
+it("#6507: on another plan, as another chat's run, or as one that didn't fail or isn't there, nothing is sent", () => {
+  const e = signedOut();
+  const other = e.failed();
+  expect(e.again({ asRun: other.turnId }).receipt.error).toBe(CHANGED);
+  for (const asRun of ["gone", 7, null]) expect(e.again({ asRun }).receipt.error).toBe(CHANGED);
+  const going = String(
+    e.ok("message.send", { taskId: other.taskId, text: "Go on" }).events[0]?.payload.startsTurn,
+  );
+  const asGoing = { taskId: other.taskId, asRun: going };
+  expect(e.again(asGoing).receipt.error).toBe(CHANGED);
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  expect(e.again().receipt.error).toBe(CHANGED);
+  expect(e.counts()).toEqual([1, 1]);
+  expect(e.counts(other.taskId)).toEqual([2, 2]);
+});
+
+it("#6507: beside a run that takes messages, it waits for a turn of its own and Send now can't put it in that run", () => {
+  const e = signedOut();
+  e.ok("message.send", { taskId: e.taskId, text: "Something else" });
+  e.ok("turn.begin", { turnId: e.last().id, subscriptionId: e.work, canSteer: true });
+  const sent = e.again();
+  const { messageId, status } = sent.events.find(({ kind }) => kind === "message.sent")!.payload;
+  expect(status).toBeUndefined();
+  expect(e.last()).toMatchObject({ status: "queued", messageId });
+  expect(e.commit("queued.send-now", { messageId }).receipt.error).toBe(
+    "The running turn can't take a message now. This one waits for it.",
+  );
+  // Taken away, or its chat deleted, nothing of the hold is left.
+  e.ok("queued.cancel", { messageId });
+  expect(e.kept()).toBe(0);
+  e.again();
+  expect(e.kept()).toBe(1);
+  e.ok("task.delete", { taskId: e.taskId });
+  expect(e.kept()).toBe(0);
+});
+
+it.each([
+  ["while it waits", false, "relocate"],
+  ["while it waits, on another plan here", false, "plan"],
+  ["after it was put back to wait", true, "relocate"],
+  ["after it was put back to wait, on another plan here", true, "plan"],
+] as const)(
+  "#6507: a bot moved %s starts nothing, and the message says why",
+  async (_, putBack, how) => {
+    const e = signedOut();
+    expect(e.again().receipt.status).toBe("accepted");
+    if (putBack) {
+      e.ok("turn.begin", { turnId: e.last().id, subscriptionId: e.work });
+      e.ok("turn.requeue", { turnId: e.last().id });
+      expect(e.last().status).toBe("queued");
+    }
+    if (how === "relocate") e.relocate();
+    else e.ok("bot.update", { botId: "ada", subscription: "codex" });
+    e.restart();
+    expect(await e.run()).toEqual([]);
+    expect(e.last()).toMatchObject({ status: "failed", failureMessage: CHANGED });
+    expect(e.counts()).toEqual([2, 2]);
+    expect(e.kept()).toBe(0);
+  },
+);
+
+it("#6507: any other message still runs on what its bot runs on as it starts, also once put back", async () => {
+  const e = signedOut();
+  e.ok("message.send", { taskId: e.taskId, text: "Read the note" });
+  e.ok("turn.begin", { turnId: e.last().id, subscriptionId: e.work });
+  e.ok("turn.requeue", { turnId: e.last().id });
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  expect(await e.run()).toEqual(["Read the note"]);
+  expect(e.last()).toMatchObject({ status: "finished", subscriptionId: "codex" });
+});
+
+it("#6507: a default's run tried again starts nothing once its bot is on another computer's default, of the same name", async () => {
+  const e = signedOut("codex");
+  expect(e.again().receipt.status).toBe("accepted");
+  e.relocate();
+  expect(await e.run()).toEqual([]);
+  expect(e.last()).toMatchObject({ status: "failed", failureMessage: CHANGED });
+  expect(e.counts()).toEqual([2, 2]);
+  expect(e.kept()).toBe(0);
+});
+
+it.each([
+  ["runs once there while its bot stays", false],
+  ["starts nothing once its bot is back here", true],
+] as const)("#6507: a run on another computer tried again %s", async (_, moved) => {
+  const e = signedOut("there");
+  expect(e.again().receipt.status).toBe("accepted");
+  if (moved) e.back();
+  expect(await e.run()).toEqual(moved ? [] : ["Read the note"]);
+  expect(e.last()).toMatchObject({
+    worksOn: "machine-1",
+    ...(moved ? { status: "failed", failureMessage: CHANGED } : { status: "finished" }),
+  });
+  expect(e.counts()).toEqual([2, 2]);
+  expect(e.kept()).toBe(0);
+  if (moved) expect(e.again().receipt.error).toBe(CHANGED);
+});

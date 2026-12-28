@@ -1,0 +1,102 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 10 B. Open in the Work pane.": trail-photos.zip ZIP archive · 10 B
+    - button "Save trail-photos.zip": Save
+    - status
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Put the whole field guide in one PDF.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here is the guide, all forty pages.
+    - button "lake-and-ridge-field-guide.pdf, PDF, 98 KB. Open in the Work pane.": lake-and-ridge-field-guide.pdf PDF · 98 KB
+    - button "Save lake-and-ridge-field-guide.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "loop-sketch.pdf, PDF, 84 B. Open in the Work pane.": loop-sketch.pdf PDF · 84 B
+    - button "Save loop-sketch.pdf": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "loop-sketch.pdf" [level=3]
+    - button "About loop-sketch.pdf"
+    - button "Save loop-sketch.pdf"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 7 of 7
+    - button "Next file" [disabled]
+    - term: Name
+    - definition: loop-sketch.pdf
+    - term: Type
+    - definition: PDF
+    - term: Size
+    - definition: 84 B
+    - term: Sent
+    - definition: Today 5:22 PM
+    - paragraph: This PDF can't be shown here. Save it to try in another app, or ask for another copy.
+    - paragraph:
+      - button "Save"
+  - status
+- status

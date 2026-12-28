@@ -6,6 +6,7 @@
 import {
   gatewayStamp,
   type ConnectionState,
+  type MemoryCut,
   type MemoryEntry,
   type MemoryFile,
   type MemoryItems,
@@ -15,6 +16,7 @@ import {
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -36,12 +38,26 @@ import {
   readsToHere,
   remembersGroup,
   THIS_CONVERSATION,
+  TOO_LARGE_TO_FORGET,
   tooLongLine,
   type MemoryNames,
 } from "./memory-groups.ts";
 
-/** An edit keeps the item it began from: listed again without it, its form stays with the text. */
-type Draft = { item: MemoryEntry; text: string } | { scope: "personal" | "bot"; text: string };
+/**
+ * An edit keeps the item it began from, in the version of its file it was listed in: listed again
+ * without it, its form stays with the text. `source` is the item as its file held it, which the text
+ * began as (#6382): null once the draft was put away, and missing in one an older app kept, whose
+ * text began as the plain words on the page. That one can be copied, not saved.
+ */
+type Edit = { item: MemoryEntry; text: string; source?: string | null };
+type Draft = Edit | { scope: "personal" | "bot"; text: string };
+const canSave = (draft: Draft) =>
+  "scope" in draft || (draft.source !== undefined && draft.item.revision !== undefined);
+
+/** Whether both are one item in one version of its file. */
+const sameItem = (a: MemoryEntry, b: MemoryEntry) => a.id === b.id && a.revision === b.revision;
+/** Two items that read the same share an id. */
+const keyOf = (item: MemoryEntry) => item.revision ?? item.id;
 
 const isItem = (value: unknown): value is MemoryEntry => {
   const item = value as Partial<MemoryEntry> | null | undefined;
@@ -53,12 +69,19 @@ const isItem = (value: unknown): value is MemoryEntry => {
 const MEMORY_DRAFT: DraftKind<Draft | null> = {
   page: "memory",
   blank: null,
-  typed: (draft) => draft !== null && draft.text !== ("item" in draft ? draft.item.text : ""),
-  parse: ({ item, scope, text }) =>
+  typed: (draft) => draft !== null && draft.text !== ("item" in draft ? draft.source : ""),
+  // The person's words alone, and what they are for: the source is read again from its file.
+  stored: (draft) =>
+    draft === null || !("item" in draft) || draft.source === undefined
+      ? draft
+      : draft.text === draft.source
+        ? null
+        : { ...draft, source: null },
+  parse: ({ item, scope, text, source }) =>
     typeof text !== "string"
       ? null
       : isItem(item)
-        ? { item, text }
+        ? { item, text, ...(source === null ? { source } : {}) }
         : scope === "personal" || scope === "bot"
           ? { scope, text }
           : null,
@@ -68,8 +91,19 @@ export const ABOUT_YOU_DRAFT: DraftKind<Draft | null> = { ...MEMORY_DRAFT, page:
 const isAboutYou = (draft: Draft) =>
   ("item" in draft ? draft.item.scope : draft.scope) === "personal";
 
+/** Why something was refused comes into view, also under the last note one sees. */
+const intoView = (line: HTMLElement | null) => line?.scrollIntoView?.({ block: "nearest" });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** What the engine's client says of a write refused because its file changed. */
+const FILE_CHANGED = "This file changed since it was read.";
+/** Over a forgotten item's words, when `whose` file changed before Undo. */
+const notPutBack = (whose: string) =>
+  `${whose} changed in the meantime, so this note wasn't put back. You can still copy it.`;
 /** An item as a notice names it: its first words. */
+
+/** An engine from before edits by the item's source (#6382) lists none it can change safely. */
+const engineTooOld = (connection: ConnectionState) =>
+  `Update Clawtrate on ${machineName(connection)} to make this change.`;
 
 /**
  * The engine's items of a bot's memory, or of the person's profile alone (`botId` null), and what a
@@ -110,6 +144,17 @@ export function useMemoryItems({
   const setDraft = (next: Draft) => slotOf(next)(() => next);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Why an item's editor couldn't open. Its source is read for it first, and an answer counts only
+  // while `asked` is still its own.
+  const [unopened, setUnopened] = useState<{ item: MemoryEntry; error: string } | null>(null);
+  const asked = useRef<object | null>(null);
+  const openNone = () => {
+    asked.current = null;
+    setUnopened(null);
+  };
+  // A forgotten item that Undo couldn't put back, and why: its words stay to copy until dismissed.
+  const [lost, setLost] = useState<{ text: string; error: string } | null>(null);
+  const { copied, copy } = useCopied();
   const [revision, setRevision] = useState(0);
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
@@ -124,7 +169,20 @@ export function useMemoryItems({
   };
 
   const editing = draft && slotOf(draft);
-  useEffect(() => editor.current?.focus(), [editing]);
+  useEffect(() => {
+    editor.current?.focus();
+    // Its buttons too, as it opens at the edge of what one sees.
+    intoView(editor.current?.form ?? null);
+  }, [editing]);
+  // Listed again without its item, the form stands anew at the list's head: it keeps the keyboard.
+  const moved =
+    draft !== null &&
+    "item" in draft &&
+    items !== null &&
+    !items.some((item) => sameItem(item, draft.item));
+  useEffect(() => {
+    if (moved && document.activeElement === document.body) editor.current?.focus();
+  }, [moved]);
   // Saved or cancelled, the form takes the keyboard with it: back to the button at the title, which
   // couldn't be pressed meanwhile.
   const titleButton = useRef<HTMLButtonElement>(null);
@@ -161,10 +219,17 @@ export function useMemoryItems({
     );
     return () => {
       active = false;
+      // What was asked about this list is of no use to the next.
+      asked.current = null;
     };
   }, [bridge, botId, online, revision, visible, connection.connectedAt, missingFolder, onList]);
 
-  async function write(run: () => Promise<void>, said: string): Promise<boolean> {
+  /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
+  async function write(
+    run: () => Promise<void>,
+    said: string,
+    failed: (error: string) => void = setActionError,
+  ): Promise<boolean> {
     setBusy(true);
     setActionError(null);
     try {
@@ -172,7 +237,7 @@ export function useMemoryItems({
       announce(said);
       return true;
     } catch (error) {
-      setActionError(errorText(error));
+      failed(errorText(error));
       return false;
     } finally {
       setBusy(false);
@@ -180,47 +245,112 @@ export function useMemoryItems({
     }
   }
 
-  const add = (scope: MemoryScope, text: string, taskId?: string): Promise<void> =>
+  /** `typed`: just as the person typed it, or refused (#6451). */
+  const add = (
+    scope: MemoryScope,
+    text: string,
+    taskId?: string,
+    typed: { typed?: true } = {},
+  ): Promise<void> =>
     botId === null
-      ? bridge.invoke({ type: "addProfileItem", text, stamp: gatewayStamp(connection) })
+      ? bridge.invoke({ type: "addProfileItem", text, ...typed, stamp: gatewayStamp(connection) })
       : bridge.invoke({
           type: "addMemoryItem",
           botId,
           scope,
           ...(taskId === undefined ? {} : { taskId }),
           text,
-          stamp: gatewayStamp(connection),
-        });
-  const change = (id: string, text: string | null): Promise<void> =>
-    botId === null
-      ? bridge.invoke({ type: "changeProfileItem", id, text, stamp: gatewayStamp(connection) })
-      : bridge.invoke({
-          type: "changeMemoryItem",
-          botId,
-          id,
-          text,
+          ...typed,
           stamp: gatewayStamp(connection),
         });
 
+  /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
+  async function edit(item: MemoryEntry) {
+    setActionError(null);
+    openNone();
+    const { id, revision } = item;
+    if (revision === undefined) {
+      setUnopened({ item, error: engineTooOld(connection) });
+      return;
+    }
+    const mine = (asked.current = {});
+    try {
+      const { text } = await bridge.invoke({
+        type: "readMemoryItemSource",
+        botId,
+        id,
+        revision,
+        stamp: gatewayStamp(connection),
+      });
+      if (asked.current !== mine) return;
+      // As a text field gives it back.
+      const source = text.replace(/\r\n?/g, "\n");
+      setDraft({ item, source, text: source });
+    } catch (error) {
+      if (asked.current !== mine) return;
+      setUnopened({ item, error: errorText(error) });
+      // Its file may have changed since: the next press is on the list as it is now.
+      setRevision((value) => value + 1);
+    }
+  }
+
   async function save(current: Draft) {
-    const text = current.text.trim();
-    const done = await write(
-      () => ("item" in current ? change(current.item.id, text) : add(current.scope, text)),
-      "Memory saved",
-    );
-    if (done) slotOf(current)((was) => (was === current ? null : was));
+    const close = () => slotOf(current)((was) => (was === current ? null : was));
+    if ("item" in current && current.text === current.source) {
+      setActionError(null);
+      close();
+      return;
+    }
+    const done = await write(async () => {
+      if ("scope" in current) return add(current.scope, current.text, undefined, { typed: true });
+      const { item, text } = current;
+      const { id, revision } = item;
+      if (revision === undefined) throw new Error(engineTooOld(connection));
+      const stamp = gatewayStamp(connection);
+      await bridge.invoke({ type: "editMemoryItemSource", botId, id, revision, text, stamp });
+    }, "Memory saved");
+    if (done) close();
+    else editor.current?.focus();
   }
 
   async function forget(item: MemoryEntry) {
-    if (!(await write(() => change(item.id, null), "Memory forgotten"))) return;
+    openNone();
+    const { id, revision } = item;
+    const stamp = gatewayStamp(connection);
+    let cut: MemoryCut | undefined;
+    const done = await write(async () => {
+      if (revision !== undefined) {
+        cut = await bridge.invoke({ type: "removeMemoryItem", botId, id, revision, stamp });
+        return;
+      }
+      // An engine from before goes by the id alone, and Undo there adds the words again.
+      const removal = { id, text: null, stamp };
+      await (botId === null
+        ? bridge.invoke({ type: "changeProfileItem", ...removal })
+        : bridge.invoke({ type: "changeMemoryItem", botId, ...removal }));
+    }, "Memory forgotten");
+    if (!done) return;
+    const putBack = () =>
+      cut
+        ? bridge.invoke({ type: "putMemoryItemBack", botId, ...cut, stamp })
+        : add(item.scope, item.text, item.taskId);
+    const whose =
+      item.scope === "personal" || botId === null
+        ? "Your profile"
+        : `${names.bot(botId) ?? "The bot"}'s memory`;
+    // Its words without the list mark, as an editor has them.
+    const words = cut ? cut.text.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "") : item.text;
     notices.tell({
       tone: "info",
       text: forgotLine(item.text),
       action: {
         label: "Undo",
         undo: true,
-        // Put back as the person's: the engine keeps no source for a removed item.
-        onSelect: () => void write(() => add(item.scope, item.text, item.taskId), "Memory saved"),
+        // The very text goes back where it was, with who saved it and when (#6390).
+        onSelect: () =>
+          void write(putBack, "Memory saved", (error) =>
+            setLost({ text: words, error: error === FILE_CHANGED ? notPutBack(whose) : error }),
+          ),
       },
     });
   }
@@ -231,7 +361,7 @@ export function useMemoryItems({
       data-keeps-words=""
       onSubmit={(event) => {
         event.preventDefault();
-        if (!locked && current.text.trim()) void save(current);
+        if (!locked && canSave(current) && current.text.trim()) void save(current);
       }}
     >
       <label>
@@ -239,16 +369,19 @@ export function useMemoryItems({
         <textarea
           className="input"
           ref={editor}
-          readOnly={locked}
+          readOnly={locked || !canSave(current)}
           required
           rows={3}
           value={current.text}
           onChange={(event) => setDraft({ ...current, text: event.target.value })}
         />
       </label>
-      {changed && <p role="status">{changedLine}</p>}
+      {(changed || !canSave(current)) && (
+        <p role="status">{changed ? changedLine : engineTooOld(connection)}</p>
+      )}
       {actionError && <p role="alert">{actionError}</p>}
-      <div className="b-actions">
+      {/* With why it wasn't saved, which stands right over them. */}
+      <div className="b-actions" ref={actionError ? intoView : undefined}>
         <button
           type="button"
           className="button"
@@ -264,7 +397,7 @@ export function useMemoryItems({
           type="submit"
           className="button"
           data-variant="primary"
-          disabled={locked || !current.text.trim()}
+          disabled={locked || !canSave(current) || !current.text.trim()}
         >
           Save memory
         </button>
@@ -272,13 +405,23 @@ export function useMemoryItems({
     </form>
   );
 
+  // Where that is said: by the item, also once it is listed again, or else under the list.
+  const unopenedAt =
+    unopened &&
+    (items?.find((item) => sameItem(item, unopened.item)) ??
+      items?.find((item) => item.id === unopened.item.id));
   const row = (item: MemoryEntry) =>
-    draft && "item" in draft && draft.item.id === item.id ? (
-      <li key={item.id}>{form(draft)}</li>
+    draft && "item" in draft && sameItem(draft.item, item) ? (
+      <li key={keyOf(item)}>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
     ) : (
-      <li className="b-note memory-item" key={item.id}>
+      <li className="b-note memory-item" key={keyOf(item)}>
         <MemoryText text={item.text} />
         <small>{memorySourceLine(item, names)}</small>
+        {canEdit && !item.cantChange && item.tooLarge && (
+          <small>
+            {TOO_LARGE_TO_FORGET} <code>{item.file}</code>
+          </small>
+        )}
         {canEdit && !item.cantChange && (
           <div className="b-actions">
             <button
@@ -286,23 +429,27 @@ export function useMemoryItems({
               className="button"
               data-size="sm"
               disabled={locked || draft !== null}
-              onClick={() => {
-                setActionError(null);
-                setDraft({ item, text: item.text });
-              }}
+              onClick={() => void edit(item)}
             >
               Edit
             </button>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              disabled={locked || draft !== null}
-              onClick={() => void forget(item)}
-            >
-              Forget
-            </button>
+            {!item.tooLarge && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={locked || draft !== null}
+                onClick={() => void forget(item)}
+              >
+                Forget
+              </button>
+            )}
           </div>
+        )}
+        {unopened && unopenedAt === item && (
+          <p role="alert" ref={intoView}>
+            {unopened.error}
+          </p>
         )}
       </li>
     );
@@ -312,7 +459,7 @@ export function useMemoryItems({
     draft &&
     "item" in draft &&
     belongs(draft.item) &&
-    !list.some((item) => item.id === draft.item.id) &&
+    !list.some((item) => sameItem(item, draft.item)) &&
     form(draft, true);
 
   /** Why the group's files couldn't be read, with Try again; nothing when they all were. */
@@ -343,6 +490,7 @@ export function useMemoryItems({
     const failed = unread.filter((file) => file.scope === key);
     const begin = () => {
       setActionError(null);
+      openNone();
       setDraft({ scope: scope!.scope, text: "" });
     };
     const addButton = scope && !scope.atTitle && canEdit && !draft && (
@@ -396,7 +544,7 @@ export function useMemoryItems({
     );
   };
 
-  /** What stands over the groups: a forgotten item's Undo, and why there is no list. */
+  /** What stands over the groups: a forgotten item's Undo or its words, and why there is no list. */
   const head = (
     <>
       {notices.notice && (
@@ -410,6 +558,31 @@ export function useMemoryItems({
           onHold={notices.hold}
         />
       )}
+      {lost && (
+        <div className="b-note memory-item" ref={intoView}>
+          <p role="alert">{lost.error}</p>
+          <label>
+            Memory text
+            <textarea className="input" readOnly rows={3} value={lost.text} />
+          </label>
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              onClick={() =>
+                void copy(lost.text).then((result) =>
+                  announce(result === "copied" ? "Copied note" : "Couldn't copy."),
+                )
+              }
+            >
+              <CopyFace copied={copied}>Copy</CopyFace>
+            </button>
+            <button type="button" className="button" onClick={() => setLost(null)}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
       {!online && <p className="b-hint">Connect to {machineName(connection)} to read memory.</p>}
       {loadError && (
         <p role="alert">
@@ -422,7 +595,8 @@ export function useMemoryItems({
       {online && !missingFolder && !items && !loadError && <p role="status">Loading memory…</p>}
     </>
   );
-  const foot = actionError && !draft && <p role="alert">{actionError}</p>;
+  const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
+  const foot = refusal && !draft && <p role="alert">{refusal}</p>;
   return { items, unread, names, busy, head, foot, group, kept, couldnt, row };
 }
 
@@ -491,7 +665,7 @@ export function EngineMemory({
   /** An item's row, under the line where the bot's reading stops when it stops before it. */
   const rowOf = (item: MemoryEntry) =>
     stops?.has(item) ? (
-      <Fragment key={item.id}>
+      <Fragment key={keyOf(item)}>
         <li className="memory-stop">{readsToHere(name)}</li>
         {row(item)}
       </Fragment>

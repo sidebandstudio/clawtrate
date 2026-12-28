@@ -24,7 +24,7 @@ import {
   SWEEP,
   type ScriptEngine,
 } from "./script-engine.ts";
-import { openViewer } from "./viewer.ts";
+import { openViewer, sendFrom } from "./viewer.ts";
 import { settingsPage } from "./settings-page.ts";
 
 let own: ScriptEngine;
@@ -940,6 +940,109 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
   } finally {
     viewer.close();
   }
+});
+
+test("#6511: two draft replies can be compared without copying or sending either", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await botWithTask(page, "Kinglet", "Check the wording");
+  const cards = page.getByTestId("draft-card");
+  const compare = page.getByRole("button", { name: "Compare drafts" });
+  await send(page, "Draft one for me");
+  await expect(cards).toHaveCount(1);
+  await expect(compare).toHaveCount(0);
+  await send(page, "Draft another for me");
+  await expect(cards).toHaveCount(2);
+  await field(page).fill("Please keep the greeting.");
+  await page.evaluate(() => navigator.clipboard.writeText("Keep this."));
+  const turns = own.turns.length;
+  await expect(compare).toHaveCount(1);
+  await cards.last().getByTestId("draft-copy").focus();
+  await page.keyboard.press("Tab");
+  await expect(compare).toBeFocused();
+  await page.keyboard.press("Enter");
+  const changes = page.getByRole("region", { name: "Draft comparison" });
+  await expect(changes).toBeFocused();
+  await expect(changes.locator("del")).toHaveText("two");
+  await expect(changes.locator("ins")).toHaveText("three");
+  await expect(changes).not.toContainText("Prove me wrong.");
+  await page.keyboard.press("Escape");
+  await expect(compare).toBeFocused();
+  await expect(field(page)).toHaveValue("Please keep the greeting.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Keep this.");
+  expect(own.turns).toHaveLength(turns);
+  await cards.first().getByTestId("draft-discard").click();
+  await expect(page.getByTestId("draft-folded")).toBeVisible();
+  await expect(compare).toHaveCount(0);
+});
+
+test("#6511: Copy takes the whole draft when writeText is missing or denied", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await botWithTask(page, "Waxwing", "Copy the reply");
+  await send(page, "Draft one for me");
+  await expect(page.getByTestId("draft-card")).toHaveCount(1);
+  await send(page, "Draft another for me");
+  await page.getByRole("button", { name: "Compare drafts" }).click();
+  const changes = page.getByRole("region", { name: "Draft comparison" });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.evaluate(async () => {
+    await navigator.clipboard.writeText("Keep this.");
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: undefined,
+    });
+  });
+  await changes.locator("del").selectText();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("two");
+  const second = page.getByRole("button", { name: "Copy draft 2" });
+  await second.press("Enter");
+  await expect.poll(clipboard).toBe(SAID.draftAgain);
+  await expect(second).toBeFocused();
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      value: () => Promise.reject(new DOMException("Denied", "NotAllowedError")),
+    });
+  });
+  await page.getByRole("button", { name: "Copy draft 1" }).click();
+  await expect.poll(clipboard).toBe(SAID.draftText);
+});
+
+test("#6511: drafts 1 and 3 stay selected and copy exactly when a fourth arrives", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { key } = await botWithTask(page, "Redpoll", "Pick two replies");
+  const cards = page.getByTestId("draft-card");
+  await send(page, "Draft one for me");
+  await expect(cards).toHaveCount(1);
+  await send(page, "Draft another for me");
+  await expect(cards).toHaveCount(2);
+  await send(page, "Draft with four projects");
+  await cards.nth(2).getByRole("button", { name: "Compare drafts" }).click();
+  const chooser = page.getByRole("dialog", { name: "Choose two drafts" });
+  await chooser.getByRole("button", { name: /^Draft 1/ }).click();
+  await chooser.getByRole("button", { name: /^Draft 3/ }).click();
+  const changes = page.getByRole("region", { name: "Draft comparison" });
+  await expect(changes).toBeFocused();
+
+  const viewer = await openViewer(own.url);
+  try {
+    await viewer.call({ type: "openSession", key });
+    await sendFrom(viewer, key, "Draft with five projects");
+    await expect(cards.nth(3).getByLabel("Compare drafts")).toHaveCount(1);
+  } finally {
+    viewer.close();
+  }
+  await expect(changes.locator("del")).toHaveText("two");
+  await expect(changes.locator("ins")).toHaveText("four");
+  await page.evaluate(() => navigator.clipboard.writeText("Keep this."));
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.getByRole("button", { name: "Copy draft 1" }).click();
+  await expect.poll(clipboard).toBe(SAID.draftText);
+  await page.getByRole("button", { name: "Copy draft 3" }).click();
+  await expect.poll(clipboard).toBe(SAID.draftText.replace("two open", "four open"));
 });
 
 test("F-669: a bot's draft for somewhere else is a card whose Copy copies it exactly; discarded, it stays folded when the conversation is opened again", async ({

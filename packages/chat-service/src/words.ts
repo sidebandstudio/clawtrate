@@ -136,6 +136,7 @@ export const PAGES = {
   refused: {
     title: "Nothing was linked",
     text: "You can start again in Clawtrate whenever you like.",
+    button: "Go back to Clawtrate",
   },
   over: {
     title: "This link can't be used any more",

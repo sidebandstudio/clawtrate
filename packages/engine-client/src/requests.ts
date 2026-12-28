@@ -104,11 +104,21 @@ export type Went = { id: string | null; sends: number };
 /**
  * A command the engine took: the sequence it reached, the ids it made, in order, and when it took
  * it (`at`, none from an engine before it). `committed` false: it had taken one under this id
- * before, and this is that one's answer.
+ * before, and this is that one's answer. `runOutcome`: what a `checkin.run` did, when the engine
+ * said one this client knows.
  */
-export type Committed = { sequence: number; made: string[]; at?: number; committed?: false };
+export type Committed = {
+  sequence: number;
+  made: string[];
+  at?: number;
+  committed?: false;
+  runOutcome?: "sent" | "skipped-busy";
+};
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
+
+/** Said when a run can't be tried again only as it ran, on an engine that would run it anywhere. */
+export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
 
 type Support = Pick<
   ConnectionState,
@@ -120,6 +130,7 @@ type Support = Pick<
   | "botTeamProposals"
   | "botEdits"
   | "queueSends"
+  | "sendsAsRun"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -134,6 +145,9 @@ export function canRepeat(
 ): boolean {
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
+  // One held to its failed run's plan and computer would run wherever its bot is now.
+  if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
+    return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
@@ -387,10 +401,11 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
-      const { sequence, made, at, committed } = frame;
+      const { sequence, made, at, committed, runOutcome } = frame;
       entry.resolve({
         ...(at === undefined ? { sequence, made } : { sequence, made, at }),
         ...(committed === false && { committed }),
+        ...((runOutcome === "sent" || runOutcome === "skipped-busy") && { runOutcome }),
       });
     },
   };

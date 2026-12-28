@@ -1,6 +1,7 @@
 // The composer's Dictate: one dictation from the press of the microphone to its way out, on the
 // host's speech source. Nothing is ever sent: words only go into the box. The ways out:
-//   Done      finish, then wait up to FINAL_WAIT_MS for the settled words; else the last heard.
+//   Done      finish, then wait for the settled words; else the last heard, with
+//             a line that says to check them, or that there were none.
 //   Leaving   (another task or bot, the window hidden or closed) the words heard so far, now; cancel.
 //   Discard   (and Esc) cancel; nothing goes in.
 //   A stop    (the source fails) the words heard so far, now, with the line that says why; cancel.
@@ -22,12 +23,12 @@ import {
 /** How many of the latest levels the bar draws. */
 export const LEVEL_BARS = 40;
 
-/**
- * How long Done waits for the settled words after the microphone stops. A recognizer on the device
- * settles a short phrase within a few hundred milliseconds of the end of the audio; a second covers
- * that with room, and is as long as the bar may stand after Done before the box takes the words.
- */
+/** How long Done waits for settled words from a source without its own deadline. */
 export const FINAL_WAIT_MS = 1_000;
+
+// Allow the host a second to stop, half a second to drain the pipe and half a second
+// for delivery. If its last report never reaches the window, give the box back.
+const HOST_FINISH_WAIT_MS = 2_000;
 
 /**
  * A recording cut off sooner than this is none, and goes without a word: the host may have too little
@@ -38,8 +39,12 @@ const WORTH_KEEPING_MS = 500;
 /** How long before a recording is as long as it can be the bar says so. */
 export const NEAR_FULL_MS = 60_000;
 
-/** The line under the composer after a dictation that couldn't go on. */
+/**
+ * The line under the composer after a dictation that couldn't go on, or whose words the recognizer
+ * never settled: `unconfirmed` when the last heard went in, `unheard` when there were none.
+ */
 export type DictationLine =
+  | { kind: "unconfirmed" | "unheard" }
   | { kind: "refused"; what: SpeechAccess }
   /**
    * `started` once the microphone was on: before it, the dictation couldn't start. `language`: the
@@ -180,6 +185,9 @@ export function createDictation(
     const trimmed = words.trim();
     if (trimmed) insert(trimmed);
   };
+  /** After Done the settled words didn't come: the last heard go in, and the line says so. */
+  const unsettled = (words: string) =>
+    settle(words, off({ kind: words.trim() ? "unconfirmed" : "unheard" }));
   /** Listen, or send again, from `first` on. */
   const begin = (
     first: Exclude<DictationView, { phase: "off" }>,
@@ -235,7 +243,7 @@ export function createDictation(
           return;
         case "failed": {
           // After Done the microphone is already off: what was heard still goes in, as Done's.
-          if (view.phase === "finishing" && !view.service) return settle(view.words);
+          if (view.phase === "finishing" && !view.service) return unsettled(view.words);
           // Before it, what was heard goes in too, with the line that says why it stopped.
           end("cancel");
           const line = {
@@ -309,7 +317,10 @@ export function createDictation(
       if (current !== mine) return;
       if (mine.settled) return settle(view.words);
       if (view.service) return;
-      mine.timer = setTimeout(() => settle(view.phase === "off" ? "" : view.words), finalWaitMs);
+      const wait = mine.listening?.reportsFinish ? HOST_FINISH_WAIT_MS : finalWaitMs;
+      mine.timer = setTimeout(() => {
+        if (current === mine && view.phase === "finishing") unsettled(view.words);
+      }, wait);
     },
     leave() {
       if (view.phase === "off") return "";
@@ -410,6 +421,8 @@ export const DICTATION_WORDS = {
     microphone: "Clawtrate can’t use the microphone.",
     speech: "Clawtrate can’t use speech recognition.",
   },
+  unconfirmed: "Dictation may have missed your last words. Check what it added.",
+  unheard: "Dictation didn’t catch any words. Press Dictate to try again.",
   openSettings: "Turn it on in System Settings",
   changeLanguage: "Change language",
   failed: (message: string, started: boolean) =>
