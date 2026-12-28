@@ -2870,6 +2870,16 @@ export type ClawtrateBridge = {
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
   /**
+   * Save a file of a bot's folder on the engine, as it is there now, to a file the person chooses:
+   * named by where it is and the stamp of the engine it was opened from, never by its bytes, which
+   * the host reads from the engine itself. Absent where the host has none.
+   */
+  saveWorkFile?(file: {
+    file: WorkFilePlace;
+    name: string;
+    stamp: GatewayStamp;
+  }): Promise<HandedSaveResult>;
+  /**
    * Save several files a bot handed over in one task on the engine into one folder the person
    * chooses, each under the name the engine gives it, never over a file that is there. Named by
    * the task's and the files' ids and the stamp of the engine their rows were drawn from, never by
@@ -3001,6 +3011,11 @@ export type SaveResult =
       message: string;
       target: "unchanged" | "absent" | "saved-anyway" | "unknown";
     };
+
+/** A file of a bot's folder: by a task that changed it, or by its path in that folder. */
+export type WorkFilePlace =
+  | { kind: "task"; key: string; path: string }
+  | { kind: "workspace"; botId: string; path: string };
 
 /**
  * How a save of a file a bot handed over ended: as any save, or `busy` when that file is still being

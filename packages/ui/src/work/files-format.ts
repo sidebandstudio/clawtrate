@@ -68,6 +68,10 @@ export function engineLimitSentence(name: string, limit: FileLimit): string {
     : `${name} isn't text or a picture, so it can't be shown here.`;
 }
 
+/** On the engine: where a file too large to show is, when it can't be saved from here. */
+export const wholeFileSentence = (bot: string, computer: string) =>
+  `The whole file is in ${bot}'s workspace on ${computer}.`;
+
 /** On the engine: a changed file outside the bot's folder, which is never read. */
 export const outsideSentence = (name: string, bot: string) =>
   `${name} is outside ${bot}'s workspace, so it isn't shown here.`;
