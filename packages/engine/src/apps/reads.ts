@@ -3,15 +3,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { shown, theOwner, type Viewer } from "../devices/people.ts";
 import { stmt } from "../statements.ts";
-import { cutAtWord } from "../tasks/commands.ts";
 import type { Payload, StateView } from "../types.ts";
 import {
   APP_RECORDS_PAGE,
+  MAX_APP_RECORDS,
   type AppAccess,
   type AppActivity,
   type AppActor,
   type AppChangesRead,
-  type AppCollection,
   type AppDetail,
   type AppExport,
   type AppPageValues,
@@ -24,6 +23,7 @@ import {
 import {
   APP_GONE,
   APP_VERSION_GONE,
+  collectionOf,
   REMOVED,
   shapeWith,
   toChange,
@@ -47,7 +47,6 @@ const BAD_READ = { refused: "Bad read." };
 /** An answer's records stop near this size, well under what one answer holds. */
 const PAGE_BYTES = 1024 * 1024;
 const ACTIVITY_PAGE = 50;
-const TITLE_CHARS = 80;
 
 function actorShown(state: StateView, by: KeptActor, { viewer }: AppReadFor): AppActor {
   if (!("bot" in by)) {
@@ -72,26 +71,10 @@ function recordShown(
   const { createdBy, updatedBy, values, ...rest } = record;
   return {
     ...rest,
-    values: filled(collectionOf(app, record), values),
+    values: filled(collectionOf(app.collections, record), values),
     createdBy: actorShown(state, createdBy, who),
     updatedBy: actorShown(state, updatedBy, who),
   };
-}
-
-/** No collection ever goes, so a record's is there. */
-const collectionOf = (
-  { collections }: Pick<KeptApp, "collections">,
-  { collection }: Pick<KeptRecord, "collection">,
-): AppCollection => collections.find(({ key }) => key === collection)!;
-
-/** The record in a few words: its first text, or what one entry of its collection is called. */
-function titleOf(app: KeptApp, record: KeptRecord): string {
-  const collection = collectionOf(app, record);
-  const said = collection.fields
-    .filter(({ type }) => type === "text" || type === "choice")
-    .map(({ key }) => String(record.values[key] ?? "").trim())
-    .find((text) => text !== "");
-  return cutAtWord((said ?? collection.one).replace(/\s+/g, " "), TITLE_CHARS);
 }
 
 const pageValues = (db: DatabaseSync, { id, fileId }: KeptApp): { values?: AppPageValues } => {
@@ -229,8 +212,8 @@ const READS: Record<string, AppReader> = {
       const record = (after ?? was)!;
       return {
         ...{ change, at, by: actorShown(state, by, who), op },
-        ...{ recordId: record.id, collection: record.collection, title: titleOf(app, record) },
-        undoable: row.last === 1,
+        ...{ recordId: record.id, collection: record.collection, title: String(row.title) },
+        undoable: row.last === 1 && (op !== "remove" || app.recordCount < MAX_APP_RECORDS),
       };
     });
     const next = rows.length > ACTIVITY_PAGE ? changes.at(-1)!.change : null;

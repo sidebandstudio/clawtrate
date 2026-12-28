@@ -76,10 +76,12 @@ const FITS: Record<AppFieldType, (value: unknown, field: Pick<AppField, "options
   choice: (value, { options }) => typeof value === "string" && options!.includes(value),
 };
 
+const blank = (value: unknown): boolean =>
+  value === null || (typeof value === "string" && value.trim() === "");
+
 /** Why the field can't hold `value`, in words that never repeat it: a record's values are private. */
 function unfit(field: AppField, value: unknown): string | undefined {
-  const blank = value === null || (typeof value === "string" && value.trim() === "");
-  if (field.required && blank) return `${field.label} is needed.`;
+  if (field.required && blank(value)) return `${field.label} is needed.`;
   if (value === null || FITS[field.type](value, field)) return undefined;
   return `${field.label} must be ${TYPE_WORDS[field.type]}.`;
 }
@@ -191,7 +193,7 @@ export const filled = ({ fields }: AppCollection, values: AppValues): AppValues 
   Object.fromEntries(
     fields.map((field): [string, AppValue] => {
       const kept = Object.hasOwn(values, field.key) ? values[field.key]! : undefined;
-      const absent = kept === undefined || (kept === null && field.required);
+      const absent = kept === undefined || (field.required && blank(kept));
       return [field.key, (absent ? field.default : kept) ?? null];
     }),
   );
@@ -223,7 +225,7 @@ export function whole(
   given: AppValues,
 ): { values: AppValues } | { refused: string } {
   const values = filled(collection, given);
-  const missing = collection.fields.find((field) => field.required && values[field.key] === null);
+  const missing = collection.fields.find((field) => field.required && blank(values[field.key]));
   if (missing !== undefined) return { refused: `${missing.label} is needed.` };
   return Buffer.byteLength(JSON.stringify(given)) > MAX_APP_RECORD_BYTES
     ? { refused: APP_RECORD_LARGE }

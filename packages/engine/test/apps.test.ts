@@ -402,12 +402,15 @@ describe("a version", () => {
       [2, "used"],
       [1, "used"],
     ]);
+    expect(s.send("app.version.use", { appId, n: 3 }).error).toBe(APP_VERSION_NOT_PROPOSED);
+    expect(s.get(appId)).toMatchObject({ version: 2, proposed: 4 });
     expect(s.send("app.version.setAside", { appId, n: 2 }).error).toBe(APP_VERSION_NOT_PROPOSED);
     s.ok("app.version.setAside", { appId, n: 4 });
     expect(s.get(appId)).toMatchObject({ version: 2, proposed: null });
-    // One set aside is still kept, and can be used.
-    s.ok("app.version.use", { appId, n: 4 });
-    expect(s.get(appId)).toMatchObject({ version: 4, proposed: null });
+    expect(s.send("app.version.use", { appId, n: 4 }).error).toBe(APP_VERSION_NOT_PROPOSED);
+    expect(s.get(appId)).toMatchObject({ version: 2, proposed: null });
+    s.ok("app.version.use", { appId, n: 1 });
+    expect(s.get(appId)).toMatchObject({ version: 1, proposed: null });
     expect(s.send("app.version.use", { appId, n: 9 }).error).toBe(APP_VERSION_GONE);
   });
 
@@ -464,6 +467,25 @@ describe("a version", () => {
     );
     expect(s.write(appId, add("a")).error).toBe("Side is needed.");
     s.add(appId, "a", { side: "Right" });
+  });
+
+  it("#6634: blank text reads as the default once required, even after another edit", async () => {
+    const s = await appSetUp();
+    const note = { key: "note", label: "Note", type: "text" };
+    const appId = s.make({ collections: [{ ...SETS, fields: [...SETS.fields, note] }] });
+    s.add(appId, "a", { note: "" });
+    s.add(appId, "b", { note: "   " });
+    const notes = () => s.records(appId).records.map(({ values }) => values.note);
+    expect(notes()).toEqual(["", "   "]);
+    const fields = [{ key: "note", required: true, default: "Rest" }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    expect(notes()).toEqual(["Rest", "Rest"]);
+    expect(s.write(appId, set("b", { reps: 3 }, { reps: null })).error).toBeNull();
+    expect(notes()).toEqual(["Rest", "Rest"]);
+    expect(s.write(appId, set("b", { note: "   " }, { note: "Rest" })).error).toBe(
+      "Note is needed.",
+    );
+    expect(s.write(appId, set("b", { note: "Go" }, { note: "Rest" })).error).toBeNull();
   });
 
   it("#6634: defaults stay on the shape and never crowd out writes to an entry", async () => {
@@ -612,6 +634,34 @@ describe("undo", () => {
     expect(s.records(appId).records.map((each) => each.id)).toEqual(["a"]);
     expect(s.send("app.undo", { appId, change: 99 }).status).toBe("refused");
     expect(s.send("app.undo", { appId, change: "1" }).status).toBe("refused");
+  });
+
+  it("#6634: activity offers undo of a removal only while there is room to restore it", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a");
+    s.db.prepare("UPDATE apps SET record_count = ?").run(MAX_APP_RECORDS);
+    s.ok("app.write", { appId, ops: [{ op: "remove", id: "a", revision: 1 }, add("b")] });
+    expect(s.activity(appId).changes.slice(0, 2)).toMatchObject([
+      { op: "add", undoable: true },
+      { op: "remove", undoable: false },
+    ]);
+    expect(s.send("app.undo", { appId, change: 2 }).error).toBe(APP_RECORDS_FULL);
+    s.ok("app.undo", { appId, change: 3 });
+    expect(s.activity(appId).changes.find(({ change }) => change === 2)?.undoable).toBe(true);
+    s.ok("app.undo", { appId, change: 2 });
+  });
+
+  it("#6634: activity keeps the title seen at each change as the shape grows", async () => {
+    const s = await appSetUp();
+    const exercise = { key: "exercise", label: "Exercise", type: "text", default: "Squat" };
+    const appId = s.make({ collections: [{ ...SETS, fields: [exercise] }] });
+    s.ok("app.write", { appId, ops: [{ op: "add", collection: "sets", id: "a", values: {} }] });
+    s.add(appId, "b", { exercise: null });
+    const fields = [{ key: "note", label: "Note", type: "text", default: "Rest" }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    s.ok("app.write", { appId, ops: [{ op: "remove", id: "b", revision: 1 }] });
+    expect(s.activity(appId).changes.map(({ title }) => title)).toEqual(["Rest", "set", "Squat"]);
   });
 
   it("#6634: is offered in the activity only for the last change of an entry", async () => {
