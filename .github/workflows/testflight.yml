@@ -34,6 +34,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       EXPO_PUBLIC_CLAWTRATE_PUSH_URL: https://push.clawtrate.dev
+      EXPO_PUBLIC_CLAWTRATE_BRIEFS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,12 +68,18 @@ jobs:
           echo "team=$team" >> "$GITHUB_OUTPUT"
           echo "Clawtrate ${tag#v} ($build) from $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: pnpm install --frozen-lockfile
-      - run: node apps/mobile/scripts/build.ts archive
-      # Without this entitlement the app installs and runs, but no notification ever arrives.
+      - run: node apps/mobile/scripts/build.ts archive "$TEAM"
+        env:
+          TEAM: ${{ steps.numbers.outputs.team }}
+      # Without these the app installs and runs, but no notification arrives, or only a general one.
       - name: Check that the app can get notifications
         run: |
-          codesign -d --entitlements - --xml apps/mobile/build/Clawtrate.xcarchive/Products/Applications/Clawtrate.app \
-            | plutil -extract aps-environment raw -
+          app=apps/mobile/build/Clawtrate.xcarchive/Products/Applications/Clawtrate.app
+          codesign -d --entitlements - --xml "$app" | plutil -extract aps-environment raw -
+          group=$(plutil -extract ClawtrateBriefsGroup raw "$app/Info.plist")
+          for part in "$app" "$app/PlugIns/ClawtrateNotifications.appex"; do
+            codesign -d --entitlements - --xml "$part" | grep -qF "<string>$group</string>"
+          done
       # Preserve executable bits and symlinks through the artifact upload.
       - run: tar -czf "$RUNNER_TEMP/archive.tar.gz" -C apps/mobile/build Clawtrate.xcarchive
       - uses: actions/upload-artifact@v7

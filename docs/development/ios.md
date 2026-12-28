@@ -58,9 +58,9 @@ The checks that unfold also need `CLAWTRATE_IOS_SIM_USE`, the absolute path of [
 
 ## A TestFlight build
 
-A maintainer can make a build of `main` for the team's own testers: Actions → [TestFlight build](../../.github/workflows/testflight.yml) → Run workflow, or `gh workflow run testflight.yml`. Its version is the newest desktop beta's, and its build number rises with every run. The build is marked for internal testing only, so it can't be given to the public beta or the App Store.
+A maintainer can make a build of `main` for the team's own testers: Actions → [TestFlight build](../../.github/workflows/testflight.yml) → Run workflow, or `gh workflow run testflight.yml`. Its version is the newest desktop beta's, and its build number rises with every run. The build is marked for internal testing only, so it can't be given to the public beta or the App Store. It has the notification extension above, so its notifications can show a bot's own words.
 
-Signing needs an App Store Connect team key with Admin access, which lets Xcode sign with a certificate Apple keeps. An individual key can't sign. The account holder or an admin makes it in App Store Connect under Users and Access → Integrations, then adds three secrets to the repository's `testflight` environment, which only `main` can use:
+Signing needs an App Store Connect team key with Admin access, which lets Xcode sign with a certificate Apple keeps. Both bundle ids, the app's and the extension's, are already registered. An individual key can't sign. The account holder or an admin makes it in App Store Connect under Users and Access → Integrations, then adds three secrets to the repository's `testflight` environment, which only `main` can use:
 
 - `ASC_KEY_P8`: the text of the downloaded `.p8` file
 - `ASC_KEY_ID`: the key's ID

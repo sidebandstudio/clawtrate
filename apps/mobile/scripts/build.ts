@@ -4,11 +4,11 @@
 // installs the native modules, and xcodebuild builds for the Simulator, which
 // signs the app ad hoc. The JavaScript is bundled into the app, so it runs
 // without Metro. `pnpm mobile:dev` makes a Debug build the same way, which
-// loads its JavaScript from Metro instead. `build.ts archive` makes the device
+// loads its JavaScript from Metro instead. `build.ts archive <team>` makes the device
 // archive .github/workflows/testflight.yml signs and uploads.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch } from "node:os";
 import { delimiter, join } from "node:path";
 import { findDeveloperDir } from "./xcode.ts";
@@ -147,9 +147,11 @@ export function build(configuration: Configuration = "Release"): string {
   return built;
 }
 
+// The app TestFlight gets, with its notification extension: it needs EXPO_PUBLIC_CLAWTRATE_BRIEFS=1.
 // Xcode archives for a device only with a provisioning profile, or unsigned. The export copies the
-// app's entitlements, such as push, from its signature, so the app is then signed ad hoc with them.
-function archive(): void {
+// entitlements, such as push, from the signatures, so the parts are then signed ad hoc with them.
+function archive(team: string): void {
+  const prefix = "$(AppIdentifierPrefix)";
   xcodebuild([
     "-configuration",
     "Release",
@@ -158,21 +160,32 @@ function archive(): void {
     "-archivePath",
     ARCHIVE_PATH,
     "CODE_SIGNING_ALLOWED=NO",
+    `AppIdentifierPrefix=${team}.`,
     "archive",
   ]);
   const app = join(ARCHIVE_PATH, "Products/Applications/Clawtrate.app");
   const frameworks = join(app, "Frameworks");
   const sign = (...args: string[]) =>
     execFileSync("codesign", ["--force", "--sign", "-", ...args], { stdio: "inherit" });
+  const signAs = (target: string, code: string) => {
+    const file = join(BUILD_DIR, `${target}.entitlements`);
+    const text = readFileSync(join(APP_DIR, "ios", target, `${target}.entitlements`), "utf8");
+    writeFileSync(file, text.replaceAll(prefix, `${team}.`));
+    sign("--entitlements", file, code);
+  };
   sign(...readdirSync(frameworks).map((name) => join(frameworks, name)));
-  sign("--entitlements", join(APP_DIR, "ios/Clawtrate/Clawtrate.entitlements"), app);
+  // What is inside is signed first: the app's signature covers it.
+  signAs("ClawtrateNotifications", join(app, "PlugIns/ClawtrateNotifications.appex"));
+  signAs("Clawtrate", app);
   console.log(`Archived ${ARCHIVE_PATH}`);
 }
 
 if (process.argv[1] === import.meta.filename) {
   try {
-    if (process.argv[2] === "archive") archive();
-    else build();
+    const [command, team] = process.argv.slice(2);
+    if (command !== "archive") build();
+    else if (team) archive(team);
+    else throw new Error("Give the Apple team's identifier: build.ts archive <team>");
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
