@@ -1032,6 +1032,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       size,
       ...(previous && { updates: previous }),
       ...(page && { page }),
+      ...(state.app(command.payload.app)?.botId === task.botId && {
+        app: String(command.payload.app),
+      }),
       ...(named !== "" && { document: { id: same?.id ?? newId(), name: named } }),
     };
     const payload = {

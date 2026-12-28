@@ -12,6 +12,7 @@ import {
   NOW,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   settle,
   SIZES,
@@ -342,6 +343,51 @@ for (const size of [WIDE, PHONE]) {
       await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
       await sheet.getByRole("button", { name: "Create team" }).click();
       await expect(settings.getByText("2 bots · Otto leads")).toBeVisible();
+    });
+  });
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`a late Undo, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test(`#6594: the team chosen while Undo finishes stays shown, ${size.name}`, async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", "many");
+      // The team is listed again at once, and the answer waits for `answerUndo`.
+      await page.evaluate(() => {
+        type Host = {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          answerUndo(): void;
+        };
+        const host = window as unknown as Host;
+        const { invoke } = host.clawtrateFixture;
+        const { promise, resolve } = Promise.withResolvers<void>();
+        host.answerUndo = resolve;
+        host.clawtrateFixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type === "restoreBotTeam") await promise;
+          return answer;
+        };
+      });
+      const name = settings.locator("#sp-team-name");
+      await settings.getByTestId("remove-team").click();
+      await expect(name).toHaveText("Release check");
+      await settings.getByTestId("rail-notice").getByRole("button", { name: "Undo" }).click();
+      await settings.getByTestId("choose-team").click();
+      await page.getByRole("menuitemradio", { name: "Release check" }).click();
+      await expect(name).toHaveText("Release check");
+      await expect(settings.getByTestId("remove-team")).toBeDisabled();
+      await page.evaluate(() => (window as unknown as { answerUndo(): void }).answerUndo());
+      await expect(settings.getByTestId("remove-team")).toBeEnabled();
+      await expect(name).toHaveText("Release check");
+      await settings.getByTestId("choose-team").click();
+      await expect(page.getByRole("menuitemradio")).toHaveText(["Real estate", "Release check"]);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      const pictureName = `settings-bot-teams-late-undo-dark-${size.name}.png`;
+      await pictureOnly(page).toHaveScreenshot(pictureName);
     });
   });
 }

@@ -584,6 +584,7 @@ export type BridgeCommand =
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
       quotes?: ReplyQuote[];
+      app?: string;
       /**
        * The id its command goes under, chosen by the caller: its row in the outbox has it while it
        * goes, and the row or message that takes its place keeps it as `idempotencyKey`. On the
@@ -2416,7 +2417,8 @@ export type BridgeResultByType = {
   sendQueuedWith: void;
   /**
    * `links`: on the engine, the threads the message linked, by key, to put back as chips. `at`: with
-   * `settling`, when it was written, where the engine says so.
+   * `settling`, when it was written, where the engine says so. Of one with files, `sendId`: the id
+   * its command went under, null for none, and absent where the engine doesn't say.
    */
   takeBackMessage: {
     text: string;
@@ -2424,6 +2426,7 @@ export type BridgeResultByType = {
     links?: string[];
     quotes?: ReplyQuote[];
     at?: number;
+    sendId?: string | null;
   };
   /**
    * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came
@@ -5891,6 +5894,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
+        ...(command.app !== undefined && { app: id(command.app, "app id") }),
         ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
         ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
         ...(command.kept === true && { kept: true as const }),

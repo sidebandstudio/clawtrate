@@ -2686,6 +2686,11 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: APPS_MIGRATION + 1,
+    // The app a person wrote a message from.
+    sql: "ALTER TABLE messages ADD COLUMN app_id TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

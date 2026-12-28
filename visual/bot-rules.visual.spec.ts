@@ -638,8 +638,8 @@ test.describe("Changing a bot's rules", () => {
     page,
   }) => {
     const asksWithout =
-      "While Otto asks before changes, it works without helpers, and without the agent, the tools " +
-      "and the plugins you added to OpenCode.";
+      "While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode. " +
+      "It also works without the agent, the tools and the plugins you added to OpenCode.";
     await withRules(page, "dark", "opencode", undefined, undefined, [], { asksWithout });
     const show = (asks: boolean) =>
       page.evaluate((asks) => {

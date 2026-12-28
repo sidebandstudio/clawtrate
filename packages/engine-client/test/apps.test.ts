@@ -119,6 +119,27 @@ function open(me: Peer, appId: string) {
 }
 
 describe("apps, against an engine", () => {
+  it("#6634: a message keeps the app it is about live and when the chat is opened again", async () => {
+    const { me, address, key, appId } = await setUp();
+    await me.apply({ type: "openSession", key });
+    const { messageId } = await me.apply({
+      type: "sendMessage",
+      key,
+      text: "Add a chart",
+      mode: "auto",
+      attachmentIds: [],
+      app: appId,
+    });
+    const message = (peer: Peer) =>
+      until(peer.client, ({ transcripts }) =>
+        transcripts[key]?.items.find((item) => item.messageId === messageId),
+      );
+    expect((await message(me)).app).toBe(appId);
+    const other = await peer(address);
+    await other.apply({ type: "openSession", key });
+    expect((await message(other)).app).toBe(appId);
+  });
+
   it("#6634: the state lists them, and each press on one is what the engine then has", async () => {
     const { me, appId } = await setUp();
     expect(me.client.state.connection.apps).toBe(true);

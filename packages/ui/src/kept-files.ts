@@ -19,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import { onDropped, storage } from "./kept-drafts.ts";
 import { isKeptSend, type KeptSendFile } from "./kept-sends.ts";
+import { unnamed, type SavedFile } from "./private-files.ts";
 import { holdFiles, reachable } from "./unsent-here.ts";
 
 export type Attached = {
@@ -40,7 +41,7 @@ export type Attached = {
   onDisk?: true;
   /** Back with a message that named it for the disk: the draft names it before the host has said. */
   wasNamed?: true;
-  /** Added while a secret was asked for: it is never written to the disk. */
+  /** Added while a secret was asked for: neither it nor its name is ever written to the disk. */
   besideSecret?: true;
   /** It is not kept over a restart: the disk is `full`, or can't take it for another reason. */
   unkept?: "full" | "other" | undefined;
@@ -62,7 +63,7 @@ export type Attached = {
 };
 
 /** A file given back to a draft, held where `info` names it. */
-export const attachedAs = (info: AttachmentInfo): Attached => ({
+export const attachedAs = ({ besideSecret, ...info }: SavedFile): Attached => ({
   key: info.id,
   name: info.fileName,
   bytes: info.sizeBytes,
@@ -73,6 +74,7 @@ export const attachedAs = (info: AttachmentInfo): Attached => ({
   preview: null,
   drawing: null,
   picture: null,
+  ...(besideSecret && { besideSecret }),
 });
 
 /** A file that lives in this window alone: a restart loses it. */
@@ -162,10 +164,14 @@ const LASTING: readonly {
 ];
 
 /** The files kept in the browser under `name`; none it can't read as such. */
-function storedAt(name: string): AttachmentInfo[] {
+function storedAt(name: string): SavedFile[] {
   try {
     const list: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
-    return Array.isArray(list) ? list.map(attachmentInfoOf) : [];
+    if (!Array.isArray(list)) return [];
+    return list.map((each: SavedFile) => ({
+      ...attachmentInfoOf(each),
+      ...(each.besideSecret === true && { besideSecret: true as const }),
+    }));
   } catch {
     return [];
   }
@@ -181,7 +187,12 @@ function storedOrder(key: string): string[] {
 }
 
 const infosOf = (files: readonly Attached[]) => files.flatMap(({ info }) => (info ? [info] : []));
-const without = (files: readonly AttachmentInfo[], gone: readonly AttachmentInfo[]) =>
+/** The same as they are kept: one added beside a secret, which the engine has, without its name. */
+const savedOf = (files: readonly Attached[]): SavedFile[] =>
+  files.flatMap(({ info, besideSecret }) =>
+    info ? [besideSecret ? { ...unnamed(info), besideSecret } : info] : [],
+  );
+const without = (files: readonly SavedFile[], gone: readonly AttachmentInfo[]) =>
   files.filter(({ id }) => !gone.some((each) => each.id === id));
 
 /** The files kept for the draft of `taskKey` in `scope`; none outside an engine's scope. */
@@ -243,7 +254,7 @@ function setKept(key: string, files: readonly Attached[]): void {
   else kept.delete(key);
   const had = infosOf(were);
   const lists = LASTING.map(({ start, lasts }) => {
-    const now = infosOf(files.filter(lasts));
+    const now = savedOf(files.filter(lasts));
     const was = storedAt(start + key);
     // Only this window's own change: a file another window put in the same draft stays there.
     return { name: start + key, was, now: [...without(without(was, had), now), ...now] };

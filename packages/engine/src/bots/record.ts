@@ -423,8 +423,8 @@ export function toolsReported(
 }
 
 /**
- * Each bot with what it works without while it asks first (`ShellBot.asksWithout`): as its chat said
- * last, and before any did what each bot on its agent does without.
+ * Each bot with what it works without while it asks first (`ShellBot.asksWithout`): as its program
+ * said last in a chat, and before any did what each bot on its agent does without.
  */
 export function withAsksWithout(db: DatabaseSync, bots: ShellBot[]): ShellBot[] {
   return bots.map((bot) => {
@@ -1614,7 +1614,7 @@ export const lateLooksOf = (botId: string): string => `bot-look-late:${botId}`;
 export const forgetLateLooks = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(lateLooksOf(botId));
 
-/** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
+/** Where what a bot's program last said it works without is kept, until it no longer asks first. */
 export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;
 const forgetSaidWithout = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(saidWithoutOf(botId));
@@ -2447,7 +2447,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (set.permissions === "full") forgetSaidWithout(db, id);
     forgetCommandsOf(db, id);
   },
-  /** With the line in a chat that says it (`turn.asks-without`). */
+  /** For its settings; the first with its chat's one line (`turn.asks-without`). */
   "bot.asks-without"(db, event) {
     const { botId, parts } = event.payload;
     writeMeta(db, saidWithoutOf(String(botId)), String(parts));

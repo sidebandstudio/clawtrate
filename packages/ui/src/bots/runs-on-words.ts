@@ -34,10 +34,13 @@ import {
 export const RUNS_ON_WORDS = {
   row: "Runs on",
   sheetTitle: (bot: string) => `${bot} runs on`,
-  /** `kept`: what waits runs as it was sent (`waitsAsSent`). Unless it does, nothing is said of it. */
-  moves: (bot: string, kept: boolean) =>
+  /**
+   * `kept`: what waits runs as it was sent (`waitsAsSent`). Unless it does, nothing is said of it.
+   * `everyChat`: asked beside no chat, so what goes along is said of each (`nextHere` says it of one).
+   */
+  moves: (bot: string, kept: boolean, everyChat = false) =>
     kept
-      ? `${bot} moves from your next message. Messages you already sent finish where they started.`
+      ? `${bot} moves from your next message.${everyChat ? " In each chat, the conversation so far goes along." : ""} Messages you already sent finish where they started.`
       : `${bot} moves from its next run. A run that's going finishes where it started.`,
   /** Before a switch, in a chat with something said in it. */
   nextHere: (name: string) =>

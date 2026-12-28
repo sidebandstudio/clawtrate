@@ -220,9 +220,12 @@ async function pairedFirstRun(page: Page, engine: AccountsEngine) {
     claude: first.locator('[data-agent="claude"]'),
     codex: first.locator('[data-agent="codex"]'),
   };
-  for (const row of Object.values(rows)) {
+  for (const [row, line] of [
+    [rows.claude, "Needs a paid Claude plan. Not signed in."],
+    [rows.codex, "Works with any ChatGPT plan, even the free one. Not signed in."],
+  ] as const) {
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(row.getByText("Not signed in", { exact: true })).toBeVisible();
+    await expect(row.getByText(line, { exact: true })).toBeVisible();
   }
   return { ...paired, first, rows };
 }

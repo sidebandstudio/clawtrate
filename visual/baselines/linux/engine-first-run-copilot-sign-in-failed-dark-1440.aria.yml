@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your bots run on an agent on your computer.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -30,7 +30,7 @@
       - status: Ready
     - listitem:
       - paragraph: Kiro
-      - paragraph: Not signed in
+      - paragraph: Needs a Kiro account, free or paid. Not signed in.
       - button "Sign in"
     - listitem:
       - paragraph: GitHub Copilot

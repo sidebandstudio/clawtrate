@@ -371,6 +371,7 @@ const toMessage = (
   ...(row.reply_json == null
     ? {}
     : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+  ...(row.app_id == null ? {} : { app: String(row.app_id) }),
   ...(row.answers_json == null
     ? {}
     : { answers: JSON.parse(String(row.answers_json)) as AnsweredRequest }),
@@ -1147,8 +1148,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json, app_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -1181,6 +1182,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.via === "string" ? event.payload.via : null,
       typeof event.payload.work === "number" ? event.payload.work : null,
       change == null ? null : JSON.stringify(change),
+      typeof event.payload.app === "string" ? event.payload.app : null,
     );
     // Another task's words are someone else's there, its own bot's too: what it read isn't known here.
     // The engine's own word that a run there ended is nobody's.

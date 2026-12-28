@@ -33,7 +33,7 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Not signed in
+      - paragraph: Needs a paid Claude plan. Not signed in.
       - button "Sign in"
     - listitem:
       - paragraph: Codex

@@ -192,6 +192,7 @@ export function deliver(
   path?: string,
   document?: string,
   revises?: string,
+  app?: string,
 ) {
   const page = type === PAGE;
   const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
@@ -233,6 +234,7 @@ export function deliver(
       ...(caption === undefined ? {} : { caption }),
       ...(document === undefined ? {} : { document }),
       ...(revises === undefined ? {} : { revises }),
+      ...(app === undefined ? {} : { app }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
