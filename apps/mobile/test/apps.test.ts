@@ -445,7 +445,9 @@ it("#6634: only an authoritative list removes a deleted app’s draft from memor
   expect(shared.values()).toEqual([]);
   await until(() => !keychain.data.get("engine.apps.")?.includes("Squ"));
   link.release();
+  const follow = vi.spyOn(shared.session, "follow");
   store.set(state);
+  expect(follow).not.toHaveBeenCalled();
   const restored = open.hold("sets");
   expect((await restored.opened).values()).toEqual([]);
   restored.release();

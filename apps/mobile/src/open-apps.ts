@@ -128,7 +128,10 @@ export function createOpenApps(
   }
   function follow() {
     const state = client.store.get();
-    for (const session of sessions) session.follow(state);
+    for (const session of sessions) {
+      session.follow(state);
+      if (session.state.status === "closed") sessions.delete(session);
+    }
     if (!here() || !state.apps || listed === state.apps || forgotten) return;
     listed = state.apps;
     if (loaded) prune();
