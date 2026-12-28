@@ -97,7 +97,8 @@ async function firstRun({
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "signInAgent") {
       calls.push(command);
-      if (holdStart) return new Promise((resolve) => answers.push(() => resolve(begin(command.attempt))));
+      if (holdStart)
+        return new Promise((resolve) => answers.push(() => resolve(begin(command.attempt))));
       return begin(command.attempt);
     }
     if (command.type === "stopAgentSignIn") {
