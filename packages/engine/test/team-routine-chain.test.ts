@@ -5,12 +5,18 @@ import { scheduledTeamOf } from "../src/checkins/team-target.ts";
 import { EngineRecord } from "../src/record.ts";
 import { openDatabase } from "../src/schema.ts";
 import { TASK_PROJECTORS } from "../src/tasks/state.ts";
+import { askId } from "../src/tools/tool.ts";
 import type { Payload } from "../src/types.ts";
 
 const HOUR = 3_600_000;
 
 // The old deletion projectors dropped the handoff without saving its routine.
-function chain(source: "routine" | "person" | "steered" | "personal steer", retry: boolean) {
+// `writes`: the first helper also writes to a task of its own, whose run then waits.
+function chain(
+  source: "routine" | "person" | "steered" | "personal steer",
+  retry: boolean,
+  writes = false,
+) {
   const db = openDatabase(":memory:");
   let record = new EngineRecord(db, {
     projectors: {
@@ -26,8 +32,8 @@ function chain(source: "routine" | "person" | "steered" | "personal steer", retr
        VALUES (?, ?, 'null', 'codex', 'full', 0, 'ready', 'codex')`,
     ).run(botId, botId);
   let at = Date.UTC(2026, 11, 28);
-  function ok(kind: string, payload: Payload) {
-    const result = record.commit({ id: randomUUID(), kind, payload, at: ++at });
+  function ok(kind: string, payload: Payload, id: string = randomUUID()) {
+    const result = record.commit({ id, kind, payload, at: ++at });
     expect(result.receipt.status, kind).toBe("accepted");
     return result.receipt.made[0]!;
   }
@@ -38,6 +44,13 @@ function chain(source: "routine" | "person" | "steered" | "personal steer", retr
   const ask = (taskId: string, botId: string, helper: string) => {
     const startedBy = { taskId, botId, turnId: turn(taskId).id, tool: "message_bot" };
     return ok("task.start", { botId: helper, text: "Check this.", startedBy });
+  };
+  /** The bot of `middle` writes to a task of its own, from its running turn there. */
+  const write = (own: string) => {
+    const from = { taskId: middle, turnId: turn(middle).id };
+    const id = askId("message_task", from.turnId, { taskId: own }, 1);
+    ok("task.write", { botId: "poppy", taskId: own, text: "Now sort it.", from }, id);
+    return turn(own).id;
   };
   const team = { name: "Invoices", leadBotId: "finch", route: "open", members };
   const teamId = ok("botTeam.create", team);
@@ -64,6 +77,16 @@ function chain(source: "routine" | "person" | "steered" | "personal steer", retr
   const middle = ask(chat, "finch", "poppy");
   begin(middle);
   const leaf = ask(middle, "poppy", "river");
+  let [own, written] = ["", ""];
+  if (writes) {
+    own = ok("task.start", {
+      ...{ botId: "poppy", text: "Sort it.", title: "Sorting" },
+      startedBy: { taskId: middle, botId: "poppy", turnId: turn(middle).id, tool: "start_task" },
+    });
+    begin(own);
+    end(own);
+    written = write(own);
+  }
   const first = turn(leaf).id;
   if (retry) {
     begin(leaf);
@@ -114,6 +137,10 @@ function chain(source: "routine" | "person" | "steered" | "personal steer", retr
     checkInId,
     middle,
     leaf,
+    own,
+    written,
+    write,
+    originOf: (turnId: string) => record.view((state) => scheduledTeamOf(state, turnId)),
   };
 }
 
@@ -239,5 +266,54 @@ it.each(["delete", "purge", "personal steer", "move"])(
     expect(e.origin()?.id).toBe(personal ? undefined : e.checkInId);
     e.begin(e.leaf);
     expect(e.turn(e.leaf).status).toBe(personal ? "running" : "failed");
+  },
+);
+
+it.each([
+  "first run",
+  "steered",
+  "its chat deleted before upgrade",
+  "steered, its chat deleted after upgrade",
+])(
+  "#6496: a removed team's routine cannot go on in a helper's own task after the helper's chat was deleted before upgrade (%s)",
+  (kind) => {
+    const e = chain(kind.startsWith("steered") ? "steered" : "routine", false, true);
+    e.ok("task.delete", { taskId: e.middle });
+    if (kind === "its chat deleted before upgrade") e.purgeRoutine(true);
+    e.upgrade();
+    e.removeTeam();
+    if (kind.endsWith("after upgrade")) e.ok("task.delete", { taskId: e.chat });
+    expect(e.turn(e.own)).toMatchObject({ id: e.written, status: "queued" });
+    e.begin(e.own);
+    expect(e.turn(e.own)).toMatchObject({ id: e.written, status: "failed", startedAt: null });
+    expect(e.originOf(e.written)?.taskId).toBe(e.chat);
+    e.ok("message.send", { taskId: e.own, text: "A separate request." });
+    e.begin(e.own);
+    expect(e.turn(e.own).status).toBe("running");
+  },
+);
+
+it.each(["unchanged team", "person's request", "person's follow-up to the helper", "no receipt"])(
+  "#6496: a helper's own task goes on after its chat was deleted before upgrade when no changed team's routine is proven (%s)",
+  (kind) => {
+    const e = chain(kind === "person's request" ? "person" : "routine", false, true);
+    let { written } = e;
+    if (kind.endsWith("to the helper")) {
+      e.begin(e.own);
+      e.ok("turn.end", { turnId: written, status: "finished" });
+      e.ok("message.send", { taskId: e.middle, text: "Sort mine too." });
+      e.begin(e.middle);
+      written = e.write(e.own);
+    }
+    e.ok("task.delete", { taskId: e.middle });
+    // Another command's receipt can't tell which turn wrote it.
+    if (kind === "no receipt")
+      e.db.exec(`PRAGMA foreign_keys = OFF;
+        UPDATE receipts SET command_id = 'other' WHERE kind = 'task.write'; PRAGMA foreign_keys = ON;`);
+    e.upgrade();
+    if (kind !== "unchanged team") e.removeTeam();
+    expect(e.originOf(written)?.id).toBe(kind === "unchanged team" ? e.checkInId : undefined);
+    e.begin(e.own);
+    expect(e.turn(e.own)).toMatchObject({ id: written, status: "running" });
   },
 );

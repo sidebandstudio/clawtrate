@@ -1007,7 +1007,7 @@ function handOff(db: DatabaseSync, event: StoredEvent, to: KeptHandedTo): void {
  * events can be gone too. The start effect identifies the chat and the run's
  * receipt names the ids it made. Only the exact turn's accepted message_task
  * receipt for this destination and message can establish the link. */
-function oldWrittenOrigin(db: DatabaseSync, messageId: string) {
+function writtenInChat(db: DatabaseSync, messageId: string) {
   const source = db
     .prepare(
       `SELECT m.from_task AS chat, m.task_id AS child FROM messages m
@@ -1031,6 +1031,41 @@ function oldWrittenOrigin(db: DatabaseSync, messageId: string) {
   }
   return undefined;
 }
+
+/** The same for a sender that was a helper's task, of which no hand-off is left. The receipt of a
+ * turn started there proves that turn wrote the message, which keeps the first message its work
+ * came from: a routine's in the team chat, or a person's own. The task written to keeps the chain
+ * that leads back to that chat. */
+function writtenByHelper(db: DatabaseSync, messageId: string) {
+  const source = db
+    .prepare(
+      `SELECT m.from_task AS helper, m.task_id AS child, m.first_message_id AS first,
+         json_extract(r.made_json, '$[0]') AS chat
+       FROM messages m JOIN tasks t ON t.id = m.task_id
+       JOIN receipts r ON json_extract(r.made_json, '$[0]') IN (
+         SELECT json_extract(value, '$.taskId') FROM json_each(t.chain_json)
+       )
+       WHERE m.id = ? AND m.first_message_id IS NOT NULL
+         AND r.kind = 'botTeam.chat' AND r.status = 'accepted'
+         AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = m.from_task)`,
+    )
+    .get(messageId);
+  if (!source) return undefined;
+  const turns = db.prepare(
+    `SELECT made.value AS id FROM effects e JOIN receipts r ON r.command_id = e.command_id
+     JOIN json_each(r.made_json) made
+     WHERE e.task_id = ? AND e.kind = 'turn.start' AND r.status = 'accepted'`,
+  );
+  const state = stateView(db);
+  const same = writeAsk(String(source.child));
+  for (const row of turns.iterate(String(source.helper)))
+    if (askedIn(state, WRITE_TOOL, String(row.id), same).made.some((ids) => ids[0] === messageId))
+      return firstRoutine(db, String(source.chat), String(source.first));
+  return undefined;
+}
+
+const oldWrittenOrigin = (db: DatabaseSync, messageId: string) =>
+  writtenInChat(db, messageId) ?? writtenByHelper(db, messageId);
 
 const DETACHED_WRITE = "detached-write:";
 const DETACHED_TEAM = "detached-team:";
@@ -1077,7 +1112,11 @@ function oldTeamOrigin(db: DatabaseSync, taskId: string, messageId: string) {
       .get(chat, origin.source);
     if (typeof run?.id === "string") return { id: run.id, taskId: chat };
   }
-  if (parent.first == null) return undefined;
+  return parent.first == null ? undefined : firstRoutine(db, chat, String(parent.first));
+}
+
+/** The routine whose run in `chat` the work that `first` led to belongs to. */
+function firstRoutine(db: DatabaseSync, chat: string, first: string) {
   // A handed steer can replace the run's message as the first id. If the chat
   // survived, follow that steer to the exact turn that received it.
   const steered = db
@@ -1088,7 +1127,7 @@ function oldTeamOrigin(db: DatabaseSync, taskId: string, messageId: string) {
        WHERE s.id = ? AND s.task_id = ? AND s.status = 'steered'
          AND s.by_client = 1 AND s.handed_at IS NOT NULL`,
     )
-    .get(parent.first, chat);
+    .get(first, chat);
   if (typeof steered?.id === "string") return { id: steered.id, taskId: chat };
   // After pruning, the first message can still be one that a routine started in
   // this very chat. A manual run's receipt need not name the routine itself.
@@ -1100,7 +1139,7 @@ function oldTeamOrigin(db: DatabaseSync, taskId: string, messageId: string) {
          AND r.kind IN ('checkin.fire', 'checkin.run', 'checkin.run.reviewed')
          AND :first IN (SELECT value FROM json_each(r.made_json)) LIMIT 1`,
     )
-    .get({ chat, first: parent.first });
+    .get({ chat, first });
   if (!started) return undefined;
   // The chat may still be intact even though the intermediate helper is gone.
   return { id: typeof started.id === "string" ? started.id : null, taskId: chat };
@@ -1145,6 +1184,17 @@ function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
       const source = oldTeamOrigin(db, String(row.task_id), String(row.id));
       if (!source) continue;
       writeMeta(db, key, JSON.stringify({ message: row.id, id: source.id, chat: source.taskId }));
+    }
+    // So can what such a helper had written to a task of its own.
+    const written = db.prepare(
+      `SELECT id FROM messages WHERE first_message_id IN (${steers}) AND from_task IS NOT NULL
+         AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = messages.from_task)`,
+    );
+    for (const row of written.all(id)) {
+      const key = DETACHED_WRITE + row.id;
+      const source = readMeta(db, key) === undefined && writtenByHelper(db, String(row.id));
+      if (source) writeMeta(db, key, JSON.stringify(source));
     }
   }
   // A task can receive several follow-ups, even from different turns of the same
