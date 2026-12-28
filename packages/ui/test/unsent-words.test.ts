@@ -514,13 +514,18 @@ it("#6853: words brought back say in their box that they may be older, and other
   const { store } = await start(dir);
   store.setItem("clawtrate.draft.engine:e1|lost", "Water the beds");
   store.setItem("clawtrate.draft.engine:e1|knowledge:wren", '"Beds face south"');
+  store.setItem("clawtrate.draft-sending.engine:e1|lost|s1", '{"id":"s1"}');
+  store.setItem('clawtrate.draft.["engine:e1","wren","lost","m1"]', "A reply");
   await quiet();
   await start(dir, storageOf(store.items));
   expect(whyBack("engine:e1|lost")).toEqual([]);
   endWhy("engine:e1|lost");
   const { store: lost } = await start(dir);
   expect(whyBack("engine:e1|lost")).toEqual([expect.objectContaining(OLDER_COPY)]);
-  expect(lost.getItem("clawtrate.draft-why.engine:e1|knowledge:wren")).toBeNull();
+  // A Settings page, a message on its way and a reply in a thread have no box that says it.
+  expect([...lost.items.keys()].filter((name) => name.startsWith("clawtrate.draft-why."))).toEqual([
+    "clawtrate.draft-why.engine:e1|lost",
+  ]);
 });
 
 it("#6853: a draft that an old version kept under an address is never in the copy", async () => {

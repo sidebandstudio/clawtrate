@@ -25,6 +25,9 @@ const draftsHere = (): [string, string][] =>
     .filter(isCopiedDraft)
     .map((name) => [name, localStorage.getItem(name) ?? ""]);
 
+/** Whether the draft `key` is a chat's own, whose message box can say something of it. */
+const isChat = (key: string) => /^engine:[^|]+\|[^|]+$/.test(key) && !isPageDraft(key);
+
 const keepId = (id: string) => {
   try {
     localStorage.setItem(ID, id);
@@ -84,7 +87,7 @@ export function draftCopy(host: DraftCopyHost) {
         // No storage or no room in it, or a host that doesn't answer.
       }
       follows = true;
-      for (const key of new Set(older)) if (!isPageDraft(key)) sayWhy(key, OLDER_COPY);
+      for (const key of new Set(older)) if (isChat(key)) sayWhy(key, OLDER_COPY);
     },
     /** The storage's entry `name` was `was` and is `value` now. */
     changed(name: string, was: string | null, value: string | null, atOnce: boolean): void {
