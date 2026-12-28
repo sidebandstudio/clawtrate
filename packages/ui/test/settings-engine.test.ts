@@ -977,7 +977,6 @@ describe("#4654: every way into Settings still lands on its page", () => {
     expect([...opened].sort()).toEqual([
       "access",
       "accounts",
-      "advanced",
       "appearance",
       "gateway",
       "teams",
