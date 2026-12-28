@@ -63,7 +63,7 @@ export const ROUTINE_SKIPS = [
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 /** Why nothing ran a routine when it was due, where the engine knows: `closed`, Clawtrate was. */
-export const MISSED_WHYS = ["off", "asleep", "closed"] as const;
+export const MISSED_WHYS = ["asleep", "closed"] as const;
 export type MissedWhy = (typeof MISSED_WHYS)[number];
 /**
  * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine

@@ -17,6 +17,7 @@ import {
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
+import { CHECKIN_DECIDERS } from "../src/checkins/commands.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import { connect, serve, SECRET } from "./socket.ts";
 
@@ -280,7 +281,7 @@ describe("check-ins", () => {
     /** 8:15 on that day of December 2026. The 8th is a Tuesday. */
     const at = (day: number, hour = 8, minute = 15) => Date.UTC(2026, 11, day, hour, minute);
     const daily = { kind: "cron", expression: "15 8 * * *", timeZone: "UTC" };
-    const OFF = "The computer was off when it was due.";
+    const UNKNOWN = "Its time was missed.";
     const CLOSED = "Clawtrate was closed when it was due.";
     const report = (more = {}, schedule: Record<string, unknown> = daily, from = at(7, 12)) => {
       const e = engine();
@@ -310,7 +311,9 @@ describe("check-ins", () => {
       it(`#6703: each missed day has its own run, with one line for the gap and nothing sent, for a ${target} routine`, () => {
         const { e, id } = report({ target });
         back(e, at(10, 18), at(10, 17));
-        expect(missed(e, id)).toEqual([8, 9, 10].map((day) => [at(day), "skipped-missed", OFF]));
+        expect(missed(e, id)).toEqual(
+          [8, 9, 10].map((day) => [at(day), "skipped-missed", UNKNOWN]),
+        );
         // The newest is the latest day's, in the runs of the routine and as its last.
         const newest = page<{ runs: CheckInRun[] }>(e.record, "checkin.runs", {
           ...{ checkInId: id, limit: 1 },
@@ -322,10 +325,11 @@ describe("check-ins", () => {
             text: 'The routine "Morning" was missed on 3 days, from 2026-12-08 08:15 (UTC) to 2026-12-10 08:15 (UTC).',
             missedRun: {
               ...{ kind: "routine-missed", dueAt: at(10), wallAt: at(10) },
-              ...{ sinceWallAt: at(8), days: 3, why: "off" },
+              ...{ sinceWallAt: at(8), days: 3 },
             },
           },
         ]);
+        expect(lines(e, id)[0]?.missedRun).not.toHaveProperty("why");
         expect(sent(e.record, id)).toEqual([]);
         expect(checkIn(e.record, id)).toMatchObject({
           ...{ enabled: true, nextRunAt: at(11), lastStatus: "skipped-missed" },
@@ -357,19 +361,40 @@ describe("check-ins", () => {
       expect(checkIn(e.record, id)?.nextRunAt).toBe(at(17));
     });
 
-    it("#6703: a day is said to be off only from before the computer started, closed after it, and neither where that isn't known", () => {
+    it("#6703: a missed day has a reason only from the computer's last start on, as Clawtrate may have been closed before it", () => {
       const { e, id } = report({ target: "one-task" });
       // The computer started again on Wednesday at noon, and Clawtrate on Thursday evening.
       back(e, at(10, 18), at(9, 12));
-      expect(missed(e, id).map(([, , reason]) => reason)).toEqual([OFF, OFF, CLOSED]);
+      expect(missed(e, id).map(([, , reason]) => reason)).toEqual([UNKNOWN, UNKNOWN, CLOSED]);
       // Not one reason for them all, so the line gives none.
       expect(lines(e, id)[0]?.missedRun).not.toHaveProperty("why");
+      // On all the while with Clawtrate closed, and not started again: that is known for each day.
+      const on = report({ target: "one-task" });
+      back(on.e, at(10, 18), at(7, 13));
+      expect(missed(on.e, on.id).map(([, , reason]) => reason)).toEqual([CLOSED, CLOSED, CLOSED]);
+      expect(lines(on.e, on.id)).toMatchObject([{ missedRun: { days: 3, why: "closed" } }]);
       const other = report();
       back(other.e, at(8, 18));
-      expect(missed(other.e, other.id)).toEqual([
-        [at(8), "skipped-missed", "Its time was missed."],
-      ]);
+      expect(missed(other.e, other.id)).toEqual([[at(8), "skipped-missed", UNKNOWN]]);
       expect(lines(other.e, other.id)[0]?.missedRun).not.toHaveProperty("days");
+    });
+
+    it("#6703: each record asks for its id without an argument, as one that takes none may refuse it", () => {
+      const { e, id } = report({ target: "one-task" });
+      const newId = (...given: unknown[]) => {
+        if (given.length > 0) throw new TypeError("an id takes no argument");
+        return randomUUID();
+      };
+      const decide = (kind: string, payload: Record<string, unknown>) =>
+        e.record.view((state) =>
+          CHECKIN_DECIDERS[kind]!(state, { id: "look", kind, payload, at: at(10, 18) }, newId),
+        );
+      const ran = (decision: ReturnType<typeof decide>) =>
+        "refused" in decision
+          ? decision.refused
+          : decision.events.filter(({ kind }) => kind === "checkin.ran").length;
+      expect(ran(decide("checkin.run", { checkInId: id }))).toBe(1);
+      expect(ran(decide("checkin.fire", { checkInId: id, slot: at(8) }))).toBe(3);
     });
 
     it("#6703: back within today's ten minutes, the days before are missed and only today's is sent", () => {

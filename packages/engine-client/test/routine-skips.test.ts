@@ -51,10 +51,9 @@ describe("#3537: why a run was skipped", () => {
     }
   });
 
-  it("#6703: a missed run says the computer was off, asleep or without Clawtrate only where the engine does", () => {
+  it("#6703: a missed run says the computer was asleep or without Clawtrate only where the engine does", () => {
     const status = "skipped-missed";
     for (const [reason, missed] of [
-      ["The computer was off when it was due.", "off"],
       ["The computer was asleep when it was due.", "asleep"],
       ["Clawtrate was closed when it was due.", "closed"],
     ])
@@ -62,8 +61,8 @@ describe("#3537: why a run was skipped", () => {
     const reason = "Its time was missed.";
     expect(runOf({ ...run, status, reason } as never)).not.toHaveProperty("missed");
     // Another skip's words never tell of it.
-    const off = "The computer was off when it was due.";
-    const busy = runOf({ ...run, status: "skipped-busy", reason: off } as never);
+    const asleep = "The computer was asleep when it was due.";
+    const busy = runOf({ ...run, status: "skipped-busy", reason: asleep } as never);
     expect(busy).not.toHaveProperty("missed");
   });
 

@@ -372,7 +372,6 @@ export const ENGINE_RUN = {
 
 /** Why nothing ran, where the screen doesn't name the computer. */
 const MISSED_WORDS = {
-  off: "the computer was off",
   asleep: "the computer was asleep",
   closed: "Clawtrate was closed",
 } as const;

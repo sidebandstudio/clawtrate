@@ -197,13 +197,13 @@ describe("#6703: a computer off for three mornings", () => {
   const missed = [16, 15, 14].map((day) =>
     run({
       ...{ runId: `missed-${day}`, runAt: at(16, 18), dueAt: at(day, 8, 15) },
-      ...{ status: "skipped", skip: "missed", missed: "off" },
-      error: "The computer was off when it was due.",
+      ...{ status: "skipped", skip: "missed" },
+      error: "Its time was missed.",
     }),
   );
-  const WORDS = "Didn't run: this Mac was off";
+  const WORDS = "Didn't run: this Mac was asleep or Clawtrate was closed";
 
-  it("#6703: Calendar has each morning on its own day, History has all three, and both say the computer was off", () => {
+  it("#6703: Calendar has each morning on its own day, History has all three, and both say why", () => {
     const html = week({ runs: missed, partial: false, ids: ["r1"] });
     for (const day of ["Mon Dec 14", "Tue Dec 15", "Wed Dec 16"])
       expect(html).toContain(`aria-label="Water the figs, Otto, ${day} 8:15 AM, ${WORDS}"`);
@@ -230,13 +230,14 @@ describe("#6703: a computer off for three mornings", () => {
     const one = week(undefined, [figs], { ...ROUTINES_HOME, routine: "r1", run: missed[1]! });
     expect(one).toContain("Otto · Due Dec 15 8:15 AM");
     expect(one).toContain("<strong>Didn't run</strong>");
-    expect(one).toContain('<p data-testid="run-summary">This Mac was off.</p>');
+    expect(one).toContain(
+      '<p data-testid="run-summary">This Mac was asleep or Clawtrate was closed.</p>',
+    );
   });
 
   it("#6703: a missed run says asleep, or Clawtrate closed, and names the machine the bots live on", () => {
     const words = (over: Partial<RoutineRun>) => {
-      const { missed: _, ...unknown } = missed[0]!;
-      const html = week({ runs: [run({ ...unknown, ...over })], partial: false, ids: ["r1"] });
+      const html = week({ runs: [run({ ...missed[0]!, ...over })], partial: false, ids: ["r1"] });
       return /<small>(Didn't run[^<]*)<\/small>/u.exec(html)?.[1];
     };
     expect(words({ missed: "asleep" })).toBe("Didn't run: this Mac was asleep");

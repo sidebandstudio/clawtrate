@@ -448,7 +448,7 @@ function run(
   // The missed before it, each a run of its own. Their ids are in the order they were due, as runs
   // that fired at one time are listed by id: the last is the routine's newest.
   const earlier = slot === null ? gap.slice(0, -1) : gap;
-  const ids = [...earlier, null].map(newId).sort();
+  const ids = [...earlier, null].map(() => newId()).sort();
   // What it says or sends in the chat the line is in comes after the line.
   const own = events.splice(lineEvents).map((event) => {
     const { ordinal } = event.payload;
@@ -670,12 +670,13 @@ export function restoreBlocked(
 }
 
 /** Why nothing ran a run due at `slot`, from what `checkin.fire` was told; empty where unknown. */
-function whyMissed({ slept, off }: Payload, slot: number): { why?: MissedWhy } {
+function whyMissed({ slept, began }: Payload, slot: number): { why?: MissedWhy } {
   const sleep = slept as { from: number; to: number } | undefined;
   if (sleep && slot > sleep.from && slot <= sleep.to) return { why: "asleep" };
-  const began = off as { bootedAt: number; startedAt: number } | undefined;
-  if (!began || slot >= began.startedAt) return {};
-  return { why: slot < began.bootedAt ? "off" : "closed" };
+  const { bootedAt, startedAt } = (began ?? {}) as { bootedAt?: number; startedAt?: number };
+  if (bootedAt === undefined || startedAt === undefined) return {};
+  // Before the computer last started it may have been off, or on with Clawtrate closed.
+  return slot >= bootedAt && slot < startedAt ? { why: "closed" } : {};
 }
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
@@ -1063,8 +1064,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
    * connected, or when `two` computers have connected on its join, and `ends`, the last run's turn
-   * when that only waits for an answer. `slept` is when the computer last slept, and `off` when it
-   * and the engine started, which tell why a run was missed. Its command id is made from the
+   * when that only waits for an answer. `slept` is when the computer last slept, and `began` when
+   * it and the engine started, which tell why a run was missed. Its command id is made from the
    * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
    * nothing.
    */

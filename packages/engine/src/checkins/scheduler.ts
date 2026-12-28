@@ -52,7 +52,7 @@ export function createCheckInScheduler(options: {
   away?: (botId: string) => { away: string; two?: true } | undefined;
   /** Whether the turn does nothing but wait for an answer, and may end for its routine's next run. */
   mayEnd?: (turnId: string) => boolean;
-  /** When the computer started: a run due before that is missed as it was off (`MISSED_REASONS`). */
+  /** When the computer started: Clawtrate was closed for a run due since then, before `start()`. */
   bootedAt?: number;
 }): CheckInScheduler {
   const { record, clock, recheckBot, away, mayEnd, bootedAt } = options;
@@ -88,7 +88,7 @@ export function createCheckInScheduler(options: {
             ...(last !== undefined && mayEnd?.(last) && { ends: last }),
             ...(slept && { slept }),
             ...(startedAt !== undefined &&
-              bootedAt !== undefined && { off: { bootedAt, startedAt } }),
+              bootedAt !== undefined && { began: { bootedAt, startedAt } }),
           },
           at: now,
         });
