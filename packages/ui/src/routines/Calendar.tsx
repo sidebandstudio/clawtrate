@@ -454,7 +454,11 @@ export function Calendar({
                           // How it went goes under its name, whole, at every width.
                           <span className="r-event-text">
                             <strong>{chip.routine.name}</strong>
-                            <small data-tone={outcome.tone}>{went}</small>
+                            <small data-tone={outcome.tone}>
+                              {/* In its own tone: only how it went is red. */}
+                              {run?.manual && <span className="r-faint">{STARTED_BY_HAND} · </span>}
+                              {outcome.text}
+                            </small>
                           </span>
                         ) : (
                           <>

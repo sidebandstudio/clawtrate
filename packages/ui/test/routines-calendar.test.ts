@@ -199,8 +199,12 @@ describe("#6385: Calendar's past runs", () => {
     const skipped = "Started by hand · Skipped: Its last run has not finished.";
     expect(html).toContain(`aria-label="Water the figs, Otto, Wed Dec 16 9:00 AM, ${skipped}"`);
     expect(html).toContain(`title="9:00 AM, ${skipped}"`);
-    expect(html).toContain(`>${skipped}</small>`);
-    expect(html).toContain(">Started by hand · Failed: That bot is not ready.</small>");
+    const byHand = '<span class="r-faint">Started by hand · </span>';
+    expect(html).toContain(`>${byHand}Skipped: Its last run has not finished.</small>`);
+    // Only how it went is red.
+    expect(html).toContain(
+      `<small data-tone="danger">${byHand}Failed: That bot is not ready.</small>`,
+    );
   });
 
   it("#6385: a past run is at the time it was due and says how it went, as History says it", () => {
