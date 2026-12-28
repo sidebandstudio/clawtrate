@@ -171,7 +171,8 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     const undo = history.getByRole("button", { name: "Undo" });
     await expect(undo.first()).toHaveAccessibleDescription(/^Removed Squat/);
     await undo.first().click();
-    await expect(history.getByText("Restored Squat")).toBeVisible();
+    await expect(undo.first()).toHaveAccessibleDescription(/^Restored Squat/);
+    await expect(history.getByRole("status")).toHaveText("Restored Squat");
     await expect(undo).toHaveCount(7);
     const { changes } = await seedCommand<AppActivity>(url, (stamp, state) => ({
       type: "readAppActivity",
