@@ -984,7 +984,8 @@ export function secretAsked(
   if (!transcript || !card || !asked?.secret || !asked.allowsOther || more) return null;
   const run = currentRun(transcript);
   if (card.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
-  if (!run) return options.engine && lastInChat(card, transcript) ? card.id : null;
+  // Only the run that asked takes a secret.
+  if (!run) return null;
   const waits = options.engine
     ? run.pendingCards.some(({ kind }) => kind === "question")
     : questionPending(transcript, run);
@@ -1047,7 +1048,8 @@ export function composerFor(
   const message = options.wordsOnly === false || command;
   if (!run && transcript && options.engine && first && !message) {
     // Its run has ended, which the person can't see: words typed under the card still answer it.
-    const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
+    const [asked, more] = first.questions;
+    const takesWords = !more && asked?.allowsOther && !asked.secret;
     if (takesWords && lastInChat(first, transcript)) {
       const instead = options.queueFor === first.id;
       return {
@@ -1991,13 +1993,23 @@ export function withoutSaidErrors(transcript: Transcript): Transcript {
  * The transcript as the conversation draws it on the engine: a bot's question is a card only while
  * it is open. Answered, the person's answer stands in its place as their own message, under the
  * question (`TranscriptItem.answers`); skipped or closed, it leaves nothing. An approval drawn as a
- * question card keeps its card. The same transcript elsewhere, and on a gateway.
+ * question card keeps its card. The same transcript elsewhere, and on a gateway. With `keepsPrivate`,
+ * a private answer, which no message has, keeps its card, which says what became of it.
  */
-export function withOpenQuestions(transcript: Transcript, engine: boolean): Transcript {
+export function withOpenQuestions(
+  transcript: Transcript,
+  engine: boolean,
+  keepsPrivate = false,
+): Transcript {
   if (!engine) return transcript;
   const questions = transcript.questions.filter(
     (card) =>
-      card.status === "pending" || (card.raw as { kind?: unknown } | null)?.kind !== "question",
+      card.status === "pending" ||
+      (card.raw as { kind?: unknown } | null)?.kind !== "question" ||
+      (keepsPrivate &&
+        card.status === "answered" &&
+        card.delivery !== undefined &&
+        card.delivery !== "not-given"),
   );
   return questions.length === transcript.questions.length
     ? transcript

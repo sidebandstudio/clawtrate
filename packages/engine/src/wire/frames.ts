@@ -2467,6 +2467,13 @@ export interface AgentRequest {
    * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
    */
   secret?: true;
+  /**
+   * What became of the answer to a `secret` question, whose words the record never has: `sending`
+   * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
+   * `not-given` when the program never got it: open again if the engine ended first, else closed.
+   * None before an answer, on any other question, and on one answered before the engine kept it.
+   */
+  delivery?: "sending" | "given" | "unsure" | "not-given";
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
