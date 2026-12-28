@@ -809,6 +809,54 @@ describe("where the words go", () => {
     });
   });
 
+  // A quote that opens, one that closes, an inch and an apostrophe can be the same sign. `[` and `]`
+  // stand around what is selected, `|` where the caret is.
+  it.each([
+    // An inch: what follows goes on from it.
+    ["an inch “, a range", "Ein 27“[-32“] Monitor", "34", "Ein 27“-34 Monitor"],
+    ["an inch “, a word", "Ein 27“|", "Monitor", "Ein 27“ Monitor"],
+    ["an inch “ in „these“", "„Ein 27“[-32“] Monitor“", "34", "„Ein 27“-34 Monitor“"],
+    ["an inch ”, a range", "A 27”[-32”] screen", "34", "A 27”-34 screen"],
+    ['an inch ", a range', 'A 27"[-32"] screen', "34", 'A 27"-34 screen'],
+    ["a foot ', a range", "A 5'[-6'] wall", "7", "A 5'-7 wall"],
+    // One that closes, with the one that opened it out of sight.
+    ["a closing “ alone, a word", "blau“|", "Monitor", "blau“ Monitor"],
+    ["a closing “ alone, a range", "Zeile 12b“[-14] jetzt", "15", "Zeile 12b“-15 jetzt"],
+    ["a closing “ before other quotes", "blau“| und „rot“", "Monitor", "blau“ Monitor und „rot“"],
+    ['a closing " before other quotes', 'yes"[-5] and "no"', "7", 'yes"-7 and "no"'],
+    // One that opens, right after a letter or a digit.
+    ["an opening “ after a digit", "第3“[-5]”", "7", "第3“7”"],
+    ["an opening “ after a digit, empty", "第3“|”", "你好", "第3“你好”"],
+    ["an opening “ after a letter", "Set x“[-5]” now", "7", "Set x“7” now"],
+    ["an opening ‘ after a digit", "第3‘[-5]’", "7", "第3‘7’"],
+    ["an opening « after a letter", "Set x«[-5]» now", "7", "Set x«7» now"],
+    ["an opening “ after text, not closed", "他说“|", "你好", "他说“你好"],
+    ["an opening ' after a letter", "Set f'[-5]' now", "7", "Set f'7' now"],
+    // An apostrophe opens nothing.
+    ["a possessive and a comma", "For the users', set x='[-5]'", "7", "For the users', set x='7'"],
+    [
+      "a possessive ’ and a comma",
+      "For the users’, set x=’[-5]’",
+      "7",
+      "For the users’, set x=’7’",
+    ],
+    ["a possessive and a semicolon", "The users'; x='[-5]'", "7", "The users'; x='7'"],
+    ["a possessive in parentheses", "(the users') x='[-5]'", "7", "(the users') x='7'"],
+    [
+      "a possessive and a full stop",
+      "It is the users'. Set '[-5]'",
+      "7",
+      "It is the users'. Set '7'",
+    ],
+    ["a possessive before a range", "The users' '12'[-14] now", "15", "The users' '12'-15 now"],
+    ["a year without its century", "In the '90s, x='[-5]'", "7", "In the '90s, x='7'"],
+    ["an apostrophe the caret is after", "Don’|t", "7", "Don’ 7 t"],
+  ])("#6739: %s", (_, marked, words, expected) => {
+    const start = marked.search(/[[|]/);
+    const end = marked.includes("[") ? marked.indexOf("]") - 1 : start;
+    expect(placeWords(marked.replace(/[[\]|]/g, ""), start, end, words).text).toBe(expected);
+  });
+
   it("#3471: nowhere when there are none", () => {
     expect(placeWords("Draft", 2, 2, "")).toEqual({ text: "Draft", caret: 2 });
   });
