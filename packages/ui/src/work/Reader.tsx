@@ -54,6 +54,7 @@ import { useReaderTools } from "./ReaderFind.tsx";
 import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
 import { changeRequest } from "./change-request.ts";
 import type { StepRef } from "./links.tsx";
+import { useWorkspaceCompare, type SentToCompare } from "./workspace-compare.tsx";
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import {
@@ -156,6 +157,7 @@ export function Reader({
   wide = false,
   onWide = () => {},
   creature = null,
+  sentToCompare,
 }: {
   bridge: ClawtrateBridge;
   source: ReaderSource;
@@ -182,6 +184,8 @@ export function Reader({
   onWide?: (wide: boolean, asked?: boolean) => void;
   /** The bot's creature, for the reading view's title pill. */
   creature?: ReactNode;
+  /** The chat's copies it can be compared with, on the engine; absent where it can't be compared. */
+  sentToCompare?: SentToCompare | undefined;
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
@@ -423,14 +427,27 @@ export function Reader({
   const [searchVersion, setSearchVersion] = useState(version);
   const resetFind = searchVersion !== version;
   if (resetFind) setSearchVersion(version);
+  const compare = useWorkspaceCompare({
+    bridge,
+    botId: source.botId,
+    taskKey: source.key,
+    path,
+    name,
+    shown,
+    sent: sentToCompare,
+    bodyRef,
+  });
+  const comparing = compare.view !== null;
   const tools = useReaderTools({
-    scope: resetFind
-      ? null
-      : kindScope(drawn ?? office.shown, shown, office.shown ? "preview" : current, name),
+    // Find can search a line comparison, but not a page of changed rows.
+    scope:
+      resetFind || compare.table
+        ? null
+        : kindScope(drawn ?? office.shown, shown, office.shown ? "preview" : current, name),
     pdf: !resetFind && pdfShown !== null,
     view: current ?? "",
     drawn: wholeShown ?? shown,
-    bodyRef,
+    bodyRef: comparing ? compare.rootRef : bodyRef,
     headingRef,
   });
   // A PDF or an Office file has the whole window as a handed-over one does, also while a new
@@ -622,6 +639,7 @@ export function Reader({
             ) : (
               <>
                 {tools.button}
+                {compare.button}
                 {bytes && <SaveButton name={name} onSave={() => void save()} />}
                 {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
@@ -671,7 +689,7 @@ export function Reader({
           {note.text}
         </p>
       )}
-      {views.length > 1 && current && (
+      {views.length > 1 && current && !comparing && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {views.map((each) => (
             <button
@@ -767,6 +785,7 @@ export function Reader({
         <div
           className="reader-body"
           ref={bodyRef}
+          hidden={comparing}
           tabIndex={0}
           role="region"
           aria-labelledby={nameId}
@@ -828,6 +847,7 @@ export function Reader({
           )}
         </div>
       )}
+      {compare.view}
     </div>
   );
 }

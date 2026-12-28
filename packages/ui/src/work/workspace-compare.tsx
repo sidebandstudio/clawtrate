@@ -1,0 +1,253 @@
+// "Compare with…" for a file opened from the bot's workspace, or from Changed in this task, on the
+// engine: with the other files of its folder, as each is there when it is chosen, and with the
+// copies sent in this task's chat, which stay as they were sent. Each side of the comparison says
+// which of the two it is, and when that version was changed or sent. The folder is read when the
+// person asks, and nothing is kept once the comparison closes.
+
+import { MAX_TRANSFER_BYTES, type ClawtrateBridge, type WorkspaceEntry } from "@clawtrate/core";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { CompareIcon } from "../icons.tsx";
+import { shownStamp } from "../stamp.ts";
+import {
+  comparisonOf,
+  paneScroller,
+  readBack,
+  type ArtifactPhase,
+  type ArtifactRequest,
+} from "./ArtifactReader.tsx";
+import { comparisonKind } from "./artifact.ts";
+import { collect, isShown, type Shown } from "./content.ts";
+import { folderOf } from "./files-format.ts";
+import type { Handed } from "./reader-steps.ts";
+import {
+  COMPARE_WORDS,
+  ReaderCompare,
+  type CompareChoice,
+  type WorkVersions,
+} from "./ReaderCompare.tsx";
+import { textPhase } from "./WorkspaceKind.tsx";
+
+/** The files sent in this task's chat that a file of `kind` can be compared with. */
+export type SentToCompare = (request: ArtifactRequest, kind: "table" | "text") => readonly Handed[];
+
+/** How many pages of a folder are looked through for files to offer. */
+const MAX_FOLDER_PAGES = 10;
+
+/** The files in a folder of the bot's workspace, and whether there are more than were read. */
+async function filesIn(bridge: ClawtrateBridge, botId: string, path: string) {
+  const files: WorkspaceEntry[] = [];
+  for (let offset = 0, page = 0; page < MAX_FOLDER_PAGES; page += 1) {
+    const read = await bridge.invoke({ type: "listWorkspace", botId, path, offset });
+    files.push(...read.entries.filter((entry) => entry.kind === "file"));
+    if (read.nextOffset >= read.totalEntries) return { files, more: false };
+    offset = read.nextOffset;
+  }
+  return { files, more: true };
+}
+
+type Stage =
+  | { kind: "finding" }
+  | { kind: "none"; words: string; retry: boolean }
+  | {
+      kind: "ready";
+      request: ArtifactRequest;
+      content: Extract<ArtifactPhase, { status: "content" }>;
+      others: readonly CompareChoice[];
+      more: boolean;
+      work: WorkVersions;
+    };
+
+export function useWorkspaceCompare({
+  bridge,
+  botId,
+  taskKey,
+  path,
+  name,
+  shown,
+  sent,
+  bodyRef,
+}: {
+  bridge: ClawtrateBridge;
+  botId: string | undefined;
+  taskKey: string | null;
+  path: string;
+  name: string;
+  /** The file as it is open now. */
+  shown: Shown | null;
+  /** Absent where a file can't be compared. */
+  sent: SentToCompare | undefined;
+  bodyRef: RefObject<HTMLDivElement | null>;
+}): {
+  button: ReactNode;
+  /** The comparison, in the body's place while it shows. */
+  view: ReactNode;
+  /** The comparison's own root, which Find searches while it shows. */
+  rootRef: RefObject<HTMLDivElement | null>;
+  table: boolean;
+} {
+  const [stage, setStage] = useState<Stage | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
+  // Closed, the file is back where it was read.
+  const readAt = useRef<number | null>(null);
+  const open = stage !== null;
+  useLayoutEffect(() => {
+    if (open || readAt.current === null) return;
+    readBack(bodyRef.current, readAt.current);
+    readAt.current = null;
+  }, [open, bodyRef]);
+
+  const kind = shown?.kind === "text" ? comparisonKind(name, null) : null;
+  if (!sent || botId === undefined || taskKey === null || !shown || kind === null)
+    return { button: null, view: null, rootRef, table: false };
+
+  const start = async () => {
+    generation.current += 1;
+    const mine = generation.current;
+    const body = bodyRef.current;
+    readAt.current ??= (body && paneScroller(body)?.scrollTop) ?? 0;
+    setStage({ kind: "finding" });
+    const content = textPhase(name, shown);
+    const kind = content && comparisonOf(content);
+    if (!content || !kind)
+      return setStage({ kind: "none", words: COMPARE_WORDS.notText(name), retry: false });
+    const stamp = shownStamp(bridge.getState().connection);
+    const request: ArtifactRequest = {
+      taskKey,
+      file: {
+        artifactId: null,
+        name,
+        mimeType: shown.mimeType,
+        sizeBytes: shown.data.length,
+      },
+      sentAt: null,
+      shown: stamp,
+      openedOn: stamp,
+      rowId: "",
+      nonce: 0,
+    };
+    let found: Awaited<ReturnType<typeof filesIn>>;
+    try {
+      found = await filesIn(bridge, botId, folderOf(path));
+    } catch {
+      if (mine === generation.current)
+        setStage({ kind: "none", words: COMPARE_WORDS.notFound, retry: true });
+      return;
+    }
+    if (mine !== generation.current) return;
+    const others: CompareChoice[] = [
+      ...sent(request, kind),
+      ...found.files
+        .filter((entry) => entry.path !== path && comparisonKind(entry.name, null) === kind)
+        .map((entry) => ({
+          file: {
+            artifactId: null,
+            name: entry.name,
+            mimeType: null,
+            sizeBytes: entry.size,
+          },
+          sentAt: null,
+          work: { path: entry.path, changedAt: entry.updatedAt },
+        })),
+    ];
+    if (others.length === 0)
+      return setStage({ kind: "none", words: COMPARE_WORDS.none, retry: false });
+    const work: WorkVersions = {
+      changedAt: shown.facts.updatedAt,
+      async read(choice) {
+        const read = await bridge
+          .invoke({
+            type: "readWorkspaceFile",
+            botId,
+            path: choice.work!.path,
+            size: choice.file.sizeBytes,
+            key: taskKey,
+          })
+          .then((answer) => collect(bridge, answer))
+          .catch(() => null);
+        const other = choice.file.name;
+        if (read && isShown(read)) {
+          const phase = textPhase(other, read);
+          return phase
+            ? { phase, changedAt: read.facts.updatedAt }
+            : { words: COMPARE_WORDS.notText(other) };
+        }
+        if (read?.status !== "cannot-show") return { words: COMPARE_WORDS.failed(other) };
+        return {
+          words:
+            (read.facts.size ?? 0) > MAX_TRANSFER_BYTES
+              ? COMPARE_WORDS.tooLong
+              : COMPARE_WORDS.notText(other),
+        };
+      },
+    };
+    setStage({ kind: "ready", request, content, others, more: found.more, work });
+  };
+  const close = () => {
+    generation.current += 1;
+    setStage(null);
+  };
+
+  const button = (
+    <button
+      type="button"
+      className="icon-button"
+      data-variant="quiet"
+      aria-label={COMPARE_WORDS.actionLabel(name)}
+      title={COMPARE_WORDS.action}
+      onClick={() => void start()}
+      data-testid="reader-compare"
+    >
+      <CompareIcon />
+    </button>
+  );
+  const table = stage?.kind === "ready" && stage.content.table !== null;
+  if (stage === null) return { button, view: null, rootRef, table };
+  const view =
+    stage.kind === "ready" ? (
+      <ReaderCompare
+        bridge={bridge}
+        request={stage.request}
+        content={stage.content}
+        others={stage.others}
+        work={stage.work}
+        note={stage.more ? COMPARE_WORDS.more : null}
+        rootRef={rootRef}
+        onClose={close}
+      />
+    ) : (
+      <div className="reader-compare" ref={rootRef} tabIndex={-1}>
+        <p
+          className={stage.kind === "finding" ? "files-loading" : "reader-why"}
+          role="status"
+          aria-busy={stage.kind === "finding" || undefined}
+        >
+          {stage.kind === "finding" ? COMPARE_WORDS.finding : stage.words}
+        </p>
+        <div className="compare-bar">
+          {stage.kind === "none" && stage.retry && (
+            <button type="button" className="button" onClick={() => void start()}>
+              Try again
+            </button>
+          )}
+          <button type="button" className="button" onClick={close} data-testid="compare-close">
+            {COMPARE_WORDS.cancel}
+          </button>
+        </div>
+      </div>
+    );
+  return { button, view, rootRef, table };
+}
