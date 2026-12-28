@@ -157,6 +157,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Its own space before it is the gap. */
+.u-scope > .u-scope-mark {
+  flex: none;
+  margin-left: -10px;
+  white-space: pre;
+}
 .u-scope svg {
   width: 14px;
   height: 14px;

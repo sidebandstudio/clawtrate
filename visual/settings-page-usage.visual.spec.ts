@@ -54,6 +54,69 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(SIZES[0]!
   });
 }
 
+for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
+  test.describe(`Usage with a removed subscription at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test(`#6724: Usage marks a removed subscription apart from a new one of its name, also where the name is cut (${size.name})`, async ({
+      page,
+    }) => {
+      const usage = await openUsage(page, "dark", "historyremoved");
+      const name = "Codex\u00a0·\u00a0Harbor Street bakery orders";
+      const removed = `${name} (removed)`;
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const [codex, ...others] = state.accounts.accounts;
+          const label = "Harbor Street bakery orders";
+          const shop = { ...codex!, id: "codex:shop-2", label };
+          return {
+            ...state,
+            accounts: { ...state.accounts, accounts: [codex!, shop, ...others] },
+          };
+        });
+      });
+      const picker = page.getByTestId("usage-accounts");
+      await picker.click();
+      const list = page.getByRole("group", { name: "Compare providers" });
+      await expect(list.getByRole("checkbox", { name, exact: true })).toBeChecked();
+      await expect(list.getByRole("checkbox", { name: removed, exact: true })).toBeChecked();
+      await picture(page, `settings-page-usage-removed-list-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+
+      const filter = (to: string) =>
+        usage.getByRole("button", { name: `Filter to ${to}`, exact: true });
+      const bot = (who: string) => usage.getByTestId("usage-bot").filter({ hasText: who });
+      await filter(name).click();
+      await expect(picker).toHaveText(name);
+      await expect(bot("Pip")).toBeVisible();
+      await expect(bot("Otto")).toBeVisible();
+      await usage.getByTestId("usage-all").click();
+      await filter(removed).click();
+      await expect(picker).toHaveText(removed);
+      await expect(bot("Pip")).toHaveCount(0);
+      await expect(bot("Otto")).toContainText(removed);
+      // The name gives way in the filter, and the mark after it doesn't.
+      const cut = (part: string) =>
+        picker.locator(part).evaluate((shown) => shown.scrollWidth > shown.clientWidth);
+      expect(await cut("span:first-child")).toBe(true);
+      expect(await cut(".u-scope-mark")).toBe(false);
+      await picture(page, `settings-page-usage-removed-filter-dark-${size.name}.png`);
+
+      await usage.getByTestId("usage-all").click();
+      await bot("Otto").click();
+      await expect(usage.locator(".u-key").filter({ hasText: removed })).toHaveCount(1);
+      await expect(usage.getByTestId("usage-bot-accounts")).toContainText(removed);
+      await expect(
+        usage.getByTestId("usage-bot-accounts").getByRole("button", { name: "Harbor Street" }),
+      ).toHaveCount(1);
+      await picture(page, `settings-page-usage-removed-bot-dark-${size.name}.png`);
+    });
+  });
+}
+
 test.describe("Usage on the engine", () => {
   test.use(contextFor(WIDE));
 
