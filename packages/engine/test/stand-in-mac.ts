@@ -16,8 +16,11 @@ export function standInMac(
   const mac: {
     focus: string;
     check: "ready" | "locked" | "accessibility" | "dialog";
-    /** Runs as each text reaches the driver, with how many have. A throw is the driver failing. */
-    typing?: (count: number) => void;
+    /**
+     * Runs as each text reaches the driver, with how many have. A throw is the driver failing. The
+     * driver takes as long over the text as a promise it gives back.
+     */
+    typing?: (count: number) => void | Promise<unknown>;
     /** Runs as each check of the Mac does, as between two pieces of a text. */
     checking?: () => void;
     /** The helper doesn't say how much the keyboard and mouse were used. */
@@ -75,11 +78,13 @@ export function standInMac(
             setTimeout(() => (mac.focus = "Spotlight"), 300);
           } else key(String(args.key));
           break;
-        case "type_text":
+        case "type_text": {
           use("key", [...String(args.text)].length);
-          mac.typing?.(++texts);
+          const takes = mac.typing?.(++texts);
           key(String(args.text));
+          if (takes) await takes;
           break;
+        }
         default: {
           const app = Number(args.x ?? args.from_x) < 80 ? "Clawtrate" : "TextEdit";
           landed.push([app, name]);

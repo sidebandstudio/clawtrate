@@ -378,6 +378,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     | undefined;
   let waiting: Waiting | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
+  /** Ends the input on its way to the Mac, also in the middle of a text, for Take control. */
+  let inFlight: AbortController | undefined;
   /** The task whose bot waits while the person uses the Mac. Never in the record. */
   const person = keptTask();
   /** The task whose bot has the Mac: from its first use a run may make until that is stopped. */
@@ -398,6 +400,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     return {
       ...(run?.saw && { sawMac: run.saw }),
       ...(run?.needs && { macNeeds: run.needs }),
+      ...(run && view.paused() && { macPaused: true as const }),
     };
   };
   const stopUse = () => {
@@ -412,10 +415,12 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     host,
     () => {
       if (owner) owner.needsPicture = "control";
+      inFlight?.abort();
       return dispatch;
     },
     activity,
     name,
+    session.tell,
   );
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
@@ -691,6 +696,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         };
         let missing = await permitted();
         let result: ComputerResult = { status: "ready" };
+        /** What to say of its input once control is back, where Take control ended it part-way. */
+        let partly = "";
         run.inspected = true;
         // Until its first picture a run starts nothing on the Mac, neither the app nor its driver.
         if (run.needsPicture === "setup" && action.action !== "screenshot" && !missing) {
@@ -730,20 +737,33 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
               if (run.needsPicture === "setup") return LOOK_FIRST;
               if (run.needsPicture === "person") return refuse(`${words.meanwhile} ${LOOK_FIRST}`);
-              return refuse("Control returned. Take a fresh screenshot before continuing.");
+              return refuse(
+                `${partly}Control returned. Take a fresh screenshot before continuing.`,
+              );
             }
             // A rule can come while the person sets the Mac up, or holds it.
             if (context.ruledOut?.()) return refuse(RULED_OUT);
             // The level as it is as this goes out: nothing is awaited between the two.
             if (tooMuch()) return refuse(words.viewOnly);
+            const mine = (inFlight =
+              prepare || action.action === "screenshot" ? undefined : new AbortController());
             const sent: Promise<ComputerResult> = (dispatch = prepare
               ? prepare(signal)
-              : host.perform(action, signal));
+              : host.perform(action, mine ? AbortSignal.any([signal, mine.signal]) : signal));
             try {
               result = await sent;
               if (result.status === "picture" && !view.held()) run.needsPicture = undefined;
             } finally {
               if (dispatch === sent) dispatch = undefined;
+              if (inFlight === mine) inFlight = undefined;
+            }
+            if (mine?.signal.aborted && !signal.aborted && result.status === "failed") {
+              // The app may not say how far it got. It is never sent again: the bot looks first.
+              partly =
+                typedSoFar(action, { typed: { count: 0, unsure: true }, ...result }) ||
+                "Your last input may not have arrived. ";
+              result = { status: "ready" };
+              continue;
             }
             if (prepare) {
               if (result.status === "ready") continue;

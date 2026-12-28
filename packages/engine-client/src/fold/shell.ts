@@ -335,6 +335,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
       macNeeds: task.macNeeds,
     }),
+    ...(task.macPaused === true && { macPaused: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const, createdAt: task.createdAt }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),

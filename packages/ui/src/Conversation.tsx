@@ -860,6 +860,7 @@ const TranscriptView = memo(function TranscriptView({
         thinking: thinkingShown,
         nothingNewFor,
         personAtMac: task.personAtMac,
+        macPaused: task.macPaused,
         loadsTools: task.loadsTools,
         team: teamQuiet,
       }),
@@ -2117,6 +2118,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
+  /** Someone took control of the Mac the bot uses. */
+  macPaused?: boolean | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
@@ -2398,7 +2401,11 @@ export function buildLive(
     // In a bot team's open chat the team's line says who works. With commands shown, what the lead
     // does is still under a line of its own.
     const phrase =
-      !options.team || !!status.thought || !!options.personAtMac || !!options.loadsTools;
+      !options.team ||
+      !!status.thought ||
+      !!options.macPaused ||
+      !!options.personAtMac ||
+      !!options.loadsTools;
     if (phrase || !options.quiet)
       statusRows.push(
         <WorkingLine

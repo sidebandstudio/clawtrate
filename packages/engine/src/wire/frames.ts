@@ -3866,6 +3866,8 @@ export interface ShellTask extends Task {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give Clawtrate this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac (`computer.control`): the bot waits. */
+  macPaused?: true;
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
    * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.

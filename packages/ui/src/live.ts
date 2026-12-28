@@ -615,6 +615,8 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** Someone took control of the Mac the bot uses (`Task.macPaused`). */
+    macPaused?: boolean | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
@@ -675,11 +677,12 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
-  } else if (options.personAtMac) {
+  } else if (options.macPaused || options.personAtMac) {
     view = {
       state: "thinking",
       badge: null,
-      phrase: "Waiting while you use the Mac",
+      // The computer view's own word for it.
+      phrase: options.macPaused ? "Paused" : "Waiting while you use the Mac",
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -749,7 +752,7 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.personAtMac && canGoQuiet(run, transcript))
+  if (minutes !== null && !options.macPaused && !options.personAtMac && canGoQuiet(run, transcript))
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }

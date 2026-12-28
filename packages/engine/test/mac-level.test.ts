@@ -1869,6 +1869,73 @@ describe("#6666: what the session that uses the Mac has seen, and what it waits 
   });
 });
 
+describe("#6835: the bot's chat says that someone has control of the Mac", () => {
+  const preview = async () => ({ status: "frame", jpeg: "screen" }) as const;
+  async function using(host = mac({ preview })) {
+    const e = await engineOn(host);
+    await e.set(true);
+    const work = await e.working();
+    const { taskId } = work;
+    await work.use(LOOK);
+    const row = (frame: Frame) => (frame.tasks as Frame[]).find(({ id }) => id === taskId)!;
+    /** What a device that connects now is told in the chat, and what the computer view tells it. */
+    const both = async () => {
+      const peer = await owner(e.engine.port);
+      const { value } = await send(peer, "call", "computer.view", { taskId, full: false });
+      return [row(await e.shell(peer)).macPaused, (value as Frame).control];
+    };
+    const control = (take: boolean) => send(e.me, "call", "computer.control", { take });
+    return { e, host, row, both, control, ...work };
+  }
+  const PAUSED = [true, true];
+  const GOES_ON = [undefined, false];
+
+  it("#6835: the chat and the computer view say the same in both directions, also to a device that connects later", async () => {
+    const { e, row, both, control, use } = await using();
+    const open = await owner(e.engine.port);
+    open.send({ t: "follow", stream: "shell" });
+    const told = (paused: true | undefined) =>
+      until(open, (frame) => frame.t === "shell" && row(frame).macPaused === paused);
+    await told(undefined);
+    expect(await both()).toEqual(GOES_ON);
+    await control(true);
+    await told(true);
+    expect(await both()).toEqual(PAUSED);
+    // Pressed again it stays as it is.
+    expect(await control(true)).toMatchObject({ value: true });
+    expect(await both()).toEqual(PAUSED);
+    const waiting = use(CLICK);
+    await control(false);
+    await told(undefined);
+    expect(await both()).toEqual(GOES_ON);
+    expect(await waiting).toMatchObject({ error: true });
+  });
+
+  it("#6835: a chat whose bot doesn't have the Mac never says it, nor does a device that can't watch hear of it", async () => {
+    const { e, row, control, taskId } = await using();
+    await control(true);
+    const other = await e.operator();
+    expect(JSON.stringify(await e.shell(other))).not.toContain("macPaused");
+    expect(JSON.stringify(await e.shown(taskId))).not.toContain("macPaused");
+    const said = ((await e.shell()).tasks as Frame[]).filter((task) => "macPaused" in task);
+    expect(said.map(({ id }) => id)).toEqual([taskId]);
+    await e.stop(taskId);
+    expect(row(await e.shell())).not.toHaveProperty("macPaused");
+  });
+
+  it("#6835: after a restart neither says it", async () => {
+    const first = await using();
+    await first.control(true);
+    expect(await first.both()).toEqual(PAUSED);
+    await first.e.close();
+    const again = await engineOn(mac({ preview }), first.e.home);
+    expect(JSON.stringify(await again.shell())).not.toContain("macPaused");
+    expect(
+      await send(again.me, "call", "computer.view", { taskId: first.taskId, full: false }),
+    ).toMatchObject({ value: { control: false } });
+  });
+});
+
 describe("#4657: a chat's own yes to the Mac", () => {
   type Engine = Awaited<ReturnType<typeof engineOn>>;
   const allowedIn = (frame: Frame) =>
