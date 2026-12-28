@@ -299,6 +299,8 @@ describe("#6472: a message to go again at the reset, for a bot paused for the we
   const MONDAY = new Date(2026, 11, 21).getTime();
   const limit: WeekLimit = { tokens: 1000, pause: true, held: true };
   const week = { from: FROM, resetsAt: MONDAY, used: 1250, unreported: 0, partly: 0 };
+  const WEDNESDAY = new Date(2026, 11, 23, 12).getTime();
+  const nextWeek = { ...week, from: MONDAY, resetsAt: new Date(2026, 11, 28).getTime() };
   const PAUSED =
     "Ada has reached its weekly limit across all its subscriptions and is paused until Mon, Dec 21, 12:00 AM, so it can't try again at 7:20 PM unless that limit changes.";
   const waiting = { atReset: { at: RESET, state: "waiting" as const } };
@@ -363,6 +365,7 @@ describe("#6472: a message to go again at the reset, for a bot paused for the we
 
   it.each<[string, Pick<Given, "limit" | "week" | "now">]>([
     ["the week turned", { limit, week, now: MONDAY }],
+    ["the bot is full again in a later week", { limit, week: nextWeek, now: WEDNESDAY }],
     ["the limit was removed", { limit: null, week }],
     ["it was raised past what was used", { limit: { ...limit, tokens: 2000 }, week }],
     ["it was raised, with the week not read", { limit: { ...limit, tokens: 2000 }, week: null }],

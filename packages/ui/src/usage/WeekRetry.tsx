@@ -77,8 +77,11 @@ export function WeekStopped({
   children: (holds: boolean) => ReactNode;
 }) {
   const week = useBotWeeks([bot], true).get(bot.id);
-  const holds = week
-    ? pausedPast(bot, week, now, now) !== null
-    : !refusalOver(stopped, bot.weekLimit, undefined, now);
+  // A later week's pause didn't stop it: its card would give a day that has passed.
+  const holds =
+    now < stopped.resetsAt &&
+    (week
+      ? pausedPast(bot, week, now, now) !== null
+      : !refusalOver(stopped, bot.weekLimit, undefined, now));
   return children(holds);
 }
