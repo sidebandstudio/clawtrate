@@ -21,6 +21,16 @@ async function _check({ frame, worker, page, probe, views, records, collections,
   const tell = (view, message) =>
     view.element.contentWindow.postMessage({ openPage: true, ...message }, "*");
   const write = (view, { n, ops }) => {
+    for (const { op, id, set, seen } of ops) {
+      if (op !== "update" || !seen) continue;
+      const record = view.kept.get(id);
+      if (!record) return tell(view, { appReply: { n, error: "That entry was removed." } });
+      const { values } = shown(record);
+      if (Object.keys(set).some((key) => values[key] !== seen[key] && values[key] !== set[key]))
+        return tell(view, {
+          appReply: { n, error: "That entry changed since. Look at it again." },
+        });
+    }
     const news = [];
     const removed = [];
     const ids = [];

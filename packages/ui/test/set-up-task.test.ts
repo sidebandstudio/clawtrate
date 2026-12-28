@@ -3,6 +3,7 @@
 import type {
   Bot,
   BridgeCommand,
+  ClawtrateBridge,
   ClawtrateState,
   GoogleAbility,
   GoogleAccount,
@@ -11,6 +12,10 @@ import type {
 import { initialState } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { botsToldApart } from "../src/connections/bot-words.ts";
+import { useConnectionsSection } from "../src/connections/Connections.tsx";
+import { connectionPage } from "../src/connections/ConnectionsList.tsx";
 import { SetUpTaskDialog } from "../src/connections/SetUpTask.tsx";
 import { firstTaskBot, turnOn } from "../src/connections/task-access.ts";
 import {
@@ -144,6 +149,265 @@ it.each([
     await act(() => tree.unmount());
   },
 );
+
+it.each([
+  ["labels", "Invoices", "Travel", "Reed · Invoices", "Reed · Travel"],
+  [
+    "places in the list",
+    "Letters",
+    "Letters",
+    "1 of 2 · Reed · Letters",
+    "2 of 2 · Reed · Letters",
+  ],
+])(
+  "#6647: two bots named alike are told apart by their %s wherever one gets mail access, and only the reviewed one does",
+  async (_by, northLabel, southLabel, north, south) => {
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    const bots: Bot[] = [
+      { ...PIP, id: "north", name: "Reed", theme: northLabel },
+      { ...PIP, id: "south", name: "Reed", theme: southLabel },
+    ];
+    const had = { botId: "north", allowed: ["calendar-read" as const], renew: [], stored: true };
+    let state = {
+      ...initialState,
+      bots,
+      people: [],
+      connection: {
+        ...initialState.connection,
+        ...{ status: "connected", engine: true, scopes: ["owner"], google: OFFER, hello: 1 },
+      },
+      connections: {
+        reviewed: 7,
+        accounts: [
+          account("desk", {
+            bots: [had, { botId: "south", allowed: ["read"], renew: [], stored: true }],
+          }),
+        ],
+      },
+    } as unknown as ClawtrateState;
+    const before = state.connections;
+    const listeners = new Set<() => void>();
+    const sent: BridgeCommand[] = [];
+    const bridge = {
+      info: { kind: "desktop", version: "0.0.0-test" },
+      getState: () => state,
+      subscribe: (told: () => void) => (listeners.add(told), () => listeners.delete(told)),
+      invoke: async (command: BridgeCommand) => {
+        if (command.type === "listBotChangers") return [];
+        sent.push(command);
+        if (command.type !== "setGoogleAccess") throw new Error(command.type);
+        const desk = state.connections!.accounts[0]!;
+        const grants = desk.bots.map((each) =>
+          each.botId === command.botId
+            ? { ...each, allowed: [...each.allowed, ...command.abilities] }
+            : each,
+        );
+        state = {
+          ...state,
+          connections: { reviewed: 8, accounts: [{ ...desk, bots: grants }] },
+        };
+        for (const told of listeners) told();
+      },
+    } as unknown as ClawtrateBridge;
+    const said: string[] = [];
+    const announce = (text: string) => void said.push(text);
+    const Section = () => {
+      const { actions, back, body } = useConnectionsSection({
+        ...{ bots, back: null, announce, shown: true, asked: null, engine: undefined },
+        ...{ openUpdates: () => {}, notYet: false, t3Code: { row: null, missingOn: null } },
+        openBot: null,
+      });
+      return createElement("main", null, back, actions, body);
+    };
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(createElement(BridgeProvider, { bridge, children: createElement(Section) }));
+    });
+    const find = (props: Record<string, unknown>) =>
+      tree.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          Object.entries(props).every(([key, value]) => node.props[key] === value),
+      );
+    const press = (node: Instance | undefined) =>
+      act(async () => (node!.props.onClick as () => void)());
+    const button = (name: string) => find({ type: "button" }).find((node) => textOf(node) === name);
+    const picker = () =>
+      tree.root.findAll((node) => node.props.label === "Bot" && !!node.props.onChoose)[0]!;
+    const choose = (id: string) =>
+      act(async () => (picker().props.onChoose as (id: string) => void)(id));
+    /** The bot's field as it is read out. */
+    const field = () =>
+      find({ type: "button", "aria-haspopup": "menu" }).map((node) => node.props["aria-label"])[0];
+    const reviewing = () => textOf(find({ className: "cx-card-line cx-task-for" })[0]!);
+    const begin = async () => {
+      await press(find({ "data-testid": "connections-start" })[0]);
+      await press(find({ "data-page": "task-draft" })[0]);
+    };
+
+    // By bot, and on the account's own tabs.
+    await press(find({ role: "radio" }).find((node) => textOf(node) === "By bot"));
+    expect(find({ className: "cx-bot-name" }).map(textOf)).toEqual([north, south]);
+    await press(find({ role: "radio" }).find((node) => textOf(node) === "By app"));
+    await press(find({ "data-page": connectionPage("desk") })[0]);
+    expect(find({ role: "tab" }).map(textOf)).toEqual([north, south]);
+    await press(find({ "aria-label": "Back to Connections" })[0]);
+
+    // The review follows the choice, also once it changes, and closing it changes nothing.
+    await begin();
+    expect(picker().props.choices).toEqual([
+      { value: "north", label: north },
+      { value: "south", label: south },
+    ]);
+    for (const [id, name] of [
+      ["north", north],
+      ["south", south],
+    ] as const) {
+      await choose(id);
+      expect(field()).toBe(`Bot: ${name}`);
+      await press(button("Review access"));
+      expect(reviewing()).toBe(`${name} · desk@example.com`);
+      await press(button("Back"));
+    }
+    await press(button("Review access"));
+    await press(find({ "aria-label": ACCESS_WORDS.close })[0]);
+    expect(find({ "data-testid": "connections-task" })).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(state.connections).toBe(before);
+
+    await begin();
+    await choose("south");
+    await press(button("Review access"));
+    expect(reviewing()).toBe(`${south} · desk@example.com`);
+    await press(button("Allow access"));
+    expect(sent).toEqual([
+      {
+        ...{ type: "setGoogleAccess", connectionId: "desk", botId: "south", mode: "allow" },
+        ...{ abilities: ["draft"], reviewed: 7, stamp: { gatewayId: null, target: 0, hello: 1 } },
+      },
+    ]);
+    expect(state.connections!.accounts[0]!.bots).toEqual([
+      had,
+      { botId: "south", allowed: ["read", "draft"], renew: [], stored: true },
+    ]);
+    expect(said).toEqual([`Access updated for ${south}.`]);
+    await act(() => tree.unmount());
+    vi.unstubAllGlobals();
+  },
+);
+
+describe("Set up a task: the bot chosen goes", () => {
+  const reed = (id: string, theme: string | null = null): Bot => ({
+    ...PIP,
+    ...{ id, name: "Reed", theme },
+  });
+  /** The card on "Prepare email drafts", its bots named as Connections names them. */
+  const drafting = async (first: Bot[]) => {
+    const onAllow = vi.fn(async (..._sent: unknown[]) => null);
+    const draw = (bots: Bot[]) =>
+      createElement(SetUpTaskDialog, {
+        ...{ accounts: [account("desk")], bots: botsToldApart(bots), first: null, offer: OFFER },
+        ...{ reviewed: 7, stamp: { gatewayId: "engine", target: 1, hello: 1 }, busy: false },
+        ...{ onAllow, onView: vi.fn(), onGone: vi.fn(), onClose: vi.fn() },
+      });
+    let tree!: ReturnType<typeof create>;
+    await act(() => {
+      tree = create(draw(first));
+    });
+    const find = (props: Record<string, unknown>) =>
+      tree.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          Object.entries(props).every(([key, value]) => node.props[key] === value),
+      );
+    const button = (name: string) => find({ type: "button" }).find((node) => textOf(node) === name);
+    const press = (node: Instance | undefined) => act(() => (node!.props.onClick as () => void)());
+    const open = () => press(find({ "data-page": "task-draft" })[0]);
+    await open();
+    return {
+      onAllow,
+      open,
+      button,
+      press: (name: string) => press(button(name)),
+      list: (bots: Bot[]) => act(() => tree.update(draw(bots))),
+      choose: (id: string) =>
+        act(() =>
+          (
+            tree.root.findAll((node) => node.props.label === "Bot" && !!node.props.onChoose)[0]!
+              .props.onChoose as (id: string) => void
+          )(id),
+        ),
+      /** The bot's field as it is read out. */
+      field: () =>
+        find({ type: "button", "aria-haspopup": "menu" }).map(
+          (node) => node.props["aria-label"],
+        )[0],
+      warnings: () => find({ role: "alert" }).map(textOf),
+      reviewing: () => find({ className: "cx-card-line cx-task-for" }).map(textOf)[0],
+      end: () => act(() => tree.unmount()),
+    };
+  };
+
+  it.each([
+    ["one bot", [reed("south", "Travel")]],
+    ["two bots", [reed("south"), reed("west")]],
+  ])(
+    "#6647: once the chosen bot is gone, with %s left none is chosen until the owner chooses again",
+    async (_left, left) => {
+      const card = await drafting([reed("north"), ...left]);
+      await card.choose("north");
+      await card.list(left);
+      expect(card.field()).toBe("Bot: Choose a bot");
+      expect(card.warnings()).toEqual(["That bot is gone. Choose another."]);
+      expect(card.button("Review access")!.props["aria-disabled"]).toBe(true);
+      await card.press("Review access");
+      expect(card.reviewing()).toBeUndefined();
+      // Nor does opening the job again choose one.
+      await card.press("Back");
+      await card.open();
+      expect(card.field()).toBe("Bot: Choose a bot");
+      expect(card.onAllow).not.toHaveBeenCalled();
+      await card.end();
+    },
+  );
+
+  it("#6647: a bot that goes while its access is reviewed takes the review with it, and no other bot takes its place", async () => {
+    const [north, south] = [reed("north"), reed("south")];
+    const card = await drafting([north, south]);
+    await card.choose("north");
+    await card.press("Review access");
+    expect(card.reviewing()).toBe("1 of 2 · Reed · desk@example.com");
+    await card.list([south]);
+    expect(card.reviewing()).toBeUndefined();
+    expect(card.button("Allow access")).toBeUndefined();
+    expect(card.field()).toBe("Bot: Choose a bot");
+    expect(card.warnings()).toEqual(["That bot is gone. Choose another."]);
+    expect(card.button("Review access")!.props["aria-disabled"]).toBe(true);
+    // Chosen on purpose, the one left can be set up.
+    await card.choose("south");
+    expect(card.button("Review access")!.props["aria-disabled"]).toBeUndefined();
+    await card.press("Review access");
+    expect(card.reviewing()).toBe("Reed · desk@example.com");
+    expect(card.onAllow).not.toHaveBeenCalled();
+    await card.press("Allow access");
+    expect(card.onAllow.mock.calls.map(([, bot]) => (bot as Bot).id)).toEqual(["south"]);
+    await card.end();
+  });
+
+  it("#6647: a reviewed bot whose name reads otherwise as another goes stays the one reviewed, and says to look again", async () => {
+    const [north, south, west] = [reed("north"), reed("south"), reed("west")];
+    const card = await drafting([north, south, west]);
+    await card.choose("south");
+    await card.press("Review access");
+    expect(card.reviewing()).toBe("2 of 3 · Reed · desk@example.com");
+    await card.list([south, west]);
+    expect(card.reviewing()).toBe("1 of 2 · Reed · desk@example.com");
+    expect(card.warnings()).toEqual([TASK_WORDS.changed]);
+    await card.press("Allow access");
+    expect(card.onAllow.mock.calls.map(([, bot]) => (bot as Bot).id)).toEqual(["south"]);
+    await card.end();
+  });
+});
 
 describe("Set up a task: what is missing", () => {
   it("#4249: only what the job needs and the bot doesn't have on that account is missing", () => {

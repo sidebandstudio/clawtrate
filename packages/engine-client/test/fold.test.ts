@@ -1073,6 +1073,37 @@ it("#4187: an open card whose chat's accounts were closed says so, and asks for 
   expect(card()).not.toHaveProperty("action");
 });
 
+it("#6664: a draft's card closes with its reason as the bot's access ends, live and from a snapshot alike, and an answered one never does", () => {
+  const ids = { turnId: "u1", requestId: "engine:d1" };
+  const draft = { from: "desk@example.com", to: ["a@example.com"], cc: [], subject: "", body: "" };
+  const asked = {
+    ...ids,
+    kind: "approval",
+    prompt: "Save gmail draft: desk@example.com",
+    options: [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Decline" },
+    ],
+  };
+  const action = { kind: "access", draft };
+  const opened = event("request.changed", { ...asked, status: "open", action });
+  const ended = event("request.changed", {
+    ...asked,
+    status: "dismissed",
+    action: { ...action, accessEnded: true },
+  });
+  const cards = (...events: StoredEvent[]) =>
+    transcriptOf("t1", applyEvents(empty, events), 5).approvals;
+  expect(cards(opened)).toMatchObject([{ status: "pending", draft }]);
+  expect(cards(opened)[0]).not.toHaveProperty("accessEnded");
+  for (const events of [[opened, ended], [ended]])
+    expect(cards(...events)).toMatchObject([{ status: "closed", draft, accessEnded: true }]);
+  const answered = event("request.answered", { ...ids, answer: { optionId: "allow_once" } });
+  const allowed = cards(opened, answered, ended);
+  expect(allowed).toMatchObject([{ status: "allowed", decision: "allow-once" }]);
+  expect(allowed[0]).not.toHaveProperty("accessEnded");
+});
+
 it("#4187: the card that asked for an account, closed with the accounts, keeps that it was", () => {
   const ids = { turnId: "u1", requestId: "clawtrate:account:c1" };
   const asked = event("request.changed", {

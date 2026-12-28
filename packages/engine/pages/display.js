@@ -68,8 +68,9 @@
         ops.push({ op, collection, values });
       } else if (op === "update") {
         const set = plain(each.set);
-        if (!set || !name(id)) return null;
-        ops.push({ op, id, set });
+        const seen = each.seen === undefined ? undefined : plain(each.seen);
+        if (!set || seen === null || !name(id)) return null;
+        ops.push({ op, id, set, ...(seen && { seen }) });
       } else if (op === "remove" && name(id)) ops.push({ op, id });
       else return null;
     }
@@ -849,9 +850,27 @@
             el.matches("details:not([open])")
           )
             continue;
+          if (getComputedStyle(el).visibility !== "visible") continue;
           range.selectNodeContents(text);
-          if (range.getClientRects().length && getComputedStyle(el).visibility === "visible")
-            checkText += text.data;
+          let lines = Array.from(range.getClientRects());
+          // Scrolling can reveal a line. Only a hard clip hides it from the check.
+          for (let at = el; lines.length && at; at = at.parentElement) {
+            const style = getComputedStyle(at);
+            if (style.opacity === "0") {
+              lines = [];
+              break;
+            }
+            const x = /^(hidden|clip)$/.test(style.overflowX);
+            const y = /^(hidden|clip)$/.test(style.overflowY);
+            if (!x && !y) continue;
+            const box = at.getBoundingClientRect();
+            lines = lines.filter(
+              (line) =>
+                (!x || (line.right > box.left && line.left < box.right)) &&
+                (!y || (line.bottom > box.top && line.top < box.bottom)),
+            );
+          }
+          if (lines.length) checkText += text.data;
         }
         worker.postMessage({ checkText });
       }

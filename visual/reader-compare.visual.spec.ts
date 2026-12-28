@@ -15,22 +15,27 @@ const NOTES = "trail-notes.md";
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 
 /** The scene, with the second of the three notes open in the reader. */
-async function openNotes(page: Page, sameTime = false) {
+async function openNotes(page: Page, sameTime: boolean | "same-size" = false) {
   await openFixture(page, `scene=artifact-compare&${OTTO_DISK}&panel=closed`, "dark");
   if (sameTime) {
-    await page.evaluate((name) => {
-      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      const key = "agent:otto:disk-space";
-      clawtrateFixture.setState((state) => {
-        const task = state.transcripts[key]!;
-        const items = task.items.map((item) =>
-          item.files?.some((file) => file.name === name)
-            ? { ...item, timestamp: Date.UTC(2026, 11, 1, 9, 30, 5) }
-            : item,
-        );
-        return { ...state, transcripts: { ...state.transcripts, [key]: { ...task, items } } };
-      });
-    }, NOTES);
+    await page.evaluate(
+      ({ name, sameSize }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const key = "agent:otto:disk-space";
+        clawtrateFixture.setState((state) => {
+          const task = state.transcripts[key]!;
+          const items = task.items.map((item) => {
+            if (!item.files?.some((file) => file.name === name)) return item;
+            const files = sameSize
+              ? item.files.map((file) => (file.name === name ? { ...file, sizeBytes: 1440 } : file))
+              : item.files;
+            return { ...item, timestamp: Date.UTC(2026, 11, 1, 9, 30, 5), files };
+          });
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...task, items } } };
+        });
+      },
+      { name: NOTES, sameSize: sameTime === "same-size" },
+    );
     await settle(page);
   }
   const opener = page
@@ -133,6 +138,20 @@ const tsv = {
 for (const size of [WIDE, PHONE]) {
   test.describe(`reader compare ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#6555: same-size copies delivered in the same second are numbered before choosing", async ({
+      page,
+    }) => {
+      await openNotes(page, "same-size");
+      await compareWith(page);
+      const picker = reader(page).getByTestId("compare-choose");
+      for (const number of [1, 2]) {
+        await expect(
+          picker.getByRole("button", { name: new RegExp(`^trail-notes[.]md · ${number} of 2`) }),
+        ).toBeVisible();
+      }
+      await expect(picker).toHaveScreenshot(`compare-matching-copies-dark-${size.name}.png`);
+    });
 
     test("#1370: files delivered together keep their labels and changes when swapped", async ({
       page,

@@ -1,0 +1,23 @@
+- text: desk@example.com Google account
+- button "Switch, desk@example.com": Switch
+- group "Permissions":
+  - heading "Permissions" [level=4]
+  - tablist "Bot":
+    - tab "main"
+    - tab "Juniper"
+    - tab "Marlow"
+    - tab "Otto" [selected]
+    - tab "Pip"
+    - tab "Quartermaster of the Family Calendar and Errands"
+  - tabpanel "Otto":
+    - text: Read Gmail, Otto, desk@example.com Reads messages without asking each time.
+    - switch "Read Gmail, Otto, desk@example.com"
+    - text: Save drafts, Otto, desk@example.com
+    - button "About Save drafts" [expanded]
+    - text: Write drafts in Gmail without sending them.
+    - switch "Save drafts, Otto, desk@example.com"
+    - note: "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it."
+    - text: Read calendar, Otto, desk@example.com Reads events without asking each time.
+    - switch "Read calendar, Otto, desk@example.com"
+    - text: Send email Not available yet. Off
+    - paragraph: Everything here starts off. Choose only what Otto needs.

@@ -443,7 +443,7 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
       `Approval: ${CONNECTOR.prompt} Allowing lets Sedum use mail's send. From Sedum · Main. Opens the task to answer.`,
     );
     await expect(mac).toHaveAccessibleName(
-      `Approval: ${MAC_ASK} Allowing lets Sedum use this computer. From Sedum · Tidy the desktop. Opens the task to answer.`,
+      `Approval: ${MAC_ASK} Allowing lets Sedum see this Mac’s screen, click and type. From Sedum · Tidy the desktop. Opens the task to answer.`,
     );
     // A preview has nothing that answers: each row is one press that opens its task.
     const rows = await needs(page).getByTestId("rail-need").count();

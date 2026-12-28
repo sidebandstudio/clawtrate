@@ -3,6 +3,7 @@
 // `app-check.test.ts` has the real one.
 import { randomUUID } from "node:crypto";
 import { ScriptedAgent } from "@clawtrate/agents";
+import { newSendId, sendAgainId } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -85,9 +86,9 @@ async function tools(e?: AppSetUp) {
     return result;
   };
   /** The run that a person's message to the bot began, in a chat of its own or in `taskId`. */
-  const asked = (botId = "pip", from: From = OWNERS, taskId = set.task(botId)) => {
+  const asked = (botId = "pip", from: From = OWNERS, taskId = set.task(botId), id?: string) => {
     const text = "I benched 185 for 6";
-    const messageId = commit("message.send", { taskId, text }, from).receipt.made[0]!;
+    const messageId = commit("message.send", { taskId, text }, from, id).receipt.made[0]!;
     const turnId = record.view((state) => state.turnOfMessage(messageId))!.id;
     commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
     return { botId, taskId, turnId };
@@ -250,6 +251,32 @@ describe("#6634: a bot uses an app", () => {
     expect(await e.call(run, changeAppRecords, { app, ops })).toMatchObject({ existed: true });
     await e.call(run, changeAppRecords, { app, ops: ops.reverse() });
     expect(e.rows(app)).toHaveLength(4);
+  });
+
+  it("#6634: Try again after a stopped run reuses the app write but typing the same words logs another", async () => {
+    const e = await tools();
+    const app = e.make();
+    const input = { app, ops: [bench()] };
+    let run = e.asked();
+    await e.call(run, changeAppRecords, input);
+    for (const status of ["stopped", "failed"]) {
+      const { turnId, taskId } = run;
+      const messageId = e.record.view((state) => state.turn(turnId)!.messageId);
+      e.commit("turn.hand", { turnId });
+      e.commit("turn.end", {
+        turnId,
+        status,
+        failureKind: "process-ended",
+        failureMessage: "Ended",
+      });
+      run = e.asked("pip", OWNERS, taskId, sendAgainId(messageId, 1));
+      expect(await e.call(run, changeAppRecords, input)).toMatchObject({ existed: true });
+      expect(e.rows(app)).toHaveLength(1);
+    }
+    e.commit("turn.hand", { turnId: run.turnId });
+    e.commit("turn.end", { turnId: run.turnId, status: "stopped" });
+    await e.call(e.asked("pip", OWNERS, run.taskId, newSendId()), changeAppRecords, input);
+    expect(e.rows(app)).toHaveLength(2);
   });
 
   it("#6634: a bot's unused id on an add does not make the retry a second entry", async () => {
