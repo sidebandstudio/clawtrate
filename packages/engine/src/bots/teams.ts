@@ -233,8 +233,8 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
 
   /**
    * Changes only the fields given, on the team as it was read at `revision`. A new name is also
-   * given to its chats that still have the old one, in the same write; a chat a person named
-   * keeps that name. Their `source` isn't a person's, so an unread chat stays unread.
+   * given to its chats that still have the old one, in the same write; a chat with any other name
+   * keeps it. Their `source` isn't a person's, so an unread chat stays unread.
    */
   "botTeam.update"(state, { payload }) {
     const before = teamNamed(state, payload);

@@ -370,7 +370,7 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
     const chat = e.chat();
     e.answers(e.says(chat, "Look at the flats"), "Here are three.");
     e.change({ name: "Flats" }, OWNER);
-    expect(e.record().snapshot(chat).task.title).toBe("Flats");
+    expect(e.record().snapshot(chat).task!.title).toBe("Flats");
     expect(asked(e, chat)).toEqual([true, true]);
   });
 

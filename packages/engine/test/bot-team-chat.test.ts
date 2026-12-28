@@ -179,7 +179,7 @@ describe("a bot team's chat", () => {
     const alone = e.commit("task.create", { botId: "pip", title: "Homes" }).receipt.made[0]!;
     e.commit("task.rename", { taskId: theirs, title: "Homes" });
     const titles = () =>
-      [first, settled, mine, theirs, alone].map((id) => e.record().snapshot(id).task.title);
+      [first, settled, mine, theirs, alone].map((id) => e.record().snapshot(id).task!.title);
     const rename = (name: string) => {
       const { revision } = e
         .record()
@@ -217,7 +217,7 @@ describe("a bot team's chat", () => {
     e.commit("botTeam.update", { teamId: e.teamId, revision: 1, goal: "Rent one." });
     const late = e.tried("botTeam.update", { teamId: e.teamId, revision: 1, name: "Flats" });
     expect(late.receipt.error).toBe(BOT_TEAM_CHANGED);
-    expect(e.record().snapshot(chat).task.title).toBe("Homes");
+    expect(e.record().snapshot(chat).task!.title).toBe("Homes");
   });
 
   it("#4322: which chats have a run going is read from the tasks at work, never from every run there was", () => {
