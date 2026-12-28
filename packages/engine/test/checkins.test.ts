@@ -14,6 +14,7 @@ import {
   type EngineRecord,
   type HistoryRun,
   type ListedCheckIn,
+  type ListedRun,
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
@@ -1563,6 +1564,51 @@ describe("check-ins a bot made, and cron's fields", () => {
       expect(e.command("task.delete", { taskId }).receipt.error).toBeNull();
       due();
       expect(runs(e.record, id)[0]).toMatchObject({ slot: DUE, status: "sent" });
+    });
+
+    it("#6705: a run by hand says so by its own id, also skipped, in the planned run's very instant and with the events gone", async () => {
+      const path = recordPath();
+      const e = engine(path);
+      e.clock.set(DUE - 15 * MINUTE);
+      // Every five minutes: a later look runs the newest time that passed, not the one it was due.
+      const id = create(e, { kind: "every", ms: 5 * MINUTE, anchor: DUE }, { target: "one-task" });
+      const press = () => {
+        const { receipt, events } = e.command("checkin.run", { checkInId: id });
+        expect(receipt.error).toBeNull();
+        const ran = events.find((event) => event.kind === "checkin.ran");
+        return (ran!.payload.run as CheckInRun).id;
+      };
+      const hand = [press()];
+      await e.worker.drain();
+      // The computer was busy over 8:05 and 8:10, and looks again at 8:15 exactly.
+      e.clock.set(DUE);
+      expect(e.scheduler.tick()).toBe(1);
+      const planned = runs(e.record, id)[0]!;
+      expect(planned).toMatchObject({ slot: DUE, firedAt: DUE, status: "sent" });
+      hand.push(press());
+      await e.worker.drain();
+      hand.push(press());
+      await e.worker.drain();
+      const told = (record: EngineRecord) => {
+        for (const kind of ["checkin.runs", "checkins.runs"]) {
+          const { runs: all } = page<{ runs: ListedRun[] }>(
+            ...[record, kind, kind === "checkin.runs" ? { checkInId: id } : {}],
+          );
+          expect(all).toHaveLength(4);
+          expect(new Set(all.filter((run) => run.manual).map((run) => run.id))).toEqual(
+            new Set(hand),
+          );
+          expect(all.find((run) => run.id === planned.id)).not.toHaveProperty("manual");
+          expect(all.find((run) => run.id === hand[1])).toMatchObject({ status: "skipped-busy" });
+        }
+      };
+      told(e.record);
+      e.record.prune(DUE + EVENT_RETENTION_MS + MINUTE);
+      e.record.close();
+      const db = new DatabaseSync(path);
+      expect(db.prepare("SELECT 1 FROM events WHERE kind = 'checkin.ran'").get()).toBeUndefined();
+      db.close();
+      told(engine(path).record);
     });
   });
 

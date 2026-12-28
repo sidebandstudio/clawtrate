@@ -12,7 +12,15 @@ import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
-import { ENGINE_RUN, lastCutOff, lastFailed, scheduleWords, viewerZone, when } from "./schedule.ts";
+import {
+  ENGINE_RUN,
+  lastCutOff,
+  lastFailed,
+  scheduleWords,
+  viewerZone,
+  when,
+  zoneCity,
+} from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
 import { folderWaitWords, ordered, TEAM_HOLD, teamHold, waitingSince, zoneOf } from "./words.ts";
@@ -57,12 +65,8 @@ function clockParts(ms: number, tz: string): [string, string] {
   return [time, half];
 }
 
-/**
- * The time a row shows: its next run, in the viewer's zone; with none, the time of day its
- * schedule names, in the routine's zone; nothing for one that repeats every few minutes or hours.
- */
-function rowTime(routine: Routine, now: number): [string, string] | null {
-  if (routine.nextRunAt !== null) return clockParts(routine.nextRunAt, viewerZone());
+/** Only a fixed time of day can be shown when the engine gives no next run. */
+function scheduledTime(routine: Routine, now: number): [string, string] | null {
   const draft = draftOf(routine, now);
   if (draft.locked || draft.cron || !(AT_A_TIME.has(draft.when) || draft.when === "once"))
     return null;
@@ -70,11 +74,34 @@ function rowTime(routine: Routine, now: number): [string, string] | null {
   return clockParts(Date.UTC(2000, 0, 1, hour ?? 0, minute ?? 0), "UTC");
 }
 
+/** Keep the routine's own clock when paused. Only convert an actual next run to local time. */
+function rowClock(routine: Routine, now: number) {
+  const viewer = viewerZone();
+  const tz = routine.schedule.kind === "cron" ? (routine.schedule.tz ?? viewer) : viewer;
+  const zone = tz === viewer ? null : `${zoneCity(tz)} time`;
+  const at = routine.enabled ? routine.nextRunAt : null;
+  if (at === null) return { time: scheduledTime(routine, now), zone, next: null, local: null };
+
+  const time = clockParts(at, tz);
+  const next = when(at, now, tz);
+  const here = zone && when(at, now, viewer);
+  // The day heading is local. Keep both days in the button's accessible name.
+  const local = here && here !== next ? clockParts(at, viewer).join(" ") : null;
+  return {
+    time,
+    zone,
+    next: next + (zone ? ` ${zone}` : "") + (local ? `, ${here} your time` : ""),
+    local,
+  };
+}
+
 /** How often it runs, in a few words; one with no plain form is a custom schedule. */
-function cadence(routine: Routine): string {
+function cadence(routine: Routine, clock?: ReturnType<typeof rowClock>): string {
   const words = scheduleWords(routine.schedule);
-  // The row's time says when; its zone is on the routine's page.
-  return words.written ? "Custom schedule" : words.text.replace(/ at \d{1,2}:\d{2}\s[AP]M$/u, "");
+  if (words.written) return "Custom schedule";
+  // With no next run, the button's name still includes the scheduled time shown on the row.
+  if (clock?.time && clock.next === null) return words.text + (clock.zone ? ` ${clock.zone}` : "");
+  return words.text.replace(/ at \d{1,2}:\d{2}\s[AP]M$/u, "");
 }
 
 /** Its heading: the day of its next run, or Paused, or No next run. */
@@ -162,7 +189,7 @@ function RowLine({
 }
 
 /**
- * The row's name for a screen reader: everything its two lines and its mark say. `since`: when it
+ * The row's name for a screen reader: the time, zone, cadence and status. `since`: when it
  * was due, for one that waits for its bot's folder (`waitingSince`). `wait`: the computer its run
  * waits for (`awayWait`).
  */
@@ -172,11 +199,12 @@ export function rowLabel(
   now: number,
   since: string | null = null,
   wait?: string,
+  clock = rowClock(routine, now),
 ): string {
   const waiting = routine.waitingSessionKey ? ", waiting for you" : "";
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
-  const how = cadence(routine);
+  const how = cadence(routine, clock);
   if (!routine.enabled) {
     const skipped = routine.notRun
       ? `, didn't run at its bot's ${routine.notRun === "run-limit" ? "daily run" : "weekly"} limit`
@@ -190,9 +218,9 @@ export function rowLabel(
   const next =
     since !== null
       ? `, was due ${since}`
-      : routine.nextRunAt === null
+      : clock.next === null
         ? ", no next run"
-        : `, next run ${when(routine.nextRunAt, now, viewerZone())}`;
+        : `, next run ${clock.next}`;
   return `${routine.name}, ${bot}${waiting}, ${how}${next}, ${lastWords(routine, now, wait).toLowerCase()}${made}`;
 }
 
@@ -321,7 +349,8 @@ export function ScheduleList({
           <ul className="r-rows">
             {rows.map((routine) => {
               const owner = ownerOf(routine.botId);
-              const time = rowTime(routine, now);
+              const clock = rowClock(routine, now);
+              const { time, zone, local } = clock;
               const since = waitingSince(routine, owner, now);
               const hold = teamHold(routine);
               const wait = awayWait(machines, routine);
@@ -335,7 +364,7 @@ export function ScheduleList({
                     <button
                       type="button"
                       className="r-row-main"
-                      aria-label={rowLabel(routine, owner.name, now, since, wait)}
+                      aria-label={rowLabel(routine, owner.name, now, since, wait, clock)}
                       title={routine.name}
                       onClick={() => onOpen(routine.id)}
                       onContextMenu={(event: MouseEvent) => {
@@ -372,6 +401,12 @@ export function ScheduleList({
                           {routine.name}
                         </span>
                         <RowLine routine={routine} bot={owner.name} now={now} wait={wait} />
+                        {time && zone && (
+                          <span className="r-row-line r-row-zone">
+                            {zone}
+                            {local && ` · ${local} your time`}
+                          </span>
+                        )}
                       </span>
                       {!admin && <ChevronIcon className="icon r-chevron r-row-chevron" />}
                     </button>

@@ -491,14 +491,14 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
         content: pagesPdf("Minutes", 4),
         mimeType: "application/pdf",
       },
-      // Past the rows' cap: never read for a cover. Past the engine's limit too: it sends none of it.
+      // Past the rows' cap: never read for a cover. Past what the reader shows too: only Save gets it.
       {
         path: "report/archive.pdf",
         kind: "read",
         ago: 3,
         size: 6_291_456,
         mimeType: "application/pdf",
-        limit: { code: "text-too-large", size: 6_291_456, limit: 5_242_880 },
+        limit: { code: "text-too-large", size: 6_291_456, limit: 5_242_880, savable: true },
       },
     );
   void now;

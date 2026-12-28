@@ -21,6 +21,7 @@ import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
+import { routineTarget } from "./schedule-check-in.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
 import { WRITE_TOOL } from "./written.ts";
@@ -176,6 +177,8 @@ export async function askPerson(
   } catch (error) {
     return notRun(error);
   }
+  const target =
+    tool.name === "schedule_check_in" ? routineTarget(input.new_task_each_time) : undefined;
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
   // What was said by now: what comes while the card waits doesn't go with a yes to it.
@@ -200,7 +203,7 @@ export async function askPerson(
       ),
       // The same schedule and words in a team chat can come to mean a different audience.
       meant:
-        tool.name === "schedule_check_in" && input.new_task_each_time !== true
+        target === "one-task"
           ? state.teamDestination(context.taskId)
           : standsFor(state, botId, tool.name, input),
     }));
@@ -236,6 +239,7 @@ export async function askPerson(
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
+    ...(target && { routineTarget: target }),
     ...(tool.sends && { toBot: { ...(chat?.said && { chat: chat.said }) } }),
   };
   // The record closes the card of a draft as the bot's access ends (`draftsWithoutAccess`): its call

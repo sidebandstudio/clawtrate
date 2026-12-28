@@ -17,6 +17,7 @@ import {
   type HandedFilesSaveResult,
   type HandedSaveResult,
   type SaveResult,
+  type WorkFilePlace,
 } from "@clawtrate/core";
 import type { TaskFile } from "@clawtrate/engine/wire";
 import { reviewsDraftPdf } from "../../../../tools/scripted-files.ts";
@@ -1260,9 +1261,9 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
 
 /**
  * What this host saved, by name, as base64: a check reads it back. A file saved by its ids has its
- * id and no bytes.
+ * id and no bytes; one of a bot's folder, by where it is.
  */
-export type SavedFile = { name: string; data: string; fileId?: string };
+export type SavedFile = { name: string; data: string; fileId?: string; file?: WorkFilePlace };
 
 /** The host's save: it says "saved" only once it has the bytes, and waits while answers are held. */
 export function botFileSave(
@@ -1290,6 +1291,20 @@ export function botFileSaveHanded(
       later(() => {
         saved.push({ name: file.name, data: "", fileId: file.fileId });
         resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
+/** The host's save of a file of a bot's folder, named by where it is: no bytes read. */
+export function botFileSaveWork(
+  saved: SavedFile[],
+  later: (run: () => void) => void,
+): (asked: { file: WorkFilePlace; name: string }) => Promise<HandedSaveResult> {
+  return ({ file, name }) =>
+    new Promise((resolve) =>
+      later(() => {
+        saved.push({ name, data: "", file });
+        resolve({ status: "saved", name });
       }),
     );
 }

@@ -229,7 +229,8 @@ describe("the first-run page on the engine", () => {
     expect(looking).toBe(true);
     const waiting = page(run.client.state);
     expect(waiting.match(/Looking on this Mac…/g)).toHaveLength(2);
-    expect(waiting).not.toContain("Set up");
+    // No row offers Set up yet. The page's own button names the first bot.
+    expect(waiting.match(/Set up(?! your first bot<)/g)).toBeNull();
     run.opened();
     await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
     await until(run.client, (state) => row(state, "claude")?.state === "not-found");

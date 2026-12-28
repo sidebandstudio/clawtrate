@@ -12,12 +12,14 @@ import { createElement } from "react";
 import { expect, it } from "vitest";
 import { stampTime } from "../src/format.ts";
 import { FilesTab } from "../src/work/FilesTab.tsx";
+import { COMPARE_WORDS } from "../src/work/ReaderCompare.tsx";
 import { act, byClass, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
 
 const at = (minute: number) => new Date(2026, 10, 12, 9, minute).getTime();
-type Held = { text: string; at: number };
+/** `large`: past what the reader shows, and still saved whole. */
+type Held = { text: string; at: number; large?: true };
 
 let tasks = 0;
 /** The pane on a task whose bot's folder holds `held`, with a copy of beds.md sent in its chat. */
@@ -26,6 +28,7 @@ async function library(held: Record<string, Held>) {
   const taskKey = `task-${tasks}`;
   let refused = false;
   const asked: string[] = [];
+  const saved: unknown[] = [];
   const live = { status: "connected" as const, gatewayId: "engine-a", target: 1, connectedAt: 1 };
   const state = {
     ...initialState,
@@ -39,12 +42,20 @@ async function library(held: Record<string, Held>) {
     getState: () => state,
     subscribe: () => () => {},
     send: async () => {},
+    save: async ({ name, data }: { name: string; data: ArrayBuffer }) => {
+      saved.push({ name, text: Buffer.from(data).toString() });
+      return { status: "saved", name };
+    },
+    saveWorkFile: async (file: { name: string }) => {
+      saved.push(file);
+      return { status: "saved", name: file.name };
+    },
     invoke: async (command: { type: string; path: string }) => {
       const { type, path } = command;
       if (type === "listTaskFiles") {
-        const files: TaskFile[] = ["beds.md", "paths.md"].map((name) => ({
-          ...{ path: `plans/${name}`, workspacePath: `plans/${name}`, name, kind: "modified" },
-          ...{ missing: false, size: 9, updatedAt: held[`plans/${name}`]!.at },
+        const files: TaskFile[] = Object.entries(held).map(([each, { at }]) => ({
+          ...{ path: each, workspacePath: each, name: each.split("/").pop()!, kind: "modified" },
+          ...{ missing: false, size: 9, updatedAt: at },
         }));
         return {
           ...{ key: taskKey, root: null, files, omitted: 0, checkedAt: 1, gitCheckout: null },
@@ -74,7 +85,13 @@ async function library(held: Record<string, Held>) {
       }
       // As the engine's client says it.
       if (!held[path]) return { status: "failed", message: FILE_GONE, retryable: false };
-      const { text, at } = held[path];
+      const { text, at, large } = held[path];
+      if (large)
+        return {
+          status: "cannot-show",
+          facts: { name: path, path, size: 2e7, updatedAt: at, mimeType: null },
+          limit: { code: "text-too-large", size: 2e7, limit: 5_242_880, savable: true },
+        };
       return {
         ...{
           status: "content",
@@ -124,7 +141,13 @@ async function library(held: Record<string, Held>) {
     await settle();
   };
   return {
-    ...{ asked, find, press },
+    ...{ asked, saved, taskKey, find, press },
+    /** Compare and Save over the open file, in their order. */
+    bar: () =>
+      tree.root
+        .findAll((node) => node.type === "button")
+        .map((node) => String(node.props["aria-label"] ?? textOf(node)))
+        .filter((label) => /^(Compare|Save) /.test(label)),
     refuse: (on: boolean) => void (refused = on),
     words: () =>
       tree.root
@@ -172,6 +195,9 @@ it("#6743: two files of one folder are compared from Workspace and from Changed 
     await pane.press(/^paths\.md/);
     expect(pane.sides()).toEqual([`− ${IN("beds.md", 10)}`, `+ ${IN("paths.md", 20)}`]);
     expect(pane.lines()).toEqual(["del Peas", "add Gravel"]);
+    await pane.press(/^Swap/);
+    expect(pane.sides()).toEqual([`− ${IN("paths.md", 20)}`, `+ ${IN("beds.md", 10)}`]);
+    expect(pane.lines()).toEqual(["del Gravel", "add Peas"]);
     expect(pane.bodyHidden()).toBe(true);
     await pane.press(/^Close comparison$/);
     expect(pane.bodyHidden()).toBe(false);
@@ -260,4 +286,43 @@ it("#6743: a file removed while it was open, or once it was listed, is said to b
   expect(pane.words()).toContain(`Couldn't open paths.md. ${FILE_GONE}`);
   await pane.press(/^Close comparison$/);
   expect(pane.bodyHidden()).toBe(false);
+});
+
+it("#6742: beside Compare, a small file saves what is open and one too large to show saves whole by where it is, from Workspace and from Changed in this task", async () => {
+  for (const from of ["workspace", "changed"]) {
+    const pane = await library({
+      ...folder(),
+      "plans/log.md": { text: "", at: at(40), large: true },
+    });
+    if (from === "workspace") {
+      await pane.press(/^Parcel's workspace/);
+      await pane.press(/^plans/);
+    }
+    await pane.press(/^beds\.md, .*changed/);
+    expect(pane.bar()).toEqual(["Compare beds.md with another file", "Save beds.md"]);
+    // The large one is offered, and says why it can't be compared.
+    await pane.press(/^Compare /);
+    await pane.press(/^log\.md/);
+    expect(pane.words()).toContain(COMPARE_WORDS.tooLong);
+    await pane.press(/^Close comparison$/);
+    await pane.press(/^Save beds\.md$/);
+    expect(pane.saved).toEqual([{ name: "beds.md", text: "Beans\nPeas\n" }]);
+
+    await pane.press(/^Back/);
+    await pane.press(/^log\.md, .*changed/);
+    expect(pane.words()).toContain("Files up to 5 MB are shown here.");
+    expect(new Set(pane.bar())).toEqual(new Set(["Save log.md"]));
+    await pane.press(/^Save log\.md$/);
+    const path = "plans/log.md";
+    expect(pane.saved.slice(1)).toEqual([
+      {
+        file:
+          from === "workspace"
+            ? { kind: "workspace", botId: "parcel", path }
+            : { kind: "task", key: pane.taskKey, path },
+        name: "log.md",
+        stamp: { gatewayId: "engine-a", target: 1 },
+      },
+    ]);
+  }
 });

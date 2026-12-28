@@ -45,6 +45,7 @@ import {
   type Problems,
   type WhenKind,
 } from "./draft.ts";
+import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
@@ -140,6 +141,8 @@ export function Editor({
   onSaved,
   onDetails,
   onUnsaved,
+  onOpenTask,
+  onKeepTeam,
 }: {
   state: ClawtrateState;
   target: EditorTarget;
@@ -152,6 +155,9 @@ export function Editor({
   onDetails?: () => void;
   /** Told whether the editor holds changes that aren't saved, and that it doesn't as it closes. */
   onUnsaved?: (unsaved: boolean) => void;
+  onOpenTask?: (botId: string, key: string) => void;
+  /** Keeps the team of a routine the engine wants confirmed, once this form is left. */
+  onKeepTeam?: (routine: Routine, proof: string) => void;
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
@@ -1003,6 +1009,20 @@ export function Editor({
           )}
         </div>
         <footer className="b-foot r-editor-foot">
+          {connection.engine && bot && !theirs && !deleted && (
+            <RoutineSummary
+              state={state}
+              bot={bot}
+              newTask={draft.target === "isolated"}
+              taskKey={kept?.sharedSessionKey}
+              routine={kept}
+              disabled={busy}
+              leave={leave}
+              openTask={onOpenTask}
+              onKeep={onKeepTeam}
+              close={onClose}
+            />
+          )}
           {mode.mode === "new" ? (
             <span className="r-foot-hint">Creating it doesn&apos;t run it.</span>
           ) : (

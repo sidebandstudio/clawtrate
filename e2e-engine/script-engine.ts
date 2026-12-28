@@ -229,6 +229,12 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
         input: {
           app,
           note: "Call it Add set.",
+          adds: [
+            {
+              key: "sets",
+              fields: [{ key: "unit", type: "text", label: "Unit", required: true, default: "kg" }],
+            },
+          ],
           html: workoutsHtml().replaceAll("Log set", "Add set"),
         },
       },

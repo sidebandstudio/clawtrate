@@ -20,6 +20,7 @@ import {
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
   noticeStillOpens,
+  noticeTaskOver,
   notifyTaskListed,
   offUntil,
   QUIET_HOURS_DEFAULT,
@@ -676,6 +677,20 @@ export function startNotifications(options: {
     choices.set(id, choice);
     if (choices.size > MAX_REQUESTS_KEPT) choices.delete(choices.keys().next().value!);
   };
+  // On macOS, those the system closed whose request may still wait: the click can still come, and the
+  // rows of an engine without `openRequests` tell that the request ended only until its task asks
+  // again. So it is with one whose engine gave its request no id. Each leaves once chosen, once its
+  // request is seen settled (`withdraw`), or once Notification Center gives it back. At most
+  // `MAX_REQUESTS_KEPT`, the oldest spent first.
+  const systemClosed = new Set<Kept>();
+  const watchClosed = (kept: Kept) => {
+    systemClosed.add(kept);
+    if (systemClosed.size > MAX_REQUESTS_KEPT) endClosed(systemClosed.values().next().value!);
+  };
+  const endClosed = (kept: Kept) => {
+    kept.choice.spent = true;
+    systemClosed.delete(kept);
+  };
   const endWhenMade = (kept: Kept) => {
     kept.closing = true;
     ending.add(kept);
@@ -783,6 +798,7 @@ export function startNotifications(options: {
     kept.gone = true;
     forget(kept);
     ending.delete(kept);
+    systemClosed.delete(kept);
   };
   const chosen = (kept: Kept) => {
     if (kept.choice.spent) return;
@@ -856,7 +872,9 @@ export function startNotifications(options: {
           next();
         },
         closed: () => {
-          if (!windows) done(kept);
+          if (windows) return;
+          done(kept);
+          if (mac && !kept.choice.spent && notice.card !== null) watchClosed(kept);
         },
       },
     );
@@ -930,6 +948,11 @@ export function startNotifications(options: {
       for (let at = waiting.length - 1; at >= 0; at -= 1)
         if (settled(waiting[at]!)) waiting.splice(at, 1);
     takeAway(shown.filter((each) => settled(each.notice)));
+    for (const kept of systemClosed) {
+      const { notice } = kept;
+      const unnamed = notice.requestId === undefined && notice.homeId === id;
+      if (settled(notice) || (unnamed && noticeTaskOver(notice, state))) endClosed(kept);
+    }
   };
 
   // What is still in Notification Center from an earlier launch, on macOS: a question's or an
@@ -958,7 +981,10 @@ export function startNotifications(options: {
         notice,
       };
       handle.onChosen(() => chosen(kept));
-      if (own === undefined) earlier.push(kept);
+      if (own !== undefined) continue;
+      earlier.push(kept);
+      // Followed as this one from here on.
+      for (const each of systemClosed) if (each.choice === kept.choice) systemClosed.delete(each);
     }
     shown.unshift(...earlier);
     for (const [id, { state }] of notifiers) withdraw(id, state);

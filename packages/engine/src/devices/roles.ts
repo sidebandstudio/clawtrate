@@ -228,7 +228,7 @@ export function roleRefusal(
       ? unmarkedChanges(computer)
       : ownerDoes(kind);
   if (standing !== "member") return undefined;
-  if (kind === "checkin.run") return RUN_REFUSED;
+  if (kind === "checkin.run" || kind === "checkin.run.reviewed") return RUN_REFUSED;
   if (kind === "usage.buckets" || kind === "bot.week") return USAGE_REFUSED;
   if (kind === "task.main.new") return NEW_MAIN_REFUSED;
   return kind === "task.delete" ? DELETE_REFUSED : undefined;

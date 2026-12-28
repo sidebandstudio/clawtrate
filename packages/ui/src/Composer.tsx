@@ -68,6 +68,7 @@ import {
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { useDraftsFull } from "./draft-copy.ts";
 import {
   givenBack,
   HAND_TO_WORDS,
@@ -109,6 +110,7 @@ import {
   moveKept,
   readDraft,
   readDraftApp,
+  returnDraftApp,
   writeDraftApp,
   unkeptDrafts,
   writeDraft,
@@ -268,6 +270,7 @@ import {
 import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
+import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
 import { draggedThread } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
@@ -412,6 +415,7 @@ export function followDraft(
   const [was, now] = [`${scope ?? ""}|${from}`, `${scope ?? ""}|${to}`];
   const draftAt = (key: string, task: string) => ({
     text: readDraft(key),
+    app: readDraftApp(key),
     handTo: readDraftHandTo(key),
     chips: readDraftChips(key),
     tasks: readDraftTasks(key),
@@ -442,6 +446,8 @@ export function followDraft(
     !(holds(box) || earlierWords(was) || quotesKeptAt(gatewayId, from))
   ) {
     takeEarlier(was);
+    if (box.text && box.text === there.text && box.app !== null && there.app === null)
+      writeDraftApp(now, box.app);
     letGoTyped(was);
     arrivedAt.set(was, now);
     setDraftAnswers(was, null);
@@ -478,6 +484,10 @@ export function followDraft(
   // Taken away first: a full store has room for a draft once, not twice.
   moveEarlier(was, now);
   letGoTyped(was);
+  if (holds(there)) {
+    if (box.text) returnDraftApp(now, box.app ?? undefined);
+    writeDraftApp(was, null);
+  } else if (box.app !== readDraftApp(now)) writeDraftApp(now, box.app);
   writeDraft(was, "");
   writeDraftHandTo(was, null);
   writeDraftChips(was, []);
@@ -591,6 +601,7 @@ export function keepTakenBack(
   bringBack(place, taken.quotes, message.quotes);
   draftAnew(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+  returnDraftApp(home, back.app);
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
   // A secret answer goes to no bot: no name goes in front of it.
   if (secretAnswerTo(home) !== null) kept.typed = typed.text;
@@ -602,7 +613,6 @@ export function keepTakenBack(
   });
   setDraftAnswers(home, null);
   writeDraftHandTo(home, kept.handTo);
-  if (back.app) writeDraftApp(home, back.app);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
@@ -1105,6 +1115,10 @@ export function Composer({
     return home;
   }, []);
   const [text, setTextState] = useState(() => readDraft(draftKey));
+  const diskFull = useDraftsFull();
+  const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
+  const [sentApp, setSentApp] = useState<string>();
+  const besideApp = appId !== sentApp ? appId : undefined;
   // The words in the box, for the words still being heard as it goes.
   const boxNow = useRef(text);
   useLayoutEffect(() => {
@@ -1130,10 +1144,12 @@ export function Composer({
       const home = homeToWrite();
       writeWords(home, next, how);
       if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
+      else if (appId && readDraftApp(home) === null)
+        writeDraftApp(home, how.message ? "" : (restoredApp ?? besideApp ?? ""));
       storeDraftAnswers(home);
       draftWritten(home);
     },
-    [homeToWrite],
+    [homeToWrite, appId, besideApp, restoredApp],
   );
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
   // composer moves to another task.
@@ -1243,7 +1259,6 @@ export function Composer({
     },
     [homeToWrite],
   );
-  const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
   const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
@@ -1457,6 +1472,9 @@ export function Composer({
     const seen = Object.fromEntries(fresh.map(({ link, title }) => [link.key, title]));
     setTitlesSeen((current) => ({ ...current, ...seen }));
   }, [linked, titlesSeen]);
+  // Those the message can't go with, and the line that says to take them off.
+  const linksGone = useGoneLinks(taskKeys, refusedLinks);
+  const linksGoneNote = goneLinksNote(linksGone.map((key) => titlesSeen[key]));
   /**
    * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
    * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
@@ -1709,7 +1727,7 @@ export function Composer({
       }
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
-        if (send.app) writeDraftApp(home, send.app);
+        returnDraftApp(home, send.app);
         if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
       }
@@ -2261,7 +2279,7 @@ export function Composer({
     (refused
       ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
-        linkRefused ??
+        (linkRefused && (linksGoneNote ?? linkRefused)) ??
         quotesRefused ??
         readingRefused ??
         whole ??
@@ -2371,11 +2389,13 @@ export function Composer({
     ],
   );
 
-  const [removedApp, setRemovedApp] = useState<string | null>(null);
   const apps = useClawtrateSelector((state) => state.apps);
-  const besideApp = appId !== removedApp ? appId : undefined;
   const tagged =
-    restoredApp === null ? besideApp : apps?.find((each) => each.id === restoredApp)?.id;
+    restoredApp === null
+      ? besideApp
+      : restoredApp === appId
+        ? appId
+        : apps?.find((each) => each.id === restoredApp)?.id;
   const app = handTo ? undefined : tagged;
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
@@ -2684,6 +2704,7 @@ export function Composer({
       endWhy(draftHome(draftNow.current));
       const was = before === left ? null : before;
       tookOut.current = { text: was, files: taken, chips, tasks: sentKeys };
+      if (app && app === besideApp) setSentApp(app);
       setText(left, { answers: null, sent: words, at: { from: 0, to: 0 } });
       setQueueFor(null);
       // By its key: a file is another object once its preview came or gave way
@@ -2736,7 +2757,10 @@ export function Composer({
         const { title, reason } = said;
         // It waits with its files, those the engine keeps and those held here.
         if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
-        if (restoredApp !== null && !goingTo) writeDraftApp(home, restoredApp);
+        if (!goingTo) {
+          if (asBefore) writeDraftApp(home, app ?? restoredApp);
+          else if (!full) returnDraftApp(home, app ?? restoredApp ?? undefined);
+        }
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
@@ -2852,7 +2876,6 @@ export function Composer({
             ...links,
           }),
         );
-        if (app && restoredApp === null) setRemovedApp(app);
         // It went, whatever its answer says: without the engine's id, Edit goes by `sendId` alone.
         if (marks) privateSent(draftHome(draftKey), sendId, answer?.messageId);
         // The reading view gives way to this conversation, at its latest message, where the reply
@@ -2945,7 +2968,7 @@ export function Composer({
       bot.name,
       newTasks,
       app,
-      setRemovedApp,
+      besideApp,
       taskKey,
       draftKey,
       setText,
@@ -3762,7 +3785,7 @@ export function Composer({
         }}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
-          if (back.app) writeDraftApp(draftHome(draftNow.current), back.app);
+          returnDraftApp(draftHome(draftNow.current), back.app);
           const taken = recalled(back.text);
           bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
@@ -4269,12 +4292,11 @@ export function Composer({
               key={app}
               id={app}
               onRemove={() => {
-                if (restoredApp === null) setRemovedApp(app);
-                else {
-                  const home = homeToWrite();
+                const home = homeToWrite();
+                if (readDraft(home)) {
                   writeDraftApp(home, "");
                   draftWritten(home);
-                }
+                } else setRestoredApp("");
                 focusRef.current?.focus();
               }}
             />
@@ -4352,7 +4374,7 @@ export function Composer({
                       key={key}
                       className="thread-link"
                       data-state={chip.state === "open" ? undefined : chip.state}
-                      data-tone={linkRefusal ? "danger" : undefined}
+                      data-tone={linkRefusal || linksGone.includes(key) ? "danger" : undefined}
                       data-testid="thread-chip"
                     >
                       {linkRefusal?.state ? (
@@ -4362,6 +4384,15 @@ export function Composer({
                           <b title={title}>{title}</b>
                           <span className="thread-link-why">{linkRefusal.reason}</span>
                         </>
+                      ) : chip.state === "open" && key !== taskKey ? (
+                        <button
+                          type="button"
+                          className="thread-link-open"
+                          aria-label={`Open ${title}`}
+                          onClick={() => threadLinks?.open(chip.botId, key, focusRef.current)}
+                        >
+                          <ThreadChipFace chip={{ ...chip, title }} />
+                        </button>
                       ) : (
                         <ThreadChipFace chip={{ ...chip, title }} />
                       )}
@@ -4467,7 +4498,14 @@ export function Composer({
                   );
                 })}
               </ul>
-              {tooMuch && <p className="attachments-note">{refusalReason}</p>}
+              {linksGoneNote && (
+                <p className="attachments-note" role="status">
+                  {linksGoneNote}
+                </p>
+              )}
+              {tooMuch && (
+                <p className="attachments-note">{linksGoneNote ? whole : refusalReason}</p>
+              )}
             </div>
           )}
           {batchRefusal?.limit === fileLimit && (
@@ -4478,6 +4516,11 @@ export function Composer({
             </p>
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
+          {diskFull && text !== "" && secret === null && (
+            <p className="attachments-note" role="status">
+              {unkeptNote("full")}
+            </p>
+          )}
           {dictating.phase !== "off" && (
             <DictationBar
               view={dictating}
@@ -4693,6 +4736,14 @@ export function Composer({
                 // A fast transcription can put Send under the second click on Done.
                 if (event.detail > 1) return;
                 if (event.detail > 0 && from !== null && from !== linkWordsIn.current) return;
+                // Pressed with the keyboard, Send goes as the message does: the box has the keyboard
+                // from this press on, so nothing it moves to meanwhile loses it (#6488).
+                if (
+                  event.detail === 0 &&
+                  document.activeElement === event.currentTarget &&
+                  reachable(focusRef.current)
+                )
+                  focusRef.current?.focus({ preventScroll: true });
                 void sendAs(view.mode);
               }}
               onPointerDown={(event) => {
