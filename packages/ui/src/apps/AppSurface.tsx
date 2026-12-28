@@ -124,7 +124,9 @@ function Running({
     () => session.state,
   );
   const { status, connected, unsaved, why } = state;
-  const line = unsaved === 1 ? "1 entry not saved" : `${unsaved} entries not saved`;
+  const waiting = !connected && why === null;
+  const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
+  const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
       <div className="app-surface-wait">
@@ -148,7 +150,7 @@ function Running({
         <div className="app-surface-bar" role="group" aria-label={line}>
           <p role="status">
             <b>{line}</b>
-            {(why ?? !connected) && <span>{why ?? NOT_CONNECTED}</span>}
+            {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
           </p>
           <button
             type="button"
@@ -159,16 +161,17 @@ function Running({
           >
             Discard
           </button>
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            data-size="sm"
-            disabled={!connected}
-            onClick={() => session.retry()}
-          >
-            Try again
-          </button>
+          {connected && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              onClick={() => session.retry()}
+            >
+              Try again
+            </button>
+          )}
         </div>
       ) : status === "failed" ? (
         <div className="app-surface-bar">
