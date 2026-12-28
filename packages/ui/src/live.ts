@@ -1084,6 +1084,23 @@ export function composerFor(
   };
 }
 
+/**
+ * The question that words typed into an empty message box answer now, by id; null for none. Also
+ * offline, as the words are there again once connected. One that asks for a secret has rules of its
+ * own (`secretAsked`), and one that takes no words is never answered from the box.
+ */
+export function boxQuestion(
+  transcript: Transcript | undefined,
+  options: Parameters<typeof composerFor>[1],
+): string | null {
+  const { mode, answers } = composerFor(transcript, {
+    ...options,
+    canAnswer: options.canAnswer === true || !options.connected,
+    ...{ connected: true, holding: false, wordsOnly: true, command: false, queueFor: null },
+  });
+  return mode === "hold" && answers !== null && !answers.questions[0]?.secret ? answers.id : null;
+}
+
 /** The Send button's name: what it will do. */
 export function sendName(mode: SendMode): string {
   switch (mode) {
