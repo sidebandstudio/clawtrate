@@ -621,7 +621,7 @@ it("#6762: before saving, the editor distinguishes a fresh task, a reused task a
   expect(editor(current, state)).toContain("The destination chat isn&#x27;t available");
 });
 
-it("#6762: a helper replaced before the run is named beside the full original destination", () => {
+it("#6762: the full original destination is named, with no promise before the engine has checked its team", () => {
   const current = routine("garden", "Weekly count", true);
   current.target = "other";
   current.sharedSessionKey = "original";
@@ -644,6 +644,5 @@ it("#6762: a helper replaced before the run is named beside the full original de
   expect(html).toContain(
     "Review of the garden beds, supplies and planting plan with Otto and June",
   );
-  expect(html).toContain("June isn&#x27;t in the team now. Pip joined the team.");
   expect(html).not.toContain("The next answer will be");
 });

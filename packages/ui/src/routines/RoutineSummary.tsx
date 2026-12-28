@@ -1,28 +1,48 @@
-// The destination is a task key, never a title. A team's current roster can differ from
-// the bots in this particular chat, even when the two chats have the same name.
-import type { Bot, ClawtrateState, Routine, Task } from "@clawtrate/core";
+// The destination is a task key, never a title. Two chats can have the same name, and whether a saved
+// routine's next run will be sent there is the engine's own decision (`readRoutineTeam`).
+import type { Bot, ClawtrateState, Routine, RoutineTeamCheck, Task } from "@clawtrate/core";
 import { useState } from "react";
 import { asksFirstNow, neverAsksNow } from "../bots/decides-itself.ts";
 import { messagingRule } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
-import { changeWords, teamPlace } from "./recovery-words.ts";
+import { changeWords, lostWords, RECOVERY, teamPlace } from "./recovery-words.ts";
+import { canManage } from "./runnable.ts";
 import { useTeamCheck } from "./TeamRecovery.tsx";
-import { teamHold } from "./words.ts";
+import { TEAM_HOLD, teamHold } from "./words.ts";
 
-/** A chat keeps the bots it started with. A replacement can be visible before the first missed run. */
-function changedMembers(state: ClawtrateState, task: Task) {
-  const chat = task.teamChat;
-  const team = state.botTeams?.find(({ id }) => id === chat?.teamId);
-  if (!chat || !team) return [];
-  const now = team.members.map(({ botId }) => botId);
+type Checked = Extract<RoutineTeamCheck, { status: "read" }>;
+
+/**
+ * What a routine whose next run the engine would refuse is saved with, and what has to be done, in
+ * the words of its own page. Never that an answer will come.
+ */
+function stopped(
+  state: ClawtrateState,
+  routine: Routine,
+  check: Checked | null,
+  task: Task | undefined,
+  place: string | undefined,
+): (string | false)[] {
+  if (!check) return [RECOVERY.check];
+  const { hold, chat } = check;
+  const mayKeep = canManage(state.connection) && routine.cantReword !== true;
+  const confirmation = mayKeep ? check.confirmation : undefined;
+  // The very chat it is saved with, never another one of its name.
+  const saved =
+    task !== undefined &&
+    (chat?.key === task.key || confirmation?.chat === task.title) &&
+    `It uses ${place}.`;
+  if (!hold) return ["It's paused.", saved, RECOVERY.usable];
+  if (confirmation) return [RECOVERY.check, saved, `Open the routine and choose ${RECOVERY.keep}.`];
+  if (hold.kind === "team-lost") return [lostWords(hold.reason)];
+  const changes = changeWords(
+    check.changes,
+    (botId) => state.bots.find(({ id }) => id === botId)?.name ?? "A bot",
+  );
   return [
-    ...chat.botIds
-      .filter((id) => !now.includes(id))
-      .map((botId) => ({ kind: "left" as const, botId })),
-    ...now
-      .filter((id) => !chat.botIds.includes(id))
-      .map((botId) => ({ kind: "joined" as const, botId })),
+    ...[RECOVERY.check, saved, chat?.settled === true && RECOVERY.settled, ...changes],
+    changes.length > 0 ? RECOVERY.untilBack : TEAM_HOLD.team.next,
   ];
 }
 
@@ -58,31 +78,22 @@ export function RoutineSummary({
 }) {
   const held = routine && (routine.unconfirmedTeam || teamHold(routine)) ? routine : null;
   const [openedAt] = useState(() => Date.now());
-  const { check } = useTeamCheck(state, held, openedAt);
+  // Whether the next run will be refused is the engine's to say, of the routine as it is saved.
+  const asked = held ?? (!newTask && taskKey !== undefined ? (routine ?? null) : null);
+  const { check, clear } = useTeamCheck(state, asked, openedAt, true);
   const task = state.tasksByBot[bot.id]?.find(({ key }) => key === taskKey);
   const team = task && teamPlace(state, task);
   const place = task && (team ?? `“${railTaskTitle(task)}” under ${bot.name}`);
-  const changes = changeWords(
-    check?.changes ?? (!held && task && !newTask ? changedMembers(state, task) : []),
-    (botId) => state.bots.find(({ id }) => id === botId)?.name ?? "A bot",
-  );
   const destination =
-    held || changes.length > 0
-      ? [
-          "Check the team before this runs again.",
-          task && (!held || check?.chat?.key === task.key) && `It uses ${place}.`,
-          check?.confirmation &&
-            task?.title === check.confirmation.chat &&
-            team &&
-            `Check ${team}.`,
-          ...changes,
-        ]
-          .filter(Boolean)
-          .join(" ")
+    routine && (held || check?.hold)
+      ? stopped(state, routine, check, task, place).filter(Boolean).join(" ")
       : newTask
         ? `The next answer will be in a new task under ${bot.name}.`
         : task
-          ? `The next answer will be in ${place}.`
+          ? asked && !clear
+            ? `It uses ${place}.`
+            : // One not made yet: the engine makes none once the team isn't as it was at the ask.
+              `The next answer will be in ${place}${!routine && team ? ` if the team is still as it was when ${bot.name} asked` : ""}.`
           : taskKey
             ? "The destination chat isn't available here."
             : `Runs use the same task under ${bot.name}, created on the first run.`;

@@ -99,7 +99,7 @@ type Answer = (command: BridgeCommand) => unknown;
 
 /** The page of the routine, on an engine that answers its check with `check`. */
 async function shown(
-  check: RoutineTeamCheck | Error,
+  check: RoutineTeamCheck | Error | Promise<RoutineTeamCheck>,
   { state: first = stateOf(), narrow = false, answer = (() => undefined) as Answer } = {},
 ) {
   let state = first;
@@ -536,4 +536,113 @@ it("#6762: before saving, a held routine names its original bots and the helper 
   expect(summary).toContain("June isn't in the team now. Poppy joined the team.");
   expect(summary).not.toContain("The next answer will be");
   expect(view.writes()).toEqual([]);
+});
+
+describe("#6762: the line above Save, for a routine that is still on", () => {
+  const on: Routine = {
+    ...held,
+    ...{ enabled: true, nextRunAt: NEXT, lastStatus: "ok", lastError: null },
+  };
+  delete on.pausedReason;
+  delete on.lastFailure;
+  const teamChat = {
+    ...{ teamId: "garden", route: "lead" as const, botIds: ["otto", "june"], atWork: false },
+  };
+  const place = "the team chat “Garden” with Otto and June";
+  /** Edit pressed on its page, on an engine that answers `check`: what the line says. */
+  const editing = async (
+    check: Parameters<typeof shown>[0],
+    chat: Task = { ...garden, teamChat },
+  ) => {
+    const view = await shown(check, { state: stateOf(on, [newer, chat]) });
+    const edit = view
+      .all("routine-actions")[0]!
+      .findAll((node) => node.type === "button" && textOf(node) === "Edit")[0]!;
+    await act(async () => (edit.props.onClick as () => void)());
+    return { ...view, line: () => drawnText(view.all("routine-summary")[0]!) };
+  };
+  const PROMISE = "The next answer will be";
+
+  it("#6762: with nothing changed it says where the next answer will be, once the engine has said so", async () => {
+    let say!: (check: RoutineTeamCheck) => void;
+    const view = await editing(new Promise<RoutineTeamCheck>((done) => (say = done)));
+    expect(view.line()).toContain(`It uses ${place}.`);
+    expect(view.line()).not.toContain(PROMISE);
+    await act(async () => say({ status: "not-held" }));
+    expect(view.line()).toContain(`${PROMISE} in ${place}.`);
+    expect(view.sent).toContainEqual({ type: "readRoutineTeam", id: "r1", next: true });
+    expect(view.writes()).toEqual([]);
+  });
+
+  it.each<[string, Checked["changes"], string]>([
+    ["its team was removed", [{ kind: "removed" }], "Its team was removed."],
+    ["another bot leads", [{ kind: "lead", botId: "june" }], "June leads the team now."],
+    [
+      "a bot's job changed",
+      [{ kind: "job", botId: "june" }],
+      "What June does in the team changed.",
+    ],
+    [
+      "a helper was replaced",
+      [
+        { kind: "left", botId: "june" },
+        { kind: "joined", botId: "poppy" },
+      ],
+      "June isn't in the team now. Poppy joined the team.",
+    ],
+    ["the route changed", [{ kind: "route" }], "How the team works changed."],
+    ["the goal changed", [{ kind: "goal" }], "What the team is for changed."],
+  ])(
+    "#6762: when %s it says so and what to do, and promises no answer",
+    async (_what, changes, said) => {
+      // A removed team's chat has no team on it any more.
+      const gone = changes[0]!.kind === "removed";
+      const view = await editing({ ...team, changes }, gone ? garden : undefined);
+      expect(view.line()).toContain(
+        `Check the team before this runs again. It uses ${gone ? "“Garden” under Otto" : place}. ${said} It can't run until the team is as it was.`,
+      );
+      expect(view.line()).not.toContain(PROMISE);
+      expect(view.writes()).toEqual([]);
+    },
+  );
+
+  it("#6762: a team that can be kept names the page's own step, and one gone for good says to make another", async () => {
+    const confirmation = { proof: "review-1", chat: "Garden", lead: "Otto" };
+    const hold = { kind: "team-lost" as const, reason: GONE };
+    const kept = await editing({ ...team, hold, confirmation });
+    expect(kept.line()).toContain(
+      `Check the team before this runs again. It uses ${place}. Open the routine and choose Keep using this team.`,
+    );
+    const lost = await editing({ ...team, hold, chat: null });
+    expect(lost.line()).toContain(GONE);
+    expect(lost.line()).not.toContain("It uses");
+    for (const view of [kept, lost]) expect(view.line()).not.toContain(PROMISE);
+  });
+
+  it("#6762: a chat settled since says to check it, and an engine that can't say gets no promise", async () => {
+    const shut = await editing({ ...team, chat: { ...chat, settled: true } });
+    expect(shut.line()).toContain(
+      "Its original chat is settled. Check the original team chat before running this routine again.",
+    );
+    for (const check of [{ status: "unsupported" } as const, new Error("Not connected.")]) {
+      const view = await editing(check);
+      expect(view.line()).toContain(`It uses ${place}.`);
+      expect(view.line()).not.toContain("Check the team");
+      expect(view.line()).not.toContain(PROMISE);
+    }
+    expect(shut.line()).not.toContain(PROMISE);
+  });
+
+  it("#6762: a team that changes while the editor is open takes the promise back", async () => {
+    const view = await editing({ status: "not-held" });
+    expect(view.line()).toContain(PROMISE);
+    view.answers({ ...team, changes: [{ kind: "route" }] });
+    const next = stateOf(on, [newer, { ...garden, teamChat }]);
+    await view.become({
+      ...next,
+      botTeams: [{ id: "garden", name: "Garden", revision: 2, members: [] } as never],
+    });
+    expect(view.line()).toContain("How the team works changed.");
+    expect(view.line()).not.toContain(PROMISE);
+  });
 });

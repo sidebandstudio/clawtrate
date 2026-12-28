@@ -7,6 +7,7 @@
 // fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, pictureOnly, settle, SIZES, THEMES } from "./fixture.ts";
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import { onEngine } from "./routines-helpers.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
@@ -275,7 +276,25 @@ for (const size of SIZES) {
         await openFixture(page, `${ADMIN}&teams=asks`, "dark");
         await onEngine(page);
         await page.evaluate((name) => {
-          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: Fixture & Pick<ClawtrateBridge, "invoke">;
+          };
+          // The engine's answer for a routine whose team isn't as it was: its next run is refused.
+          const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+          clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+            command.type !== "readRoutineTeam"
+              ? invoke(command)
+              : {
+                  status: "read",
+                  hold: { kind: "team", reason: "The team or its chat changed." },
+                  changes: [
+                    { kind: "left", botId: "otto" },
+                    { kind: "joined", botId: "marlow" },
+                  ],
+                  chat: { key: "agent:pip:week", botId: "pip", settled: false, mayReopen: false },
+                  resume: { refused: "The team or its chat changed." },
+                  mayRun: false,
+                }) as ClawtrateBridge["invoke"];
           clawtrateFixture.setState((state) => ({
             ...state,
             botTeams: state.botTeams!.map((team) =>
@@ -310,7 +329,10 @@ for (const size of SIZES) {
         await row(page, "Plan the week").locator(".r-row-main").click();
         const summary = editor(page).getByTestId("routine-summary");
         await expect(summary).toContainText(`the team chat “Review” on ${name} with Pip and Otto.`);
-        await expect(summary).toContainText("Otto isn't in the team now. Marlow joined the team.");
+        await expect(summary).toContainText(
+          "Otto isn't in the team now. Marlow joined the team. It can't run until the team is as it was.",
+        );
+        await expect(summary).not.toContainText("The next answer will be");
         await expect(summary).toContainText(
           "Pip asks before changes, so the run may wait for you.",
         );
