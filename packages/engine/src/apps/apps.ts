@@ -722,6 +722,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const version = state.appVersion(app.id, payload.n);
     if (version === undefined) return { refused: APP_VERSION_GONE };
     if (version.n === app.version) return NOTHING;
+    if (version.state !== "used" && version.n !== app.proposed)
+      return { refused: APP_VERSION_NOT_PROPOSED };
     const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
     return only(useVersion(app, version.n, shape.collections));

@@ -402,12 +402,15 @@ describe("a version", () => {
       [2, "used"],
       [1, "used"],
     ]);
+    expect(s.send("app.version.use", { appId, n: 3 }).error).toBe(APP_VERSION_NOT_PROPOSED);
+    expect(s.get(appId)).toMatchObject({ version: 2, proposed: 4 });
     expect(s.send("app.version.setAside", { appId, n: 2 }).error).toBe(APP_VERSION_NOT_PROPOSED);
     s.ok("app.version.setAside", { appId, n: 4 });
     expect(s.get(appId)).toMatchObject({ version: 2, proposed: null });
-    // One set aside is still kept, and can be used.
-    s.ok("app.version.use", { appId, n: 4 });
-    expect(s.get(appId)).toMatchObject({ version: 4, proposed: null });
+    expect(s.send("app.version.use", { appId, n: 4 }).error).toBe(APP_VERSION_NOT_PROPOSED);
+    expect(s.get(appId)).toMatchObject({ version: 2, proposed: null });
+    s.ok("app.version.use", { appId, n: 1 });
+    expect(s.get(appId)).toMatchObject({ version: 1, proposed: null });
     expect(s.send("app.version.use", { appId, n: 9 }).error).toBe(APP_VERSION_GONE);
   });
 
@@ -464,6 +467,25 @@ describe("a version", () => {
     );
     expect(s.write(appId, add("a")).error).toBe("Side is needed.");
     s.add(appId, "a", { side: "Right" });
+  });
+
+  it("#6634: blank text reads as the default once required, even after another edit", async () => {
+    const s = await appSetUp();
+    const note = { key: "note", label: "Note", type: "text" };
+    const appId = s.make({ collections: [{ ...SETS, fields: [...SETS.fields, note] }] });
+    s.add(appId, "a", { note: "" });
+    s.add(appId, "b", { note: "   " });
+    const notes = () => s.records(appId).records.map(({ values }) => values.note);
+    expect(notes()).toEqual(["", "   "]);
+    const fields = [{ key: "note", required: true, default: "Rest" }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    expect(notes()).toEqual(["Rest", "Rest"]);
+    expect(s.write(appId, set("b", { reps: 3 }, { reps: null })).error).toBeNull();
+    expect(notes()).toEqual(["Rest", "Rest"]);
+    expect(s.write(appId, set("b", { note: "   " }, { note: "Rest" })).error).toBe(
+      "Note is needed.",
+    );
+    expect(s.write(appId, set("b", { note: "Go" }, { note: "Rest" })).error).toBeNull();
   });
 
   it("#6634: defaults stay on the shape and never crowd out writes to an entry", async () => {
