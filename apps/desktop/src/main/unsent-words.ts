@@ -2,8 +2,12 @@
 // deletes a page's storage when it can't open it at a start, and begins an empty one: the words in
 // it would be gone for good. The page says each change it makes there (`draft-copy.ts` in
 // packages/ui), and the next start gives them back to a storage that isn't the one they came from. Both have an id.
+// The themes a person made and the one in use are in it too (#6863).
 import {
-  isCopiedDraft,
+  isCopied,
+  isThemeEntry,
+  losesTheme,
+  type CopiedTheme,
   type DraftChange,
   type DraftCopy,
   type DraftCopyHost,
@@ -46,9 +50,7 @@ export function draftChangesOf(raw: unknown): DraftChange[] | null {
   const isChange = (each: unknown): each is DraftChange => {
     const { name, value } = (each ?? {}) as Partial<Record<keyof DraftChange, unknown>>;
     return (
-      typeof name === "string" &&
-      isCopiedDraft(name) &&
-      (value === null || typeof value === "string")
+      typeof name === "string" && isCopied(name) && (value === null || typeof value === "string")
     );
   };
   return raw.every(isChange) ? raw : null;
@@ -61,7 +63,7 @@ export function allDraftsOf(raw: unknown): All | null {
   const isEntry = (each: unknown): each is [string, string] =>
     Array.isArray(each) &&
     typeof each[0] === "string" &&
-    isCopiedDraft(each[0]) &&
+    isCopied(each[0]) &&
     typeof each[1] === "string";
   return drafts.every(isEntry) ? { id, drafts, aside: aside === true } : null;
 }
@@ -152,11 +154,12 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       say({ id, full: false });
     } catch (error) {
       // The file from before is whole still, and stays while it only lacks what was typed since.
-      // One that holds what was sent or deleted goes, which a full disk allows.
-      for (const each of isStale ? [path, next] : [next])
+      // One that holds what was sent or deleted goes, which a full disk allows. One that is still to
+      // be put by isn't this page's, and stays.
+      for (const each of isStale && !putsBy ? [path, next] : [next])
         try {
           rmSync(each, { force: true });
-          if (each === path) isStale = putsBy = false;
+          if (each === path) isStale = false;
         } catch {
           // Held by another program: tried again with the next write.
         }
@@ -166,8 +169,12 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   };
   const later = typedOnDisk(write);
   const set = ({ name, value }: DraftChange) => {
-    if (value !== null) return void drafts.set(name, value);
-    if (drafts.delete(name)) isStale = true;
+    const was = drafts.get(name);
+    if (value === null) drafts.delete(name);
+    else drafts.set(name, value);
+    if (was === undefined) return;
+    // A deleted theme goes from a list that stays, and no other entry of a theme brings one back.
+    if (isThemeEntry(name) ? losesTheme(name, was, value) : value === null) isStale = true;
   };
 
   read();
@@ -182,6 +189,13 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   }
 
   return {
+    /** The theme in it, for a page's first picture, which can't wait; null when there is none. */
+    theme(): CopiedTheme | null {
+      if (isHeld && id === null) read();
+      if (id === null || ![...drafts.keys()].some(isThemeEntry)) return null;
+      const of = (key: string) => drafts.get(`clawtrate.${key}`) ?? null;
+      return { id, theme: of("theme"), paint: of("paint") };
+    },
     /** What a page that starts may take; null when nothing was ever kept, or it can't be read. */
     async copy(): Promise<DraftCopy | null> {
       for (let left = LOOKS; isHeld && id === null && left > 0; left -= 1) {

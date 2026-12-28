@@ -151,7 +151,8 @@ test("without Studio, a copy can be undone and closing or escaping leaves the se
   await press(page, "Save copy");
   await page.getByTitle("Undo new theme").click();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
-  expect(await saved(page)).toBeNull();
+  // Empty, not gone: a list that is missing was lost (#6863).
+  expect(await saved(page)).toBe("[]");
 });
 
 test("Wallpaper exports a real full-size PNG without saving the draft", async ({ page }) => {

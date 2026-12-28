@@ -58,7 +58,7 @@ async function boot() {
   const title = windowMenu && <StartupTitleBar />;
   if (title) root.render(<div className="app">{title}</div>);
   try {
-    // Before anything reads a draft.
+    // Before anything reads a draft or a theme.
     await copy?.start();
     const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
     // The host can receive the theme's background once it has answered hello.

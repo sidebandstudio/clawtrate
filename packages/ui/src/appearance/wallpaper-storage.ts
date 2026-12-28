@@ -125,8 +125,9 @@ export async function putCheck(key: string, step: string) {
   });
 }
 
-/** Scan keys only. The grace period starts at removal, even for a years-old picture. */
-export async function collectPictures(inUse: () => Set<string>, now = Date.now()) {
+/** Scan keys only. The grace period starts at removal, even for a years-old picture. Nothing goes, and
+ * no grace period starts, while `inUse` can't say. */
+export async function collectPictures(inUse: () => Set<string> | null, now = Date.now()) {
   if (typeof indexedDB === "undefined") return;
   await transaction("readwrite", ({ photos, unused, clips, checks }) => {
     // Pictures and moving wallpapers alike, each kept a day after nothing uses it.
@@ -134,6 +135,7 @@ export async function collectPictures(inUse: () => Set<string>, now = Date.now()
       const keys = store.getAllKeys();
       keys.onsuccess = () => {
         const keep = inUse();
+        if (!keep) return;
         for (const key of keys.result) {
           if (typeof key !== "string") continue;
           if (keep.has(key)) {
@@ -155,6 +157,7 @@ export async function collectPictures(inUse: () => Set<string>, now = Date.now()
     const kept = checks.getAllKeys();
     kept.onsuccess = () => {
       const keep = inUse();
+      if (!keep) return;
       for (const key of kept.result)
         if (typeof key === "string" && !keep.has(key.slice(0, 64))) checks.delete(key);
     };

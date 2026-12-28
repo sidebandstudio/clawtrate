@@ -53,6 +53,7 @@ const PAGE_ONLY = [
   "draftsAre",
   "draftsChanged",
   "onDraftCopyState",
+  "copiedTheme",
   "setBackground",
   "computerKeys",
   "windowMenu",
