@@ -7,37 +7,95 @@ const SHAPE =
 const SOURCE =
   "Give jsx, html with app.records(key), a path to either in your folder, or edits: [{find,replace}] with each find unique in the last source. After a failed check send only what changes.";
 
+const fields = {
+  name: "Water",
+  icon: "drop",
+  tint: "blue",
+  collections: [
+    {
+      key: "drinks",
+      fields: [
+        { key: "ml", type: "number", required: true },
+        { key: "day", type: "date", required: true },
+      ],
+    },
+  ],
+  sample: {
+    drinks: [
+      { ml: 250, day: "2026-06-01" },
+      { ml: 350, day: "2026-06-02" },
+    ],
+  },
+  check: 'await fill("Water",375); await press("Log"); wrote(); await see("375 ml");',
+};
+const jsx = `import { useState } from "react";
+import { useRecords, Stepper, today, dayText } from "clawtrate/app";
+
+export default function Water() {
+  const drinks = useRecords("drinks");
+  const [ml, setMl] = useState(250);
+  const day = today();
+  const rows = drinks.items;
+  const total = rows
+    .filter(r => r.day === day)
+    .reduce((n, r) => n + r.ml, 0);
+
+  function save(e) {
+    e.preventDefault();
+    if (ml > 0) drinks.add({ ml, day });
+  }
+
+  if (drinks.loading) return <p className="quiet">Loading…</p>;
+  return <main className="split">
+    <form onSubmit={save}>
+      <Stepper label="Water, ml" value={ml} onChange={setMl} step={50}/>
+      <button className="primary" disabled={!(ml > 0)}>
+        Log water
+      </button>
+    </form>
+    <section>
+      <h2>Today</h2>
+      <p className="figure">{total} ml</p>
+      <h2>Recent drinks</h2>
+      {!rows.length && <p className="quiet">Log your first glass.</p>}
+      <ul className="rows">
+        {rows.slice(-10).reverse().map(r =>
+          <li key={r.id}>
+            <span className="grow">{dayText(r.day)}</span>
+            {r.ml} ml
+          </li>
+        )}
+      </ul>
+    </section>
+  </main>;
+}`;
+export const EXAMPLE = { ...fields, jsx };
+
 export const MAKING = `How to write an app
 
-Write the app at once, no plan. For a simple app aim under 90 lines and 3.5 KB of JSX. Build only what was asked. Improve it later on request. One default React component, no title (the host shows it), no storage or sync code.
+Write it at once, no plan. Copy this shape. Aim under 90 lines and 3.5 KB of JSX for a simple app. Build only what was asked. Improve it later on request. Use the person's words. Infer units and currency from what they wrote, otherwise use their locale.
 
-import { useRecords, useDraft, Stepper, Pills, Trend, today, dayText } from "clawtrate/app";
-const sets = useRecords("sets");
-sets.items  // live, oldest first: { id, exercise, weight, day, createdAt, updatedAt, by }
-sets.loading  // show one quiet line until ready
-const [draft, setDraft] = useDraft("new", {});  // like useState, survives a restart; setDraft({}) clears
-sets.add({ exercise, weight }); sets.update(id, { weight }); sets.remove(id);
-- Send only changed fields to update, never {}. null clears an optional field. The host offers Undo after remove. Offline the host keeps the entry for Try again. add resolves only once saved, rejects on Discard. Reset the form right away. Never keep a button disabled while waiting for a write.
+Example make_app arguments
+${JSON.stringify(fields)}
+Also give jsx as a string
+${jsx}
 
-Built in for JSX
-- <Stepper label="Weight, lb" value={weight} onChange={setWeight} step={5}/> allows typing and −/+. Gives a number or "" when cleared. Defaults: step 1, min 0.
-- <Pills label="Cycle" options={["Monthly","Yearly"]} value={cycle} onChange={setCycle}/> picks one string.
-- <Trend points={rows.map(r => [dayText(r.day), r.weight])} unit="lb"/> shows the latest figure, adding a line with labelled ends from two points. Give [label, number] pairs oldest first. Unit optional.
-- today() gives the local YYYY-MM-DD. dayText(day) gives a short local date in words.
+Layout and controls
+- The host shows the title. No CSS needed. split stacks at 360 px and puts form and section side by side at 700. For logging start with today and last values. For mostly looking (subscriptions, chores) put section first with the figure and list, then form. Most urgent or newest first.
+- import { useState, useRef, useEffect } from "react" is allowed. Use controlled inputs inside labels. No FormData, reset(), links, dialogs or external resources. Use type="date" for a day. Convert number inputs to Number.
+- Other buttons need type="button". Use className="plain" for text only. Name repeated actions with aria-label. For Edit above the form use const form = useRef(null), <form ref={form}> and form.current.scrollIntoView() in the handler. Put Delete in the edit form.
+- Stepper takes typed values between steps. It gives a number or "" when cleared. Defaults are step 1, min 0. today() is local YYYY-MM-DD. Call it each render. The app repaints at midnight and on waking to a new day. dayText(day) gives a short local date.
+- Also from "clawtrate/app", <Pills label="Cycle" options={["Monthly","Yearly"]} value={cycle} onChange={setCycle}/> picks one string. <Trend points={rows.map(r => [dayText(r.day),r.ml])} unit="ml"/> shows the latest figure and adds a line at two points. Oldest first, unit optional.
 
-Layout included, no CSS needed
-- <main className="split"><form onSubmit={save}>…</form><section>…</section></main> stacks at 360 px, side by side at 700. Logging: form first, start with today and last values, stay ready for the next entry. Mostly looking (subscriptions, chores): put section first, with the key figure and list, then form. With no entries give one short hint.
-- Use h2, .figure for a large number, .quiet for secondary text. <ul className="rows"> makes each li a flex row with separators. Put the name in .grow and amount at the end. Newest or most urgent first. Use the person's words and units. No extra statistics or nested cards.
-- Controls start at 44 px with 16 px text. Wrap fields in labels. One submit button className="primary". Other buttons type="button", className="plain" for text only. If editing, keep the id with the draft. Name repeated buttons (aria-label="Edit Bench press, 185 lb"). Put Delete in the edit form.
-- Call event.preventDefault() and validate in save. Controlled fields only, no FormData or reset(). Use type="date" for a day. Convert ordinary number inputs to Number. No links, dialogs, alert or external resources. Colors: --paper --ink --muted --line --field --accent --on-accent.
+Data
+- items are live, oldest first, with id, fields, createdAt, updatedAt and by. drinks.update(id,{ml:300}) changes only named fields. null clears an optional field. The host offers Undo after drinks.remove(id). add, update and remove return promises that resolve when saved and reject on Discard. Offline entries are kept and sent automatically on reconnect. Reset the form immediately when needed. Never disable a button waiting for a write.
+- For a draft that survives restart, import useDraft from "clawtrate/app". const [draft,setDraft] = useDraft("new",{}). Keep the editing id there too. setDraft({}) clears it.
+- Short camelCase keys. Types are text, number, yesno (boolean), date, time (epoch ms), choice (give options as an array of strings). label, one (singular collection noun), required and default are optional.
+- icon choices are ${APP_ICONS.join(", ")}. Tints are ${APP_TINTS.join(", ")}.
 
-Then make_app
-- Give name, icon, tint and collections. ${SOURCE}
-- icon: ${APP_ICONS.join(", ")}. tint: ${APP_TINTS.join(", ")}.
-- collections: ${SHAPE} Use required only where an entry means nothing without it.
-- sample: an object keyed by collection, each value an array of believable entries, including one long name. Include today when the app uses it. Only the check sees them.
-- check: a JavaScript string, e.g. \`await fill("Exercise","Row"); await fill("Weight",190); await press("Log set"); wrote(); await see("Row 190");\`. wrote() requires a write. fill and press match aria-label, button text or field label, exact then first substring. press also toggles a checkbox. see and gone wait for a substring to appear or disappear in page text, excluding fields. All ignore case and extra spaces.
-make_app checks and shares the app itself. Inspect the picture, fix issues with revise_app and say briefly what it does.`;
+Check and share
+- Only the check sees sample. Include a long name where relevant and today for lists filtered by day. check is a JavaScript string. fill and press match aria-label, button text or field label, exact then first substring. press toggles checkboxes too. see and gone wait for a substring to appear or disappear in page text outside fields. All ignore case and whitespace. wrote() requires a write.
+- make_app checks and shares the app. ${SOURCE} Inspect the picture, fix issues with revise_app and say briefly what it does.`;
 
 export const REVISING =
   `Call revise_app with app, note (what changes) and edits. ${SOURCE} ` +

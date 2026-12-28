@@ -134,7 +134,7 @@ describe("the application's marks", () => {
             continue;
           if (
             path === join(PACKAGES, "engine/src/tools/app-guide.ts") &&
-            ["main", "form", "section"].includes(name)
+            ["main", "form", "section", "p", "h2", "button", "ul", "li", "span"].includes(name)
           )
             continue;
           if (path === join(PACKAGES, "engine/src/tools/page-preview.ts") && name === "body")
