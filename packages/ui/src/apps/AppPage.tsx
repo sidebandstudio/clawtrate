@@ -1,5 +1,12 @@
 import type { AppSummary, GatewayStamp } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useBridge } from "../bridge.tsx";
 import { ChatIcon, MoreIcon, PinIcon } from "../icons.tsx";
 import { AppSurface } from "./AppSurface.tsx";
@@ -68,8 +75,11 @@ export function AppPage({
   const withdrawn = preview?.proposed && trial !== proposed && !current;
   const more = useRef<HTMLButtonElement>(null);
   const backFromTrial = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  const shown = useRef<AppPreview | null | undefined>(preview);
+  useLayoutEffect(() => {
+    shown.current = preview;
     if (preview) backFromTrial.current?.focus();
+    return () => void (shown.current = undefined);
   }, [preview]);
   const design = historical ? "this design" : "the new design";
   const settle = (use: boolean) =>
@@ -88,11 +98,14 @@ export function AppPage({
           failure.message.endsWith("That version isn't waiting for an answer.")
         ) {
           setRefused(proposed);
-          onPreview(null);
-          heading.current?.focus();
+          if (shown.current === preview) {
+            onPreview(null);
+            heading.current?.focus();
+          }
         }
         throw failure;
       }
+      if (shown.current !== preview) return;
       onPreview(null);
       if (historical) more.current?.focus();
       else heading.current?.focus();

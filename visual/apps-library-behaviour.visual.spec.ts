@@ -706,6 +706,47 @@ test.describe("apps, desktop", () => {
     );
   });
 
+  for (const answer of ["success", "refusal"]) {
+    test(`#6634: a late design ${answer} leaves a newer preview open and focused`, async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=main&apps=proposed");
+      await row(page, "Workouts").click();
+      await page.evaluate((answer) => {
+        const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "useAppVersion") {
+            await new Promise<void>((resolve) =>
+              window.addEventListener("answer-design", () => resolve(), { once: true }),
+            );
+            if (answer === "refusal") throw new Error("That version isn't waiting for an answer.");
+          }
+          return invoke(command);
+        };
+      }, answer);
+      const preview = async (earlier: boolean) => {
+        if (earlier) await more(page, "Workouts", "Designs…");
+        const where = earlier ? page.getByTestId("app-history") : view(page);
+        await where.getByRole("button", { name: "Preview" }).click();
+      };
+      const back = view(page).getByRole("button", { name: "Back to yours" });
+      await preview(answer === "success");
+      await view(page)
+        .getByRole("button", { name: answer === "success" ? "Use this design" : "Use it" })
+        .click();
+      await back.click();
+      await preview(answer === "refusal");
+      await expect(back).toBeFocused();
+      await page.evaluate(() => window.dispatchEvent(new Event("answer-design")));
+      if (answer === "refusal")
+        await expect(view(page)).toContainText("That version isn't waiting for an answer.");
+      else await expect.poll(() => sent(page, "useAppVersion")).toHaveLength(1);
+      await expect(back).toBeFocused();
+      await expect(surface(page)).toHaveCount(2);
+    });
+  }
+
   test("#6634: a design discarded elsewhere stops being offered on refusal", async ({ page }) => {
     await openFixture(page, "scene=main&apps=proposed");
     await row(page, "Workouts").click();
