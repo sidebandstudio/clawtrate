@@ -593,9 +593,8 @@ const DEEP: AgentModel = {
 };
 
 /**
- * An engine whose Claude Code lists Steady and Deep, with two subscriptions of it, Home and Work,
- * and the app on it with Ostrel made last on Work: New bot starts on Work. Each Create of Wrenna
- * is answered as `answer` says; every other goes as it is.
+ * Claude Code lists Steady and Deep on Home and Work. Work is the default for new bots.
+ * Ostrel uses Work. Only Wrenna's Create gets the response chosen by `answer`.
  */
 async function onTwoPlans(page: Page, answer: (turn: number) => Answer) {
   const models = { claude: [STEADY, DEEP] };
@@ -607,6 +606,15 @@ async function onTwoPlans(page: Page, answer: (turn: number) => Answer) {
     await expect.poll(() => named()?.id).toBeDefined();
     added[name] = named()!.id;
   }
+  // A new folder is treated as never signed in until the agent checks it.
+  await engine.owner.call("agents.look", { subscription: added.Work });
+  await engine.owner.command("subscription.default.set", {
+    agent: "claude",
+    subscription: added.Work,
+  });
+  await expect
+    .poll(() => engine.owner.subscriptions()?.find((each) => each.id === added.Work))
+    .toMatchObject({ state: "ready", startsHere: true });
   const creates = await routeCreates(page, (turn, name) =>
     name === "Wrenna" ? answer(turn) : { as: "go" },
   );
@@ -642,7 +650,7 @@ async function lostOnHome(page: Page, home: string, work: string) {
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
-  // Work, which Ostrel was made on, is where New bot starts; Home is chosen over it.
+  // Make a real change from the default so a retry on Work would be caught.
   await expect(subscription(page, "Subscriptions", work)).toHaveAttribute("aria-checked", "true");
   await subscription(page, "Subscriptions", home).click();
   await expect(subscription(page, "Subscriptions", home)).toHaveAttribute("aria-checked", "true");
