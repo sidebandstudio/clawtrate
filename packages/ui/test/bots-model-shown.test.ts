@@ -210,9 +210,12 @@ it("#6567: on a computer whose models aren't known, a routine names no model as 
       {
         ...picks,
         workMachines: [
-          { id: "den", name: "Den", connected: true, ...(models === undefined ? {} : { models }) },
+          {
+            ...{ id: "den", name: "Den", connected: true, lastSeenAt: 0 },
+            ...(models === undefined ? {} : { models }),
+          },
         ],
-      } as ClawtrateState,
+      },
       (state) =>
         createElement(RoutineModel, {
           ...{ state, taskKey: undefined },
