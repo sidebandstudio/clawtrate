@@ -30,11 +30,17 @@ const open = new Map<string, OpenApp>();
 let made = 0;
 
 // Each window only edits the writes it saw. A new entry in another tab has a key of its own.
-const unsaved = new Map<string, Map<string, string>>();
+type Unsaved = { value: string; saved: string | null };
+const unsaved = new Map<string, Map<string, Unsaved>>();
 function storeOf(id: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
-  const stored = (key: string) => unsaved.get(id)?.get(key) ?? storage().getItem(key);
+  function stored(key: string) {
+    const local = unsaved.get(id)?.get(key);
+    if (local?.saved === null) return local.value;
+    const raw = storage().getItem(key);
+    return local?.saved === raw ? local.value : raw;
+  }
   return {
     current(writeId: string) {
       try {
@@ -43,7 +49,10 @@ function storeOf(id: string) {
         if (raw === seen.get(key)) return true;
         if (!raw) return false;
         const entry = JSON.parse(raw);
-        if (entry?.id !== writeId || typeof entry.refused !== "string") return false;
+        if (entry?.id !== writeId || typeof entry.refused !== "string") {
+          seen.delete(key);
+          return false;
+        }
         seen.set(key, raw);
         return { refused: entry.refused as string };
       } catch (error) {
@@ -51,8 +60,10 @@ function storeOf(id: string) {
       }
     },
     read(): string | null {
-      seen = new Map(unsaved.get(id));
+      seen = new Map();
+      for (const [key, entry] of unsaved.get(id) ?? []) seen.set(key, entry.value);
       try {
+        for (const key of seen.keys()) if (!stored(key)) seen.delete(key);
         const local = storage();
         for (let i = 0; i < local.length && seen.size < MAX_APP_WRITES; i++) {
           const key = local.key(i);
@@ -74,23 +85,24 @@ function storeOf(id: string) {
       const next = new Map<string, string>();
       for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
         next.set(prefix + entry.id, JSON.stringify(entry));
-      const memory = new Map<string, string>();
+      const memory = new Map<string, Unsaved>();
       for (const key of seen.keys()) {
         if (next.has(key)) continue;
         try {
-          if (stored(key) === seen.get(key)) storage().removeItem(key);
+          storage().removeItem(key);
         } catch {
           // Storage may be unavailable.
         }
       }
       for (const [key, value] of next) {
         const old = seen.get(key);
-        if (old === value && !unsaved.get(id)?.has(key)) continue;
+        const local = unsaved.get(id)?.get(key);
+        if (old === value && !local) continue;
         try {
           if (old && stored(key) !== old) next.set(key, old);
           else storage().setItem(key, value);
         } catch {
-          memory.set(key, value);
+          memory.set(key, { value, saved: local ? local.saved : (old ?? null) });
         }
       }
       seen = next;
