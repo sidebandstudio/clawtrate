@@ -1942,8 +1942,17 @@ describe("#6835: the bot's chat says that someone has control of the Mac", () =>
         void e.control(true).then((frame) => (answer = frame));
         return left;
       };
-      const { mac, landed } = stand;
-      return { ...e, mac, landed, activity, press, release, paused, answered: () => answer };
+      const { landed } = stand;
+      return {
+        ...e,
+        mac: stand.mac,
+        landed,
+        activity,
+        press,
+        release,
+        paused,
+        answered: () => answer,
+      };
     }
 
     it.each([
