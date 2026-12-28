@@ -149,9 +149,9 @@ export type Routine = {
   lastError: string | null;
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
-   * `lastStatus: "error"` with the engine's sentence.
+   * `lastStatus: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
    */
-  lastTurn?: "running" | "done" | "stopped";
+  lastTurn?: "running" | "done" | "no-brief" | "stopped";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
   /** The task of the turn waiting for an answer, even across later skipped runs. */
@@ -252,9 +252,9 @@ export type RoutineRun = {
   manual: boolean;
   /**
    * On the engine: how the turn this run started went, while that turn is kept. A failed one is
-   * `status: "error"` with the engine's sentence.
+   * `status: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
    */
-  turn?: "running" | "done" | "stopped";
+  turn?: "running" | "done" | "no-brief" | "stopped";
   waiting?: true;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;

@@ -150,6 +150,7 @@ function RowLine({
       {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
       {runningNow(routine) && ` · ${wait ?? "Running now"}`}
       {routine.enabled && lastCutOff(routine) && " · Last run disconnected"}
+      {routine.enabled && routine.lastTurn === "no-brief" && " · Last run posted no brief"}
       {routine.enabled && lastFailed(routine) && (
         <>
           {" · "}

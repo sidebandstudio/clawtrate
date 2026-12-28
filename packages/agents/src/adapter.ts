@@ -612,6 +612,14 @@ export interface TurnStartedEvent {
   readonly turnId: string;
 }
 
+/** Settings confirmed by the program at dispatch, after any per-turn changes. */
+export interface TurnSettingsEvent {
+  readonly type: "turn_settings";
+  readonly turnId: string;
+  readonly model: string;
+  readonly effort?: string;
+}
+
 export interface MessageEvent {
   readonly type: "message";
   readonly turnId: string;
@@ -1026,6 +1034,7 @@ export const STOP_TASKS_WAIT_MS = 15_000;
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
+  | TurnSettingsEvent
   | MessageEvent
   | WorkItemEvent
   | RequestEvent

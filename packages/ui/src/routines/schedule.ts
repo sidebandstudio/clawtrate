@@ -339,6 +339,7 @@ export const ENGINE_RUN = {
   started: "Started",
   running: "Running",
   done: "Done",
+  "no-brief": "No brief posted",
   stopped: "Stopped",
 } as const;
 

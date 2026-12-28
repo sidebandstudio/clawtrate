@@ -37,6 +37,9 @@ export function outcomeOf(
     return { text, ...(mark === "failed" ? { tone: "danger" as const } : {}) };
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
+  // Its reply may say otherwise, so what was recorded comes first.
+  if (run.turn === "no-brief")
+    return { text: [ENGINE_RUN["no-brief"], reply].filter(Boolean).join(" · ") };
   return { text: reply ?? ENGINE_RUN[run.turn ?? "started"] };
 }
 

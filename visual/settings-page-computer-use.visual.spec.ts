@@ -145,7 +145,7 @@ const noBots = (page: Page) =>
  * One of Otto's chats that isn't the one open under Settings has this Mac, or none has it any more
  * (`running` false). Stop frees it, as the engine does, and its screen is a plain picture.
  */
-const session = (page: Page, running = true) =>
+const session = (page: Page, running: boolean | "recording" = true) =>
   page.evaluate(
     ({ task, running }) => {
       const { clawtrateFixture: fixture } = window as unknown as {
@@ -158,13 +158,22 @@ const session = (page: Page, running = true) =>
             ...state,
             tasksByBot: {
               ...state.tasksByBot,
-              otto: state.tasksByBot.otto!.map(({ usesMac: _, ...each }) =>
-                on && each.key === other ? { ...each, usesMac: true as const } : each,
+              otto: state.tasksByBot.otto!.map(
+                ({ usesMac: _, sawMac: _saw, macNeeds: _needs, ...each }) =>
+                  on && each.key === other
+                    ? {
+                        ...each,
+                        usesMac: true as const,
+                        ...(running === "recording"
+                          ? { macNeeds: "recording" as const }
+                          : { sawMac: true as const }),
+                      }
+                    : each,
               ),
             },
           };
         });
-      use(running);
+      use(Boolean(running));
       if (!running) return;
       const jpeg = document.createElement("canvas").toDataURL("image/jpeg").split(",")[1];
       const invoke = fixture.invoke.bind(fixture);
@@ -457,6 +466,21 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await note.scrollIntoViewIfNeeded();
         await picture(page, name("view-only"));
       });
+
+      if (theme === "dark")
+        test("#6666: before the first picture Settings names Screen Recording and keeps Watch and Stop visible", async ({
+          page,
+        }) => {
+          const section = await computerUse(page, theme);
+          await session(page, "recording");
+          const row = section.getByTestId("computer-use-running");
+          await expect(row).toContainText("Otto is waiting for Screen Recording on this Mac");
+          await row.scrollIntoViewIfNeeded();
+          for (const label of ["Watch", "Stop"]) {
+            await expect(row.getByRole("button", { name: label })).toBeInViewport({ ratio: 0.99 });
+          }
+          await picture(row, name("waiting-recording"));
+        });
 
       test("#4657: while a bot uses this Mac, During a session starts with which bot, its chat, Watch and Stop", async ({
         page,

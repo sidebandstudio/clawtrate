@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { headSequence, prunedThrough } from "../log.ts";
 import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
-import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
+import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
 import { MAX_MESSAGE_COMMAND_ID_CHARS } from "../wire/frames.ts";
 import {
@@ -71,6 +71,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
+         ${noBriefSql} AS no_brief,
          (SELECT substr(text, 1, ${REPLY_READ_CHARS}) FROM messages
            WHERE task_id = turns.task_id AND turn_id = turns.id AND role = 'bot'
            ORDER BY ordinal DESC LIMIT 1) AS reply
@@ -92,6 +93,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
         ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
         startedAt: number(row.started_at),
         endedAt: number(row.ended_at),
+        ...(row.no_brief === 1 ? { noBrief: true } : {}),
         ...(replyOf(row.reply) === "" ? {} : { reply: replyOf(row.reply) }),
       },
     ]),

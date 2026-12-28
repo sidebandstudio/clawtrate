@@ -20,11 +20,18 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { viewEvent } from "../src/older-view.ts";
-import { migrateTo, MIGRATIONS, openDatabase, RUN_USE_MIGRATION } from "../src/schema.ts";
+import {
+  migrateTo,
+  MIGRATIONS,
+  openDatabase,
+  RUN_REPORT_MIGRATION,
+  RUN_USE_MIGRATION,
+} from "../src/schema.ts";
 import { usedSince } from "../src/turns/usage.ts";
 import { BUCKETS, bucketStarts, keepSubscriptionName, USAGE_ROWS_MAX } from "../src/turns/use.ts";
 import { readScope } from "../src/wire/scopes.ts";
 import {
+  BEFORE_RUN_REPORT,
   BEFORE_RUN_USE,
   BEFORE_USAGE,
   createTask,
@@ -41,6 +48,7 @@ const usd = (amount: number) => ({ amount, unit: "USD" });
 
 /** A turn the program has, which the test speaks for. */
 interface Given {
+  say(event: AgentEvent): void;
   /** A report of what was used, of this turn unless `turnId` names another. */
   used(report: Omit<UsageEvent, "type" | "turnId">, turnId?: string): void;
   end(outcome: "finished" | "stopped"): void;
@@ -55,7 +63,7 @@ interface Given {
  * A program that resumes a conversation, and starts a new one with the next of `ids`; with
  * `model`, it says its sessions run on that one.
  */
-function program(ids: string[] = ["c-1"], model?: string) {
+function program(ids: string[] = ["c-1"], model?: string, effort?: string) {
   const given: Given[] = [];
   const waiting: ((turn: Given) => void)[] = [];
   /** The next turn the program is given. */
@@ -84,13 +92,19 @@ function program(ids: string[] = ["c-1"], model?: string) {
       return {
         subscribe(listener) {
           listeners.add(listener);
-          listener({ ...ready, agentSessionId, ...(model !== undefined && { model }) });
+          listener({
+            ...ready,
+            agentSessionId,
+            ...(model !== undefined && { model }),
+            ...(effort !== undefined && { effort }),
+          });
           return () => listeners.delete(listener);
         },
         async startTurn({ turnId }) {
           running = turnId;
           say({ type: "turn_started", turnId });
           const turn: Given = {
+            say,
             used: (report, of = turnId) => say({ type: "usage", turnId: of, ...report }),
             end: (outcome) => say({ type: "turn_ended", turnId, outcome }),
             fail: (failure) => say({ type: "turn_ended", turnId, outcome: "failed", failure }),
@@ -124,8 +138,8 @@ function engine(agent: ReturnType<typeof program>, path = recordPath()) {
     const record = testRecord(path, { newId: randomUUID, deciders });
     const runner = createTurnRunner({
       record,
-      agents: new Map([["scripted", agent.adapter]]),
-      resolveBot: async () => BOT,
+      agents: new Map([[agent.adapter.kind, agent.adapter]]),
+      resolveBot: async () => ({ ...BOT, agent: agent.adapter.kind }),
       live: new Live(),
       clock,
     });
@@ -489,6 +503,198 @@ describe("what a run used", () => {
     e.write("UPDATE bots SET status = 'removed' WHERE id = 'bot-1'");
     e.commit("bot.settle", { botId: "bot-1", work: "purge", ok: true });
     expect(kept()).toEqual([0, []]);
+  });
+
+  it("#6491: prompt settings belong only to that turn and a model refusal keeps only the request", async () => {
+    const e = engine(program(["c-1"], "auto", "high"));
+    e.commit("task.model.set", { taskId: e.taskId, model: "alias", effort: "low" });
+    const first = await e.run((turn, turnId) => {
+      turn.say({ type: "turn_settings", turnId, model: "confirmed", effort: "low" });
+      turn.say({ type: "turn_settings", turnId: "another", model: "late" });
+      turn.used(own(5, 0, 1));
+      turn.end("finished");
+    });
+    const refused = await e.run((turn) => turn.fail({ kind: "model_refused" }));
+    expect(first.payload).toMatchObject({ ranModel: "confirmed", ranEffort: "low" });
+    expect(refused.payload).toMatchObject({ failureChoice: "alias", failureKind: "model-refused" });
+    expect(refused.payload).not.toHaveProperty("ranModel");
+    expect(refused.payload).not.toHaveProperty("ranEffort");
+    expect(e.rows("SELECT model FROM run_use")).toEqual([{ model: "alias" }, { model: "alias" }]);
+    e.restart();
+    const [one, two] = e.record().snapshot(e.taskId).turns;
+    expect(one).toMatchObject({ model: "alias", ranModel: "confirmed", ranEffort: "low" });
+    expect(two).not.toHaveProperty("ranModel");
+  });
+
+  it("#6491: an ACP startup model never fills a missing prompt report on a reused session", async () => {
+    const standIn = program(["c-1"], "auto", "high");
+    const e = engine({ ...standIn, adapter: { ...standIn.adapter, kind: "kiro" } });
+    e.commit("task.model.set", { taskId: e.taskId, model: "selected" });
+    const first = await e.run((turn, turnId) => {
+      turn.say({ type: "turn_settings", turnId, model: "selected" });
+      turn.end("finished");
+    });
+    expect(first.payload).toMatchObject({ ranModel: "selected" });
+    expect(first.payload).not.toHaveProperty("ranEffort");
+    const next = await e.run((turn) => turn.end("stopped"));
+    expect(next.payload).not.toHaveProperty("ranModel");
+    expect(next.payload).not.toHaveProperty("ranEffort");
+    const sessions = e
+      .record()
+      .eventsAfter(0)
+      .filter(({ kind }) => kind === "agent.session");
+    expect(sessions.map(({ payload }) => payload.model)).toEqual(["auto"]);
+  });
+
+  it("#6491: a folder path an agent reports is never kept as the run's model, and a plain id is", async () => {
+    const e = engine(program());
+    const reported = ["folder/name", "/folder/name", "folder/inner/name", "plain-1.5"];
+    for (const model of reported) {
+      await e.run((turn, turnId) => {
+        turn.say({ type: "turn_settings", turnId, model });
+        turn.end("finished");
+      });
+    }
+    const ends = e
+      .record()
+      .eventsAfter(0)
+      .filter(({ kind }) => kind === "turn.ended");
+    const kept = [undefined, undefined, undefined, "plain-1.5"];
+    expect(ends.map(({ payload }) => payload.ranModel)).toEqual(kept);
+    e.restart();
+    expect(
+      e
+        .record()
+        .snapshot(e.taskId)
+        .turns.map(({ ranModel }) => ranModel),
+    ).toEqual(kept);
+  });
+
+  it("#6491: a replacement process on the same conversation loses the retired settings", async () => {
+    const e = engine(program(["c-1"], "old", "high"));
+    const end = await e.run((turn) => {
+      turn.say({ type: "session", status: "starting", retired: true, agentSessionId: "c-1" });
+      turn.say({ type: "session", status: "ready", retired: true, agentSessionId: "c-1" });
+      turn.end("finished");
+    });
+    expect(end.payload).not.toHaveProperty("ranModel");
+    expect(end.payload).not.toHaveProperty("ranEffort");
+  });
+
+  it("#6491: keeps the program's model and effort on each run through a restart, even without usage", async () => {
+    const e = engine(program(["c-1"], "gpt-5.4-2026-03-05", "high"));
+    const report = { ranModel: "gpt-5.4-2026-03-05", ranEffort: "high" };
+    const first = await e.run((turn) => {
+      turn.used(own(7, 0, 1));
+      turn.fail({ kind: "other" });
+    });
+    expect(first.payload).toMatchObject(report);
+    const next = await e.run((turn) => turn.end("finished"));
+    expect(next.payload).toMatchObject(report);
+    expect(next.payload).not.toHaveProperty("used");
+    e.commit("task.model.set", { taskId: e.taskId, model: "next", effort: "low" });
+    const changed = await e.run((turn) => turn.end("finished"));
+    expect(changed.payload).not.toHaveProperty("ranModel");
+    expect(changed.payload).not.toHaveProperty("ranEffort");
+    e.restart();
+    expect(e.record().snapshot(e.taskId).turns).toMatchObject([report, report, { model: "next" }]);
+  });
+
+  function upgrade(e: ReturnType<typeof engine>) {
+    e.write(`${BEFORE_RUN_REPORT}
+      UPDATE events SET payload_json = json_remove(payload_json, '$.ranModel', '$.ranEffort')
+        WHERE kind = 'turn.ended';
+      UPDATE meta SET value = '${RUN_REPORT_MIGRATION - 1}' WHERE key IN ('schema_version', 'opened_for_schema');`);
+    e.restart();
+  }
+
+  it("#6491: a fresh attempt or an invalid session cannot supply an old run report", async () => {
+    for (const change of [
+      "UPDATE events SET kind = 'turn.afresh' WHERE kind = 'turn.handed'",
+      "UPDATE events SET payload_json = json_remove(payload_json, '$.agentSessionId') WHERE kind = 'agent.session'",
+      "UPDATE events SET payload_json = json_set(payload_json, '$.handed', json('false')) WHERE kind = 'turn.ended'",
+      "UPDATE events SET payload_json = json_set(payload_json, '$.turnId', 'other') WHERE kind = 'turn.began'",
+      "UPDATE events SET payload_json = json_set(payload_json, '$.model', 'private.invalid/path') WHERE kind = 'agent.session'",
+      `INSERT INTO events(event_id, command_id, task_id, kind, occurred_at, payload_json)
+        SELECT 'duplicate', command_id, task_id, kind, occurred_at, payload_json
+        FROM events WHERE kind = 'turn.ended'`,
+      "UPDATE events SET payload_json = json_set(payload_json, '$.model', json('true')) WHERE kind = 'agent.session'",
+      "UPDATE events SET payload_json = '{' WHERE kind = 'agent.session'",
+    ]) {
+      const e = engine(program(["c-1"], "old", "high"));
+      await e.run((turn) => turn.end("finished"));
+      e.write(change);
+      upgrade(e);
+      const [turn] = e.record().snapshot(e.taskId).turns;
+      expect(turn, change).not.toHaveProperty("ranModel");
+      expect(turn, change).not.toHaveProperty("ranEffort");
+    }
+  });
+
+  it("#6491: a previous request does not mask the latest default attempt's own usage model", async () => {
+    const e = engine(program(["c-1"], "default-model"));
+    await e.run((turn) => {
+      turn.used(own(1, 0, 1));
+      turn.end("finished");
+    });
+    e.write(`DELETE FROM events WHERE kind = 'agent.session';
+      UPDATE turn_attempts SET generation = 2;
+      INSERT INTO turn_attempts(turn_id, generation, phase, model, updated_at)
+        SELECT id, 1, 'ended', 'alias', 1 FROM turns;`);
+    upgrade(e);
+    expect(e.record().snapshot(e.taskId).turns[0]).toMatchObject({ ranModel: "default-model" });
+    const end = e
+      .record()
+      .eventsAfter(0)
+      .find(({ kind }) => kind === "turn.ended");
+    expect(end?.payload).toMatchObject({ ranModel: "default-model" });
+  });
+
+  it("#6491: an upgrade keeps default models on replay and snapshot but cannot prove an old effort", async () => {
+    const e = engine(program(["c-1"], "gpt-5.4", "high"));
+    await e.run((turn) => turn.end("finished"));
+    await e.run((turn) => {
+      turn.used(own(7, 0, 1));
+      turn.end("finished");
+    });
+    await e.run((turn) => turn.end("finished"));
+    upgrade(e);
+    expect(
+      e
+        .record()
+        .snapshot(e.taskId)
+        .turns.map(({ ranModel, ranEffort }) => [ranModel, ranEffort]),
+    ).toEqual([
+      ["gpt-5.4", undefined],
+      ["gpt-5.4", undefined],
+      [undefined, undefined],
+    ]);
+    const replay = e.record().follow({ taskId: e.taskId, after: 0 });
+    expect(replay.mode).toBe("events");
+    if (replay.mode === "events") {
+      expect(
+        replay.events
+          .filter(({ kind }) => kind === "turn.ended")
+          .map(({ payload }) => [payload.ranModel, payload.ranEffort]),
+      ).toEqual([
+        ["gpt-5.4", undefined],
+        ["gpt-5.4", undefined],
+        [undefined, undefined],
+      ]);
+    }
+  });
+
+  it("#6491: an old startup model cannot prove a turn override", async () => {
+    const e = engine(program(["c-1"], "auto", "high"));
+    e.commit("task.model.set", { taskId: e.taskId, model: "chosen", effort: "low" });
+    await e.run((turn) => {
+      turn.used(own(5, 0, 1));
+      turn.end("finished");
+    });
+    upgrade(e);
+    expect(e.record().snapshot(e.taskId).turns[0]).not.toHaveProperty("ranModel");
+    expect(e.record().snapshot(e.taskId).turns[0]).not.toHaveProperty("ranEffort");
+    expect(e.rows("SELECT model FROM run_use")).toEqual([{ model: "chosen" }]);
   });
 
   it("#4318: is not in what a connection is sent of the run's end, whatever its app reads", async () => {
