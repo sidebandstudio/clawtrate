@@ -191,6 +191,8 @@ import {
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
+import { draftScopeOf } from "./legacy-drafts.ts";
+import { chatOn, forgetLastRead } from "./return-place.ts";
 import { dropQuotes } from "./quotes.ts";
 import { taskDeleted } from "./unsent-here.ts";
 import { forgetWords } from "./kept-drafts.ts";
@@ -3128,6 +3130,8 @@ export const Rail = memo(function Rail({
         ...(waited && { stays: true as const }),
       });
     const { link, bot, task } = target;
+    // Opened for its link, at its latest message, not where it was left.
+    forgetLastRead(chatOn(draftScopeOf({ ...connection, gatewayId: link.gateway }), task.key));
     if (request(bot, { task, words: link.text })) return;
     if (task.isMain) openMain(bot);
     else openTask(bot.id, task.key);

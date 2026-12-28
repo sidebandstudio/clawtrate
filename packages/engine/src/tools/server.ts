@@ -613,8 +613,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       (event.payload.files !== undefined && event.kind === "checkin.changed")
     )
       sweepFiles();
-    if (event.kind === "computer.changed" && event.payload.on === false)
-      computer?.revoke(event.payload.botId);
+    if (event.kind === "computer.changed" && event.payload.on === false) {
+      const { botId, taskId } = event.payload;
+      if (taskId === undefined) computer?.revoke(botId);
+      else computer?.revokeTask(taskId, record);
+    }
     // An Undo that takes the bot's own yes back ends its use of the Mac, as the switch does.
     if (event.kind === "computer.restored" && (event.payload.yes as MacYes).bot === 0)
       computer?.revoke(event.payload.botId);

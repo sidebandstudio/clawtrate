@@ -1,0 +1,324 @@
+// How long a yes to the engine's Mac lasts when one person uses the engine (#6463): one run, the
+// task, or always, and how the task's is taken back. A whole engine with its owner and a paired
+// device on their own sockets. The agent and the Mac are stand-ins in memory.
+import { join } from "node:path";
+import { ScriptedAgent } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import type { ComputerHost } from "../src/computer.ts";
+import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+const PICTURE = { status: "picture", width: 160, height: 90, png: "AAAA" } as const;
+const SAW = "Screenshot, 160 by 90 pixels.";
+const STOPPED = "Computer use stopped.";
+const CHOICES = [
+  { id: "allow_run", label: "Allow for this run" },
+  { id: "allow_once", label: "Allow for this task" },
+  { id: "always_allow", label: "Always allow" },
+];
+let ids = 0;
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+async function send(peer: Peer, t: "call" | "command", kind: string, payload: Frame) {
+  const id = `sent-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  return until(peer, (each) => (each.t === "answer" || each.t === "result") && each.id === id);
+}
+
+async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
+  const frame = await send(peer, "command", kind, payload);
+  expect(frame, String(frame.reason)).toMatchObject({ ok: true });
+  return (frame.made as string[])[0]!;
+}
+
+/** The Mac as the app's own engine reaches it, and as a standalone engine finds the app on it. */
+const MACS = {
+  local: (): ComputerHost => ({ perform: vi.fn(async () => PICTURE), close: vi.fn() }),
+  paired: (): ComputerHost => ({
+    installation: { inspect: async () => "ready" },
+    perform: vi.fn(async () => PICTURE),
+    close: vi.fn(),
+  }),
+};
+type From = keyof typeof MACS;
+
+/** An engine on which Ada and Bo take two screenshots a run. `from`: whose app answers. */
+async function studio(from: From, home = join(tempDir("engine-run-"), "home")) {
+  const computerHost = MACS[from]();
+  /** Set, a run waits for it between its two pictures. */
+  const held: { until?: Promise<void> } = {};
+  const shot = (id: string) => ({
+    ...{ type: "tool" as const, id, tool: "computer" },
+    ...{ input: { action: "screenshot" }, tell: true },
+  });
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map([
+      [
+        "codex",
+        new ScriptedAgent({
+          turns: Array.from({ length: 6 }, (_, n) => [
+            ...[shot(`one-${n}`), { type: "pause" as const, ms: 1 }, shot(`two-${n}`)],
+          ]),
+          clock: { sleep: async () => held.until },
+        }),
+      ],
+    ]),
+    env: {},
+    clock: manualClock(),
+    computer: { host: "studio", os: "macOS", arch: "arm64" },
+    control: { platform: "darwin" },
+    computerHost,
+  });
+  let closed: Promise<void> | undefined;
+  const close = () => (closed ??= engine.close());
+  onTestFinished(close);
+  const me = await owner(engine.port);
+  const shell = async (peer = me) => {
+    peer.send({ t: "follow", stream: "shell" });
+    const frame = await until(peer, (each) => each.t === "shell");
+    peer.send({ t: "unfollow", stream: "shell" });
+    return frame as Frame & { bots: Frame[]; tasks: Frame[] };
+  };
+  const bots: Record<string, string> = {};
+  for (const name of ["Ada", "Bo"]) {
+    const there = (await shell()).bots.find((bot) => bot.name === name);
+    bots[name] = there
+      ? String(there.id)
+      : await made(me, "bot.create", { name, job: "", agent: "codex" });
+  }
+  await vi.waitFor(async () =>
+    expect((await shell()).bots.map((bot) => bot.status)).toEqual(["ready", "ready"]),
+  );
+  const { value } = await send(me, "call", "device.code.create", {});
+  const desk = await connect(engine.port);
+  const { code } = value as { code: string };
+  desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Desk" } });
+  const welcome = await desk.next();
+  /** The app that answers: the owner's own on this Mac, or the paired one. */
+  const app = from === "local" ? me : desk;
+  const task = (bot = "Ada") => made(me, "task.create", { botId: bots[bot], title: "Note" });
+  const record = async (taskId: string) => {
+    me.send({ t: "follow", stream: "task", taskId });
+    const frame = await until(me, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+    me.send({ t: "unfollow", stream: "task", taskId });
+    return frame as Frame & { requests: Frame[]; turns: Frame[]; messages: Frame[] };
+  };
+  const ask = (taskId: string) => made(me, "message.send", { taskId, text: "Look at the Mac" });
+  /** The task's `count`th card, once it waits. */
+  const card = (taskId: string, count: number) =>
+    vi.waitFor(async () => {
+      const { requests } = await record(taskId);
+      expect(requests).toHaveLength(count);
+      expect(requests.at(-1)).toMatchObject({ status: "open", action: { computer: "consent" } });
+      return requests.at(-1)!;
+    });
+  const answer = (request: Frame, optionId: string, peer = app) =>
+    send(peer, "command", "request.answer", {
+      ...{ turnId: request.turnId, requestId: request.id },
+      answer: { optionId },
+    });
+  /** What the task's last run said once it ended, with how many cards the task has had. */
+  const ended = (taskId: string, runs: number) =>
+    vi.waitFor(async () => {
+      const { turns, messages, requests } = await record(taskId);
+      expect(turns).toHaveLength(runs);
+      expect(turns.at(-1)!.status).not.toMatch(/running|queued/u);
+      const said = messages.filter((each) => each.role === "bot").at(-1)?.text;
+      return { said, cards: requests.length };
+    });
+  /** The tasks whose own yes stands, as the app that answers is told. */
+  const allowed = async (peer = app) =>
+    (await shell(peer)).tasks.filter((each) => each.mayUseMac).map((each) => each.id);
+  const canUse = async (bot = "Ada") =>
+    (await shell()).bots.find((each) => each.name === bot)!.canUseMac;
+  const end = (taskId: unknown, peer = app) => send(peer, "call", "computer.task.end", { taskId });
+  const pictures = () =>
+    vi.mocked(computerHost.perform).mock.calls.filter(([{ action }]) => action === "screenshot")
+      .length;
+  /** From now on a run waits after its first picture, until what this gives is called. */
+  const hold = () => {
+    let go!: () => void;
+    held.until = new Promise((resolve) => (go = resolve));
+    return () => go();
+  };
+  return {
+    ...{ me, desk, app, welcome, bots, home, close, pictures, hold },
+    ...{ task, record, ask, card, answer, ended, allowed, canUse, end, shell },
+  };
+}
+
+describe.each(["local", "paired"] as const)(
+  "#6463: %s Mac access when one person decides",
+  (from) => {
+    it(`#6463: a yes for one run lets that ${from} run use the Mac and nothing after it`, async () => {
+      const s = await studio(from);
+      const taskId = await s.task();
+      await s.ask(taskId);
+      const first = await s.card(taskId, 1);
+      expect(first.options).toEqual(CHOICES);
+      expect(await s.answer(first, "allow_run")).toMatchObject({ ok: true });
+      // Both pictures of that run came on the one yes.
+      expect(await s.ended(taskId, 1)).toEqual({ said: SAW, cards: 1 });
+      expect(s.pictures()).toBe(2);
+      expect((await s.record(taskId)).requests).toMatchObject([
+        { status: "answered", answer: { optionId: "allow_run" } },
+      ]);
+      // Nothing is kept: not for the task, and not for the bot.
+      expect(await s.allowed()).toEqual([]);
+      expect(await s.canUse()).toBe(false);
+      // The second request in the same task asks again.
+      await s.ask(taskId);
+      const second = await s.card(taskId, 2);
+      await s.answer(second, "allow_run");
+      expect(await s.ended(taskId, 2)).toEqual({ said: SAW, cards: 2 });
+    });
+
+    it(`#6463: a yes for the task on the ${from} Mac covers its later runs, and no other task or bot`, async () => {
+      const s = await studio(from);
+      const [one, other, bos] = [await s.task(), await s.task(), await s.task("Bo")];
+      await s.ask(one);
+      await s.answer(await s.card(one, 1), "allow_once");
+      await s.ended(one, 1);
+      expect(await s.allowed()).toEqual([one]);
+      expect(await s.canUse()).toBe(false);
+      await s.ask(one);
+      expect(await s.ended(one, 2)).toEqual({ said: SAW, cards: 1 });
+      for (const taskId of [other, bos]) {
+        await s.ask(taskId);
+        await s.answer(await s.card(taskId, 1), "allow_run");
+        expect(await s.ended(taskId, 1)).toEqual({ said: SAW, cards: 1 });
+      }
+      expect(await s.allowed()).toEqual([one]);
+    });
+
+    it(`#6463: ending one task's access to the ${from} Mac leaves the others as they are and gives none`, async () => {
+      const s = await studio(from);
+      const [one, other] = [await s.task(), await s.task()];
+      for (const taskId of [one, other]) {
+        await s.ask(taskId);
+        await s.answer(await s.card(taskId, 1), "allow_once");
+        await s.ended(taskId, 1);
+      }
+      expect((await s.allowed()).sort()).toEqual([one, other].sort());
+      expect(await s.end(one)).toMatchObject({ ok: true });
+      expect(await s.allowed()).toEqual([other]);
+      expect([await s.canUse(), await s.canUse("Bo")]).toEqual([false, false]);
+      await s.ask(other);
+      expect(await s.ended(other, 2)).toEqual({ said: SAW, cards: 1 });
+      await s.ask(one);
+      await s.answer(await s.card(one, 2), "allow_run");
+      await s.ended(one, 2);
+      // Ended again it is still none, and a task that isn't there is refused.
+      expect(await s.end(one)).toMatchObject({ ok: true });
+      for (const none of ["nowhere", undefined])
+        expect(await s.end(none)).toMatchObject({ ok: false });
+      expect(await s.allowed()).toEqual([other]);
+    });
+
+    it(`#6463: ending a task's access stops its run on the ${from} Mac at once, and no other task's`, async () => {
+      const s = await studio(from);
+      const [one, other] = [await s.task(), await s.task()];
+      await s.ask(other);
+      await s.answer(await s.card(other, 1), "allow_once");
+      await s.ended(other, 1);
+      const go = s.hold();
+      await s.ask(one);
+      await s.answer(await s.card(one, 1), "allow_once");
+      await vi.waitFor(() => expect(s.pictures()).toBe(3));
+      // The other task's goes, and this run keeps its own.
+      expect(await s.end(other)).toMatchObject({ ok: true });
+      expect(await s.allowed()).toEqual([one]);
+      expect(await s.end(one)).toMatchObject({ ok: true });
+      go();
+      expect((await s.ended(one, 1)).said).toContain(STOPPED);
+      expect(s.pictures()).toBe(3);
+    });
+
+    it(`#6463: after the engine opens again the ${from} app finds the task's yes and never the run's`, async () => {
+      const s = await studio(from);
+      const [run, kept] = [await s.task(), await s.task()];
+      for (const [taskId, option] of [
+        [run, "allow_run"],
+        [kept, "allow_once"],
+      ] as const) {
+        await s.ask(taskId);
+        await s.answer(await s.card(taskId, 1), option);
+        await s.ended(taskId, 1);
+      }
+      await s.close();
+      const again = await studio(from, s.home);
+      expect(await again.allowed()).toEqual([kept]);
+      await again.ask(kept);
+      expect(await again.ended(kept, 2)).toEqual({ said: SAW, cards: 1 });
+      await again.ask(run);
+      expect((await again.card(run, 2)).options).toEqual(CHOICES);
+      await again.answer(await again.card(run, 2), "decline", again.me);
+    });
+
+    it(`#6463: an older app's yes on the ${from} Mac is still for the task its button named`, async () => {
+      const s = await studio(from);
+      const taskId = await s.task();
+      await s.ask(taskId);
+      const card = await s.card(taskId, 1);
+      // An app from before knows these two options, by these ids, and sends one of them.
+      expect((card.options as Frame[]).filter(({ id }) => id !== "allow_run")).toEqual([
+        { id: "allow_once", label: "Allow for this task" },
+        { id: "always_allow", label: "Always allow" },
+      ]);
+      await s.answer(card, "allow_once");
+      await s.ended(taskId, 1);
+      expect(await s.allowed()).toEqual([taskId]);
+    });
+  },
+);
+
+it("#6463: Always allow still covers every task of that bot, and ending one task's access leaves it", async () => {
+  const s = await studio("local");
+  const [one, other] = [await s.task(), await s.task()];
+  await s.ask(one);
+  await s.answer(await s.card(one, 1), "always_allow");
+  await s.ended(one, 1);
+  expect(await s.canUse()).toBe(true);
+  expect(await s.end(one)).toMatchObject({ ok: true });
+  expect([await s.canUse(), await s.canUse("Bo")]).toEqual([true, false]);
+  await s.ask(other);
+  expect(await s.ended(other, 1)).toEqual({ said: SAW, cards: 0 });
+});
+
+it("#6463: a View only bot's yes for one run is to looking, and more control in that run asks again", async () => {
+  const s = await studio("local");
+  expect(
+    await send(s.me, "call", "computer.level", { botId: s.bots.Ada, level: "view" }),
+  ).toMatchObject({ ok: true });
+  const go = s.hold();
+  const taskId = await s.task();
+  await s.ask(taskId);
+  const card = await s.card(taskId, 1);
+  expect(card).toMatchObject({ action: { macLevel: "view" }, options: CHOICES });
+  await s.answer(card, "allow_run");
+  await vi.waitFor(() => expect(s.pictures()).toBe(1));
+  await send(s.me, "call", "computer.level", { botId: s.bots.Ada, level: "control" });
+  go();
+  const next = await s.card(taskId, 2);
+  expect(next.action).not.toHaveProperty("macLevel");
+  expect(next.options).toEqual(CHOICES);
+  await s.answer(next, "allow_run");
+  await s.ended(taskId, 1);
+  expect(await s.allowed()).toEqual([]);
+});
+
+it("#6463: the welcome says that one task's access can be ended, to an app that may change it", async () => {
+  expect((await studio("paired")).welcome).toMatchObject({
+    macComputer: true,
+    macTaskAccess: true,
+  });
+});

@@ -49,8 +49,10 @@ export const RUNS_IN_TASK = "A routine here runs in a new task each run or in th
 /** Where a run's answer goes here: nowhere but its task. */
 export const NOT_DELIVERED = "A routine here keeps its runs in its task; it doesn't send them on.";
 const NO_SUCH_SCHEDULE = "This schedule can't be kept here.";
-// The engine's refusal of a check-in that is gone; its wire exports no constant for it.
+// The engine's refusals of a check-in that is gone, and of a write held to a change since; its
+// wire exports no constant for either.
 const GONE = "That routine does not exist.";
+const CHANGED = "the routine has changed since.";
 /** How long a run's conversation is waited for, as long as the editor waits for a save. */
 const RECORD_WAIT_MS = 30_000;
 const NO_ANSWER = "No answer in 30 seconds.";
@@ -573,6 +575,13 @@ async function saved(client: EngineClient, id: string) {
 
 const sameFields = (a: RoutineFields, b: RoutineFields) => changedFields(a, b).length === 0;
 
+/**
+ * A write the engine refused as held to a change since: the routine as it reads now. Nothing was
+ * written, so a read that fails says nothing was sent, for the person to look again.
+ */
+const changedNow = (client: EngineClient, id: string): Promise<RoutineWrite> =>
+  saved(client, id).then(changedSince, () => ({ status: "not-sent", reason: "gateway" }));
+
 type TaskRecord = NonNullable<ReturnType<EngineClient["record"]>>;
 
 /**
@@ -760,7 +769,7 @@ export const ROUTINE_COMMANDS = {
       items,
       waiting: turn?.state === "waiting" && !onlyOthers(turn, transcript),
       actions,
-      ...(readsChat && { readsChat }),
+      ...(readsChat && { readThrough: record.sequence }),
       omitted: 0,
     };
   },
@@ -902,26 +911,43 @@ export const ROUTINE_COMMANDS = {
     return savedAs(routineOf(checkIn), checkIn.text, { original, edit, expected });
   },
   // Only what differs from what the editor opened with is written, and only while the routine
-  // still reads as it did then.
+  // still reads as it did then: on an engine that keeps guards, only while the version shown is
+  // still its last change, which the engine holds the write to.
   async updateRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
+    const { expected } = command;
+    // Asked again after each read: one can end on a later welcome, from an engine without guards.
+    const guards = () => client.state.connection.routineGuards === true;
+    let mine = expected.change;
     try {
       const current = await readOne(client, command.id);
+      const moved = notSent(client, command.stamp, "canManage");
+      if (moved !== null) return moved;
       if (current === null) return { status: "deleted" };
       const routine = routineOf(current);
-      if (!sameFields(fieldsOf(routine), command.expected))
+      if (!sameFields(fieldsOf(routine), expected) || (guards() && routine.change !== mine))
         return { status: "conflict", current: routine };
       const edit = withFilesOf(command.original, command.edit);
       const keys = changedFields(command.original, edit);
       if (keys.includes("files") && !keepsFiles(client)) return NO_ROUTINE_FILES;
       const payload = checkInFields(edit, keys);
+      // A routine the engine named no change for takes no guard: it would refuse any.
+      const guard = guards() && mine !== undefined ? { ifChange: mine } : {};
       if (Object.keys(payload).length > 0)
-        await client.command("checkin.update", { checkInId: command.id, ...payload });
+        [mine] = (
+          await client.command("checkin.update", { checkInId: command.id, ...payload, ...guard })
+        ).made;
     } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === CHANGED)
+        return changedNow(client, command.id);
       return failed(error);
     }
-    return readBack(client, command.id);
+    const back = await readBack(client, command.id);
+    // Changed again since this write: theirs is newer, and not what was saved.
+    return guards() && back.status === "saved" && back.routine.change !== mine
+      ? changedSince(back)
+      : back;
   },
   async setRoutineEnabled(command, { client }) {
     const held = notSent(client, command.stamp, "canManage", command.listedOn);
@@ -1029,6 +1055,12 @@ export const ROUTINE_COMMANDS = {
         ? { status: "removed", restorable: true }
         : { status: "removed", restorable: true, change };
     } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === CHANGED) {
+        // Kept: as it reads now, to be asked about again. Gone since, as without a guard.
+        const now = await changedNow(client, command.id);
+        if (now.status === "conflict") return now;
+        if (now.status === "deleted") return { status: "refused", error: GONE };
+      }
       return failed(error);
     }
   },

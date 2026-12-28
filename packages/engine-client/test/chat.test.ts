@@ -50,6 +50,13 @@ describe("chat on the engine", () => {
     await TASK_COMMANDS.resolveApproval(allow, viewer);
     expect(command).toHaveBeenCalledTimes(2);
     expect(command).toHaveBeenLastCalledWith("request.answer", answer);
+    // Its Don't allow, though the request lists no such option.
+    await TASK_COMMANDS.resolveApproval({ ...allow, decision: "deny" }, viewer);
+    expect(command).toHaveBeenLastCalledWith("request.skip", {
+      turnId: "run",
+      requestId: "access",
+    });
+    command.mockClear();
     Object.assign(action, { installClawtrate: true, reinstallFor: "Ada" });
     request.options = [
       { id: "allow_once", label: "Allow" },
@@ -61,7 +68,7 @@ describe("chat on the engine", () => {
     await expect(
       TASK_COMMANDS.resolveApproval({ ...install, decision: "deny" }, viewer),
     ).rejects.toThrow();
-    expect(command).toHaveBeenCalledTimes(2);
+    expect(command).not.toHaveBeenCalled();
     await TASK_COMMANDS.resolveApproval({ ...allow, decision: "deny" }, viewer);
     expect(command).toHaveBeenLastCalledWith("request.skip", {
       turnId: "run",

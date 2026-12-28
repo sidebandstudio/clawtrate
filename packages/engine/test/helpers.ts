@@ -13,8 +13,9 @@ import type { Scope } from "../src/wire/frames.ts";
 /** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
 export const BEFORE_ROUTINE_FILES =
   "DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;";
+const BEFORE_SAVED_ANSWERS = `${BEFORE_ROUTINE_FILES} DROP TABLE saved_answers;`;
 /** Before team chat receipts could be found by task id. */
-export const BEFORE_TEAM_CHAT_RECEIPT = `${BEFORE_ROUTINE_FILES} DROP INDEX receipts_by_team_chat;`;
+export const BEFORE_TEAM_CHAT_RECEIPT = `${BEFORE_SAVED_ANSWERS} DROP INDEX receipts_by_team_chat;`;
 /** Before a routine kept its original team destination. */
 export const BEFORE_TEAM_ROUTINE = `${BEFORE_TEAM_CHAT_RECEIPT} DROP VIEW team_routine_chats; ALTER TABLE check_ins DROP COLUMN team_hold; ALTER TABLE check_ins DROP COLUMN team_confirm_chat; ALTER TABLE check_ins DROP COLUMN team_target;`;
 /** Before each run kept what its program said it ran on. */

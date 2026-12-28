@@ -107,7 +107,7 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     ]);
     const { rows } = sentList(chat, listed);
     const request = { taskKey: KEY, file: open };
-    const choices = compareChoices(open.name, filesToCompare(chat, rows, request));
+    const choices = compareChoices(open.name, filesToCompare(chat, rows, request, "text"));
     expect(choices.named.map(({ file }) => file.artifactId)).toEqual([
       "previous",
       report.artifactId,
@@ -117,7 +117,7 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
       ["zebra.txt", null],
       ["apple.txt", null],
     ]);
-    expect(filesToCompare(chat, rows, { ...request, taskKey: "other" })).toEqual([]);
+    expect(filesToCompare(chat, rows, { ...request, taskKey: "other" }, "text")).toEqual([]);
   });
 
   it("#1583: Compare excludes the open file after its message loads and skips files confirmed gone", () => {
@@ -126,7 +126,12 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     const gone = file("gone-report.txt", "gone");
     const chat = transcript([item("m1", NOW, [report, other, gone])]);
     markGone(gone);
-    const choices = filesToCompare(chat, sentList(chat, null).rows, { taskKey: KEY, file: opened });
+    const choices = filesToCompare(
+      chat,
+      sentList(chat, null).rows,
+      { taskKey: KEY, file: opened },
+      "text",
+    );
     expect(choices.map(({ file }) => file)).toEqual([other]);
   });
 
@@ -136,7 +141,7 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     );
     const chat = transcript([item("many", NOW, files)], true);
     const { rows } = sentList(chat, null);
-    const choices = filesToCompare(chat, rows, { taskKey: KEY, file: files[0]! });
+    const choices = filesToCompare(chat, rows, { taskKey: KEY, file: files[0]! }, "text");
     expect(choices.map(({ file }) => file)).toEqual(files.slice(1));
   });
 

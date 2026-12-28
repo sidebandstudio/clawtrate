@@ -203,6 +203,9 @@ import {
 } from "./search/found.tsx";
 import { itemOf } from "./search/rules.ts";
 import {
+  chatOn,
+  forgetLastRead,
+  leaveChat,
   placeIn,
   returnTo,
   WAY_BACK_WORDS,
@@ -211,6 +214,7 @@ import {
 } from "./return-place.ts";
 import { onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
+import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
 import { CoveredBot, openedOver, type Behind } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
@@ -387,7 +391,13 @@ export function Shell({
   }, []);
   const windowShown = useWindowShown() || info.kind === "web";
   const conversationVisible = windowShown && routines === null && !conversationFailed;
-  const selection = useSelection(state, interactive, conversationVisible);
+  const opened = useRef<{
+    key: string;
+    marker: number | null;
+    through: number;
+    hello: number | null;
+  } | null>(null);
+  const selection = useSelection(state, interactive, conversationVisible, opened);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
@@ -1444,47 +1454,55 @@ export function Shell({
   const savedRef = useRef(savedView);
   const taskUnread = task?.unread === true;
   const marker = task?.unreadMarker ?? null;
-  // Each listed task's explicit marker, as it was, for the read made on leaving it.
-  const markersRef = useRef<Record<string, number | null>>({});
+  // A read made on leaving must use the row this window saw, even if the host is ahead.
+  const listedRef = useRef<Record<string, Task>>({});
   useEffect(() => {
     keptRef.current = selection.keptUnread;
     savedRef.current = savedView;
-    markersRef.current = Object.fromEntries(
+    listedRef.current = Object.fromEntries(
       Object.values(state.tasksByBot)
         .flat()
-        .map((each) => [each.key, each.unreadMarker ?? null]),
+        .map((each) => [each.key, each]),
     );
   });
   // A read the gateway refused, or that failed, leaves the task unread here too, as the gateway has it.
   const forgetRead = selection.forgetReadHere;
   const readNow = useCallback(
-    (key: string) => {
+    (key: string, unreadMarker: number | null, readThrough?: number) => {
       if (
         bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
         bridge.getState().connection.onlyReads
       )
         return;
-      void send({ type: "markTask", key, unread: false, opened: true }).catch(() =>
-        forgetRead(key),
-      );
+      void send({
+        type: "markTask",
+        key,
+        unread: false,
+        opened: true,
+        ...(unreadMarker !== null && { unreadMarker }),
+        ...(readThrough !== undefined && { readThrough }),
+      }).catch(() => forgetRead(key));
     },
     [send, forgetRead, bridge, botHomeId],
   );
   const readTask = useCallback(
     (key: string, explicitToo: boolean) => {
-      if (keptRef.current.has(key) || (!explicitToo && (markersRef.current[key] ?? null) !== null))
-        return;
-      readNow(key);
+      const mark = listedRef.current[key]?.unreadMarker ?? null;
+      if (keptRef.current.has(key) || (!explicitToo && mark !== null)) return;
+      readNow(key, mark, listedRef.current[key]?.readThrough);
     },
     [readNow],
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
-  const openedKey = useRef<string | null>(null);
+  const through = task?.readThrough ?? 0;
+  const { hello } = state.connection;
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
-    if (!conversationVisible) openedKey.current = null;
+    if (!conversationVisible) opened.current = null;
+    // The preview host can reconnect to the same engine hello. Keep the mark we opened.
+    if (!connectedNow && opened.current) opened.current.hello = null;
     if (
       !taskKey ||
       !connectedNow ||
@@ -1493,11 +1511,26 @@ export function Shell({
       conversationFailedRef.current
     )
       return;
-    if (openedKey.current !== taskKey) {
-      openedKey.current = taskKey;
+    // An intervening reply can leave the opening mark in place. A different mark stays unread.
+    const last = opened.current;
+    if (
+      last?.key !== taskKey ||
+      (taskUnread && marker === last.marker && (through > last.through || last.hello !== hello))
+    ) {
+      opened.current = { key: taskKey, marker, through, hello };
       readTask(taskKey, true);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
+  }, [
+    taskKey,
+    taskUnread,
+    marker,
+    through,
+    hello,
+    connectedNow,
+    savedView,
+    readTask,
+    conversationVisible,
+  ]);
   // The engine leaves a task some window holds open as it is read. The chat left for a result is
   // held open unseen, so what arrives there marks it unread; going back reads it. Not another
   // person's chat: what is new there is unread for them alone.
@@ -1538,7 +1571,7 @@ export function Shell({
   useEffect(() => {
     if (!taskKey) return;
     return () => {
-      openedKey.current = null;
+      opened.current = null;
       if (visibleRef.current) readTask(taskKey, false);
     };
   }, [taskKey, readTask]);
@@ -1595,7 +1628,10 @@ export function Shell({
     },
     [onePane],
   );
-  const showList = useCallback(() => setView("list"), []);
+  const showList = useCallback(() => {
+    leaveChat();
+    setView("list");
+  }, []);
 
   // Back and forward through the places opened in this window (F-625): a bot's conversation or a
   // task, never Settings. In memory only, and the gateway's: emptied on another gateway.
@@ -1674,6 +1710,16 @@ export function Shell({
     },
     [notifyHost],
   );
+  const scopeHere = draftScopeOf(state.connection);
+  const { selectTask } = selection;
+  /** A link in a chat opens the task it leads to at its latest message, not where it was left. */
+  const openLinked = useCallback<typeof selectTask>(
+    (id, key, ...more) => {
+      forgetLastRead(chatOn(scopeHere, key));
+      selectTask(id, key, ...more);
+    },
+    [scopeHere, selectTask],
+  );
   const [, setNoticesChosen] = useState(0);
   const chatAsked = useRef<boolean | "from-larger">(false);
   const heldLink = useHeldChatLink();
@@ -1705,6 +1751,7 @@ export function Shell({
       else if (!opening.card && larger.length > 0) chatAsked.current = "from-larger";
       else if ((closing || searchOpen) && !opening.card) chatAsked.current = true;
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
+      forgetLastRead(chatOn(scopeHere, opening.taskKey));
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
       // Closing Search can focus the heading before the notification gives the chat the keyboard.
@@ -1858,6 +1905,7 @@ export function Shell({
   };
   const backToList = useCallback(() => {
     navigatedTo.current = "list";
+    leaveChat();
     setView("list");
   }, []);
   useEffect(() => {
@@ -1870,7 +1918,9 @@ export function Shell({
     } else if (target === "detail" || target === "composer") {
       const conversation = mainRef.current?.querySelector(".conversation");
       const heading = conversation?.querySelector<HTMLElement>("h1");
-      (heading ?? conversation?.querySelector<HTMLElement>(".back-button"))?.focus();
+      (heading ?? conversation?.querySelector<HTMLElement>(".back-button"))?.focus({
+        preventScroll: true,
+      });
     } else {
       const rail = shellRef.current?.querySelector(".rail");
       (
@@ -1964,6 +2014,14 @@ export function Shell({
         keepFocus.current = true;
         setPanel(false);
       } else setWorkWide(false);
+      if (target.kind === "task" && target.latest) {
+        // The reader asked for the end, even when the chat is already open partway up.
+        setReveal(null);
+        setLanded(null);
+        setLeft(null);
+        returnTo(target.key, null);
+      }
+      if (target.kind === "message") forgetLastRead(chatOn(scopeHere, target.key));
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
@@ -2020,6 +2078,7 @@ export function Shell({
       chatShown,
       agentsPageOpen,
       setWorkTab,
+      scopeHere,
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
@@ -2338,19 +2397,19 @@ export function Shell({
   // A thread's link opens it as its row does, from the list as the rail shows it: only the
   // tasks of the bots the sidebar lists, each with its bot's face.
   const tasksRead = state.discovery.tasksRead;
-  const { selectTask, listed } = selection;
+  const { listed } = selection;
   const threadLinks = useMemo<ThreadLinks>(
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: listedThreads(listed, state.tasksByBot),
       open: (botId, key) => {
-        selectTask(botId, key);
+        openLinked(botId, key);
         openDetail();
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
       engine: state.connection.engine === true,
     }),
-    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
+    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, openLinked, openDetail],
   );
   const openExchange = useCallback(
     (request: ExchangeRequest) => {
@@ -2821,13 +2880,17 @@ export function Shell({
               onFailed={onConversationFailed}
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
             >
-              <OpenTaskContext.Provider value={selection.selectTask}>
+              <OpenTaskContext.Provider value={openLinked}>
                 <SetUpSuggested.Provider value={interactive && makesHere ? setUpSuggested : null}>
                   <BriefShellContext.Provider value={briefShell}>
                     <ThreadLinksContext.Provider value={threadLinks}>
                       <WorkLinksContext.Provider value={workLinks}>
                         <Conversation
                           onCalling={onCalling}
+                          onSearch={(query) => {
+                            setSearchTerm(query);
+                            openPalette();
+                          }}
                           aboveComposer={
                             <>
                               {joinedAbove && joined.notice}
