@@ -56,14 +56,21 @@ export const sameComputer = (a: GatewayStamp, b: GatewayStamp): boolean =>
     ? a.gatewayId === b.gatewayId
     : a.target === b.target;
 
-/** Whether the engine's row says that sign-in is over. */
+/**
+ * Whether the engine's row says that sign-in is over. Only what it says counts: an engine that
+ * started again has no look and no end to tell of, and that is no word that this one stopped.
+ */
 function isOver(stop: Stop, row: EngineAgent): boolean {
   if (row.state === "ready") return true;
   if (row.signingIn || stop.starting) return false;
-  if (stop.checked && row.lookedAt !== stop.checked.lookedAt) return true;
+  if (stop.checked && row.lookedAt != null && row.lookedAt !== stop.checked.lookedAt) return true;
   const mark = row.lastSignInId;
-  // An engine that gives no mark: it was seen running, and isn't now.
-  if (mark === undefined) return stop.ran;
+  // An engine that gives no marks: this one was seen running and isn't now, as a row says that has
+  // an end or a look to tell of.
+  if (mark === undefined)
+    return (
+      stop.ran && stop.attempt === undefined && (row.lastSignIn !== null || row.lookedAt != null)
+    );
   return (
     mark !== null && (stop.attempt === undefined ? mark !== stop.before : mark === stop.attempt)
   );
