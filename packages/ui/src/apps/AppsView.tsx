@@ -78,6 +78,7 @@ export function AppsView({
   const bridge = useBridge();
   const [announcer, announce] = useAnnouncer();
   const runner = useActionRunner(announce);
+  const [unsaved, setUnsaved] = useState(0);
   const [preview, setPreview] = useState<AppPreview | null>(null);
   const [action, setAction] = useState<
     | { kind: "history"; page: HistoryPage; app: string | null }
@@ -317,6 +318,7 @@ export function AppsView({
         preview={preview}
         connected={state.connection.status === "connected"}
         onPreview={setPreview}
+        onUnsaved={setUnsaved}
         interactive={interactive}
         manages={manages}
         narrow={narrow}
@@ -438,6 +440,7 @@ export function AppsView({
       {history && (history === "Recently deleted" ? nav.app === null : app) && (
         <AppHistory
           page={history}
+          unsaved={unsaved}
           appId={nav.app}
           version={app?.version}
           stamp={stamp}

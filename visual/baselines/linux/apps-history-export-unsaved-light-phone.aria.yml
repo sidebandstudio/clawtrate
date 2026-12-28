@@ -1,0 +1,22 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - group "1 entry not saved":
+    - status: 1 entry not saved This set changed on another device.
+    - button "Discard"
+    - button "Try again"
+  - status
+  - dialog "Export":
+    - heading "Export" [level=2]
+    - button "Back"
+    - status: 1 change on this device isn’t saved yet, so it won’t be in the file.
+    - strong: Workouts
+    - text: Whole app and entries
+    - button "Save JSON"
+    - strong: Sets
+    - button "Save CSV"
+- status

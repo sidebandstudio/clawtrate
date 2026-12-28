@@ -101,8 +101,38 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await close(page);
         await open(page, "Export…");
         await expect(history(page).getByText("Save CSV")).toBeVisible();
+        await expect(history(page)).not.toContainText("on this device");
         await shot(page, "export");
         await close(page);
+      });
+      test("#6634: Export counts unsaved changes and still offers the saved entries", async ({
+        page,
+      }) => {
+        await start(page, "apps=refused");
+        await work(page);
+        await expect(surface(page).getByRole("group", { name: "1 entry not saved" })).toBeVisible();
+        await open(page, "Export…");
+        await expect(history(page)).toContainText(
+          "1 change on this device isn’t saved yet, so it won’t be in the file.",
+        );
+        await shot(page, "export-unsaved");
+        await history(page).getByText("Save CSV").click();
+        await expect(history(page)).toContainText("Downloaded Workouts - sets.csv");
+        await close(page);
+        await setState(page, (s) => ({
+          ...s,
+          connection: { ...s.connection, status: "disconnected" },
+        }));
+        await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
+        await open(page, "Export…");
+        await expect(history(page)).toContainText(
+          "2 changes on this device aren’t saved yet, so they won’t be in the file.",
+        );
+        await setState(page, (s) => ({
+          ...s,
+          connection: { ...s.connection, status: "connected" },
+        }));
+        await expect(history(page)).toContainText("1 change on this device isn’t saved yet");
       });
       test("#6634: Undo and Restore announce the result, and a first design has no earlier preview", async ({
         page,

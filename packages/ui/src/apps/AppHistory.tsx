@@ -25,6 +25,7 @@ const undone = { add: "Removed", update: "Reverted changes to", remove: "Restore
 
 export function AppHistory({
   page,
+  unsaved,
   appId,
   stamp,
   interactive,
@@ -35,6 +36,7 @@ export function AppHistory({
   onClose,
 }: {
   page: HistoryPage;
+  unsaved: number;
   appId: string | null;
   stamp: GatewayStamp;
   interactive: boolean;
@@ -401,6 +403,13 @@ export function AppHistory({
             {connected && !error && notice && (
               <p className="a-access-line" role="status">
                 {notice}
+              </p>
+            )}
+            {page === "Export" && unsaved > 0 && (
+              <p className="a-access-line" role="status">
+                {unsaved === 1
+                  ? "1 change on this device isn’t saved yet, so it won’t be in the file."
+                  : `${unsaved} changes on this device aren’t saved yet, so they won’t be in the file.`}
               </p>
             )}
             {content()}

@@ -25,6 +25,7 @@ export function AppPage({
   preview,
   connected,
   onPreview,
+  onUnsaved,
   interactive,
   manages,
   narrow,
@@ -44,6 +45,7 @@ export function AppPage({
   chat: boolean;
   preview: AppPreview | null;
   connected: boolean;
+  onUnsaved: (count: number) => void;
   onPreview: (preview: AppPreview | null) => void;
   interactive: boolean;
   manages: boolean;
@@ -219,7 +221,7 @@ export function AppPage({
       )}
       {/* The app stays as it is under a design being tried, for going back to it. */}
       <div className="a-surface" hidden={trial !== undefined}>
-        <AppSurface app={app} />
+        <AppSurface app={app} onUnsaved={onUnsaved} />
       </div>
       {trial !== undefined && (
         <div className="a-surface">
