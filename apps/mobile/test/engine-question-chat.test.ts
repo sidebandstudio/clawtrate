@@ -16,7 +16,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
-import { createDrafts } from "../src/drafts.ts";
+import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
 import { homeWork } from "../src/lists.ts";
 import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
@@ -1453,6 +1453,79 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
     expect(transcript().questions[0]?.status).toBe("answered");
   });
+
+  it("#6952: a message already in the box cannot be sent as a secret answer", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, chat } = drawn;
+    await written(drawn, EARLIER);
+    for (const id of ["send-as-answer", "as-message", "answer-resume"])
+      expect(all(renderer, id)).toHaveLength(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  const refuseAnswer = (frame: Record<string, unknown>) => {
+    if (frame.kind === "request.answer")
+      (frame.payload as { requestId: string }).requestId = "gone";
+  };
+
+  it("#6952: Own answer sets a separate message aside and a failed secret answer stays out of storage and previews", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    const drawn = await asked(SECRET, false, false, { runtime: { drafts } });
+    drawn.chat.held.rewrite = refuseAnswer;
+    const { renderer, chat } = drawn;
+    await focusField(renderer);
+    await press(one(renderer, "answer-clear"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(EARLIER));
+    await press(one(renderer, "question-own"));
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "send"));
+    await settle(() => all(renderer, "answer-try-again").length === 1);
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    expect(drafts.list(chat.me.client.state.connection.gatewayId).get(chat.key)?.text).toBe(
+      "Unsent answer",
+    );
+    expect(storage.data.get(DRAFTS_KEY)).toContain(EARLIER);
+    expect(storage.data.get(DRAFTS_KEY)).not.toContain(TYPED);
+  });
+
+  it.each(["before", "after"])(
+    "#6952: an older answer loaded %s its secret question stays private even if sending fails",
+    async (when) => {
+      const drawn = await asked(SECRET);
+      const { chat, renderer, transcript } = drawn;
+      const key = draftOf(drawn);
+      const id = transcript().questions[0]!.id;
+      if (when === "before") await act(async () => renderer.unmount());
+      const storage = memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({ drafts: { [key]: TYPED }, answers: { [key]: id } }),
+      });
+      const drafts = createDrafts(storage, chat.me.client.store);
+      await drafts.ready;
+      const preview = () =>
+        drafts.list(chat.me.client.state.connection.gatewayId).get(chat.key)?.text;
+      expect(preview()).toBe("Unsent answer");
+      expect(drafts.secret(key)).toBe(when === "after");
+      if (when === "after") await act(async () => renderer.unmount());
+      const runtime = chat.runtime({ drafts });
+      const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+        runtime,
+        createNodeMock,
+      });
+      chat.held.rewrite = refuseAnswer;
+      await settle(() => one(again, "composer-field").props.placeholder === "Your answer");
+      await press(one(again, "send"));
+      await settle(() => all(again, "answer-try-again").length === 1);
+      expect(drafts.secret(key)).toBe(true);
+      expect(preview()).toBe("Unsent answer");
+      expect(JSON.stringify([...storage.data])).not.toContain(TYPED);
+    },
+  );
 
   it("#5923: words written before a question arrives go as a message, not as its answer", async () => {
     const drawn = await asked();

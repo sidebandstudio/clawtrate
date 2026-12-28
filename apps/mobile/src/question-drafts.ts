@@ -38,6 +38,8 @@ export function answerTarget(
     pending[0];
   const card = questions.find((card) => card.id === selected?.id);
   if (!card?.ordinary || !card.questions[0]?.allowsOther) return null;
+  // A message already in the box must never become a secret answer.
+  if (draft === null && card.questions.some((item) => item.secret)) return null;
   const active =
     draft !== undefined
       ? draft === card.id
