@@ -20,7 +20,9 @@ export function Stepper({ label, value, onChange, step = 1, min = 0 }) {
     const next = Number(value) + delta;
     const rounded = Number(next.toFixed(12));
     const noise =
-      !Number.isInteger(delta) && Math.abs(next - rounded) <= Math.abs(next) * Number.EPSILON;
+      rounded !== Number(value) &&
+      !Number.isInteger(delta) &&
+      Math.abs(next - rounded) <= Math.abs(next) * Number.EPSILON;
     onChange(Math.max(min, noise ? rounded : next));
   };
   return (
