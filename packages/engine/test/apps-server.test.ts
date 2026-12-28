@@ -316,10 +316,11 @@ it("#6634: a removed app goes for good after 30 days, and so does an older chang
   expect(s.records(kept).records).toHaveLength(1);
 });
 
-it("#6634: a bot with an app stays where it is, and moves once its apps are deleted", async () => {
+it("#6634: a bot moves only after its apps, including pages from chats, are deleted for good", async () => {
   const from = await otherComputer();
+  const taskId = from.chat("Lifts");
   const { receipt } = from.commit("app.make", {
-    ...{ botId: from.botId, taskId: from.chat("Lifts"), name: "Lifts", icon: "box" },
+    ...{ botId: from.botId, taskId, name: "Lifts", icon: "box" },
     ...{ tint: "blue", kind: "html", source: "<p>" },
   });
   const home = { record: testRecord(recordPath()), botsRoot: tempDir("moved-home-") };
@@ -331,6 +332,23 @@ it("#6634: a bot with an app stays where it is, and moves once its apps are dele
     }).receipt.error;
   expect(drop()).toBe(HAS_APPS);
   expect(from.record.view((state) => state.bot(from.botId)?.status)).toBe("ready");
-  from.commit("app.remove", { appId: receipt.made[0] });
-  expect((await moveTo({ ...home, working: true }, from)).botId).toBeTruthy();
+  const move = () => moveTo({ ...home, working: true }, from);
+  const remove = async (appId: string) => {
+    from.commit("app.remove", { appId });
+    await expect(move()).rejects.toThrow(HAS_APPS);
+    expect(drop()).toBe(HAS_APPS);
+    from.commit("app.purge", { appId });
+  };
+  await remove(receipt.made[0]!);
+  const { events } = from.commit("file.send", {
+    taskId,
+    name: "Plan.html",
+    type: PAGE_TYPE,
+    size: 3,
+    hash: "a".repeat(64),
+  });
+  const fileId = (events[0]!.payload.file as { id: string }).id;
+  const page = from.commit("app.save-page", { taskId, fileId, source: "<p>" });
+  await remove(page.receipt.made[0]!);
+  expect((await move()).botId).toBeTruthy();
 });

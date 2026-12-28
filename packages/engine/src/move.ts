@@ -73,7 +73,7 @@ export const OTHER_SIGN_IN =
   "That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in here.";
 /** Its apps' records are in this engine's record alone, and a move would leave them behind. */
 export const HAS_APPS =
-  "That bot has apps, which can't move yet. Delete its apps first, the ones in its chats too, then move the bot again.";
+  "Apps can't move with this bot. To move it, delete all its apps for good, including those in chats and those you recently removed.";
 /** Its folder is neither here nor where `work` runs it. */
 export const FOLDER_GONE = "That bot's folder isn't on this computer.";
 /** Its folder couldn't go where `work` runs the home's bots, such as to another disk. */

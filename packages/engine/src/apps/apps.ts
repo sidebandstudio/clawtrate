@@ -139,7 +139,7 @@ export interface AppView {
   /** Whether an app was removed, or a change of a record made, by `before`: `apps.expire` clears them. */
   oldApps(before: number): boolean;
   expiringPages(before: number): PageApp[];
-  /** Whether the bot has an app that isn't removed. */
+  /** A move would leave even a recently removed app behind. */
   hasApps(botId: string): boolean;
   pageKept(fileId: string): boolean;
   appVersion(id: string, n: unknown): KeptAppVersion | undefined;
@@ -254,9 +254,7 @@ export const appView = (db: DatabaseSync): AppView => {
       )
         .all(before)
         .map(pageApp),
-    hasApps: (botId) =>
-      one("SELECT 1 FROM apps WHERE bot_id = ? AND removed_at IS NULL LIMIT 1", botId) !==
-      undefined,
+    hasApps: (botId) => one("SELECT 1 FROM apps WHERE bot_id = ? LIMIT 1", botId) !== undefined,
     pageKept: (fileId) => one(`SELECT 1 ${IN_USE} AND apps.file_id = ?`, fileId) !== undefined,
     appVersion(id, n) {
       if (!Number.isSafeInteger(n)) return undefined;
