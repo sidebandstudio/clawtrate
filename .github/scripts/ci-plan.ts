@@ -394,6 +394,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/pages/preview.js",
   "packages/engine/pages/react.js",
   "packages/agents/package.json",
+  // The model picker shows the same price and privacy notes as OpenCode setup.
+  "packages/agents/src/acp/opencode-free.ts",
   "packages/agents/src/text.ts",
   // The wire frames name a bot's rules with these types.
   "packages/agents/src/rules.ts",
@@ -530,6 +532,8 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "packages/engine/test/google-server.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  "packages/import/test/hermes/hermes-tables.ts",
+  "packages/import/test/hermes/make-hermes-home.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
   "packages/ui/test/docx-fixtures.ts",
