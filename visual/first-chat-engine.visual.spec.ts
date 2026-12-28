@@ -113,7 +113,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await firstChat(page, "ask");
       const does = page.getByTestId("does-by-itself");
       await expect(does).toHaveText(
-        "Otto can answer and read most files in its folder by itself. " +
+        "Otto can answer by itself and read most files on the computer it runs on. " +
           "It asks before it changes files or runs a command.",
       );
       await expect(does).toBeInViewport({ ratio: 1 });

@@ -78,7 +78,7 @@ function engine(...turns: ScriptStep[][]) {
 }
 
 const BY_ITSELF =
-  "Ada can answer and read most files in its folder by itself. " +
+  "Ada can answer by itself and read most files on the computer it runs on. " +
   "It asks before it changes files or runs a command.";
 const HELPERS =
   "While Ada asks before changes, it can't hand parts of its work to helper agents on OpenCode.";

@@ -116,7 +116,7 @@ type Drawn = {
   botTeams?: BotTeam[];
   setupAsk?: { state: "unasked"; ask: () => void; drop: () => void } | null;
   /** What the engine says of the agents and of the bot's own. */
-  runsOn?: Partial<Pick<ClawtrateState, "accounts" | "engineAgents">>;
+  runsOn?: Partial<Pick<ClawtrateState, "accounts" | "engineAgents" | "workMachines">>;
 };
 
 /** The real Conversation, as HTML. */
@@ -301,6 +301,7 @@ describe("#6641: a new bot's empty chat says what it does by itself and when it 
     ({
       engineAgents: [
         { agent: "claude", canAskFirst: true },
+        { agent: "codex", canAskFirst: true },
         { agent: "opencode", canAskFirst: true },
         { agent: "kiro", canAskFirst: false },
       ],
@@ -335,8 +336,26 @@ describe("#6641: a new bot's empty chat says what it does by itself and when it 
       );
       expect(said({ permissions: "full" }, { firstConversation })).toBe(FREE);
     }
-    const runsOn = on("opencode");
-    expect(said({ permissions: "ask", asksWithout }, { runsOn })).toBe(`${ASKS}.`);
+    const computer =
+      "Otto can answer by itself and read most files on the computer it runs on. " +
+      "It asks before it changes files or runs a command";
+    expect(said({ permissions: "ask", asksWithout }, { runsOn: on("opencode") })).toBe(
+      `${computer}.`,
+    );
+    expect(said({ permissions: "ask" }, { runsOn: on("codex") })).toBe(
+      `${computer} that changes something, unless that was already allowed.`,
+    );
+  });
+
+  it("#6641: no promise of full access on a computer that no longer allows it", () => {
+    const there = (limited?: true) =>
+      ({
+        ...on("opencode"),
+        workMachines: [{ id: "studio", asksNotYet: { agents: ["opencode"], limited } }],
+      }) as unknown as NonNullable<Drawn["runsOn"]>;
+    const away = { permissions: "full", worksOn: "studio" } as const;
+    expect(said(away, { runsOn: there() })).toBe(FREE);
+    expect(said(away, { runsOn: there(true) })).toBeUndefined();
   });
 
   it("#6641: the bot's rules keep either setting from promising more", () => {

@@ -282,9 +282,16 @@ export function doesByItself(
     agent === "opencode"
       ? "runs a command"
       : "runs a command that changes something, unless that was already allowed";
-  // A file that keeps secrets by its name asks on some agents, so never all of them.
-  const reads = deny.includes("Read") ? "" : " and read most files in its folder";
-  return `${name} can answer${reads} by itself. It asks before it changes files or ${asks}.${ruled ? " Its rules can also stop it or make it ask." : ""}`;
+  // OpenCode allows external directories and Codex's read-only sandbox allows reads outside
+  // the folder. Some files still ask, so never promise all of them.
+  let does = "can answer by itself";
+  if (!deny.includes("Read")) {
+    does =
+      agent === "opencode" || agent === "codex"
+        ? "can answer by itself and read most files on the computer it runs on"
+        : "can answer and read most files in its folder by itself";
+  }
+  return `${name} ${does}. It asks before it changes files or ${asks}.${ruled ? " Its rules can also stop it or make it ask." : ""}`;
 }
 
 /** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */
