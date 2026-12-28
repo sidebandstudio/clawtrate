@@ -176,6 +176,7 @@ import {
   boxEmptied,
   boxLeft,
   draftAnswers,
+  keptAnswers,
   MEANT_WORDS,
   moveDraftAnswers,
   setDraftAnswers,
@@ -405,9 +406,15 @@ export function followDraft(
   if (arrivedAt.get(now) === was) arrivedAt.delete(now);
   listedAs.set(was, now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
+  /** What the words that go in with the stand-in's are for. */
+  const theirs: (string | null)[] = [];
   // With what another window keeps there, unless storage didn't take this one's own.
   if (secretAnswerTo(now) !== null) putAside(now, othersWords(now));
-  else if (!unkeptDrafts().has(now)) there.text = joined(there.text, othersWords(now));
+  else if (!unkeptDrafts().has(now)) {
+    const others = othersWords(now);
+    there.text = joined(there.text, others);
+    if (others.trim() !== "") theirs.push(keptAnswers(now));
+  }
   // Another window may have taken what is held here to the conversation already, and then left
   // nothing kept at the stand-in.
   if (
@@ -429,6 +436,7 @@ export function followDraft(
   const others = othersWords(was);
   if (answers !== null) putAside(was, others);
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
+  const othersMeant = others.trim() === "" ? draftAnswers(was) : keptAnswers(was);
   if (holds(there)) {
     markArrived(was);
   } else if (!moveKept(was, now)) {
@@ -436,6 +444,7 @@ export function followDraft(
     arrivedAt.set(now, was);
     // As one draft there, and in this window whatever storage does.
     writeWords(was, mine.text, { answers, ...mixed });
+    if (othersMeant !== draftAnswers(was)) setDraftAnswers(was, null);
     writeDraftHandTo(was, box.handTo);
     writeDraftChips(was, box.chips);
     writeDraftTasks(was, box.tasks);
@@ -447,7 +456,6 @@ export function followDraft(
   if (answers !== null && !holds(there)) writeDraft(now, "", false, earlierWords(was));
   // Taken away first: a full store has room for a draft once, not twice.
   moveEarlier(was, now);
-  moveDraftAnswers(was, now, holds(there));
   letGoTyped(was);
   writeDraft(was, "");
   writeDraftHandTo(was, null);
@@ -472,6 +480,8 @@ export function followDraft(
     text = there.text;
   }
   writeWords(now, text, { answers, ...mixed, at });
+  if (holds(there)) theirs.push(draftAnswers(now));
+  moveDraftAnswers(was, now, [...theirs, othersMeant]);
   writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
   const added = box.chips.filter(
     (chip) => !there.chips.some((each) => each.insert === chip.insert),
@@ -1793,15 +1803,17 @@ export function Composer({
       // The box's own words may stand under others there now (`followDraft`): so do these.
       const [draft, own] = [readDraft(home), boxNow.current];
       const under = own !== "" && draft.endsWith(own) ? draft.length - own.length : 0;
-      const text =
-        draft === "" || under > 0 || draft === own
-          ? placeWords(draft, under + at.current.start, under + at.current.end, words).text
-          : joined(draft, words);
+      const placed = draft === "" || under > 0 || draft === own;
+      const text = placed
+        ? placeWords(draft, under + at.current.start, under + at.current.end, words).text
+        : joined(draft, words);
       draftAnew(home);
       const { answers, begun } = at.current;
-      if (draft.trim() === "") setDraftAnswers(home, begun);
+      const there = draftAnswers(home);
       writeWords(home, text, { answers, ...(answers === null && { mixed: true }) });
-      storeDraftAnswers(home);
+      // Beside words that aren't this box's, they are an answer only where both are, to one question.
+      const meant = placed || there === begun ? there : null;
+      setDraftAnswers(home, draft.trim() === "" ? begun : meant);
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
@@ -4400,13 +4412,13 @@ export function Composer({
                 const over = selected.current?.of === text ? selected.current.from : null;
                 selected.current = null;
                 const how = (event.nativeEvent as InputEvent | undefined)?.inputType;
-                if (boxEmpty && how?.startsWith("history")) undoEmptied(value);
                 setText(value, {
                   answers: secretNow.current,
                   // Undo or Redo.
                   ...(how?.startsWith("history") && wereSecret.current.get(value)),
                   at: over !== null && over <= caret ? { from: over, to: caret } : undefined,
                 });
+                if (boxEmpty && how?.startsWith("history")) undoEmptied(value);
                 watchCaret(value, caret);
               }}
               onSelect={(event) => {

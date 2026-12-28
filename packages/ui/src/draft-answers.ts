@@ -5,6 +5,7 @@
 // The answer to a question that asks for a secret isn't kept here but in `secret-draft.ts`.
 import { useCallback, useSyncExternalStore } from "react";
 import { onDropped, storage, typedHere } from "./kept-drafts.ts";
+import { keepsOwn } from "./secret-draft.ts";
 
 /** Over words that are a message while a question could take them as its answer. */
 export const MEANT_WORDS = {
@@ -30,7 +31,10 @@ onDropped((which) => {
 /** The question the draft of `key` answers, by id; null for a message. */
 export function draftAnswers(key: string): string | null {
   const known = empty.has(key) ? empty.get(key) : here.get(key);
-  if (known !== undefined) return known;
+  return known !== undefined ? known : keptAnswers(key);
+}
+/** The same of the words the browser keeps for `key`, another window's too. */
+export function keptAnswers(key: string): string | null {
   try {
     return storage().getItem(keptAt(key));
   } catch {
@@ -48,15 +52,19 @@ export function useDraftAnswers(key: string): string | null {
 }
 
 function store(key: string, question: string | null): void {
+  // Only beside the words it is for: with these refused, what is kept there is for the words there.
+  if (!keepsOwn(key)) return;
   try {
-    if (question === null) storage().removeItem(keptAt(key));
-    else storage().setItem(keptAt(key), question);
+    if (storage().getItem(keptAt(key)) === question) return;
+    // Taken away first: refused, it leaves none for words it wasn't for.
+    storage().removeItem(keptAt(key));
+    if (question !== null) storage().setItem(keptAt(key), question);
   } catch {
     // Storage may be full or unavailable: it holds in this window, and after a restart the words
     // are a message.
   }
 }
-/** The draft of `key` answers `question`, or is a message. */
+/** The draft of `key`, written already, answers `question`, or is a message. */
 export function setDraftAnswers(key: string, question: string | null): void {
   empty.delete(key);
   here.set(key, question);
@@ -95,10 +103,17 @@ export function boxLeft(key: string): void {
   if (!typedHere(key)) here.delete(key);
 }
 
-/** The draft of `from` went to `to` (`followDraft`), beside another one there or not. */
-export function moveDraftAnswers(from: string, to: string, beside: boolean): void {
+/**
+ * The draft of `from` was written at `to` (`followDraft`), put in with what else is for the
+ * questions `beside`: together they are an answer only where each is, to the same one.
+ */
+export function moveDraftAnswers(
+  from: string,
+  to: string,
+  beside: readonly (string | null)[],
+): void {
   const question = draftAnswers(from);
-  const both = !beside || draftAnswers(to) === question;
+  const same = beside.every((each) => each === question);
   setDraftAnswers(from, null);
-  setDraftAnswers(to, both ? question : null);
+  setDraftAnswers(to, same ? question : null);
 }

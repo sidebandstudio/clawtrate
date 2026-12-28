@@ -8,11 +8,11 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
-import { beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { Composer, followDraft } from "../src/Composer.tsx";
+import { Composer, followDraft, storeAgain } from "../src/Composer.tsx";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
@@ -20,7 +20,22 @@ setUpRailWorld();
 beforeAll(() => {
   Object.defineProperty(globalThis.localStorage, "length", { get: () => storage.size });
   globalThis.localStorage.key = (at) => [...storage.keys()][at] ?? null;
+  const { setItem, removeItem } = globalThis.localStorage;
+  const size = (key: string) => (storage.has(key) ? key.length + storage.get(key)!.length : 0);
+  globalThis.localStorage.setItem = (key, value) => {
+    const more = key.length + value.length - size(key);
+    if (more > room) throw new Error("QuotaExceededError");
+    room -= more;
+    setItem(key, value);
+  };
+  globalThis.localStorage.removeItem = (key) => {
+    room += size(key);
+    removeItem(key);
+  };
 });
+/** Characters the storage takes still, names and values; a write past that is refused. */
+let room = Infinity;
+afterEach(() => void (room = Infinity));
 const LINE = "This goes as a message, not as the answer.";
 const BUTTON = "Send as the answer";
 const BEGUN = "Also water the";
@@ -70,14 +85,14 @@ const LISTED: ThreadLinks = {
   tasks: [{ key: "t9", botId: "ada", title: "Beds", updatedAt: 1 }],
 };
 let boxes = 0;
-const HERE = { Composer, BridgeProvider, ThreadLinksContext };
+const HERE = { Composer, followDraft, storeAgain, BridgeProvider, ThreadLinksContext };
 /** A window of the app: the modules as it loads them, over the one storage. Also one loaded again. */
 async function openWindow(): Promise<typeof HERE> {
   vi.resetModules();
-  const { Composer } = await import("../src/Composer.tsx");
+  const { Composer, followDraft, storeAgain } = await import("../src/Composer.tsx");
   const { BridgeProvider } = await import("../src/bridge.tsx");
   const { ThreadLinksContext } = await import("../src/ThreadLink.tsx");
-  return { Composer, BridgeProvider, ThreadLinksContext };
+  return { Composer, followDraft, storeAgain, BridgeProvider, ThreadLinksContext };
 }
 /** One composer of the chat `task` over `record`. `refuse` refuses what it sent last. */
 async function box(
@@ -89,10 +104,15 @@ async function box(
     tasks?: string[];
     /** The window it is drawn in. */
     on?: typeof HERE;
+    /** What Dictate hears before it is done. */
+    heard?: string;
   } = {},
 ) {
   const { Composer, BridgeProvider, ThreadLinksContext } = more.on ?? HERE;
   const { gateway = `engine:meant-${++boxes}`, task = "t1", queueSends = true, tasks = [] } = more;
+  const hears = more.heard
+    ? [{ after: 0, event: { kind: "words" as const, text: more.heard, final: true } }]
+    : [];
   const sent: BridgeCommand[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true, queueSends };
   const on = { gatewayId: "e1", target: 1, connectedAt: 9 };
@@ -101,7 +121,7 @@ async function box(
   let refuse = (_: Error) => {};
   const bridge = {
     ...{ getState: () => state, subscribe: () => () => {}, info: { kind: "desktop" } },
-    speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
+    speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }, ...hears], {
       onFinish: () => [{ after: 0, event: { kind: "words", text: HEARD, final: true } }],
     }),
     invoke: (command: BridgeCommand) => {
@@ -479,6 +499,7 @@ it("#6328: what a new bot's chat holds is for the same once that chat is listed"
     await first.show(asked);
     await first.end();
     followDraft(gateway, "e1", "agent:ada:main", "t1");
+    expect(storage.has(`clawtrate.draft-answers.${gateway}|agent:ada:main`)).toBe(false);
     const on = await box(asked, { gateway });
     if (isAnswer) await answers(on, "The north one");
     else await goesAsMessage(on, "The north one");
@@ -535,5 +556,150 @@ it("#6328: a message a window was loaded with stays one there as another window 
   await a.reopen();
   await answers(a, "The north one");
   await a.end();
+  await b.end();
+});
+
+/** More words than the storage has room for beside a short draft, where what they are for would fit. */
+const LONG = "The north one, behind the shed. ".repeat(20).trim();
+const LITTLE = 80;
+const NORTH = "The north one";
+/** What a box with `words` shows: as the answer, or as a message. */
+const shown = (words: string, isAnswer: boolean) =>
+  isAnswer ? [words, null, "Send answer"] : [words, LINE, "Send when it's done"];
+const showsNow = (on: Box) => [on.value(), on.says(), on.sendName()];
+/** What a window opened now shows of the chat. */
+async function opened(gateway: string, record = asked) {
+  const on = await box(record, { gateway, on: await openWindow() });
+  const shows = showsNow(on);
+  await on.end();
+  return shows;
+}
+
+it.each(
+  ["pasted", "undone", "dictated"].flatMap((how) => [
+    [how, "message", "answer"],
+    [how, "answer", "message"],
+  ]),
+)(
+  "#6328: with no room for words %s in another window, the %s kept there stays one, and once there is room they are kept as the %s",
+  async (how, kept) => {
+    const gateway = `engine:meant-${++boxes}`;
+    const isAnswer = kept === "answer";
+    const [words, other] = [isAnswer ? NORTH : BEGUN, await openWindow()];
+    const a = await box(isAnswer ? asked : working, { gateway, on: await openWindow() });
+    const b = await box(isAnswer ? working : asked, { gateway, on: other, heard: LONG });
+    if (how !== "pasted") {
+      await b.paste(LONG);
+      await b.type("");
+    }
+    await a.type(words);
+    if (how === "dictated") await b.press("dictate");
+    room = LITTLE;
+    if (how === "pasted") await b.paste(LONG);
+    else if (how === "undone") await b.undo(LONG);
+    else await b.reopen();
+    await b.show(asked);
+    expect(showsNow(b)).toEqual(shown(LONG, !isAnswer));
+    expect(await opened(gateway)).toEqual(shown(words, isAnswer));
+    // Refused once more, then taken.
+    const again = () => other.storeAgain(`${gateway}|t1`, { gatewayId: "e1", taskKey: "t1" });
+    again();
+    expect(await opened(gateway)).toEqual(shown(words, isAnswer));
+    expect(showsNow(b)).toEqual(shown(LONG, !isAnswer));
+    room = Infinity;
+    again();
+    expect(await opened(gateway)).toEqual(shown(LONG, !isAnswer));
+    await a.end();
+    await b.end();
+  },
+);
+
+it("#6328: words kept with no room for the question they answer are a message, never the answer to the one kept before", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const early = asks(working, 3, "the-one-asked-first");
+  const later = applyEvents(early, [
+    event(4, "request.answered", {
+      ...{ turnId: "u1", requestId: "the-one-asked-first", answer: { text: "Fern" } },
+    }),
+  ]);
+  const now = asks(later, 5, "q2");
+  const a = await box(now, { gateway, on: await openWindow() });
+  // This window hasn't heard that its question closed.
+  const b = await box(early, { gateway, on: await openWindow() });
+  await a.type("The south one");
+  room = 0;
+  await b.type(NORTH);
+  expect(await opened(gateway, now)).toEqual(shown(NORTH, false));
+  await a.end();
+  await b.end();
+});
+
+it("#6328: words dictated as a message that go in with an answer another window kept are a message together", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const a = await box(asked, { gateway, on: await openWindow() });
+  const b = await box(working, { gateway, on: await openWindow(), heard: HEARD });
+  await a.type(NORTH);
+  await b.press("dictate");
+  await b.end();
+  expect(await opened(gateway)).toEqual(shown(`${NORTH}\n\n${HEARD}`, false));
+  await a.end();
+});
+
+const STAND_IN = "agent:ada:main";
+const SOUTH = "The south one";
+it.each([
+  ["an answer", "a message", STAND_IN],
+  ["a message", "an answer", STAND_IN],
+  ["an answer", "an answer to it too", STAND_IN],
+  ["an answer", "a message", "t1"],
+  ["an answer", "an answer to it too", "t1"],
+])(
+  "#6328: as a new bot's chat is listed, %s of this window put in with %s another kept (at %s) answers only where both do",
+  async (own, others, where) => {
+    const gateway = `engine:meant-${++boxes}`;
+    const here = await openWindow();
+    const [mine, theirs] = [own !== "a message", others !== "a message"];
+    const a = await box(mine ? asked : working, { gateway, task: where, on: here });
+    const b = await box(theirs ? asked : working, {
+      ...{ gateway, task: where, on: await openWindow() },
+    });
+    await a.type(NORTH);
+    await b.type(BEGUN);
+    await a.end();
+    const texts = [NORTH, BEGUN];
+    if (where === "t1") {
+      const standIn = await box(asked, { gateway, task: STAND_IN, on: here });
+      await standIn.type(SOUTH);
+      await standIn.end();
+      texts.push(SOUTH);
+    }
+    here.followDraft(gateway, "e1", STAND_IN, "t1");
+    const together = texts.join("\n\n");
+    expect(await opened(gateway)).toEqual(shown(together, mine && theirs));
+    // Each is kept once, in the one draft.
+    for (const text of texts)
+      expect(
+        [...storage].filter(([name, value]) => name.includes(gateway) && value.includes(text)),
+      ).toEqual([[`clawtrate.draft.${gateway}|t1`, together]]);
+    await b.end();
+  },
+);
+
+it("#6328: an answer that can't move for want of room is no answer with the message another window kept, which stays one", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const here = await openWindow();
+  const a = await box(asked, { gateway, task: STAND_IN, on: here });
+  const b = await box(working, { gateway, task: STAND_IN, on: await openWindow() });
+  await a.type(NORTH);
+  await b.type(BEGUN);
+  await a.end();
+  room = 0;
+  here.followDraft(gateway, "e1", STAND_IN, "t1");
+  const still = await box(asked, { gateway, task: STAND_IN, on: here });
+  expect(showsNow(still)).toEqual(shown(`${NORTH}\n\n${BEGUN}`, false));
+  await still.end();
+  const later = await box(asked, { gateway, task: STAND_IN, on: await openWindow() });
+  expect(showsNow(later)).toEqual(shown(BEGUN, false));
+  await later.end();
   await b.end();
 });
