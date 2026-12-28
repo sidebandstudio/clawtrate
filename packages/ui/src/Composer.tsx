@@ -2843,17 +2843,17 @@ export function Composer({
           return;
         }
         if (how === "new-task") {
-          const { key } = await out(
+          // The new task runs on its own; this viewer stays on this one, unless the person opens it.
+          await out(
             bridge.invoke({
               type: "createTask",
               botId: bot.id,
               text: body,
               label: null,
+              aside: true,
               ...links,
             }),
           );
-          // The new task runs on its own; this viewer stays on this one.
-          void bridge.send({ type: "closeSession", key });
           onAnnounce("Started as a new task");
           return;
         }
