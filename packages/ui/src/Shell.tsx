@@ -1715,6 +1715,7 @@ export function Shell({
       ? visited(onHere, { botId: bot.id, key: task.key })
       : onHere;
   if (visits !== visitsHeld) setVisits(visits);
+  const scopeHere = draftScopeOf(state.connection);
   /** Back (-1) or forward (1) to the nearest place that is still there. False when there is none. */
   const goThrough = (direction: -1 | 1): boolean => {
     const exists = (place: Place) => {
@@ -1805,7 +1806,6 @@ export function Shell({
     },
     [notifyHost],
   );
-  const scopeHere = draftScopeOf(state.connection);
   const { selectTask } = selection;
   /** A link in a chat opens the task it leads to at its latest message, not where it was left. */
   const openLinked = useCallback<typeof selectTask>(

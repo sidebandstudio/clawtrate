@@ -61,8 +61,10 @@ class Box extends Part {
   selectionStart = 0;
   selectionEnd = 0;
   selectionDirection = "none";
-  constructor(public value: string) {
+  value: string;
+  constructor(value: string) {
     super();
+    this.value = value;
   }
   setSelectionRange(start: number, end: number, direction = "none") {
     this.selectionStart = Math.min(start, this.value.length);
@@ -184,7 +186,7 @@ async function plan() {
         } as never),
       }),
       {
-        createNodeMock: ({ type, props }: { type: unknown; props: Record<string, unknown> }) => {
+        createNodeMock: ({ props }: { props: Record<string, unknown> }) => {
           if (props.className === "main-pane") return main;
           if (props["data-testid"] !== "composer-input") return null;
           return (box = new Box(props.value as string));
