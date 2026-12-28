@@ -93,6 +93,19 @@ const asChanged = (error: unknown): never => {
     ? new Error(CHANGED_SINCE_READ)
     : error;
 };
+/** An item as it was listed: the engine changes that very one, in that version of its file, or none. */
+const listedAs = ({
+  id,
+  revision,
+  entryId,
+}: {
+  id: string;
+  revision: string;
+  entryId?: string;
+}) => ({
+  ...{ id, revision },
+  ...(entryId !== undefined && { entryId }),
+});
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
 const JOB = "SOUL.md";
 
@@ -529,28 +542,31 @@ export const BOT_COMMANDS = {
   },
   async readMemoryItemSource(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, id, revision } = command;
+    const { botId } = command;
+    const item = listedAs(command);
     return (await (botId === null
-      ? client.read("profile.memory.source", { id, revision })
-      : client.read("bot.memory.source", { botId, id, revision }))) as MemoryItemSource;
+      ? client.read("profile.memory.source", item)
+      : client.read("bot.memory.source", { botId, ...item }))) as MemoryItemSource;
   },
   async editMemoryItemSource(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, id, revision, text } = command;
+    const { botId, text } = command;
+    const item = listedAs(command);
     // Calls of their own, which an engine from before refuses: it would ignore the revision.
     await (
       botId === null
-        ? client.call("profile.memory.edit", { id, revision, text })
-        : client.call("bot.memory.edit", { botId, id, revision, text })
+        ? client.call("profile.memory.edit", { ...item, text })
+        : client.call("bot.memory.edit", { botId, ...item, text })
     ).catch(asChanged);
   },
   async removeMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, id, revision } = command;
+    const { botId } = command;
+    const item = listedAs(command);
     const removal =
       botId === null
-        ? client.call("profile.memory.remove", { id, revision })
-        : client.call("bot.memory.remove", { botId, id, revision });
+        ? client.call("profile.memory.remove", item)
+        : client.call("bot.memory.remove", { botId, ...item });
     return (await removal.catch(asChanged)) as MemoryCut;
   },
   async putMemoryItemBack(command, { client }) {

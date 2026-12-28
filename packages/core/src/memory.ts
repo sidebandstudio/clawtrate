@@ -54,7 +54,10 @@ export type MemoryEntry = {
   text: string;
   source: MemorySource;
   updatedAt: number;
-  /** On an item a bot's `remember` saved: the same for as long as it lives, whatever it reads. */
+  /**
+   * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
+   * edit and a removal hold it to. An older engine sends none.
+   */
   entryId?: string;
 };
 /**
@@ -76,8 +79,9 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
-    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    /** As listed with it (`MemoryEntry`): Remove takes this very item, and no other. */
     revision?: string;
+    entryId?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;

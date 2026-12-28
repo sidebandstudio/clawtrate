@@ -20,7 +20,7 @@ import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import { forgotLine } from "./memory-groups.ts";
 import { NotPutBack, notPutBack, whoseMemory, wordsOf } from "./NotPutBack.tsx";
 
-const REMOVED = "It's been removed from memory since.";
+const REMOVED = "This was already removed.";
 const PUT_BACK = "Put back.";
 const nowSays = (text: string) => `It now says “${text}”.`;
 
@@ -99,7 +99,9 @@ export function RememberedRow({ call, env }: { call: ActionCall; env: ActionEnv 
   if (now.state === "here") {
     const { entry } = now;
     const { id, revision, entryId } = entry;
-    const changeable = canChange && entry.cantChange !== true && revision !== undefined;
+    // Changed only as this very item, which an engine that can't tell it apart never says.
+    const changeable =
+      canChange && !entry.cantChange && revision !== undefined && entryId !== undefined;
     const forget = () =>
       run(async () => {
         try {
@@ -108,6 +110,7 @@ export function RememberedRow({ call, env }: { call: ActionCall; env: ActionEnv 
             botId,
             id,
             revision: revision!,
+            entryId: entryId!,
             stamp,
           });
           forgotten.delete(key);

@@ -106,6 +106,7 @@ import {
   editProfileItem,
   itemSource,
   listGiven,
+  type Listed,
   listMemory,
   listProfile,
   memoryChange,
@@ -1073,15 +1074,10 @@ export function botReaders(options: {
     "profile.memory": aboutProfile(options, profileHidden, listProfile),
     // One item as its file holds it, for an edit to start from (#6382).
     "bot.memory.source": aboutReadyBot(record, (botId, payload, caller) =>
-      itemSource(
-        placeFor(options, caller),
-        botId,
-        payloadText(payload, "id"),
-        payloadText(payload, "revision"),
-      ),
+      itemSource(placeFor(options, caller), botId, payloadText(payload, "id"), listedItem(payload)),
     ),
     "profile.memory.source": aboutProfile(options, profileHidden, (place, payload) =>
-      profileItemSource(place, payloadText(payload, "id"), payloadText(payload, "revision")),
+      profileItemSource(place, payloadText(payload, "id"), listedItem(payload)),
     ),
     // What the bot has of what a person gave it (#3857).
     "bot.references": aboutReadyBot(record, (botId, _payload, caller) =>
@@ -1294,6 +1290,12 @@ function originOf(payload: Payload): ReferenceOrigin | undefined {
   return from;
 }
 
+/** The version and, from an app that knows it, the lasting id a request names an item by (#6687). */
+const listedItem = (payload: Payload): Listed => ({
+  revision: payloadText(payload, "revision"),
+  ...(payload.entryId !== undefined && { entryId: payloadText(payload, "entryId") }),
+});
+
 /**
  * What the bot has of what a person gave it (`bot.references`): each file the person gave and
  * hasn't taken back, `missing` once it is gone, can't be read or isn't what they gave; the memory
@@ -1317,6 +1319,7 @@ function botReferences(
       {
         id: item.id,
         ...(item.revision === undefined ? {} : { revision: item.revision }),
+        ...(item.entryId === undefined ? {} : { entryId: item.entryId }),
         scope: item.scope,
         ...(item.taskId === undefined ? {} : { taskId: item.taskId }),
         ...(item.cantChange && { cantChange: item.cantChange }),
@@ -1453,9 +1456,9 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       const place = placeFor(options, caller);
-      const revision = payloadText(payload, "revision");
+      const listed = listedItem(payload);
       const text = payloadText(payload, "text");
-      if (editItem(place, botId, payloadText(payload, "id"), text, Date.now(), revision)) {
+      if (editItem(place, botId, payloadText(payload, "id"), text, Date.now(), listed)) {
         itemWritten(botId);
       }
       return {};
@@ -1466,8 +1469,8 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       const place = placeFor(options, caller);
-      const revision = payloadText(payload, "revision");
-      const cut = removeItem(place, botId, payloadText(payload, "id"), revision, Date.now());
+      const listed = listedItem(payload);
+      const cut = removeItem(place, botId, payloadText(payload, "id"), listed, Date.now());
       itemWritten(botId);
       return cut;
     }),
@@ -1522,18 +1525,12 @@ export function botCallers(options: {
       return {};
     }),
     "profile.memory.edit": aboutProfile(options, profileShut, (place, payload) => {
-      const revision = payloadText(payload, "revision");
       const text = payloadText(payload, "text");
-      editProfileItem(place, payloadText(payload, "id"), text, Date.now(), revision);
+      editProfileItem(place, payloadText(payload, "id"), text, Date.now(), listedItem(payload));
       return {};
     }),
     "profile.memory.remove": aboutProfile(options, profileShut, (place, payload) =>
-      removeProfileItem(
-        place,
-        payloadText(payload, "id"),
-        payloadText(payload, "revision"),
-        Date.now(),
-      ),
+      removeProfileItem(place, payloadText(payload, "id"), listedItem(payload), Date.now()),
     ),
     "profile.memory.put-back": aboutProfile(options, profileShut, (place, payload) => {
       putProfileItemBack(place, payloadText(payload, "undo"), payloadText(payload, "text"));

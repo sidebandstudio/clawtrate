@@ -1,5 +1,6 @@
 // Who saved each item of a memory file and when, beside the hash the file had when the engine last
 // looked. No command or event touches them: the files stay the truth, and these follow them.
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { memoryItems } from "./items.ts";
 import { hashText } from "../bots/files.ts";
@@ -10,8 +11,9 @@ export interface KeptItem {
   source: MemorySource;
   updatedAt: number;
   /**
-   * What names this one item for as long as it lives (#6687): given as a bot's `remember` saves it,
-   * and kept through each edit, Forget and Undo. Kept with the source, so it needs no column.
+   * What names this one item for as long as it lives (#6687): new and random for each item saved,
+   * though another read the same before it, and kept through each edit, Forget and Undo. Kept with the
+   * source, so it needs no column. Undefined only for one from before ids, until it is looked at.
    */
   entryId?: string;
 }
@@ -44,8 +46,9 @@ export interface MemoryRows {
    * Takes in what `file` holds now. An item it held when last looked at keeps who saved it; a new
    * one is `by`'s. On the first look at a file, or with no `by`, a new item is "earlier", at
    * `fileTime`. A file unchanged since the last look changes nothing. With `entryId`, the new item is
-   * the one of that id. An item whose id can't be told any more, as after a line was reworded in the
-   * file itself or while two read the same, loses it, and so does the call that saved it.
+   * the one of that id; any other new item gets one of its own. Once which item one was can't be told,
+   * as after a line was reworded in the file itself or while two read the same, the call that saved it
+   * is no longer known to be of any.
    */
   seen(
     file: string,
@@ -64,6 +67,8 @@ export interface MemoryRows {
   remembered(call: RememberCall): RememberedItem | undefined;
   /** Forgets what the calls in a deleted chat saved, or in every chat of a purged bot. */
   forgetRemembered(botId: string, taskId?: string): void;
+  /** Gives each item of `file` kept from before ids one of its own. */
+  identify(file: string): void;
   /** The key of every file looked at. */
   files(): string[];
   /** A failed removal or the matching deletion event, never just a file with no task. */
@@ -100,11 +105,35 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
     const [identity, hash] = String(row?.hash).split(":");
     return identity && hash ? { identity, hash } : "archive";
   };
-  /** The item is no longer told apart from another, so no call's row is of it any more. */
-  const lose = (entryId: string) => {
-    db.prepare(
-      `DELETE FROM meta WHERE substr(key, 1, ${REMEMBERED.length}) = ? AND instr(value, ?) > 0`,
-    ).run(REMEMBERED, JSON.stringify(entryId));
+  const items = (file: string): Map<string, KeptItem> => {
+    const rows = db
+      .prepare("SELECT text, source_json, updated_at FROM memory_items WHERE file = ?")
+      .all(file);
+    return new Map(
+      rows.map((row) => [
+        String(row.text),
+        { ...readSource(row.source_json), updatedAt: Number(row.updated_at) },
+      ]),
+    );
+  };
+  const setSource = (file: string, text: string, json: string | null) =>
+    db
+      .prepare("UPDATE memory_items SET source_json = ? WHERE file = ? AND text = ?")
+      .run(json, file, text);
+  /** Gives each item kept from before ids one of its own. */
+  const identify = (file: string) => {
+    for (const [text, { source, entryId }] of items(file))
+      if (entryId === undefined) setSource(file, text, sourceJson(source, randomUUID()));
+  };
+  /** These are no longer told apart from others, so no call's row is of one any more. */
+  const lose = (entryIds: ReadonlySet<string>) => {
+    if (entryIds.size === 0) return;
+    const calls = db
+      .prepare(`SELECT key, value FROM meta WHERE substr(key, 1, ${REMEMBERED.length}) = ?`)
+      .all(REMEMBERED);
+    for (const { key, value } of calls)
+      if (entryIds.has((JSON.parse(String(value)) as RememberedItem).entryId))
+        db.prepare("DELETE FROM meta WHERE key = ?").run(String(key));
   };
   return {
     seen(file, content, fileTime, by, notesIdentity) {
@@ -112,47 +141,46 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         const digest = hashText(content);
         const hash = notesIdentity === undefined ? digest : `${notesIdentity}:${digest}`;
         const last = db.prepare("SELECT hash FROM memory_files WHERE file = ?").get(file);
+        identify(file);
         if (last?.hash === hash) return;
         const texts = new Set<string>();
         const twice = new Set<string>();
         for (const { text } of memoryItems(content)) (texts.has(text) ? twice : texts).add(text);
-        const rows = db
-          .prepare("SELECT text, source_json FROM memory_items WHERE file = ?")
-          .all(file);
-        const kept = new Map(rows.map((row) => [String(row.text), readSource(row.source_json)]));
+        const kept = items(file);
         const added = [...texts].filter((text) => !kept.has(text));
-        const drop = db.prepare("DELETE FROM memory_items WHERE file = ? AND text = ?");
-        const plain = db.prepare(
-          "UPDATE memory_items SET source_json = ? WHERE file = ? AND text = ?",
-        );
-        // The new item is the one named only while it is the only new one, and nothing else reads so.
-        const [only, ...others] = added;
-        const named =
-          by?.entryId !== undefined && others.length === 0 && only !== undefined && !twice.has(only)
-            ? by.entryId
-            : undefined;
+        // Whose id nothing can be told by any more, unless it is found below.
         const lost = new Set(by?.entryId === undefined ? [] : [by.entryId]);
+        const drop = db.prepare("DELETE FROM memory_items WHERE file = ? AND text = ?");
+        let taken = false;
         for (const [text, { source, entryId }] of kept) {
           if (!texts.has(text)) {
             drop.run(file, text);
             // One of the new items can be this one, reworded in the file itself.
             if (entryId !== undefined && added.length > 0) lost.add(entryId);
-          } else if (entryId !== undefined) {
-            if (twice.has(text)) {
-              plain.run(sourceJson(source), file, text);
-              lost.add(entryId);
-            } else lost.delete(entryId);
+          } else if (twice.has(text)) {
+            // Two share this row, so its id is good for this version of the file alone.
+            setSource(file, text, sourceJson(source, randomUUID()));
+            if (entryId !== undefined) lost.add(entryId);
+          } else if (entryId === by?.entryId) {
+            taken = true;
           }
         }
-        if (named !== undefined) lost.delete(named);
-        for (const entryId of lost) lose(entryId);
+        // The new item is the one named only while it is the only new one, and no other is it.
+        const [only, ...others] = added;
+        const named =
+          !taken && others.length === 0 && only !== undefined && !twice.has(only)
+            ? by?.entryId
+            : undefined;
+        for (const found of [named, taken ? by?.entryId : undefined])
+          if (found !== undefined) lost.delete(found);
+        lose(lost);
         const { source, at } =
           last !== undefined && by !== undefined ? by : { source: EARLIER, at: fileTime };
-        const json = sourceJson(source, named);
         const add = db.prepare(
           "INSERT INTO memory_items (file, text, source_json, updated_at) VALUES (?, ?, ?, ?)",
         );
-        for (const text of added) add.run(file, text, json, Math.floor(at));
+        for (const text of added)
+          add.run(file, text, sourceJson(source, named ?? randomUUID()), Math.floor(at));
         db.prepare(
           `INSERT INTO memory_files (file, hash) VALUES (?, ?)
            ON CONFLICT (file) DO UPDATE SET hash = excluded.hash`,
@@ -167,17 +195,8 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         "UPDATE memory_items SET source_json = ?, updated_at = ? WHERE file = ? AND text = ?",
       ).run(sourceJson(source, readSource(row?.source_json).entryId), Math.floor(at), file, text);
     },
-    kept(file) {
-      const rows = db
-        .prepare("SELECT text, source_json, updated_at FROM memory_items WHERE file = ?")
-        .all(file);
-      return new Map(
-        rows.map((row) => [
-          String(row.text),
-          { ...readSource(row.source_json), updatedAt: Number(row.updated_at) },
-        ]),
-      );
-    },
+    kept: items,
+    identify: (file) => transaction(db, () => identify(file)),
     keepRemembered(call, { entryId, file, words }) {
       writeMeta(db, rememberedKey(call), JSON.stringify({ entryId, file, words }));
     },

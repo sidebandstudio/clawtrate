@@ -209,7 +209,14 @@ type Open =
 /** A Remove card keeps the file or the memory as it was listed when the card opened. */
 type Confirm =
   | { kind: "file"; name: string; addedAt: number; missing: boolean }
-  | { kind: "memory"; row: string; id: string; revision: string | undefined; from: ReferenceOrigin }
+  | {
+      kind: "memory";
+      row: string;
+      id: string;
+      revision: string | undefined;
+      entryId: string | undefined;
+      from: ReferenceOrigin;
+    }
   | { kind: "steps"; name: string };
 
 /** Whether the file listed now is the one a Remove card was opened for. */
@@ -539,7 +546,7 @@ export function KnowledgePage({
           setOpen(null);
         }
       } else if (what.kind === "memory") {
-        const { id, revision } = what;
+        const { id, revision, entryId } = what;
         await (revision === undefined
           ? bridge.invoke({
               type: "changeMemoryItem",
@@ -553,6 +560,7 @@ export function KnowledgePage({
               botId,
               id,
               revision,
+              ...(entryId === undefined ? {} : { entryId }),
               stamp: await stamp(),
             }));
       } else {
@@ -1072,6 +1080,7 @@ export function KnowledgePage({
                             row: key,
                             id: each.id,
                             revision: each.revision,
+                            entryId: each.entryId,
                             from: each.from,
                           })
                         }

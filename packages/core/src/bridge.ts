@@ -865,6 +865,8 @@ export type BridgeCommand =
       botId: string | null;
       id: string;
       revision: string;
+      /** The item's lasting id, which the engine holds it to (#6687); missing from an older one. */
+      entryId?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: that source changed, only while its file is as it was listed. */
@@ -873,6 +875,8 @@ export type BridgeCommand =
       botId: string | null;
       id: string;
       revision: string;
+      /** The item's lasting id, which the engine holds it to (#6687); missing from an older one. */
+      entryId?: string;
       text: string;
       stamp: GatewayStamp;
     }
@@ -882,6 +886,8 @@ export type BridgeCommand =
       botId: string | null;
       id: string;
       revision: string;
+      /** The item's lasting id, which the engine holds it to (#6687); missing from an older one. */
+      entryId?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: its Undo, with what the removal answered. Refused when the file changed since. */
@@ -6179,6 +6185,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId === null ? null : botId(command.botId),
         id: id(command.id, "memory id"),
         revision: id(command.revision, "memory revision"),
+        ...(command.entryId === undefined ? {} : { entryId: id(command.entryId, "memory entry") }),
         stamp: gatewayStampOf(command.stamp),
       };
       if (command.type !== "editMemoryItemSource") return { type: command.type, ...about };

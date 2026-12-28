@@ -78,6 +78,7 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
     return found[0]!;
   };
   const sent: string[] = [];
+  const requests: BridgeCommand[] = [];
   /** Answers in place of the engine: an engine from before, or one a command never reaches. */
   let refuse: (command: BridgeCommand) => string | undefined = () => undefined;
   const real = bridgeFor(me);
@@ -85,6 +86,7 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
     ...real,
     invoke: async (command: BridgeCommand) => {
       sent.push(command.type);
+      requests.push(command);
       const reason = refuse(command);
       if (reason !== undefined) throw new Error(reason);
       return real.invoke(command);
@@ -176,6 +178,9 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
       },
       leave,
       tick,
+      /** Presses Forget on the Memory page's row `n`. */
+      forget: async (n: number) => press(await shown(() => buttons(page(), "Forget")[n])),
+      says: (text: string) => shown(() => words(page()).includes(text)),
       /** What the Memory page lists, once it lists `count`. */
       panel: (count: number) =>
         shown(() => {
@@ -191,6 +196,7 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
     botId,
     key,
     sent,
+    requests,
     draw,
     items,
     entry,
@@ -298,7 +304,7 @@ describe("#6687: a Remembered row is of the one entry its call saved", () => {
     await e.add("bot", AMBER);
     await chat.row(0).open(false);
     await chat.row(0).open();
-    await chat.row(0).shows("It's been removed from memory since.");
+    await chat.row(0).shows("This was already removed.");
     for (const name of ["Forget", "Edit", "Undo", "Open Memory"])
       expect(chat.row(0).has(name)).toBe(false);
     expect(e.file()).toContain(AMBER);
@@ -325,7 +331,8 @@ describe("#6687: a Remembered row is of the one entry its call saved", () => {
     await chat.row(0).open();
     await chat.row(0).press("Edit");
     asked.push((await e.entry(AMBER, "bot")).entryId, (await e.entry(AMBER, "personal")).entryId);
-    expect(asked).toEqual([expect.any(String), undefined]);
+    expect(asked).toEqual([expect.any(String), expect.any(String)]);
+    expect(asked[0]).not.toBe(asked[1]);
     const page = await e.draw({ asked: asked[0]! });
     expect(await page.editing()).toBe(AMBER);
     await page.typeAndSave(BLUE);
@@ -355,6 +362,97 @@ describe("#6687: a Remembered row is of the one entry its call saved", () => {
     await chat.row(0).offers("Copy");
     expect(e.file()).toBe("- Another.\n");
     await chat.row(0).press("Dismiss");
-    await chat.row(0).shows("It's been removed from memory since.");
+    await chat.row(0).shows("This was already removed.");
+  });
+
+  it.each(["bot", "personal"] as const)(
+    "#6687: a row left open spares the same words a person saved in the entry's place, in %s",
+    async (scope) => {
+      const e = await setUp([saves("amber", AMBER, scope)]);
+      const chat = await e.draw({ panel: false });
+      const row = chat.row(0);
+      await row.open();
+      await row.offers("Forget");
+      const original = await e.entry(AMBER, scope);
+      // From another window: this one hears nothing of it.
+      await e.remove(AMBER, scope);
+      await e.add(scope, AMBER);
+      const replacement = await e.entry(AMBER, scope);
+      expect(replacement.source.by).toBe("person");
+      expect(replacement.entryId).not.toBe(original.entryId);
+      await row.press("Forget");
+      await row.shows("This was already removed.");
+      for (const name of ["Forget", "Edit", "Undo"]) expect(row.has(name)).toBe(false);
+      expect((await e.items()).filter((each) => each.scope === scope)).toEqual([replacement]);
+    },
+  );
+
+  it.each(["bot", "personal"] as const)(
+    "#6687: an editor left open spares the same words saved in the entry's place, and keeps the draft, in %s",
+    async (scope) => {
+      const e = await setUp([saves("amber", AMBER, scope)]);
+      const { entryId } = await e.entry(AMBER, scope);
+      const page = await e.draw({ asked: entryId! });
+      expect(await page.editing()).toBe(AMBER);
+      await e.remove(AMBER, scope);
+      await e.add(scope, AMBER);
+      const replacement = await e.entry(AMBER, scope);
+      await page.typeAndSave(BLUE);
+      await page.panel(1);
+      expect(await page.editing()).toBe(BLUE);
+      expect(await e.entry(AMBER, scope)).toEqual(replacement);
+    },
+  );
+
+  it("#6687: Memory's own Forget, left open, spares the same words saved in the entry's place", async () => {
+    const e = await setUp([]);
+    await e.add("bot", AMBER);
+    const page = await e.draw();
+    await page.panel(1);
+    await e.remove(AMBER);
+    await e.add("bot", AMBER);
+    await page.forget(0);
+    await page.says("That memory changed since it was listed.");
+    expect(e.file()).toBe(`- ${AMBER}\n`);
+    // Listed again, the one there now is forgotten.
+    await page.forget(0);
+    expect(await page.panel(0)).toEqual([]);
+  });
+
+  it("#6687: a row left open while its entry was edited elsewhere forgets nothing, then shows what it reads", async () => {
+    const e = await setUp([saves("amber", AMBER)]);
+    const chat = await e.draw({ panel: false });
+    await chat.row(0).open();
+    await chat.row(0).offers("Forget");
+    await e.edit(AMBER, BLUE);
+    await chat.row(0).press("Forget");
+    await chat.row(0).shows(`It now says “${BLUE}”.`);
+    expect(e.file()).toBe(`- ${BLUE}\n`);
+    await chat.row(0).press("Forget");
+    await chat.row(0).offers("Undo");
+    expect(e.file()).toBe("");
+  });
+
+  it("#6687: Forget and Edit name the entry by its own id, and of two pressed at once one is refused", async () => {
+    const e = await setUp([saves("amber", AMBER)]);
+    const { id, revision, entryId } = await e.entry(AMBER);
+    const about = { botId: e.botId, id, revision: revision!, stamp: stamp(e.me.client) };
+    await expect(
+      e.me.apply({ type: "removeMemoryItem", ...about, entryId: "another" }),
+    ).rejects.toThrow("changed since it was listed");
+    expect(e.file()).toBe(`- ${AMBER}\n`);
+    const both = await Promise.allSettled([
+      e.me.apply({ type: "removeMemoryItem", ...about, entryId: entryId! }),
+      e.me.apply({ type: "editMemoryItemSource", ...about, entryId: entryId!, text: BLUE }),
+    ]);
+    expect(both.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+    expect(e.file()).toBe("");
+    const f = await setUp([saves("amber", AMBER)]);
+    const chat = await f.draw({ panel: false });
+    await chat.row(0).open();
+    await chat.row(0).press("Forget");
+    await chat.row(0).offers("Undo");
+    const own = f.requests.filter(({ type }) => type === "removeMemoryItem");
+    expect(own).toEqual([expect.objectContaining({ entryId: expect.any(String) })]);
   });
 });

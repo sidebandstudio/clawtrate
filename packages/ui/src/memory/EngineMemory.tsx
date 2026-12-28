@@ -57,6 +57,8 @@ const canSave = (draft: Draft) =>
 
 /** Whether both are one item in one version of its file. */
 const sameItem = (a: MemoryEntry, b: MemoryEntry) => a.id === b.id && a.revision === b.revision;
+/** The item's lasting id, which a change of it is held to, where the engine gives one (#6687). */
+const own = ({ entryId }: MemoryEntry) => (entryId === undefined ? {} : { entryId });
 /** Two items that read the same share an id. */
 const keyOf = (item: MemoryEntry) => item.revision ?? item.id;
 
@@ -285,8 +287,7 @@ export function useMemoryItems({
       const { text } = await bridge.invoke({
         type: "readMemoryItemSource",
         botId,
-        id,
-        revision,
+        ...{ id, revision, ...own(item) },
         stamp: gatewayStamp(connection),
       });
       if (asked.current !== mine) return;
@@ -314,7 +315,15 @@ export function useMemoryItems({
       const { id, revision } = item;
       if (revision === undefined) throw new Error(engineTooOld(connection));
       const stamp = gatewayStamp(connection);
-      await bridge.invoke({ type: "editMemoryItemSource", botId, id, revision, text, stamp });
+      await bridge.invoke({
+        type: "editMemoryItemSource",
+        botId,
+        id,
+        revision,
+        ...own(item),
+        text,
+        stamp,
+      });
     }, "Memory saved");
     if (done) close();
     else editor.current?.focus();
@@ -327,7 +336,14 @@ export function useMemoryItems({
     let cut: MemoryCut | undefined;
     const done = await write(async () => {
       if (revision !== undefined) {
-        cut = await bridge.invoke({ type: "removeMemoryItem", botId, id, revision, stamp });
+        cut = await bridge.invoke({
+          type: "removeMemoryItem",
+          botId,
+          id,
+          revision,
+          ...own(item),
+          stamp,
+        });
         return;
       }
       // An engine from before goes by the id alone, and Undo there adds the words again.

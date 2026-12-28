@@ -9,8 +9,10 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
 import {
   addItem,
+  changeItem,
   editItem,
   forget,
+  itemSource,
   keepRemembered,
   listMemory,
   placeChange,
@@ -23,6 +25,7 @@ import {
   revert,
   seeMemory,
   watchMemory,
+  type Listed,
   type MemoryPlace,
 } from "../src/memory/index.ts";
 import type { MemoryScope, MemorySource } from "../src/wire/frames.ts";
@@ -95,12 +98,12 @@ function setUp() {
     now: () => ++at,
     of: (row: string, from: MemoryPlace = place()) => rememberedEntry(from, id, TURN, row),
     edit: (from: string, to: string, scope?: MemoryScope) => {
-      const { id: item_, revision } = item(from, scope);
-      return editItem(place(), id, item_, to, ++at, revision);
+      const { id: item_, ...listed } = item(from, scope);
+      return editItem(place(), id, item_, to, ++at, listed as Listed);
     },
     remove: (text: string) => {
-      const { id: item_, revision } = item(text);
-      return removeItem(place(), id, item_, revision!, ++at);
+      const { id: item_, ...listed } = item(text);
+      return removeItem(place(), id, item_, listed as Listed, ++at);
     },
     restart: () => {
       record.close();
@@ -232,5 +235,79 @@ describe("#6687: the item one call of remember saved", () => {
     expect(existsSync(e.file)).toBe(true);
     seeMemory(e.place(), e.id);
     expect(e.item(BLUE)).toBeDefined();
+  });
+
+  it.each(["bot", "personal"] as const)(
+    "#6687: words saved again in an item's place are another item, which no request for the first one changes, in %s",
+    (scope) => {
+      const e = setUp();
+      e.saves("amber", AMBER, scope);
+      const first = e.item(AMBER);
+      const listed = { revision: first.revision!, entryId: first.entryId };
+      e.remove(AMBER);
+      addItem(e.place(), e.id, scope, AMBER, undefined, e.now());
+      const second = e.item(AMBER);
+      expect(second).toMatchObject({ text: AMBER, source: { by: "person" } });
+      expect(second.entryId).not.toBe(first.entryId);
+      const { id } = first;
+      const changed = "that memory changed since it was listed";
+      // With its id, with the version alone as an app from before sends, and with neither.
+      for (const as of [listed, { revision: listed.revision }]) {
+        expect(() => removeItem(e.place(), e.id, id, as, e.now())).toThrow(changed);
+        expect(() => editItem(e.place(), e.id, id, BLUE, e.now(), as)).toThrow(changed);
+        expect(() => itemSource(e.place(), e.id, id, as)).toThrow(changed);
+      }
+      for (const text of [null, BLUE])
+        expect(() => changeItem(e.place(), e.id, id, text, e.now())).toThrow(changed);
+      // Nor by the first one's id beside the second one's version.
+      const mixed = { revision: second.revision!, entryId: first.entryId };
+      expect(() => removeItem(e.place(), e.id, second.id, mixed, e.now())).toThrow(changed);
+      expect(e.item(AMBER)).toEqual(second);
+      e.remove(AMBER);
+      expect(e.item(AMBER)).toBeUndefined();
+    },
+  );
+
+  it("#6687: an item from before ids gets one as it is listed, and keeps it", () => {
+    const e = setUp();
+    writeFileSync(e.file, `- ${AMBER}\n`);
+    e.item(AMBER);
+    e.sql("UPDATE memory_items SET source_json = NULL");
+    const listed = e.item(AMBER);
+    expect(listed).toMatchObject({ entryId: expect.any(String), source: { by: "earlier" } });
+    expect(e.item(AMBER)).toEqual(listed);
+    e.restart();
+    expect(e.item(AMBER)).toEqual(listed);
+    e.edit(AMBER, BLUE);
+    expect(e.item(BLUE).entryId).toBe(listed.entryId);
+  });
+
+  it("#6687: the bot's tools leave what somebody else saved since its turn began, and change what it was given or saved itself", () => {
+    const e = setUp();
+    watchMemory(e.place(), () => 1);
+    writeFileSync(e.file, `- ${AMBER}\n- Given.\n`);
+    const bot = (text: string, to?: string) =>
+      to === undefined
+        ? forget(e.place(), e.id, e.taskId, "bot", text, e.source, e.now())
+        : replace(e.place(), e.id, e.taskId, "bot", text, to, e.source, e.now());
+    // As a turn begins.
+    seeMemory(e.place(), e.id, e.taskId);
+    e.remove(AMBER);
+    addItem(e.place(), e.id, "bot", AMBER, undefined, e.now());
+    const file = e.read();
+    expect(() => bot(AMBER)).toThrow("saved by someone else after this run began");
+    expect(() => bot(AMBER, BLUE)).toThrow("saved by someone else after this run began");
+    expect(e.read()).toBe(file);
+    expect(existsSync(join(e.file, "..", "archive", "memory.md"))).toBe(false);
+    // What it was given, though the person edited it there and back, and what it saved itself.
+    e.edit("Given.", "Given, edited.");
+    e.edit("Given, edited.", "Given.");
+    expect(bot("Given.", "Given, corrected.")).toMatchObject({ text: "Given, corrected." });
+    expect(bot("Given, corrected.")).toMatchObject({ text: "Given, corrected." });
+    e.saves("own", BLUE);
+    expect(bot(BLUE)).toMatchObject({ text: BLUE });
+    // Its next turn is given the one there now.
+    seeMemory(e.place(), e.id, e.taskId);
+    expect(bot(AMBER)).toMatchObject({ text: AMBER });
   });
 });
