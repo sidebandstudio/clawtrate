@@ -1140,7 +1140,7 @@ export function Composer({
       const home = homeToWrite();
       writeWords(home, next, how);
       if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
-      else if (appId && readDraftApp(home) === null)
+      else if ((appId || how.message) && readDraftApp(home) === null)
         writeDraftApp(home, how.message ? "" : (restoredApp ?? besideApp ?? ""));
       storeDraftAnswers(home);
       draftWritten(home);
