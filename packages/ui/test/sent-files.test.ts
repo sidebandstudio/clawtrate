@@ -163,3 +163,44 @@ describe("F-557: each state of a picture you sent", () => {
     for (const line of Object.values(SENT_PICTURE_LINES)) expect(decode(html)).not.toContain(line);
   });
 });
+
+it("#6484: outgoing and recorded files keep their draft sizes and number only names repeated in this message", () => {
+  const map = { ...notes, fileName: "map.txt", sizeBytes: 15 };
+  const files = [
+    { ...notes, fileName: "empty.txt", sizeBytes: 0 },
+    map,
+    { ...notes, fileName: "one.txt", sizeBytes: 1 },
+    { ...notes, fileName: "edge.txt", sizeBytes: 1023 },
+    map,
+    { ...notes, fileName: "full.txt", sizeBytes: 1024 },
+    { ...notes, sizeBytes: null },
+  ];
+  const details = (items: SentAttachment[], key: string) =>
+    [...render(items, key).html.matchAll(/class="sent-file-size">([^<]*)</g)].map((m) => m[1]);
+  for (const key of ["outgoing", "m1:user"]) {
+    expect(details(files, key)).toEqual([
+      "0 B",
+      "1 of 2 · 15 B",
+      "1 B",
+      "1023 B",
+      "2 of 2 · 15 B",
+      "1 KB",
+      "",
+    ]);
+    expect(details([map], key)).toEqual(["15 B"]);
+  }
+});
+
+it("#6484: a picture that cannot load keeps its place without inventing a missing size", () => {
+  const { html, kinds } = render(
+    [
+      { ...shot, sizeBytes: null },
+      { ...shot, sizeBytes: 42 },
+    ],
+    null,
+  );
+  expect(kinds).toEqual(["sent-picture:cannot-load", "sent-picture:cannot-load"]);
+  expect(html).toContain(">1 of 2<");
+  expect(html).toContain(">2 of 2 · 42 B<");
+  expect(html).not.toContain("0 B");
+});

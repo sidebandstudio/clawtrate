@@ -1,10 +1,5 @@
-// One app open on a device, for the desktop and the iPhone alike: the host's side of the page's
-// `app` (packages/engine/pages/worker.js). It holds the app's records as the engine has them,
-// follows their changes, and carries what the page writes to the engine. A page never says which
-// app it is, and nothing here lets it ask for anything else.
-//
-// A write keeps its id through a disconnect or restart. Only the person retries a refusal.
-// The page's promise waits so a form keeps what was typed until its entry is in or let go.
+// One app open on a device. Frames can address only this app. A write keeps its id through
+// disconnects and its promise waits for confirmation so a form keeps what was typed.
 import {
   APP_TEXT_MAX_CHARS,
   MAX_APP_OPS,
@@ -24,28 +19,23 @@ import { randomId } from "./bytes.ts";
 import { asRecord } from "./mapping.ts";
 import type { ClawtrateState } from "./types.ts";
 
-/** What a write sets: some of the records, or all a page that became an app keeps. */
 export type AppWriteChange = { ops: AppOp[] } | { values: PageValues };
 
-/** The session's way to the engine, each one bridge command. */
 export interface AppLink {
   records(after?: string): Promise<AppRecordsPage>;
   changes(after: number): Promise<AppChangesRead>;
   write(writeId: string, change: AppWriteChange): Promise<AppWriteOutcome>;
 }
 
-/** A record as a page reads it, its values beside these once it is there. */
 export interface PageRecord {
   id: string;
   collection: string;
   values: AppValues;
   createdAt: number;
   updatedAt: number;
-  /** Who changed it last. */
   by: { kind: "person" | "bot"; name: string; you?: true };
 }
 
-/** What the host tells an app's page. The frame passes on these and nothing else. */
 export type AppToPage =
   | { appConnected: boolean }
   /** `reset`: those it had are gone. `loading`: more come. */
@@ -53,9 +43,7 @@ export type AppToPage =
   /** The write `n` is in, with the ids of what it added, or never will be. */
   | { appReply: { n: number; ids: string[] } | { n: number; error: string } };
 
-/** One frame of the app. */
 export interface AppFrame {
-  /** What the frame said, unchecked. */
   receive(said: { appWrite?: unknown; kept?: unknown }): void;
   /** The frame is gone, or starts again: nothing more is told to it. What it wrote goes on. */
   close(): void;
@@ -67,44 +55,35 @@ export interface AppSessionState {
   connected: boolean;
   /** Restart a saved page with values() when a discard changes this number. */
   valuesVersion: number;
-  /** Entries waiting for a connection or for the person. */
   unsaved: number;
-  /** What the engine said of the first of them, when it refused it. */
   why: string | null;
 }
 
 export interface AppSession {
   readonly state: AppSessionState;
   subscribe(listener: () => void): () => void;
-  /** What the host knows now: whether its engine is there, and the app's newest change. */
   follow(state: ClawtrateState): void;
   open(send: (message: AppToPage) => void): AppFrame;
-  /** What the page starts with, of an app that was a page. */
   values(): PageValues;
-  /** Sends what is held again, and reads the records again when they didn't load. */
   retry(): void;
-  /** Lets go of what is held. */
   discard(): void;
   close(): void;
 }
 
 export interface AppSessionOptions {
   appId: string;
-  /** The engine it is on. */
   gatewayId: string;
   link: AppLink;
-  /** `AppDetail.values`, of an app that was a page. */
   values?: PageValues;
-  /**
-   * Runs on a copy: the records are read once, and nothing written leaves this session. They have
-   * the fields of these, the version's own (`AppSource.collections`).
-   */
+  /** A trial runs on a local copy with this version’s fields. */
   trial?: AppCollection[];
-  /** Where writes that aren't in outlast the host, private to this device and this person. */
-  store?: { read(): string | null; write(kept: string | null): void };
+  store?: {
+    read(): string | null;
+    write(kept: string | null): void;
+    current?(id: string): boolean | { refused: string };
+  };
 }
 
-/** The most writes held or on their way at once. */
 export const MAX_APP_WRITES = 100;
 /** A page that writes more often than this is stuck in a loop: a person can't. */
 const MOST_WRITES = 200;
@@ -123,9 +102,9 @@ interface Write {
   change: AppWriteChange;
   /** Storage can return separate entries in any order. */
   order: number;
-  stands: "queued" | "going" | "held";
+  stands: "queued" | "going" | "held" | "blocked";
+  seen: string | undefined;
   again: boolean;
-  /** Why the engine took none of it. It goes again as a new write, on the records as they are then. */
   refused: string | null;
   reply(error?: string): void;
 }
@@ -157,14 +136,20 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let closed = false;
   let loaded = false;
   let failed = false;
-  let confirming: { write: Write; before: Map<string, AppRecord> } | undefined;
-  /** The change the records are as of, and the newest the host was told of. */
+  let asked = false;
+  let reading = false;
+  let start: string | undefined;
+  let reload = true;
+  let active:
+    | { write: Write; before: Map<string, AppRecord>; missing: Set<string>; taken: boolean }
+    | undefined;
   let changed = 0;
   let newest = -1;
+  const held = ({ stands }: Write) => stands === "held" || stands === "blocked";
   let state = stateNow();
 
-  function waiting({ stands }: Write) {
-    return stands === "held" || (!connected && stands === "queued");
+  function waiting(write: Write) {
+    return held(write) || (write.stands === "queued" && (!connected || failed || reading || asked));
   }
   function stateNow(): AppSessionState {
     const pending = writes.filter(waiting);
@@ -173,7 +158,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       connected,
       valuesVersion,
       unsaved: pending.length,
-      why: pending.find(({ refused }) => refused !== null)?.refused ?? null,
+      why: failed
+        ? "The records didn’t load"
+        : (pending.find(({ refused }) => refused !== null)?.refused ?? null),
     };
   }
   const keep = (record: AppRecord): PageRecord => {
@@ -182,6 +169,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const unset = fields.map(({ key, default: value }) => [key, value ?? null]);
       record = { ...record, values: { ...Object.fromEntries(unset), ...record.values } };
     }
+    active?.missing.delete(record.id);
     records.set(record.id, record);
     return shown(record);
   };
@@ -196,9 +184,17 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   };
   const keepWrites = () => {
     if (closed) return;
-    const kept = writes
-      .filter((each) => each !== confirming?.write)
-      .map(({ id, order, change, refused }) => ({ id, order, change, refused }));
+    const blocked = new Set<string>();
+    const kept = [];
+    for (const write of writes) {
+      if (active?.taken && write === active.write) continue;
+      const { id, order, change, refused, seen } = write;
+      const keys = "ops" in change ? change.ops.map((op) => op.id) : [""];
+      if (write.stands === "queued" || write.stands === "blocked")
+        write.stands = keys.some((key) => blocked.has(key)) ? "blocked" : "queued";
+      if (held(write)) for (const key of keys) blocked.add(key);
+      kept.push({ id, order, change, refused, seen });
+    }
     store?.write(kept.length > 0 ? JSON.stringify(kept) : null);
     tell();
   };
@@ -207,83 +203,68 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     records.clear();
     send({ appRecords: { reset: true, changed: [], removed: [], loading: true } });
     let after: string | undefined;
-    let first = true;
     do {
       const page = await link.records(after);
       if (closed) return;
       // A record changed between two parts is told again by the changes since the first.
-      if (first) changed = page.changed;
-      first = false;
+      if (after === undefined) changed = page.changed;
       after = page.next ?? undefined;
       send({ appRecords: { changed: page.records.map(keep), removed: [], loading: true } });
     } while (after !== undefined);
   }
 
-  let asked = false;
-  let reading: Promise<void> | null = null;
-  /** Reads what changed. Resolves once everything the engine had when this was called is here. */
-  function read(): Promise<void> {
-    asked = true;
-    return (reading ??= readAll());
+  // A restored engine can have the same change and revision numbers for different records.
+  function snapshot(change: AppWriteChange) {
+    if ("values" in change) return;
+    const prior = change.ops.filter((op) => op.op !== "add");
+    return prior.length ? JSON.stringify(prior.map(({ id }) => records.get(id))) : undefined;
   }
-  async function readAll(): Promise<void> {
-    // Never over before `reading` is set, or it would never be read again.
-    await null;
-    try {
-      while (asked && connected && !closed && !(trial && loaded)) {
-        asked = false;
-        let reset = false;
-        if (!loaded) await load();
-        for (let before = -1; !closed && (before < 0 || (changed < newest && changed > before));) {
-          before = changed;
-          const news = await link.changes(changed);
-          if (closed) return;
-          if (news.reset) {
-            if (reset) throw new Error("The records can't be followed.");
-            reset = true;
-            loaded = false;
-            await load();
-            before = -1;
-            continue;
-          }
-          for (const id of news.removed) records.delete(id);
-          const changedNow = news.records.map(keep);
-          changed = Math.max(changed, news.changed);
-          if (news.records.length + news.removed.length > 0)
-            send({
-              appRecords: {
-                ...{ changed: changedNow, removed: news.removed },
-                ...(!loaded && { loading: true }),
-              },
-            });
-        }
-        if (closed) return;
-        if (!loaded) send({ appRecords: { changed: [], removed: [] } });
-        loaded = true;
-        failed = false;
+
+  async function refresh() {
+    let reset = false;
+    do {
+      if (reload) loaded = false;
+      reload = false;
+      if (!loaded) await load();
+      if (closed) return;
+      const news = await link.changes(changed);
+      if (closed) return;
+      if (news.reset) {
+        if (reset) throw new Error("The records can't be followed.");
+        reset = reload = true;
+        continue;
       }
-      if (confirming && connected && loaded && !closed) {
-        const { write, before } = confirming;
-        if ("ops" in write.change) {
-          const { ops } = write.change;
-          if (ops.some((op) => op.op === "add" && !records.has(op.id))) {
-            failed = true;
-            return;
-          }
-          for (const op of ops) {
-            if (op.op === "update") advanceRemoves(before.get(op.id), op.set);
-          }
-        }
-        confirming = undefined;
-        settle(write);
+      for (const id of news.removed) {
+        active?.missing.delete(id);
+        records.delete(id);
       }
-    } catch {
-      // A read the connection's end cut off is asked again on the next one.
-      failed = connected;
-    } finally {
-      reading = null;
-      tell();
-      if (connected && loaded && !failed) void sendAll();
+      if (news.records.length || news.removed.length)
+        send({
+          appRecords: {
+            changed: news.records.map(keep),
+            removed: news.removed,
+            ...(!loaded && { loading: true }),
+          },
+        });
+      if (news.changed <= changed) break;
+      changed = news.changed;
+    } while (reload || changed < newest || (loaded && active?.taken && active.missing.size));
+    // The removal of an accepted entry can predate the cursor after a restart.
+    if (loaded && active?.taken && active.missing.size) {
+      reload = asked = true;
+      return;
+    }
+    if (!loaded) {
+      for (const write of writes) {
+        if (write !== active?.write && !current(write)) continue;
+        if (!held(write) && !landed(write) && snapshot(write.change) !== write.seen) {
+          if (write !== active?.write) write.stands = "held";
+          write.refused = "An entry changed. Check it before trying again.";
+        }
+      }
+      loaded = true;
+      send({ appRecords: { changed: [], removed: [] } });
+      keepWrites();
     }
   }
 
@@ -292,9 +273,25 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     "ops" in change && change.ops.some(({ op, id }) => op === "add" && records.has(id));
   const settle = (write: Write, error?: string) => {
     writes = writes.filter((each) => each !== write);
+    if (error && "values" in write.change && values === write.change.values) {
+      values = savedValues;
+      valuesVersion++;
+    }
     keepWrites();
     write.reply(error);
   };
+
+  function current(write: Write) {
+    const stored = store?.current?.(write.id) ?? true;
+    if (stored === true) return true;
+    if (stored === false) settle(write, DISCARDED);
+    else {
+      write.stands = "held";
+      write.refused = stored.refused;
+      keepWrites();
+    }
+    return false;
+  }
 
   // Only the exact edit this session made can carry a queued removal forward. A no-op
   // has no revision of its own, and the page may already have seen the edit before its reply.
@@ -315,21 +312,45 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     }
   }
 
-  let sending = false;
-  /** One at a time, in the order they were made: one can stand on what the one before it set. */
-  async function sendAll(): Promise<void> {
-    if (sending || confirming) return;
-    sending = true;
-    while (!confirming) {
+  // Incoming changes can be read while a reply is outstanding. Only one write can be going.
+  async function drain() {
+    while (connected && !reading && !failed) {
+      if (asked) {
+        asked = false;
+        reading = true;
+        tell();
+        try {
+          await refresh();
+        } catch {
+          failed = connected && !asked;
+        }
+        reading = false;
+        tell();
+        continue;
+      }
+      if (active) {
+        if (!active.taken) return;
+        const { write, before } = active;
+        if ("ops" in write.change)
+          for (const op of write.change.ops)
+            if (op.op === "update") advanceRemoves(before.get(op.id), op.set);
+        active = undefined;
+        settle(write);
+        continue;
+      }
       const write = writes.find(({ stands }) => stands === "queued");
-      if (write === undefined || !connected) break;
+      if (!write) return;
+      if (!current(write)) continue;
       write.stands = "going";
-      tell();
       const before = new Map<string, AppRecord>();
+      const missing = new Set<string>();
+      active = { write, before, missing, taken: false };
+      tell();
       if ("ops" in write.change)
         for (const op of write.change.ops) {
           const record = records.get(op.id);
           if (op.op === "update" && record) before.set(op.id, record);
+          if (op.op === "add" && !record) missing.add(op.id);
         }
       const said: AppWriteOutcome = landed(write)
         ? { outcome: "taken" }
@@ -340,16 +361,19 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       if (said.outcome === "taken") {
         if ("ops" in write.change) {
           // A failed refresh retries the read alone. The page still awaits its record.
-          confirming = { write, before };
+          active.taken = true;
           keepWrites();
-          await read();
+          asked = true;
         } else {
+          active = undefined;
           savedValues = write.change.values;
           settle(write);
         }
         continue;
       }
-      if (
+      active = undefined;
+      if (write.refused !== null) write.stands = "held";
+      else if (
         (said.outcome === "unknown" && !write.again) ||
         (said.outcome === "unsent" && !connected)
       ) {
@@ -368,7 +392,6 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       }
       keepWrites();
     }
-    sending = false;
   }
 
   function write(change: AppWriteChange, reply: Write["reply"]): void {
@@ -379,19 +402,16 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     if (writes.length >= MAX_APP_WRITES) return reply(TOO_MANY);
     const order = Math.max(Date.now(), (writes.at(-1)?.order ?? 0) + 1);
     writes.push({
-      id: randomId(),
-      order,
-      change,
+      ...{ id: randomId(), order, change, seen: snapshot(change) },
       stands: "queued",
       again: false,
       refused: null,
       reply,
     });
     keepWrites();
-    void sendAll();
+    void drain();
   }
 
-  /** A trial's own copy: as the engine would have it, with no engine. */
   function tryHere(ops: readonly AppOp[]): void {
     const now = Date.now();
     const you = { kind: "person", you: true } as const;
@@ -409,51 +429,34 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         op.op === "add"
           ? { ...op, revision: 1, createdAt: now, createdBy: you, ...by }
           : { ...was!, values: { ...was!.values, ...op.set }, revision: was!.revision + 1, ...by };
+      if (op.op === "add") {
+        const fields = trial?.find(({ key }) => key === op.collection)?.fields;
+        for (const { key, type, required } of fields ?? [])
+          if (record.values[key] === "" && !required && (type === "number" || type === "date"))
+            delete record.values[key];
+      }
       news.push(keep(record));
     }
     send({ appRecords: { changed: news, removed } });
   }
 
-  /**
-   * A page's change as the engine takes it, on the record as this device's writes on their way
-   * leave it: two quick changes of one field don't refuse each other. Null when it is gone.
-   */
-  function onRecord(op: Exclude<PageOp, { op: "add" }>): AppOp | null {
+  // Include earlier changes so two quick edits of a field don't refuse each other.
+  function onRecord(op: Exclude<PageOp, { op: "add" }>, until?: Write): AppOp | null {
     const { id } = op;
     const record = records.get(id);
-    if (record === undefined) return null;
+    if (!record) return null;
     if (op.op === "remove") return { op: "remove", id, revision: record.revision };
-    const before = writes.flatMap(({ stands, change }) =>
-      (stands === "queued" || stands === "going") && "ops" in change
-        ? change.ops.filter((each) => each.id === id && each.op === "update")
-        : [],
-    ) as Extract<AppOp, { op: "update" }>[];
-    const values: AppValues = Object.assign({}, record.values, ...before.map(({ set }) => set));
+    const values = { ...record.values };
+    for (const write of writes) {
+      if (write === until) break;
+      if ("ops" in write.change)
+        for (const each of write.change.ops)
+          if (each.id === id && each.op === "update") Object.assign(values, each.set);
+    }
     return { op: "update", id, set: op.set, was: wasOf(op.set, values) };
   }
 
-  /** What the engine refused, on the record as it is now: the person has seen it and says so again. */
-  const onTheseNow = (change: AppWriteChange): AppWriteChange =>
-    "values" in change
-      ? change
-      : {
-          ops: change.ops.map((op): AppOp => {
-            const record = records.get(op.id);
-            if (record === undefined || op.op === "add") return op;
-            return op.op === "remove"
-              ? { ...op, revision: record.revision }
-              : { ...op, was: wasOf(op.set, record.values) };
-          }),
-        };
-
   let recent: number[] = [];
-  const tooFast = () => {
-    const now = Date.now();
-    recent = recent.filter((at) => now - at < WRITES_WITHIN_MS);
-    if (recent.length >= MOST_WRITES) return true;
-    recent.push(now);
-    return false;
-  };
 
   function end(): void {
     closed = true;
@@ -462,7 +465,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     send({ appRecords: { reset: true, changed: [], removed: [] } });
     for (const { reply } of writes) reply(CLOSED);
     records.clear();
-    confirming = undefined;
+    active = undefined;
     // The store keeps what wasn't in: an app put back has it.
     writes = [];
     tell();
@@ -484,23 +487,24 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         apps !== undefined;
       const app = here ? apps.find(({ id }) => id === appId) : undefined;
       if (here && app === undefined) return end();
-      const came = here && !connected;
-      const news = app !== undefined && app.changed !== newest;
-      if (app) newest = app.changed;
+      if (app && (!connected || app.changed !== newest || start !== connection.engineStartId)) {
+        reload ||= start !== connection.engineStartId;
+        start = connection.engineStartId;
+        newest = app.changed;
+        failed = false;
+        asked = !(trial && loaded);
+      }
       if (here !== connected) {
         connected = here;
         send({ appConnected: here });
-        if (!here) {
+        if (!here)
           for (const each of writes) {
             each.again = false;
             if (each.stands === "held" && each.refused === null) each.stands = "queued";
           }
-        }
         tell();
       }
-      // Each connection starts with a read: the engine may have been put back to an earlier day.
-      // What goes again waits for it: the records can say that it is in.
-      if (came || news) void read();
+      if (asked) void drain();
     },
     open(tellFrame) {
       let open = true;
@@ -525,7 +529,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           if (next !== null && options.values !== undefined) {
             values = next;
             // It is the whole of them: one not on its way yet has nothing left to say.
-            writes = writes.filter(({ change, stands }) => "ops" in change || stands === "going");
+            writes = writes.filter(
+              ({ change, stands }) => "ops" in change || stands === "going" || stands === "held",
+            );
             write({ values: next }, () => {});
           }
           if (appWrite === undefined) return;
@@ -534,7 +540,10 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           const refuse = (error: string) => say({ appReply: { n: n as number, error } });
           const given = pageOpsOf(ops);
           if (given === null) return refuse(NOT_AN_ENTRY);
-          if (tooFast()) return refuse(TOO_FAST);
+          const now = Date.now();
+          recent = recent.filter((at) => now - at < WRITES_WITHIN_MS);
+          if (recent.length >= MOST_WRITES) return refuse(TOO_FAST);
+          recent.push(now);
           const filled = given.map((op) =>
             op.op === "add" ? { ...op, id: randomId() } : onRecord(op),
           );
@@ -554,31 +563,32 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     },
     values: () => values,
     retry() {
-      for (const each of writes) {
-        if (!connected || each.stands !== "held") continue;
-        if (each.refused !== null) {
-          // The engine answers a refused id the same again; the records' own ids stay.
-          each.id = randomId();
-          each.change = onTheseNow(each.change);
-          each.refused = null;
-        }
-        each.stands = "queued";
-      }
+      if (!connected) return;
       if (failed) {
         failed = false;
-        void read();
+        asked = true;
+      } else {
+        for (const each of writes) {
+          if (!held(each)) continue;
+          if (each.refused !== null || each.stands === "blocked") {
+            if (!current(each)) continue;
+            // The engine keeps its refusal under the first id.
+            each.id = randomId();
+            if ("ops" in each.change)
+              each.change.ops = each.change.ops.map((op) =>
+                op.op === "add" ? op : (onRecord(op, each) ?? op),
+              );
+            each.seen = snapshot(each.change);
+            each.refused = null;
+          }
+          each.stands = "queued";
+        }
+        keepWrites();
       }
-      keepWrites();
-      void sendAll();
+      void drain();
     },
     discard() {
-      for (const each of writes.filter(waiting)) {
-        if ("values" in each.change) {
-          values = savedValues;
-          valuesVersion++;
-        }
-        settle(each, DISCARDED);
-      }
+      for (const each of writes.filter(waiting)) settle(each, DISCARDED);
     },
     close() {
       if (!closed) end();
@@ -591,13 +601,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
 const wasOf = (set: AppValues, values: AppValues): AppValues =>
   Object.fromEntries(Object.keys(set).map((key) => [key, values[key] ?? null]));
 
-/** A change as a page asks for it: it says nothing of ids it makes, revisions or what was there. */
 type PageOp =
   | { op: "add"; collection: string; values: AppValues }
   | { op: "update"; id: string; set: AppValues }
   | { op: "remove"; id: string };
 
-/** What a page asks for, by its shape; the values are checked with the whole write (`appOpsOf`). */
 function pageOpsOf(value: unknown): PageOp[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_APP_OPS) return null;
   const ops = value.map((each): PageOp | null => {
@@ -611,7 +619,6 @@ function pageOpsOf(value: unknown): PageOp[] | null {
   return ops.includes(null) ? null : (ops as PageOp[]);
 }
 
-/** The writes this device kept when the app last ended. Whether one is in may not be known. */
 function restored(kept: string | null): Write[] {
   let entries: unknown;
   try {
@@ -623,13 +630,14 @@ function restored(kept: string | null): Write[] {
   return entries
     .slice(0, MAX_APP_WRITES)
     .flatMap((each: unknown): Write[] => {
-      const { id, order, change, refused } = asRecord(each) ?? {};
+      const { id, order, change, refused, seen } = asRecord(each) ?? {};
       const { ops, values } = asRecord(change) ?? {};
       const [set, kept] = [appOpsOf(ops), pageValuesOf(values)];
       if (typeof id !== "string" || (set === null && kept === null)) return [];
       return [
         {
           ...{ id, again: false, reply: () => {} },
+          seen: typeof seen === "string" ? seen : undefined,
           order: typeof order === "number" ? order : 0,
           stands: typeof refused === "string" ? "held" : "queued",
           refused: typeof refused === "string" ? refused : null,

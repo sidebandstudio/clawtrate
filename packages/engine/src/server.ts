@@ -89,6 +89,7 @@ import {
 } from "./devices/writes.ts";
 import { tells } from "./devices/waits.ts";
 import type { ListedRun } from "./checkins/state.ts";
+import { teamCheck } from "./checkins/team-check.ts";
 import type { UnreadRoutine } from "./checkins/unread.ts";
 import {
   answerableApproval,
@@ -2685,6 +2686,33 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /** `checkin.teamRecovery`: what each press comes to goes by the rules `command` holds this viewer to. */
+  const heldTeam = (
+    { checkInId }: Payload,
+    scopes: readonly Scope[],
+    role: Standing | undefined,
+    viewer: Viewer,
+    from: From | undefined,
+  ): Answered => {
+    if (typeof checkInId !== "string") return { refused: "Bad read." };
+    const own = names.own();
+    const value = record.view((state) =>
+      teamCheck(
+        state,
+        checkInId,
+        clock.now(),
+        (kind, payload) =>
+          scopes.includes(commandScope(kind)!)
+            ? (roleRefusal(role, kind, own) ??
+              notWritten(state, viewer, kind, payload, own) ??
+              (role === "member" ? notTheirs(state, viewer.person, kind, payload) : undefined))
+            : "not allowed",
+        from,
+      ),
+    );
+    return value === undefined ? { refused: "That routine does not exist." } : { value };
+  };
+
   /** A read or a call: answered by the table of its frame's kinds, at once or when a call ends. */
   const direct = (
     scopes: readonly Scope[],
@@ -2780,28 +2808,37 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   ...(machines && { lookThere: (id: string) => machines.look(id) }),
                 }),
               })
-          : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
-            ? (given: Payload) => deviceCallTable[kind]!(given, caller)
-            : kind === "messages.saved" || kind === "message.save"
-              ? (given: Payload) => {
-                  if (!scopes.includes("read") || (!caller.owner && person === null))
-                    return { refused: "not allowed" };
-                  const who = caller.owner ? null : person;
-                  return frame.t === "read"
-                    ? record.savedAnswers(who, connection.kinds, given)
-                    : record.saveAnswer(who, connection.kinds, given, clock.now());
-                }
-              : kind.startsWith("app.") || kind === "apps.removed"
+          : frame.t === "read" && kind === "checkin.teamRecovery"
+            ? (given: Payload) =>
+                heldTeam(
+                  given,
+                  scopes,
+                  role,
+                  viewerOf(connection),
+                  fromOf(scopes, connection.deviceId),
+                )
+            : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
+              ? (given: Payload) => deviceCallTable[kind]!(given, caller)
+              : kind === "messages.saved" || kind === "message.save"
                 ? (given: Payload) => {
-                    const who = { viewer: viewerOf(connection), kinds: connection.kinds };
-                    const read = record.readApp(kind, given, who);
-                    return kind === "app.source" && "value" in read
-                      ? compiled(String(given.appId), read.value as KeptAppSource)
-                      : read;
+                    if (!scopes.includes("read") || (!caller.owner && person === null))
+                      return { refused: "not allowed" };
+                    const who = caller.owner ? null : person;
+                    return frame.t === "read"
+                      ? record.savedAnswers(who, connection.kinds, given)
+                      : record.saveAnswer(who, connection.kinds, given, clock.now());
                   }
-                : Object.hasOwn(table, kind)
-                  ? table[kind]
-                  : undefined;
+                : kind.startsWith("app.") || kind === "apps.removed"
+                  ? (given: Payload) => {
+                      const who = { viewer: viewerOf(connection), kinds: connection.kinds };
+                      const read = record.readApp(kind, given, who);
+                      return kind === "app.source" && "value" in read
+                        ? compiled(String(given.appId), read.value as KeptAppSource)
+                        : read;
+                    }
+                  : Object.hasOwn(table, kind)
+                    ? table[kind]
+                    : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -3736,6 +3773,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
+      sendsAsRun: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
       apps: true,

@@ -50,6 +50,51 @@ it("#4124: what was typed for a new bot is there after a restart, once, until th
   expect((await start(load)).takeTyped("e1")).toBeNull();
 });
 
+it("#6564: a choice to be asked first comes back after a restart with the words typed for that bot", async () => {
+  const load = () => import("../src/bots/first-request.ts");
+  const at = await start(load);
+  const typed = { name: "Moss", job: "Waters the beds", request: "", permissions: "ask" };
+  at.keepTyped(typed, "e1");
+  const next = await start(load);
+  expect(next.openedDraft([], "e1", "home-1")).toMatchObject({ draft: typed });
+  storage.set(
+    "clawtrate.draft.kept/engine:e1|new-bot",
+    `${Date.now()} ${JSON.stringify({ ...typed, permissions: "other" })}`,
+  );
+  expect((await start(load)).takeTyped("e1")).not.toHaveProperty("permissions");
+});
+
+it("#6564: a choice to be asked first comes back after a restart with nothing typed, and goes once it is taken back", async () => {
+  const load = () => import("../src/bots/first-request.ts");
+  // First setup's suggested name is nobody's words; New bot's name is empty.
+  for (const name of ["Juniper", ""]) {
+    const asks = { name, job: "", request: "", permissions: "ask" };
+    (await start(load)).keepTyped(asks, "e1");
+    expect((await start(load)).openedDraft([], "e1", "home-1")).toEqual({
+      ...{ draft: { ...asks, name: "", homeId: "home-1" }, step: "look" },
+    });
+    const next = await start(load);
+    expect(next.takeTyped("e1")).toMatchObject({ permissions: "ask" });
+    next.keepTyped({ ...asks, permissions: "full" }, "e1");
+    expect(storage.size).toBe(0);
+  }
+});
+
+it("#6564: a bot made as it opened never takes a choice to be asked first made since", async () => {
+  const load = () => import("../src/bots/first-request.ts");
+  const at = await start(load);
+  const sent = { name: "Moss", job: "Waters the beds", request: "" };
+  at.keepTyped({ ...sent, permissions: "ask" }, "e1");
+  at.typedMade(sent, "e1");
+  at.typedMade({ ...sent, permissions: "full" }, "e1");
+  expect((await start(load)).takeTyped("e1")).toEqual({ ...sent, permissions: "ask" });
+  // Never chosen and chosen as it opens are the same bot.
+  const next = await start(load);
+  next.keepTyped({ ...sent, permissions: "full" }, "e1");
+  next.typedMade(sent, "e1");
+  expect(storage.size).toBe(0);
+});
+
 it("#4124: a new bot's words go with it to another computer, and stay for the first while it isn't known which engine that one has", async () => {
   const load = () => import("../src/bots/first-request.ts");
   const at = await start(load);

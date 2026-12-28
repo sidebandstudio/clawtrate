@@ -460,6 +460,12 @@ export interface StateView
   pendingRetries(
     of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
   ): Retry[];
+  /**
+   * The subscription a turn that has not ended may run on, never another: that of the failed turn
+   * its message was sent again as (`message.send`'s `asRun`). It starts only while its bot still
+   * works on that turn's computer too. Undefined for any other turn.
+   */
+  heldTo(turnId: string): string | undefined;
   /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
   turnHome(turnId: string): string | null;
   /**
@@ -493,6 +499,13 @@ export interface StateView
   pendingHandoffsTo(botId: string): Handoff[];
   /** The task's own binding, if a tool started it. */
   handoffOf(taskId: string): Handoff | undefined;
+  /** The team routine behind a message_task message after its sender was deleted. */
+  detachedWrite(messageId: string): { id: string | null; taskId: string } | undefined;
+  /** The team routine behind a helper's first message after its handoff was deleted. */
+  detachedTeam(
+    taskId: string,
+    messageId: string,
+  ): { id: string | null; taskId: string } | undefined;
   /** How the run a `message_bot` call started in `taskId` ended, as the call's item says it. */
   targetEnd(taskId: string): TargetEnd | undefined;
   /** The step `itemId` of the turn, as kept. */

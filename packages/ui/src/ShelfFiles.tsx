@@ -2,7 +2,7 @@
 // many more there are. Edit brings every one back to the message box.
 import type { OutgoingMessage } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState } from "react";
-import { size } from "./file-limits.ts";
+import { messageFileDetail, messageFilePlaces } from "./same-name-files.ts";
 import { FileIcon } from "./icons.tsx";
 import { nameParts } from "./work/files-format.ts";
 
@@ -38,6 +38,7 @@ export function filesThatFit(
 export function ShelfFiles({ files }: { files: OutgoingMessage["attachments"] }) {
   const list = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState(files.length);
+  const places = messageFilePlaces(files);
   const rest = files.length - shown;
   useLayoutEffect(() => {
     const element = list.current;
@@ -58,7 +59,7 @@ export function ShelfFiles({ files }: { files: OutgoingMessage["attachments"] })
     const size = new ResizeObserver(fit);
     size.observe(element);
     return () => size.disconnect();
-  }, [files.length]);
+  }, [files]);
   return (
     <span ref={list} className="shelf-files" data-testid="shelf-files">
       {files.map((file, index) => {
@@ -68,11 +69,15 @@ export function ShelfFiles({ files }: { files: OutgoingMessage["attachments"] })
             <FileIcon aria-hidden="true" />
             {/* Cut in two for the eye alone: read out, a name is whole. */}
             {end && <span className="visually-hidden">{file.fileName}</span>}
-            <span className="shelf-file-name" aria-hidden={end ? "true" : undefined}>
+            <span
+              className="shelf-file-name"
+              title={file.fileName}
+              aria-hidden={end ? "true" : undefined}
+            >
               <span>{start}</span>
               {end && <span>{end}</span>}
             </span>{" "}
-            <span>{file.sizeBytes === null ? "" : size(file.sizeBytes)}</span>{" "}
+            <span>{messageFileDetail(file.sizeBytes, places[index])}</span>{" "}
           </span>
         );
       })}

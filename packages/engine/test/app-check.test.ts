@@ -10,8 +10,8 @@ import {
   workoutsHtml,
 } from "../../../tools/sample-apps.ts";
 import { checkApp } from "../src/tools/app-check.ts";
-import { browserPath } from "../src/tools/page-preview.ts";
-import { compileSource } from "../src/tools/page.ts";
+import { browserPath, previewsRunning } from "../src/tools/page-preview.ts";
+import { compileSource, runtime } from "../src/tools/page.ts";
 import type { AppCollection, AppValues } from "../src/wire/frames.ts";
 
 const SETS: AppCollection[] = [
@@ -293,6 +293,176 @@ it.skipIf(!browserPath())(
         };
         await new Promise(resolve => setTimeout(resolve, 1000));
         await see("2040-01-02"); await press("Log"); await see("Water on 2040-01-02");`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: today counts local calendar days across daylight saving and leap day",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked("jsx", LOG, {
+      check: `const {today} = ClawtrateApp;
+        let now = [2024, 2, 11, 0, 30];
+        globalThis.Date = class extends Date {
+          constructor(...args) { super(...(args.length ? args : now)); }
+        };
+        if (today(-1) !== "2024-03-10" || today(-11) !== "2024-02-29") throw Error("Spring");
+        now = [2024, 10, 3, 23, 30];
+        if (today(-1) !== "2024-11-02" || today(59) !== "2025-01-01") throw Error("Autumn");`,
+    });
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: a nested form has room after a list and a blank number uses the default on add",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useRecords} from "clawtrate/app";
+      export default function App() {
+        const sets = useRecords("sets");
+        return <main className="split"><section>
+          <ul className="rows">{sets.items.map(r => <li key={r.id}>{r.exercise} {r.weight}</li>)}</ul>
+          <form onSubmit={e => {e.preventDefault(); sets.add({exercise:"Row", weight:""})}}>
+            <label>Weight<input type="number"/></label>
+            <button className="primary">Add</button>
+          </form>
+        </section></main>
+      }`,
+      {
+        collections: SETS.map((c) => ({
+          ...c,
+          fields: c.fields.map((f) => (f.key === "weight" ? { ...f, default: 45 } : f)),
+        })),
+        check: `const box = selector => document.querySelector(selector).getBoundingClientRect();
+        for (let i=0; i<15 && !box("button").height; i++) await after();
+        if (box("form").top - box("ul").bottom < 12 || box("button").top - box("label").bottom < 12)
+          throw Error("Form touches the list or button touches the field");
+        await press("Add"); wrote(); await see("Row 45"); wrote();`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: checks wait for records and controls that are slow to appear",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useState, useEffect} from "react";
+      import {useRecords} from "clawtrate/app";
+      export default function App() {
+        const sets = useRecords("sets");
+        const [ready, show] = useState(false);
+        const [name, set] = useState("");
+        const [button, enable] = useState(false);
+        useEffect(() => { if (!sets.loading) setTimeout(() => show(true), 250) }, [sets.loading]);
+        return ready ? <main>
+          <label>Exercise<input value={name} onChange={e => {set(e.target.value); setTimeout(() => enable(true),250)}}/></label>
+          {button && <button onClick={() => sets.add({exercise:name})}>Log</button>}
+        </main> : <p>Loading</p>
+      }`,
+      {
+        check: `if (globalThis.app.loading) throw Error("Still loading");
+        await fill("Exercise","Row"); await press("Log"); wrote();`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: a check refuses to fill a disabled or read-only field",
+  { timeout: 60_000 },
+  async () => {
+    for (const attribute of ["disabled", "readonly"]) {
+      const result = await looked(
+        "html",
+        `<style>input{font-size:16px;height:44px}</style><label>Note<input ${attribute}></label>`,
+        {
+          check: 'await fill("Note", "Changed");',
+        },
+      );
+      expect(result.problems.join()).toContain(attribute === "disabled" ? "disabled" : "read-only");
+    }
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: a check only counts rendered text, including the summary of closed details",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "html",
+      `<style>.off{display:none}.quiet{visibility:hidden}select{font-size:16px;height:44px}summary{min-height:44px}</style>
+      <p class="off">Off</p><p class="quiet"><span>Quiet</span></p><p hidden>Secret</p>
+      <details><summary>More</summary>Inside<span>Extra</span></details>
+      <select aria-label="Choice"><option>Option</option></select>`,
+      {
+        check: `await see("More");
+        for (const text of ["Off","Quiet","Secret","Inside","Extra","Option"]) await gone(text);`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: three app checks starting together use at most two browsers",
+  { timeout: 60_000 },
+  async () => {
+    const page = await compileSource("html", "<p>Ready</p>", true);
+    const jobs = Array.from({ length: 3 }, () =>
+      checkApp({ page, collections: [], sample: {} }, new AbortController().signal),
+    );
+    await runtime();
+    const active = previewsRunning();
+    const results = await Promise.all(jobs);
+    expect(active).toBe(2);
+    expect(results.flatMap((r) => r.problems)).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: Stepper keeps large whole numbers and adds tenths without rounding noise",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {useState} from "react";
+      import {Stepper} from "clawtrate/app";
+      export default function App() {
+        const [n,set] = useState(1234567890123);
+        return <main><Stepper label="Count" value={n} onChange={set} step={n === 0 ? 1e-13 : n < 1 ? 0.1 : 1}/><p>{n} units</p></main>
+      }`,
+      {
+        check: `await press("Increase Count"); await see("1234567890124 units");
+        await fill("Count",0.2); await press("Increase Count"); await see("0.3 units");
+        await fill("Count",0); await press("Increase Count"); await see("1e-13 units");`,
+      },
+    );
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: Trend plots finite values at opposite extremes",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked(
+      "jsx",
+      `import {Trend} from "clawtrate/app";
+      export default () => <Trend points={[["Low",-1e308],["Middle",0],["High",1e308]]}/>`,
+      {
+        check: `const ys = Array.from(document.querySelectorAll("circle"), dot => dot.getAttribute("cy"));
+        if (ys.join() !== "92,50,8") throw Error("Heights: " + ys);`,
       },
     );
     expect(result.problems).toEqual([]);

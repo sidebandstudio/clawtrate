@@ -77,8 +77,12 @@ function seedOf(id: string) {
 }
 
 export function landscape(theme: Theme, mode: Mode) {
-  // Adjusting a gallery theme makes a new id. Keep the same illustration while
-  // the copy still has the original colours and subject, including after import.
+  // Adjusting a gallery theme makes a new id. Keep the same illustration on each side
+  // that still has the original colours and subject, including after import.
+  const sameColours = (each: Theme, side: Mode) =>
+    (Object.keys(each[side]) as (keyof Theme["dark"])[]).every(
+      (role) => each[side][role] === theme[side][role],
+    );
   const original =
     theme.saved && theme.scene && theme.look
       ? THEMES.find(
@@ -86,16 +90,12 @@ export function landscape(theme: Theme, mode: Mode) {
             gallery[each.id]?.[0] === theme.scene &&
             // An inferred picture can have a gallery theme's colours but its own details.
             (theme.seed === undefined || theme.seed === seedOf(each.id)) &&
-            (["dark", "light"] as const).every((side) =>
-              (Object.keys(each[side]) as (keyof Theme["dark"])[]).every(
-                (role) => each[side][role] === theme[side][role],
-              ),
-            ),
+            (sameColours(each, "dark") || sameColours(each, "light")),
         )
       : undefined;
-  const id = original?.id ?? theme.id;
-  // A copy keeps its original's details in its own colours.
-  const seed = theme.seed ?? seedOf(id);
+  // Both sides keep the original's details, a changed side in its own colours.
+  const seed = theme.seed ?? seedOf(original?.id ?? theme.id);
+  const id = original && sameColours(original, mode) ? original.id : theme.id;
   const { accent, second, canvas } = theme[mode];
   const shade = mix(canvas, "#090c24", 0.42);
   const preset = gallery[id];

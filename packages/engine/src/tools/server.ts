@@ -109,6 +109,7 @@ import type { ComputerRequests } from "../computer-requests.ts";
 import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import type { OfferedFile } from "../offer.ts";
 import { createTurnReads } from "./turn-reads.ts";
+import { teamRunRefusal } from "../checkins/team-target.ts";
 import { allowedAccounts, asksInWork, closedToUnnamed, heldToItsWork, workTools } from "./work.ts";
 import {
   RuledOut,
@@ -994,7 +995,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             record.view((state) =>
               heldToItsWork(state, grant.work, [turnId, state.runningTurn(grant.taskId)?.id]),
             );
+          const heldToTeam = () => {
+            if (turnId === undefined) return;
+            const why = record.view((state) => teamRunRefusal(state, turnId));
+            if (why) throw new ToolRefusal(why);
+          };
           const held = () => {
+            heldToTeam();
             heldToWork();
             notHandedOff();
             heldToRules(grant, tool.name, input);
@@ -1030,6 +1037,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 }),
           };
           // Before any card, and again after a yes: words can join the turn while it waits.
+          heldToTeam();
           heldToWork();
           heldToWords(tool, grant.taskId, turnId);
           // From here the call is for one account and the same days, also while a card waits.
@@ -1067,6 +1075,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
               if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
             }
           }
+          heldToTeam();
           const before = WRITES_OWN_FILES.has(tool)
             ? lookBefore(record, botsRoot, grant.botId)
             : undefined;

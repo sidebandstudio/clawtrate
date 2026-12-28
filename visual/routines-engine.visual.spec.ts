@@ -9,7 +9,16 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
-type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited" | "folder" | "waits";
+type RunScene =
+  | "confirm"
+  | "held"
+  | "waiting"
+  | "file"
+  | "failed"
+  | "skipped"
+  | "limited"
+  | "folder"
+  | "waits";
 
 async function onEngine(page: Page, scene?: RunScene) {
   await page.evaluate((scene) => {
@@ -21,6 +30,20 @@ async function onEngine(page: Page, scene?: RunScene) {
     // A run as the engine's client gives it: when, how it went and why, and nothing more.
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
     clawtrateFixture.invoke = (async (command: { type: string }) => {
+      if (command.type === "readRoutineTeam" && scene === "confirm")
+        return {
+          status: "read",
+          hold: {
+            kind: "team-lost",
+            reason:
+              "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.",
+          },
+          changes: [],
+          chat: null,
+          mayRun: false,
+          resume: { refused: "Check the team again." },
+          confirmation: { chat: "Garden plans", lead: "Pip", proof: "reviewed" },
+        };
       const answer = await invoke(command as never);
       if (command.type === "readRunConversation" && (scene === "waiting" || scene === "file")) {
         const waiting = scene === "waiting";
@@ -158,6 +181,14 @@ async function onEngine(page: Page, scene?: RunScene) {
               // Sent for their bots' computer, which isn't connected; the one-time one is off since.
               ...(scene === "waits" ? { lastTurn: "running" as const, waitsFor: "laptop" } : {}),
               nextRunAt: paused ? null : each.nextRunAt,
+              ...(paused &&
+                scene === "confirm" && {
+                  pausedReason: "team-lost" as const,
+                  lastStatus: "error" as const,
+                  lastFailure: "not-started" as const,
+                  target: "other" as const,
+                  sharedSessionKey: "garden",
+                }),
               // A one-time routine its bot's daily limit skipped: off, with no run made, and marked
               // as not run.
               ...(paused && (scene === "limited" || scene === "waits")
@@ -215,6 +246,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Routines on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
     const phone = size.phone === true;
+
+    test("#6496: a held routine shows the chat and lead before the person keeps using the team", async ({
+      page,
+    }) => {
+      await routines(page, phone, "confirm");
+      await view(page).getByRole("button", { name: "Runs and details for Plan the week" }).click();
+      const state = view(page).getByTestId("routine-state");
+      await expect(state.getByRole("button", { name: "Keep using this team" })).toBeEnabled();
+      await expect(state).toContainText(
+        "It posts in Garden plans, and Pip leads. The team may have changed since you scheduled it.",
+      );
+      await picture(page, `routine-confirm-team-dark-${size.name}.png`);
+    });
 
     test("the list: one on, one paused, each with its switch", async ({ page }) => {
       await routines(page, phone);

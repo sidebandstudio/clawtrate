@@ -155,8 +155,12 @@ export type ApprovalAction = {
   command?: string;
   paths?: string[];
   tool?: string;
-  /** Why the agent says it asks, in its own words: one grey line under the call. */
+  /** Why it asks: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
+  /** The reason is the bot's own account of the call, which may not be all that the call does. */
+  botReason?: true;
+  /** The bot's folder, which its command starts in: its path where the command names it, else ".". */
+  folder?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
   /** Answered with "Always allow" on another computer than the engine's own: that one's id. */

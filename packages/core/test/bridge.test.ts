@@ -611,6 +611,28 @@ describe("parseBridgeCommand for routines", () => {
       expect(() => parseBridgeCommand({ ...command, stamp: undefined })).toThrow();
   });
 
+  it("#6496: a held team routine is checked by its id alone", () => {
+    const read = { type: "readRoutineTeam", id: "daily" };
+    expect(parseBridgeCommand({ ...read, sharedSessionKey: "garden", name: "Daily" })).toEqual(
+      read,
+    );
+    for (const id of ["", undefined, 4])
+      expect(() => parseBridgeCommand({ ...read, id })).toThrow();
+  });
+
+  it("#6496: a team confirmation needs the reviewed proof and cannot name a replacement", () => {
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const confirmation = {
+      type: "confirmRoutineTeam",
+      id: "daily",
+      proof: "review",
+      listedOn: 2,
+      stamp,
+    };
+    expect(parseBridgeCommand({ ...confirmation, teamId: "replacement" })).toEqual(confirmation);
+    expect(() => parseBridgeCommand({ ...confirmation, proof: null })).toThrow();
+  });
+
   it("#5463: the routines nobody opens are read together, and one is kept on by its id, on the list it was shown from", () => {
     expect(parseBridgeCommand({ type: "readUnreadRoutines", id: "daily" })).toEqual({
       type: "readUnreadRoutines",

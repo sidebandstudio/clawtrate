@@ -13,13 +13,13 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
-import { LAST_MESSAGE_TEXT, MOVED_ON_TEXT } from "../src/situation.ts";
+import { LAST_MESSAGE_TEXT, MOVED_ON_TEXT, NAMED_FILE_TEXT } from "../src/situation.ts";
 import { MAX_MESSAGE_FILES } from "../src/wire/frames.ts";
 import {
   briefIntro,
@@ -808,6 +808,58 @@ describe("a task one bot starts on another", () => {
     expect(ada.opened).toHaveLength(3);
     expect(ada.opened[2]!.instructions).toContain("started by the bot Ada");
     expect(ada.opened.map(told)).toEqual([1, 1, 1]);
+  });
+
+  it("#6570: a follow-up that names a file another bot sent gets the bot's own copy, and nowhere else is looked in", async () => {
+    const input = { bot: "Bo", message: "Keep this list.", files: ["stock.txt"] };
+    const ada = agent([
+      [[{ type: "tool", id: "send", tool: "message_bot", input }], [say("Thanks.")]],
+    ]);
+    const looked: string[] = [];
+    const find = (folder: string, name: string): string[] => {
+      looked.push(folder);
+      return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(folder, entry.name);
+        if (entry.isDirectory()) return find(path, name);
+        return entry.name === name ? [path] : [];
+      });
+    };
+    let around = "";
+    // A stand-in that does as it is told: without the engine's words it looks everywhere.
+    const reads: ScriptStep = {
+      type: "say",
+      get pieces() {
+        const { cwd, instructions } = bo.opened[0]!;
+        const found = find(instructions.includes(NAMED_FILE_TEXT) ? cwd : around, "stock.txt");
+        return [found.length === 1 ? readFileSync(found[0]!, "utf8") : "Which file?"];
+      },
+    };
+    const bo = agent([[[say("Kept.")], [reads]]]);
+    const e = await engine(ada.adapter, bo.adapter);
+    around = dirname(e.home);
+    const sent = join(e.home, "bots", e.adaId, "stock.txt");
+    writeFileSync(sent, "7 boxes");
+    const asking = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId: asking, text: "Give Bo the list." });
+    const asked = await e.settled(asking, 1);
+    const helper = String((asked.items as Frame[])[0]!.startedTaskId);
+    await e.settled(helper, 1);
+    // Others of the same name, in the sender's folder and in one of the person's.
+    writeFileSync(sent, "8 boxes");
+    mkdirSync(join(around, "Documents"));
+    writeFileSync(join(around, "Documents", "stock.txt"), "9 boxes");
+
+    await command(e.peer, "message.send", { taskId: helper, text: "What does stock.txt say?" });
+    const after = await e.settled(helper, 2);
+    expect(bo.opened).toHaveLength(1);
+    expect(bo.opened[0]!.instructions).toContain("started by the bot Ada");
+    // The follow-up brings no file and no path.
+    expect(bo.prompts[1]).toContain("What does stock.txt say?");
+    expect(bo.prompts[1]).not.toContain("received");
+    expect((after.messages as Frame[]).at(-1)).toMatchObject({ role: "bot", text: "7 boxes" });
+    const own = bo.opened[0]!.cwd;
+    expect(looked).toContain(join(own, "received"));
+    expect(looked.filter((folder) => folder !== own && dirname(folder) !== own)).toEqual([]);
   });
 
   it("#4730: a routine a bot scheduled itself isn't told to say when work has moved on", async () => {
