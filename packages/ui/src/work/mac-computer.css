@@ -146,6 +146,26 @@
   place-items: center;
   background: #000;
 }
+.mac-needs {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  max-width: 460px;
+  padding: 24px;
+  text-align: center;
+}
+.mac-needs h2 {
+  margin: 0 0 8px;
+  font-size: var(--text-lg);
+  text-wrap: balance;
+}
+.mac-needs p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
 .mac-display img[tabindex="0"] {
   touch-action: none;
   user-select: none;

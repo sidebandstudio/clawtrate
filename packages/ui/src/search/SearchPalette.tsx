@@ -49,6 +49,7 @@ import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import {
+  CLAWTRATE_HELP,
   sectionNameOn,
   sectionsOn,
   type SettingsSection,
@@ -267,6 +268,10 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", YOUR_PHONE],
   ["your iPhone", "gateway", YOUR_PHONE],
+  [CLAWTRATE_HELP.title, "advanced", CLAWTRATE_HELP.row],
+  [CLAWTRATE_HELP.link, "advanced", CLAWTRATE_HELP.row],
+  ["docs", "advanced", CLAWTRATE_HELP.row],
+  ["documentation", "advanced", CLAWTRATE_HELP.row],
 ];
 
 /**
@@ -343,6 +348,12 @@ export function settingRow(
     ...LANGUAGE_AT,
     ...SERVICES_AT,
   ].find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  // A partial match such as “Ad” or “Clawtrate” still finds the page by its own words.
+  if (
+    row === CLAWTRATE_HELP.row &&
+    (findIn(section, query) || PAGE_AT.some(([word, at]) => at === section && findIn(word, query)))
+  )
+    return null;
   return dictationOff && row === "dictate-switch" ? "voice-transcribe" : row;
 }
 
@@ -1513,23 +1524,25 @@ export function SearchPalette({
           (line !== null && findIn(line, query)) ||
           also.some((word) => findIn(word, query)),
       )
-      .map(([section, name, line]) => ({
-        key: `setting:${section}`,
-        kind: "setting",
-        name: `Setting ${name}`,
-        lead: (
-          <span className="s-icon">
-            <SettingsIcon />
-          </span>
-        ),
-        first: <Marked text={name} query={query} />,
-        ...(line === null ? {} : { second: line }),
-        hint: "Open",
-        open: () => {
-          const row = settingRow(engineHere, section, query, dictationOff);
-          onOpen({ kind: "setting", section, ...(row ? { row } : {}) });
-        },
-      }));
+      .map(([section, name, line]) => {
+        const row = settingRow(engineHere, section, query, dictationOff);
+        const title = row === CLAWTRATE_HELP.row ? CLAWTRATE_HELP.title : name;
+        const detail = row === CLAWTRATE_HELP.row ? name : line;
+        return {
+          key: `setting:${section}`,
+          kind: "setting",
+          name: `Setting ${title}`,
+          lead: (
+            <span className="s-icon">
+              <SettingsIcon />
+            </span>
+          ),
+          first: <Marked text={title} query={query} />,
+          ...(detail === null ? {} : { second: detail }),
+          hint: "Open",
+          open: () => onOpen({ kind: "setting", section, ...(row ? { row } : {}) }),
+        };
+      });
     out.push({
       id: "settings",
       name: "Settings",

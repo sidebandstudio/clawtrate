@@ -469,6 +469,8 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, the draft a yes saves, when that is what is asked. It has no `action`. */
   draft?: ApprovalDraft;
+  /** With `draft`: the bot's access to save it ended first, which closed this unanswered. */
+  accessEnded?: true;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /** On the engine, the person's connected accounts were closed for its chat while it was open. */

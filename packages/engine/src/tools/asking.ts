@@ -16,7 +16,7 @@ import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
-import { AGENT_NAMES, isOffered } from "../wire/frames.ts";
+import { AGENT_NAMES, isOffered, type RequestAction } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
@@ -39,6 +39,13 @@ const NOTHING_DONE = "Nothing was done.";
 export const DECLINED = `The person declined this. ${NOTHING_DONE}`;
 export const NOT_ANSWERED = `This call ended before the person answered. ${NOTHING_DONE}`;
 export const STOPPED = `This run was stopped or ended first. ${NOTHING_DONE}`;
+/**
+ * What a call to save a draft is told once the bot's access ended while its card waited. The first
+ * line is the reason its row shows.
+ */
+export const ACCESS_ENDED =
+  "Access to save Gmail drafts on this account ended before this was answered.\n" +
+  "This call saved nothing. The owner can allow it again in Settings › Connections.";
 export const CHANGED =
   "What this would do changed while the person was deciding, so their yes doesn't cover it. " +
   `${NOTHING_DONE} Ask again if it should still happen.`;
@@ -225,11 +232,30 @@ export async function askPerson(
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
   };
-  const answer = await context.awaitAnswer(
-    turnId,
-    requestId,
-    () => context.commit("turn.request", request).events.length > 0,
-  );
+  // The record closes the card of a draft as the bot's access ends (`draftsWithoutAccess`): its call
+  // is told once that is kept.
+  const closed = new AbortController();
+  const stop =
+    draft === undefined || account === undefined
+      ? undefined
+      : record.subscribe(({ kind, payload }) => {
+          if (kind !== "request.changed" || payload.requestId !== requestId) return;
+          if ((payload.action as RequestAction | undefined)?.accessEnded === true) closed.abort();
+        });
+  if (stop !== undefined)
+    record.pendingDrafts.set(requestId, { turnId, botId, connectionId: account! });
+  const answer = await context
+    .awaitAnswer(
+      turnId,
+      requestId,
+      () => context.commit("turn.request", request).events.length > 0,
+      AbortSignal.any([signal, closed.signal]),
+    )
+    .finally(() => {
+      stop?.();
+      record.pendingDrafts.delete(requestId);
+    });
+  if (closed.signal.aborted) return refusedThere(ACCESS_ENDED);
   if (answer === undefined) {
     // Nobody waits for it now: the card closes, so no yes is taken with nothing left to run.
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")

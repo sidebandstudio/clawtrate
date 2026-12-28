@@ -297,6 +297,7 @@ async function card(
   more: Partial<CardEnv> = {},
 ) {
   const decisions: Extract<BridgeCommand, { type: "resolveApproval" }>[] = [];
+  const levels: BridgeCommand[] = [];
   const env = {
     taskKey: "task-1",
     bot: { id: "ada", name: "Ada" },
@@ -305,6 +306,7 @@ async function card(
       ...initialState.connection,
       status: "connected",
       engine: true,
+      gatewayId: "engine-1",
       computer: scopes.includes("owner") ? "this Mac" : "studio",
       scopes,
       canApprove: scopes.includes("operate"),
@@ -313,25 +315,42 @@ async function card(
     },
     connected: true,
     runOf: () => undefined,
-    invoke: async (command: (typeof decisions)[number]) => void decisions.push(command),
+    invoke: async (command: BridgeCommand) =>
+      void (command.type === "resolveApproval" ? decisions : levels).push(command as never),
     ...more,
   } as unknown as CardEnv;
+  const bridge = {
+    getState: () => ({ ...initialState, connection: env.connection }),
+    subscribe: () => () => {},
+  } as unknown as ClawtrateBridge;
   await act(() => {
     tree = create(
-      createElement(
-        CardEnvContext.Provider,
-        { value: env },
-        createElement(ApprovalCardView, { card: approvalCard(asked, "ada"), domId: "card" }),
-      ),
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(
+          CardEnvContext.Provider,
+          { value: env },
+          createElement(ApprovalCardView, { card: approvalCard(asked, "ada"), domId: "card" }),
+        ) as never,
+      }),
     );
   });
   // The Mac's card marks no decision on its buttons; the details' are not answers.
   const buttons = tree!.root.findAll(
     (node) =>
-      node.type === "button" && ("data-decision" in node.props || /llow/u.test(textOf(node))),
+      node.type === "button" &&
+      ("data-decision" in node.props || /llow|^View only$/u.test(textOf(node))),
   );
+  const notes = tree!.root.findAll((node) => node.type === "p" && node.props.role === "note");
+  const summary = (node: Instance) =>
+    node.type === "p" && String(node.props.className).startsWith("request-summary");
   return {
     text: textOf(tree!.root),
+    /** What stands on the card, and what its "i" opens. */
+    lines: tree!.root.findAll(summary).map(textOf),
+    note: notes.map(textOf).join(" "),
+    levels,
+    alerts: () => tree!.root.findAll((node) => node.props.role === "alert").map(textOf),
     buttons: buttons.map(textOf),
     filled: buttons.filter((node) => node.props["data-variant"] === "primary").map(textOf),
     decisions,
@@ -438,7 +457,7 @@ describe("#4657: the card of a View only bot", () => {
     const shown = await card(request({}));
     expect(shown.text).toContain("Ada wants to see this Mac");
     expect(shown.buttons).toEqual(["Allow for this task", "Always allow", "Don't allow"]);
-    expect(shown.text).not.toMatch(/\b(?:use|control|click|type)\b/u);
+    expect(shown.text.replace(shown.note, "")).not.toMatch(/\b(?:use|control|click|type)\b/u);
   });
 
   it.each([
@@ -836,5 +855,166 @@ describe("#6456: what a settled Mac card says", () => {
     expect(await told(["read"], { status: "skipped" })).toBe(
       "Access to studio wasn't allowed. To change that, someone who can write here can ask Ada again.",
     );
+  });
+});
+
+describe("#6665: the card says what the bot could do on the Mac, and offers less", () => {
+  const ada = (more: Partial<Bot> = {}) => ({ bot: bot("ada", "Ada", more) });
+  const PAIRED = ["read", "operate", "manage"];
+  const choices = [
+    { id: "allow_run", label: "Allow for this run" },
+    { id: "allow_once", label: "Allow for this task" },
+    { id: "always_allow", label: "Always allow" },
+  ];
+  const wants = (more: Partial<AgentRequest> = {}) =>
+    request({
+      prompt: "Ada wants to use this Mac",
+      action: { kind: "access", computer: "consent" },
+      options: choices,
+      ...more,
+    });
+  const sees = (more: Partial<AgentRequest> = {}) => request({ options: choices, ...more });
+
+  it.each([
+    ["View and control", wants(), OWNER, "See this Mac’s screen, click and type"],
+    ["View only", sees(), OWNER, "See this Mac’s screen"],
+    ["View and control", wants(), PAIRED, "See studio’s screen, click and type"],
+    ["View only", sees(), PAIRED, "See studio’s screen"],
+    ["View and control", wants(), ["read"], "See studio’s screen, click and type"],
+    [
+      "View and control",
+      wants({ options: oneRun }),
+      OWNER,
+      "See this Mac’s screen, click and type",
+    ],
+  ])("#6665: on %s it says so before any answer", async (_, asked, scopes, line) => {
+    const shown = await card(asked, scopes, scopes === PAIRED);
+    expect(shown.lines).toEqual([line]);
+    expect(shown.decisions).toEqual([]);
+    expect(shown.levels).toEqual([]);
+  });
+
+  it("#6665: installing Clawtrate again says what the bot can do already, in the one sentence", async () => {
+    const again = { installClawtrate: true, reinstallFor: "Ada", macAccess: "checking" } as const;
+    const options = [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Stop" },
+    ];
+    const use = await card(
+      wants({ options, action: { kind: "access", computer: "consent", ...again } }),
+      OWNER,
+      false,
+      ada(),
+    );
+    expect(use.lines).toEqual([
+      "Ada can already see this Mac’s screen, click and type. Allow installs Clawtrate on it again.",
+    ]);
+    // It gives nothing new, so there is nothing to give less of.
+    expect(use.text).not.toContain("View only");
+    const look = { kind: "access", computer: "consent", macLevel: "view", ...again } as const;
+    expect((await card(sees({ options, action: look }))).lines).toEqual([
+      "Ada can already see this Mac’s screen. Allow installs Clawtrate on it again.",
+    ]);
+  });
+
+  // What a press does stands on the card: nobody has to open its "i" first.
+  const NARROWS =
+    "View only holds for Ada in every task until you change it. " +
+    "It allows nothing by itself: Ada asks again to see the screen.";
+  const installs = { installClawtrate: true, macAccess: "checking" } as const;
+
+  it.each([
+    ["this Mac", OWNER],
+    ["studio", PAIRED],
+  ])(
+    "#6665: with its i closed, the card for %s says what View only does, and that Allow installs Clawtrate there where it does",
+    async (mac, scopes) => {
+      const lines = async (asked: AgentRequest, more: ReturnType<typeof ada>) =>
+        (await card(asked, scopes, scopes === PAIRED, more)).lines;
+      const consent = { kind: "access", computer: "consent" } as const;
+      const uses = `See ${mac}’s screen, click and type`;
+      const line = `Allow installs Clawtrate on ${mac}.`;
+      expect(await lines(wants(), ada())).toEqual([uses, NARROWS]);
+      expect(await lines(wants({ action: { ...consent, ...installs } }), ada())).toEqual([
+        uses,
+        line,
+        NARROWS,
+      ]);
+      // The card that takes its place on View only still installs, and says so.
+      const look = { ...consent, macLevel: "view", ...installs } as const;
+      const viewing = ada({ macLevel: "view" });
+      expect(await lines(sees(), viewing)).toEqual([`See ${mac}’s screen`]);
+      expect(await lines(sees({ action: look }), viewing)).toEqual([`See ${mac}’s screen`, line]);
+    },
+  );
+
+  it("#6665: its i says when each choice ends, and only of the choices it has", async () => {
+    const all = (await card(wants(), OWNER, false, ada())).note;
+    expect(all).toContain("Allow for this run ends when Ada is done.");
+    expect(all).toContain("Allow for this task and Always allow last until you turn them off in");
+    expect(all).toContain("Settings › Computer use");
+    const one = (await card(wants({ options: oneRun }), OWNER)).note;
+    expect(one).toBe("Allow for this run ends when Ada is done.");
+    // An engine from before the yes for one run.
+    const before = (await card(wants({ options: choices.slice(1) }), OWNER)).note;
+    expect(before).not.toContain("this run");
+    const look = (await card(sees(), OWNER, false, ada({ macLevel: "view" }))).note;
+    expect(look).toContain("Ada is on View only, so it can’t click or type.");
+    expect(look).toContain(W.note("this Mac"));
+  });
+
+  it.each([
+    ["this Mac", OWNER],
+    ["a paired Mac", PAIRED],
+  ])("#6665: View only on %s is one write of the level, and answers nothing", async (_, scopes) => {
+    const shown = await card(wants(), scopes, scopes === PAIRED, ada());
+    expect(shown.buttons).toEqual([
+      "Allow for this run",
+      "Allow for this task",
+      "Always allow",
+      "Don't allow",
+      "View only",
+    ]);
+    expect(shown.filled).toEqual(["Allow for this run"]);
+    await shown.press("View only");
+    expect(shown.levels).toMatchObject([{ type: "setBotMacLevel", botId: "ada", level: "view" }]);
+    expect(shown.decisions).toEqual([]);
+  });
+
+  it.each([
+    ["the bot is on View only", sees(), OWNER, ada({ macLevel: "view" })],
+    ["the engine names no level", wants(), OWNER, ada({ macLevel: undefined as never })],
+    ["the device may not change Mac access", wants(), ["read", "operate"], ada()],
+    ["the yes is someone else's", wants({ you: { answer: false, decline: true } }), OWNER, ada()],
+  ])("#6665: it offers no View only where %s", async (_, asked, scopes, more) => {
+    const shown = await card(asked, scopes, false, more);
+    expect(shown.buttons).not.toContain("View only");
+    expect(shown.lines.join(" ")).not.toContain("View only");
+  });
+
+  it("#6665: with no choice to make there, a device that only reads has the scope and no i", async () => {
+    const shown = await card(wants(), ["read"]);
+    expect(shown.lines).toEqual(["See studio’s screen, click and type"]);
+    expect(shown.note).toBe("");
+    expect(tree!.root.findAll((node) => node.type === "button")).toEqual([]);
+  });
+
+  it("#6665: View only that couldn't be set says so, and leaves the request with every choice", async () => {
+    const refuses = async () => Promise.reject(new Error("refused"));
+    const shown = await card(wants(), OWNER, false, { ...ada(), invoke: refuses as never });
+    await shown.press("View only");
+    expect(shown.alerts()).toEqual(["This request couldn't go through."]);
+    expect(shown.decisions).toEqual([]);
+    expect(shown.lines[0]).toBe("See this Mac’s screen, click and type");
+  });
+
+  it("#6665: a second press while the first is on its way sends nothing", async () => {
+    const sent: BridgeCommand[] = [];
+    const holds = (command: BridgeCommand) => (sent.push(command), new Promise(() => {}));
+    const shown = await card(wants(), OWNER, false, { ...ada(), invoke: holds as never });
+    await shown.press("View only");
+    await shown.press("View only");
+    await shown.press("Always allow");
+    expect(sent).toMatchObject([{ type: "setBotMacLevel", level: "view" }]);
   });
 });

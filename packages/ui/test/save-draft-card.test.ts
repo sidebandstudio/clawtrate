@@ -213,6 +213,32 @@ it("#5153: once answered it reads as any answered approval, with the draft insid
   await card.close();
 });
 
+it("#6664: once the bot's access ended the card says this request saved nothing and why, with nothing to press", async () => {
+  const card = await shown(
+    request({ status: "closed", action: { kind: "access", draft: DRAFT, accessEnded: true } }),
+  );
+  expect(card.all((node) => node.props["data-testid"] === "save-draft-card")).toEqual([]);
+  expect(card.text()).toContain("Not saved");
+  expect(card.text()).toContain(
+    "'s access to save drafts on desk@example.com ended before this was answered. This request saved nothing.",
+  );
+  expect(card.text()).not.toMatch(/Allowed|wasn't recorded/);
+  expect(card.buttons()).not.toContain("Save draft");
+  expect(card.buttons()).not.toContain("Don't save");
+  await card.close();
+});
+
+it("#6664: a card that closed or was allowed any other way doesn't say that nothing was saved", async () => {
+  for (const change of [
+    { status: "closed" },
+    { status: "answered", answer: { optionId: "allow_once" }, answeredAt: 2 },
+  ]) {
+    const card = await shown(request(change));
+    expect(card.text()).not.toMatch(/Not saved|saved nothing/);
+    await card.close();
+  }
+});
+
 it("#5153: an engine that doesn't send the draft gets the card it had, with Allow and Decline", async () => {
   const { action: _action, ...plain } = request();
   const card = await shown(plain);

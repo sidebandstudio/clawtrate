@@ -1,8 +1,53 @@
 // The words of Settings › Connections by bot: the choice above the list, the one line that says
 // what a bot can use across the Google accounts and where it answers, and removing all of its access.
-import type { ChatServiceName, GoogleAbility, GoogleAccount, GoogleOffer } from "@clawtrate/core";
+import type {
+  Bot,
+  ChatServiceName,
+  GoogleAbility,
+  GoogleAccount,
+  GoogleOffer,
+} from "@clawtrate/core";
 import { SERVICE_NAMES } from "./service-words.ts";
 import { ACCESS_WORDS, allowedFor, holds, listed, renewFor, sendOf } from "./words.ts";
+
+/**
+ * The bots under names that tell them apart: one that shares its name has its label after it, as in
+ * the sidebar, and those that share both have their place among them first. That goes by the order
+ * of the list, which is the order they were made in. A bot whose own name reads like one so counted
+ * is counted with them, so no two read the same. For what is shown only: the ids stay.
+ */
+export function botsToldApart(bots: readonly Bot[]): readonly Bot[] {
+  const folded = (name: string) =>
+    name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+  const named = Map.groupBy(bots, (bot) => folded(bot.name));
+  if (named.size === bots.length) return bots;
+  const labelled = bots.map((bot) => {
+    const label = bot.theme?.trim();
+    return label && named.get(folded(bot.name))!.length > 1
+      ? { ...bot, name: `${bot.name} · ${label}` }
+      : bot;
+  });
+  let groups = labelled.map((bot) => folded(bot.name));
+  for (;;) {
+    const shown = labelled.map((bot, at) => {
+      const same = labelled.filter((_, other) => groups[other] === groups[at]);
+      return same.length > 1
+        ? { ...bot, name: `${same.indexOf(bot) + 1} of ${same.length} · ${bot.name}` }
+        : bot;
+    });
+    // Two of one group never read the same, so this joins two groups each time, until none do.
+    const seen = new Map<string, string>();
+    const clash = shown.findIndex(({ name }, at) => {
+      const read = folded(name);
+      if (seen.has(read)) return true;
+      seen.set(read, groups[at]!);
+      return false;
+    });
+    if (clash === -1) return shown;
+    const [from, into] = [groups[clash]!, seen.get(folded(shown[clash]!.name))!];
+    groups = groups.map((group) => (group === from ? into : group));
+  }
+}
 
 export const BY_WORDS = {
   choice: "Show connections",

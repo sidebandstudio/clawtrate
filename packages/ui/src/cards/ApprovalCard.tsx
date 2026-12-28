@@ -10,6 +10,7 @@ import {
   type AllowedAction,
   type ApprovalCard as Approval,
   type ApprovalDecision,
+  type Bot,
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useCardEnv, useMinuteClock, type CardEnv } from "./context.tsx";
@@ -43,11 +44,13 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, atStart, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { aboutItsMac, macAsk } from "../needs-you/words.ts";
+import { aboutItsMac, macAsk, macScope } from "../needs-you/words.ts";
 import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
 import { wasAllowedLine } from "../bots/rule-words.ts";
-import { useClawtrateSelector } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -276,6 +279,35 @@ const named = (card: Approval, on: string | undefined): Approval =>
     ? { ...card, plugin: { ...card.plugin, title: macAsk(card.plugin.title, on) } }
     : card;
 
+/**
+ * The bot whose card can ask for less: one that would click and type too, on an engine that knows
+ * View only, for whoever may change its Mac access. Installing again gives nothing new.
+ */
+function mayNarrow(card: Approval, env: CardEnv): Bot | undefined {
+  const { bot, connection } = env;
+  const asksControl = card.action?.computer === "consent" && card.action.macLevel !== "view";
+  if (!asksControl || installsAgain(card) || card.you?.answer === false) return undefined;
+  return bot && hasMacLevel(bot) && availableMac(connection) !== undefined ? bot : undefined;
+}
+
+/** When each choice on the card for a bot's Mac ends, and what a bot on View only is: behind its "i". */
+function macChoices(card: Approval, env: CardEnv, machine: string): string[] {
+  const bot = env.bot?.name ?? "the bot";
+  const always = card.allowedDecisions.includes("allow-always");
+  const said: string[] = [];
+  if (!always || card.allowedDecisions.includes("allow-run"))
+    said.push(`Allow for this run ends when ${bot} is done.`);
+  if (always)
+    said.push(
+      "Allow for this task and Always allow last until you turn them off in Settings › Computer use.",
+    );
+  if (card.action?.macLevel === "view")
+    said.push(
+      `${atStart(bot)} is on View only, so it can’t click or type. ${MAC_LEVEL_WORDS.note(machine)}`,
+    );
+  return said;
+}
+
 /** What "Always allow" let the bot do, with the computer it was given on when that is another. */
 function AlwaysAllowed({ name, action }: { name: string; action: AllowedAction }) {
   const computer = useClawtrateSelector(
@@ -407,6 +439,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const install = consent && card.action.installClawtrate === true && mac !== undefined;
     const reinstallFor = card.action.reinstallFor;
     const machine = mac ?? machineName(env.connection);
+    const scope = macScope(card.action.macLevel, allowedOn(env.connection));
     if (card.status !== "pending") {
       const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
       const result = macResult(card, machine, checking, env);
@@ -425,6 +458,17 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         </p>
       );
     }
+    const asks = consent && reinstallFor === undefined;
+    const choices = asks && mac !== undefined && card.you?.answer !== false;
+    const about = [
+      ...(install && !asks
+        ? [`Allowing access also installs Clawtrate on ${mac}. It runs without opening a window.`]
+        : []),
+      ...(install && asks ? ["Clawtrate runs without opening a window."] : []),
+      ...(choices ? macChoices(card, env, machine) : []),
+    ];
+    const away = remote !== undefined && !env.connected;
+    const narrows = mayNarrow(card, env);
     return (
       <section
         className="card request"
@@ -442,20 +486,20 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
               ? macAsk(card.plugin?.title ?? "", allowedOn(env.connection))
               : card.plugin?.title}
           </h2>
-          {install && <InfoTip id={`${domId}-install`} about="installing Clawtrate" />}
+          {about.length > 0 && (
+            <InfoTip
+              id={`${domId}-about`}
+              about={choices ? "this access" : "installing Clawtrate"}
+            />
+          )}
         </header>
-        {install && (
-          <InfoCard id={`${domId}-install`}>
-            Allowing access also installs Clawtrate on {mac}. It runs without opening a window.
-          </InfoCard>
-        )}
+        {about.length > 0 && <InfoCard id={`${domId}-about`}>{about.join(" ")}</InfoCard>}
         {reinstallFor !== undefined && (
           <p className="request-summary mac-away">
-            {reinstallFor} can already {card.action.macLevel === "view" ? "see" : "use"} {machine}.
-            Allow installs Clawtrate on it again.
+            {reinstallFor} can already {scope}. Allow installs Clawtrate on it again.
           </p>
         )}
-        {remote && !env.connected ? (
+        {remote && away ? (
           <p className="request-summary mac-away">{macAwayLine(remote)}</p>
         ) : (
           remote &&
@@ -464,6 +508,20 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
               Use Screen Sharing if you’re away from {remote}.
             </p>
           )
+        )}
+        {asks && !away && (
+          <>
+            <p className="request-summary">{`${scope[0]!.toUpperCase()}${scope.slice(1)}`}</p>
+            {install && (
+              <p className="request-summary mac-away">Allow installs Clawtrate on {mac}.</p>
+            )}
+            {narrows && (
+              <p className="request-summary mac-away">
+                {MAC_LEVEL_WORDS.view} holds for {narrows.name} in every task until you change it.
+                It allows nothing by itself: {narrows.name} asks again to see the screen.
+              </p>
+            )}
+          </>
         )}
         {card.you?.answer === false ? (
           <>
@@ -592,12 +650,21 @@ function ComputerActions({
   // A press leaves the buttons focusable: turning one off drops the focus it has, and the card's
   // line then has none to take.
   const off = { disabled: !env.connected, "aria-disabled": busy || undefined };
-  const send = async (decision: ApprovalDecision) => {
+  const press = async (write: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
     setFailed(false);
     try {
-      await env.invoke({
+      await write();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const send = (decision: ApprovalDecision) =>
+    press(() =>
+      env.invoke({
         type: "resolveApproval",
         key: env.taskKey,
         approvalId: card.id,
@@ -605,14 +672,10 @@ function ComputerActions({
         decision,
         expiresInDays: null,
         shownDigest: null,
-      });
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  };
+      }),
+    );
   const consent = card.action?.computer === "consent";
+  const narrows = mayNarrow(card, env);
   const reinstall = installsAgain(card);
   // Only a card that offers Always allow can grant access beyond the run (computer.confirm). An
   // engine from before the yes for one run offers none there.
@@ -665,6 +728,7 @@ function ComputerActions({
             {reinstall ? "Stop" : "Don't allow"}
           </button>
         )}
+        {narrows && <ViewOnly bot={narrows} off={off} press={press} />}
       </div>
       {failed && (
         <p className="request-ended" role="alert">
@@ -672,6 +736,33 @@ function ComputerActions({
         </p>
       )}
     </>
+  );
+}
+
+/**
+ * The bot's level in Settings › Computer use, lowered from its card. The engine closes this card and
+ * asks again, for the screen alone. Last in the row: on that card nothing stands here, so a double
+ * press can't answer it.
+ */
+function ViewOnly({
+  bot,
+  off,
+  press,
+}: {
+  bot: Bot;
+  off: { disabled: boolean; "aria-disabled": true | undefined };
+  press: (write: () => Promise<unknown>) => Promise<void>;
+}) {
+  const env = useCardEnv();
+  const bridge = useBridge();
+  const lower = async () => {
+    const stamp = await screenStamp(bridge, shownStamp(env.connection));
+    await env.invoke({ type: "setBotMacLevel", botId: bot.id, level: "view", stamp });
+  };
+  return (
+    <button type="button" className="button" {...off} onClick={() => void press(lower)}>
+      {MAC_LEVEL_WORDS.view}
+    </button>
   );
 }
 

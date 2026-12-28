@@ -572,20 +572,24 @@ export const lineIn = (
 export const LEFT_ITS_MACHINE =
   "This bot no longer works where this message was for, so it wasn't run. Send it again to run it where the bot works now.";
 
-/** Why Try again on a run that ended signed out sends nothing: never which plan, or which computer. */
+/** Why Try again on a run held to where it ran sends nothing: never which plan, or which computer. */
 export const NOT_AS_IT_RAN =
   "This bot's setup changed since that run, so it wasn't tried again. Send your message again to run it now.";
 
 /**
  * Whether the bot of `taskId` still works where its failed turn `turnId` ran, on the subscription
- * that one ran on: what a message sent `asRun` that turn needs.
+ * that one ran on: what a message sent `asRun` that turn needs. For one held itself that never
+ * reached its agent, stopped or failed: where it was held to.
  */
 function runsAsItRan(state: StateView, taskId: string, turnId: unknown): boolean {
   const turn = typeof turnId === "string" ? state.turn(turnId) : undefined;
-  if (turn?.taskId !== taskId || turn.status !== "failed" || turn.subscriptionId === undefined)
-    return false;
+  if (turn?.taskId !== taskId) return false;
+  const held = state.heldTo(turn.id);
+  const ended = turn.status === "failed" || (turn.status === "stopped" && held !== undefined);
+  const subscription = held ?? turn.subscriptionId;
+  if (!ended || subscription === undefined) return false;
   const bot = state.bot(state.task(taskId)?.botId ?? "");
-  return bot?.subscription === turn.subscriptionId && bot.worksOn === (turn.worksOn ?? null);
+  return bot?.subscription === subscription && bot.worksOn === (turn.worksOn ?? null);
 }
 
 /**
@@ -1564,10 +1568,13 @@ const PERSON: Record<string, Decider> = {
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    // Tried again only as that run ran: a client can press before it hears its bot moved.
-    const held = command.payload.asRun !== undefined;
-    if (held && !runsAsItRan(state, taskId, command.payload.asRun))
-      return { refused: NOT_AS_IT_RAN };
+    // Tried again only as that run ran: a client can press before it hears its bot moved. A retry
+    // that was refused as it started is still held when it is itself sent again, whoever asks.
+    const as = [command.payload.asRun, state.heldRun(taskId, command.id)].filter(
+      (each) => each !== undefined,
+    );
+    const held = as.length > 0;
+    if (!as.every((each) => runsAsItRan(state, taskId, each))) return { refused: NOT_AS_IT_RAN };
     const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;

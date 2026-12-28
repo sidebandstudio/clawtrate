@@ -136,7 +136,7 @@ import {
   type KeptSend,
   type KeptSendFile,
 } from "./kept-sends.ts";
-import { onLinkWords, takeLinkWords } from "./link-words.ts";
+import { addLinkWords, onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdRecording } from "./unsent-here.ts";
 import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
 import { atStart } from "./format.ts";
@@ -210,6 +210,7 @@ import {
   useQuotes,
   type QuotePlace,
 } from "./quotes.ts";
+import { OpenTaskContext } from "./cards/context.tsx";
 import { QuoteAction } from "./ReplyQuotes.tsx";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 import { ShelfFiles } from "./ShelfFiles.tsx";
@@ -632,6 +633,12 @@ export function fieldEscape(
   return field.sheet || field.draft ? null : "stop";
 }
 
+/** Said of an example another page had for this chat, whose box holds a draft (#6670). */
+const LEFT_OUT = {
+  title: "Your draft is still here.",
+  text: "The example wasn't added to it.",
+  newTask: "Use it in a new task",
+};
 const STILL_IN_COMPOSER = "This message is still in the composer.";
 const COULDNT_SEND = "Couldn't send this message.";
 export const UNCONFIRMED = "Couldn't confirm this message.";
@@ -1282,6 +1289,9 @@ export function Composer({
   );
   useImperativeHandle(addDraft, () => appendDraft, [appendDraft]);
   const [linkArrivals, setLinkArrivals] = useState(0);
+  // An example this draft kept out of the box, and the draft it was: said until that one is gone.
+  const [leftOut, setLeftOut] = useState<{ words: string; draft: string } | null>(null);
+  const openTask = useContext(OpenTaskContext);
   useEffect(() => {
     return onLinkWords(() => setLinkArrivals((count) => count + 1));
   }, []);
@@ -1737,9 +1747,34 @@ export function Composer({
     if (words.once && (text === words.text || text.endsWith(`\n\n${words.text}`))) return;
     if (textAlone && (text === "" || words.over?.includes(text))) putDraft(words.text);
     else if (!words.onlyEmpty) appendDraft(words.text, []);
-    else return;
+    // Pressed again, with the example as it was put there.
+    else if (textAlone && text === words.text) return;
+    else return setLeftOut({ words: words.text, draft: draftKey });
+    setLeftOut(null);
     linkWordsIn.current += 1;
-  }, [linkArrivals, gatewayId, taskKey, text, putDraft, appendDraft, textAlone]);
+  }, [linkArrivals, gatewayId, taskKey, draftKey, text, putDraft, appendDraft, textAlone]);
+  if (leftOut && ((text === "" && textAlone) || draftHome(leftOut.draft) !== draftKey))
+    setLeftOut(null);
+  /** The example in a task of its own, unsent: this draft stays where it is. */
+  const startingExample = useRef(false);
+  const exampleInNewTask = async () => {
+    if (!leftOut || !openTask || gatewayId === null || !connected || startingExample.current)
+      return;
+    startingExample.current = true;
+    try {
+      const { key } = await bridge.invoke({ type: "newTask", botId: bot.id, label: null });
+      // The person went elsewhere meanwhile: they stay there.
+      if (!here.current || bridge.getState().connection.gatewayId !== gatewayId) return;
+      setLeftOut(null);
+      addLinkWords({ gatewayId, taskKey: key, text: leftOut.words, onlyEmpty: true });
+      openTask(bot.id, key);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (here.current) onNotice({ title: refusedTitle(error, true), reason });
+    } finally {
+      startingExample.current = false;
+    }
+  };
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
@@ -3509,6 +3544,36 @@ export function Composer({
         )}
         <button type="button" className="button" data-size="sm" onClick={() => act(clearSecret)}>
           {SECRET_WORDS.clear}
+        </button>
+      </div>,
+    );
+  }
+  if (leftOut) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="left-out" data-testid="left-out">
+        <span className="shelf-text" role="status">
+          <b>{LEFT_OUT.title}</b> <span>{LEFT_OUT.text}</span>
+        </span>
+        {newTasks && openTask && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-disabled={!connected || undefined}
+            onClick={() => void exampleInNewTask()}
+          >
+            {LEFT_OUT.newTask}
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() => act(() => setLeftOut(null))}
+        >
+          <CloseIcon />
         </button>
       </div>,
     );
