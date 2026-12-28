@@ -285,7 +285,7 @@ function Page({
     if (again) web.current?.reload();
     else setTrouble(W.stopped);
   };
-  const visible = (drawn || started) && trouble === null;
+  const visible = (started || (drawn && status === "ready")) && trouble === null;
   const tryAgain = () => {
     setTrouble(null);
     if (ready) setStarts(starts + 1);

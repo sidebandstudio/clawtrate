@@ -21,7 +21,7 @@ import { AppPages, AppSlot } from "../src/components/AppPages.tsx";
 import AppFrame from "../src/components/AppFrame.tsx";
 import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
-import { memoryStorage } from "./fixtures/waits.ts";
+import { deferred, memoryStorage } from "./fixtures/waits.ts";
 import { isInteractivePage } from "../src/presentation/bot-files.ts";
 import { ShowPageContext } from "../src/file-links.ts";
 import InteractivePage, { PAGE_WORDS } from "../src/components/InteractivePage.tsx";
@@ -673,6 +673,37 @@ async function recentApps() {
   const views = () => root.root.findAll((node) => String(node.type) === "WebView");
   return { apps, open, views, ...controls(root) };
 }
+
+it.each(["records", "started"])(
+  "#6634: a measured app waits for its last records or startup (%s)",
+  async (first) => {
+    const last = deferred<void>();
+    const usual = send.getMockImplementation()!;
+    await send.withImplementation(
+      async (cmd) => {
+        if (cmd.type === "readAppRecords") {
+          if (cmd.after === undefined) return { records: [], next: "more", changed: 0 };
+          await last.promise;
+        }
+        return usual(cmd);
+      },
+      async () => {
+        const { say, button } = await recentApps();
+        await say({ ready: true });
+        await say({ opened: true });
+        await say({ height: 240, controls: true });
+        const opacity = () => button("app-page").props.style.at(-1).opacity;
+        expect.soft(opacity()).toBe(0);
+        if (first === "started") {
+          await say({ started: true });
+          expect(opacity()).toBe(1);
+        }
+        await act(async () => last.resolve());
+        expect(opacity()).toBe(1);
+      },
+    );
+  },
+);
 
 it("#6634: only the two most recently opened pages stay alive, until memory runs low", async () => {
   const { open, views } = await recentApps();
