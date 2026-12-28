@@ -211,10 +211,10 @@ export function AppHistory({
                         <div className="a-facts" key={index}>
                           {label}
                           <span className="visually-hidden"> from </span>{" "}
-                          {activityValue(type, before!)}
+                          {activityValue(type, before!, value)}
                           <span aria-hidden="true"> → </span>
                           <span className="visually-hidden"> to </span>
-                          {activityValue(type, value)}
+                          {activityValue(type, value, before)}
                         </div>
                       ))
                     : fields.length > 0 && <div className="a-facts">{entryFacts(fields)}</div>}

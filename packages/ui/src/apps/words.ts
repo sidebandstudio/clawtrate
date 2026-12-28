@@ -1,5 +1,5 @@
 import type { AppChange, AppFieldType, AppValue } from "@clawtrate/core";
-import { clockTime, listDay } from "../format.ts";
+import { clockTime, clockWithSeconds, listDay } from "../format.ts";
 
 export const APPS_EMPTY = {
   title: "No apps yet",
@@ -68,11 +68,17 @@ export const deleteBody = (entries: number | "page" | null) =>
             : `Its ${entries.toLocaleString("en-US")} entries go`
   } for good after 30 days.`;
 
-export function activityValue(type: AppFieldType, value: AppValue): string {
+export function activityValue(type: AppFieldType, value: AppValue, other?: AppValue): string {
   if (value === null || value === "") return "Empty";
   if (type === "yesno") return value ? "Yes" : "No";
   if (type === "date") return listDay(Date.parse(`${value}T12:00:00`));
-  if (type === "time") return `${listDay(Number(value))}, ${clockTime(Number(value))}`;
+  if (type === "time") {
+    const at = Number(value);
+    const day = listDay(at);
+    const time = clockTime(at);
+    const same = typeof other === "number" && time === clockTime(other) && day === listDay(other);
+    return `${day}, ${same ? clockWithSeconds(at) : time}`;
+  }
   return String(value);
 }
 

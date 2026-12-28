@@ -92,3 +92,13 @@ it("#6634: the activity uses local days, choice words and yes or no for the appâ
     ]),
   ).toBe("Side Right Â· Done Yes");
 });
+
+it("#6634: changed times show seconds only when the day and minute would look the same", () => {
+  const start = new Date(2019, 0, 2, 10, 15, 5).getTime();
+  const end = start + 12_000;
+  expect(activityValue("time", start, end)).toContain("10:15:05");
+  expect(activityValue("time", end, start)).toContain("10:15:17");
+  for (const other of [start + 60_000, start + 86_400_000, null]) {
+    expect(activityValue("time", start, other)).toBe(activityValue("time", start));
+  }
+});
