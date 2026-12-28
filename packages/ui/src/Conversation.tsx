@@ -995,6 +995,7 @@ const TranscriptView = memo(function TranscriptView({
   const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   const lastTop = useRef(0);
+  const drawnEnd = useRef<number | null>(null);
   // A long chat is read again from its newest messages. The place in an older one waits here for
   // the pages before them, at the end, until the reader goes anywhere themselves (#6476).
   const sought = useRef(opensAt === null ? (last?.place ?? null) : null);
@@ -1227,9 +1228,25 @@ const TranscriptView = memo(function TranscriptView({
       followTop.current !== null &&
       followTop.current - element.scrollTop < 1 &&
       !element.querySelector(`[${JUMP_OPENED}]`);
-    const near = kept || (distance < 1 && element.scrollTop > lastTop.current);
+    // A reply can extend the chat before the browser reports a scroll to the end.
+    // Compare the actual position with the end the reader could see in the last
+    // frame. Even one pixel short means they are still reading back.
+    const down = element.scrollTop > lastTop.current;
+    const reachedPreviousEnd =
+      down &&
+      !following.current &&
+      distance >= 1 &&
+      drawnEnd.current !== null &&
+      Math.abs(element.scrollTop - drawnEnd.current) < 1 &&
+      !element.querySelector(`[${JUMP_OPENED}]`);
+    const near = kept || reachedPreviousEnd || (distance < 1 && down);
     lastTop.current = element.scrollTop;
-    if (kept && distance > 1 && !holdingQuestion.current && !press.holding()) toEnd();
+    if (
+      (reachedPreviousEnd || (kept && distance > 1)) &&
+      !holdingQuestion.current &&
+      !press.holding()
+    )
+      toEnd();
     else if (near) pinAt(element.scrollTop);
     // Just up from the end, the floor stays where the end was put, so content shrinking below
     // the reader can't clamp their place.
@@ -1251,8 +1268,9 @@ const TranscriptView = memo(function TranscriptView({
     const element = scroller.current;
     if (!element) return;
     const observer = new ResizeObserver(() => {
+      drawnEnd.current = element.scrollHeight - element.clientHeight;
       if (following.current) return;
-      const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      const distance = drawnEnd.current - element.scrollTop;
       setFarFromEnd(distance >= NEAR_BOTTOM_PX && distance >= element.clientHeight);
     });
     observer.observe(element);
