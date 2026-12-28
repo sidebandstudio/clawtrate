@@ -24,8 +24,8 @@ export type StarterUse = {
   provider: string;
   model: string;
   effort: string | null;
-  /** Whether they ask before changes, as the first bot was made. */
-  permissions: "full" | "ask";
+  /** Whether they ask before changes, as the first bot was made. Left out, the engine's own: ask. */
+  permissions?: "full" | "ask";
   stamp: GatewayStamp;
 };
 

@@ -36,9 +36,15 @@ export const ASK_FIRST_CHOICES = [
 /** What a new bot starts on, until the person chooses. It is always sent, never left to the engine. */
 export const NEW_BOT_ASKS = "full";
 
-/** Under "Let it work without asking", while it is chosen. */
-export const WORKS_FREE_LINE =
-  "It can change or delete files and run commands on this computer without checking with you.";
+/**
+ * Under "Let it work without asking", while it is chosen. `computer`: the one the bot runs on, as
+ * inside a sentence. Where that isn't known by name, "this computer" could be read as the one in
+ * front of the person, so none is named.
+ */
+export const worksFreeLine = (computer: string | undefined): string =>
+  `It can change or delete files and run commands on ${
+    computer && computer !== "this computer" ? computer : "the computer this bot runs on"
+  } without checking with you.`;
 
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;

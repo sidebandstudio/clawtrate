@@ -129,7 +129,7 @@ import {
   modelsOf,
   NEW_BOT_ASKS,
   startingPlan,
-  WORKS_FREE_LINE,
+  worksFreeLine,
 } from "./words.ts";
 
 type Draft = {
@@ -369,7 +369,7 @@ export function NewBot({
   const [startersBusy, setStartersBusy] = useState(false);
   const startersRef = useRef<HTMLDivElement>(null);
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
-  const starterUse = useRef<StarterUse | null>(null);
+  const starterUse = useRef<Required<StarterUse> | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
   useLayoutEffect(() => {
@@ -406,6 +406,8 @@ export function NewBot({
   const admin = connection.canManage && (!homeId || connection.canOperate);
   // The computer the bots run on.
   const computer = connection.computer ?? "this computer";
+  // The one chosen for this bot, which the window may not be on yet; undefined while unknown.
+  const runsOn = home ? homeInside(home) : homeId === botHomeId ? connection.computer : undefined;
   // Why a bot can't be made here yet, on the waiting line: never an empty body.
   const engineWait = (why: Parameters<typeof engineWaitLine>[0]) => (
     <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
@@ -778,7 +780,7 @@ export function NewBot({
       <AskFirstChoice
         value={permitted}
         notYet={notYet !== null}
-        free={permitted === "full" ? WORKS_FREE_LINE : null}
+        free={permitted === "full" ? worksFreeLine(runsOn) : null}
         why={why}
         disabled={disabled}
         onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}

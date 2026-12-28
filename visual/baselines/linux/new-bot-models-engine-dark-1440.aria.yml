@@ -150,7 +150,7 @@
   - radiogroup "Ask before changes":
     - radio "Ask me first"
     - radio "Let it work without asking" [checked]
-  - paragraph: It can change or delete files and run commands on this computer without checking with you.
+  - paragraph: It can change or delete files and run commands on this Mac without checking with you.
   - text: First request
   - button "Fill in an example"
   - textbox "First request":

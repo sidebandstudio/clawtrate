@@ -17,7 +17,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { firstDraft } from "../src/bots/first-request.ts";
+import { firstDraft, keepTyped, takeTyped } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -339,7 +339,7 @@ describe("New bot on the engine", () => {
     ];
     const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
     const FREE =
-      "It can change or delete files and run commands on this computer without checking with you.";
+      "It can change or delete files and run commands on this Mac without checking with you.";
     const FACT = "Asking before changes doesn&#x27;t work with OpenCode on Windows yet.";
     const choices = (html: string) =>
       [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)]
@@ -397,6 +397,42 @@ describe("New bot on the engine", () => {
       ]);
     });
 
+    it("#6564: both screens name the computer the bot runs on, and none where that isn't known", () => {
+      const at = (name: string, more: Partial<BotHome> = {}): BotHome => ({
+        ...{ id: "h1", name, current: true, connected: true, gatewayId: READ.gatewayId },
+        ...{ bots: [], tasksByBot: {}, ...more },
+      });
+      const UNKNOWN = "the computer this bot runs on";
+      const unnamed = { computer: undefined } as unknown as Partial<ConnectionState>;
+      for (const first of [false, true]) {
+        const on = (
+          computer: string | undefined,
+          homes?: BotHome[],
+          botHomeId = homes?.[0]?.id,
+        ): string | undefined => {
+          const html = draw({ engine: true, first, chosen: "codex:codex" }, [CODEX], {
+            connection: computer === undefined ? unnamed : { computer },
+            ...(homes && { botHomes: homes }),
+            ...(botHomeId && { botHomeId }),
+          });
+          return /run commands on (.*?) without checking with you\./.exec(html)?.[1];
+        };
+        // No list of machines: the one the window is on, as its engine says it.
+        expect(["this Mac", "this PC", "Studio"].map((each) => on(each))).toEqual([
+          ...["this Mac", "this PC", "Studio"],
+        ]);
+        expect(on("this computer")).toBe(UNKNOWN);
+        expect(on(undefined)).toBe(UNKNOWN);
+        // The machine chosen, whatever the window says of its own.
+        expect(on("this Mac", [at("Studio", { kind: "ssh" })])).toBe("Studio");
+        expect(on(undefined, [at("Studio", { kind: "code" })])).toBe("Studio");
+        expect(on("Studio", [at("This Mac, while Clawtrate is open", { kind: "here" })])).toBe(
+          "this Mac",
+        );
+        expect(on("this computer", [at("this computer", { kind: "here" })])).toBe(UNKNOWN);
+      }
+    });
+
     it("#6564: a choice to be asked first is still chosen when either screen opens again", () => {
       for (const first of [false, true]) {
         const html = draw({ engine: true, first, chosen: "codex:codex", permissions: "ask" });
@@ -404,6 +440,47 @@ describe("New bot on the engine", () => {
         expect(html).not.toContain(FREE);
         expect(create(html)).not.toContain("disabled");
       }
+    });
+
+    it("#6564: Ask me first, kept with nothing typed, is chosen again on both screens after a restart, on every agent, and Create waits where it can't ask", () => {
+      const storage = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => void storage.set(key, value),
+        removeItem: (key: string) => void storage.delete(key),
+      });
+      const agents = ["codex", "claude", "opencode", "kiro", "copilot"];
+      const cases = [
+        ...agents.map((agent) => ({ agent, windows: false })),
+        { agent: "opencode", windows: true },
+      ];
+      for (const { agent, windows } of cases)
+        for (const first of [false, true])
+          for (const permissions of ["ask", "full"] as const) {
+            const at = `${agent}-${windows}-${first}-${permissions}`;
+            // Kept by one start for its engine, and read by the next, which never opened it.
+            keepTyped({ name: first ? "Juniper" : "", permissions }, "before");
+            const kept = storage.get("clawtrate.draft.kept/engine:before|new-bot");
+            expect(kept !== undefined, at).toBe(permissions === "ask");
+            if (kept) storage.set(`clawtrate.draft.kept/engine:${at}|new-bot`, kept);
+            const again = first ? undefined : takeTyped(at)?.permissions;
+            const html = draw(
+              { engine: true, first, chosen: first ? null : `${agent}:x`, permissions: again },
+              [account(`${agent}:x`, { title: "Plan", ...(windows && { asksNotYet: true }) })],
+              {
+                accounts: { readOn: { ...READ, gatewayId: at }, models: [model(agent, "Picks")] },
+                connection: { gatewayId: at, computer: windows ? "this PC" : "this Mac" },
+              },
+            );
+            const asks = permissions === "ask";
+            expect(choices(html), at).toEqual([
+              { name: "Ask me first", checked: asks && !windows, off: windows },
+              { name: "Let it work without asking", checked: !asks, off: false },
+            ]);
+            expect(html.includes("without checking with you"), at).toBe(!asks);
+            expect(html.includes(FACT), at).toBe(windows);
+            expect(create(html)!.includes("disabled"), at).toBe(asks && windows);
+          }
     });
 
     it("#6564: an agent that decides by itself when it asks says so in the choice's place on both screens", () => {

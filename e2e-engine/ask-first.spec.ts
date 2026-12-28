@@ -75,8 +75,9 @@ function kept(home: string): Record<string, string> {
   }
 }
 
+// "this Mac" on a Mac; Linux isn't named, so neither is the computer.
 const FREE =
-  "It can change or delete files and run commands on this computer without checking with you.";
+  /^It can change or delete files and run commands on (this Mac|the computer this bot runs on) without checking with you\.$/;
 
 for (const first of [false, true])
   for (const asks of [false, true])
@@ -108,11 +109,11 @@ for (const first of [false, true])
         const free = asking.getByRole("radio", { name: "Let it work without asking" });
         await expect(free).toBeChecked();
         await expect(ask).not.toBeChecked();
-        await expect(dialog.getByText(FREE, { exact: true })).toBeVisible();
+        await expect(dialog.getByText(FREE)).toBeVisible();
         if (asks) {
           await ask.click();
           await expect(ask).toBeChecked();
-          await expect(dialog.getByText(FREE, { exact: true })).toHaveCount(0);
+          await expect(dialog.getByText(FREE)).toHaveCount(0);
         }
         if (first)
           await dialog

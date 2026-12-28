@@ -35,7 +35,6 @@ const use: StarterUse = {
   provider: "acme",
   model: "dev-1",
   effort: "medium",
-  permissions: "full",
   stamp: { gatewayId: "gateway-a", target: 1 },
 };
 
@@ -203,7 +202,6 @@ describe("F-676: starter bots at first setup", () => {
         provider: "acme",
         model: "dev-1",
         effort: "medium",
-        permissions: "full",
         job: scout.job,
         stamp: use.stamp,
       },
@@ -218,6 +216,10 @@ describe("F-676: starter bots at first setup", () => {
       await makeStarter(bridge, scout, { ...use, permissions }, "data:image/png;base64,AA==");
       expect(sent[0]).toMatchObject({ type: "createBot", name: "Scout", permissions });
     }
+    // One that gives none sends none, and the engine's own answer stands: it asks.
+    const { bridge, sent } = bridgeFor();
+    await makeStarter(bridge, scout, use, "data:image/png;base64,AA==");
+    expect(sent[0]).not.toHaveProperty("permissions");
   });
 
   it("F-676: an unfinished starter keeps its creation, and no other is tried until it is finished", async () => {
