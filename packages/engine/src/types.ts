@@ -194,6 +194,7 @@ export interface StateView
     AskedUpdateView {
   readonly engineId: string;
   modelsThere: ModelsThere;
+  movingBots: ReadonlySet<string>;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own

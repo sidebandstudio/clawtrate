@@ -1394,15 +1394,17 @@ An app is an interactive page with a name, records the engine keeps and versions
 
 A client reads an app with `app.get`, and `app.source` for the document of a version, compiled as it is read. `app.records` gives a page of records and the `changed` it is as of. A client reads every page, then asks `app.changes` after the **first** page's `changed`, and so also gets what changed while it read. `app.changes` can stop short of the newest change: its own `changed` says how far it got. The last 2,000 changes of each app are kept, for 30 days. When a version grows the shape on first use, `changed` advances without an activity entry. A proposal, label edit or return to a used version leaves it alone. A cursor from before the latest growth or older than the changes kept gets `{ reset: true }`, and the client reads the pages again. `app.activity` lists the changes with the titles the entries had then. `app.export` gives all of an app a page at a time, and `apps.removed` lists the removed ones.
 
-| What happens                | The app                                                                                                     |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Its chat is archived        | Stays.                                                                                                      |
-| Its chat is deleted         | Goes if nobody saved it. A saved one stays, with `taskId: null`.                                            |
-| Its bot is removed          | Is hidden, and comes back with the bot.                                                                     |
-| Its bot is deleted for good | Goes, with its records.                                                                                     |
-| Its bot is copied           | Isn't copied.                                                                                               |
-| Its bot would move          | Stops the move, which would leave its records behind. The person deletes the bot's apps first (`HAS_APPS`). |
-| Another bot is deleted      | Loses that bot's access. What it wrote keeps its name.                                                      |
+| What happens                | The app                                                                                             |
+| --------------------------- | --------------------------------------------------------------------------------------------------- |
+| Its chat is archived        | Stays.                                                                                              |
+| Its chat is deleted         | Goes if nobody saved it. A saved one stays, with `taskId: null`.                                    |
+| Its bot is removed          | Is hidden, and comes back with the bot.                                                             |
+| Its bot is deleted for good | Goes, with its records.                                                                             |
+| Its bot is copied           | Isn't copied.                                                                                       |
+| Its bot would move          | Stops the move until deleted for good, even if it was removed or only lives in a chat (`HAS_APPS`). |
+| Another bot is deleted      | Loses that bot's access. What it wrote keeps its name.                                              |
+
+While a bot moves, the engine it leaves refuses `app.make`, `app.save`, `app.save-page` and `app.restore` for that bot (`APP_BOT_MOVING`). If the move stops, the bot can have apps again, even when the engine keeps the join for a retry.
 
 #### How a bot uses an app
 
