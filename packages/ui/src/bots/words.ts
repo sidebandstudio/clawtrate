@@ -48,6 +48,9 @@ export const worksFreeLine = (computer: string | undefined): string =>
 
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;
+/** The same line with the switch off, for a bot that has a rule to ask. */
+export const ruleAsksLine = (name: string): string =>
+  `${name} can change or delete files and run commands without checking with you. A rule can still make it ask.`;
 
 /** Under a skill in a bot's folder that the bot works without while it asks first. */
 export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;
