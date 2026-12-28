@@ -15,7 +15,7 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
   try {
     const { url } = host;
     const bot = await seedBot(url, "Pip", "full");
-    await seedBot(url, "June");
+    const other = await seedBot(url, "June");
     await seedTask(url, bot, "Exercises");
     await openTask(page, url, "Pip", "Exercises");
     const field = page.getByTestId("composer-input");
@@ -66,7 +66,17 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await more("Training", "Who can use it…");
     const access = page.getByTestId("app-access");
     const june = access.getByRole("button", { name: /^June/ });
+    await expect(june).toContainText("Off");
+    await seedCommand(url, (stamp, state) => ({
+      type: "setAppAccess",
+      appId: state.apps![0]!.id,
+      botId: other,
+      level: "change",
+      stamp,
+    }));
+    await expect(june).toContainText("Can change");
     await pickFrom(june, "Can read");
+    await expect(june).toContainText("Can read");
     await access.getByRole("button", { name: "Close" }).click();
     await more("Training", "Delete…");
     const dialog = page.getByRole("dialog");

@@ -1,7 +1,7 @@
 import type { AppAccess, AppSummary, Bot, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import { CloseIcon } from "../icons.tsx";
@@ -28,11 +28,16 @@ export function AppAccessSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const connected = useClawtrateSelector((state) => state.connection.status === "connected");
   const [levels, setLevels] = useState<Record<string, Level> | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const { gatewayId, target } = stamp;
   useEffect(() => {
+    if (!connected) {
+      setLevels(null);
+      return;
+    }
     let shown = true;
     bridge
       .invoke({ type: "readApp", appId: app.id, stamp: { gatewayId, target } })
@@ -42,18 +47,17 @@ export function AppAccessSheet({
         setFailed(null);
       })
       .catch((failure: unknown) => {
-        if (shown) setFailed(failure instanceof Error ? failure.message : String(failure));
+        if (!shown) return;
+        setLevels(null);
+        setFailed(failure instanceof Error ? failure.message : String(failure));
       });
     return () => void (shown = false);
-  }, [bridge, app.id, gatewayId, target, tries]);
+  }, [bridge, app.id, app.updatedAt, connected, gatewayId, target, tries]);
   const choose = async (botId: string, level: Level) => {
-    const before = levels?.[botId] ?? "none";
-    setLevels((now) => ({ ...now, [botId]: level }));
     setFailed(null);
     try {
       await bridge.invoke({ type: "setAppAccess", appId: app.id, botId, level, stamp });
     } catch (failure) {
-      setLevels((now) => ({ ...now, [botId]: before }));
       setFailed(failure instanceof Error ? failure.message : String(failure));
     }
   };
@@ -82,21 +86,21 @@ export function AppAccessSheet({
             <CloseIcon />
           </button>
         </header>
-        <div className="b-body" aria-busy={levels === null && failed === null}>
+        <div className="b-body" aria-busy={connected && levels === null && failed === null}>
           <p id="a-access-line" className="a-access-line">
-            {APP_WORDS.accessLine}
+            {connected ? APP_WORDS.accessLine : "Not connected"}
           </p>
-          {failed && (
+          {connected && failed && (
             <p className="form-error" role="alert">
               {failed}
             </p>
           )}
-          {levels === null && failed && (
+          {connected && levels === null && failed && (
             <button type="button" className="button" onClick={() => setTries((n) => n + 1)}>
               Try again
             </button>
           )}
-          {levels && (
+          {connected && levels && (
             <SettingsCard>
               {own && (
                 <SettingsRow icon={<Avatar bot={own} />} title={own.name}>

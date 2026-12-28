@@ -938,7 +938,12 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       appIdOf(payload),
     );
   },
-  "app.access.changed"(db, { payload }) {
+  "app.access.changed"(db, { payload, occurredAt }) {
+    // Followers read access again when the summary changes, even for two choices in one millisecond.
+    db.prepare("UPDATE apps SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(
+      occurredAt,
+      appIdOf(payload),
+    );
     const { botId, level } = payload;
     db.prepare("DELETE FROM app_access WHERE app_id = ? AND bot_id = ?").run(
       appIdOf(payload),
