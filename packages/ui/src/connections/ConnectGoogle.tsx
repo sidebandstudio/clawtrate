@@ -36,6 +36,7 @@ import {
   CLAUDE_SETTINGS,
   CONNECT_WORDS,
   canSignIn,
+  cantAdd,
   connectedLine,
   goesTo,
   goesWithout,
@@ -43,11 +44,13 @@ import {
   groupLine,
   heldGroups,
   leftOut,
+  offerChanged,
   offeredLine,
   removalQuestion,
   signInEnded,
   throughServer,
   waitingLine,
+  withoutAgain,
   type SignInEnd,
 } from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
@@ -72,6 +75,9 @@ export type SignInFor =
   /** `asked`: what a new connection asked for, when it turned out to be this listed account. */
   | { kind: "reconnect"; accountId: string; asked?: readonly GoogleGroup[] }
   | { kind: "add"; accountId: string; group: GoogleGroup };
+
+/** For a card left open as the engine stops offering Google: it says so, and can be closed. */
+export const NO_OFFER: GoogleOffer = { groups: [], disconnect: false };
 
 const MARKS: Record<GoogleGroup, ReactNode> = { mail: <GmailMark />, calendar: <CalendarMark /> };
 
@@ -247,16 +253,30 @@ export function SignInDialog({
   const account =
     of.kind === "connect" ? undefined : accounts.find((each) => each.id === of.accountId);
   const [step, setStep] = useState<Step>({ step: "choose" });
-  // Nothing is chosen for a new account; signing in again starts from what the account holds.
+  /** Nothing is chosen for a new account; signing in again starts from what the account holds. */
+  const starts = (group: GoogleGroup) =>
+    of.kind === "reconnect" &&
+    account !== undefined &&
+    (heldGroups(account).includes(group) || of.asked?.includes(group) === true);
   const [chosen, setChosen] = useState<readonly GoogleGroup[]>(() =>
-    offer.groups.length === 1
-      ? offer.groups
-      : of.kind === "reconnect" && account
-        ? offer.groups.filter(
-            (group) => heldGroups(account).includes(group) || of.asked?.includes(group),
-          )
-        : [],
+    offer.groups.length === 1 ? offer.groups : offer.groups.filter(starts),
   );
+  // The only one there is as the card opens is nothing to choose. Once what is offered changes, each
+  // is a choice: one that goes is never swapped for another, and one that comes isn't chosen here.
+  const [seen, setSeen] = useState<readonly GoogleGroup[]>(offer.groups);
+  const [choosing, setChoosing] = useState(offer.groups.length > 1);
+  /** What changed since the last press, until the next. */
+  const [changed, setChanged] = useState<string | null>(null);
+  if (seen.join() !== offer.groups.join()) {
+    setSeen(offer.groups);
+    setChoosing(true);
+    setChosen(
+      offer.groups.filter((group) =>
+        choosing && seen.includes(group) ? chosen.includes(group) : starts(group),
+      ),
+    );
+    setChanged(offerChanged(seen, offer.groups));
+  }
 
   // The sign-in under way, for the card's end: closed any other way than by its buttons, the card
   // ends it too.
@@ -276,14 +296,22 @@ export function SignInDialog({
     },
     [],
   );
-  /** The connection drawn now. */
+  /** The connection drawn now, and what it offers. */
   const drawn = useRef(stamp);
+  const offered = useRef(offer.groups);
   useEffect(() => {
     drawn.current = stamp;
+    offered.current = offer.groups;
   });
 
-  /** Asks for the sign-in, again on the connection drawn next while the one before was replaced. */
-  const asked = async (ask: GoogleSignInAsk): Promise<Exclude<GoogleSignIn, { kind: "moved" }>> => {
+  /**
+   * Asks for the sign-in, again on the connection drawn next while the one before was replaced, but
+   * never for what that one doesn't offer.
+   */
+  const asked = async (
+    ask: GoogleSignInAsk,
+  ): Promise<Exclude<GoogleSignIn, { kind: "moved" }> | { kind: "changed" }> => {
+    const wanted = ask.kind === "add" ? [ask.group] : ask.groups;
     const until = Date.now() + MOVED_MS;
     for (;;) {
       under.current = drawn.current;
@@ -293,18 +321,21 @@ export function SignInDialog({
       if (result.kind !== "moved") return result;
       await new Promise((done) => setTimeout(done, MOVED_AGAIN_MS));
       if (stopped.current) return { kind: "cancelled" };
+      if (!wanted.every((group) => offered.current.includes(group))) return { kind: "changed" };
       if (Date.now() > until) return { kind: "failed" };
     }
   };
   const begin = async (ask: GoogleSignInAsk) => {
     if (under.current) return;
     stopped.current = false;
+    setChanged(null);
     const pressed = { step: "waiting" as const, ask, was: account };
     setStep({ ...pressed, ending: false });
     const result = await asked(ask);
     under.current = null;
     setStep((now) => {
       if ("connectionId" in result) return { ...pressed, ending: true, made: result };
+      if (result.kind === "changed") return { step: "choose" };
       // The person's own Cancel: back to the choice, with nothing to say.
       return result.kind === "cancelled" && now.step === "waiting" && now.ending
         ? { step: "choose" }
@@ -367,7 +398,14 @@ export function SignInDialog({
             line: againLine(account),
           },
   );
-  const chooses = of.kind !== "add" && offer.groups.length > 1;
+  const chooses = of.kind !== "add" && choosing;
+  /** Nothing can be asked of Google here now, and why. */
+  const shut =
+    of.kind === "add"
+      ? cantAdd(account, of.group, offer)
+      : offer.groups.length === 0
+        ? CONNECT_WORDS.noneNow
+        : null;
   const groups = offer.groups.filter((group) => chosen.includes(group));
   const ask: GoogleSignInAsk =
     of.kind === "connect"
@@ -404,22 +442,41 @@ export function SignInDialog({
     );
   else if (step.step === "ended") {
     const ended = signInEnded(step.kind, step.ask);
+    // What it asked for may be gone: the same request isn't made again, and what is there now is
+    // chosen first.
+    const news = shut ?? (of.kind === "add" ? null : changed);
+    const since = ended.again || step.kind === "group-unavailable" ? news : null;
+    const again = ended.again && since === null;
+    const review = since !== null && shut === null;
+    const more = again || review || ended.listed;
     body = (
       <>
         <p className="cx-ended" role="alert" data-testid="sign-in-ended">
-          {ended.text}
+          {since === null ? ended.text : withoutAgain(ended.text)}
         </p>
+        {since && <Changed text={since} />}
         <div className="b-actions cx-foot">
           <button
             type="button"
             className="button"
-            data-variant={ended.again || ended.listed ? "quiet" : undefined}
-            ref={ended.again || ended.listed ? undefined : focusNow}
+            data-variant={more ? "quiet" : undefined}
+            ref={more ? undefined : focusNow}
             onClick={onClose}
           >
             {CONNECT_WORDS.close}
           </button>
-          {ended.again && (
+          {review && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              ref={focusNow}
+              onClick={() => setStep({ step: "choose" })}
+            >
+              {CONNECT_WORDS.reviewChoices}
+            </button>
+          )}
+          {again && (
             <button
               type="button"
               className="button"
@@ -444,9 +501,21 @@ export function SignInDialog({
         </div>
       </>
     );
-  } else
+  } else if (shut)
     body = (
       <>
+        <Changed text={shut} />
+        <div className="b-actions cx-foot">
+          <button type="button" className="button" ref={focusNow} onClick={onClose}>
+            {CONNECT_WORDS.close}
+          </button>
+        </div>
+      </>
+    );
+  else
+    body = (
+      <>
+        {of.kind !== "add" && changed && <Changed text={changed} />}
         <p className="cx-card-line">{line}</p>
         {of.kind !== "add" && (
           <div
@@ -488,6 +557,8 @@ export function SignInDialog({
             {CONNECT_WORDS.cancel}
           </button>
           <GoogleButton
+            // Another offer is another button: a press begun on the last one asks for nothing.
+            key={offer.groups.join()}
             ready={of.kind === "add" || groups.length > 0}
             onPress={() => void begin(ask)}
           />
@@ -506,6 +577,13 @@ export function SignInDialog({
     </Sheet>
   );
 }
+
+/** What can be connected here changed while the card was open. */
+const Changed = ({ text }: { text: string }) => (
+  <p className="cx-card-line cx-changed" role="alert" data-testid="sign-in-changed">
+    {text}
+  </p>
+);
 
 /** The keyboard goes to the step's own button as the step before it goes. */
 function focusNow(button: HTMLButtonElement | null) {
