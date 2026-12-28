@@ -23,9 +23,11 @@ import type {
   NamedAllowed,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
+import type { AppRecord, AppSummary } from "./apps.ts";
 import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
 
+export * from "./apps.ts";
 export {
   MAX_SERVICE_ADDRESS_CHARS,
   MAX_SERVICE_NAME_CHARS,
@@ -984,6 +986,8 @@ export interface TaskFile {
    * names, so a client finds them one page with the versions between them not loaded.
    */
   page?: string;
+  /** The app this page was made as, or was saved as since. */
+  app?: string;
   name: string;
   type: string;
   size: number;
@@ -4235,6 +4239,8 @@ export interface Shell {
   bots: (ShellBot & BotCheckIns)[];
   /** The bot teams, in the order they were made, to a client that follows the shell with `botTeams`. */
   botTeams?: ShellBotTeam[];
+  /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
+  apps?: AppSummary[];
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
@@ -4713,11 +4719,12 @@ export type ClientFrame =
    * and always its turns at work and its open requests.
    */
   /**
-   * With `botTeams`, after a welcome that has it, each shell carries the bot teams too. With
-   * `changes`, after a welcome that has `shellChanges`, the first shell is whole and each later one
-   * has only the tasks that changed (`ShellChanges`). A follow sent again starts with a whole one.
+   * With `botTeams`, after a welcome that has it, each shell carries the bot teams too, and with
+   * `apps` the apps. With `changes`, after a welcome that has `shellChanges`, the first shell is
+   * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
+   * starts with a whole one.
    */
-  | { t: "follow"; stream: "shell"; botTeams?: true; changes?: true }
+  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; changes?: true }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -4754,6 +4761,8 @@ export type RefusalKind =
   | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
+  // A record of an app is not as the write has it: the result carries `recordId` and `record`.
+  | "app-record-changed"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
   | "week-limit"
   | ConnectionRefusal;
@@ -4860,6 +4869,8 @@ export type ServerFrame =
        * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
        */
       botTeams?: { proposals?: true; open?: true };
+      /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
+      apps?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */
@@ -4972,6 +4983,9 @@ export type ServerFrame =
       kind?: RefusalKind;
       /** With `week-limit`: what the box needs. */
       weekLimit?: WeekLimitRefused;
+      /** With `app-record-changed`: the record's id, and what it is now, null for one removed. */
+      recordId?: string;
+      record?: AppRecord | null;
     }
   | { t: "answer"; id: string; ok: true; value: unknown }
   /**
@@ -5103,6 +5117,7 @@ export function decodeClientFrame(text: string): ClientFrame {
       if (frame.stream === "shell") {
         const asks = {
           ...(frame.botTeams === true && { botTeams: true as const }),
+          ...(frame.apps === true && { apps: true as const }),
           ...(frame.changes === true && { changes: true as const }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);

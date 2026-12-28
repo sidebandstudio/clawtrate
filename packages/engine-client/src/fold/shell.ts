@@ -19,6 +19,7 @@ import type {
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
+import { appsOf } from "./apps.ts";
 import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
@@ -572,6 +573,8 @@ export function foldShell(
   const serviceLinks = serviceLinksOf(state, shell);
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
+  const apps = appsOf(shell);
+  const sameApps = JSON.stringify(apps) === JSON.stringify(state.apps);
   const taskNews = shell.changed?.news;
   if (
     taskNews === undefined &&
@@ -579,6 +582,7 @@ export function foldShell(
     connections === state.connections &&
     people === state.people &&
     sameTeams &&
+    sameApps &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -599,7 +603,7 @@ export function foldShell(
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
   const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
-  const { people: _people, ...rest } = known;
+  const { people: _people, apps: _apps, ...rest } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -616,6 +620,7 @@ export function foldShell(
     ...(connections && { connections }),
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
+    ...(apps && { apps: sameApps ? state.apps! : apps }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),

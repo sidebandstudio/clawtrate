@@ -8,12 +8,13 @@ async function mount(
   page: Page,
   input: { jsx: string } | { html: string },
   kept: [string, string][] = [],
+  more: object = {},
 ) {
   const { frame, worker } = await pageRuntime();
   const source = await compilePage(input, { botId: "example", botsRoot: "" });
   await page.goto("data:text/html,<!doctype html><body>");
   await page.evaluate(
-    ({ frame, worker, source, kept }) => {
+    ({ frame, worker, source, kept, more }) => {
       const child = document.createElement("iframe");
       child.sandbox = "allow-scripts";
       child.style.cssText = "border:0;width:100%;height:720px";
@@ -21,18 +22,22 @@ async function mount(
         if (event.source !== child.contentWindow || !event.data?.clawtratePage) return;
         if (event.data.listening)
           child.contentWindow!.postMessage(
-            { openPage: true, source, runtime: worker, dark: false, kept },
+            { openPage: true, source, runtime: worker, dark: false, kept, ...more },
             "*",
           );
         if (event.data.height) child.style.height = event.data.height + "px";
         if (event.data.error) document.body.dataset.error = event.data.error;
         if (event.data.log) document.body.dataset.log = event.data.log;
+        if (event.data.appWrite) {
+          const said = document.body.dataset.said ?? "[]";
+          document.body.dataset.said = JSON.stringify([...JSON.parse(said), event.data]);
+        }
         if (event.data.kept) document.body.dataset.kept = JSON.stringify(event.data.kept);
       });
       child.srcdoc = frame;
       document.body.append(child);
     },
-    { frame, worker, source, kept },
+    { frame, worker, source, kept, more },
   );
   return page.frameLocator("iframe");
 }
@@ -743,4 +748,167 @@ test("F-065 a saved React page opened in a browser without reportError reports i
   const reported = page.waitForEvent("pageerror");
   await page.goto("http://saved.example/");
   expect((await reported).message).toMatch(/saved page broke/);
+});
+
+/** What the host tells an app's page. */
+const tellApp = (page: Page, message: object) =>
+  page.evaluate(
+    (message) =>
+      document
+        .querySelector("iframe")!
+        .contentWindow!.postMessage({ openPage: true, ...message }, "*"),
+    message,
+  );
+/** What the page asked of its records, whole as the frame let it through. */
+const said = async (page: Page) =>
+  JSON.parse((await page.locator("body").getAttribute("data-said")) ?? "[]");
+const by = { kind: "person", name: "You", you: true };
+const set = (id: string, reps: number, at: number) => ({
+  ...{ id, collection: "sets", values: { reps }, createdAt: at, updatedAt: at, by },
+});
+
+const tracker = `import { useState } from "react";
+import { useRecords, useApp, useDraft } from "clawtrate/app";
+export default function App() {
+  const sets = useRecords("sets");
+  const { loading, connected } = useApp();
+  const [reps, setReps] = useDraft("reps", "");
+  const [error, setError] = useState("");
+  return <main>
+    <style>{"main{background:#102030;color:#fff}"}</style>
+    <p id="state">{loading ? "loading" : connected ? "connected" : "away"}</p>
+    <ol>{sets.items.map((each) => <li key={each.id}>{each.reps + " by " + each.by.name}
+      <button aria-label={"Remove " + each.reps} onClick={() => sets.remove(each.id)}/></li>)}</ol>
+    <input aria-label="Reps" value={reps} onChange={(event) => setReps(event.target.value)}/>
+    <button onClick={() => sets.add({ reps: Number(reps) }).then((added) => { setReps(""); setError("in " + added.reps) }, (reason) => setError(reason.message))}>Log</button>
+    <output>{error}</output>
+  </main>;
+}`;
+
+test("#6634: an app's page lists its records as they change, and a write resolves once it is in", async ({
+  page,
+}) => {
+  const app = await mount(page, { jsx: tracker }, [], { app: { connected: false } });
+  await expect(app.locator("#state")).toHaveText("loading");
+  await tellApp(page, {
+    appRecords: { reset: true, changed: [set("b", 5, 2)], removed: [], loading: true },
+  });
+  await tellApp(page, { appRecords: { changed: [set("a", 8, 1)], removed: [] } });
+  await expect(app.locator("#state")).toHaveText("away");
+  await tellApp(page, { appConnected: true });
+  await expect(app.locator("#state")).toHaveText("connected");
+  // In the order they were made, whatever order they came in.
+  await expect(app.locator("li")).toHaveText(["8 by You", "5 by You"]);
+
+  await app.getByLabel("Reps").fill("12");
+  await expect(page.locator("body")).toHaveAttribute("data-kept", '[["draft:reps","\\"12\\""]]');
+  await app.getByText("Log").click();
+  await expect
+    .poll(() => said(page))
+    .toEqual([
+      {
+        clawtratePage: true,
+        appWrite: { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 12 } }] },
+      },
+    ]);
+  await expect(app.getByLabel("Reps")).toHaveValue("12");
+  await tellApp(page, { appRecords: { changed: [set("c", 12, 3)], removed: [] } });
+  await tellApp(page, { appReply: { n: 1, ids: ["c"] } });
+  await expect(app.locator("output")).toHaveText("in 12");
+  await expect(app.getByLabel("Reps")).toHaveValue("");
+  // An empty draft is none.
+  await expect(page.locator("body")).toHaveAttribute("data-kept", "[]");
+
+  await app.getByLabel("Remove 5").click();
+  await expect
+    .poll(async () => (await said(page)).at(-1).appWrite.ops)
+    .toEqual([{ op: "remove", id: "b" }]);
+  await tellApp(page, { appRecords: { changed: [], removed: ["b"] } });
+  await tellApp(page, { appReply: { n: 2, ids: [] } });
+  await expect(app.locator("li")).toHaveText(["8 by You", "12 by You"]);
+
+  await app.getByText("Log").click();
+  await tellApp(page, { appReply: { n: 3, error: "The entry was discarded." } });
+  await expect(app.locator("output")).toHaveText("The entry was discarded.");
+});
+
+test("#6634: a page that isn't an app has no records, and nothing it sends asks for any", async ({
+  page,
+}) => {
+  const html = `<output></output><script>
+    postMessage({ appWrite: { n: 1, ops: [{ op: "remove", id: "a" }] } });
+    document.querySelector("output").textContent = typeof app + " " + typeof pageApp;
+  </script>`;
+  const frame = await mount(page, { html });
+  await expect(frame.locator("output")).toHaveText("undefined undefined");
+  await tellApp(page, { appRecords: { reset: true, changed: [set("a", 8, 1)], removed: [] } });
+  await expect(frame.locator("output")).toHaveText("undefined undefined");
+  expect(await said(page)).toEqual([]);
+});
+
+test("#6634: an app's page asks for changes of its records alone, and can't flood its host", async ({
+  page,
+}) => {
+  // The words an app's page sends its display, sent by hand: the page is not to be believed.
+  const html = `<output></output><script>
+    const sets = app.records("sets");
+    const ask = (appWrite, more) => postMessage({ appWrite, ...more });
+    const values = { reps: 1 };
+    const add = { op: "add", collection: "sets", values };
+    ask({ n: 101, appId: "another", ops: [{ ...add, id: "mine", appId: "another" }] }, { command: "purgeApp" });
+    ask({ n: 102, ops: [] });
+    ask({ n: 103, ops: [{ op: "purge", id: "a" }] });
+    ask({ n: 104, ops: [{ ...add, values: { deep: { x: 1 } } }] });
+    ask({ n: 105, ops: [{ ...add, values: { note: "n".repeat(4001) } }] });
+    ask({ n: 106, ops: [{ ...add, values: { "not-a-key": 1 } }] });
+    ask({ n: 107, ops: Array(101).fill(add) });
+    ask({ n: "108", ops: [add] });
+    ask({ n: 109, ops: [{ op: "remove", id: "x".repeat(65) }] });
+    ask(null); ask(7);
+    postMessage({ kept: 7, appRecords: { changed: [] }, appReply: { n: 1, ids: [] } });
+    const said = [];
+    const tries = [sets.add({ deep: {} }), sets.add({ call() {} })];
+    for (let n = 0; n < 60; n++) tries.push(sets.add({ reps: n }));
+    for (const each of tries) each.catch((error) => {
+      said.push(error.message);
+      document.querySelector("output").textContent = said.length + " " + error.message;
+    });
+  </script>`;
+  const frame = await mount(page, { html }, [], { app: { connected: true } });
+  await expect(frame.locator("output")).toContainText("This app writes too often.");
+  const asked = (await said(page)) as { appWrite: { n: number; ops: object[] } }[];
+  expect(asked[0]).toEqual({
+    clawtratePage: true,
+    appWrite: { n: 101, ops: [{ op: "add", collection: "sets", values: { reps: 1 } }] },
+  });
+  expect(asked.slice(1).every(({ appWrite: { n } }) => n < 100)).toBe(true);
+  expect(asked.length).toBeLessThanOrEqual(50);
+});
+
+test("#6634: an app given a place of one size fills it with its own background and scrolls inside", async ({
+  page,
+}) => {
+  const jsx = `export default function App() {
+    const [count, setCount] = React.useState(1);
+    return <main style={{ background: "rgb(16, 32, 48)", padding: 12 }}>
+      <button onClick={() => setCount(60)}>More</button>
+      {Array.from({ length: count }, (_, n) => <p key={n}>Row {n}</p>)}
+    </main>;
+  }`;
+  const input = { jsx: `import React from "react";\n${jsx}` };
+  const app = await mount(page, input, [], { app: { connected: true }, fills: true });
+  const sizes = () =>
+    app.locator("main").evaluate((main) => ({
+      page: main.getBoundingClientRect().height,
+      place: innerHeight,
+      scrolls: document.documentElement.scrollHeight > innerHeight,
+    }));
+  await expect.poll(async () => (await sizes()).page).toBe((await sizes()).place);
+  expect((await sizes()).scrolls).toBe(false);
+  const { place } = await sizes();
+  await app.getByText("More").click();
+  await expect(app.locator("p")).toHaveCount(60);
+  expect(await sizes()).toMatchObject({ place, scrolls: true });
+  await app.locator("p").last().scrollIntoViewIfNeeded();
+  await expect(app.locator("p").last()).toBeInViewport();
 });

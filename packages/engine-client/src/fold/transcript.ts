@@ -151,6 +151,7 @@ export function handedFile(
             ...sent,
             ...(file.updates && { updates: file.updates }),
             ...(file.page && { page: file.page }),
+            ...(file.app && { app: file.app }),
             ...documentOf(file),
           },
         ],

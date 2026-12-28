@@ -11,8 +11,11 @@ const sha = (script: string) => `'sha256-${createHash("sha256").update(script).d
 
 // The only script of the top document. It hands the page to the frame and passes back what the
 // frame reports, by shape only, each with the version it was opened as, so the app never credits a
-// version with what the one it replaced said last. Sizes, never text, leave the WebView. What the
-// person set on the page stays here: a version opened in place of another begins with it, and
+// version with what the one it replaced said last. Of a chat's page sizes, never text, leave the
+// WebView. A page opened as an app (`app`, #6634) has its records from the app's session
+// (packages/core/src/app-session.ts) through `tell`, each start of it anew (`opened`), and what it
+// writes and keeps goes back to that session, which checks it. What the
+// person set on any other page stays here: a version opened in place of another begins with it, and
 // when that one never started, with what it began with (packages/ui/src/work/page-values.ts).
 // Restart lets it go.
 const host = (frame: string, worker: string) => `(() => {
@@ -35,6 +38,7 @@ const host = (frame: string, worker: string) => `(() => {
     view.referrerPolicy = "no-referrer";
     view.title = page.title;
     view.srcdoc = frameDocument;
+    if (page.fills) view.style.height = "100vh";
     document.body.append(view);
   }
   addEventListener("message", (event) => {
@@ -43,31 +47,45 @@ const host = (frame: string, worker: string) => `(() => {
     if (data.listening) {
       listening = true;
       view.contentWindow.postMessage(
-        { openPage: true, source: page.source, runtime, dark: page.dark, theme: page.theme, kept },
+        {
+          ...{ openPage: true, source: page.source, runtime, dark: page.dark, theme: page.theme, kept },
+          ...{ app: page.app, fills: page.fills },
+        },
         "*",
       );
+      if (page.app) tell({ opened: true, version: page.version });
+    } else if (page.app && data.appWrite) {
+      tell({ appWrite: data.appWrite, version: page.version });
     } else if (data.error) tell({ error: true, version: page.version });
     else if (data.escape) tell({ escape: true });
-    else if (Array.isArray(data.kept)) kept = data.kept;
+    else if (Array.isArray(data.kept)) {
+      kept = data.kept;
+      if (page.app) tell({ kept, version: page.version });
+    }
     else if (data.started) {
       up = true;
       tell({ started: true, version: page.version });
     } else if (Number.isFinite(data.height)) {
       const height = Math.min(16000, Math.max(80, Math.ceil(data.height)));
-      view.style.height = height + "px";
+      if (!page.fills) view.style.height = height + "px";
       tell({ height, version: page.version });
     }
   });
   window.page = {
     open(input) {
       const bytes = Uint8Array.from(atob(input.source), (char) => char.charCodeAt(0));
-      const values = page ? (up ? kept : begun) : [];
+      const values = input.kept ?? (page ? (up ? kept : begun) : []);
       // A version in place of another keeps the page's colours.
       page = { ...page, ...input, source: new TextDecoder().decode(bytes) };
       mount(values);
     },
     restart() {
       if (page) mount([]);
+    },
+    // What the session tells the page, only to the version it is for.
+    tell(message, version) {
+      if (page?.app && listening && version === page.version)
+        view.contentWindow.postMessage({ openPage: true, ...message }, "*");
     },
     look(dark, theme) {
       if (!page) return;

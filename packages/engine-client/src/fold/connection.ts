@@ -94,6 +94,7 @@ export function welcomed(
     signInAttempts: frame.signInAttempts === true,
     pushKinds: frame.pushKinds === true,
     pushBotCode: frame.pushBotCode === true,
+    apps: frame.apps === true,
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,
