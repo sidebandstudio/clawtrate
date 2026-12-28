@@ -128,11 +128,15 @@ export const AGENT_COMMANDS = {
       await client.command("settings.set", { resetFreeModels: true });
   },
   // Away, for a person at another computer: what the answer holds goes to the screen alone.
-  async signInAgent({ agent, away, profileId, account, ref }, { client, signal }) {
+  async signInAgent({ agent, away, profileId, account, ref, attempt: own }, { client, signal }) {
     const target = signInOf(client, agent, profileId);
     const chosen = account === undefined ? {} : { account };
     if (!away)
-      return (await client.call("agent.sign-in", { ...target, ...chosen })) as AgentSignInStart;
+      return (await client.call("agent.sign-in", {
+        ...target,
+        ...chosen,
+        ...(own !== undefined && { attempt: own }),
+      })) as AgentSignInStart;
     const { connection } = client.state;
     if (!client.sendsNow() || signal.aborted) throw new Error(NOT_CONNECTED);
     let pages = awaySignIns.get(client);
@@ -211,9 +215,13 @@ export const AGENT_COMMANDS = {
       throw error;
     }
   },
-  async stopAgentSignIn({ agent, away, profileId, ref }, { client, signal }) {
+  async stopAgentSignIn({ agent, away, profileId, ref, attempt }, { client, signal }) {
     if (!away) {
-      await client.call("agent.sign-in.stop", signInOf(client, agent, profileId));
+      // By its mark alone: an older engine, or another computer's, then stops nothing.
+      await client.call(
+        "agent.sign-in.stop",
+        attempt === undefined ? signInOf(client, agent, profileId) : { attempt },
+      );
       return;
     }
     const page = [...(awaySignIns.get(client) ?? [])].findLast(

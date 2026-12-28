@@ -89,7 +89,7 @@ test("F-152 F-319: a file in the bot's folder opens with its content, and Save g
   expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
 });
 
-test("F-449: a file over the reader's limit says so with that limit, and has no Save", async ({
+test("F-449: a file over the reader's limit says so with that limit and where it is, and has no Save in the browser", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Madder");
@@ -98,6 +98,7 @@ test("F-449: a file over the reader's limit says so with that limit, and has no 
   await row(page, "transcode.log").click();
   const reader = files(page).getByTestId("file-reader");
   await expect(reader).toContainText("transcode.log is 5.1 MB. Files up to 5 MB are shown here.");
+  await expect(reader).toContainText("The whole file is in Madder's workspace on ");
   await expect(reader.getByRole("button", { name: /^Save/ })).toHaveCount(0);
 });
 

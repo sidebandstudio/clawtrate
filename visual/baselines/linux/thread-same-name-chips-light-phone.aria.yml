@@ -77,7 +77,7 @@
       - button "Open Weekly backup check, Updated Nov 15, 3:40 PM": Weekly backup check Updated Nov 15, 3:40 PM Open
       - button "Remove Weekly backup check, Updated Nov 15, 3:40 PM"
     - listitem:
-      - button "Heat pump vs. gas furnace"
+      - button "Open Heat pump vs. gas furnace": Heat pump vs. gas furnace
       - button "Remove Heat pump vs. gas furnace"
   - status: Sending this link may let Otto read Juniper's task, including later messages. You can unlink it.
   - button "Attach files"

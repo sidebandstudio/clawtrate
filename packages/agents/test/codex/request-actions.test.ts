@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NotTakenError } from "../../src/adapter.ts";
 import { OpenAsks } from "../../src/codex/asks.ts";
 import { describeAsk } from "../../src/codex/requests.ts";
 import { OwnSettings } from "../../src/settings-files.ts";
@@ -252,5 +253,48 @@ describe("the work item a Codex request waits on", () => {
     expect(ask.parts.map((part) => part.secret)).toEqual([true, undefined]);
     const events = new OpenAsks().add(1, ask, { id: "u" } as never);
     expect(events.map((event) => event.secret)).toEqual([true, undefined]);
+  });
+
+  it("#6447: an answer Codex's question doesn't take leaves it waiting for another, and says so", () => {
+    const options = [{ label: "Blue", description: "" }];
+    const question = { header: "", question: "Which?", isOther: false, options, isSecret: true };
+    const params = { ...ids, questions: [{ ...question, id: "q" }], isBlocking: true };
+    const ask = describeAsk("item/tool/requestUserInput", { ...params, autoResolutionMs: null })!;
+    const asks = new OpenAsks();
+    asks.add(1, ask, { id: "u" } as never);
+    expect(() => asks.answer("1", { text: "Red" })).toThrow(NotTakenError);
+    expect(asks.answer("1", { optionId: "Blue" }).reply?.result).toEqual({
+      answers: { q: { answers: ["Blue"] } },
+    });
+    // Once its reply went, nothing says Codex still waits.
+    const gone = () => asks.answer("1", { optionId: "Blue" });
+    expect(gone).toThrow("no open request");
+    expect(gone).not.toThrow(NotTakenError);
+  });
+
+  it("#6447: of questions Codex asked together, no answer counts as given until its reply has them all", () => {
+    const question = {
+      header: "",
+      question: "Which?",
+      isOther: true,
+      options: null,
+      isSecret: true,
+    };
+    const asks = new OpenAsks();
+    const add = (id: number, ...names: string[]) => {
+      const questions = names.map((name) => ({ ...question, id: name }));
+      const params = { ...ids, questions, isBlocking: true, autoResolutionMs: null };
+      asks.add(id, describeAsk("item/tool/requestUserInput", params)!, { id: "u" } as never);
+    };
+    add(1, "one", "two");
+    add(2, "alone");
+    const first = asks.answer("1/1", { text: "a" });
+    expect([first.given, first.reply]).toEqual([[], undefined]);
+    expect(asks.answer("2", { text: "b" }).given).toEqual(["2"]);
+    const last = asks.answer("1/2", { text: "c" });
+    expect(last.given).toEqual(["1/1", "1/2"]);
+    expect(last.reply?.result).toEqual({
+      answers: { one: { answers: ["a"] }, two: { answers: ["c"] } },
+    });
   });
 });

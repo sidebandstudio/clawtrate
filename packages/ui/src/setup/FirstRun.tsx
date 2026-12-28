@@ -41,7 +41,7 @@ import {
   SIGN_IN_ACCOUNTS,
   toSetUp,
 } from "./first-run-words.ts";
-import { sameComputer, useLocalStops } from "./local-sign-in-stop.ts";
+import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
 import { sameSignIn } from "./run-sign-in.ts";
@@ -207,12 +207,13 @@ const engineAgentOf = (bridge: ClawtrateBridge, agent: EngineAgentKind) =>
 
 /** A named account's own sign-in as an agent's row has one, for first run's sign-in steps. */
 const subscriptionRow = (row: EngineAgent, account: GatewayAccount): EngineAgent => {
-  const { lastSignInId: _, signedOutBecause: __, ...agent } = row;
+  const { lastSignInId: _, signingInId: __, signedOutBecause: ___, ...agent } = row;
   return {
     ...agent,
     signingIn: account.ownSigningIn === true,
     lastSignIn: account.ownLastSignIn ?? null,
     ...(account.ownLastSignInId === undefined ? {} : { lastSignInId: account.ownLastSignInId }),
+    ...(account.ownSigningInId === undefined ? {} : { signingInId: account.ownSigningInId }),
     ...(account.ownSignedOutBecause === undefined
       ? {}
       : { signedOutBecause: account.ownSignedOutBecause }),
@@ -1039,16 +1040,31 @@ export function SubscriptionSignIn({
   const was = mine.signIn;
   if ((was === "pending" || was === "started" || was === "running") && endedOf(own, mine.attempt))
     change({ signIn: undefined, attempt: undefined });
-  else if (own.signingIn && (was === "pending" || was === "started")) change({ signIn: "running" });
+  // Seen running, and another runs now: this page shows that one.
+  else if (was === "running" && anotherRuns(own, mine.attempt))
+    change({ signIn: undefined, attempt: undefined });
+  else if (
+    own.signingIn &&
+    (was === "pending" || was === "started") &&
+    !anotherRuns(own, mine.attempt)
+  )
+    change({ signIn: "running" });
   else if (was === "running" && !own.signingIn && own.lastSignInId === undefined)
     change({ signIn: undefined });
   const byCode = away || own.signedOutBecause === "unreachable";
   const signIn = () => {
     if (starting.current || stop || (repair && !repair.current())) return;
     repair?.note();
-    change({ signIn: "pending", signInLine: undefined, attempt: undefined });
+    // Named here where the engine takes a name, so Cancel can say which one also before it answers.
+    const attempt = own.signingInId === undefined ? undefined : randomId();
+    change({ signIn: "pending", signInLine: undefined, attempt });
     const press = ++presses.current;
-    const asked = bridge.invoke({ type: "signInAgent", agent, profileId });
+    const asked = bridge.invoke({
+      type: "signInAgent",
+      agent,
+      profileId,
+      ...(attempt && { attempt }),
+    });
     starting.current = asked;
     asked.then(
       (start) => {
@@ -1076,10 +1092,12 @@ export function SubscriptionSignIn({
       },
     );
   };
+  const shown = shownAttempt(own, mine);
+  /** Ends the sign-in shown or none: then the page says what runs now. */
   const cancel = () => {
     presses.current += 1;
     repair?.note();
-    stops.cancel(ownRow(row, account), mine.attempt, starting.current ?? undefined);
+    stops.cancel(ownRow(row, account), shown, starting.current ?? undefined);
     starting.current = null;
     change({ signIn: undefined, attempt: undefined });
   };
@@ -1125,7 +1143,12 @@ export function SubscriptionSignIn({
             {W.waitingFor(facts.name)}
           </span>
           <span className="fr-sp" />
-          <Button primary={false} onClick={cancel}>
+          {/* Another sign-in's is another button: a press begun on one never ends the next. */}
+          <Button
+            key={own.signingInId === undefined ? undefined : shown}
+            primary={false}
+            onClick={cancel}
+          >
             {W.cancel}
           </Button>
         </div>
@@ -1393,7 +1416,14 @@ export function FirstRun({
     const waiting = was === "pending" || was === "started" || was === "running";
     if (waiting && endedOf(each, done[each.agent]?.attempt) !== undefined)
       mark(each.agent, { signIn: undefined, attempt: undefined });
-    else if (each.signingIn && (was === "pending" || was === "started"))
+    // Seen running, and another runs now: the row shows that one.
+    else if (was === "running" && anotherRuns(each, done[each.agent]?.attempt))
+      mark(each.agent, { signIn: undefined, attempt: undefined });
+    else if (
+      each.signingIn &&
+      (was === "pending" || was === "started") &&
+      !anotherRuns(each, done[each.agent]?.attempt)
+    )
       mark(each.agent, { signIn: "running" });
     // An engine that gives marks: only this sign-in's own end ends the wait, never another's
     // running ending. One that gives none: its end is once it was seen running.
@@ -1441,9 +1471,11 @@ export function FirstRun({
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
     if (!startsSignIn(find(agent)) || stops.of(agent)) return;
     if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
-    mark(agent, { signIn: "pending", attempt: undefined });
+    // Named here where the engine takes a name, so Cancel can say which one also before it answers.
+    const attempt = find(agent)?.signingInId === undefined ? undefined : randomId();
+    mark(agent, { signIn: "pending", attempt });
     const press = (signIns.current[agent] = (signIns.current[agent] ?? 0) + 1);
-    const asked = bridge.invoke({ type: "signInAgent", agent });
+    const asked = bridge.invoke({ type: "signInAgent", agent, ...(attempt && { attempt }) });
     starting.current.set(agent, asked);
     asked.then(
       (start) => {
@@ -1478,7 +1510,7 @@ export function FirstRun({
     const row = find(agent);
     // Never another computer's: the page can be a moment behind.
     if (!row || (stamp && !sameComputer(stamp, bridge.getState().connection))) return;
-    stops.cancel(row, done[agent]?.attempt, starting.current.get(agent));
+    stops.cancel(row, shownAttempt(row, done[agent]), starting.current.get(agent));
     starting.current.delete(agent);
     signIns.current[agent] = (signIns.current[agent] ?? 0) + 1;
     mark(agent, { signIn: undefined, attempt: undefined });
@@ -1799,7 +1831,11 @@ export function FirstRun({
               {W.waitingFor(facts.name)}
             </span>
             <span className="fr-sp" />
-            <Button primary={false} onClick={() => cancel(agent)}>
+            <Button
+              key={row.signingInId === undefined ? undefined : shownAttempt(row, mine)}
+              primary={false}
+              onClick={() => cancel(agent)}
+            >
               {W.cancel}
             </Button>
           </div>
