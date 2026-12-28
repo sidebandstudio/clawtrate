@@ -345,6 +345,12 @@ export const MAX_ITEM_TOOL_CHARS = 1_024;
 export const MAX_MESSAGE_JSON_CHARS = 34_000;
 /** A file name or type kept for an outgoing message. */
 export const MAX_FILE_NAME_CHARS = 600;
+/**
+ * How much of a scheduled routine's instructions its chat's line keeps (`RoutineMade.text`), and the
+ * longest cron expression it keeps: with every value of each field named once, one has 355.
+ */
+export const MAX_ROUTINE_MADE_TEXT_CHARS = 512;
+export const MAX_ROUTINE_MADE_CRON_CHARS = 360;
 /** A question's text; each option's label and description. */
 export const MAX_QUESTION_CHARS = 2_048;
 export const MAX_OPTION_CHARS = 512;
@@ -1405,38 +1411,54 @@ export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
   return items.map((item, i) => (kept[i] === fields[i] ? item : { ...item, ...kept[i] }));
 }
 
-const routineSchedule = object<RoutineSchedule>()({
-  kind: ENUM,
-  expr: NAME,
-  tz: NAME,
-  everyMs: NUMBER,
-  anchorMs: NUMBER,
-  staggerMs: NUMBER,
-  at: NAME,
-  name: NAME,
-});
+// Every item of a page can hold a routine's line or a lowered limit, so each keeps to what the engine
+// writes: a routine, a run, a subscription and a change have a UUID, or a short name of the engine's.
 const routineMade = object<RoutineMade>()({
-  routineId: ID,
-  runId: ID,
+  routineId: BRIEF_ID,
+  runId: BRIEF_ID,
   name: text(MAX_TASK_LINE_CHARS),
-  schedule: routineSchedule,
-  text: text(MAX_ENGINE_ROUTINE_TEXT_BYTES),
+  // A time is an ISO date, and the engine's schedules have no name of their own.
+  schedule: object<RoutineSchedule>()({
+    kind: ENUM,
+    expr: text(MAX_ROUTINE_MADE_CRON_CHARS),
+    tz: PROPOSED_ZONE,
+    everyMs: NUMBER,
+    anchorMs: NUMBER,
+    staggerMs: NUMBER,
+    at: text(32),
+    name: text(4),
+  }),
+  text: text(MAX_ROUTINE_MADE_TEXT_CHARS),
+  textCut: FLAG,
   newTask: FLAG,
   firstRunAt: NUMBER,
 });
+
+/**
+ * A scheduled routine as its chat's line keeps it: its instructions cut to their bound, which
+ * `textCut` says. Null when anything else of it is longer than the line keeps: a cut id would open
+ * nothing and a cut schedule would be another one, so that line stays the engine's own words.
+ */
+export function boundRoutineMade(made: RoutineMade): RoutineMade | null {
+  const facts = { ...made, text: "" };
+  if (enforce(routineMade, facts) !== facts) return null;
+  const kept = cutText(made.text, MAX_ROUTINE_MADE_TEXT_CHARS);
+  return kept === made.text ? made : { ...made, text: kept, textCut: true };
+}
+
 const missedRun = object<MissedRun>()({
   kind: ENUM,
-  routineId: ID,
+  routineId: BRIEF_ID,
   name: text(MAX_TASK_LINE_CHARS),
   dueAt: NUMBER,
   timeZone: NAME,
   wallAt: NUMBER,
-  plan: object<NonNullable<MissedRun["plan"]>>()({ id: ID, name: NAME, until: NUMBER }),
+  plan: object<NonNullable<MissedRun["plan"]>>()({ id: BRIEF_ID, name: NAME, until: NUMBER }),
 });
 const limitLowered = object<LimitLowered>()({
   kind: ENUM,
   botId: ID,
-  changeId: ID,
+  changeId: BRIEF_ID,
   from: NUMBER,
   to: NUMBER,
   undone: FLAG,
@@ -2409,6 +2431,16 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
 });
 
 // Routines (routines.ts): the list only; runs and their conversations are never kept.
+const routineSchedule = object<RoutineSchedule>()({
+  kind: ENUM,
+  expr: NAME,
+  tz: NAME,
+  everyMs: NUMBER,
+  anchorMs: NUMBER,
+  staggerMs: NUMBER,
+  at: NAME,
+  name: NAME,
+});
 const routine = object<Routine>()({
   change: ID,
   id: ID,

@@ -1609,7 +1609,7 @@ const TranscriptView = memo(function TranscriptView({
           ) : item.missedRun ? (
             <MissedRunLine line={item.missedRun} announce={onAnnounce} />
           ) : item.routineMade ? (
-            <RoutineMadeLine line={item.routineMade} />
+            <RoutineMadeLine line={item.routineMade} itemId={item.id} />
           ) : item.runsUsed !== undefined ? (
             <RunsUsedLine
               botId={bot.id}

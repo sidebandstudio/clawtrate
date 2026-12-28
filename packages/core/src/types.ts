@@ -1128,8 +1128,10 @@ export type RoutineMade = {
   runId?: string;
   name: string;
   schedule: RoutineSchedule;
-  /** Its instructions, whole. */
+  /** Its instructions: whole, or their start with `textCut`. */
   text: string;
+  /** Its instructions go on; `readHistoryItem` reads them whole. */
+  textCut?: true;
   /** Each run goes to a new task. */
   newTask?: true;
   firstRunAt: number | null;

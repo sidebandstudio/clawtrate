@@ -19,7 +19,9 @@ import {
   type Bound,
 } from "../src/bounds.ts";
 import {
+  boundRoutineMade,
   MAX_ID_CHARS,
+  MAX_ROUTINE_MADE_TEXT_CHARS,
   MAX_RUN_TEXT_CHARS,
   MAX_TRACKED_TASKS,
   STATE,
@@ -35,7 +37,7 @@ import {
   STEP,
 } from "../src/state-bounds.ts";
 import { MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
-import type { ClawtrateState } from "../src/types.ts";
+import type { ClawtrateState, RoutineMade } from "../src/types.ts";
 import { ENGINE_ROW_TITLE_CHARS, engineRowTitle, type Step } from "../src/runs.ts";
 
 describe("the totals", () => {
@@ -412,17 +414,77 @@ it("#3612: retaining a missed run keeps an 80-character name with multi-code-poi
   expect(kept.items[0]?.missedRun.name).toBe(name);
 });
 
-it("#6711: a routine its bot scheduled stays with its line whole, its id and long instructions too", () => {
-  const routineMade = {
-    ...{ routineId: "report", runId: "turn-1", name: "Report", newTask: true, firstRunAt: 5 },
+describe("#6711: a routine its bot scheduled, on its chat's line", () => {
+  const uuid = "0b2f1c1e-7d5a-4b53-9a55-3f0f6f1f2a77";
+  const range = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => from + i).join(",");
+  // The longest expression there is with each value named once.
+  const everyValue = [range(0, 59), range(0, 23), range(1, 31), range(1, 12), range(0, 6)].join(
+    " ",
+  );
+  const made = (more: Partial<RoutineMade> = {}): RoutineMade => ({
+    ...{ routineId: uuid, runId: uuid, name: "Report", newTask: true, firstRunAt: 5 },
     schedule: {
-      ...{ kind: "cron", expr: "15 8 * * *", tz: "America/New_York" },
+      kind: "cron",
+      expr: "15 8 * * *",
+      tz: "America/Argentina/ComodRivadavia",
       ...{ everyMs: null, at: null, name: null },
     },
-    text: "Count the boxes. ".repeat(1_176),
-  };
-  const kept = enforce(TRANSCRIPT, { items: [{ routineMade }] });
-  expect(kept.items[0]?.routineMade).toEqual(routineMade);
+    text: "Count the boxes.",
+    ...more,
+  });
+
+  it("#6711: long instructions keep their start and say so, and its id, name, time, zone and first run stay whole", () => {
+    const text = '"Count" the boxes.\n'.repeat(3_400);
+    const whole = made({
+      ...{ text, name: "👍🏽".repeat(80) },
+      schedule: { ...made().schedule, expr: everyValue },
+    });
+    const kept = boundRoutineMade(whole)!;
+    expect(kept).toEqual({ ...whole, text: kept.text, textCut: true });
+    expect(text.startsWith(kept.text)).toBe(true);
+    expect(jsonTextLength(kept.text)).toBeLessThanOrEqual(MAX_ROUTINE_MADE_TEXT_CHARS);
+    expect(kept.text.length).toBeGreaterThan(MAX_ROUTINE_MADE_TEXT_CHARS / 2);
+    // Within the page's bound as it is: the state cuts nothing more of it.
+    const [item] = enforce(TRANSCRIPT, { items: [{ routineMade: kept }] }).items;
+    expect(item).toEqual({ routineMade: kept });
+  });
+
+  it("#6711: short instructions stay whole, unmarked, at each kind of schedule", () => {
+    const none = { expr: null, tz: null, everyMs: null, at: null, name: null };
+    for (const schedule of [
+      made().schedule,
+      { ...none, kind: "every", everyMs: 7_200_000, anchorMs: Date.now() },
+      { ...none, kind: "at", at: new Date(8.64e15).toISOString() },
+    ] as RoutineMade["schedule"][]) {
+      const line = made({ schedule });
+      expect(boundRoutineMade(line)).toBe(line);
+    }
+  });
+
+  it("#6711: an id, name or time longer than the line keeps is never cut: that line stays the engine's words", () => {
+    const { schedule } = made();
+    for (const more of [
+      { routineId: "r".repeat(129) },
+      { name: "n".repeat(1_023) },
+      { schedule: { ...schedule, expr: `${everyValue},${everyValue}` } },
+      { schedule: { ...schedule, tz: "Z".repeat(65) } },
+    ])
+      expect(boundRoutineMade(made(more))).toBeNull();
+  });
+
+  it("#6711: the ids of a missed run, its plan and a lowered limit stay whole, as the engine writes them", () => {
+    const missedRun = {
+      ...{ kind: "routine-plan-out", routineId: uuid, name: "Report", dueAt: 0, wallAt: 0 },
+      ...{ timeZone: "UTC", plan: { id: uuid, name: "Work", until: 1 } },
+    };
+    const limitLowered = {
+      ...{ kind: "run-limit-lowered", botId: "b".repeat(255), changeId: `effect:tool:${uuid}` },
+      ...{ from: 20, to: 10, undone: false },
+    };
+    const items = [{ missedRun }, { limitLowered }];
+    expect(enforce(TRANSCRIPT, { items }).items).toEqual(items);
+  });
 });
 
 it("#4319: the runs a chat's line says are used stay with it", () => {

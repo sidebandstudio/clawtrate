@@ -3,6 +3,7 @@
 // routine. A real engine with a scripted agent, the app's client of it, and the lines as they draw.
 import {
   fieldsOf,
+  MAX_ROUTINE_MADE_TEXT_CHARS,
   type Routine,
   type RoutineFields,
   type Transcript,
@@ -24,6 +25,7 @@ import { BriefShellContext } from "../src/brief/BriefReply.tsx";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { RoutineMadeLine } from "../src/routines/RoutineMade.tsx";
+import { WholeReadsProvider, WholeTextReads } from "../src/whole-text.tsx";
 import {
   act,
   bridgeFor,
@@ -78,9 +80,23 @@ const lines = (transcript: Transcript) =>
 const words = (item: TranscriptItem) =>
   item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join("");
 
+/** What a node shows, its components' own words too. */
+type Drawn = { children: (Drawn | string)[] };
+const shownIn = (node: Drawn | string): string =>
+  typeof node === "string" ? node : node.children.map(shownIn).join("");
+
 /** The chat's lines of what its bot scheduled, and those of its run's changes, as they draw. */
-async function drawn(me: Peer, key: string) {
+async function drawn(me: Peer, key: string, fails = () => false) {
   const opened: { id: string; botId: string }[] = [];
+  const reads = new WholeTextReads(
+    async (itemId) => {
+      if (fails()) throw new Error("It took too long.");
+      return me.apply({ type: "readHistoryItem", key, itemId });
+    },
+    key,
+    () => {},
+    true,
+  );
   const Here = () => {
     const state = useClawtrateState();
     const transcript = state.transcripts[key]!;
@@ -98,7 +114,11 @@ async function drawn(me: Peer, key: string) {
         { value: action },
         ...transcript.items.flatMap((item) =>
           item.routineMade
-            ? [createElement(RoutineMadeLine, { key: item.id, line: item.routineMade })]
+            ? [
+                createElement(RoutineMadeLine, {
+                  ...{ key: item.id, itemId: item.id, line: item.routineMade },
+                }),
+              ]
             : [],
         ),
         ...transcript.runs.map((run) => createElement(ChangeLines, { key: run.id, run })),
@@ -113,7 +133,7 @@ async function drawn(me: Peer, key: string) {
         children: createElement(
           BriefShellContext.Provider,
           { value: { openRoutine: (each) => void opened.push(each), closeTask: () => {} } },
-          createElement(Here),
+          createElement(WholeReadsProvider, { reads, children: createElement(Here) }),
         ),
       }),
     );
@@ -126,13 +146,15 @@ async function drawn(me: Peer, key: string) {
       rows().map((row) => row.findAll((node) => node.type === "summary")[0]!.props["aria-label"]),
     /** What a row opens to, without its own words. */
     body: async (at: number) => {
-      await act(() =>
+      await act(async () =>
         (rows()[at]!.props.onToggle as (event: unknown) => void)({ currentTarget: { open: true } }),
       );
-      return textOf(rows()[at]!.findAllByProps({ className: "skill-notes" })[0]!);
+      const [notes] = rows()[at]!.findAllByProps({ className: "skill-notes" });
+      return shownIn(notes as unknown as Drawn);
     },
     links: (at: number) => buttons(rows()[at]!).map(textOf),
-    press: (at: number) => act(() => (buttons(rows()[at]!)[0]!.props.onClick as () => void)()),
+    press: (at: number) =>
+      act(async () => (buttons(rows()[at]!)[0]!.props.onClick as () => void)()),
     opened,
   };
 }
@@ -179,6 +201,43 @@ describe("#6711: a routine a bot scheduled, in its chat", () => {
       await chat.press(0);
       expect(chat.opened).toEqual([{ id: listed(app)[0]!.id, botId }]);
     }
+  });
+
+  it("#6711: the chat keeps only the start of long instructions, and opening the row reads them whole, with the end, the same time and zone", async () => {
+    const text = `Count the boxes.\n${"Check each label twice. ".repeat(700)}\n${LAST}`;
+    const { me, key } = await scheduled({ text });
+    const item = me.client.state.transcripts[key]!.items.find((each) => each.routineMade)!;
+    const line = item.routineMade!;
+    expect(line).toMatchObject({ textCut: true, schedule: { tz: "America/New_York" } });
+    expect(JSON.stringify(line.text).length).toBeLessThanOrEqual(MAX_ROUTINE_MADE_TEXT_CHARS);
+    expect(text.startsWith(line.text)).toBe(true);
+    const chat = await drawn(me, key);
+    expect(chat.names()).toEqual([`Scheduled “Report” · ${RECEIPT}`]);
+    const body = await chat.body(0);
+    expect(body).toContain(text);
+    expect(body).toContain("First run: Jan 1, 1970 at 8:15 AM");
+    expect(body).not.toContain("Only the start");
+    // Read for the open row alone: the chat's own item still holds the start.
+    expect(me.client.state.transcripts[key]!.items.find(({ id }) => id === item.id)).toBe(item);
+  });
+
+  it("#6711: a read of the rest that fails says so beside the start, keeps the routine's link, and Show all reads it", async () => {
+    const text = `${"Check each label twice. ".repeat(60)}${LAST}`;
+    const { me, key } = await scheduled({ text: `${text} ${SECRET}` });
+    let fails = true;
+    const chat = await drawn(me, key, () => fails);
+    const body = await chat.body(0);
+    expect(body).toContain("Only the start of its instructions is shown.");
+    expect(body).toContain("Couldn't read the rest: It took too long.");
+    expect(body).not.toContain(LAST);
+    expect(chat.links(0)).toEqual(["Show all", "Open routine"]);
+    fails = false;
+    await chat.press(0);
+    const whole = await chat.body(0);
+    expect(whole).toContain(text);
+    // This device's own credential is hidden in it, as everywhere in the chat.
+    expect(whole).not.toContain(SECRET);
+    expect(chat.links(0)).toEqual(["Open routine"]);
   });
 
   it("#6711: a new name and time leave the receipt as it was, say what holds now apart from it, and open the same routine", async () => {

@@ -5,6 +5,7 @@ import {
   type BotChangedPart,
   type BotChangesSaid,
   boundHistoryBriefs,
+  boundRoutineMade,
   type BriefRow,
   type BriefSource,
   type BriefSummary,
@@ -717,8 +718,14 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   };
 }
 
-/** A routine its bot scheduled, as it was saved then. One of a kind this app can't read is its text. */
-function madeRoutine({ role, routineMade }: Message): RoutineMade | null {
+/**
+ * A routine its bot scheduled, whole, as it was saved then. One of a kind this app can't read is its
+ * text. An item keeps it within its bound (`boundRoutineMade`).
+ */
+export function madeRoutine({
+  role,
+  routineMade,
+}: Pick<Message, "role" | "routineMade">): RoutineMade | null {
   if (role !== "system" || routineMade === undefined) return null;
   const { checkInId, turnId, name, schedule, text, newTask, firstRunAt } = routineMade;
   if (!isId(checkInId) || !isId(name) || typeof text !== "string") return null;
@@ -757,7 +764,8 @@ function itemOf(
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
-  const routineMade = madeRoutine(message);
+  const made = madeRoutine(message);
+  const routineMade = made && boundRoutineMade(made);
   const sender = brief ? "bot" : senderOf(message);
   const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {

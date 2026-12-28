@@ -155,6 +155,8 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_OPTION_CHARS` 512: options
   - `MAX_QUESTION_CHARS` 2,048: questions
   - `MAX_RECORD_CHARS` 2,048: records as received
+  - `MAX_ROUTINE_MADE_CRON_CHARS` 360: the cron expression on a chat's line of a routine its bot scheduled; the line of a longer one is the engine's words
+  - `MAX_ROUTINE_MADE_TEXT_CHARS` 512: the start of such a routine's instructions; the whole is read when its row is opened
   - `MAX_RUN_TEXT_CHARS` 16,384: a run's text
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
   - `MAX_T3_REASON_CHARS` 1,024: what became of a call to T3 Code, in the engine's words

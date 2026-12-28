@@ -8,6 +8,7 @@ import {
   type FileSearch,
   type MacView,
   type StepRead,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   BOT_LABEL_CHANGED,
@@ -16,8 +17,9 @@ import {
   type T3CodeHere,
   type WorkItem,
 } from "@clawtrate/engine/wire";
-import { shownItem } from "../fold/record.ts";
+import { hiddenIn, shownItem } from "../fold/record.ts";
 import { commandArgs } from "../fold/runs.ts";
+import { madeRoutine } from "../fold/transcript.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 import { NotAvailable, ReadCutOff } from "../errors.ts";
@@ -261,5 +263,25 @@ export const EXTRA_COMMANDS = {
       receivedChars: 0,
       reason: `The engine keeps a call's input up to ${kb} KB. This call's input was longer, so it isn't here.`,
     };
+  },
+  /**
+   * A chat's line of a routine its bot scheduled, with its whole instructions (`RoutineMade.textCut`),
+   * from the message this client holds; null once it is gone. No other item is cut here.
+   */
+  async readHistoryItem(command, { client, mine }): Promise<TranscriptItem | null> {
+    const key = mine(command.key);
+    const item = client.state.transcripts[key]?.items.find(({ id }) => id === command.itemId);
+    if (item === undefined) return null;
+    if (item.routineMade === undefined) throw new NotAvailable();
+    const message = client.record(key)?.messages.find(({ id }) => id === item.messageId);
+    const whole =
+      message &&
+      madeRoutine({
+        role: message.role,
+        ...(message.routineMade && {
+          routineMade: hiddenIn(message.routineMade, client.hideOwn),
+        }),
+      });
+    return whole ? { ...item, routineMade: whole } : null;
   },
 } satisfies Handlers;
