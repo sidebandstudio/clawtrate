@@ -2,6 +2,7 @@
 // before a message goes. Nobody named, its lead answers; one bot named, only that bot does.
 import type { Bot, MenuRow } from "@clawtrate/core";
 import { Avatar } from "../Avatar.tsx";
+import type { SendMode } from "../live.ts";
 import "./open-chat.css";
 
 /** The bots of the open chat, its lead first, and whether anything was said there yet. */
@@ -56,6 +57,20 @@ export function teamAtRows(
     return [{ kind: "bot", name, description, insert: `@${name}`, botId }];
   });
   return [...team, ...(query === "" ? [] : rows.filter((row) => row.kind !== "bot"))];
+}
+
+/** Send's name in a team's chat, both ways it shares: who the message goes to, and when. */
+export function teamSendName(bot: string, mode: SendMode, answers: boolean): string {
+  switch (mode) {
+    case "send":
+      return TEAM_BOX_WORDS.sendTo(bot);
+    case "steer":
+      return `Tell ${bot} now`;
+    case "queue":
+      return `Send to ${bot} when it's done`;
+    case "hold":
+      return answers ? `Send answer to ${bot}` : `Wait, then send to ${bot}`;
+  }
 }
 
 /** Who answers, beside Send. Send says it in words. */

@@ -7,7 +7,7 @@ import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { AgentRequest } from "../packages/engine/src/wire/frames.ts";
 import { approvalCard } from "../packages/engine-client/src/fold/cards.ts";
-import { contextFor, expect, NOW, openFixture, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, picture, pictureOnly, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const SHORT = "du -sh photos/spring";
@@ -23,23 +23,43 @@ const MANY = [
   "rm north.csv south.csv east.csv",
 ].join("\n");
 const FOLDER = 'cd /srv/photos && rm -r "/srv/photos/old_seeds" && echo done';
+/** Reads outside the bot's folder, and that folder as the request has it (#6653). */
+const OUTSIDE = {
+  drive: { command: String.raw`cat "D:\Public\example.txt"`, folder: "." },
+  listing: { command: "cd /work/other && ls && cat /work/fern/notes.md", folder: "/work/fern" },
+};
 /** What each says it does to files, where it says any (#6585). */
 const TITLES: Record<string, string> = {
   [MANY]: "Delete 3 items, and run more commands?",
   [FOLDER]: "Delete old_seeds, and everything inside if it's a folder?",
+  [OUTSIDE.drive.command]: String.raw`Run cat “D:\Public\example.txt”?`,
+  [OUTSIDE.listing.command]: "Run ls /work/other and 1 more?",
 };
 const REASON = "Packs the season's photos into one file.";
 const LONG_REASON = `${REASON}${" It goes bed by bed, so nothing is missed.".repeat(80)}`;
 
 /** Otto's task with one card that asks to run the command. */
-async function asked(page: Page, command: string, theme: "dark" | "light", reason = REASON) {
+async function asked(
+  page: Page,
+  command: string,
+  theme: "dark" | "light",
+  reason = REASON,
+  folder?: string,
+) {
   const request: AgentRequest = {
     id: "approval",
     taskId: TASK,
     turnId: "turn-1",
     kind: "approval",
     prompt: `${reason}\n${command}`,
-    action: { kind: "command", command, reason, botReason: true, exact: true },
+    action: {
+      kind: "command",
+      command,
+      reason,
+      botReason: true,
+      exact: true,
+      ...(folder !== undefined && { folder }),
+    },
     options: [
       { id: "allow_once", label: "Allow" },
       { id: "decline", label: "Decline" },
@@ -179,6 +199,26 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".request-reason")).toHaveText(`Otto's explanation: ${says}`);
       await expect(face).toHaveText(FOLDER);
     });
+
+    for (const [name, { command, folder }] of Object.entries(OUTSIDE))
+      test(`#6653: a read outside the bot's folder is in the title, over the whole command and the same choices: ${name}`, async ({
+        page,
+      }) => {
+        const says = "Read the notes";
+        const { card, face } = await asked(page, command, "dark", says, folder);
+        await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+          TITLES[command]!,
+        );
+        await expect(card.locator(".request-reason")).toHaveText(`Otto's explanation: ${says}`);
+        await expect(face).toHaveText(command);
+        await expect(card.locator('[data-decision="allow-once"]')).toBeVisible();
+        await expect(card.locator('[data-decision="deny"]')).toBeVisible();
+        await pictureOnly(card).toHaveScreenshot(
+          `approval-command-outside-${name}-${size.name}.png`,
+        );
+        await card.getByText("Details", { exact: true }).click();
+        await expect(card.locator(".request-inset code")).toHaveText(command);
+      });
 
     test("#4918: a cut that falls at a line break has its mark too", async ({ page }) => {
       // The first line takes two, so the second is the last that shows.

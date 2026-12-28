@@ -58,6 +58,7 @@ import {
 } from "../settings-meta.ts";
 import { ZOOM_FOUND } from "../Shortcuts.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { botsToldApart } from "../connections/bot-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
 import { offersBringOver } from "../import/door.ts";
 import { BRING_WORDS } from "../import/words.ts";
@@ -553,7 +554,12 @@ export function SearchPalette({
         .map((task) => taskByKey.get(task.key) ?? task),
     [allBots, tasksByBot, showGatewayBot, kept, taskByKey],
   );
-  const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
+  // Bots that share a name are named here as in Settings › Connections, so no two results read alike.
+  const botNames = useMemo(
+    () => new Map(botsToldApart(state.bots).map(({ id, name }) => [id, name])),
+    [state.bots],
+  );
+  const botName = useCallback((id: string) => botNames.get(id) ?? id, [botNames]);
   // A task's link, as its rail row carries it: on the gateway the task list was read from.
   const linkGateway = (state.discovery.tasksRead ?? shownStamp(state.connection)).gatewayId;
 

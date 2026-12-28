@@ -103,8 +103,9 @@ export function createReplyFiles(options: {
         }
         const hash = files.hold(bytes);
         try {
-          // A file the bot already handed in this task, by its bytes: that one, with no second card.
-          const handed = record.view((state) => state.handedFile(taskId, hash));
+          // Already handed in this task from this path with these bytes: that one, with no second
+          // card. Another path's file is another file, whatever its bytes.
+          const handed = record.view((state) => state.handedFile(taskId, path, hash));
           if (handed !== undefined) {
             commit("file.link", { taskId, fileId: handed, path });
             return handed;

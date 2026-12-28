@@ -424,6 +424,16 @@
   color: var(--text);
 }
 
+.r-helper-chat {
+  min-width: 0;
+  max-width: 58%;
+}
+
+.r-helper-chat span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .r-row [data-tone="warn"],
 .r-run-status[role="status"] {
   color: var(--warn);

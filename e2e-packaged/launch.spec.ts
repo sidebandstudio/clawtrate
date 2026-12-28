@@ -253,7 +253,10 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   expect(page_.process).toBe("undefined");
   // The whole bridge: `attach` hands a
   // file's bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
+  // the Work pane holds to save where the person chooses, `saveWorkFile` names a file in a bot's
+  // folder, by its task or bot and its path, with the engine it was opened on: the main process
+  // checks those again, reads the file from that engine alone and asks the person where to save it,
+  // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
   // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
@@ -308,6 +311,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "saveAppExport",
     "saveHanded",
     "saveHandedFiles",
+    "saveWorkFile",
     "send",
     "setBackground",
     "setBadge",
