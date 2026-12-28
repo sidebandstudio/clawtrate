@@ -4378,6 +4378,15 @@ export function Composer({
                           <b title={title}>{title}</b>
                           <span className="thread-link-why">{linkRefusal.reason}</span>
                         </>
+                      ) : chip.state === "open" && key !== taskKey ? (
+                        <button
+                          type="button"
+                          className="thread-link-open"
+                          aria-label={`Open ${title}`}
+                          onClick={() => threadLinks?.open(chip.botId, key, focusRef.current)}
+                        >
+                          <ThreadChipFace chip={{ ...chip, title }} />
+                        </button>
                       ) : (
                         <ThreadChipFace chip={{ ...chip, title }} />
                       )}
@@ -4709,6 +4718,14 @@ export function Composer({
                 // A fast transcription can put Send under the second click on Done.
                 if (event.detail > 1) return;
                 if (event.detail > 0 && from !== null && from !== linkWordsIn.current) return;
+                // Pressed with the keyboard, Send goes as the message does: the box has the keyboard
+                // from this press on, so nothing it moves to meanwhile loses it (#6488).
+                if (
+                  event.detail === 0 &&
+                  document.activeElement === event.currentTarget &&
+                  reachable(focusRef.current)
+                )
+                  focusRef.current?.focus({ preventScroll: true });
                 void sendAs(view.mode);
               }}
               onPointerDown={(event) => {
