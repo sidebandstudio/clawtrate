@@ -5014,7 +5014,7 @@ export type ServerFrame =
       kind?: RefusalKind;
       /** With `week-limit`: what the box needs. */
       weekLimit?: WeekLimitRefused;
-      /** With `app-record-changed`: the record's id, and what it is now, null for one removed. */
+      /** For readers with `app-record-changed`: the record's id, and what it is now, null for one removed. */
       recordId?: string;
       record?: AppRecord | null;
     }

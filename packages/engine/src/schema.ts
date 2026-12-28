@@ -2627,8 +2627,8 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         version INTEGER NOT NULL,
         proposed INTEGER,
         changed INTEGER NOT NULL DEFAULT 0,
+        shape_changed INTEGER NOT NULL DEFAULT 0,
         record_count INTEGER NOT NULL DEFAULT 0,
-        made_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         pinned_at INTEGER,
         opened_at INTEGER,
@@ -2656,6 +2656,11 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         created_by TEXT NOT NULL,
         updated_at INTEGER NOT NULL,
         updated_by TEXT NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
+      CREATE TABLE app_removed_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
         PRIMARY KEY (app_id, id)
       );
       CREATE TABLE app_changes (

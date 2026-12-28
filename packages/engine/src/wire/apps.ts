@@ -13,7 +13,9 @@ export const APP_TEXT_MAX_CHARS = 4_000;
 export const MAX_APP_RECORD_BYTES = 16 * 1024;
 export const MAX_APP_RECORDS = 20_000;
 /** The most changes one write makes, all or none of them. */
-export const MAX_APP_OPS = 100;
+export const MAX_APP_OPS = 50;
+/** UTF-8 JSON of the operations, including defaults a writer saw in `was`. */
+export const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
 export const MAX_APP_VERSIONS = 50;
 /** A version's source as its bot wrote it, in UTF-8. */
 export const MAX_APP_SOURCE_BYTES = 128 * 1024;
@@ -142,7 +144,7 @@ export interface AppSummary {
   version: number;
   /** A version its bot proposes, which waits for a person. */
   proposed: number | null;
-  /** Goes up with each change of a record: another number says there is something to read. */
+  /** Goes up when a record changes or the shape grows: another number says there is something to read. */
   changed: number;
   updatedAt: number;
 }
@@ -200,7 +202,7 @@ export interface AppRecordsPage {
 /**
  * What `app.changes` answers: the records changed since, as they are now, and the ids of those
  * removed. `changed` is how far it reads, which can be short of the app's: the rest is asked for
- * after it. `reset`: further back than the changes kept, so every record is read again.
+ * after it. `reset`: before the latest shape growth or the changes kept. Read every record again.
  */
 export type AppChangesRead =
   | { reset: true }
