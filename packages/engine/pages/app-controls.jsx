@@ -1,9 +1,10 @@
 /** @jsxRuntime classic */
 import React from "react";
 
-export function today() {
+export function today(days = 0) {
   const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  return new Date(day).toISOString().slice(0, 10);
 }
 
 export function dayText(day) {

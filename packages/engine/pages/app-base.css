@@ -116,9 +116,15 @@ button:where(.primary) {
   background: var(--accent);
   color: var(--on-accent);
 }
-button:disabled {
-  opacity: 0.5;
+button:where(:disabled) {
   cursor: default;
+}
+button:where(:disabled:not(.primary)) {
+  opacity: 0.5;
+}
+button:where(.primary:disabled) {
+  background: color-mix(in srgb, var(--ink) 9%, var(--paper));
+  color: var(--muted);
 }
 summary {
   min-height: 44px;
@@ -228,10 +234,13 @@ label:where(:has(> input[type="checkbox"], > input[type="radio"])) {
 .split > * {
   min-width: 0;
 }
-.split > form {
+:where(form) {
   display: grid;
   gap: 12px;
   align-content: start;
+}
+:where(* + form:not(.split > form)) {
+  margin-top: 16px;
 }
 .split h2 {
   font-size: 18px;
