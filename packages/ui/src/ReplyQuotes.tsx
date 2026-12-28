@@ -1,6 +1,7 @@
 import {
   MAX_QUOTE_CHARS,
   QUOTE_CUT_WORDS,
+  quotedAt,
   type ReplyQuote,
   type Transcript,
 } from "@clawtrate/core";
@@ -30,6 +31,9 @@ const OMIT =
 function passage(unit: HTMLElement, target: Range | ReplyQuote) {
   const spans: { node: Text; start: number; offset: number; length: number }[] = [];
   let text = "";
+  // The same words with each line break inside a paragraph as a space, as an app that draws it so
+  // quotes them (#6474).
+  let flat = "";
   let first = -1;
   let last = -1;
   let block: Element | null = null;
@@ -43,6 +47,7 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
       const parent = node.parentElement!;
       if (node instanceof HTMLBRElement && !node.closest(OMIT) && node.getClientRects().length) {
         text += "\n";
+        flat += " ";
         continue;
       }
       if (
@@ -56,7 +61,10 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
       part.selectNodeContents(node);
       if (!part.getClientRects().length) continue;
       const current = parent.closest("p,pre,li,td,th,h1,h2,h3,h4,h5,h6,blockquote") ?? root;
-      if (block && current !== block && !text.endsWith("\n")) text += "\n";
+      if (block && current !== block && !text.endsWith("\n")) {
+        text += "\n";
+        flat += "\n";
+      }
       block = current;
       const selected = target instanceof Range && target.intersectsNode(node);
       const begin = selected && target.startContainer === node ? target.startOffset : 0;
@@ -77,13 +85,14 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
         }
         spans.push({ node, start: text.length, offset, length: shown.length });
         text += shown;
+        flat += shown;
       }
     }
   }
   if (!(target instanceof Range)) {
     first = target.at;
     last = first + target.text.length;
-    if (text.slice(first, last) !== target.text) return null;
+    if (!quotedAt(text, flat, target.text, first)) return null;
   }
   if (first < 0 || !text.slice(first, last).trim()) return null;
   const start = spans.find((s) => s.start + s.length > first);

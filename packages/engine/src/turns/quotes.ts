@@ -1,3 +1,4 @@
+import { quotedAt } from "@clawtrate/core";
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -12,14 +13,20 @@ import {
 } from "../wire/frames.ts";
 
 // Offsets count the displayed words, with one break between blocks. A link's
-// destination and Markdown delimiters cannot be quoted as the bot's words.
-function replyWords(markdown: string): string {
+// destination and Markdown delimiters cannot be quoted as the bot's words. A single
+// line break in a paragraph is a space in `flat` and a line in `lines` (#6474).
+function replyWords(markdown: string): { flat: string; lines: string } {
   const root = fromMarkdown(markdown, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
   const stack: Nodes[] = [root];
   let words = "";
+  let lines = "";
+  const add = (flat: string, drawn = flat) => {
+    words += flat;
+    lines += drawn;
+  };
   while (stack.length) {
     const node = stack.pop()!;
     switch (node.type) {
@@ -29,26 +36,33 @@ function replyWords(markdown: string): string {
       case "heading":
       case "tableCell":
       case "code":
-        if (words && !words.endsWith("\n")) words += "\n";
-        if (node.type === "code") words += node.value;
+        if (words && !words.endsWith("\n")) add("\n");
+        if (node.type === "code") add(node.value);
         break;
       case "break":
-        words += "\n";
+        add("\n");
         break;
       case "html":
-        if (/^<br\s*\/?>$/i.test(node.value)) words += "\n";
+        if (/^<br\s*\/?>$/i.test(node.value)) add("\n");
         break;
       case "text":
       case "inlineCode": {
-        const text = node.value.replace(/[ \t\r\n]+/g, " ");
-        words += !words || /[ \n]$/.test(words) ? text.replace(/^ /, "") : text;
+        const text =
+          !words || /[ \n]$/.test(words) ? node.value.replace(/^[ \t\r\n]+/, "") : node.value;
+        const flat = text.replace(/[ \t\r\n]+/g, " ");
+        add(
+          flat,
+          node.type === "text"
+            ? text.replace(/[ \t\r\n]+/g, (space) => (/[\r\n]/.test(space) ? "\n" : " "))
+            : flat,
+        );
         break;
       }
     }
     if ("children" in node)
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
-  return words;
+  return { flat: words, lines };
 }
 
 export function messageQuotes(
@@ -60,7 +74,7 @@ export function messageQuotes(
   if (!Array.isArray(value) || value.length > MAX_MESSAGE_QUOTES) return QUOTE_TOO_MANY;
   const from = state.bot(task.botId)?.name ?? "Bot";
   const quotes: MessageQuote[] = [];
-  const replies = new Map<string, string>();
+  const replies = new Map<string, ReturnType<typeof replyWords>>();
   for (const entry of value as unknown[]) {
     if (!entry || typeof entry !== "object") return "That quote is incomplete.";
     const { messageId, at, text, comment, cut } = entry as Payload;
@@ -83,7 +97,7 @@ export function messageQuotes(
       shown = replyWords(source.text);
       replies.set(source.id, shown);
     }
-    if (!passage.trim() || !shown.startsWith(passage, at))
+    if (!passage.trim() || !quotedAt(shown.lines, shown.flat, passage, at))
       return "That passage doesn't match the reply.";
     quotes.push({
       messageId: source.id,
