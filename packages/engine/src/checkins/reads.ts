@@ -17,6 +17,8 @@ import {
   type RunTurn,
   type ShownCheckIn,
 } from "./state.ts";
+import { HELPER_ROUTINES } from "./helper.ts";
+import { teamHold } from "./team-target.ts";
 
 const text = (payload: Payload, key: string): string | undefined => {
   const value = payload[key];
@@ -139,21 +141,26 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * A page of the check-ins, or of one bot's, oldest first, each with its text cut to a preview;
    * `next` is the cursor of the page after, or null.
    */
-  "checkins.list"(db, payload) {
+  "checkins.list"(db, payload, state) {
     const botId = payload.botId === undefined ? null : text(payload, "botId");
     const pages = paging(payload);
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const deleting = botId !== null && payload.forDelete === true;
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (? IS NULL OR bot_id = ?)
+        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
-      .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
-    const checkIns = rows.slice(0, pages.limit).map(inList);
-    const last = checkIns.at(-1);
+      .all({ bot: botId }, ...afterValues(pages.after), pages.limit + 1);
+    // Page over candidates even when every team on this page was already blocked.
+    const page = rows.slice(0, pages.limit);
+    const checkIns = page
+      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, toCheckIn(row)))
+      .map(inList);
+    const last = page.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
-    return { value: { checkIns, next: more ? { at: last.createdAt, id: last.id } : null } };
+    return { value: { checkIns, next: more ? { at: last.created_at, id: last.id } : null } };
   },
 
   /**

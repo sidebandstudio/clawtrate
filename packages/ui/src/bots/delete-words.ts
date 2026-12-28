@@ -155,7 +155,9 @@ const endsLine = ({ accounts, links }: BotEnds = { accounts: null, links: null }
 export const ROUTINES_STOP = "Routines that will stop";
 export const routineStopLine = (routine: BotRoutinesNow["on"][number], now: number): string => {
   const due = dueWords(routine, now);
-  return due === null ? routine.name : `${routine.name}, due ${due}`;
+  const name =
+    routine.lead === undefined ? routine.name : `${routine.lead}’s team routine ${routine.name}`;
+  return due === null ? name : `${name}, due ${due}`;
 };
 
 /**
@@ -164,7 +166,9 @@ export const routineStopLine = (routine: BotRoutinesNow["on"][number], now: numb
  */
 export const routinesUndoLine = ({ on, paused }: BotRoutinesNow): string =>
   [
-    `Undo puts ${on.length === 1 ? "it" : "them"} back on schedule and skips any run due before that.`,
+    on.some((each) => each.lead !== undefined)
+      ? "Undo puts routines back on schedule and skips missed runs. Team routines resume only if the original team and chat are unchanged."
+      : `Undo puts ${on.length === 1 ? "it" : "them"} back on schedule and skips any run due before that.`,
     on.some((each) => each.schedule.kind === "at") &&
       "A one-time routine whose time has passed by then stays off.",
     paused > 0 && "Paused routines stay paused.",
@@ -176,9 +180,10 @@ export const routinesUndoLine = ({ on, paused }: BotRoutinesNow): string =>
 export function backWords(name: string, routines: BotRoutinesNow, now: number): string | null {
   const [next] = routines.on;
   const due = next === undefined ? null : dueWords(next, now);
-  return due === null
-    ? null
-    : `${UNDO_DELETE.back(name)}. Its next routine is ${next!.name}, due ${due}.`;
+  if (next === undefined || due === null) return null;
+  return next.lead === undefined
+    ? `${UNDO_DELETE.back(name)}. Its next routine is ${next.name}, due ${due}.`
+    : `${UNDO_DELETE.back(name)}. ${next.lead}’s team routine ${next.name} is due ${due}.`;
 }
 
 /** The notice after a delete, with Undo, and what Undo came to. */
