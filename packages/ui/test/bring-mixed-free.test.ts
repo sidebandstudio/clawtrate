@@ -761,8 +761,12 @@ describe.each(["openclaw", "hermes"] as const)("Check again from %s", (product) 
     expect(at.picks()).toEqual(["claude"]);
     expect(at.starts).toHaveLength(2);
     await at.reopen();
-    expect(at.ticks()).toEqual([true, true, true, true]);
-    expect(at.picks()).toEqual(["codex", "codex", "codex", "codex"]);
+    const [fern, ...others] = at.ticks();
+    expect(others).toEqual([true, true, true]);
+    // Every bot that is ticked starts on the default again.
+    expect(at.picks()).toEqual(at.ticks().flatMap((ticked) => (ticked ? ["codex"] : [])));
+    // Fern was left out, and a fresh opening offers it again. #6689 changes this line alone.
+    expect(fern).toBe(true);
   });
 
   it("#6481: the next press sends the chosen agent even when the source suggests another", async () => {
