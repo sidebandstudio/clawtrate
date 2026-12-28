@@ -163,6 +163,9 @@ it.each<[string, (path: string) => unknown, number]>([
   ["has no such question", () => [listed("c2")], 1],
   ["has one of another chat", () => [listed("c1", { sessionID: "ses_other" })], 1],
   ["answers something else", () => ({ c1: true }), 1],
+  ["has two for the call", () => [listed("c1"), listed("c1", { id: "per_other" })], 1],
+  ["has one with no id", () => [listed("c1", { id: undefined })], 1],
+  ["has one with a blank id", () => [listed("c1", { id: " " })], 1],
   ["doesn't take the reason", (path) => (path === LIST ? [listed("c1")] : undefined), 2],
 ])("#6832: the no still holds when OpenCode's port %s", async (_, port, times) => {
   const { acp, asked, session, heard } = await turn(port);

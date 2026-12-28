@@ -1240,8 +1240,9 @@ function gaveBack(
 
 /**
  * Whose no the turn finished on (`Run.endedOnNo`): its last answer declined an approval for a step
- * of its agent's own, and no message, and no step but thinking, came after. A card its end closed
- * was nobody's answer. None on one of the engine's own cards, whose call hears the no itself.
+ * of its agent's own, and no message, no question and no step but thinking came after. A step whose
+ * card the run's end closed never ran, so it doesn't count. None on one of the engine's own cards,
+ * whose call hears the no itself.
  */
 function endedOnNo(
   turn: Turn,
@@ -1258,14 +1259,18 @@ function endedOnNo(
   if (no?.itemId === undefined || at === undefined) return undefined;
   if (drawnAs(no) !== "approval" || chosen(no) !== "deny") return undefined;
   const step = work.find((item) => item.id === no.itemId);
+  const closed = new Set(
+    requests.flatMap(({ status, itemId }) => (status === "closed" ? [itemId] : [])),
+  );
   const wentOn =
     messages.some((message) => message.turnId === turn.id && message.createdAt >= at) ||
     work.some(
       (item) =>
         item.kind !== "thinking" &&
-        item.status === "completed" &&
+        !closed.has(item.id) &&
         item.ordinal > (step?.ordinal ?? -1),
-    );
+    ) ||
+    requests.some((request) => drawnAs(request) === "question" && request.createdAt >= at);
   if (wentOn) return undefined;
   return no.answeredBy && !no.answeredBy.you ? "other" : "you";
 }

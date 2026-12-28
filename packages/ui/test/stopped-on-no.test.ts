@@ -181,6 +181,17 @@ it("#6832: a run that went on after the no has no such line", () => {
   }
 });
 
+it("#6832: a later step that failed, or a later question, isn't put down to the no", () => {
+  const { action: _action, ...plain } = unnamed;
+  const question = { ...plain, id: "acp:2", kind: "question", createdAt: 31 } as const;
+  for (const held of [
+    record({ items: [item("i2", 2)] }),
+    record({ requests: [question] }),
+    record({ requests: [{ ...question, status: "skipped" }] }),
+  ])
+    expect(ending(held)).not.toContain("so Juniper stopped");
+});
+
 it.each<[string, Parameters<typeof record>[0]]>([
   ["was allowed", { request: { ...asked, ...refused, answer: { optionId: "allow_once" } } }],
   ["was closed unanswered", { request: { ...asked, status: "closed" } }],

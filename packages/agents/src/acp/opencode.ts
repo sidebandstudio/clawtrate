@@ -187,7 +187,7 @@ const askedAbout = (list: unknown, id: string, callId: string) =>
 /** Where `asked`, one of its open questions, is answered. */
 function replyTo(asked: Record<string, unknown> | undefined, cwd: string): string | undefined {
   const requestId = text(asked?.id);
-  if (requestId === undefined) return undefined;
+  if (!requestId?.trim()) return undefined;
   return `/permission/${encodeURIComponent(requestId)}/reply?directory=${encodeURIComponent(cwd)}`;
 }
 
@@ -211,11 +211,15 @@ const OPEN_QUESTION: AcpAgent["openQuestion"] = {
 
 /**
  * OpenCode ends its run on a no, and the protocol has no place for a reason; with one, over its own
- * port, the bot hears it and goes on.
+ * port, the bot hears it and goes on. Only the one question about the call is refused there: with
+ * none or several, the ordinary no is all it hears.
  */
 const SAYS_NO: AcpAgent["saysNo"] = {
   path: openQuestions,
-  read: (list, cwd, id, callId) => replyTo(askedAbout(list, id, callId)[0], cwd),
+  read: (list, cwd, id, callId) => {
+    const asked = askedAbout(list, id, callId);
+    return asked.length === 1 ? replyTo(asked[0], cwd) : undefined;
+  },
   refusal: {
     reply: "reject",
     message:
