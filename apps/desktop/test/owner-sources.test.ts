@@ -63,6 +63,8 @@ const ALLOWED: Record<string, string> = {
     "one id per failed direct file validation while listing is blocked, cleared on listing, release or rewrite",
   "apps/desktop/src/host/waiting-files.ts:store>full":
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
+  "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
+    "one entry per part of an unsent message in the page's storage, one storage's worth at most",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",

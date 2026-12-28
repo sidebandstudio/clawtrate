@@ -1017,6 +1017,105 @@ describe("routines on the engine", () => {
     await expect(me.apply({ type: "archiveTasks", keys: counted, ...other })).rejects.toThrow();
   });
 
+  it("#6705: History, Calendar and one routine keep a manual skip apart from a scheduled run at the same instant, also after restart", async () => {
+    const finish = Promise.withResolvers<void>();
+    const first = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Scheduled report."] },
+        ],
+        [{ type: "end", outcome: "failed", failure: { kind: "other", message: "No water." } }],
+        [{ type: "say", pieces: ["Recovered."] }],
+      ],
+      { agent: { clock: { sleep: () => finish.promise } } },
+    );
+    const me = await peer(first.address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), target: "other" },
+      key: "beds",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id, nextRunAt } = made.routine;
+    const target = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const now = () => me.apply({ type: "runRoutineNow", ...target() });
+    const runs = async (who: Peer) =>
+      (await who.apply({ type: "readRoutineRuns", id, offset: 0 })).runs;
+    const { clock } = first;
+    clock.advance(nextRunAt! - clock.now());
+    await until(me.client, () => listed(me)[0]?.lastTurn === "running");
+    const [scheduled] = await runs(me);
+    const key = scheduled!.sessionKey!;
+    await me.apply({ type: "openSession", key });
+    try {
+      expect((await now()).status).toBe("already-running");
+    } finally {
+      finish.resolve();
+    }
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    const both = await runs(me);
+    expect(both).toHaveLength(2);
+    expect(both.map((run) => run.runAt)).toEqual([nextRunAt, nextRunAt]);
+    expect(both.find((run) => run.runId === scheduled!.runId)).toMatchObject({
+      manual: false,
+      turn: "done",
+    });
+    expect(both.find((run) => run.skip === "busy")).toMatchObject({ manual: true });
+
+    expect(
+      (await me.apply({ type: "setRoutineEnabled", enabled: false, ...target() })).status,
+    ).toBe("saved");
+    clock.advance(1000);
+    expect((await now()).status).toBe("started");
+    await until(me.client, () => listed(me)[0]?.lastStatus === "error");
+    clock.advance(1000);
+    expect((await now()).status).toBe("started");
+    await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+    const check = async (who: Peer) => {
+      expect(listed(who)[0]).toMatchObject({ enabled: false, nextRunAt: null });
+      const each = await runs(who);
+      expect(each).toHaveLength(4);
+      expect(each[0]).toMatchObject({ manual: true, turn: "done", summary: "Recovered." });
+      expect(each[1]).toMatchObject({ manual: true, status: "error" });
+      const history = await who.apply({ type: "readRoutineHistory", botId, offset: 0 });
+      const calendar = await who.apply({ type: "readCalendarRuns", from: 0, to: clock.now() + 1 });
+      const sources = (rows: typeof each) =>
+        rows.map(({ runId, manual, runAt, status, skip, turn, summary }) => ({
+          runId,
+          manual,
+          runAt,
+          status,
+          skip,
+          turn,
+          summary,
+        }));
+      expect(sources(history.runs)).toEqual(sources(each));
+      expect(sources(calendar.runs)).toEqual(sources(each));
+      return sources(each);
+    };
+    const before = await check(me);
+    me.client.disconnect();
+    await first.close();
+    const again = await engine([], { home: first.home });
+    const reopened = await peer(again.address);
+    await until(reopened.client, () => listed(reopened)[0]?.id === id);
+    expect(await check(reopened)).toEqual(before);
+    const resumed = await reopened.apply({
+      type: "setRoutineEnabled",
+      id,
+      listedOn: listedOn(reopened),
+      stamp: stamp(reopened.client),
+      enabled: true,
+    });
+    expect(resumed.status).toBe("saved");
+    expect(listed(reopened)[0]?.nextRunAt).toBeGreaterThan(again.clock.now());
+    expect(await runs(reopened)).toHaveLength(4);
+  });
+
   it("F-760: reads every routine's runs for History, newest first, a page at a time, with each reply's opening", async () => {
     const say = [{ type: "say", pieces: ["Beds watered; the tomatoes need stakes."] }] as const;
     const { address, clock } = await engine(Array(30).fill(say));

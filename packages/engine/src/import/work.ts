@@ -45,18 +45,15 @@ import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/i
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS, type ReviewedStart } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
-import {
-  EngineClosingError,
-  REPORT_ID_PREFIX,
-  type EffectHandler,
-  type EffectReport,
-} from "../worker.ts";
+import { EngineClosingError, type EffectHandler, type EffectReport } from "../worker.ts";
 import {
   CHOSEN_LINK,
   CHOSEN_MISSING,
   CHOSEN_REFUSED,
+  importCommandId,
   isChosenPath,
   newEntries,
+  notReached,
   type Carry,
   type ChatEntry,
   type Counts,
@@ -471,8 +468,20 @@ export function importReaders(options: {
           ...(since === undefined ? {} : { botId: since.botId, new: since.new }),
         };
       });
+      // A chat a bot already has may lack messages `new` doesn't count.
+      const unfinished = record.view((state) =>
+        state.unfinishedBots(
+          found.product,
+          bots.flatMap((bot) => bot.botId ?? []),
+        ),
+      );
       const next = start + PREVIEW_PAGE < home.bots.length ? start + PREVIEW_PAGE : null;
-      return { value: { product: found.product, name: basename(found.dir), bots, next } };
+      const listedBots = bots.map((bot) =>
+        bot.botId && unfinished.has(bot.botId) ? { ...bot, unfinished: true } : bot,
+      );
+      return {
+        value: { product: found.product, name: basename(found.dir), bots: listedBots, next },
+      };
     },
 
     "import.result"(payload) {
@@ -677,7 +686,7 @@ export function importEffectHandlers(options: {
 
       const commit = (kind: string, key: string, payload: Payload): CommitResult =>
         record.commit({
-          id: `${REPORT_ID_PREFIX}import:${importId}:${key}`,
+          id: importCommandId(importId, key),
           kind,
           payload,
           at: now(),
@@ -693,10 +702,18 @@ export function importEffectHandlers(options: {
       const checkStop = (): void => {
         if (stopAsked()) throw new Stopped();
       };
-      const end = (status: string, failure?: string): EffectReport => ({
-        kind: "import.end",
-        payload: { ...counted(), status, ...(failure === undefined ? {} : { failure }) },
-      });
+      const end = (status: string, failure?: string): EffectReport => {
+        if (status !== "done") {
+          // Those it never began are said too, so none is taken for one it lost count of.
+          const reached = new Set(results.map((bot) => bot.source));
+          results.push(...notReached([...chosen], reached));
+          progress.bots.total = results.length;
+        }
+        return {
+          kind: "import.end",
+          payload: { ...counted(), status, ...(failure === undefined ? {} : { failure }) },
+        };
+      };
 
       /** Resolves with the bot's row once its create has settled. */
       const settled = (botId: string) =>
@@ -833,7 +850,7 @@ export function importEffectHandlers(options: {
       /**
        * Each skill not brought over before, copied whole: plain files only. A file that looks like a
        * key (`keyKindOf`), or that can't be checked for one, stays behind, named, and the skill comes
-       * without it; when that is its `SKILL.md`, none of the skill comes.
+       * without it; when that is its `SKILL.md`, none of the skill comes. False when a stop cut it.
        */
       const copySkills = async (
         bot: OpenClawBot,
@@ -842,6 +859,7 @@ export function importEffectHandlers(options: {
         folder: Held,
       ) => {
         const { came } = result;
+        let finished = true;
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
@@ -854,7 +872,10 @@ export function importEffectHandlers(options: {
         };
         const confirm = () => confirmOr(folder, keep);
         for (const skill of bot.skills) {
-          if (stopAsked()) break;
+          if (stopAsked()) {
+            finished = false;
+            break;
+          }
           const name = skillName(skill);
           if (name === undefined) {
             left("skillNames", skill.dir);
@@ -888,7 +909,10 @@ export function importEffectHandlers(options: {
             }
             const kind = await keyKindOf(file.parts, read, work, stopAsked);
             // Not finished: the next import does, and checks each file from its start.
-            if (kind === "stopped" || stopAsked()) kept = true;
+            if (kind === "stopped" || stopAsked()) {
+              kept = true;
+              finished = false;
+            }
             if (kind !== undefined && kind !== "stopped" && isSkillsOwn(file)) {
               // Nothing of the skill comes, and only the person can change that.
               left(kind === "unreadable" ? "skillsUnchecked" : "skillsWithKey", skill.dir);
@@ -919,6 +943,7 @@ export function importEffectHandlers(options: {
           add(came, "skills");
         }
         keep();
+        return finished;
       };
 
       /**
@@ -1087,6 +1112,7 @@ export function importEffectHandlers(options: {
         await settled(botId);
         // Given even when it is not ready, so a bot this run made can still be undone.
         result.botId = botId;
+        checkStop();
         // The folder at its path is looked at as it is now. Each write after is done in that one or
         // not at all, and it is confirmed before each routine, chat and page is recorded.
         await recheckFolder(record, botsRoot, botId, new AbortController().signal);
@@ -1098,8 +1124,10 @@ export function importEffectHandlers(options: {
         const folder = holdFolder(record, botsRoot, botId);
         folder.confirm();
         await copyFiles(bot, botId, result, folder);
-        await copySkills(bot, botId, result, folder);
+        const skillsFinished = await copySkills(bot, botId, result, folder);
         copySchedules(schedules.made, botId, result, folder);
+        // With no chat to stop at, the bot would count as finished without its skills.
+        if (!skillsFinished) throw new Stopped();
         // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
         const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
         for (const chat of bot.chats) {
@@ -1160,6 +1188,7 @@ export function importEffectHandlers(options: {
             for (const { code, where } of schedules.left) leave(result, code, where);
           }
           progress.bots.done += 1;
+          commit("import.land", `land:${hash(source)}`, { importId, bot: result });
           report();
         }
       } catch (error) {

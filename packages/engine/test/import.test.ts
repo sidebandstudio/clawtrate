@@ -644,7 +644,7 @@ describe("bringing bots over", () => {
     const first = { tasks: tasksOf(e), files: filesUnder(e.botsRoot) };
     const sequence = e.record.shell().sequence;
 
-    // At once: nothing changes but the import's own row.
+    // At once: nothing changes but the import's own row, with each bot it finished in the log.
     const again = await importAll(e);
     expect(again.status).toBe("done");
     expect(tasksOf(e)).toEqual(first.tasks);
@@ -653,6 +653,9 @@ describe("bringing bots over", () => {
     // One that takes over a second also counts how far it is.
     expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
       "import.started",
+      "import.landed",
+      "import.landed",
+      "import.landed",
       "import.ended",
     ]);
 
@@ -2615,6 +2618,8 @@ describe("a bot's main chat", () => {
     const kinds = e.record.eventsAfter(sequence).map((each) => each.kind);
     expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
       "import.started",
+      "import.landed",
+      "import.landed",
       "import.ended",
     ]);
     expect(e.agent.started).toHaveLength(1);

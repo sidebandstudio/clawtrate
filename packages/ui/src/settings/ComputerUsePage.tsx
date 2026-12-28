@@ -233,6 +233,12 @@ export const computerUseWords = {
   goAhead: "Let a bot go ahead without asking",
   goAheadLine:
     "Bots ask before they use this Mac, unless you turn one on here. You can change this any time.",
+  // Some tasks have a yes of their own. One for a run ends with it, so the next run asks.
+  goAheadBut: (tasks: number, ends: boolean) =>
+    `Bots with their switch off ask in each run, except in ${tasks === 1 ? "1 task" : `${tasks} tasks`} you allowed. Turn a bot on for all its tasks, or close this to review${ends ? " or remove" : ""} the exceptions under “Tasks allowed without asking”.`,
+  // Where the engine doesn't say which tasks were allowed.
+  goAheadUntold:
+    "Bots ask before they use this Mac, unless you allowed the task or turn one on here. You can change this any time.",
 };
 const W = computerUseWords;
 
@@ -549,6 +555,7 @@ function SetUpMac({
   const state = useClawtrateState();
   const permissions = useBridge().macPermissions!;
   const allowedTasks = macTasks(bots, state.tasksByBot);
+  const told = state.connection.macTaskAccess === true;
   // Its own: what is said behind an open card isn't heard.
   const [announcer, announce] = useAnnouncer();
   const id = useId();
@@ -684,7 +691,13 @@ function SetUpMac({
               <Step
                 n="optional"
                 title={W.goAhead}
-                line={W.goAheadLine}
+                line={
+                  allowedTasks.length > 0
+                    ? W.goAheadBut(allowedTasks.length, told)
+                    : told
+                      ? W.goAheadLine
+                      : W.goAheadUntold
+                }
                 testId="computer-use-setup-bots"
               >
                 <SettingsCard>

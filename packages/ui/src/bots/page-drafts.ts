@@ -12,6 +12,9 @@ import { draftScopeOf } from "../legacy-drafts.ts";
 
 const PAGES = ["knowledge", "memory", "about-you", "skill", "shared-skill", "skill-edit"] as const;
 type Page = (typeof PAGES)[number];
+/** Whether the draft `key` is of a page of Settings, or a note of a deleted bot (`forget-typed.ts`). */
+export const isPageDraft = (key: string): boolean =>
+  new RegExp(`^[^|]*\\|(?:gone|${PAGES.join("|")}):`).test(key);
 
 /** How one page's draft is kept. */
 export type DraftKind<T> = {
