@@ -387,6 +387,18 @@ describe("task.exchange", () => {
     }
   });
 
+  it("#6522: a request keeps its indentation and last line break, before and after its task is deleted", () => {
+    const e = exchange();
+    const otto = e.source();
+    const text = "    if ready:\n        run()\n";
+    const asked = e.ask(otto, "fern", text);
+    e.answer(asked, " Done. \n");
+    const shown = () => e.page(otto.taskId).messages.map((each) => each.text);
+    expect(shown()).toEqual([text, "Done."]);
+    e.commit("task.delete", { taskId: asked.taskId });
+    expect(shown()[0]).toBe(text);
+  });
+
   it("#4325: once the other bot's task is deleted, a message still names the files that went with it", () => {
     const e = exchange();
     const otto = e.source();

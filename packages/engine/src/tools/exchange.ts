@@ -126,7 +126,8 @@ export function wordsOf(
         db.prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal LIMIT 1").all(at),
       );
   return {
-    text: replyWords(messages),
+    // A request is shown as it was sent, with its indentation.
+    text: reply ? replyWords(messages) : (messages[0]?.text ?? ""),
     files: messages.flatMap(({ file, files }) => (file === null ? files : [file, ...files])),
   };
 }
