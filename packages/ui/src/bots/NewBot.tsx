@@ -127,6 +127,7 @@ import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
+import { modelWords } from "./BotsModel.tsx";
 import { LookAgain } from "./LookAgain.tsx";
 import { agentWord } from "./works-on-words.ts";
 import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
@@ -147,6 +148,7 @@ import {
   modelsOf,
   NEW_BOT_ASKS,
   startingPlan,
+  todayNote,
   worksFreeLine,
 } from "./words.ts";
 import { useUsedUpClock } from "./used-up-clock.ts";
@@ -1074,6 +1076,19 @@ export function NewBot({
       )}
     </>
   );
+  /** Any other agent's: what the first bot runs on, in words. Its settings have the menu. */
+  const firstModelWords = first &&
+    connection.engine === true &&
+    !firstOpenCode &&
+    provider &&
+    firstModelId !== null && (
+      <>
+        <h4 className="b-group">Model</h4>
+        <p className="b-model-plain" data-testid="model-plain">
+          {modelWords(provider, firstModelId, firstRow)}
+        </p>
+      </>
+    );
   /** Whether the bot asks before changes, and why it can't where that is so. */
   const askFirstChoice = (disabled: boolean) => {
     const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
@@ -1745,7 +1760,7 @@ export function NewBot({
               now={now}
               engine={{ computer, onSetUp }}
             />
-            {firstModelField}
+            {firstModelField || firstModelWords}
             {permission}
             {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
             {provider && canAskFirst && (
@@ -2064,7 +2079,7 @@ export function NewBot({
           <>
             <h4 className="b-group">Model</h4>
             <p className="b-model-plain" data-testid="model-plain">
-              {modelsOf(offered, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+              {draft.model !== null && modelWords(provider, draft.model, modelRow)}
             </p>
           </>
         )}
@@ -2104,6 +2119,11 @@ export function NewBot({
                 })
               }
             />
+            {modelRow?.today && (
+              <p className="b-hint" data-testid="model-today">
+                {todayNote(modelRow.today)}
+              </p>
+            )}
           </>
         )}
         {modelGone && (

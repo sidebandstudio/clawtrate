@@ -106,7 +106,7 @@ import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
-import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { requestBotSettings, setBotSettingsOpener } from "./bots/settings-request.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
@@ -2087,6 +2087,13 @@ export function Shell({
         onOpenSettings(target.section, false, target.row ?? null);
         return;
       }
+      if (target.kind === "bot-model") {
+        closePalette(false);
+        if (settingsShown) closeSettingsNow.current?.();
+        choose();
+        requestBotSettings(target.botId, "model");
+        return;
+      }
       if (target.kind === "bring-over") {
         closePalette(false);
         // As its row in Computers does: the sheet waits out of sight while Settings is shown.
@@ -3328,6 +3335,7 @@ export function Shell({
             themesFirst={palette === "themes"}
             // Over Settings a search is for a setting, not back to what a chat was found by.
             term={palette === "search" && !settingsShown ? searchTerm : ""}
+            bot={bot?.id ?? null}
             state={state}
             mac={mac}
             onOpen={openFromSearch}
