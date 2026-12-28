@@ -50,6 +50,7 @@ import {
   waitsForPerson,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import type { LateFiles } from "./late-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { macAsk } from "./needs-you/words.ts";
@@ -2574,6 +2575,7 @@ export function Conversation({
   onReload,
   onDeleteBot,
   onNewChat,
+  onLateFiles,
   toggleRef,
   strip,
   refreshNote,
@@ -2650,6 +2652,8 @@ export function Conversation({
   onDeleteBot?: (bot: Bot) => void;
   /** Start and open a chat of one's own with the bot, from one that is another person's. */
   onNewChat?: (bot: Bot) => Promise<void>;
+  /** Says what became of files picked for a chat once its box was gone. */
+  onLateFiles?: (said: LateFiles) => void;
   toggleRef?: RefObject<HTMLButtonElement | null>;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
@@ -3859,6 +3863,7 @@ export function Conversation({
               focusRef={fieldRef}
               addDraft={addDraft}
               attachFiles={attachFiles}
+              onLateFiles={onLateFiles}
               pageRequest={pageRequest}
               holding={held}
               away={away}

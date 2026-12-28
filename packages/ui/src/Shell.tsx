@@ -2954,6 +2954,7 @@ export function Shell({
                           onReload={reload}
                           onDeleteBot={askDelete}
                           onNewChat={newChat}
+                          onLateFiles={themeNotice.tell}
                           strip={
                             strip && (
                               <StatusStrip

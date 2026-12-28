@@ -210,6 +210,75 @@ test("#3784: a file added in a new bot's stand-in chat stays with the words as i
   await expect(page.getByTestId("shelf-row")).toHaveCount(0);
 });
 
+/** The system's file picker opened from the box, for a file chosen later. */
+async function openPicker(page: Page) {
+  const opened = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach files" }).click();
+  const picker = await opened;
+  return () =>
+    picker.setFiles({ name: "beds.txt", mimeType: "text/plain", buffer: Buffer.from("Left.\n") });
+}
+
+test("#6789: a file picked from a picker opened over an empty stand-in is added as its conversation arrives meanwhile, and sent once, there", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Sorrel");
+  const choose = await openPicker(page);
+  await expect.poll(() => bridge.listed("Sorrel")).toBeTruthy();
+  const listed = bridge.listed("Sorrel");
+
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await choose();
+  await expect(chips(page)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Remove beds.txt" })).toBeVisible();
+  const sends = () => bridge.sent.filter((each) => each.type.startsWith("send"));
+  expect(sends()).toEqual([]);
+  await field(page).press("Enter");
+  await expect(chips(page)).toHaveCount(0);
+  await expect.poll(() => bridge.sendAnswers).toEqual([true]);
+  expect(sends().map((each) => each.key)).toEqual([listed]);
+});
+
+test("#6789: an empty stand-in's box is the same one, its focus kept, as its conversation arrives, so the next key goes in it", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Chervil");
+  await field(page).click();
+  const box = (await field(page).elementHandle())!;
+  bridge.arrive();
+  await page.keyboard.type("W");
+  await arrived(bridge, standIn);
+  await page.keyboard.type("ater");
+  await expect(field(page)).toHaveValue("Water");
+  await expect(field(page)).toBeFocused();
+  expect(await box.evaluate((node) => node.isConnected)).toBe(true);
+  expect(bridge.sent.filter((each) => each.type.startsWith("send"))).toEqual([]);
+});
+
+test("#6789: a file picked once another bot's chat is open goes to the chat its picker was opened from, says so, and never to the one shown", async ({
+  page,
+}) => {
+  await seedBot(URL, "Yarrow");
+  const { bridge, standIn } = await openStandIn(page, "Tansy");
+  const choose = await openPicker(page);
+  await botRow(page, "Yarrow").click();
+  await expect.poll(() => bridge.opened().at(-1)).not.toBe(standIn);
+  await expect(field(page)).toHaveAccessibleName("Message Yarrow");
+  await choose();
+  await expect(page.getByText("beds.txt is in your message to Tansy.").first()).toBeVisible();
+  bridge.arrive();
+  await expect(field(page)).toHaveAccessibleName("Message Yarrow");
+  await expect(page.locator(".attachments .chip")).toHaveCount(0);
+  await botRow(page, "Tansy").click();
+  await expect(field(page)).toHaveAccessibleName("Message Tansy");
+  await expect(chips(page)).toHaveCount(1);
+  await field(page).press("Enter");
+  await expect.poll(() => bridge.sendAnswers).toEqual([true]);
+  const sends = bridge.sent.filter((each) => each.type.startsWith("send"));
+  expect(sends.map((each) => each.key)).toEqual([bridge.listed("Tansy")]);
+});
+
 test("#3784: words and a file typed in a new bot's stand-in chat stay across a lost connection while it waits", async ({
   page,
 }) => {

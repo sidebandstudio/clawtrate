@@ -124,6 +124,7 @@ import {
   type Attached,
   storeFilesAgain,
 } from "./kept-files.ts";
+import { addLateFiles, attachedOf, lateChat, withAdded, type LateFiles } from "./late-files.ts";
 import {
   askOf,
   keepSend,
@@ -190,7 +191,7 @@ import {
   shown,
   TAG,
 } from "./menu-rows.ts";
-import { drawable, tileOf } from "./picture-preview.ts";
+import { tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
@@ -391,7 +392,9 @@ export function followDraft(
     letGoTyped(was);
     arrivedAt.set(was, now);
     moveQuotes(gatewayId, from, to);
-    return box.text !== "" && box.text === there.text;
+    // With nothing at either, the box stays too: a file picker may be open over it (#6789).
+    const empty = !holds(box) && !holds(there) && there.names.length === 0;
+    return empty || (box.text !== "" && box.text === there.text);
   }
   const answers = secretAnswerTo(was);
   const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
@@ -928,6 +931,7 @@ export function Composer({
   focusRef,
   addDraft,
   attachFiles,
+  onLateFiles,
   pageRequest,
   limits,
   holding = null,
@@ -957,6 +961,8 @@ export function Composer({
   addDraft?: React.RefObject<AddDraft | null>;
   /** Attaches files through the same checks as "+" and paste: nothing is sent. */
   attachFiles?: React.RefObject<AttachFiles | null>;
+  /** Told what became of files picked once this box was gone. */
+  onLateFiles?: ((said: LateFiles) => void) | undefined;
   /** Sends a page's edits as one message of this task, the draft left as it is (#3866). */
   pageRequest?: React.RefObject<PageRequest | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
@@ -3328,49 +3334,38 @@ export function Composer({
       // Added while a secret is asked for, or typed: it may be part of that.
       const beside = secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
       // Take the files while the event still owns them. Never copy an oversized list.
-      const added =
-        list.length > fileLimit
-          ? null
-          : [...list].map((file): Attached => ({
-              key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
-              name: file.name,
-              bytes: file.size,
-              changed: file.lastModified,
-              mimeType: file.type || "application/octet-stream",
-              file,
-              info: null,
-              error: null,
-              preview: null,
-              drawing: drawable(file) ? file : null,
-              picture: null,
-              ...(beside && { besideSecret: true as const }),
-            }));
-      // Check against the latest draft, even for two pastes before a render. A file added
-      // again replaces one missing file of the same name, only if the whole batch fits.
+      const added = list.length > fileLimit ? null : attachedOf(list, beside);
+      // Check against the latest draft, even for two pastes before a render.
       setAttachments(({ files, batchRefusal }) => {
-        const names = added?.map((file) => file.name) ?? [];
-        const left = files.filter((file) => {
-          const at = file.missing ? names.indexOf(file.name) : -1;
-          if (at !== -1) names.splice(at, 1);
-          return at === -1;
-        });
-        // Messages that came back can hold more than one carries: what is added in place of a file
-        // of theirs that is missing doesn't make it more.
-        const most = Math.max(fileLimit, names.length < (added?.length ?? 0) ? files.length : 0);
-        if (!added || left.length + added.length > most)
+        const next = added && withAdded(files, added, fileLimit);
+        if (!next)
           return {
             files,
             batchRefusal: { limit: fileLimit, attempt: (batchRefusal?.attempt ?? 0) + 1 },
           };
-        return {
-          files: limitPreviews(gateway, draftTask, [...left, ...added]),
-          batchRefusal: null,
-        };
+        return { files: limitPreviews(gateway, draftTask, next), batchRefusal: null };
       });
     },
     [fileLimit, gateway, draftTask],
   );
   useImperativeHandle(attachFiles, () => addFiles, [addFiles]);
+  // A picker still open as this box goes answers the input it was opened from, which React no longer
+  // hears (#6789): that input keeps this listener of its own.
+  const addLate = useRef<(list: FileList) => void>(() => {});
+  useLayoutEffect(() => {
+    addLate.current = (list) => {
+      const home = draftHome(draftNow.current);
+      const task = home.slice(home.indexOf("|") + 1);
+      const chat = lateChat(bridge.getState(), gatewayId, bot, task);
+      const beside = isSecretDraft(home) || secretAnswerTo(home) !== null;
+      onLateFiles?.(addLateFiles(home, list, { bot: bot.name, limit: fileLimit, beside, chat }));
+    };
+  });
+  const picked = useRef((event: Event) => {
+    const { files } = event.currentTarget as HTMLInputElement;
+    if (!here.current && files?.length) addLate.current(files);
+  });
+  useEffect(() => fileInput.current?.addEventListener("change", picked.current), []);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
   // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
