@@ -1819,12 +1819,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
       // on that one's own, as a new bot does, since a choice made elsewhere is no choice there. With
       // none known, another agent's model goes too: it is none of this one's. A bot of that agent
-      // with no model gets none by itself: the person chooses.
+      // with no model gets none by itself: the person chooses. Nor does Undo take one it had none of.
       const hasNone = agent === row.agent && row.model === null;
+      const unnamed = change.model === null && command.kind !== "bot.runs-on.undo";
       if (
         CHOICE_REQUIRED[agent] &&
         subscription !== undefined &&
-        (!("model" in payload) || (agent !== row.agent && change.model === null)) &&
+        (!("model" in payload) || (agent !== row.agent && unnamed)) &&
         !hasNone
       ) {
         const starting = startingModel(state, subscription);

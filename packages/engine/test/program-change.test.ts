@@ -89,6 +89,28 @@ describe("#5968: a program that needs a model and has listed none", () => {
     expect(listed.bot()).toMatchObject({ ...to, model: "acme/large" });
   });
 
+  it("#5968: Undo of a bot's own move puts back the model it had, and never one of the program's nobody was shown", () => {
+    const back = (model: string | null) => {
+      const e = pip();
+      e.lists("opencode", "acme/paid", "acme/small");
+      const taskId = e.chat();
+      const was = { agent: "opencode", subscription: "opencode" };
+      expect(e.commit("bot.update", { ...was, model: "acme/small" }).receipt.error).toBeNull();
+      if (model === null) e.commit("bot.update", { model });
+      const own = { agent: "codex", subscription: "codex", model: "gpt-x", by: "bot", taskId };
+      expect(e.commit("bot.update", own, "effect:move").receipt.error).toBeNull();
+      const before = e.all();
+      const { error } = e.commit("bot.runs-on.undo", { changeId: "effect:move" }).receipt;
+      return { error, before, after: e.all(), bot: e.bot() };
+    };
+    const none = back(null);
+    expect(none.error).toBe(NO_MODEL("OpenCode"));
+    expect(none.after).toEqual(none.before);
+    const had = back("acme/small");
+    expect(had.error).toBeNull();
+    expect(had.bot).toMatchObject({ agent: "opencode", model: "acme/small" });
+  });
+
   it("#5968: a program that runs on its own pick takes a bot before it has listed anything", () => {
     const e = pip();
     const to = { agent: "claude", subscription: "claude" };
