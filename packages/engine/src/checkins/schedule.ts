@@ -182,6 +182,23 @@ export function nextRun(schedule: Schedule, after: number): number | null {
 }
 
 /**
+ * The last run at or before `at`, or null when there is none in about eight years. The cron
+ * library's own previous run differs from `nextRun` around a clock change, so this walks that.
+ */
+export function lastRun(schedule: Schedule, at: number): number | null {
+  for (let back = MIN_EVERY_MS; back < 8 * MAX_EVERY_MS; back *= 2) {
+    let last: number | null = null;
+    let next = nextRun(schedule, at - back);
+    while (next !== null && next <= at) {
+      last = next;
+      next = nextRun(schedule, next);
+    }
+    if (last !== null) return last;
+  }
+  return null;
+}
+
+/**
  * The slot a run due at `due` fires as, at `now`, or null when it was missed. `once` and `every`
  * fire once, late. A `cron` run fires late only within the grace; past it, a later slot that is
  * itself within the grace fires instead.
