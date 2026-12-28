@@ -181,21 +181,26 @@ test("#6643: a command's row says what it read or changed, with the whole comman
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
 
+    // Commands in a row are one card, each a row of it (7.4).
+    const row = (id: string) =>
+      transcript(page).locator(`details[data-testid="tool-call"][data-call="${id}"]`);
     const shown = async (when: string) => {
       await openRunActions(page);
+      const fold = transcript(page).locator("details.card.action[data-fold]");
+      await expect(fold).toHaveAttribute("data-fold", String(commands().length));
+      if ((await fold.getAttribute("open")) === null)
+        await fold.locator(":scope > summary").click();
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 900 });
         for (const [id, says] of commands())
-          await expect(
-            transcript(page).locator(`details.card.action[data-call="${id}"] > summary`),
-          ).toHaveAccessibleName(says);
+          await expect(row(id).locator(":scope > summary")).toHaveAccessibleName(says);
         const beyond = await transcript(page).evaluate((el) => el.scrollWidth - el.clientWidth);
         expect(beyond).toBeLessThanOrEqual(0);
         await testInfo.attach(`${when} ${width}`, {
           ...{ body: await page.screenshot(), contentType: "image/png" },
         });
       }
-      const mixed = transcript(page).locator('details.card.action[data-call="mixed"]');
+      const mixed = row("mixed");
       if ((await mixed.getAttribute("open")) === null)
         await mixed.locator(":scope > summary").click();
       await expect(mixed).toContainText(commands().at(-1)![2]);
