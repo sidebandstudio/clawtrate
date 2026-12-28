@@ -188,7 +188,8 @@ export function Calendar({
     .map((each) => `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitingSessionKey}`)
     .join(",");
   const bridge = useBridge();
-  const { workMachines } = useClawtrateState();
+  const { connection, workMachines } = useClawtrateState();
+  const engine = connection.engine === true;
   // Read again for other dates, another engine's routines or bot, or as routines run and
   // their runs end or wait for an answer.
   const readKey = `${gateway}:${botId ?? ""}:${from}:${to}:${revision}`;
@@ -235,7 +236,7 @@ export function Calendar({
       if (waitingSince(routine, ownerOf(bots, routine.botId), now) !== null)
         add({ key: `next:${routine.id}:${due}`, routine, at: due, running: false, waits: true });
     if (frequent(routine)) continue;
-    for (const at of occurrences(routine, Math.max(from, now), to))
+    for (const at of occurrences(routine, Math.max(from, now), to, engine))
       add({ key: `next:${routine.id}:${at}`, routine, at, running: false });
   }
   chips.sort((a, b) => a.at - b.at || a.routine.name.localeCompare(b.routine.name));
@@ -247,7 +248,7 @@ export function Calendar({
       (each) =>
         frequent(each) &&
         addDays(day, 1) > now &&
-        hasOccurrence(each, Math.max(day, now), addDays(day, 1)),
+        hasOccurrence(each, Math.max(day, now), addDays(day, 1), engine),
     );
   const headId = useId();
 
