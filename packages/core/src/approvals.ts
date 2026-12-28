@@ -142,7 +142,7 @@ export type ApprovalAction = {
    * it may: an answer alone doesn't.
    */
   macControl?: "asked" | "given";
-  /** Why the bot couldn't start using its Mac. A yes looks once more and allows nothing. */
+  /** Why the bot couldn't start using its Mac. Its `allow-once` looks once more and allows nothing. */
   macBlocked?:
     | "locked"
     | "display"
