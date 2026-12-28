@@ -48,7 +48,7 @@ import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
-import { railTaskTitle } from "../rail-task-title.ts";
+import { railTaskTitles } from "../rail-task-title.ts";
 import {
   CLAWTRATE_HELP,
   sectionNameOn,
@@ -107,6 +107,8 @@ import {
   wholeReply,
   searchPlace,
 } from "./rules.ts";
+import { AppTile } from "../apps/AppTile.tsx";
+import { keptApps } from "../apps/nav.ts";
 import { useChangedChats } from "./changed-chats.ts";
 import "./search.css";
 
@@ -115,6 +117,7 @@ export type SearchTarget =
   /** The list of keyboard shortcuts, at the keys that zoom. */
   | { kind: "zoom-shortcuts" }
   | { kind: "bot"; botId: string }
+  | { kind: "app"; id: string }
   | { kind: "task"; botId: string; key: string; latest?: true }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
@@ -185,6 +188,7 @@ type Row = {
   key: string;
   kind:
     | "bot"
+    | "app"
     | "task"
     | "message"
     | "file"
@@ -203,6 +207,8 @@ type Row = {
   note?: { text: string; tone?: "danger" };
   /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
   drag?: { key: string; link: string };
+  /** The key of the chat it is, or is in: it can be settled or deleted elsewhere. */
+  chat?: string | undefined;
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
   exact?: true;
   /** A bot or task named by the query itself: first of all. */
@@ -511,6 +517,8 @@ export function SearchPalette({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   /** The person moved the active row, by key or pointer, since the text last changed. */
   const chose = useRef(false);
+  /** The active row's chat, kept for when the row goes. */
+  const activeChat = useRef<string | undefined>(undefined);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -524,11 +532,12 @@ export function SearchPalette({
   const taskByKey = useMemo(
     () =>
       new Map(
-        Object.values(state.tasksByBot).flatMap((list) =>
-          list.map((t) => [t.key, { ...t, title: railTaskTitle(t) }]),
-        ),
+        Object.values(state.tasksByBot).flatMap((list) => {
+          const titleOf = railTaskTitles(list, state.bots, state.botTeams);
+          return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+        }),
       ),
-    [state.tasksByBot],
+    [state.tasksByBot, state.bots, state.botTeams],
   );
   // Bots and task titles only of the bots the sidebar lists (F-562); a message found in a task of
   // a bot out of view still opens it.
@@ -541,8 +550,8 @@ export function SearchPalette({
     () =>
       Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept))
         .flat()
-        .map((task) => ({ ...task, title: railTaskTitle(task) })),
-    [allBots, tasksByBot, showGatewayBot, kept],
+        .map((task) => taskByKey.get(task.key) ?? task),
+    [allBots, tasksByBot, showGatewayBot, kept, taskByKey],
   );
   const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
   // A task's link, as its rail row carries it: on the gateway the task list was read from.
@@ -1377,6 +1386,29 @@ export function SearchPalette({
       searching: false,
     });
 
+    const appRows: Row[] = keptApps(state.apps ?? [])
+      .filter((app) => findIn(app.name, query))
+      .map((app) => ({
+        key: `app:${app.id}`,
+        kind: "app",
+        name: `App ${app.name}, ${botName(app.botId)}`,
+        lead: <AppTile icon={app.icon} tint={app.tint} />,
+        first: <Marked text={app.name} query={query} />,
+        second: botName(app.botId),
+        hint: "Open",
+        ...nameRank(app.name, query),
+        open: () => onOpen({ kind: "app", id: app.id }),
+      }));
+    out.push({
+      id: "apps",
+      name: "Apps",
+      count: appRows.length,
+      lines: [],
+      sections: [{ line: null, rows: rankRows(appRows) }],
+      actions: [],
+      searching: false,
+    });
+
     const taskRows: Row[] = tasks
       .filter((task) => findIn(task.title, query))
       .map((task: Task) => {
@@ -1384,6 +1416,7 @@ export function SearchPalette({
         const link = taskLinkMarkdown({ key: task.key, title: "" }, linkGateway);
         return {
           key: `task:${task.key}`,
+          chat: task.key,
           kind: "task",
           name: taskRowName(task.title, botName(task.botId), rowTime(task.updatedAt)),
           lead: avatar(task.botId),
@@ -1423,6 +1456,7 @@ export function SearchPalette({
         const rowKey = `task:${key}`;
         return whileChecking(key, {
           key: rowKey,
+          chat: key,
           kind: "task",
           name: taskRowName(
             SEARCH_WORDS.settledTitle(title),
@@ -1624,7 +1658,10 @@ export function SearchPalette({
       if (!check.retry) tasksGroup.searching = true;
       else if (!offered.has(check.retry)) {
         offered.add(check.retry);
-        tasksGroup.actions.push(action("check:" + key, check.hint + " in Settled", check.retry));
+        tasksGroup.actions.push({
+          ...action("check:" + key, check.hint + " in Settled", check.retry),
+          chat: key,
+        });
       }
     }
     return [...rankGroups(out), ...older];
@@ -1653,6 +1690,7 @@ export function SearchPalette({
         const settled = !task && hit.settled === true;
         return whileChecking(hit.sessionKey, {
           key: rowKey,
+          chat: hit.sessionKey,
           kind: "message" as const,
           name: messageRowName(
             settled ? SEARCH_WORDS.settledTitle(title) : title,
@@ -1941,6 +1979,7 @@ export function SearchPalette({
     side,
     shortcut,
     listedBotsNow,
+    state.apps,
     state.discovery,
     state.connection.engine,
     state.people,
@@ -2048,6 +2087,7 @@ export function SearchPalette({
               ? [
                   {
                     key: `${row.key}:latest`,
+                    chat: row.chat,
                     kind: "action",
                     name: SEARCH_WORDS.openLatest,
                     first: SEARCH_WORDS.openLatest,
@@ -2072,6 +2112,7 @@ export function SearchPalette({
                 ? [
                     {
                       key: `${row.key}:retry`,
+                      chat: row.chat,
                       kind: "action",
                       name: SEARCH_WORDS.tryAgain,
                       first: SEARCH_WORDS.tryAgain,
@@ -2128,18 +2169,34 @@ export function SearchPalette({
 
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;
-  const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
+  const held = options.find((row) => row.key === (activeKey ?? preferred));
+  // The active row went because its chat was settled or deleted elsewhere: no other row takes its
+  // place, or Enter would act on one nobody chose. It is active again if it comes back.
+  const away =
+    !held &&
+    activeKey !== null &&
+    activeChat.current !== undefined &&
+    !taskByKey.has(activeChat.current);
+  const active = held ?? (away ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
-  useEffect(() => {
-    if (activeKey === null && active) setActiveKey(active.key);
-    else if (!chose.current && first?.exact && first.key !== activeKey) setActiveKey(first.key);
-  }, [activeKey, active, first]);
-  const pick = useCallback((key: string) => {
-    chose.current = true;
-    setActiveKey(key);
+  const select = useCallback((row: Row) => {
+    activeChat.current = row.chat;
+    setActiveKey(row.key);
   }, []);
+  useEffect(() => {
+    if (activeKey === null && active) select(active);
+    else if (away) chose.current = true;
+    else if (!chose.current && first?.exact && first.key !== activeKey) select(first);
+  }, [activeKey, active, away, first, select]);
+  const pick = useCallback(
+    (row: Row) => {
+      chose.current = true;
+      select(row);
+    },
+    [select],
+  );
   const activeId = active ? `s-opt-${cssId(active.key)}` : undefined;
 
   // The live region says only what the screen says, once nothing in view is pending.
@@ -2177,7 +2234,7 @@ export function SearchPalette({
 
   const move = (to: number) => {
     const next = options[Math.max(0, Math.min(options.length - 1, to))];
-    if (next) pick(next.key);
+    if (next) pick(next);
   };
   const groupStarts = view.groups
     .map(
@@ -2239,7 +2296,7 @@ export function SearchPalette({
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (!active) return;
-      pick(active.key);
+      pick(active);
       active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
@@ -2379,7 +2436,9 @@ export function SearchPalette({
                 ? "Filter themes"
                 : routinesAsked
                   ? SEARCH_WORDS.placeholder
-                  : SEARCH_WORDS.placeholderOnEngine
+                  : state.connection.apps
+                    ? SEARCH_WORDS.placeholderWithApps
+                    : SEARCH_WORDS.placeholderOnEngine
             }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"
@@ -2515,7 +2574,7 @@ function Option({
 }: {
   row: Row;
   active: boolean;
-  onPick: (key: string) => void;
+  onPick: (row: Row) => void;
   /** A task's row that can be dragged onto a chat. */
   drag?:
     | undefined
@@ -2537,7 +2596,7 @@ function Option({
       data-kind={row.kind}
       data-testid="search-option"
       onMouseMove={() => {
-        if (!active) onPick(row.key);
+        if (!active) onPick(row);
       }}
       // The field keeps focus. A press on a row that can be dragged is let through, as a drag starts
       // only from one: focus waits on the row, inside the palette, and goes back on release.
@@ -2549,7 +2608,7 @@ function Option({
       onDragStart={drag?.start}
       onDragEnd={drag?.end}
       onClick={() => {
-        onPick(row.key);
+        onPick(row);
         row.open();
       }}
     >

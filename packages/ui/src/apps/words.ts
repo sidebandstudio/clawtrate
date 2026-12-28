@@ -1,0 +1,96 @@
+import type { AppChange, AppFieldType, AppValue } from "@clawtrate/core";
+import { clockTime, clockWithSeconds, listDay } from "../format.ts";
+
+export const APPS_EMPTY = {
+  title: "No apps yet",
+  body: "An app you make with a bot is kept here, with everything you both put in it.",
+};
+
+export const APP_WORDS = {
+  gone: { title: "This app isn't here", body: "It was deleted, or its bot was." },
+  opening: "Opening…",
+  proposed: "New design ready",
+  preview: "Preview",
+  use: "Use it",
+  discard: "Discard",
+  previewing: "Trying the new design on a copy. Nothing you do here is kept.",
+  stopPreview: "Back to yours",
+  edit: "Edit with bot",
+  openChat: "Open its chat",
+  rename: "Rename",
+  access: "Who can use it",
+  accessLine: "A bot set to Off can't see what you keep in this app.",
+  own: "Reads and changes",
+  none: "Off",
+  read: "Can read",
+  change: "Can change",
+} as const;
+
+export const NEW_APP = {
+  title: "New app",
+  bot: "Bot",
+  choose: "Choose a bot",
+  unavailable: "That bot isn’t available. Choose another bot.",
+  field: "What should it do?",
+  hint: "Keep track of…",
+  start: "Start",
+  examples: [
+    [
+      "Workouts",
+      "Log my workouts: the exercise, sets, reps and weight, with a chart of how each exercise is going.",
+    ],
+    [
+      "Groceries",
+      "Keep our grocery list by aisle, tick things off in the shop, and show what we buy most weeks.",
+    ],
+    [
+      "Budget",
+      "Track what I spend by category, and show what is left of this month's budget for each.",
+    ],
+  ],
+} as const;
+
+/** The first message of an app's task: what the person wrote, asked for as an app. */
+export const newAppRequest = (what: string) => `Make me an app: ${what.trim()}`;
+
+export const deleteTitle = (name: string) => `Delete “${name}”?`;
+/** `entries`: null when their number couldn't be read. */
+export const deleteBody = (entries: number | "page" | null) =>
+  `${
+    entries === "page"
+      ? "What you set on this page goes"
+      : entries === null
+        ? "What you keep in it goes"
+        : entries === 0
+          ? "It holds no entries. It goes"
+          : entries === 1
+            ? "Its 1 entry goes"
+            : `Its ${entries.toLocaleString("en-US")} entries go`
+  } for good after 30 days.`;
+
+export function activityValue(type: AppFieldType, value: AppValue, other?: AppValue): string {
+  if (value === null || value === "") return "Empty";
+  if (type === "yesno") return value ? "Yes" : "No";
+  if (type === "date") return listDay(Date.parse(`${value}T12:00:00`));
+  if (type === "time") {
+    const at = Number(value);
+    const day = listDay(at);
+    const time = clockTime(at);
+    const same = typeof other === "number" && time === clockTime(other) && day === listDay(other);
+    return `${day}, ${same ? clockWithSeconds(at) : time}`;
+  }
+  return String(value);
+}
+
+export function entryFacts(fields: AppChange["fields"]): string {
+  return fields
+    .map(({ label, type, value }, i) => {
+      const text = activityValue(type, value);
+      if (type === "number" && /^reps$/i.test(label) && fields[i - 1]?.type === "number")
+        return ` × ${text}`;
+      const unit = type === "number" && label.match(/ in (\S+)$/i)?.[1];
+      const fact = unit ? `${text} ${unit}` : `${label} ${text}`;
+      return (i ? " · " : "") + fact;
+    })
+    .join("");
+}

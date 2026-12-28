@@ -27,6 +27,11 @@ const weekday = dateFormat({ weekday: "short" });
 const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
 const stampDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
 const clock = dateFormat({ hour: "numeric", minute: "2-digit" });
+export const clockWithSeconds = dateFormat({
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
 const longDayFormat = dateFormat({ weekday: "long", month: "short", day: "numeric" });
 const dateAndTime = dateFormat({
   month: "short",

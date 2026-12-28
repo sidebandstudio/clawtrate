@@ -31,6 +31,7 @@
   - 'button "Choose a job: Write my own"': Write my own
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
+  - paragraph: It can change or delete files and run commands without asking.
   - radiogroup "Subscription":
     - list:
       - listitem:
@@ -41,6 +42,8 @@
         - radio "Claude Code, Not on this Mac" [disabled]: Claude Code Not on this Mac
       - listitem:
         - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
+  - heading "Model" [level=4]
+  - paragraph: Codex picks
   - heading "Ask before changes" [level=4]
   - radiogroup "Ask before changes":
     - radio "Ask me first"

@@ -146,6 +146,36 @@ it("#6690: brought over again, a row names the bot it goes to where its own name
   expect(await line([own])).toContain("Already here · 1 new chat");
 });
 
+it("#6690: cut short or not reached, it keeps the label that tells it apart, and when checked again", async () => {
+  const both = [bot("scout", "Scout"), bot("scout-2", "Scout", "From OpenClaw")];
+  const here = before("Scout", "scout-2");
+  const stopped = (listed: ImportBotPreview, botId: string | null) =>
+    ({
+      ...{ home: HOME, product: "openclaw", current: null, stopped: false, undoing: false },
+      bots: [{ ...listed, agent: "claude" }],
+      result: {
+        ...{ id: "import-1", status: "stopped" },
+        bots: [{ source: listed.source, botId, came: {}, left: {}, unfinished: true }],
+      },
+    }) as BringRun;
+  const said = "Separate from your other Scout, labeled From OpenClaw.";
+  const [begun] = await rows("bring-here", both, [], stopped(SCOUT, "scout-2"));
+  expect(text(begun!)).toContain(`May be incomplete${said}`);
+  // Here from before, and its turn never came: only its label says which of the two waits.
+  const [waiting] = await rows("bring-missing", both, [], stopped(here, null));
+  expect(text(waiting!)).toContain(`Not updated yet${said}`);
+  const [alone] = await rows("bring-missing", both.slice(1), [], stopped(here, null));
+  expect(text(alone!)).not.toContain("Separate");
+  // With no label there is nothing to tell the two by, so it says no more than before.
+  const plain = [both[0]!, { ...both[1]!, theme: null }];
+  const [unlabeled] = await rows("bring-missing", plain, [], stopped(here, null));
+  expect(text(unlabeled!)).not.toContain("Separate");
+  const [again] = await rows("bring-bot", both, [{ ...here, unfinished: true }]);
+  expect(text(again!)).toContain(
+    "Already here as Scout · From OpenClaw · 1 new chat · may be incomplete",
+  );
+});
+
 it("#6690: from an engine to the sheet, a taken name is said before the press, and the two bots stay apart after", async () => {
   const made = makeHome();
   const { address } = await engine([], {

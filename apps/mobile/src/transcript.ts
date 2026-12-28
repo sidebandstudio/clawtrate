@@ -115,6 +115,7 @@ export type ChatRow =
       question?: string;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
+      app?: string;
       /** With a team, who sent it (`TranscriptItem.from`). */
       from?: PersonShown;
       /** The service it came through (`TranscriptItem.via`). */
@@ -654,6 +655,7 @@ function rowsOf(
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
+        ...(item.app && { app: item.app }),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
         ...(item.from ? { from: item.from } : {}),
         ...(item.via ? { via: item.via } : {}),

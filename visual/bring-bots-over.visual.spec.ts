@@ -113,6 +113,42 @@ const DONE: ImportResult = {
   ],
 };
 
+/** Stopped with one bot whole, the second begun and the rest never reached. */
+const PARTWAY: ImportResult = {
+  id: "i1",
+  status: "stopped",
+  bots: [
+    DONE.bots[0]!,
+    {
+      source: FOUR[1]!.source,
+      botId: "juniper",
+      came: { chats: 31, schedules: 1 },
+      left: {},
+      paused: 1,
+      unfinished: true,
+    },
+    ...[FOUR[2]!, FOUR[3]!].map(({ source }) => ({
+      source,
+      botId: null,
+      came: {},
+      left: {},
+      paused: 0,
+      unfinished: true as const,
+    })),
+  ],
+};
+/** The same source read again after PARTWAY. */
+const LEFT_TO_BRING = [
+  bot("Otto", { before: true, new: { files: 0, skills: 0, chats: 0, schedules: 0 } }),
+  bot("Juniper", {
+    before: true,
+    unfinished: true,
+    new: { files: 0, skills: 2, chats: 17, schedules: 0 },
+  }),
+  FOUR[2]!,
+  FOUR[3]!,
+];
+
 /** DONE as an engine gives it that lists each thing that stayed behind. */
 const LISTED: ImportResult = {
   ...DONE,
@@ -469,7 +505,7 @@ for (const theme of ["dark", "light"] as const) {
         const found = shown.getByTestId("bring-found");
         await expect(found).toContainText("No bots found in OpenClaw on homelab.");
         await expect(found.getByRole("button")).toHaveText("Type a folder path");
-        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Set up your first bot");
         await picture(page, name("ready-page-none"));
       });
 
@@ -750,6 +786,26 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("stop-unsure"));
       });
 
+      test("#6481: stopped partway, the bot that may be incomplete and those not brought over; Check again ticks what's left", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: PARTWAY });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "Stopped partway" })).toBeVisible();
+        await expect(opened).not.toContainText("are here");
+        await picture(page, name("stopped-partway"));
+        await answers(page, {
+          importPreview: { [OC]: { product: "openclaw", bots: LEFT_TO_BRING } },
+        });
+        await opened.getByRole("button", { name: "Check again" }).click();
+        await expect(opened.getByTestId("bring-bot")).toHaveCount(4);
+        await expect(opened.getByRole("checkbox").nth(0)).not.toBeChecked();
+        for (const at of [1, 2, 3])
+          await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
+        await picture(page, name("stopped-partway-checked"));
+      });
+
       test("an import whose end couldn't be read, with Check again", async ({ page }) => {
         const opened = await bringing(page, theme);
         await answers(page, { importResult: "failed" });
@@ -963,6 +1019,95 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       if (theme === "dark") {
+        test("#6691: a note that couldn't be read shows at its bot, until trying again brings it", async ({
+          page,
+        }) => {
+          const juniper = FOUR[1]!;
+          const nothing = { files: 0, skills: 0, chats: 0, schedules: 0 };
+          const looked = (unread: number, files: number) => ({
+            [OC]: {
+              product: "openclaw",
+              bots: FOUR.map((each) => ({
+                ...each,
+                ...{ before: true, botId: each.name.toLowerCase(), new: nothing },
+                ...(each === juniper && {
+                  left: { filesUnreadable: unread },
+                  new: { ...nothing, files },
+                }),
+              })),
+            },
+          });
+          const opened = await landed(page, theme, {
+            ...DONE,
+            bots: DONE.bots.map((each) =>
+              each.botId === "juniper"
+                ? { ...each, left: { ...each.left, filesUnreadable: 1 } }
+                : each,
+            ),
+          });
+          const row = opened.getByTestId("bring-here").nth(1);
+          await expect(row).toContainText(
+            "1 file couldn't be read. Check that your user can open it, then press Try again.",
+          );
+          await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(1);
+          const again = row.getByRole("button", { name: "Try again, Juniper" });
+          // Beside the sentence, and under it on a phone.
+          const line = (await row.locator(".fr-line").last().boundingBox())!;
+          expect((await again.boundingBox())!.y >= line.y + line.height - 1).toBe(
+            size.name === "phone",
+          );
+          await picture(page, name("unread"));
+
+          // Still unreadable: that bot alone is ticked, and its row says why.
+          await answers(page, { importPreview: looked(1, 0) });
+          await again.click();
+          await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+          await expect(opened.getByTestId("bring-bot").nth(0)).toContainText(
+            "Already here · nothing new",
+          );
+          await expect(opened.getByTestId("bring-bot").nth(1)).toContainText(
+            "Already here · 1 file can't be read",
+          );
+          await expect(opened.getByRole("checkbox", { checked: true })).toHaveCount(1);
+          await expect(opened.getByRole("checkbox", { name: "Juniper" })).toBeChecked();
+          await picture(page, name("unread-again"));
+
+          // Readable by now: it comes, and nothing at the bot says it is missing.
+          const retry: EngineImport = {
+            ...RUNNING,
+            id: "i2",
+            bots: { done: 0, total: 1 },
+            chats: { done: 0, total: 0 },
+            messages: { done: 0 },
+          };
+          await answers(page, {
+            importStart: { importId: retry.id },
+            importResult: { id: retry.id, status: "running", bots: [] },
+          });
+          await opened.getByRole("button", { name: "Bring over what's new" }).click();
+          await running(page, retry);
+          await expect(opened.getByRole("heading", { name: "Bringing 1 bot over" })).toBeVisible();
+          await answers(page, {
+            importResult: {
+              ...DONE,
+              id: retry.id,
+              bots: [
+                {
+                  source: juniper.source,
+                  botId: "juniper",
+                  came: { files: 1 },
+                  left: {},
+                  paused: 0,
+                },
+              ],
+            },
+          });
+          await running(page, null);
+          await expect(opened.getByRole("heading", { name: "1 bot is here" })).toBeVisible();
+          await expect(opened.getByTestId("bring-here")).not.toContainText("read");
+          await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(0);
+        });
+
         test("#6690: a bot whose name is taken stays separate, by its label before and after", async ({
           page,
         }) => {
@@ -1213,7 +1358,7 @@ for (const theme of ["dark", "light"] as const) {
         const found = shown.getByTestId("bring-found");
         await expect(found).toContainText("No bots found in OpenClaw on this Mac.");
         await expect(found.getByRole("button")).toHaveText("Choose folder");
-        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Set up your first bot");
         await picture(page, name("ready-page-folder"));
       });
 

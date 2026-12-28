@@ -295,6 +295,17 @@ export interface AcpAgent {
     readonly refusal: object;
   };
   /**
+   * For a program that ends its run on a no with no reason, and takes one on its own port: where
+   * its open questions stand for the folder `cwd`, where the one about the call `callId` in the
+   * conversation `id` is refused by that answer, and what is sent there. Not given: it hears a no
+   * over the protocol alone.
+   */
+  readonly saysNo?: {
+    readonly path: (cwd: string) => string;
+    readonly read: (answer: unknown, cwd: string, id: string, callId: string) => string | undefined;
+    readonly refusal: object;
+  };
+  /**
    * For a program that says when its own free models are used up outside the protocol: what is
    * asked of it while a turn on one of those models is quiet. Not given: nothing is asked.
    */

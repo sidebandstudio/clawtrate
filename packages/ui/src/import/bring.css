@@ -52,17 +52,18 @@ p.fr-line.bring-folder-note {
 }
 
 /* At phone width, a stop's sentence past two lines beside its button puts the button under it,
-   left-aligned (`data-long-stop`, measured in SourceRow). */
+   left-aligned (`data-long-stop`, measured in SourceRow). So do the two buttons of a bot that came
+   without a file (`data-not-read`). */
 @media (max-width: 520px) {
-  .bring-row[data-long-stop] {
+  .bring-row:is([data-long-stop], [data-not-read]) {
     flex-wrap: wrap;
   }
 
-  .bring-row[data-long-stop] > .fr-grow {
+  .bring-row:is([data-long-stop], [data-not-read]) > .fr-grow {
     flex-basis: calc(100% - 48px);
   }
 
-  .bring-row[data-long-stop] > .button {
+  .bring-row:is([data-long-stop], [data-not-read]) > .fr-grow + .button {
     margin-left: 48px;
   }
 }

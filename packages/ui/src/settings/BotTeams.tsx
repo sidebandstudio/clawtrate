@@ -57,6 +57,7 @@ import { startsChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
+import { TEAM_ROUTE_NAME } from "../settings-meta.ts";
 import { DESCRIBE_TEAM_WORDS, DescribeTeam } from "./DescribeTeam.tsx";
 import { LeadPermission } from "./LeadPermission.tsx";
 import {
@@ -790,7 +791,7 @@ function RouteChoice({
       aria-describedby={`${id}-more`}
       data-testid="team-route"
     >
-      <h3 id={`${id}-title`}>Messages</h3>
+      <h3 id={`${id}-title`}>{TEAM_ROUTE_NAME}</h3>
       <div className="sp-card">
         {choices.map(([each, line]) => (
           <label key={each}>
@@ -857,7 +858,7 @@ function changesOf(was: BotTeam, now: BotTeam, bots: readonly Bot[]): string[] {
     ids(now) !== ids(was) && `Bots: ${rows.map((row) => row.name).join(", ")}`,
     now.example !== was.example && `Example task: ${now.example ?? "none"}`,
     now.leadBotId !== was.leadBotId && `Lead bot: ${lead?.name ?? BOT_TEAM_WORDS.leadGone}`,
-    now.route !== was.route && `Messages: ${TEAM_PAGE_WORDS.routes[now.route]}`,
+    now.route !== was.route && `${TEAM_ROUTE_NAME}: ${TEAM_PAGE_WORDS.routes[now.route]}`,
     ...rows.map((row) => {
       const before = was.members.find(({ botId }) => botId === row.botId);
       return (before?.role ?? "") !== row.role && `${row.name}: ${row.role || "none"}`;

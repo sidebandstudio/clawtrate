@@ -2194,6 +2194,64 @@ if (process.argv[2] === "serve") {
     expect(typed()).toEqual(["The garden opens"]);
   });
 
+  it.each(["direct", "linked"])(
+    "#6835: Take control in the middle of a text ends it there, and nothing more goes in until the bot has looked again (%s)",
+    async (path) => {
+      const { e, mac, taskId, call, type, typed } = await typing(path);
+      const calls = e.tools.computer!;
+      const socket = new AbortController().signal;
+      const control = (take: boolean) =>
+        (calls["computer.control"] as DirectCall)({ take }, socket);
+      let taking: ReturnType<typeof control> | undefined;
+      mac.typing = (count) => {
+        if (count === 2) taking = control(true);
+        return new Promise((resolve) => setTimeout(resolve, 5));
+      };
+      const cut = type(LINE.repeat(4));
+      await vi.waitFor(() => expect(taking).toBeDefined());
+      expect(await taking).toEqual({ value: true });
+      const before = typed();
+      expect(before).toHaveLength(2);
+      // The bot's call stays open, and none of what it had planned goes in meanwhile.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(typed()).toEqual(before);
+      expect(e.record.snapshot(taskId).turns[0]?.status).toBe("running");
+      expect(await control(false)).toEqual({ value: false });
+      const { error, text } = await cut;
+      expect(error).toBe(true);
+      expect(text).toMatch(
+        /^(Typed the first \d+ of 240 characters|Part of the text may have been)/,
+      );
+      expect(text).toMatch(/Control returned\. Take a fresh screenshot before continuing\.$/);
+      expect((await type("more")).error).toBe(true);
+      expect(typed()).toEqual(before);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await type("more")).error).toBe(false);
+      expect(typed()).toEqual([...before, "more"]);
+    },
+  );
+
+  it("#6835: a click on its way when control is taken never arrives, and the bot is told it may not have", async () => {
+    const { e, mac, call, typed } = await typing();
+    const socket = new AbortController().signal;
+    const control = (take: boolean) =>
+      (e.tools.computer!["computer.control"] as DirectCall)({ take }, socket);
+    let taking: ReturnType<typeof control> | undefined;
+    // The Mac is still being checked, so the click hasn't gone to the driver yet.
+    mac.checking = () => (taking ??= control(true));
+    const click = call("computer", { action: "click", x: 120, y: 40 });
+    await vi.waitFor(() => expect(taking).toBeDefined());
+    expect(await taking).toEqual({ value: true });
+    await control(false);
+    expect(await click).toEqual({
+      error: true,
+      text:
+        "Your last input may not have arrived. " +
+        "Control returned. Take a fresh screenshot before continuing.",
+    });
+    expect(typed()).toEqual([]);
+  });
+
   // The Mac's clock is the test's, and each second a waiting bot waits passes at once: `second` runs
   // as it does, with how many have.
   async function atTheMac(path = "direct") {
