@@ -20,7 +20,7 @@ export function standInMac(
      * Runs as each text reaches the driver, with how many have. A throw is the driver failing. The
      * driver takes as long over the text as a promise it gives back.
      */
-    typing?: (count: number) => void | Promise<unknown>;
+    typing?: (count: number) => unknown;
     /** Runs as each check of the Mac does, as between two pieces of a text. */
     checking?: () => void;
     /** The helper doesn't say how much the keyboard and mouse were used. */
@@ -82,7 +82,7 @@ export function standInMac(
           use("key", [...String(args.text)].length);
           const takes = mac.typing?.(++texts);
           key(String(args.text));
-          if (takes) await takes;
+          if (takes instanceof Promise) await takes;
           break;
         }
         default: {
