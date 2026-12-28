@@ -392,7 +392,9 @@ for (const source of ["openclaw", "hermes"] as const)
       await choose();
       onTheWay("other free alone");
       await sheet.getByRole("button", { name: `Bring ${n} bots over` }).click();
-      await expect(sheet).toContainText("OpenCode's starting model or its terms changed");
+      await expect(sheet).toContainText(
+        "No bots came over. OpenCode no longer lists opencode/demo-free. Look again before you choose.",
+      );
       expect(client.state.bots).toEqual([]);
       await picture(page, `${source}-changed-on-the-way`);
       await sheet.getByRole("button", { name: "Done" }).click();
