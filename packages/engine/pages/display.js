@@ -56,7 +56,8 @@
       return entries.length <= 40 && entries.every(fits) ? Object.fromEntries(entries) : null;
     };
     const name = (value) => typeof value === "string" && value.length > 0 && value.length <= 64;
-    if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > MAX_APP_OPS) return null;
+    if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > MAX_APP_OPS)
+      return null;
     const ops = [];
     for (const each of write.ops) {
       const { op, id, collection } = each ?? {};
