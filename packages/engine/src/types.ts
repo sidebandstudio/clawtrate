@@ -224,6 +224,12 @@ export interface StateView
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   /**
+   * Whether the message is a person's own and a later one of its task has begun a turn, or gone
+   * into one: as its own begins, it takes the task's next place (`turn.begin`). Never when another
+   * message would then stand first that says something else of what the task is, such as a routine's.
+   */
+  passedOver(messageId: string): boolean;
+  /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
    * after the last line saying so.
    */
@@ -817,6 +823,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** Of those left out, the person's own that still wait for their turn, in their order. */
+  waits?: Message[];
   /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
   calls: Call[];
 }

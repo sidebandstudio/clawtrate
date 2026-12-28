@@ -499,7 +499,7 @@ it("#4187: a new chat in a thread stops nothing, and leaves its task and the oth
   expect(f.chat.start(SAM, waits)).toBe(true);
   await f.idle();
   expect(f.chat.outcome(waits)).toBe("posted");
-  expect(f.words(before)).toEqual(["waits", "runs", "The light is on.", "The light is on."]);
+  expect(f.words(before)).toEqual(["runs", "The light is on.", "waits", "The light is on."]);
   expect(f.words(after)).toEqual(["Afresh", "The light is on."]);
   f.clock.advance(1);
   await f.take(f.message(link, there));

@@ -3394,9 +3394,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     snapshot: Snapshot,
     upToDate = false,
   ): void => {
-    const { sequence, task, ...rest } = snapshot;
+    const { sequence, task, waits, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = heldFor(rest, connection);
+    const waiting = waits && heldFor({ messages: waits, turns: [] }, connection).messages;
     const shown = task && chatsFor([task], viewerOf(connection))[0];
     send(connection, {
       t: "task.snapshot",
@@ -3404,6 +3405,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sequence,
       task: shown ?? null,
       ...held,
+      ...(waiting && { waits: waiting }),
       ...(upToDate && { upToDate }),
     });
     if (task === undefined) unfollowTask(connection, taskId);

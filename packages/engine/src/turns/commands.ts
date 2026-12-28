@@ -2283,9 +2283,14 @@ const RUNNER: Record<string, Decider> = {
     const model = text(command, "model");
     const folder = text(command, "folder");
     const on = state.startsOn(turn.id, command.payload);
+    // A message a later one was told ahead of stands where it runs, below that one's answer. A
+    // retry's stays: the answer of the try before stands below it.
+    const passed = turn.retryOf === undefined && state.passedOver(turn.messageId);
+    const ordinal = passed ? nextOrdinal(state, turn.taskId) : undefined;
     const payload = {
       turnId: turn.id,
       ...(on && { runsOn: runsOnOf(turn.taskId, on) }),
+      ...(ordinal !== undefined && { ordinal }),
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
       ...(subscriptionId === undefined ? {} : { subscriptionId }),
@@ -2297,7 +2302,8 @@ const RUNNER: Record<string, Decider> = {
         state.workOf(turn.messageId) === undefined && { apart: true }),
     };
     const began = { kind: "turn.began", taskId: turn.taskId, payload };
-    return { events: [began, ...ownerTold(state, turn, command.at, newId)], effects: [] };
+    const told = ownerTold(state, turn, command.at, newId, ordinal);
+    return { events: [began, ...told], effects: [] };
   },
 
   /**

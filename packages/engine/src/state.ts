@@ -155,6 +155,11 @@ const linkStateOf = (link: KeptLink, states: ReadonlyMap<string, LinkState>): Li
 const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
   AND messages.check_in_id IS NULL AND messages.source IS NULL`;
 
+/** A message row a person sent, from an app or a chat service, as SQL on the row `row`. */
+export const ownWords = (row: string): string => `${row}.role = 'person'
+  AND ${row}.from_bot IS NULL AND ${row}.check_in_id IS NULL AND ${row}.source IS NULL
+  AND (${row}.by_client = 1 OR ${row}.via IS NOT NULL)`;
+
 const EMPTY_LINKS: KeptLink[] = [];
 const EMPTY_STATES: ReadonlyMap<string, LinkState> = new Map();
 
@@ -441,6 +446,19 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+// The task's first message says what the task is, so it moves only when the next is a person's too.
+const SQL_PASSED_OVER = `SELECT 1 FROM messages AS own
+  WHERE own.id = ? AND ${ownWords("own")}
+    AND EXISTS (SELECT 1 FROM messages AS later
+      WHERE later.task_id = own.task_id AND later.ordinal > own.ordinal
+        AND later.role = 'person' AND later.source IS NULL
+        AND (later.turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM turns
+          WHERE turns.task_id = own.task_id AND turns.message_id = later.id
+            AND turns.started_at IS NOT NULL)))
+    AND (EXISTS (SELECT 1 FROM messages AS earlier WHERE earlier.task_id = own.task_id
+        AND earlier.ordinal < own.ordinal AND earlier.role = 'person')
+      OR (SELECT ${ownWords("next")} FROM messages AS next WHERE next.task_id = own.task_id
+        AND next.ordinal > own.ordinal ORDER BY next.ordinal LIMIT 1))`;
 const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
            WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
@@ -668,6 +686,7 @@ export function stateView(
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
+    passedOver: (messageId) => stmt(db, SQL_PASSED_OVER).get(messageId) !== undefined,
     ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
     ownAsked: (taskId, except, most) =>
       Number(stmt(db, SQL_OWN_ASKED).get({ taskId, except, most })?.count),
