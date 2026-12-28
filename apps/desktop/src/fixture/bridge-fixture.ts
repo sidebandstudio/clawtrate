@@ -117,6 +117,7 @@ import {
   botFileAnswer,
   botFileSave,
   botFileSaveHanded,
+  botFileSaveWork,
   botFilesSaveHanded,
   botFileScene,
   isBotFileScene,
@@ -1966,6 +1967,7 @@ export function createFixtureBridge(
       ? {
           saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
           saveHandedFiles: botFilesSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
+          saveWorkFile: botFileSaveWork(savedFiles, (run) => timers.deferred(run, 0)),
         }
       : {}),
     ...(options.desktopPictures

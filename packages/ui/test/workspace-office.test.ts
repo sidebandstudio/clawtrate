@@ -332,6 +332,36 @@ it("#6742: a file too large to show has Save, which asks for the whole file by w
   }
 });
 
+it("#6742: a file that grew past what is shown since it was opened saves as it is now, never the bytes shown before", async () => {
+  const facts = { name: "log.txt", path: "log.txt", size: 2e7, updatedAt: 2, mimeType: null };
+  const files: Record<string, FileRead> = {
+    "log.txt": sent("log.txt", new TextEncoder().encode("first lines")),
+  };
+  const asked: unknown[] = [];
+  const pane = await workspace(files, {
+    saveWorkFile: async ({ file }) => {
+      asked.push(file);
+      return { status: "saved", name: "log.txt" };
+    },
+  });
+  await pane.open("log.txt");
+  await pane.press(/^Save log\.txt$/);
+  expect(pane.saved.map(({ data }) => new TextDecoder().decode(data))).toEqual(["first lines"]);
+  files["log.txt"] = {
+    status: "cannot-show",
+    facts,
+    limit: { code: "text-too-large", size: 2e7, limit: 5_242_880, savable: true },
+  };
+  // The tab left and come back to: the file is read again.
+  await pane.show(false);
+  await pane.show(true);
+  expect(pane.words()).toContain("Files up to 5 MB are shown here.");
+  await pane.press(/^Save log\.txt$/);
+  expect(asked).toEqual([{ kind: "workspace", botId: "parcel", path: "log.txt" }]);
+  expect(pane.saved).toHaveLength(1);
+  await pane.close();
+});
+
 it("#6502: a file left while it is read never paints the one open now, and opened again it is read afresh", async () => {
   const pane = await workspace({
     "amber.docx": sent("amber.docx", word("Amber words")),
