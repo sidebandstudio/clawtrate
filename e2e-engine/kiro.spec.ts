@@ -48,7 +48,7 @@ async function picture(page: Page, name: string) {
 }
 
 /**
- * A bot made from first run's Start, on the subscription `account`, asked one first request;
+ * A bot made from the first run, on the subscription `account`, asked one first request;
  * `chosen` sees it chosen.
  */
 async function makeBot(

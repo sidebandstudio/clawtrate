@@ -458,7 +458,7 @@ for (const theme of ["dark", "light"] as const) {
         const found = shown.getByTestId("bring-found");
         await expect(found).toContainText("No bots found in OpenClaw on homelab.");
         await expect(found.getByRole("button")).toHaveText("Type a folder path");
-        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Set up your first bot");
         await picture(page, name("ready-page-none"));
       });
 
@@ -1145,7 +1145,7 @@ for (const theme of ["dark", "light"] as const) {
         const found = shown.getByTestId("bring-found");
         await expect(found).toContainText("No bots found in OpenClaw on this Mac.");
         await expect(found.getByRole("button")).toHaveText("Choose folder");
-        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Set up your first bot");
         await picture(page, name("ready-page-folder"));
       });
 
