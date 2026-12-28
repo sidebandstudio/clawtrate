@@ -182,6 +182,8 @@ interface Turn {
   used: TokensUsed;
   /** The model its last own reply came from; undefined before one, or once Claude Code left it. */
   model?: string | undefined;
+  /** That model's replies began by replacing earlier messages, as they do after a fallback. */
+  replaces?: boolean;
   /**
    * The turn's input and its message's uuid, when it went to a resumed conversation without the
    * conversation so far: should that conversation be gone, it is pushed again with it.
@@ -1045,9 +1047,12 @@ export class ClaudeSession implements AgentSession {
     if (turn && this.#answering !== "ended" && !turn.queued) {
       if (message.type === "assistant") this.#answeredBy(message, turn);
       if (message.type === "system" && message.subtype === "model_refusal_fallback") {
-        // The turn goes on with another model, which its next reply names. A helper's own change
-        // is not the turn's.
-        if (message.scope !== "local") this.#turnModel(turn, undefined);
+        // The turn goes on with another model, which its next reply names, unless that one came
+        // before this notice. A helper's own change is not the turn's.
+        const { model, replaces } = turn;
+        const named =
+          model === message.fallback_model || (replaces && model !== message.original_model);
+        if (message.scope !== "local" && !named) this.#turnModel(turn, undefined);
       }
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
@@ -1233,6 +1238,9 @@ export class ClaudeSession implements AgentSession {
         ...(tier === undefined ? {} : { tier }),
       });
     }
+    // Only the first part of a reply may say it.
+    turn.replaces =
+      (message.supersedes?.length ?? 0) > 0 || (turn.replaces === true && turn.model === model);
     this.#turnModel(turn, model);
   }
 

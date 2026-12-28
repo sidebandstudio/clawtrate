@@ -8,6 +8,7 @@ import {
   ProgramNeedsError,
   type AgentEvent,
   type Recording,
+  type RecordingEntry,
 } from "../../src/index.ts";
 import type { OpenSessionInput } from "../../src/adapter.ts";
 import { ClaudeAdapter } from "../../src/claude/adapter.ts";
@@ -1305,7 +1306,7 @@ describe("the model a Claude Code session is said to run", () => {
   ) {
     const recording = loadRecording("claude_result_is_error/claude_transcript.ndjson");
     const runs = [first, second];
-    const entries = recording.entries.flatMap((entry) => {
+    const entries = recording.entries.flatMap((entry): RecordingEntry[] => {
       if (entry.type !== "emit_inbound") return [entry];
       const frame = entry.frame as Frame;
       if (frame.type === "assistant")
@@ -1313,7 +1314,7 @@ describe("the model a Claude Code session is said to run", () => {
       if (frame.type !== "result" || firstFails) return [entry];
       return [{ ...entry, frame: { ...frame, is_error: false, api_error_status: null } }];
     });
-    const played = play({ ...recording, entries } as Recording);
+    const played = play({ ...recording, entries });
     const [one, two] = prompts(played.recording);
     const watched = await open(played);
     await watched.session.startTurn({ turnId: "t1", text: one!, files: [] });
@@ -1368,6 +1369,41 @@ describe("the model a Claude Code session is said to run", () => {
     expect(local.runs).toEqual([
       ["t1", "claude-x-1"],
       ["t2", "claude-x-1"],
+    ]);
+  });
+
+  /** The same reply, said to replace the refused one. */
+  const replacing =
+    (made: (frame: Frame) => Frame) =>
+    (frame: Frame): Frame => ({ ...made(frame), supersedes: [frame.uuid] });
+
+  const dated = reply("claude-y-1-20261101");
+
+  it("#6629: stays the new model's when Claude Code's notice comes after its reply", async () => {
+    const said = await twoRuns(
+      [reply("claude-x-1"), reply("claude-y-1"), fallback("session")],
+      // Named another way in the notice; only the reply's first part says that it replaces.
+      [reply("claude-x-1"), replacing(dated), dated, fallback()],
+    );
+    expect(said.runs).toEqual([
+      ["t1", "claude-x-1"],
+      ["t1", "claude-y-1"],
+      ["t2", "claude-x-1"],
+      ["t2", "claude-y-1-20261101"],
+    ]);
+  });
+
+  it("#6629: is unknown when the last reply before the notice isn't known to be the new model's", async () => {
+    const said = await twoRuns(
+      [dated, fallback("session")],
+      // A reply also replaces one whose tool call couldn't be read, with no other model.
+      [replacing(reply("claude-x-1")), fallback("session")],
+    );
+    expect(said.runs).toEqual([
+      ["t1", "claude-y-1-20261101"],
+      ["t1", undefined],
+      ["t2", "claude-x-1"],
+      ["t2", undefined],
     ]);
   });
 });
