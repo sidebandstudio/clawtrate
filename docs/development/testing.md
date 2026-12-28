@@ -46,6 +46,8 @@ A draft runs only the quick checks: format, lint, types and unit tests. Mark it 
 
 On a pull request the two Mac jobs are called `macos-pr` and `macos-package-pr`. They start once lint, types and unit tests have passed, and wait in line when three pull request jobs already hold a Mac.
 
+Packaged first run is a workflow of its own. It skips drafts, and the `full checks` label alone does not start it. Marking the pull request ready starts it, without a new commit, when the change touches one of the paths in [`first-run.yml`](../../.github/workflows/first-run.yml).
+
 [`ci-plan.ts`](../../.github/scripts/ci-plan.ts) picks the jobs and unit tests a change can affect, and [`ci-plan.test.ts`](../../test/ci-plan.test.ts) checks its lists against the real import graphs. Documentation alone runs `lint`, plus the unit tests that read it. A change to one browser spec runs that spec alone. Anything the plan can't place runs every job.
 
 Run `pnpm ci:plan` to see the choice and the reason for each job, with your staged, unstaged and new files. `--committed` leaves those out, and a base such as `main` takes the place of `origin/main`. Its last section covers the workflows with paths of their own: the iPhone Simulator, the packaged first run, the engine proofs, the engine update, the mark proof and the two engines. `unknown` there means it couldn't read the workflow. GitHub decides which workflows start.
