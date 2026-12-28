@@ -37,6 +37,7 @@ import {
   conversationLine,
   firstLineOf,
   incomingRaw,
+  listedTask,
   noBriefNote,
   LIVE_STATES,
   MESSAGED_STATES,
@@ -654,6 +655,16 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
 
 // "Message from <bot>" --------------------------------------------------------------
 
+/** The task a message came from, to open: on the engine only while the list here holds it. */
+function useSentFrom(message: InterSessionMessage, senderId: string | null): string | null {
+  const engine = useCardEnv().connection.engine === true;
+  const key = message.sourceSessionKey;
+  const listed = useClawtrateSelector(
+    (state) => key !== null && senderId !== null && listedTask(state, senderId, key) !== undefined,
+  );
+  return listed || !engine ? key : null;
+}
+
 /**
  * The receiving side: the message that started a run here, with that run's state. A `routine`'s
  * says "Routine" in the place of its sender, and shows its words with no avatar.
@@ -671,6 +682,7 @@ export function ReceivedCardView({
   const raw = useRawDisclosure();
   const [open, setOpen] = useState(false);
   const { id: senderId, name: senderName } = senderOf(message, env.bots);
+  const from = useSentFrom(message, senderId);
   const sender = botFor(env.bots, senderId, senderName);
   const me = env.bot?.name ?? "This bot";
   const state = receivedState(run);
@@ -735,19 +747,19 @@ export function ReceivedCardView({
             {pending.kind === "approval" ? "Show the approval" : "Show the question"}
           </button>
         )}
-        {message.sourceSessionKey && senderId && env.openTask && (
+        {from && senderId && env.openTask && (
           <button
             type="button"
             className="button"
             data-size="sm"
             aria-label={`Open this message in ${senderName}'s task`}
             onClick={() => {
-              if (returnPoint?.taskKey !== message.sourceSessionKey) {
+              if (returnPoint?.taskKey !== from) {
                 // Not arrived from there: open the sender's task at its end.
                 returnPoint = null;
               }
               if (!goBack(env.taskKey, env.openTask!)) {
-                env.openTask!(senderId, message.sourceSessionKey!);
+                env.openTask!(senderId, from);
               }
             }}
           >
@@ -830,7 +842,8 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
   const [open, setOpen] = useState(false);
   const { id: senderId, name: senderName } = senderOf(message, env.bots);
   // On the engine, the reply's own record of the task it was written in.
-  const from = env.connection.engine === true ? message.sourceSessionKey : null;
+  const sentFrom = useSentFrom(message, senderId);
+  const from = env.connection.engine === true ? sentFrom : null;
   return (
     <details
       className="event-details"
