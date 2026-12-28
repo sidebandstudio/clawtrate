@@ -2,10 +2,11 @@
 // once it asks, stops or fails. With the keyboard on it then, the line has it (#6626). Made-up bots.
 import { initialState, type Bot, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
 import { createElement, Fragment, useLayoutEffect } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { BotMessageCardView } from "../src/cards/MessagedCard.tsx";
+import { scrollToMessage } from "../src/reading-line.ts";
 import {
   act,
   create,
@@ -132,4 +133,24 @@ it("#6626: the keyboard anywhere else stays there as the way goes, and leaving t
   const left = await onTheWay();
   await left.leave();
   expect((document.activeElement as unknown as { name: string }).name).toBe("way");
+});
+
+it("#6626: a message arrived at is centred while it fits, and a longer one shows its top, where its line is", () => {
+  vi.stubGlobal("Element", class {});
+  const placed = (height: number) => {
+    let block: unknown;
+    scrollToMessage(
+      {
+        ...{ parentElement: null, getBoundingClientRect: () => ({ height }) },
+        closest: (what: string) => (what === ".transcript" ? { clientHeight: 600 } : null),
+        scrollIntoView: (to: { block: unknown }) => (block = to.block),
+      } as unknown as Element,
+      "fit",
+    );
+    return block;
+  };
+  expect([placed(80), placed(400), placed(401), placed(2400)]).toEqual([
+    ...["center", "center", "start", "start"],
+  ]);
+  vi.unstubAllGlobals();
 });

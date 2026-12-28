@@ -239,13 +239,13 @@ export function CardScope({
         `details[data-target="from"][data-run-id="${CSS.escape(pending.runId)}"]`,
       );
       if (!element) return false;
-      // Once this commit is over, when React can draw the opened message before it is centred.
+      // Once this commit is over, when React can draw the opened message before it is placed.
       queueMicrotask(() => {
         element.open = true;
         flushSync(() => element.dispatchEvent(new Event("toggle")));
         // A transcript that follows its end leaves the view here.
         markJump(element);
-        scrollToMessage(element, "center");
+        scrollToMessage(element, "fit");
         element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
       });
       return true;
