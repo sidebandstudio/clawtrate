@@ -161,7 +161,16 @@ import {
   viewHeld,
 } from "./older-view.ts";
 import { withCommands } from "./turns/command-does.ts";
-import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
+import { isRefusedWrite } from "./schema.ts";
+import type {
+  Command,
+  CommitResult,
+  FollowResult,
+  Payload,
+  Snapshot,
+  StateView,
+  StoredEvent,
+} from "./types.ts";
 import {
   AGENT_NAMES,
   AGENTS,
@@ -393,6 +402,8 @@ interface WhereItRuns {
 
 export interface EngineServerOptions {
   record: EngineRecord;
+  /** Takes a Stop the record refused (`TurnRunner.stopUnsaved`): whether it stopped anything. */
+  stopUnsaved?: (command: Command) => boolean;
   /** Gives every scope; at least `MIN_SECRET_CHARS` long. Never logged, never sent. */
   ownerSecret: string;
   host?: string;
@@ -2708,7 +2719,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           payload: { checkInId: payload.checkInId, lost },
           at: clock.now(),
         });
-      const { committed, receipt, events } = record.commit({
+      const sent: Command = {
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
         kind,
@@ -2716,7 +2727,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         at: clock.now(),
         ...(deviceId && { deviceId }),
         ...(from && { from }),
-      });
+      };
+      let done: CommitResult;
+      try {
+        done = record.commit(sent);
+      } catch (error) {
+        // A Stop reaches its bot also while nothing can be written, and is written after.
+        if (kind !== "turn.stop" || !isRefusedWrite(error) || options.stopUnsaved?.(sent) !== true)
+          throw error;
+        // Nothing of it is in the record yet for the app to wait for.
+        return { t: "result", id, ok: true, committed: false, sequence: 0, made: [], at: sent.at };
+      }
+      const { committed, receipt, events } = done;
       if (committed && receipt.status === "accepted") approved?.();
       // It changed nothing in the shell, and its answer waits in the app on one with its `sequence`.
       if (receipt.status === "accepted" && !events.some(inShell)) queueShell();
