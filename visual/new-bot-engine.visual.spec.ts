@@ -589,6 +589,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const choices = await accountStep(page);
       await openCodeThat(page, { programNeeds: "asks" });
       await choices.getByRole("radio", { name: "OpenCode" }).click();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
+      await newBot(page).getByRole("radio", { name: "Ask me first" }).click();
       const line = newBot(page).getByRole("status").filter({
         hasText: "Update OpenCode on this Mac to use Ask before changes.",
       });

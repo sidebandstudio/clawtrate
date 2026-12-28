@@ -259,15 +259,25 @@ export function openedDraft<T>(
 /**
  * What was typed for a new bot on one engine, New bot's or first setup's, whichever was typed
  * last: its words alone, kept across a restart or a quit (`keepWords`) until the bot is made, they
- * are emptied, or that computer is removed. They come back on that engine alone. `sent`: the name a
- * Create went out with, so one whose answer a quit cut off doesn't come back as a bot still to be
- * made.
+ * are emptied, or that computer is removed. They come back on that engine alone, with the person's
+ * own choice of whether the bot asks before changes. `sent`: the name a Create went out with, so one
+ * whose answer a quit cut off doesn't come back as a bot still to be made.
  */
-type TypedBot = { name: string; job: string; request: string };
+type TypedBot = {
+  name: string;
+  job: string;
+  request: string;
+  permissions?: CreateChoices["permissions"];
+};
 const typedAt = (on: string) => `engine:${on}|new-bot`;
 const typedIn = (draft: unknown): TypedBot => {
-  const { name = "", job = "", request = "" } = (draft ?? {}) as Partial<TypedBot>;
-  return { name: name === FIRST_BOT_NAME ? "" : name, job, request };
+  const { name = "", job = "", request = "", permissions } = (draft ?? {}) as Partial<TypedBot>;
+  return {
+    name: name === FIRST_BOT_NAME ? "" : name,
+    job,
+    request,
+    ...((permissions === "ask" || permissions === "full") && { permissions }),
+  };
 };
 const sameTyped = (a: TypedBot, b: TypedBot) =>
   a.name === b.name && a.job === b.job && a.request === b.request;
@@ -288,7 +298,7 @@ export function keepTyped(draft: unknown, on: string | null, sent?: string): voi
   if (on === null) return;
   taken.add(on);
   const typed = typedIn(draft);
-  const any = Object.values(typed).some((words) => words.trim() !== "");
+  const any = [typed.name, typed.job, typed.request].some((words) => words.trim() !== "");
   const kept = any ? JSON.stringify(sent === undefined ? typed : { ...typed, sent }) : "";
   keepWords(typedAt(on), kept);
 }

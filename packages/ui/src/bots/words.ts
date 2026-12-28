@@ -27,11 +27,18 @@ export const FIRST_BOT_NAME = "Juniper";
 
 export const ASK_FIRST_LABEL = "Ask before changes";
 
-/** New bot's choice of whether the bot asks before changes; a new bot asks unless told not to. */
+/** New bot's and first setup's choice of whether the bot asks before changes. */
 export const ASK_FIRST_CHOICES = [
   { id: "ask", name: "Ask me first" },
   { id: "full", name: "Let it work without asking" },
 ] as const;
+
+/** What a new bot starts on, until the person chooses. It is always sent, never left to the engine. */
+export const NEW_BOT_ASKS = "full";
+
+/** Under "Let it work without asking", while it is chosen. */
+export const WORKS_FREE_LINE =
+  "It can change or delete files and run commands on this computer without checking with you.";
 
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;

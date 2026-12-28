@@ -50,6 +50,23 @@ it("#4124: what was typed for a new bot is there after a restart, once, until th
   expect((await start(load)).takeTyped("e1")).toBeNull();
 });
 
+it("#6564: a choice to be asked first comes back after a restart with the words typed for that bot", async () => {
+  const load = () => import("../src/bots/first-request.ts");
+  const at = await start(load);
+  // A choice alone is nothing typed.
+  at.keepTyped({ permissions: "ask" }, "e1");
+  expect(storage.size).toBe(0);
+  const typed = { name: "Moss", job: "Waters the beds", request: "", permissions: "ask" };
+  at.keepTyped(typed, "e1");
+  const next = await start(load);
+  expect(next.openedDraft([], "e1", "home-1")).toMatchObject({ draft: typed });
+  storage.set(
+    "clawtrate.draft.kept/engine:e1|new-bot",
+    `${Date.now()} ${JSON.stringify({ ...typed, permissions: "other" })}`,
+  );
+  expect((await start(load)).takeTyped("e1")).not.toHaveProperty("permissions");
+});
+
 it("#4124: a new bot's words go with it to another computer, and stay for the first while it isn't known which engine that one has", async () => {
   const load = () => import("../src/bots/first-request.ts");
   const at = await start(load);

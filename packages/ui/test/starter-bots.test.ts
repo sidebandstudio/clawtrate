@@ -35,6 +35,7 @@ const use: StarterUse = {
   provider: "acme",
   model: "dev-1",
   effort: "medium",
+  permissions: "full",
   stamp: { gatewayId: "gateway-a", target: 1 },
 };
 
@@ -202,6 +203,7 @@ describe("F-676: starter bots at first setup", () => {
         provider: "acme",
         model: "dev-1",
         effort: "medium",
+        permissions: "full",
         job: scout.job,
         stamp: use.stamp,
       },
@@ -209,11 +211,13 @@ describe("F-676: starter bots at first setup", () => {
     ]);
   });
 
-  it("a starter is made to work without asking only where the person chose that for all of them", async () => {
-    const { bridge, sent } = bridgeFor();
+  it("#6564: a starter is sent the first bot's choice in words, to ask first or not", async () => {
     const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
-    await makeStarter(bridge, scout, { ...use, permissions: "full" }, "data:image/png;base64,AA==");
-    expect(sent[0]).toMatchObject({ type: "createBot", name: "Scout", permissions: "full" });
+    for (const permissions of ["full", "ask"] as const) {
+      const { bridge, sent } = bridgeFor();
+      await makeStarter(bridge, scout, { ...use, permissions }, "data:image/png;base64,AA==");
+      expect(sent[0]).toMatchObject({ type: "createBot", name: "Scout", permissions });
+    }
   });
 
   it("F-676: an unfinished starter keeps its creation, and no other is tried until it is finished", async () => {
