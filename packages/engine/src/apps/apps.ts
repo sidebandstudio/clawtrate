@@ -381,7 +381,12 @@ export function appPageValues(pairs: unknown): AppPageValues | undefined {
 /** One change of a write, before it has its number. */
 type Written = Omit<KeptAppChange, "change" | "at" | "by">;
 
-const written = (app: KeptApp, by: KeptActor, writes: Written[], count: number): Decision =>
+const written = (
+  app: Pick<KeptApp, "id">,
+  by: KeptActor,
+  writes: Written[],
+  count: number,
+): Decision =>
   writes.length === 0
     ? NOTHING
     : only({
@@ -393,7 +398,13 @@ const written = (app: KeptApp, by: KeptActor, writes: Written[], count: number):
 const RECORD_ID = /^[\w.:-]{1,64}$/;
 
 /** All of `ops`, in order, each on the records as those before it leave them; or none of them. */
-function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: number): Decision {
+export function writeRecords(
+  state: Pick<StateView, "appRecord" | "removedRecord">,
+  app: Pick<KeptApp, "id" | "collections" | "recordCount">,
+  ops: unknown,
+  by: KeptActor,
+  at: number,
+): Decision {
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_APP_OPS)
     return { refused: APP_WRITE_BAD };
   if (Buffer.byteLength(JSON.stringify(ops)) > MAX_APP_WRITE_BYTES)
@@ -678,7 +689,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
   "app.write"(state, command) {
     const app = state.app(command.payload.appId);
     if (app === undefined) return { refused: APP_GONE };
-    return write(state, app, command.payload.ops, personOf(state, command), command.at);
+    return writeRecords(state, app, command.payload.ops, personOf(state, command), command.at);
   },
 
   /** `{ botId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
@@ -688,7 +699,13 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const level = app && by ? state.appLevel(app, String(payload.botId)) : "none";
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
-    return write(state, app, payload.ops, { ...by, asked: payload.asked as string | null }, at);
+    return writeRecords(
+      state,
+      app,
+      payload.ops,
+      { ...by, asked: payload.asked as string | null },
+      at,
+    );
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */

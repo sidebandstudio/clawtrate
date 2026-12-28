@@ -40,7 +40,7 @@ Then make_app
 - icon: ${APP_ICONS.join(", ")}. tint: ${APP_TINTS.join(", ")}.
 - collections: ${SHAPE} Use required only where an entry means nothing without it.
 - sample: an object keyed by collection, each value an array of believable entries, including one long name. Include today when the app uses it. Only the check sees them.
-- check: use the app once, by the words on it. It has await fill("Weight", 190), await press("Log set"), await see("190") and await gone("190").
+- check: a JavaScript string, e.g. \`await fill("Exercise","Row"); await fill("Weight",190); await press("Log set"); wrote(); await see("Row 190");\`. wrote() requires a write. see and gone check page text, excluding fields.
 make_app checks and shares the app itself. Inspect the picture, fix issues with revise_app and say briefly what it does.`;
 
 export const REVISING =
