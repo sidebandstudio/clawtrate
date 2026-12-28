@@ -46,7 +46,7 @@ export function ordered(routines: Routine[]): Routine[] {
 
 /** The schedule as a row and the page say it, with its zone: "Weekdays at 8:00 AM, New York". */
 export function scheduleLine(
-  routine: Routine,
+  routine: Pick<Routine, "schedule">,
   /** On the engine, the machine the routine runs on. */
   on?: string,
 ): { text: string; written: boolean } {

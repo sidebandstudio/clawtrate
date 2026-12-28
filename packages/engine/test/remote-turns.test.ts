@@ -51,6 +51,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
+import { mayUseGoogle, shownModels } from "../src/agents/models.ts";
 import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
 import {
   MODEL_DESCRIPTION_MAX_CHARS,
@@ -4621,16 +4622,23 @@ describe("the home's remote adapter", () => {
         ...{ kind: "agents", agents: { opencode: CODEX_THERE }, signIns: { opencode: "ready" } },
         models: { opencode: models },
       });
-    const prices = () =>
-      hub.models("machine-1", "opencode")?.map(({ id, free }) => [id, free] as const);
+    /** Each model: whether it is shown with nothing said of its cost, and may read a Google account. */
+    const prices = () => {
+      const models = hub.models("machine-1", "opencode") ?? [];
+      return shownModels(models).map(
+        ({ id, note }) => [id, note === undefined, mayUseGoogle("opencode", id, models)] as const,
+      );
+    };
     says([{ id: "opencode/paid", free: false }]);
+    expect(prices()).toEqual([["opencode/paid", true, true]]);
+    // A bot there that may read a Google account goes on. Nobody is told that it still costs something.
     says([{ id: "opencode/paid" }, { id: "opencode/new" }]);
     expect(prices()).toEqual([
-      ["opencode/paid", false],
-      ["opencode/new", undefined],
+      ["opencode/paid", false, true],
+      ["opencode/new", false, false],
     ]);
     says([{ id: "opencode/paid", free: true }]);
-    expect(prices()).toEqual([["opencode/paid", true]]);
+    expect(prices()).toEqual([["opencode/paid", false, false]]);
   });
 
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */

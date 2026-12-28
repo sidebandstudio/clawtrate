@@ -24,7 +24,8 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OfferedFile } from "../offer.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { CanAsk, FilesRefused, MemoryScope } from "../wire/frames.ts";
+import type { CanAsk, ChatGoing, FilesRefused, MemoryScope } from "../wire/frames.ts";
+import type { ChatApproved } from "../turns/chat-note.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { HelpReach } from "./check-bot.ts";
 import type { RunChecks } from "./run-checks.ts";
@@ -105,6 +106,11 @@ export interface ToolContext {
   readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
+  /**
+   * What of its chat the call may send along: what would have gone as the card said it
+   * (`Tool.sends`). Absent for a call nobody was asked about.
+   */
+  readonly approvedChat?: ChatApproved;
   /** Runs a write of the bot's memory (`MemoryPlace.saving`); absent where none is told. */
   saving?(file: string, scope: MemoryScope, save: () => void): void;
   /** Removes the stored files no task holds. */
@@ -630,6 +636,14 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
     input: z.infer<z.ZodObject<Shape>>,
     context: ToolContext,
   ): Promise<readonly OutgoingFile[] | undefined>;
+  /**
+   * For a tool that messages another bot: what of its chat the call would send along now, for the
+   * card to say (`said`, undefined for none). `run` gets `approved` as `context.approvedChat`.
+   */
+  sends?(
+    input: z.infer<z.ZodObject<Shape>>,
+    context: ToolContext,
+  ): { said?: ChatGoing; approved: ChatApproved } | undefined;
   /**
    * Whether a call would find what an earlier attempt of its turn did already, and so do nothing
    * (`madeAlready`), or only show the person a card to make it from: nobody is asked about it, and it

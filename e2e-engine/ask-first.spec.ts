@@ -203,7 +203,9 @@ test("#4168: a bot's message to another waits for the person's yes on one card, 
     await page.getByTestId("composer-input").press("Enter");
     const approval = page.getByTestId("approval-card");
     await expect(approval).toContainText(CREW.prompt);
-    await approval.getByText("Show full request", { exact: true }).click();
+    // A message to another bot is on screen whole from the start: nothing to open first.
+    await expect(approval.locator(".request-full")).toHaveAttribute("open", "");
+    await expect(approval.locator(".request-inset code")).toBeVisible();
     await expect(approval.locator(".request-inset code")).toHaveText(
       CREW.message.replace("\u202E", "[U+202E]").replace("\u202C", "[U+202C]"),
     );
@@ -228,7 +230,11 @@ test("#4168: a bot's message to another waits for the person's yes on one card, 
     await page.getByTestId("composer-input").press("Enter");
     const second = page.locator('[data-testid="approval-card"][data-state="pending"]');
     await expect(second).toContainText(`Start a new task of its own: ${MOORINGS.title}`);
+    // That one goes to no other bot, so its card opens on a press.
+    await expect(second.locator(".request-full")).not.toHaveAttribute("open");
     await second.getByText("Show full request", { exact: true }).click();
+    await expect(second.locator(".request-full")).toHaveAttribute("open", "");
+    await expect(second.locator(".request-inset code")).toBeVisible();
     expect(await second.locator(".request-inset code").textContent()).toBe(
       `${MOORINGS.title}\n\n${MOORINGS.message}`,
     );

@@ -466,6 +466,16 @@ button.b-job-text {
   color: var(--text);
 }
 
+.b-free-choice {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.b-free-choice .b-hint {
+  color: var(--text);
+}
+
 .b-upload {
   display: flex;
   flex-wrap: wrap;

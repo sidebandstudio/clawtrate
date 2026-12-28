@@ -74,7 +74,7 @@ import {
   type HandTo,
 } from "./hand-to.ts";
 import { waitingComputer } from "./bots/works-on-words.ts";
-import { endWhy, moveWhy, onWhy, whyBack, type Why } from "./draft-why.ts";
+import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import {
@@ -458,12 +458,19 @@ export function followDraft(
 /** What Edit gives back of a waiting message. */
 type TakenBack = { text: string; attachments: AttachmentInfo[]; links?: string[] };
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
-export type KeptEdit = Pick<ReturnType<typeof keepSend>, "leaves" | "settled"> & { id: string };
+export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "gone" | "leaves" | "settled"> & {
+  id: string;
+  /** Asked for before under this id, and it isn't known yet what became of it. */
+  again: boolean;
+  /** Has it wait beside the box, taken back, until the box is free for it. False with none kept. */
+  beside: () => boolean;
+};
 
 /**
  * Keeps what Edit takes out of the chat `taskKey` until its draft has it (#5884), as a message on
  * its way is kept: with its answer lost, it is asked for and comes back as one does. Null away from
- * the engine. `queueFor`: the question it goes on waiting behind.
+ * the engine. `queueFor`: the question it goes on waiting behind. `how`: the id it was asked for
+ * under before, when it was written, and its place where the engine doesn't say (`KeptSend.left`).
  */
 export function keepEdit(
   scope: string | null | undefined,
@@ -471,24 +478,30 @@ export function keepEdit(
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
   queueFor: string | null = null,
+  how: { id?: string; at?: number; left?: number } = {},
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
   const { words, quotes } = recalled(back.text);
-  const id = randomId();
+  const { id = randomId(), at = Date.now(), left } = how;
+  const files = back.attachments.map((info) => ({
+    name: info.fileName,
+    mimeType: info.mimeType,
+    bytes: info.sizeBytes,
+    info,
+  }));
   const kept = keepSend(draftHome(`${scope}|${taskKey}`), {
-    ...{ id, at: Date.now(), edit: message.id, emptied: true, text: words, handTo: null },
+    ...{ id, at, edit: message.id, emptied: true, text: words, handTo: null },
     ...(queueFor !== null && { queueFor }),
+    ...(left !== undefined && { left }),
     chips: [],
     tasks: back.links ?? [],
-    files: back.attachments.map((info) => ({
-      name: info.fileName,
-      mimeType: info.mimeType,
-      bytes: info.sizeBytes,
-      info,
-    })),
+    files,
     quotes: heldAgain(quotes, message.quotes),
   });
-  return { id, leaves: kept.leaves, settled: kept.settled };
+  // With no room to say why it is back, it stays kept, and its chat asks for it.
+  const beside = () => kept.waits({ title: TAKEN_BACK, reason: null }, files) || kept.leaves();
+  const { gone, leaves, settled } = kept;
+  return { id, again: how.id !== undefined, kept: kept.kept, gone, beside, leaves, settled };
 }
 
 /**
@@ -595,6 +608,13 @@ export function missingFilesReason(
   return `${parts.join(" ")} Add ${them} again, or remove ${them} to send without ${them}.`;
 }
 
+/**
+ * The words of the draft `home` before dictated ones went over a selection in them, to be put back;
+ * null where nothing was replaced, or it holds a secret answer, which is never kept.
+ */
+const replacedIn = (home: string, draft: string, { start, end }: { start: number; end: number }) =>
+  start < end && secretAnswerTo(home) === null ? draft : null;
+
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList) => void;
 
@@ -689,6 +709,10 @@ export type Notice = {
   edits?: string;
   /** Said of words that are back in the box: kept with them (`draft-why.ts`). */
   back?: true;
+  /** Something to look at, where nothing went wrong. */
+  tone?: "warn";
+  /** The draft's words from before what is said of it: Restore original puts them back. */
+  original?: string;
 };
 
 // A pure module's, so the phone says it in the same words (`live.ts`).
@@ -774,9 +798,19 @@ function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string)
 
 /**
  * The grey detail at a "/" or "@" row's end: whose a row is, in words. On the engine, a bot's own
- * skill is "<Bot>'s own" and the agent's rows have none.
+ * skill is "<Bot>'s own" and the agent's rows have none. In a bot team's chat, a bot `outside` the
+ * team says so.
  */
-export function MenuRowTag({ row, bot }: { row: MenuRow; bot: string }) {
+export function MenuRowTag({
+  row,
+  bot,
+  outside = false,
+}: {
+  row: MenuRow;
+  bot: string;
+  outside?: boolean;
+}) {
+  if (outside) return <span className="composer-menu-tag">{TEAM_BOX_WORDS.outside}</span>;
   if (row.source === undefined) return <span className="composer-menu-tag">{TAG[row.kind]}</span>;
   if (row.source === "agent") return null;
   return (
@@ -936,8 +970,16 @@ export function Composer({
   away?: string | null;
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
-  /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
-  team?: { name: string; atWork: boolean; open?: OpenChatBox | null } | null;
+  /**
+   * The bot team whose chat this is, the bots on it now, and whether any of its bots is at work: Stop
+   * ends them all.
+   */
+  team?: {
+    name: string;
+    atWork: boolean;
+    members: readonly string[];
+    open?: OpenChatBox | null;
+  } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
@@ -1532,7 +1574,7 @@ export function Composer({
   );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
-    (send: KeptSend, became: Became) => {
+    (send: KeptSend, became: Became, behind: boolean) => {
       const home = draftHome(draftNow.current);
       // Ended before the box was emptied: its words are there still.
       const there =
@@ -1559,7 +1601,7 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && boxTaken(send.handTo, queuedOn)) return why;
+      if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
         if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
@@ -1672,6 +1714,7 @@ export function Composer({
       keptRecording = null;
     }
     return () => {
+      const unsure = dictation.provisional();
       const words = dictation.leave();
       const left = dictation.view();
       if (left.phase === "off" && left.kept)
@@ -1694,6 +1737,7 @@ export function Composer({
       const { answers } = at.current;
       writeWords(home, text, { answers, ...(answers === null && { mixed: true }) });
       draftWritten(home);
+      if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
   }, [dictation]);
   const listening = dictating.phase !== "off";
@@ -1720,8 +1764,13 @@ export function Composer({
   useLayoutEffect(() => {
     if (!dictation) return;
     const closed = () => {
+      const unsure = dictation.provisional();
       const words = dictation.leave();
-      if (words) putWords(words);
+      if (!words) return;
+      const home = draftHome(draftNow.current);
+      const draft = readDraft(home);
+      putWords(words);
+      if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, dictatedAt.current)));
     };
     const hidden = () => {
       if (document.visibilityState === "hidden") closed();
@@ -2868,7 +2917,7 @@ export function Composer({
     menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
       ? withThemeRow(menuRows.rows)
       : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
-        ? teamAtRows(menuRows.rows, openChat.botIds, bots, picker.query)
+        ? teamAtRows(menuRows.rows, openChat.botIds, team!.members, bots, picker.query)
         : menuRows?.rows;
   const matchedRows =
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
@@ -2936,6 +2985,14 @@ export function Composer({
       readMenu(trigger, query, true);
     }
   };
+  /** Whether a bot isn't on the team whose chat this is; never in any other chat. */
+  const outsideTeam = (botId: string | undefined) =>
+    team !== null && botId !== undefined && !team.members.includes(botId);
+  /** Where a message to the bot chosen with "@" goes, and that it isn't on the team. */
+  const goesToLine = ({ botId, name }: HandTo) => {
+    const line = openChat ? TEAM_BOX_WORDS.goesTo(name) : HAND_TO_WORDS.line(name, bot.name);
+    return outsideTeam(botId) ? `${TEAM_BOX_WORDS.outsideLine(name)} ${line}` : line;
+  };
   const choose = (row: MenuRow) => {
     if (!picker) return;
     // `/theme` is words in the box, not a chip: the description is typed after it.
@@ -2960,11 +3017,10 @@ export function Composer({
     if (picksBot && row.kind === "bot") {
       setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
       caretAt.current = picker.start;
-      setHandTo(row.botId === bot.id ? null : { ...row, botId: row.botId! });
+      const to = row.botId === bot.id ? null : { ...row, botId: row.botId! };
+      setHandTo(to);
       setPicker(null);
-      onAnnounce(
-        row.botId === bot.id ? TEAM_BOX_WORDS.answers(bot.name) : TEAM_BOX_WORDS.goesTo(row.name),
-      );
+      onAnnounce(to === null ? TEAM_BOX_WORDS.answers(bot.name) : goesToLine(to));
       focusRef.current?.focus();
       return;
     }
@@ -2978,7 +3034,7 @@ export function Composer({
       caretAt.current = 0;
       setHandTo(goesTo);
       setPicker(null);
-      onAnnounce(HAND_TO_WORDS.line(goesTo.name, bot.name));
+      onAnnounce(goesToLine(goesTo));
       focusRef.current?.focus();
       return;
     }
@@ -3588,11 +3644,7 @@ export function Composer({
         data-testid="hand-to"
       >
         <span className="shelf-text" role="status">
-          {handCarries
-            ? HAND_TO_WORDS.carriesOnly
-            : openChat
-              ? TEAM_BOX_WORDS.goesTo(handTo.name)
-              : HAND_TO_WORDS.line(handTo.name, bot.name)}
+          {handCarries ? HAND_TO_WORDS.carriesOnly : goesToLine(handTo)}
         </span>
         {/* In a team's open chat the bot's own chip is the way back. */}
         {!openChat && (
@@ -3683,7 +3735,7 @@ export function Composer({
     noticeRows.push(
       <div
         className="shelf-row"
-        data-tone="danger"
+        data-tone={notice.tone ?? "danger"}
         key={notice.id}
         role="alert"
         // A reason says what to do: it is read whole, on as many lines as that takes.
@@ -3702,6 +3754,24 @@ export function Composer({
             onClick={() => connected && notice.retry?.()}
           >
             Try again
+          </button>
+        )}
+        {notice.original !== undefined && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            // Dictate puts its words where the caret was in the draft as it is now.
+            {...(listening ? { "aria-disabled": true as const } : {})}
+            onClick={() =>
+              !listening &&
+              act(() => {
+                setText(notice.original!, { answers: null });
+                caretAt.current = notice.original!.length;
+              })
+            }
+          >
+            {DICTATION_WORDS.left.restore}
           </button>
         )}
         <button
@@ -3904,7 +3974,12 @@ export function Composer({
                       {row.description && (
                         <span className="composer-menu-description">{row.description}</span>
                       )}
-                      <MenuRowTag row={row} bot={bot.name} />
+                      <MenuRowTag
+                        row={row}
+                        bot={bot.name}
+                        // A Team chat's own rows say it in their description.
+                        outside={!picksBot && row.kind === "bot" && outsideTeam(row.botId)}
+                      />
                     </li>
                   ))}
                 </ul>

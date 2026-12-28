@@ -158,6 +158,24 @@ it("#3617: each person's app is told what of the engine is not theirs to change,
   }
 });
 
+it("#6461: only a team Owner may make the computer ask about free models again", async () => {
+  const { peers, team } = await people();
+  team();
+  const set = (who: string, payload: Record<string, boolean>) =>
+    request(peers[who]!, "command", "settings.set", payload);
+  const owners = ["owner", "marked", "second"];
+  expect(await set("owner", { freeModels: true })).toMatchObject({ ok: true });
+  for (const who of Object.keys(peers).filter((each) => !owners.includes(each))) {
+    const result = await set(who, { resetFreeModels: true });
+    expect(result.ok, who).toBe(false);
+    expect(String(result.reason), who).toMatch(NOT_THEIRS);
+  }
+  for (const who of owners) {
+    expect(await set(who, { resetFreeModels: true }), who).toMatchObject({ ok: true });
+    expect(await set("owner", { freeModels: true })).toMatchObject({ ok: true });
+  }
+});
+
 it("#5467: with a team, OpenCode's free models are an Owner's to choose: the engine refuses everyone else, whose app is told so", async () => {
   const { peers, team, told } = await people();
   team();

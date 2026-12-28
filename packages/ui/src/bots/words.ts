@@ -497,7 +497,33 @@ export function firstModel(
 /** Time before an interrupted first setup offers a retry. */
 export const FIRST_BOT_RECONNECT_WAIT_MS = 45_000;
 
-/** A shared, signed-in account and a model the gateway offers for its provider. */
+/**
+ * The model a first bot starts on in OpenCode with nobody choosing one: the one OpenCode itself
+ * names as its default, where that is known to be paid for, or a free one once the person said yes
+ * to those and it lists no other. Null leaves it to the person. Nothing is taken from the order of
+ * the list, or from a price that OpenCode didn't say.
+ */
+function openCodeStart(account: GatewayAccount, rows: CatalogModel[], pick: CatalogModel) {
+  const saidYes =
+    account.freeModels === "chosen" && rows.every((row) => row === pick || row.note !== undefined);
+  const known = pick.note === undefined || saidYes;
+  return pick.today !== undefined && known ? (pick.startingModelId ?? null) : null;
+}
+
+/**
+ * Who a first bot's messages go to on the OpenCode model `row`, and what that costs. Null for one
+ * whose `note`, shown under the menu, says so.
+ */
+export function openCodeGoesTo(row: CatalogModel): string | null {
+  if (row.note !== undefined) return null;
+  const to = row.id.slice(0, row.id.indexOf("/"));
+  return `Messages go to ${to === "opencode" ? "OpenCode" : to}. Its plan or usage rates apply.`;
+}
+
+/**
+ * A shared, signed-in account and a model the gateway offers for its provider. `model` is null
+ * where the person has to choose it: on OpenCode, whose own default isn't always theirs.
+ */
 export function firstBotModel(accounts: AccountsState, signedIn: string | null) {
   const named = signedIn ?? defaultAccount(accounts);
   const eligible = accounts.accounts.filter(
@@ -515,10 +541,15 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   );
   const withModel = (account: GatewayAccount | undefined) => {
     if (!account) return null;
-    const model = accounts.firstBotModels
+    const offered = withModelsOf(accounts, account.id);
+    const starts = accounts.firstBotModels
       ? (accounts.firstBotModels.find((row) => row.provider === account.provider)?.model ?? null)
-      : firstModel(withModelsOf(accounts, account.id), account.provider, true);
-    return model ? { account, model } : null;
+      : firstModel(offered, account.provider, true);
+    const rows = modelsOf(offered, account.provider);
+    const pick = rows.find((row) => row.id === DEFAULT_MODEL);
+    if (account.provider === "opencode" && pick)
+      return { account, model: openCodeStart(account, rows, pick) };
+    return starts ? { account, model: starts } : null;
   };
   const preferred = withModel(eligible.find((account) => account.id === named));
   if (preferred || signedIn) return preferred;

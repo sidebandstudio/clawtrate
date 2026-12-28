@@ -27,8 +27,9 @@ import {
   shortOf,
   TASK_WORDS,
   type Job,
+  type Missing,
 } from "../src/connections/task-words.ts";
-import { ACCESS_WORDS } from "../src/connections/words.ts";
+import { ABILITY_WORDS, ACCESS_WORDS } from "../src/connections/words.ts";
 import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -66,8 +67,8 @@ const holding = (
 ): Partial<GoogleAccount> => ({
   bots: [{ botId: "pip", allowed, renew: [], stored: true, ...more }],
 });
-const names = (of: GoogleAccount, job: Job, offer?: GoogleOffer) =>
-  missingFor(of, PIP, job, offer).map(({ ability }) => ability);
+const names = (of: GoogleAccount, job: Job, offer?: GoogleOffer, reads = false) =>
+  missingFor(of, PIP, job, offer, reads).map(({ ability }) => ability);
 
 it("#5881: Set up a task prefers the chosen bot or the first whose model can use Google", () => {
   const held = { ...OTTO, google: { choice: "Turn off Otto's Google access first." } };
@@ -80,11 +81,11 @@ it("#5881: Set up a task prefers the chosen bot or the first whose model can use
 });
 
 it.each([
-  ["calendar", "Calendar"],
-  ["draft", "Gmail"],
+  ["calendar", "read Calendar"],
+  ["draft", "use Gmail"],
 ] as const)(
   "#5881: Set up a task names the bot and keeps blocked %s changes off through review",
-  async (job, service) => {
+  async (job, use) => {
     const onAllow = vi.fn(async () => null);
     const onView = vi.fn();
     const draw = (bot: Bot, desk = account("desk")) =>
@@ -113,7 +114,7 @@ it.each([
       tree.root.findAll((node) => node.type === "button" && textOf(node) === name)[0]!;
     const press = (node: Instance) => act(() => (node.props.onClick as () => void)());
     const warnings = () => tree.root.findAllByProps({ role: "alert" }).map(textOf);
-    const warning = `Otto can't read ${service} on this model. Choose another bot.`;
+    const warning = `Otto can't ${use} on this model. Choose another bot.`;
 
     await press(tree.root.findAllByProps({ "data-page": `task-${job}` })[0]!);
     expect(botField().props.value).toBe("pip");
@@ -140,7 +141,7 @@ it.each([
       await press(button("Add permission"));
       expect(tree.root.findAll((node) => node.type === "dialog")).toHaveLength(1);
     }
-    const desk = account("desk", holding(["calendar-read", "read", "draft"], { botId: "otto" }));
+    const desk = account("desk", holding(["calendar-read", "draft"], { botId: "otto" }));
     await act(() => tree.update(draw(blocked(OTTO), desk)));
     await press(button("Back"));
     await press(button("Review access"));
@@ -149,6 +150,189 @@ it.each([
     await act(() => tree.unmount());
   },
 );
+
+/** "Prepare email drafts" open on its bot and account, `desk` being the one account. */
+async function drafting(desk: GoogleAccount, offer = OFFER) {
+  const onAllow = vi.fn(async (..._sent: unknown[]) => null);
+  const draw = (accounts: GoogleAccount[], bots = [PIP, OTTO]) =>
+    createElement(SetUpTaskDialog, {
+      ...{ accounts, bots, first: "pip", offer, reviewed: 7, busy: false, onAllow },
+      stamp: { gatewayId: "engine", target: 1, hello: 1 },
+      ...{ onView: vi.fn(), onGone: vi.fn(), onClose: vi.fn() },
+    });
+  let tree!: ReturnType<typeof create>;
+  await act(() => {
+    tree = create(draw([desk]));
+  });
+  const find = (props: Record<string, unknown>) =>
+    tree.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        Object.entries(props).every(([key, value]) => node.props[key] === value),
+    );
+  const pressed = (node: Instance | undefined) => act(() => (node!.props.onClick as () => void)());
+  const press = (name: string) =>
+    pressed(find({ type: "button" }).find((node) => textOf(node) === name));
+  await pressed(find({ "data-page": "task-draft" })[0]);
+  /** All the card says, as drawn: each element's own words, in order. */
+  const words = () =>
+    find({ className: "cx-task" })[0]!
+      .findAll((node) => typeof node.type === "string")
+      .flatMap(({ props }) => [props.children].flat())
+      .filter((each) => typeof each === "string")
+      .join("");
+  return {
+    onAllow,
+    press,
+    update: (accounts: GoogleAccount[], bots?: Bot[]) =>
+      act(() => tree.update(draw(accounts, bots))),
+    choose: (label: "Bot" | "Account", id: string) =>
+      act(() =>
+        (
+          tree.root.findAll((node) => node.props.label === label && !!node.props.onChoose)[0]!.props
+            .onChoose as (id: string) => void
+        )(id),
+      ),
+    /** The switch for reading; none where it isn't a choice. */
+    reads: () => find({ role: "switch", "data-testid": "task-reads" })[0],
+    flip: () => pressed(find({ role: "switch", "data-testid": "task-reads" })[0]),
+    words,
+    /** The access the review lists. */
+    listed: () =>
+      (["read", "draft", "calendar-read"] as const).filter((ability) =>
+        words().includes(ABILITY_WORDS[ability].line),
+      ),
+    asked: () =>
+      onAllow.mock.calls.map(([, bot, , , missing]) => [
+        (bot as Bot).id,
+        (missing as Missing[]).map(({ ability }) => ability),
+      ]),
+    end: () => act(() => tree.unmount()),
+  };
+}
+
+describe("Prepare email drafts", () => {
+  it("#6667: gives drafts alone unless reading mail is turned on too, and says what reading is for", async () => {
+    const card = await drafting(account("desk"));
+    expect(card.reads()!.props["aria-checked"]).toBe(false);
+    expect(card.words()).toContain("Read GmailOptional, so it can answer a message.");
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["draft"]);
+    expect(card.words()).toContain("Sending permissions won't change.");
+    expect(card.onAllow).not.toHaveBeenCalled();
+    await card.press("Allow access");
+    expect(card.asked()).toEqual([["pip", ["draft"]]]);
+    await card.end();
+  });
+
+  it("#6667: with reading turned on, the review lists both before either is given", async () => {
+    const card = await drafting(account("desk"));
+    await card.flip();
+    expect(card.reads()!.props["aria-checked"]).toBe(true);
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["read", "draft"]);
+    // Changed back on the step before, and the review follows it.
+    await card.press("Back");
+    await card.flip();
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["draft"]);
+    await card.press("Back");
+    await card.flip();
+    await card.press("Review access");
+    await card.press("Allow access");
+    expect(card.asked()).toEqual([["pip", ["read", "draft"]]]);
+    await card.end();
+  });
+
+  it("#6667: with drafts already on nothing is missing, and reading is added only when chosen", async () => {
+    const card = await drafting(account("desk", holding(["draft"])));
+    await card.press("Review access");
+    expect(card.words()).toContain("Everything Pip needs is already on.");
+    expect(card.listed()).toEqual([]);
+    await card.press("Back");
+    await card.flip();
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["read"]);
+    await card.press("Allow access");
+    expect(card.asked()).toEqual([["pip", ["read"]]]);
+    await card.end();
+  });
+
+  it("#6667: reading a bot has already is said and kept, and is no choice here", async () => {
+    const card = await drafting(account("desk", holding(["read"])));
+    expect(card.reads()).toBeUndefined();
+    expect(card.words()).toContain("Read GmailOptional, so it can answer a message.Already on");
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["draft"]);
+    await card.press("Allow access");
+    expect(card.asked()).toEqual([["pip", ["draft"]]]);
+    await card.end();
+  });
+
+  it("#6667: reading chosen for one bot or account isn't chosen for another", async () => {
+    const [desk, shop] = [account("desk"), account("shop")];
+    const card = await drafting(desk);
+    await card.update([desk, shop]);
+    await card.flip();
+    await card.choose("Bot", "otto");
+    expect(card.reads()!.props["aria-checked"]).toBe(false);
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["draft"]);
+    await card.press("Back");
+    await card.flip();
+    await card.choose("Account", "shop");
+    expect(card.reads()!.props["aria-checked"]).toBe(false);
+    // Nor for the account that takes the place of the one it was chosen on.
+    await card.flip();
+    await card.update([desk]);
+    expect(card.reads()!.props["aria-checked"]).toBe(false);
+    await card.end();
+  });
+
+  it("#6667: drafts can be set up where the sign-in can't read mail, and reading is offered only where it can be added", async () => {
+    const drafts = account("desk", { offered: ["draft"] });
+    const card = await drafting(drafts);
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["draft"]);
+    await card.press("Back");
+    await card.flip();
+    await card.press("Review access");
+    // Added at Google first, and nothing is given before that.
+    expect(card.words()).toContain(`Read Gmail${ACCESS_WORDS.notHeld}`);
+    expect(card.words()).not.toContain("Allow access");
+    await card.end();
+
+    // It holds the calendar too, which this build can't ask for, so mail can't be asked for again.
+    const stuck = await drafting(account("desk", { offered: ["draft", "calendar-read"] }), {
+      groups: ["mail"],
+      disconnect: true,
+    });
+    expect(stuck.reads()).toBeUndefined();
+    expect(stuck.words()).not.toContain("Read Gmail");
+    await stuck.press("Review access");
+    expect(stuck.listed()).toEqual(["draft"]);
+    await stuck.end();
+  });
+
+  it("#6667: on a model that can't use Google, reading can't be turned on", async () => {
+    const card = await drafting(account("desk"));
+    await card.update([account("desk")], [blocked(PIP), blocked(OTTO)]);
+    expect(card.reads()!.props.disabled).toBe(true);
+    await card.end();
+  });
+
+  it("#6667: once the chosen bot is gone, reading chosen for it is off and can't be turned on until another bot is chosen", async () => {
+    const card = await drafting(account("desk"));
+    await card.flip();
+    await card.update([account("desk")], [OTTO]);
+    expect(card.reads()!.props).toMatchObject({ "aria-checked": false, disabled: true });
+    await card.choose("Bot", "otto");
+    expect(card.reads()!.props).toMatchObject({ "aria-checked": false, disabled: false });
+    await card.press("Review access");
+    expect(card.listed()).toEqual(["draft"]);
+    await card.end();
+  });
+});
 
 it.each([
   ["labels", "Invoices", "Travel", "Reed · Invoices", "Reed · Travel"],
@@ -411,18 +595,20 @@ describe("Set up a task: the bot chosen goes", () => {
 
 describe("Set up a task: what is missing", () => {
   it("#4249: only what the job needs and the bot doesn't have on that account is missing", () => {
-    expect(names(account("desk"), "draft")).toEqual(["read", "draft"]);
+    expect(names(account("desk"), "draft")).toEqual(["draft"]);
+    expect(names(account("desk"), "draft", OFFER, true)).toEqual(["read", "draft"]);
     expect(names(account("desk"), "calendar")).toEqual(["calendar-read"]);
     expect(names(account("desk", holding(["read"])), "draft")).toEqual(["draft"]);
     expect(names(account("desk", holding(["read", "draft"])), "draft")).toEqual([]);
     // Another account's access, or another bot's, is not this one's.
-    expect(names(account("club"), "draft")).toEqual(["read", "draft"]);
+    expect(names(account("club"), "draft", OFFER, true)).toEqual(["read", "draft"]);
     expect(
       missingFor(
         account("desk", holding(["read", "draft"])),
         { id: "otto", name: "Otto" },
         "draft",
         OFFER,
+        true,
       ),
     ).toHaveLength(2);
   });
@@ -433,7 +619,7 @@ describe("Set up a task: what is missing", () => {
       { ability: "draft", line: ACCESS_WORDS.renew("Pip"), renew: true, add: null },
     ]);
     const reads = account("desk", holding(["draft"], { renew: ["read"] }));
-    expect(missingFor(reads, PIP, "draft", OFFER)).toEqual([
+    expect(missingFor(reads, PIP, "draft", OFFER, true)).toEqual([
       { ability: "read", line: ACCESS_WORDS.renewRead("Pip"), renew: true, add: null },
     ]);
   });
@@ -449,14 +635,16 @@ describe("Set up a task: what is missing", () => {
 
   it("#4249: sending on Ask or turned off neither counts nor is listed", () => {
     for (const send of ["ask", "stale"] as const) {
-      expect(names(account("desk", holding(["read", "draft"], { send })), "draft")).toEqual([]);
-      expect(names(account("desk", holding([], { send })), "draft")).toEqual(["read", "draft"]);
+      const missing = (allowed: GoogleAbility[]) =>
+        names(account("desk", holding(allowed, { send })), "draft", OFFER, true);
+      expect(missing(["read", "draft"])).toEqual([]);
+      expect(missing([])).toEqual(["read", "draft"]);
     }
   });
 
   it("#4249: a permission the sign-in doesn't hold is added first, where that is offered", () => {
     const calendar = account("club", { offered: ["calendar-read"] });
-    expect(missingFor(calendar, PIP, "draft", OFFER)).toEqual([
+    expect(missingFor(calendar, PIP, "draft", OFFER, true)).toEqual([
       { ability: "read", line: ACCESS_WORDS.notHeld, renew: false, add: "mail" },
       { ability: "draft", line: ACCESS_WORDS.notHeld, renew: false, add: "mail" },
     ]);
@@ -464,7 +652,7 @@ describe("Set up a task: what is missing", () => {
       offered: ["read", "calendar-read"],
       scopeLoss: [{ ability: "draft", reason: "removed" }],
     });
-    expect(missingFor(lost, PIP, "draft", OFFER)).toMatchObject([
+    expect(missingFor(lost, PIP, "draft", OFFER, true)).toMatchObject([
       { ability: "read", add: null },
       { ability: "draft", line: ACCESS_WORDS.notHeld, add: "mail" },
     ]);
@@ -554,7 +742,7 @@ describe("Set up a task: what is said when it didn't all go through", () => {
 
   it("#4249: a row that comes to the list is a new one, and a row that goes is not", () => {
     const short = (allowed: GoogleAbility[]) =>
-      shortOf(missingFor(account("desk", holding(allowed)), PIP, "draft", OFFER));
+      shortOf(missingFor(account("desk", holding(allowed)), PIP, "draft", OFFER, true));
     expect(rowAdded(short(["read"]), short([]))).toBe(true);
     expect(rowAdded(short(["read", "draft"]), short(["draft"]))).toBe(true);
     expect(rowAdded(short([]), short(["read"]))).toBe(false);
@@ -570,6 +758,7 @@ function bridgeOn(
     at: number,
   ) => GoogleAccount | null,
   after: Bot = PIP,
+  reads = true,
 ) {
   let state: ClawtrateState = {
     ...initialState,
@@ -606,9 +795,10 @@ function bridgeOn(
   const press = () =>
     turnOn(bridge, {
       job: "draft",
+      reads,
       accountId: "desk",
       bot: PIP,
-      missing: missingFor(start, PIP, "draft", OFFER),
+      missing: missingFor(start, PIP, "draft", OFFER, reads),
       seen: 7,
       stamp: { gatewayId: "engine", target: 1, hello: 1 },
     });
@@ -639,6 +829,17 @@ describe("Set up a task: turning it on", () => {
       [["draft"], "allow", 17],
     ]);
     expect(listeners.size).toBe(0);
+  });
+
+  it("#6667: drafts alone are one command, for Save drafts and nothing else", async () => {
+    const { sent, press } = bridgeOn(
+      account("desk"),
+      () => account("desk", holding(["draft"])),
+      PIP,
+      false,
+    );
+    expect(await press()).toBeNull();
+    expect(sent.map(({ abilities, mode }) => [abilities, mode])).toEqual([[["draft"], "allow"]]);
   });
 
   it("#4249: a refusal ends it there, in the refusal's own words", async () => {

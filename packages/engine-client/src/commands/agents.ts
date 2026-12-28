@@ -15,7 +15,7 @@ import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { ACCOUNT_GONE, heldToHello } from "./bots.ts";
+import { ACCOUNT_GONE, heldTo, heldToHello } from "./bots.ts";
 
 /**
  * Whose sign-in a command is of: the agent's own, or the named subscription its account names, by
@@ -115,9 +115,17 @@ export const AGENT_COMMANDS = {
     return (await client.call("agent.update", { agent })) as AgentInstallEnd;
   },
   // Then its list as it is now: one read right after an install can still have models that are gone.
-  async useFreeModels(_command, { client }) {
+  async useFreeModels({ stamp }, { client }) {
+    if (stamp) heldTo(client, stamp);
     await client.command("settings.set", { freeModels: true });
     await client.call("agents.look", { fresh: true });
+  },
+  async resetFreeModels({ stamp }, { client }) {
+    heldTo(client, stamp);
+    if (client.state.freeModelChoice === "legacy")
+      throw new Error("Update Clawtrate on the bot's computer to change this choice.");
+    if (client.state.freeModelChoice === "chosen")
+      await client.command("settings.set", { resetFreeModels: true });
   },
   // Away, for a person at another computer: what the answer holds goes to the screen alone.
   async signInAgent({ agent, away, profileId, account, ref }, { client, signal }) {

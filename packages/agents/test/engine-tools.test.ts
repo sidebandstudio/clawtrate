@@ -368,6 +368,20 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#6674: a message to a bot says each thing that goes with it: its files, and how much of the chat", () => {
+    const input = { bot: "Ada", message: "Look" };
+    const words = (files: string[], chat?: "whole" | "part") =>
+      engineToolPrompt("message_bot", { ...input, files }, { ...(chat && { chat }) });
+    expect(words([])).toBe('Message "Ada": Look');
+    expect(words([], "whole")).toBe('Message "Ada" with the conversation so far: Look');
+    expect(words(["a.csv"], "whole")).toBe(
+      'Message "Ada" with 1 file and the conversation so far: Look',
+    );
+    expect(words(["a.csv", "b.csv"], "part")).toBe(
+      'Message "Ada" with 2 files and part of the conversation so far: Look',
+    );
+  });
+
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");

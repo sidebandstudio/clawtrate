@@ -3782,8 +3782,24 @@ if (process.argv[2] === "serve") {
     ).toEqual([
       'Ada scheduled the routine "Look at the build.", once: "Look at the build." Its first run is 1970-01-01 01:00 (UTC).',
       'Ada scheduled the routine "Inbox", every 30 minutes, each run in a new task: "Check the inbox." Its first run is 1970-01-01 00:30 (UTC).',
-      'Ada scheduled the routine "Brief", on the cron schedule 0 8 * * 1-5: "Morning brief." Its first run is 1970-01-01 08:00 (Europe/Berlin).',
+      'Ada scheduled the routine "Brief", weekdays at 8:00 AM Berlin: "Morning brief." Its first run is 1970-01-01 08:00 (Europe/Berlin).',
     ]);
+    // #6711: each line keeps which routine it is of, and what was saved, apart from its words.
+    const lines = e.record.snapshot(taskId).messages.filter(({ role }) => role === "system");
+    expect(lines.map(({ routineMade }) => routineMade)).toMatchObject(
+      [once, every, cron].map(({ checkIn }) => ({
+        ...{ checkInId: checkIn!.id, name: checkIn!.name, schedule: checkIn!.schedule },
+        ...{ text: checkIn!.text, firstRunAt: checkIn!.nextRunAt },
+      })),
+    );
+    expect(lines.map(({ routineMade }) => routineMade?.newTask)).toEqual([
+      undefined,
+      true,
+      undefined,
+    ]);
+    expect(lines.every(({ missedRun, line }) => missedRun === undefined && line === null)).toBe(
+      true,
+    );
     expect(e.record.view((state) => state.botMadeCheckIns("bo"))).toBe(0);
   });
 

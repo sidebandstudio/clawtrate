@@ -7,6 +7,7 @@ import type {
   MemoryEntry,
   MemoryItems,
   MemoryItemSource,
+  RememberedEntry,
   TurnContext,
 } from "@clawtrate/core";
 import { sha256Hex, toBase64, utf8Bytes } from "@clawtrate/core";
@@ -150,6 +151,8 @@ export function turnContext(name: string, unnamed = false): TurnContext {
   };
 }
 
+const DISK = "Keep the media box disk under 80% full.";
+
 type Kept = MemoryEntry & {
   /** Null for the profile, which every bot that uses it shares. */ botId: string | null;
   /** The item as its file holds it, where that says more than its text. */
@@ -196,7 +199,9 @@ export function memoryItemCommands(now: number) {
       botId: "otto",
       scope: "bot",
       file: "MEMORY.md",
-      text: "Keep the media box disk under 80% full.",
+      text: DISK,
+      // Of the call of `remember` it was saved by: its turn and its work item.
+      entryId: "turn-1/new",
       held: "Keep the [media box](https://example.com/media-box) disk under `80%` full.",
       source: { by: "bot", botId: "otto", taskId: "agent:otto:disk-space", turnId: null },
       updatedAt: ago(4),
@@ -235,13 +240,14 @@ export function memoryItemCommands(now: number) {
           | "editMemoryItemSource"
           | "removeMemoryItem"
           | "putMemoryItemBack"
+          | "readRememberedEntry"
           | "addMemoryItem"
           | "listProfileItems"
           | "changeProfileItem"
           | "addProfileItem";
       }
     >,
-  ): Promise<MemoryItems | MemoryItemSource | MemoryCut | void> => {
+  ): Promise<MemoryItems | MemoryItemSource | MemoryCut | RememberedEntry | void> => {
     // The profile alone is read and changed as a bot with nothing of its own would.
     if (command.type === "listProfileItems") return apply({ type: "listMemoryItems", botId: "" });
     if (command.type === "changeProfileItem")
@@ -251,6 +257,12 @@ export function memoryItemCommands(now: number) {
     const botId = command.botId ?? "";
     if (command.type === "listMemoryItems")
       return { items: items.filter(mine(botId)).map(shown), unread: [] };
+    if (command.type === "readRememberedEntry") {
+      const saved = items.find((each) => each.entryId === `${command.turnId}/${command.itemId}`);
+      return saved
+        ? { state: "here", entry: shown(saved), ...(saved.text !== DISK && { changed: true }) }
+        : { state: "gone" };
+    }
     if (command.type === "addMemoryItem") {
       const { scope, taskId, from, typed } = command;
       const at = scope === "personal" ? null : botId;

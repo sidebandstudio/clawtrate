@@ -359,7 +359,10 @@ it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps 
         loadedAt: 1,
       },
       team: chat
-        ? { name: chosen.name, atWork: false, open: { botIds: chat.botIds, empty: true } }
+        ? {
+            ...{ name: chosen.name, atWork: false, members: chat.botIds },
+            open: { botIds: chat.botIds, empty: true },
+          }
         : null,
       connected: true,
       notesHost: {} as HTMLElement,

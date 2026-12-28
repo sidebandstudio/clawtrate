@@ -50,6 +50,24 @@ it("#4124: what was typed for a new bot is there after a restart, once, until th
   expect((await start(load)).takeTyped("e1")).toBeNull();
 });
 
+it("#6461: first setup keeps a model on its own engine without saving consent or losing a later choice", async () => {
+  const load = () => import("../src/bots/first-request.ts");
+  const draft = { name: "Juniper", firstOpenCodeModel: "opencode/demo-free" };
+  const at = await start(load);
+  at.keepTyped({ ...draft, freeModelChoice: "chosen" }, "e1");
+  at.typedMade({ ...draft, firstOpenCodeModel: "opencode/other-free" }, "e1");
+  const next = await start(load);
+  expect(next.takeTyped("e2")).toBeNull();
+  expect(next.takeTyped("e1")).toEqual({
+    name: "",
+    job: "",
+    request: "",
+    firstOpenCodeModel: draft.firstOpenCodeModel,
+  });
+  next.typedMade(draft, "e1");
+  expect(storage.size).toBe(0);
+});
+
 it("#6564: a choice to be asked first comes back after a restart with the words typed for that bot", async () => {
   const load = () => import("../src/bots/first-request.ts");
   const at = await start(load);

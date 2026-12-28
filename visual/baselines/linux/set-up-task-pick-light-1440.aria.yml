@@ -48,6 +48,8 @@
     - 'button "Bot: Otto"': Otto
     - text: Account
     - 'button "Account: desk@example.com"': desk@example.com
+    - text: Read Gmail Optional, so it can answer a message.
+    - switch "Read Gmail"
     - paragraph: This only adds missing permissions. You can review and adjust them individually.
     - button "Back"
     - button "Review access"

@@ -1267,7 +1267,10 @@ function TaskLevel({
             <FileIcon />
           </span>
           <h3>No files yet</h3>
-          <p>Files {bot} reads or writes in this task appear here.</p>
+          <p>
+            Files {bot} sends in chat, and files recorded as changed in this task, appear here. A
+            file it only reads, or uses in a command, may not be listed.
+          </p>
         </div>
       ) : (
         <div
