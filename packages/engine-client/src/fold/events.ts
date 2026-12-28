@@ -308,7 +308,7 @@ function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId
   const messages = change(
     record.messages,
     (message) => message.id === messageId && (forwarded || message.status === "steered"),
-    ({ callsBefore: _, handed: _handed, ...message }) => ({
+    ({ callsBefore: _, handed: _handed, handedAt: _at, toldAt: _told, ...message }) => ({
       ...message,
       status: "sent",
       turnId: null,
@@ -1005,11 +1005,12 @@ export const PROJECT: Record<string, Projector> = {
       messages: change(
         placed(record.messages, messageId, payload.ordinal),
         (message) => message.id === messageId,
-        (message) => ({
+        ({ handedAt: _, ...message }) => ({
           ...message,
           status: "steered",
           turnId: text(payload, "turnId"),
           handed: false,
+          toldAt: event.occurredAt,
           ...callsBeforeOf(payload.callsBefore),
         }),
       ),
@@ -1021,7 +1022,7 @@ export const PROJECT: Record<string, Projector> = {
     const messages = change(
       record.messages,
       (message) => message.id === messageId && message.status === "steered" && !message.handed,
-      (message) => ({ ...message, handed: true }),
+      ({ toldAt: _, ...message }) => ({ ...message, handed: true, handedAt: event.occurredAt }),
     );
     return messages === record.messages ? record : { ...record, messages };
   },

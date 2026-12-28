@@ -343,6 +343,7 @@ const toMessage = (
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
   ...(row.status === "steered" ? { handed: row.handed_at != null } : {}),
+  ...(row.status === "steered" && row.handed_at != null && { handedAt: Number(row.handed_at) }),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: handedFile(row.file_json),

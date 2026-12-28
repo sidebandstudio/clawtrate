@@ -19,7 +19,11 @@ import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
 export { keptCalls };
 
 /** When hiding a credential changed the text, offsets match only up to the first change. */
-export type ShownMessage = Message & { unchangedUpTo?: number };
+export type ShownMessage = Message & {
+  unchangedUpTo?: number;
+  /** When a waiting message was told to the running turn, as this client heard, until it is given. */
+  toldAt?: number;
+};
 
 type Skipped = { below: string; from?: string; tooLarge?: true };
 
