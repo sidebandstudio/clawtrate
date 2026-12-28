@@ -1,6 +1,7 @@
 // The destination is a task key, never a title. A team's current roster can differ from
 // the bots in this particular chat, even when the two chats have the same name.
 import type { Bot, ClawtrateState, Routine, Task } from "@clawtrate/core";
+import { useState } from "react";
 import { asksFirstNow, neverAsksNow } from "../bots/decides-itself.ts";
 import { messagingRule } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
@@ -54,7 +55,8 @@ export function RoutineSummary({
   openTask?: ((botId: string, key: string) => void) | undefined;
 }) {
   const held = routine && (routine.unconfirmedTeam || teamHold(routine)) ? routine : null;
-  const { check } = useTeamCheck(state, held, Date.now());
+  const [openedAt] = useState(() => Date.now());
+  const { check } = useTeamCheck(state, held, openedAt);
   const task = state.tasksByBot[bot.id]?.find(({ key }) => key === taskKey);
   const team = task && teamPlace(state, task);
   const place = task && (team ?? `“${railTaskTitle(task)}” under ${bot.name}`);
