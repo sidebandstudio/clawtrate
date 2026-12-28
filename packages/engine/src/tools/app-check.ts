@@ -3,7 +3,8 @@
 // at once. Nothing it does touches the app's records: it runs on `sample`, in the browser's memory.
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fitting, whole } from "../apps/shape.ts";
+import { writeRecords } from "../apps/apps.ts";
+import { filled, fitting, whole } from "../apps/shape.ts";
 import type { AppCollection, AppValues } from "../wire/frames.ts";
 import { inTab, pageBrowser, previewsRunning } from "./page-preview.ts";
 import { runtime } from "./page.ts";
@@ -47,7 +48,14 @@ interface Said {
   errors: string[];
   logs: string[];
   found: Found[];
-  writes: { op: string; collection?: string; values?: AppValues; set?: AppValues }[];
+  writes: {
+    op: string;
+    collection: string;
+    before?: AppValues;
+    count: number;
+    values?: AppValues;
+    set?: AppValues;
+  }[];
 }
 
 /** The sample's entries as the app's page is given them, or the first that its fields refuse. */
@@ -92,14 +100,31 @@ function problemsOf(found: readonly Found[]): string[] {
 }
 
 /** What the app's own fields would refuse of what `check` wrote, which the records themselves would. */
-function refusedWrites(collections: readonly AppCollection[], writes: Said["writes"]): string[] {
-  return writes.flatMap(({ op, collection: key, values, set }) => {
-    if (op === "remove") return [];
-    const collection = collections.find((each) => each.key === key);
-    if (collection === undefined) return [`The app writes to ${key}, a collection it hasn't got.`];
-    const fits = fitting(collection, values ?? set);
-    const made = "refused" in fits || op === "update" ? fits : whole(collection, fits.values);
-    return "refused" in made ? [`Its ${op} to ${key} would be refused: ${made.refused}`] : [];
+function refusedWrites(collections: AppCollection[], writes: Said["writes"]): string[] {
+  return writes.flatMap(({ op, collection, before, count, values, set }) => {
+    const id = "sample";
+    const shape = collections.find((each) => each.key === collection);
+    const was = before && shape && filled(shape, before);
+    const record = before && {
+      id,
+      collection,
+      values: before,
+      revision: 1,
+      createdAt: 0,
+      updatedAt: 0,
+      createdBy: {},
+      updatedBy: {},
+    };
+    const result = writeRecords(
+      { appRecord: () => record, removedRecord: () => false },
+      { id, collections, recordCount: count },
+      [{ op, id, collection, values, set, was, revision: 1 }],
+      {},
+      0,
+    );
+    return "refused" in result
+      ? [`Its ${op} to ${collection ?? "a missing entry"} would be refused: ${result.refused}`]
+      : [];
   });
 }
 

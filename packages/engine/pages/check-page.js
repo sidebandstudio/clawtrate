@@ -40,11 +40,12 @@ const fill = async (name, value) => {
   for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   await after();
 };
-const shows = (text) =>
-  lower(document.body.textContent).includes(lower(text)) ||
-  Array.from(document.querySelectorAll("input,textarea")).some((el) =>
-    lower(el.value).includes(lower(text)),
-  );
+const wrote = () => console.log("app-check-wrote");
+const shows = (text) => {
+  const body = document.body.cloneNode(true);
+  for (const el of body.querySelectorAll("input,textarea,select,script,style")) el.remove();
+  return lower(body.textContent).includes(lower(text));
+};
 const see = async (text) => {
   for (let tries = 0; !shows(text); tries += 1) {
     if (tries === 15) throw new Error(`check: "${text}" isn't on the page.`);

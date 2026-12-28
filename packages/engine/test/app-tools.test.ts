@@ -26,9 +26,11 @@ import {
   reviseApp,
 } from "../src/tools/apps.ts";
 import { createFileStore } from "../src/tools/files.ts";
+import * as toolIds from "../src/tools/tool.ts";
 import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
-import type { AppRecord } from "../src/wire/frames.ts";
+import { withRepliedPage } from "../src/turns/quotes.ts";
+import { MAX_TASK_FILE_BYTES, type AppRecord } from "../src/wire/frames.ts";
 import { appSetUp, JSX, OWNER, SETS, type AppSetUp } from "./app-record.ts";
 import { addPerson, openTestRecord } from "./helpers.ts";
 import { manualClock, serve } from "./socket.ts";
@@ -221,6 +223,46 @@ describe("#6634: a bot uses an app", () => {
     expect(e.rows(app)[0]!.values.weight).toBe(190);
   });
 
+  it("#6634: a retried run ignores field order but keeps the order of entries", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    const other = bench({ weight: 200 });
+    await e.call(run, changeAppRecords, { app, ops: [bench(), other] });
+    const { turnId } = run;
+    e.commit("turn.hand", { turnId });
+    const resetsAt = e.clock.now + 3_600_000;
+    e.commit("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "No.",
+      resetsAt,
+    });
+    e.commit("turn.retry.schedule", { turnId });
+    e.clock.now = resetsAt;
+    e.commit("turn.retry", { turnId });
+    const retry = e.record.view((state) => state.lastTurn(run.taskId))!;
+    expect(retry.retryOf).toBe(turnId);
+    run.turnId = retry.id;
+    e.commit("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
+    const ops = [{ ...bench(), values: { reps: 6, weight: 185, exercise: "Bench press" } }, other];
+    expect(await e.call(run, changeAppRecords, { app, ops })).toMatchObject({ existed: true });
+    await e.call(run, changeAppRecords, { app, ops: ops.reverse() });
+    expect(e.rows(app)).toHaveLength(4);
+  });
+
+  it("#6634: a receipt answers a repeat without looking for another command id", async () => {
+    const e = await tools();
+    const run = e.asked();
+    const input = { app: e.make(), ops: [bench()] };
+    const next = vi.spyOn(toolIds, "nextAskId");
+    onTestFinished(() => next.mockRestore());
+    await e.call(run, changeAppRecords, input);
+    await e.call(run, changeAppRecords, input);
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
   it("#6634: a call made again lands once, until the person speaks", async () => {
     const e = await tools();
     const app = e.make();
@@ -266,6 +308,27 @@ describe("#6634: which bot may", () => {
     e.ok("app.access.set", { appId: app, botId: "june", level: "none" });
     expect(await all()).toEqual([NOT_THERE, NOT_THERE, NOT_THERE, NOT_THERE]);
     expect(e.rows(app)).toHaveLength(1);
+  });
+
+  it("#6634: queued app mentions follow current grants and Google limits when prompted", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.ok("app.save", { appId: app });
+    const access = (level: string) => e.ok("app.access.set", { appId: app, botId: "june", level });
+    access("read");
+    const { taskId } = e.asked("june");
+    const text = "Read this";
+    const id = e.commit("message.send", { taskId, text, app, queue: true }, OWNERS).receipt
+      .made[0]!;
+    const prompt = () => e.record.view((state) => withRepliedPage(state, state.message(id)!, text));
+    expect(prompt()).toContain(app);
+    access("none");
+    expect(prompt()).toBe(text);
+    access("read");
+    e.db.prepare("INSERT INTO meta (key, value) VALUES (?, 'mail')").run(`google-read-in:${app}`);
+    e.db.exec(`UPDATE bots SET agent = 'opencode', subscription = 'opencode',
+      model = 'opencode/free', model_subscription = 'opencode' WHERE id = 'june'`);
+    expect(prompt()).toBe(text);
   });
 
   it("#6634: words that aren't known to be one person's get to no app", async () => {
@@ -361,6 +424,79 @@ describe("#6634: a bot makes an app", () => {
     expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(1);
   });
 
+  it("#6634: concurrent checks make one app and one revision", async () => {
+    const e = await tools();
+    const run = e.asked();
+    const twice = (tool: Tool, input: Given) =>
+      Promise.all([e.call(run, tool, input), e.call(run, tool, input)]);
+    const made = await twice(makeApp, WORKOUT);
+    expect(made.filter((r) => r.existed)).toHaveLength(1);
+    const apps = e.record.view((state) => state.appsFor(run.botId));
+    expect(apps).toHaveLength(1);
+    const app = apps[0]!.id;
+    const revised = await twice(reviseApp, {
+      app,
+      note: "Sets",
+      edits: [{ find: "Lifts", replace: "Sets" }],
+    });
+    expect(revised.filter((r) => r.existed)).toHaveLength(1);
+    expect(e.get(app).version).toBe(2);
+  });
+
+  it("#6634: a revision that lost its place must read the newer source", async () => {
+    const e = await tools();
+    const app = e.make();
+    const slow = e.call(e.asked(), reviseApp, { app, jsx: JSX, note: "Earlier" });
+    e.ok("app.revise", {
+      appId: app,
+      botId: "pip",
+      kind: "jsx",
+      source: JSX + " ",
+      adds: [],
+      note: "Later",
+    });
+    expect((await slow).refused).toContain("read_app");
+    expect(e.get(app).version).toBe(2);
+  });
+
+  it("#6634: no room for the chat file leaves no app, and a retry replaces a missing delivery", async () => {
+    const e = await tools();
+    const run = e.asked();
+    e.commit("file.send", {
+      taskId: run.taskId,
+      name: "Full",
+      type: "text/plain",
+      size: MAX_TASK_FILE_BYTES,
+      hash: "a".repeat(64),
+    });
+    expect((await e.call(run, makeApp, WORKOUT)).refused).toContain("no room");
+    expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(0);
+    e.db.exec("UPDATE files SET size = 1");
+    await e.call(run, makeApp, WORKOUT);
+    const [app] = e.record.view((state) => state.appsFor("pip"));
+    e.db.exec(
+      "UPDATE messages SET file_json = NULL WHERE json_extract(file_json, '$.app') IS NOT NULL",
+    );
+    await e.call(run, makeApp, WORKOUT);
+    expect(
+      e.record.view((state) => state.messages(run.taskId).filter((m) => m.file?.app === app!.id)),
+    ).toHaveLength(1);
+    expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(1);
+  });
+
+  it("#6634: a later request in the same chat inherits nothing from a refused draft", async () => {
+    const e = await tools();
+    const run = e.asked();
+    check.answer = { problems: ["Try again"] };
+    await e.call(run, makeApp, { ...WORKOUT, sample: { sets: [] }, check: "bad()" });
+    e.commit("turn.end", { turnId: run.turnId, status: "finished" });
+    const later = e.asked("pip", OWNERS, run.taskId);
+    check.answer = { problems: [] };
+    await e.call(later, makeApp, { name: "Notes", icon: "book", tint: "green", jsx: JSX });
+    expect(check.seen.at(-1)).toMatchObject({ collections: [], sample: {} });
+    expect(check.seen.at(-1)).not.toHaveProperty("check");
+  });
+
   it("#6634: a refused call makes nothing, says all of it, and is finished with only what changes", async () => {
     const e = await tools();
     const run = e.asked();
@@ -383,11 +519,12 @@ describe("#6634: a bot makes an app", () => {
     expect(await e.call(run, makeApp, { icon })).toMatchObject({ title: "Workout tracker" });
   });
 
-  it("#6634: a form that reads itself as a page here can't is refused", async () => {
+  it("#6634: a comment mentioning new FormData leaves a working form alone", async () => {
     const e = await tools();
-    const jsx = `${JSX}\nconst read = (form) => new FormData(form);`;
-    const { refused } = await e.call(e.asked(), makeApp, { ...WORKOUT, jsx });
-    expect(refused).toContain("keep what is typed in state");
+    const jsx = `${JSX}\n// No new FormData(form) here.`;
+    expect(await e.call(e.asked(), makeApp, { ...WORKOUT, jsx })).toMatchObject({
+      title: WORKOUT.name,
+    });
   });
 
   it("#6634: an edit that is not in the source once changes nothing", async () => {

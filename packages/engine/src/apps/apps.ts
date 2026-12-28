@@ -168,6 +168,7 @@ const SUMMARY = `apps.id, apps.bot_id, apps.name, apps.icon, apps.tint, apps.sav
   apps.pinned_at, apps.opened_at, apps.version, apps.proposed, apps.changed, apps.updated_at`;
 const VISIBLE = `FROM apps JOIN bots ON bots.id = apps.bot_id WHERE bots.status <> 'removed'`;
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
+const DETAIL = `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id ${IN_USE}`;
 export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE} AND apps.removed_at IS NOT NULL`;
 
 const PAGE_APP = `SELECT apps.id, apps.task_id, apps.file_id,
@@ -228,11 +229,7 @@ export const appView = (db: DatabaseSync): AppView => {
   return {
     app(id) {
       if (typeof id !== "string") return undefined;
-      const row = one(
-        `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id
-        ${IN_USE} AND apps.id = ?`,
-        id,
-      );
+      const row = one(`${DETAIL} AND apps.id = ?`, id);
       return row && toApp(row);
     },
     removedApp(id) {
@@ -254,7 +251,7 @@ export const appView = (db: DatabaseSync): AppView => {
     appsFor: (botId) =>
       stmt(
         db,
-        `${IN_USE} AND (apps.bot_id = ?1
+        `${DETAIL} AND (apps.bot_id = ?1
            OR EXISTS (SELECT 1 FROM app_access WHERE app_id = apps.id AND app_access.bot_id = ?1))
          ORDER BY apps.bot_id <> ?1, apps.updated_at DESC`,
       )
@@ -384,7 +381,12 @@ export function appPageValues(pairs: unknown): AppPageValues | undefined {
 /** One change of a write, before it has its number. */
 type Written = Omit<KeptAppChange, "change" | "at" | "by">;
 
-const written = (app: KeptApp, by: KeptActor, writes: Written[], count: number): Decision =>
+const written = (
+  app: Pick<KeptApp, "id">,
+  by: KeptActor,
+  writes: Written[],
+  count: number,
+): Decision =>
   writes.length === 0
     ? NOTHING
     : only({
@@ -396,7 +398,13 @@ const written = (app: KeptApp, by: KeptActor, writes: Written[], count: number):
 const RECORD_ID = /^[\w.:-]{1,64}$/;
 
 /** All of `ops`, in order, each on the records as those before it leave them; or none of them. */
-function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: number): Decision {
+export function writeRecords(
+  state: Pick<StateView, "appRecord" | "removedRecord">,
+  app: Pick<KeptApp, "id" | "collections" | "recordCount">,
+  ops: unknown,
+  by: KeptActor,
+  at: number,
+): Decision {
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_APP_OPS)
     return { refused: APP_WRITE_BAD };
   if (Buffer.byteLength(JSON.stringify(ops)) > MAX_APP_WRITE_BYTES)
@@ -681,7 +689,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
   "app.write"(state, command) {
     const app = state.app(command.payload.appId);
     if (app === undefined) return { refused: APP_GONE };
-    return write(state, app, command.payload.ops, personOf(state, command), command.at);
+    return writeRecords(state, app, command.payload.ops, personOf(state, command), command.at);
   },
 
   /** `{ botId, appId, ops, asked }`, for the bot its tool's token stands for: no client sends it. */
@@ -691,7 +699,13 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const level = app && by ? state.appLevel(app, String(payload.botId)) : "none";
     if (app === undefined || by === undefined || level === "none") return { refused: APP_GONE };
     if (level === "read") return { refused: APP_READ_ONLY };
-    return write(state, app, payload.ops, { ...by, asked: payload.asked as string | null }, at);
+    return writeRecords(
+      state,
+      app,
+      payload.ops,
+      { ...by, asked: payload.asked as string | null },
+      at,
+    );
   },
 
   /** Takes back one change of a record, which is a change too, while nothing changed it since. */
@@ -784,12 +798,6 @@ function addVersion(
   );
 }
 
-/** The app for good. Its versions, records, changes and access go with its row. */
-function purge(db: DatabaseSync, id: string): void {
-  db.prepare("DELETE FROM apps WHERE id = ?").run(id);
-  forgetGoogleReadIn(db, id);
-}
-
 export const APP_PROJECTORS: Record<string, Projector> = {
   "app.made"(db, event, beside) {
     const app = event.payload.app as KeptApp;
@@ -872,11 +880,15 @@ export const APP_PROJECTORS: Record<string, Projector> = {
   "app.restored"(db, { payload }) {
     db.prepare("UPDATE apps SET removed_at = NULL WHERE id = ?").run(appIdOf(payload));
   },
-  "app.purged": (db, { payload }) => purge(db, appIdOf(payload)),
+  "app.purged"(db, { payload }) {
+    forgetGoogleReadIn(db, appIdOf(payload));
+    db.prepare("DELETE FROM apps WHERE id = ?").run(appIdOf(payload));
+  },
   "apps.expired"(db, { payload }) {
     const before = Number(payload.before);
     for (const { id } of db.prepare("SELECT id FROM apps WHERE removed_at <= ?").all(before))
-      purge(db, String(id));
+      forgetGoogleReadIn(db, String(id));
+    db.prepare("DELETE FROM apps WHERE removed_at <= ?").run(before);
     const old = db
       .prepare(
         "SELECT app_id, MAX(change) AS change FROM app_changes WHERE at <= ? GROUP BY app_id",

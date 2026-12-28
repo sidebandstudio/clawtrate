@@ -137,3 +137,42 @@ it.skipIf(!browserPath())(
     expect(heavy.problems.join()).toContain("Its add to sets would be refused: ");
   },
 );
+
+it.skipIf(!browserPath())(
+  "#6634: a check distinguishes typing, showing a result and writing it",
+  { timeout: 60_000 },
+  async () => {
+    const unsaved = LOG.replace("sets.add({ exercise, weight: Number(weight) });", "");
+    const fill = 'await fill("Weight", 190); await press("Log set");';
+    const field = await looked("jsx", unsaved, { check: fill + 'await see("190");' });
+    expect(field.problems.join()).toContain("isn't on the page");
+    const fake = await looked("jsx", unsaved.replace("<main>", "<main><p>{weight}</p>"), {
+      check: fill + 'await see("190"); await wrote();',
+    });
+    expect(fake.problems.join()).toContain("no entry was written");
+    const saved = await looked("jsx", LOG, {
+      check: 'await fill("Exercise","Row");' + fill + 'await wrote(); await see("Row 190");',
+    });
+    expect(saved.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
+  "#6634: the check refuses an empty update and a removed entry just as the engine does",
+  { timeout: 60_000 },
+  async () => {
+    const update = LOG.replace(
+      "sets.add({ exercise, weight: Number(weight) });",
+      "sets.update(sets.items[0].id, {});",
+    );
+    const check = 'await press("Log set");';
+    const empty = await looked("jsx", update, { check });
+    expect(empty.problems.join()).toContain("An update names the fields");
+    const gone = await looked(
+      "jsx",
+      LOG.replace("sets.add({ exercise, weight: Number(weight) });", 'sets.remove("missing");'),
+      { check },
+    );
+    expect(gone.problems.join()).toContain("That entry was removed.");
+  },
+);
