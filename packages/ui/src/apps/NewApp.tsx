@@ -1,9 +1,10 @@
-import type { Bot } from "@clawtrate/core";
+import { unansweredSend, type Bot } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
+import { unconfirmedNewTask } from "../live.ts";
 import { CloseIcon } from "../icons.tsx";
 import { SettingsRow } from "../settings/parts.tsx";
 import { NEW_APP, newAppRequest } from "./words.ts";
@@ -28,12 +29,15 @@ export function NewApp({
 }) {
   const bridge = useBridge();
   const field = useRef<HTMLTextAreaElement>(null);
-  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const sending = sent !== null;
   const [refused, setRefused] = useState<string | null>(null);
-  const available = bots.some((bot) => bot.id === chosen);
+  const bot = bots.find((each) => each.id === chosen);
+  const available = !!bot;
   const start = async () => {
     if (!available || sending || asked.trim() === "") return field.current?.focus();
-    setSending(true);
+    setSent(asked);
+    onAsked("");
     setRefused(null);
     try {
       const { key } = await bridge.invoke({
@@ -44,7 +48,14 @@ export function NewApp({
       });
       onMade(chosen, key);
     } catch (failure) {
-      setSending(false);
+      if (!field.current) return;
+      setSent(null);
+      if (unansweredSend(failure)) {
+        const { title, reason } = unconfirmedNewTask(failure, bot.name);
+        setRefused(`${title} ${reason}`);
+        return;
+      }
+      onAsked(asked);
       setRefused(failure instanceof Error ? failure.message : String(failure));
     }
   };
@@ -111,7 +122,8 @@ export function NewApp({
               data-b-focus=""
               data-keeps-words=""
               rows={5}
-              value={asked}
+              readOnly={sending}
+              value={sent ?? asked}
               maxLength={2000}
               placeholder={NEW_APP.hint}
               onChange={(event) => onAsked(event.target.value)}
@@ -126,6 +138,7 @@ export function NewApp({
             {NEW_APP.examples.map(([name, words]) => (
               <button
                 key={name}
+                disabled={sending}
                 type="button"
                 className="button"
                 data-size="sm"
