@@ -31,7 +31,7 @@ async function setUp() {
         ...{ type: "tool", id: "page", tool: "render_page" },
         input: { html: PAGE, title: "Budget" },
       },
-      { type: "text", text: "Here." },
+      { type: "say", text: "Here." },
     ],
   ]);
   const maker = await peer(first.address);
