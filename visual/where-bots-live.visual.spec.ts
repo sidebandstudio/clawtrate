@@ -105,7 +105,11 @@ const AGENTS: EngineAgent[] = [
 ];
 
 /** The fixture's state, changed in the page. */
-async function setState(page: Page, change: Partial<ClawtrateState["connection"]>) {
+async function setState(
+  page: Page,
+  change: Partial<ClawtrateState["connection"]>,
+  agents = AGENTS,
+) {
   await page.evaluate(
     ({ change, agents }) => {
       const { clawtrateFixture } = window as unknown as {
@@ -117,7 +121,7 @@ async function setState(page: Page, change: Partial<ClawtrateState["connection"]
         engineAgents: agents,
       }));
     },
-    { change, agents: AGENTS },
+    { change, agents },
   );
 }
 
@@ -381,6 +385,71 @@ async function onMachine(page: Page, lingerCommand: string | null, name = "homel
   const shown = page.getByTestId("first-run");
   await expect(shown.getByRole("heading", { name: "Where your bots live" })).toBeVisible();
   return shown;
+}
+
+for (const size of SIZES) {
+  test.describe(`Choosing an agent at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6640: More agents lists the free option first and explains each account before setup", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=first-bot&access=admin&accounts=none", "dark");
+      await expect(page.getByTestId("new-bot")).toHaveCount(0);
+      const names = ["claude", "codex", "kiro", "copilot", "opencode"] as const;
+      await page.evaluate(() => {
+        const host = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          machineCalls: unknown[];
+        };
+        host.machineCalls = [];
+        const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+        host.clawtrateFixture.invoke = (command) => {
+          if (["installAgent", "signInAgent", "useFreeModels"].includes(command.type))
+            host.machineCalls.push(command);
+          return invoke(command);
+        };
+      });
+      await setState(
+        page,
+        { engine: true, computer: "this Mac", scopes: ["read", "operate", "manage", "owner"] },
+        names.map((agent) => ({ ...AGENTS[1]!, agent, canSignIn: agent !== "opencode" })),
+      );
+      const shown = page.getByTestId("first-run");
+      const agentRow = (agent: string) => shown.locator(`[data-agent="${agent}"]`);
+      const more = shown.getByRole("button", { name: "More agents" });
+      await more.click();
+      await expect(shown.locator(".fr-agent[data-agent] .fr-name")).toHaveText([
+        "Claude Code",
+        "Codex",
+        "OpenCode",
+        "Kiro",
+        "GitHub Copilot",
+      ]);
+      await expect(agentRow("opencode")).toContainText(
+        "Free models, no account needed, or your own provider. Not on this Mac.",
+      );
+      await expect(agentRow("kiro")).toContainText("Needs a Kiro account, free or paid.");
+      await expect(agentRow("copilot")).toContainText(
+        "Needs a GitHub account with Copilot, free or paid.",
+      );
+      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      expect(await calls(page)).toEqual([]);
+      await picture(page, `engine-first-run-setup-choices-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1100" || name === "800")) {
+  test.describe(`Welcome at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6640: Welcome mentions free models before choosing a computer", async ({ page }) => {
+      const shown = await open(page, [], "dark");
+      await expect(shown.getByText(/your own plan or free models/)).toBeVisible();
+      await picture(page, `where-bots-live-none-dark-${size.name}.png`);
+    });
+  });
 }
 
 for (const theme of ["dark", "light"] as const) {

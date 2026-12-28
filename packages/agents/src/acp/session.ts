@@ -324,10 +324,8 @@ export class AcpSession implements AgentSession {
     this.#version = version;
     try {
       await this.#handshake();
-      const updatesBefore = this.#configUpdates;
-      const { setup, gone } = await this.#startConversation();
+      const { gone } = await this.#startConversation();
       this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
-      this.#settled(setup, updatesBefore);
       await this.#lateModel();
       if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
@@ -470,13 +468,9 @@ export class AcpSession implements AgentSession {
       if (method === undefined) throw new Error("it no longer offers to load or resume");
       const { cwd } = this.#input;
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
-      const updatesBefore = this.#configUpdates;
       this.#input.beforeActing?.();
-      const setup = await this.#rpc.request<SessionSetup>(method, params);
+      await this.#requestSetup(method, params);
       if (this.#isClosed()) throw new Error("the session was closed");
-      // Only what the new process says counts: its answer, else its updates while it opened,
-      // else nothing; never what the old one reported.
-      this.#settled(setup, updatesBefore);
       await this.#lateModel();
       if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
@@ -515,13 +509,19 @@ export class AcpSession implements AgentSession {
   }
 
   /**
-   * The settings a new, loaded or resumed conversation's answer says. An answer that says none
-   * leaves those its updates said while it opened, from `updatesBefore` on, or none at all.
+   * Record the session and its settings as the answer is read. A model update can follow in
+   * the same read, before the request promise runs, and must see this id and win over this answer.
    */
-  #settled(setup: SessionSetup | undefined, updatesBefore: number) {
-    const carries = isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
-    if (carries) this.#settings = readSettings(setup, this.#agent.settingIds);
-    else if (this.#configUpdates === updatesBefore) this.#settings = {};
+  #requestSetup(method: "session/new" | "session/load" | "session/resume", params: unknown) {
+    const updatesBefore = this.#configUpdates;
+    return this.#rpc.request<SessionSetup>(method, params, (answer) => {
+      const setup = isRecord(answer) ? answer : undefined;
+      if (method === "session/new") this.#sessionId = text(setup?.sessionId) ?? null;
+      // A load with no settings keeps only updates heard while opening, never the old process's.
+      if (method === "session/new" || Array.isArray(setup?.configOptions) || setup?.models != null)
+        this.#settings = readSettings(setup, this.#agent.settingIds);
+      else if (this.#configUpdates === updatesBefore) this.#settings = {};
+    });
   }
 
   /**
@@ -894,7 +894,7 @@ export class AcpSession implements AgentSession {
     this.#emit({ ...this.#state, status: "closed" });
   }
 
-  async #startConversation(): Promise<{ setup: SessionSetup; gone: boolean }> {
+  async #startConversation(): Promise<{ gone: boolean }> {
     const { cwd, resumeSessionId } = this.#input;
     const caps = this.#capabilities;
     const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt() };
@@ -910,12 +910,12 @@ export class AcpSession implements AgentSession {
         throw new Error(`${this.#agent.name} does not offer to load or resume a conversation`);
       this.#input.beforeActing?.();
       try {
-        const setup = await this.#rpc.request<SessionSetup>(method, {
+        await this.#requestSetup(method, {
           ...params,
           sessionId: resumeSessionId,
         });
         // One the program goes on with in another folder is left as it is, for a new one in this.
-        if (!(await this.#isElsewhere(resumeSessionId))) return { setup, gone: false };
+        if (!(await this.#isElsewhere(resumeSessionId))) return { gone: false };
       } catch (error) {
         if (!(error instanceof AcpRpcError)) throw error;
         // Any other error is one only while the program doesn't say itself that it has none.
@@ -924,11 +924,9 @@ export class AcpSession implements AgentSession {
       }
     }
     this.#input.beforeActing?.();
-    const setup = await this.#rpc.request<SessionSetup>("session/new", params);
-    const sessionId = text(setup?.sessionId);
-    if (!sessionId) throw new Error(`${this.#agent.name} started no conversation`);
-    this.#sessionId = sessionId;
-    return { setup, gone: Boolean(resumeSessionId) };
+    await this.#requestSetup("session/new", params);
+    if (!this.#sessionId) throw new Error(`${this.#agent.name} started no conversation`);
+    return { gone: Boolean(resumeSessionId) };
   }
 
   /** Whether the program goes on with the conversation `id` in another folder, as far as it says. */

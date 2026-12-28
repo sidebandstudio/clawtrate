@@ -1,4 +1,5 @@
 import { hashText } from "../bots/files.ts";
+import { canPause } from "./helper.ts";
 import { teamTargetRefusal, teamChatRefusal, teamHold } from "./team-target.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
@@ -878,7 +879,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.disable"(state, command, newId) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
-    if (!checkIn.enabled || superseded(state, checkIn.id, command)) return NOTHING;
+    if (!canPause(checkIn) || superseded(state, checkIn.id, command)) return NOTHING;
+    if (!checkIn.enabled) {
+      // Keep the team hold but revoke the helper deletion's right to resume this routine.
+      return { events: [changed(checkIn, { changeId: newId() })], effects: [] };
+    }
     const reason = command.payload.pausedReason === "imported" ? "imported" : "person";
     const fields = { enabled: false, pausedReason: reason, nextRunAt: null, changeId: newId() };
     return { events: [changed(checkIn, fields)], effects: [] };

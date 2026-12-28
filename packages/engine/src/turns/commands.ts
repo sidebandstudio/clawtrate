@@ -2237,14 +2237,20 @@ function endWaiting(
 export const endWaitingRuns = (
   state: StateView,
   command: Command,
-  checkInId: string,
+  checkInId: string | ReadonlySet<string>,
   why: string,
   newId: () => string,
 ): Decided =>
   endWaiting(
     state,
     command,
-    ({ id }) => (scheduledTeamOf(state, id)?.id === checkInId ? why : undefined),
+    ({ id }) => {
+      const source = scheduledTeamOf(state, id)?.id;
+      if (source == null) return undefined;
+      return (typeof checkInId === "string" ? source === checkInId : checkInId.has(source))
+        ? why
+        : undefined;
+    },
     newId,
   );
 

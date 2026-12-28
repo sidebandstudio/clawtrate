@@ -271,6 +271,13 @@ const isOff = (row: EngineAgent): boolean =>
 const isReady = (row: EngineAgent | undefined): boolean =>
   row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
 
+/** The engine found free models or offers a way to install OpenCode. */
+const canOfferFree = (row: EngineAgent): boolean =>
+  row.agent === "opencode" &&
+  (row.state === "not-found"
+    ? row.canInstall || row.installCommand !== null
+    : row.state === "unknown" && row.freeModels !== undefined && !isOff(row));
+
 /**
  * What an update of `row`'s agent that waits says: the bots at work on it on the engine's computer,
  * of those this person sees, and which of them go on only once somebody answers. One whose run is
@@ -1257,14 +1264,20 @@ export function FirstRun({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  // Installed ones first, then the rest. A row keeps the group the page first saw it in, so one
-  // set up here doesn't move while the person works on it.
-  const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, boolean>>>({});
+  const [open, setOpen] = useState<EngineAgentKind | null>(opened);
+  // Offer account-free models first, then installed agents, then the rest. Keep a row in
+  // its first group so installing it or enabling free models doesn't move it under the pointer.
+  const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, number>>>({});
   const seen = given.filter((each) => each.state !== "looking" && placed[each.agent] === undefined);
   const groups = { ...placed };
-  for (const each of seen) groups[each.agent] = each.state !== "not-found";
+  for (const each of seen) {
+    if (each.state === "not-found") groups[each.agent] = 1;
+    else if (open === null && each.freeModels === "offered" && canOfferFree(each))
+      groups[each.agent] = -1;
+    else groups[each.agent] = 0;
+  }
   if (seen.length > 0) setPlaced(groups);
-  const missing = (agent: EngineAgentKind) => (groups[agent] === false ? 1 : 0);
+  const place = (agent: EngineAgentKind) => groups[agent] ?? 0;
   // Each agent's last finished look: on the computer or not. A row that is found moves up out of
   // More agents by itself; one that looks again stays where it is.
   const [here, setHere] = useState<Partial<Record<EngineAgentKind, boolean>>>({});
@@ -1279,6 +1292,11 @@ export function FirstRun({
   // Once none was there, the lead stays until one is ready: it doesn't change as one is installed.
   const [settingUp, setSettingUp] = useState(false);
   if (none && !settingUp) setSettingUp(true);
+  // Keep the last answer during a recheck, but never advertise a missing or unusable option.
+  const [offersFree, setOffersFree] = useState(false);
+  const openCode = given.find((each) => each.agent === "opencode");
+  const freeNow = openCode?.state === "looking" ? offersFree : given.some(canOfferFree);
+  if (freeNow !== offersFree) setOffersFree(freeNow);
   const [more, setMore] = useState(false);
   /** While the folded rows go, after More agents closed. */
   const [closing, setClosing] = useState(false);
@@ -1291,10 +1309,8 @@ export function FirstRun({
     window.setTimeout(() => setClosing(false), FOLD_CLOSE_MS);
   };
   const agents = [...given].sort(
-    (a, b) =>
-      missing(a.agent) - missing(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
+    (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
   );
-  const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
@@ -1793,10 +1809,11 @@ export function FirstRun({
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (state === "not-found") line = W.notYet(computer);
+    else if (state === "not-found")
+      line = command ? `${toSetUp(agent)} ${W.notYet(computer)}` : W.notHere(computer);
     else if (off) line = W.untried(facts.name, row.programUntried!);
     else if (signsIn) line = W.noFreeModels;
-    else if (state === "not-signed-in") line = W.signInByHand;
+    else if (state === "not-signed-in") line = `${toSetUp(agent)} ${W.signInByHand}`;
     else if (state === "unchecked") line = W.unchecked(facts.name);
     else {
       // Ready, or there with nothing said of its sign-in: usable.
@@ -1867,8 +1884,7 @@ export function FirstRun({
         </span>
       );
     } else if (state === "not-found") {
-      // A second one brings the same question: which plan it takes.
-      line = ready && facts.needs === undefined ? W.notHere(computer) : toSetUp(agent, computer);
+      line = toSetUp(agent, computer);
       end = (
         <Button primary={lead === agent} onClick={() => install(agent)}>
           {W.setUp}
@@ -1878,14 +1894,14 @@ export function FirstRun({
       line =
         row.signedOutBecause === "unreachable"
           ? W.unreachable(facts.name, computer)
-          : W.notSignedIn;
+          : `${toSetUp(agent)} ${W.notSignedIn}.`;
       end = (
         <Button primary={lead === agent} onClick={() => signIn(agent)}>
           {W.signIn}
         </Button>
       );
-    } else if (row.freeModels === "offered") {
-      line = away ? W.installedOn(computer) : W.installed;
+    } else if (row.freeModels === "offered" && canOfferFree(row)) {
+      line = W.freeNoAccount;
       end = (
         <Button primary={lead === agent} onClick={() => setOpen(agent)}>
           {W.setUp}
@@ -2005,7 +2021,13 @@ export function FirstRun({
         ) : (
           <Welcome
             title={W.welcome}
-            lead={none || (settingUp && !ready) ? W.leadNone(agents, folded) : W.lead}
+            lead={
+              none || (settingUp && !ready)
+                ? W.leadNone(freeNow, folded)
+                : freeNow
+                  ? W.leadFree
+                  : W.lead
+            }
             gateway={gateway}
           />
         )}
@@ -2014,7 +2036,7 @@ export function FirstRun({
           {away && <span className="fr-note">{W.on(computer)}</span>}
           {bothAtOnce.length > 1 && !ready && open === null && (
             <Button primary={false} onClick={setUpBoth}>
-              {W.setUpBoth}
+              {agents.length > 2 ? W.setUpPair : W.setUpBoth}
             </Button>
           )}
         </div>
