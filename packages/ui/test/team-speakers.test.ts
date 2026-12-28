@@ -173,7 +173,7 @@ async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) 
           ...{ revision: 2, chatKey: null },
           members: members.map((botId) => ({ botId, role: "" })),
         },
-      ] as unknown as ClawtrateState["botTeams"],
+      ] as unknown as NonNullable<ClawtrateState["botTeams"]>,
     }),
   };
   const bridge = {
