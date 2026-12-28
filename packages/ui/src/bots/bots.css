@@ -1504,12 +1504,13 @@ button.b-choice[data-state="unready"]:hover {
   }
 }
 
-/* On one column only the plan list needs its own scroll. It stops with a whole row at its top, so
-   no slice of the plan before shows. The padding is what the last rows leave of its height. */
+/* On one column only the plan list needs its own scroll. It stops with a whole row or heading
+   at its top, so no slice of the one before shows. NewBot.tsx measures the room at its end. */
 @media (max-width: 859px) {
   .b-create-options > [role="radiogroup"] {
     max-height: 128px;
     overflow-y: auto;
+    padding-bottom: var(--plan-rest, 0);
     scroll-snap-type: y mandatory;
   }
 
@@ -1517,29 +1518,15 @@ button.b-choice[data-state="unready"]:hover {
     overflow: clip;
   }
 
-  .b-create-options .b-choices > li {
+  .b-create-options .b-choices > li,
+  .b-sheet:not([data-first]) .b-create-options [role="radiogroup"] .b-group {
     scroll-snap-align: start;
   }
 
-  .b-create-options > [role="radiogroup"]:has(li + li + li) {
-    padding-bottom: 11px;
-  }
-
-  [data-input="touch"] .b-create-options > [role="radiogroup"]:has(li + li + li) {
-    padding-bottom: 0;
-  }
-
   .b-sheet[data-first] .b-create-options > [role="radiogroup"] {
+    /* Too short for a heading with its plan, so only plans are stops here. */
     max-height: 80px;
     margin-top: 8px;
-  }
-
-  .b-sheet[data-first] .b-create-options > [role="radiogroup"]:has(li + li) {
-    padding-bottom: 22px;
-  }
-
-  [data-input="touch"] .b-sheet[data-first] .b-create-options > [role="radiogroup"]:has(li + li) {
-    padding-bottom: 16px;
   }
 
   .b-create-options > .b-field,

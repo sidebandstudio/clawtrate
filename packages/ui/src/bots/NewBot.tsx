@@ -1030,18 +1030,31 @@ export function NewBot({
       : null;
   if (preset !== null && preset !== draft.account) choose(preset, true);
 
-  // Only the list scrolls to a restored plan. Keep the rest of the form where it was.
+  // Only the list scrolls to the chosen plan, and it stops with a whole row or heading at its top.
+  // `--plan-rest` is the room under the last plan that lets the end of the list stop so too.
   const options = useRef<HTMLDivElement>(null);
   const chosenPlan = first ? firstPick : draft.account;
   useLayoutEffect(() => {
     const list = options.current?.querySelector<HTMLElement>('[data-testid="account-choices"]');
-    const row = list?.querySelector<HTMLElement>('[aria-checked="true"]');
-    if (!list || !row || list.scrollHeight <= list.clientHeight) return;
-    const box = list.getBoundingClientRect();
-    const selected = row.getBoundingClientRect();
-    if (selected.top < box.top || selected.bottom > box.bottom)
-      list.scrollTop += selected.top - box.top;
-  }, [chosenPlan, step, ready]);
+    if (!list?.lastElementChild) return;
+    const height = list.clientHeight;
+    const start = list.getBoundingClientRect().top - list.scrollTop;
+    const at = (element: Element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return { top: top - start, bottom: bottom - start };
+    };
+    const tops = [...list.querySelectorAll(".b-group, .b-choices > li")].map(
+      (each) => at(each).top,
+    );
+    /** Where the list stops with everything down to `bottom` in it. */
+    const stop = (bottom: number) => tops.find((top) => top >= bottom - height) ?? bottom - height;
+    const end = at(list.lastElementChild).bottom;
+    list.style.setProperty("--plan-rest", `${end <= height ? 0 : stop(end) + height - end}px`);
+    const row = list.querySelector('[aria-checked="true"]');
+    if (!row || end <= height) return;
+    const { top, bottom } = at(row);
+    if (top < list.scrollTop || bottom > list.scrollTop + height) list.scrollTop = stop(bottom);
+  }, [chosenPlan, step, ready, accounts.accounts]);
 
   // A choice counts only while the list as it stands shows it and its account can answer: one
   // the last read lost cannot be created on.

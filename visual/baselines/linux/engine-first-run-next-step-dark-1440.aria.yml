@@ -38,6 +38,6 @@
           - paragraph: Sign in
           - paragraph: Codex opens its sign-in page in your browser. Clawtrate never sees your sign-in.
           - button "Sign in"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status

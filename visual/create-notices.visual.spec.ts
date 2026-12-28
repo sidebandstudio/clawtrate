@@ -172,10 +172,10 @@ for (const size of [
         const plans = dialog.getByTestId("account-choices");
         const check = async () => {
           await settle(page);
-          // The chosen plan is whole in its list, with no slice of the one before over it.
+          // The chosen plan is whole in its list, with no slice of a plan or heading over it.
           const seen = await plans.evaluate((list) => {
             const box = list.getBoundingClientRect();
-            const rows = [...list.querySelectorAll('[role="radio"]')].map((row) => {
+            const rows = [...list.querySelectorAll('.b-group, [role="radio"]')].map((row) => {
               const { top, bottom } = row.getBoundingClientRect();
               return { top, bottom, chosen: row.getAttribute("aria-checked") === "true" };
             });

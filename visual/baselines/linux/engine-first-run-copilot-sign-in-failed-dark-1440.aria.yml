@@ -48,6 +48,6 @@
             - paragraph: Run GitHub's command in Terminal, then press Check again.
             - code: copilot login
             - button "Copy"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status
