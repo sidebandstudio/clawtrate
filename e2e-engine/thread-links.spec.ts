@@ -219,9 +219,10 @@ test("#6479: of two tasks of one name, the one looked at from the draft is the o
   await expect(words).toBeVisible();
 });
 
-test("#6479: a link to another bot's task says who will read it, before it is sent and not after", async ({
+test("#6479: a link to another bot's task says who will read it, until this chat links it", async ({
   page,
 }) => {
+  await seedBot(URL, "Quillon");
   const owner = await seedBot(URL, "Tansy");
   await seedTask(URL, owner, "Letters");
   const reader = await seedBot(URL, "Yarrow");
@@ -242,4 +243,15 @@ test("#6479: a link to another bot's task says who will read it, before it is se
   await send(page, "Read these");
   await expect(sentChips(page)).toContainText("Letters");
   await expect(reach).toHaveCount(0);
+  // Linked again, it lets Yarrow read nothing new, until the first link is unlinked.
+  await chip(page, "Letters");
+  await expect(reach).toHaveCount(0);
+  await sentChips(page).getByRole("button", { name: "Unlink Letters" }).click();
+  await expect(reach).toContainText("Yarrow read Tansy's task");
+  // To a third bot, Unlink in this chat would end nothing.
+  await field(page).fill("@Quillon");
+  await page.getByRole("option", { name: /^@Quillon/ }).click();
+  await expect(reach).toHaveText(
+    "Sending this link may let Quillon read Tansy's task, including later messages.",
+  );
 });

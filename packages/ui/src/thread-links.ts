@@ -1,4 +1,11 @@
-import { UNTITLED_THREAD, type Bot, type Task } from "@clawtrate/core";
+import {
+  isPersonsOwn,
+  UNTITLED_THREAD,
+  type Bot,
+  type Task,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
 import { clockTime, daysAgo, exactDate, fullDate } from "./format.ts";
 
 /** What has become of a thread, on its chip: a few words, never a sentence and never cut. */
@@ -50,25 +57,45 @@ export function toldApart(
   return { bot, detail: at ? `Updated ${at}` : null };
 }
 
+export type LinkingItem = Pick<
+  TranscriptItem,
+  "id" | "role" | "sender" | "links" | "handedTo" | "broughtOver"
+>;
+
 /**
  * What sending these links lets `reader`, the bot the message goes to, read, or null when it is
  * nothing new. On its home computer it can read a task it started without a link. The engine
  * checks each read, including whether the request came from that task.
+ *
+ * `handed` for a message to another bot: the copy its chat keeps gives nobody anything, so Unlink
+ * there ends nothing. Else the bot can already read what `chat`, its own, links in a person's
+ * message and hasn't unlinked there.
  */
 export function linkReach(
   reader: Pick<Bot, "id" | "name" | "worksOn">,
-  tasks: readonly Pick<Task, "botId" | "startedByBot">[],
+  tasks: readonly Pick<Task, "key" | "botId" | "startedByBot">[],
   botName: (botId: string) => string | null,
+  handed: boolean,
+  chat?: { items: readonly LinkingItem[]; interSession: Transcript["interSession"] },
 ): string | null {
   const others = tasks.filter((task) => task.botId !== reader.id);
   if (!others.length) return null;
   if (reader.worksOn !== undefined)
-    return `${reader.name} can only read its own tasks while working on another computer.`;
-  const [first, ...more] = others.filter((task) => task.startedByBot !== reader.id);
+    return `${reader.name} can only read its own tasks while working on another computer. A link to another bot's task works once it's back.`;
+  const linked = new Set<string>();
+  if (!handed && chat) {
+    const { items, interSession } = chat;
+    for (const item of items)
+      if (item.links && !item.handedTo && !item.broughtOver && isPersonsOwn(item, interSession))
+        for (const { key, state } of item.links) if (state !== "unlinked") linked.add(key);
+  }
+  const [first, ...more] = others.filter(
+    (task) => task.startedByBot !== reader.id && !linked.has(task.key),
+  );
   if (!first) return null;
   return more.length === 0
-    ? `Sending this link may let ${reader.name} read ${botName(first.botId) ?? "another bot"}'s task, including later messages. You can unlink it.`
-    : `Sending these links may let ${reader.name} read other bots' tasks, including later messages. You can unlink them.`;
+    ? `Sending this link may let ${reader.name} read ${botName(first.botId) ?? "another bot"}'s task, including later messages.${handed ? "" : " You can unlink it."}`
+    : `Sending these links may let ${reader.name} read other bots' tasks, including later messages.${handed ? "" : " You can unlink them."}`;
 }
 
 /** The key of the task whose row this window is dragging, while it does. */

@@ -4172,6 +4172,8 @@ export function Composer({
         toBot ?? bot,
         taskKeys.flatMap((key) => (refusedLinks[key] ? [] : (listedTask(key) ?? []))),
         (id) => threadLinks?.bot(id)?.name ?? null,
+        handTo !== null,
+        transcript,
       )
     : null;
   const fieldName = reading
