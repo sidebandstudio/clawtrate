@@ -1,0 +1,668 @@
+// An app open on a device (app-session.ts), against an engine small enough to read: what it takes,
+// refuses and answers is the engine's own contract, and each test says when its answers come.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createAppSession,
+  initialState,
+  type AppChangesRead,
+  type AppLink,
+  type AppOp,
+  type AppRecord,
+  type AppRecordsPage,
+  type AppSessionOptions,
+  type AppSummary,
+  type AppToPage,
+  type AppWriteChange,
+  type AppWriteOutcome,
+  type ClawtrateState,
+  type PageRecord,
+} from "../src/index.ts";
+
+const you = { kind: "person", you: true } as const;
+const NEVER = new Promise<never>(() => {});
+
+function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
+  const records = new Map<string, AppRecord>();
+  const log: { id: string; removed: boolean }[] = [];
+  const answers = new Map<string, AppWriteOutcome>();
+  const engine = {
+    records,
+    pageSize: 200,
+    keptFrom: 0,
+    writes: [] as { id: string; change: AppWriteChange }[],
+    values: null as unknown,
+    /** What the next call of each kind does in place of answering, once. */
+    next: {} as Partial<Record<keyof AppLink, () => Promise<unknown> | undefined>>,
+    get changed() {
+      return log.length;
+    },
+    /** What another device or a bot does. */
+    take(op: AppOp): AppWriteOutcome {
+      const held = records.get(op.id);
+      const moved = (why: string): AppWriteOutcome => ({
+        ...{ outcome: "refused", why },
+        record: { id: op.id, now: held ?? null },
+      });
+      if (op.op === "add") {
+        if (held) return { outcome: "refused", why: "There is one with that id." };
+        const at = log.length + 1;
+        const by = { createdAt: at, createdBy: you, updatedAt: at, updatedBy: you };
+        records.set(op.id, { ...op, revision: 1, ...by });
+      } else if (!held) return moved("It was removed.");
+      else if (op.op === "remove") {
+        if (held.revision !== op.revision) return moved("It changed.");
+        records.delete(op.id);
+      } else {
+        for (const [key, was] of Object.entries(op.was))
+          if ((held.values[key] ?? null) !== was) return moved("It changed.");
+        const values = { ...held.values, ...op.set };
+        records.set(op.id, { ...held, values, revision: held.revision + 1, updatedBy: you });
+      }
+      log.push({ id: op.id, removed: op.op === "remove" });
+      return { outcome: "taken" };
+    },
+  };
+  for (const [id, values] of Object.entries(rows))
+    engine.take({ op: "add", id, collection: "sets", values });
+  const instead = (kind: keyof AppLink) => {
+    const act = engine.next[kind];
+    delete engine.next[kind];
+    return act?.();
+  };
+  const link: AppLink = {
+    async records(after) {
+      const other = await instead("records");
+      if (other) return other as AppRecordsPage;
+      const ids = [...records.keys()].sort().filter((id) => after === undefined || id > after);
+      const page = ids.slice(0, engine.pageSize);
+      return {
+        records: page.map((id) => records.get(id)!),
+        next: ids.length > page.length ? page.at(-1)! : null,
+        changed: log.length,
+      };
+    },
+    async changes(after): Promise<AppChangesRead> {
+      const other = await instead("changes");
+      if (other) return other as AppChangesRead;
+      if (after < engine.keptFrom || after > log.length) return { reset: true };
+      const ids = [...new Set(log.slice(after).map(({ id }) => id))];
+      return {
+        records: ids.flatMap((id) => records.get(id) ?? []),
+        removed: ids.filter((id) => !records.has(id)),
+        changed: log.length,
+      };
+    },
+    async write(id, change) {
+      engine.writes.push(structuredClone({ id, change }));
+      const act = instead("write");
+      const other = (await act) as AppWriteOutcome | undefined;
+      if (other) return other;
+      const before = answers.get(id);
+      if (before) return before;
+      let answer: AppWriteOutcome = { outcome: "taken" };
+      if ("values" in change) engine.values = change.values;
+      else for (const op of change.ops) if (answer.outcome === "taken") answer = engine.take(op);
+      answers.set(id, answer);
+      return answer;
+    },
+  };
+  return { engine, link };
+}
+
+/** The device's state as its client has it. */
+const known = (changed: number | null, connected = true, gatewayId = "g"): ClawtrateState => ({
+  ...initialState,
+  connection: {
+    ...initialState.connection,
+    status: connected ? "connected" : "reconnecting",
+    gatewayId,
+  },
+  apps: changed === null ? [] : [{ id: "app", changed } as AppSummary],
+});
+
+const settled = () => vi.advanceTimersByTimeAsync(0);
+
+/** A page of the app, as its worker keeps what the host tells it. */
+function page(session: ReturnType<typeof createAppSession>) {
+  const seen = {
+    items: new Map<string, PageRecord>(),
+    loading: true,
+    connected: null as boolean | null,
+    replies: new Map<number, string[] | string>(),
+    messages: [] as AppToPage[],
+  };
+  let n = 0;
+  const frame = session.open((message) => {
+    seen.messages.push(message);
+    if ("appConnected" in message) seen.connected = message.appConnected;
+    else if ("appReply" in message)
+      seen.replies.set(
+        message.appReply.n,
+        "error" in message.appReply ? message.appReply.error : message.appReply.ids,
+      );
+    else {
+      const { reset, changed, removed, loading } = message.appRecords;
+      if (reset) seen.items.clear();
+      for (const each of changed) seen.items.set(each.id, each);
+      for (const id of removed) seen.items.delete(id);
+      seen.loading = loading === true;
+    }
+  });
+  return {
+    ...seen,
+    seen,
+    frame,
+    write(...ops: object[]) {
+      frame.receive({ appWrite: { n: ++n, ops } });
+      return n;
+    },
+    reps: () => [...seen.items.values()].map(({ values }) => values.reps),
+  };
+}
+const add = (reps: unknown) => ({ op: "add", collection: "sets", values: { reps } });
+
+async function opened(
+  rows: Parameters<typeof fakeEngine>[0] = {},
+  more: Partial<AppSessionOptions> = {},
+) {
+  const { engine, link } = fakeEngine(rows);
+  const session = createAppSession({ appId: "app", gatewayId: "g", link, ...more });
+  const follow = (connected = true) => session.follow(known(engine.changed, connected));
+  const here = page(session);
+  follow();
+  await settled();
+  return { engine, link, session, follow, page: here };
+}
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("the records of an open app", () => {
+  it("#6634: they are read in parts, and one changed or removed between two parts is as it is now", async () => {
+    const { engine, link } = fakeEngine({ a: { reps: 1 }, b: { reps: 2 }, c: { reps: 3 } });
+    engine.pageSize = 1;
+    const session = createAppSession({ appId: "app", gatewayId: "g", link });
+    const here = page(session);
+    expect([session.state.status, here.seen.loading, here.seen.connected]).toEqual([
+      "loading",
+      true,
+      false,
+    ]);
+    const second = link.records;
+    let parts = 0;
+    link.records = async (after) => {
+      const part = await second(after);
+      parts += 1;
+      if (parts === 1) {
+        engine.take({ op: "update", id: "a", set: { reps: 9 }, was: { reps: 1 } });
+        engine.take({ op: "remove", id: "b", revision: 1 });
+        engine.take({ op: "add", id: "0", collection: "sets", values: { reps: 7 } });
+      }
+      return part;
+    };
+    session.follow(known(3));
+    await settled();
+    expect(parts).toBe(2);
+    expect(here.seen.loading).toBe(false);
+    expect(session.state).toMatchObject({ status: "ready", connected: true, unsaved: 0 });
+    expect(here.reps().sort()).toEqual([3, 7, 9]);
+  });
+
+  it("#6634: another device's change is there once its number is told, also when an answer is short", async () => {
+    const { engine, follow, page: here } = await opened({ a: { reps: 1 } });
+    engine.take({ op: "add", id: "b", collection: "sets", values: { reps: 2 } });
+    engine.take({ op: "add", id: "c", collection: "sets", values: { reps: 3 } });
+    const b = engine.records.get("b")!;
+    engine.next.changes = () => Promise.resolve({ records: [b], removed: [], changed: 2 });
+    follow();
+    await settled();
+    expect(here.reps()).toEqual([1, 2, 3]);
+  });
+
+  it("#6634: a change told while one is being read is read after it", async () => {
+    const { engine, follow, page: here } = await opened({ a: { reps: 1 } });
+    let answer = (_: unknown) => {};
+    engine.next.changes = () => new Promise((resolve) => (answer = resolve));
+    engine.take({ op: "add", id: "b", collection: "sets", values: { reps: 2 } });
+    follow();
+    await settled();
+    engine.take({ op: "add", id: "c", collection: "sets", values: { reps: 3 } });
+    follow();
+    answer({ records: [engine.records.get("b")!], removed: [], changed: 2 });
+    await settled();
+    expect(here.reps()).toEqual([1, 2, 3]);
+  });
+
+  it("#6634: they are read anew when the changes since are no longer kept, or the engine was put back", async () => {
+    const { engine, link, session, follow, page: here } = await opened({ a: { reps: 1 } });
+    follow(false);
+    engine.take({ op: "remove", id: "a", revision: 1 });
+    engine.take({ op: "add", id: "b", collection: "sets", values: { reps: 2 } });
+    engine.keptFrom = 3;
+    follow();
+    await settled();
+    expect([here.reps(), here.seen.loading]).toEqual([[2], false]);
+
+    const older = fakeEngine({ z: { reps: 5 } });
+    follow(false);
+    Object.assign(link, older.link);
+    // The number can be the very same by chance: the connection alone asks.
+    session.follow(known(3));
+    await settled();
+    expect(here.reps()).toEqual([5]);
+  });
+
+  it("#6634: records that didn't load are read again by the person, or on the next connection", async () => {
+    const { engine, link } = fakeEngine({ a: { reps: 1 } });
+    const session = createAppSession({ appId: "app", gatewayId: "g", link });
+    const here = page(session);
+    engine.next.records = () => Promise.reject(new Error("Too slow."));
+    session.follow(known(1));
+    await settled();
+    expect(session.state.status).toBe("failed");
+    session.retry();
+    expect(session.state.status).toBe("loading");
+    await settled();
+    expect([session.state.status, here.reps()]).toEqual(["ready", [1]]);
+  });
+
+  it("#6634: a load the connection's end cut off starts over, and shows each record once", async () => {
+    const { engine, link } = fakeEngine({ a: { reps: 1 }, b: { reps: 2 } });
+    engine.pageSize = 1;
+    const session = createAppSession({ appId: "app", gatewayId: "g", link });
+    const here = page(session);
+    let cut = (_: Error) => {};
+    const read = link.records;
+    link.records = (after) =>
+      after === undefined ? read() : new Promise((_, reject) => (cut = reject));
+    session.follow(known(2));
+    await settled();
+    expect([here.reps(), here.seen.loading]).toEqual([[1], true]);
+    session.follow(known(2, false));
+    cut(new Error("cut"));
+    await settled();
+    expect(session.state).toMatchObject({ status: "loading", connected: false });
+    link.records = read;
+    session.follow(known(2));
+    await settled();
+    expect([here.reps(), here.seen.loading]).toEqual([[1, 2], false]);
+  });
+
+  it("#6634: a page opened later has every record, in messages of a bounded length", async () => {
+    const rows = Object.fromEntries(
+      Array.from({ length: 1_200 }, (_, n) => [`r${n}`, { reps: n }]),
+    );
+    const { session } = await opened(rows);
+    const later = page(session);
+    expect(later.seen.items.size).toBe(1_200);
+    expect(later.seen.loading).toBe(false);
+    expect(
+      later.seen.messages.map((each) =>
+        "appRecords" in each ? each.appRecords.changed.length : 0,
+      ),
+    ).toEqual([0, 500, 500, 200]);
+  });
+
+  it("#6634: a page is told who changed a record by name alone", async () => {
+    const { engine, follow, page: here } = await opened({ a: { reps: 1 } });
+    engine.records.set("a", {
+      ...engine.records.get("a")!,
+      updatedBy: { kind: "bot", botId: "pip-7", name: "Pip" },
+    });
+    engine.take({ op: "add", id: "b", collection: "sets", values: {} });
+    engine.next.changes = () =>
+      Promise.resolve({ records: [engine.records.get("a")!], removed: [], changed: 2 });
+    follow();
+    await settled();
+    expect(here.seen.items.get("a")!.by).toEqual({ kind: "bot", name: "Pip" });
+  });
+});
+
+describe("what a page writes", () => {
+  it("#6634: an entry is in the page's records by the time its write resolves, with its id", async () => {
+    const { page: here, engine } = await opened();
+    const n = here.write(add(8));
+    await settled();
+    const [id] = here.seen.replies.get(n) as string[];
+    expect(engine.records.has(id!)).toBe(true);
+    const reply = here.seen.messages.findIndex((each) => "appReply" in each);
+    const record = here.seen.messages.findIndex(
+      (each) => "appRecords" in each && each.appRecords.changed.length > 0,
+    );
+    expect(record).toBeLessThan(reply);
+  });
+
+  it("#6634: the change can arrive before its write's own answer, and the entry shows once", async () => {
+    const { page: here, engine, follow } = await opened();
+    let answer = (_: AppWriteOutcome) => {};
+    engine.next.write = () => {
+      const { change } = engine.writes.at(-1)!;
+      if ("ops" in change) engine.take(change.ops[0]!);
+      return new Promise((resolve) => (answer = resolve));
+    };
+    const n = here.write(add(8));
+    await settled();
+    follow();
+    await settled();
+    expect(here.reps()).toEqual([8]);
+    expect(here.seen.replies.has(n)).toBe(false);
+    answer({ outcome: "taken" });
+    await settled();
+    expect(here.reps()).toEqual([8]);
+    expect(here.seen.replies.has(n)).toBe(true);
+  });
+
+  it("#6634: a write names what was there, and two quick ones on a field don't refuse each other", async () => {
+    const { page: here, engine, session } = await opened({ a: { reps: 1, kg: 50 } });
+    const update = (set: object) => ({ op: "update", id: "a", set });
+    here.write(update({ reps: 2 }));
+    here.write(update({ reps: 3 }));
+    here.write({ op: "remove", id: "a" });
+    await settled();
+    expect(engine.writes.map(({ change }) => ("ops" in change ? change.ops[0] : null))).toEqual([
+      { op: "update", id: "a", set: { reps: 2 }, was: { reps: 1 } },
+      { op: "update", id: "a", set: { reps: 3 }, was: { reps: 2 } },
+      { op: "remove", id: "a", revision: 3 },
+    ]);
+    expect([engine.records.size, session.state.unsaved]).toEqual([0, 0]);
+  });
+
+  it("#6634: a refused change is held, the page has the record as it is now, and Try again is on that one", async () => {
+    const { page: here, engine, session } = await opened({ a: { reps: 1, kg: 50 } });
+    // Another device was first, and this one hasn't heard.
+    engine.take({ op: "update", id: "a", set: { reps: 5 }, was: { reps: 1 } });
+    const n = here.write({ op: "update", id: "a", set: { reps: 2 } });
+    await settled();
+    expect(session.state).toMatchObject({ unsaved: 1, why: "It changed." });
+    expect(here.reps()).toEqual([5]);
+    expect(here.seen.replies.has(n)).toBe(false);
+    session.retry();
+    await settled();
+    expect(engine.records.get("a")!.values).toEqual({ reps: 2, kg: 50 });
+    // The engine keeps its refusal under the first id.
+    expect(new Set(engine.writes.map(({ id }) => id)).size).toBe(2);
+    expect(session.state).toMatchObject({ unsaved: 0, why: null });
+    expect(here.seen.replies.get(n)).toEqual([]);
+  });
+
+  it("#6634: a refused entry keeps its record's id when it goes again", async () => {
+    const { page: here, engine, session } = await opened();
+    engine.next.write = () => Promise.resolve({ outcome: "refused", why: "Give its reps." });
+    here.write(add(null));
+    await settled();
+    session.retry();
+    await settled();
+    const ids = engine.writes.map(({ change }) => "ops" in change && change.ops[0]!.id);
+    expect(ids[0]).toBe(ids[1]);
+    expect(engine.records.size).toBe(1);
+  });
+
+  it("#6634: a change of a record that is gone is refused at once", async () => {
+    const { page: here, engine, session } = await opened();
+    const n = here.write({ op: "update", id: "nowhere", set: { reps: 2 } });
+    expect(here.seen.replies.get(n)).toBe("That entry isn't there any more.");
+    expect([engine.writes.length, session.state.unsaved]).toEqual([0, 0]);
+  });
+
+  it("#6634: a write whose answer was lost goes once more by itself, under the same id, and is in once", async () => {
+    const { page: here, engine, session, follow } = await opened();
+    let lost = (_: AppWriteOutcome) => {};
+    const { take } = engine;
+    engine.next.write = () => {
+      const { change } = engine.writes.at(-1)!;
+      if ("ops" in change) take(change.ops[0]!);
+      return new Promise((resolve) => (lost = resolve));
+    };
+    const n = here.write(add(8));
+    await settled();
+    follow(false);
+    lost({ outcome: "unknown" });
+    await settled();
+    expect(session.state).toMatchObject({ connected: false, unsaved: 1 });
+    follow();
+    await settled();
+    expect(session.state.unsaved).toBe(0);
+    expect(here.reps()).toEqual([8]);
+    expect(here.seen.replies.get(n)).toHaveLength(1);
+    expect(new Set(engine.writes.map(({ id }) => id)).size).toBe(1);
+  });
+
+  it("#6634: one that is lost twice waits for the person, and still goes under its first id", async () => {
+    const { page: here, engine, session, follow } = await opened();
+    const unknown = () => Promise.resolve({ outcome: "unknown" });
+    engine.next.write = () => {
+      engine.next.write = unknown;
+      return unknown();
+    };
+    here.write(add(8));
+    await settled();
+    expect([engine.writes.length, session.state.unsaved]).toEqual([2, 1]);
+    follow(false);
+    follow();
+    await settled();
+    expect([engine.writes.length, session.state.unsaved]).toEqual([2, 1]);
+    session.retry();
+    await settled();
+    expect(session.state.unsaved).toBe(0);
+    expect(new Set(engine.writes.map(({ id }) => id)).size).toBe(1);
+    expect(here.reps()).toEqual([8]);
+  });
+
+  it("#6634: one made with no connection is held, and only the person sends it", async () => {
+    const { page: here, engine, session, follow } = await opened();
+    follow(false);
+    const n = here.write(add(8));
+    await settled();
+    expect(session.state).toMatchObject({ connected: false, unsaved: 1 });
+    follow();
+    await settled();
+    expect([engine.writes.length, session.state.unsaved]).toEqual([0, 1]);
+    session.retry();
+    await settled();
+    expect([here.reps(), session.state.unsaved]).toEqual([[8], 0]);
+    expect(here.seen.replies.get(n)).toHaveLength(1);
+  });
+
+  it("#6634: discarding lets go of what is held alone, and its page hears of it", async () => {
+    const { page: here, engine, session, follow } = await opened();
+    follow(false);
+    const n = here.write(add(8));
+    session.discard();
+    expect(session.state.unsaved).toBe(0);
+    expect(here.seen.replies.get(n)).toBe("The entry was discarded.");
+    follow();
+    session.retry();
+    await settled();
+    expect(engine.writes).toEqual([]);
+  });
+
+  it("#6634: a page that starts again loses no write, and hears no answer to the one before it", async () => {
+    const { page: first, engine, session } = await opened();
+    let answer = (_: undefined) => {};
+    engine.next.write = () => new Promise((resolve) => (answer = resolve));
+    const n = first.write(add(8));
+    await settled();
+    first.frame.close();
+    const second = page(session);
+    answer(undefined);
+    await settled();
+    expect(second.reps()).toEqual([8]);
+    expect([first.seen.replies.has(n), second.seen.replies.size]).toEqual([false, 0]);
+    first.write(add(9));
+    await settled();
+    expect(engine.records.size).toBe(1);
+  });
+
+  it("#6634: two frames of one app show each other's entries, and each hears its own answers", async () => {
+    const { page: chat, session } = await opened();
+    const large = page(session);
+    chat.write(add(1));
+    large.write(add(2));
+    await settled();
+    expect([chat.reps(), large.reps()]).toEqual([
+      [1, 2],
+      [1, 2],
+    ]);
+    expect([chat.seen.replies.size, large.seen.replies.size]).toEqual([1, 1]);
+  });
+
+  it("#6634: an app that is gone answers every write, shows nothing and asks nothing more", async () => {
+    const kept: (string | null)[] = [];
+    const store = { read: () => null, write: (value: string | null) => void kept.push(value) };
+    const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } }, { store });
+    engine.next.write = () => NEVER;
+    const n = here.write(add(8));
+    await settled();
+    session.follow(known(null));
+    await settled();
+    expect(session.state).toMatchObject({ status: "closed", connected: false, unsaved: 0 });
+    expect([here.reps(), here.seen.replies.get(n)]).toEqual([
+      [],
+      "This app isn't available any more.",
+    ]);
+    // An app put back has the entry again.
+    expect(kept.at(-1)).toContain('"reps":8');
+    const { length } = engine.writes;
+    here.write(add(9));
+    follow();
+    session.retry();
+    await settled();
+    expect([engine.writes.length, session.state.status]).toEqual([length, "closed"]);
+  });
+
+  it("#6634: a list not here yet, or another engine's, closes nothing", async () => {
+    const { session } = await opened({ a: { reps: 1 } });
+    const { apps: _none, ...waiting } = known(1);
+    session.follow(waiting);
+    expect(session.state).toMatchObject({ status: "ready", connected: false });
+    session.follow(known(null, true, "another"));
+    expect(session.state).toMatchObject({ status: "ready", connected: false });
+  });
+
+  it("#6634: writes that weren't in come back after the host restarts, and what is not one doesn't", async () => {
+    let held: string | null = null;
+    const store = { read: () => held, write: (value: string | null) => void (held = value) };
+    const { page: here, session, follow, engine, link } = await opened({}, { store });
+    follow(false);
+    here.write(add(8));
+    session.close();
+    expect(held).not.toBeNull();
+    const again = createAppSession({ appId: "app", gatewayId: "g", link, store });
+    expect(again.state.unsaved).toBe(1);
+    again.follow(known(0));
+    again.retry();
+    await settled();
+    expect([engine.records.size, held]).toEqual([1, null]);
+    for (const wrong of ["{", "7", '[{"id":"w","change":{"ops":[{"op":"drop"}]}}]']) {
+      held = wrong;
+      expect(createAppSession({ appId: "app", gatewayId: "g", link, store }).state.unsaved).toBe(0);
+    }
+  });
+
+  it("#6634: anything a page says in another shape reaches no engine", async () => {
+    const { page: here, engine } = await opened({ a: { reps: 1 } });
+    const refused = [
+      [],
+      [{ op: "drop", id: "a" }],
+      [{ op: "add", collection: "sets", values: { id: "mine" } }],
+      [{ op: "add", collection: "Sets", values: {} }],
+      [{ op: "add", collection: "sets", values: { note: "n".repeat(4_001) } }],
+      [{ op: "add", collection: "sets", values: { deep: {} } }],
+      [{ op: "update", id: "a", set: null }],
+      Array.from({ length: 101 }, () => add(1)),
+    ];
+    refused.forEach((ops) => expect(here.seen.replies.has(here.write(...ops))).toBe(true));
+    for (const appWrite of [null, 7, { ops: [add(1)] }, { n: "1", ops: [add(1)] }])
+      here.frame.receive({ appWrite });
+    here.write({ ...add(1), id: "a", appId: "another", revision: 9 });
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    const { change } = engine.writes[0]!;
+    const [op] = "ops" in change ? change.ops : [];
+    expect(Object.keys(op!).sort()).toEqual(["collection", "id", "op", "values"]);
+    expect(op!.id).not.toBe("a");
+  });
+
+  it("#6634: a page that writes without end is stopped, and can write again later", async () => {
+    const { page: here, engine } = await opened();
+    for (let n = 0; n < 300; n++) {
+      here.write(add(n));
+      await settled();
+    }
+    expect(engine.records.size).toBe(200);
+    await vi.advanceTimersByTimeAsync(10_000);
+    here.write(add(1));
+    await settled();
+    expect(engine.records.size).toBe(201);
+  });
+
+  it("#6634: at most 100 writes wait", async () => {
+    const { page: here, session, follow } = await opened();
+    follow(false);
+    for (let n = 0; n < 101; n++) here.write(add(n));
+    expect(session.state.unsaved).toBe(100);
+    expect(here.seen.replies.size).toBe(1);
+  });
+});
+
+describe("an app that was a page", () => {
+  it("#6634: the last of what is set on it goes to the engine, whole", async () => {
+    const { page: here, engine, session, follow } = await opened({}, { values: [["a", "1"]] });
+    expect(session.values()).toEqual([["a", "1"]]);
+    let answer = (_: undefined) => {};
+    engine.next.write = () => new Promise((resolve) => (answer = resolve));
+    here.frame.receive({ kept: [["a", "2"]] });
+    await settled();
+    here.frame.receive({ kept: [["a", "3"]] });
+    here.frame.receive({ kept: [["a", "4"]] });
+    answer(undefined);
+    await settled();
+    expect(engine.writes.map(({ change }) => change)).toEqual([
+      { values: [["a", "2"]] },
+      { values: [["a", "4"]] },
+    ]);
+    follow(false);
+    here.frame.receive({ kept: [["a", "5"]] });
+    here.frame.receive({ kept: [] });
+    expect(session.state.unsaved).toBe(1);
+    follow();
+    session.retry();
+    await settled();
+    expect([engine.values, session.values(), session.state.unsaved]).toEqual([[], [], 0]);
+  });
+
+  it("#6634: any other app keeps nothing there", async () => {
+    const { page: here, engine } = await opened();
+    here.frame.receive({ kept: [["a", "2"]] });
+    await settled();
+    expect(engine.writes).toEqual([]);
+  });
+});
+
+describe("a version being tried", () => {
+  const field = { key: "rest", label: "Rest", type: "number", default: 90 } as const;
+  const trial = [{ key: "sets", label: "Sets", one: "set", fields: [field] }];
+
+  it("#6634: it runs on a copy with its new fields, and nothing it writes leaves", async () => {
+    const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } }, { trial });
+    expect(here.seen.items.get("a")!.values).toEqual({ rest: 90, reps: 1 });
+    const n = here.write(add(8));
+    const [id] = here.seen.replies.get(n) as string[];
+    here.write({ op: "update", id, set: { reps: 9 } });
+    here.write({ op: "remove", id: "a" });
+    expect([...here.seen.items.values()].map(({ values }) => values)).toEqual([
+      { rest: 90, reps: 9 },
+    ]);
+    expect([engine.writes, [...engine.records.keys()], session.state.unsaved]).toEqual([
+      [],
+      ["a"],
+      0,
+    ]);
+    engine.take({ op: "add", id: "b", collection: "sets", values: { reps: 2 } });
+    follow();
+    follow(false);
+    follow();
+    await settled();
+    expect(here.reps()).toEqual([9]);
+  });
+});

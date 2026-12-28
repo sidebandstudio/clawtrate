@@ -165,6 +165,11 @@ export interface AppDetail extends AppSummary {
   values?: PageValues;
 }
 
+/** A removed app, until it is put back or deleted for good. */
+export interface RemovedApp extends AppSummary {
+  removedAt: number;
+}
+
 /** One change of its records, for its activity. */
 export interface AppChange {
   change: number;
@@ -182,6 +187,8 @@ export interface AppChange {
 export interface AppSource {
   n: number;
   source: string;
+  /** The app's collections as they are with this version used: those it would add among them. */
+  collections: AppCollection[];
 }
 
 /**
@@ -190,7 +197,12 @@ export interface AppSource {
  */
 export type AppWriteOutcome =
   | { outcome: "taken" }
-  | { outcome: "refused"; why: string }
+  | {
+      outcome: "refused";
+      why: string;
+      /** The record that moved on since its writer read it, as it is now; null once it is removed. */
+      record?: { id: string; now: AppRecord | null };
+    }
   | { outcome: "unsent" }
   | { outcome: "unknown" };
 

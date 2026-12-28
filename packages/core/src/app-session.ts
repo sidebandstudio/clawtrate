@@ -12,6 +12,7 @@ import {
   isAppKey,
   pageValuesOf,
   type AppChangesRead,
+  type AppCollection,
   type AppOp,
   type AppRecord,
   type AppRecordsPage,
@@ -92,8 +93,11 @@ export interface AppSessionOptions {
   link: AppLink;
   /** `AppDetail.values`, of an app that was a page. */
   values?: PageValues;
-  /** Runs on a copy: the records are read once, and nothing written leaves this session. */
-  trial?: boolean;
+  /**
+   * Runs on a copy: the records are read once, and nothing written leaves this session. They have
+   * the fields of these, the version's own (`AppSource.collections`).
+   */
+  trial?: AppCollection[];
   /** Where writes that aren't in outlast the host, private to this device and this person. */
   store?: { read(): string | null; write(kept: string | null): void };
 }
@@ -137,7 +141,7 @@ const shown = (record: AppRecord): PageRecord => {
 };
 
 export function createAppSession(options: AppSessionOptions): AppSession {
-  const { appId, gatewayId, link, trial = false, store } = options;
+  const { appId, gatewayId, link, trial, store } = options;
   const listeners = new Set<() => void>();
   const frames = new Set<(message: AppToPage) => void>();
   const records = new Map<string, AppRecord>();
@@ -161,6 +165,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       why: waiting.find(({ refused }) => refused !== null)?.refused ?? null,
     };
   }
+  const keep = (record: AppRecord): PageRecord => {
+    const fields = trial?.find(({ key }) => key === record.collection)?.fields ?? [];
+    const unset = fields.map(({ key, default: value }) => [key, value ?? null] as const);
+    const whole = { ...record, values: { ...Object.fromEntries(unset), ...record.values } };
+    records.set(record.id, whole);
+    return shown(whole);
+  };
   const tell = () => {
     const next = stateNow();
     if (JSON.stringify(next) === JSON.stringify(state)) return;
@@ -187,9 +198,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       // A record changed between two parts is told again by the changes since the first.
       if (first) changed = page.changed;
       first = false;
-      for (const record of page.records) records.set(record.id, record);
       after = page.next ?? undefined;
-      send({ appRecords: { changed: page.records.map(shown), removed: [], loading: true } });
+      send({ appRecords: { changed: page.records.map(keep), removed: [], loading: true } });
     } while (after !== undefined);
   }
 
@@ -221,12 +231,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
             continue;
           }
           for (const id of news.removed) records.delete(id);
-          for (const record of news.records) records.set(record.id, record);
+          const changedNow = news.records.map(keep);
           changed = Math.max(changed, news.changed);
           if (news.records.length + news.removed.length > 0)
             send({
               appRecords: {
-                ...{ changed: news.records.map(shown), removed: news.removed },
+                ...{ changed: changedNow, removed: news.removed },
                 ...(!loaded && { loading: true }),
               },
             });
@@ -264,20 +274,29 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       if (write === undefined || !connected) break;
       write.stands = "going";
       tell();
-      const { outcome, ...said }: AppWriteOutcome & { why?: string } = landed(write)
+      const said: AppWriteOutcome = landed(write)
         ? { outcome: "taken" }
-        : await link.write(write.id, write.change).catch(() => ({ outcome: "unknown" as const }));
+        : await link
+            .write(write.id, write.change)
+            .catch((): AppWriteOutcome => ({ outcome: "unknown" }));
       if (closed) break;
-      if (outcome === "taken") {
+      if (said.outcome === "taken") {
         // The page finds the entry in its records once its write resolves.
         if ("ops" in write.change) await read();
         settle(write);
-      } else if (outcome === "unknown" && !write.again) {
+      } else if (said.outcome === "unknown" && !write.again) {
         write.again = true;
         write.stands = connected ? "queued" : "unsure";
       } else {
         write.stands = "held";
-        write.refused = outcome === "refused" ? (said.why ?? "") : null;
+        write.refused = said.outcome === "refused" ? said.why : null;
+        // The person sees what it is now before they press Try again.
+        if (said.outcome === "refused" && said.record) {
+          const { id, now } = said.record;
+          if (now === null) records.delete(id);
+          const changed = now === null ? [] : [keep(now)];
+          send({ appRecords: { changed, removed: now === null ? [id] : [] } });
+        }
       }
       keepWrites();
     }
@@ -300,7 +319,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   function tryHere(ops: readonly AppOp[]): void {
     const now = Date.now();
     const you = { kind: "person", you: true } as const;
-    const news: AppRecord[] = [];
+    const news: PageRecord[] = [];
     const removed: string[] = [];
     for (const op of ops) {
       const was = records.get(op.id);
@@ -309,21 +328,14 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         removed.push(op.id);
         continue;
       }
+      const by = { updatedAt: now, updatedBy: you };
       const record: AppRecord =
-        op.op === "add" || was === undefined
-          ? {
-              ...{ id: op.id, collection: op.op === "add" ? op.collection : "" },
-              ...{ values: op.op === "add" ? op.values : op.set, revision: 1 },
-              ...{ createdAt: now, createdBy: you, updatedAt: now, updatedBy: you },
-            }
-          : {
-              ...{ ...was, values: { ...was.values, ...op.set }, revision: was.revision + 1 },
-              ...{ updatedAt: now, updatedBy: you },
-            };
-      records.set(op.id, record);
-      news.push(record);
+        op.op === "add"
+          ? { ...op, revision: 1, createdAt: now, createdBy: you, ...by }
+          : { ...was!, values: { ...was!.values, ...op.set }, revision: was!.revision + 1, ...by };
+      news.push(keep(record));
     }
-    send({ appRecords: { changed: news.map(shown), removed } });
+    send({ appRecords: { changed: news, removed } });
   }
 
   /**
@@ -408,8 +420,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         tell();
       }
       // Each connection starts with a read: the engine may have been put back to an earlier day.
-      if (came || news) void read();
-      if (came) void sendAll();
+      // What goes again waits for it: the records can say that it is in.
+      if (came) void read().then(sendAll);
+      else if (news) void read();
     },
     open(tellFrame) {
       let open = true;

@@ -152,6 +152,7 @@ import {
   type AppTint,
   type AppWriteOutcome,
   type PageValues,
+  type RemovedApp,
 } from "./apps.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -2082,10 +2083,11 @@ export type BridgeCommand =
   | { type: "pinApp"; appId: string; pinned: boolean; stamp: GatewayStamp }
   /** A person opened it: the order of recent apps follows. */
   | { type: "openedApp"; appId: string; stamp: GatewayStamp }
-  /** Removes one with its records, kept a while for `restoreApp`; `purgeApp` deletes it for good. */
+  /** Removes one with its records, kept 30 days for `restoreApp`; `purgeApp` deletes it for good. */
   | { type: "removeApp"; appId: string; stamp: GatewayStamp }
   | { type: "restoreApp"; appId: string; stamp: GatewayStamp }
   | { type: "purgeApp"; appId: string; stamp: GatewayStamp }
+  | { type: "listRemovedApps"; stamp: GatewayStamp }
   /**
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
    * same one, with the same `ops`, it lands once.
@@ -2651,6 +2653,7 @@ export type BridgeResultByType = {
   removeApp: void;
   restoreApp: void;
   purgeApp: void;
+  listRemovedApps: RemovedApp[];
   writeApp: AppWriteOutcome;
   setAppValues: AppWriteOutcome;
   undoAppChange: void;
@@ -6607,6 +6610,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         appId: id(command.appId, "app"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "listRemovedApps":
+      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
     case "savePageAsApp":
       return {
         type: command.type,
