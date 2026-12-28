@@ -320,6 +320,66 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
 test.describe("app history reads", () => {
   test.use(contextFor(SIZES[0]!));
 
+  test("#6634: Export counts stored changes even when the app fails to load", async ({ page }) => {
+    await openFixture(page, "apps=refused");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type !== "readAppSource") return invoke(command);
+        fixture.invoke = invoke;
+        throw new Error("Unavailable");
+      };
+    });
+    await rail(page).getByRole("button", { name: "Workouts", exact: true }).click();
+    await expect(surface(page).getByText("The app didn’t load.")).toBeVisible();
+    await open(page, "Export…");
+    await expect(history(page).getByText("Save CSV")).toBeEnabled();
+    await expect(history(page)).toContainText("1 change on this device");
+    await page.keyboard.press("Escape");
+    await surface(page).getByText("Try again").click();
+    await surface(page).getByRole("button", { name: "Discard" }).click();
+    await open(page, "Export…");
+    await expect(history(page).getByText("Save CSV")).toBeEnabled();
+    await expect(history(page)).not.toContainText("on this device");
+  });
+
+  test("#6634: earlier changes can be retried and a fresh list clears the error", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await work(page);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      let earlier = 0;
+      fixture.invoke = async (command) => {
+        if (command.type === "readAppActivity" && command.before && ++earlier !== 2)
+          throw new Error("Unavailable");
+        return invoke(command);
+      };
+    });
+    await open(page, "What changed…");
+    const more = history(page).getByText("Show earlier changes");
+    const alert = history(page).getByRole("alert");
+    const undo = history(page).getByRole("button", { name: "Undo" });
+    await more.click();
+    await expect(alert).toBeVisible();
+    await expect(undo).toHaveCount(50);
+    await expect(history(page).getByText("Try again")).toBeVisible();
+    await history(page).getByText("Try again").click();
+    await expect(undo).toHaveCount(100);
+    await expect(alert).toHaveCount(0);
+    await more.click();
+    await expect(alert).toBeVisible();
+    await setState(page, (s) => ({
+      ...s,
+      apps: s.apps!.map((app) => (app.id === "app-workouts" ? { ...app, version: 1 } : app)),
+    }));
+    await expect(undo).toHaveCount(50);
+    await expect(alert).toHaveCount(0);
+  });
+
   test("#6634: Export warns about a write still awaiting its answer", async ({ page }) => {
     await openFixture(page, "apps=some");
     await work(page);
