@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ClawtrateBridge, EngineAgent, ImportBotPreview } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { BringBotsOver, chooseLine } from "../src/import/BringBotsOver.tsx";
-import type { BringOver, BringRun, Found } from "../src/import/run.ts";
+import { useFound, type BringOver, type BringRun, type Found } from "../src/import/run.ts";
 
 type Instance = {
   type: unknown;
@@ -165,6 +165,75 @@ it("#6691: Try again waits for a new look, ticks that bot alone and keeps its wa
   await at.press(/^Bring over/);
   const [, , chosen] = at.start.mock.calls[0]!;
   expect(chosen.map((each) => [each.name, each.agent])).toEqual([["Scout", "claude"]]);
+});
+
+it("#6691: Try again never shows the list from before the import when the new look fails", async () => {
+  let bots = [PEBBLE, SCOUT];
+  let answers = true;
+  const looked = vi.fn<() => void>();
+  const start = vi.fn<BringOver["start"]>();
+  let run: BringRun | null = ended({ filesUnreadable: 1 });
+  const state = {
+    connection: { engine: true, status: "connected", gatewayId: "e-1", target: "t", hello: 1 },
+    engineAgents: [CLAUDE],
+    accounts: { models: [], bindings: [{ botId: "scout", provider: "claude" }] },
+  };
+  const bridge = {
+    getState: () => state,
+    subscribe: () => () => {},
+    invoke: async ({ type }: { type: string }) => {
+      if (type === "importPreview") return { product: "openclaw", bots };
+      looked();
+      if (!answers) throw new Error("no answer");
+      return [{ id: HOME, product: "openclaw", name: ".openclaw", readable: true }];
+    },
+  } as unknown as ClawtrateBridge;
+  const Sheet = () => {
+    const { found, again } = useFound(bridge, true, "e-1#t");
+    return createElement(BringBotsOver, {
+      ...{ found, onAgain: again, onOpen: () => {}, onClose: () => {} },
+      over: { run, starts: [], start, clear: () => (run = null) } as unknown as BringOver,
+      ...{ agents: [CLAUDE], running: undefined, bots: [], where: "this Mac" },
+    });
+  };
+  await act(async () => {
+    tree = create(createElement(BridgeProvider, { bridge, children: createElement(Sheet) }), {
+      createNodeMock,
+    });
+  });
+  const all = (match: (node: Instance) => boolean) => tree!.root.findAll(match);
+  const rows = () =>
+    all((node) => node.type === "li" && node.props["data-testid"] === "bring-bot").map(text);
+  const press = (words: RegExp) =>
+    act(async () =>
+      (
+        all((node) => node.type === "button" && words.test(text(node)))[0]!.props
+          .onClick as () => void
+      )(),
+    );
+  expect(looked).toHaveBeenCalledTimes(1);
+
+  // The list still says that neither bot is here: it isn't shown, and nothing can start from it.
+  answers = false;
+  await press(/^Try again$/);
+  expect(looked).toHaveBeenCalledTimes(2);
+  expect(rows()).toEqual([]);
+  // Its source looks again instead of opening that list.
+  await press(/^Bring over$/);
+  expect(looked).toHaveBeenCalledTimes(3);
+  expect(rows()).toEqual([]);
+  expect(start).not.toHaveBeenCalled();
+
+  answers = true;
+  bots = [here("Pebble"), here("Scout", { files: 1 })];
+  await press(/^Bring over$/);
+  expect(rows().map((row) => row.replace("Claude Code", ""))).toEqual([
+    "PebbleAlready here · nothing new",
+    "ScoutAlready here",
+  ]);
+  await press(/^Bring over/);
+  const [, , chosen] = start.mock.calls[0]!;
+  expect(chosen.map(({ name, before }) => [name, before])).toEqual([["Scout", true]]);
 });
 
 it("#6691: the list says it at the bot, new or here, and clears it once the note can be read", async () => {

@@ -1028,8 +1028,8 @@ function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
 
 export type View =
   | { at: "sources"; removed?: string }
-  /** `only`: the one bot ticked, chosen for again. */
-  | { at: "choose"; home: string; only?: string }
+  /** `only`: the one bot ticked, chosen for again, once a new look gives another home than `was`. */
+  | { at: "choose"; home: string; only?: string; was?: FoundHome | undefined }
   | { at: "left" }
   | { at: "items" };
 
@@ -1085,11 +1085,19 @@ export function BringBotsOver({
   // What Undo removed, said under the sources' title until the sheet closes.
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
   const { run } = over;
-  // Trying again for one bot waits for the new look: the list from before the import would call a
-  // bot new that is here by now.
-  const waits = view.at === "choose" && view.only !== undefined && found.status === "looking";
-  const choosing =
-    view.at === "choose" && !waits ? found.homes.find((home) => home.id === view.home) : undefined;
+  const named =
+    view.at === "choose" ? found.homes.find((home) => home.id === view.home) : undefined;
+  // Trying again for one bot waits for a new look, which one that failed isn't: the list from before
+  // the import would call a bot new that is here by now.
+  const waits =
+    view.at === "choose" &&
+    view.only !== undefined &&
+    (found.status === "looking" || named === view.was);
+  const choosing = waits ? undefined : named;
+  const showHome = (home: string) => {
+    if (waits && home === view.home) onAgain();
+    else setView({ at: "choose", home });
+  };
   // A run under way, or ended and not closed, is what the sheet shows.
   const ended = run !== null && runEnded(run);
   const landed = run === null ? 0 : botIds(run).size;
@@ -1150,7 +1158,8 @@ export function BringBotsOver({
         }}
         onTryAgain={(source) => {
           // The others are here: only this one is ticked, to be chosen for anew and brought over.
-          setView({ at: "choose", home: run.home, only: source });
+          const was = found.homes.find((home) => home.id === run.home);
+          setView({ at: "choose", home: run.home, only: source, was });
           over.clear();
           onAgain();
         }}
@@ -1200,18 +1209,18 @@ export function BringBotsOver({
         ready={found.status === "ready" && found.failed !== true}
         failed={found.failed === true}
         removed={removed}
-        onChoose={(home) => setView({ at: "choose", home: home.id })}
+        onChoose={(home) => showHome(home.id)}
         onAgain={onAgain}
         folderNote={folderNote}
         onChooseFolder={
           onChooseFolder &&
           (() =>
             void onChooseFolder().then((home) => {
-              if (home !== null) setView({ at: "choose", home });
+              if (home !== null) showHome(home);
             }))
         }
         onTypeFolder={onTypeFolder}
-        onFolderHome={(home) => setView({ at: "choose", home })}
+        onFolderHome={showHome}
       />
     );
   }
