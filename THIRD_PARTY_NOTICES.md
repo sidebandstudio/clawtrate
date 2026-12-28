@@ -289,9 +289,10 @@ packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons
 
 Source: https://github.com/lucide-icons/lucide, 0.503.0. Licence: ISC.
 
-| File in this repository     | Ported from                                                                                                                              |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/ui/src/icons.tsx` | `icons/bell.svg, icons/audio-lines.svg, icons/blocks.svg, icons/refresh-ccw.svg, icons/shield-check.svg, icons/arrow-left.svg (0.503.0)` |
+| File in this repository            | Ported from                                                                                                                              |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/ui/src/icons.tsx`        | `icons/bell.svg, icons/audio-lines.svg, icons/blocks.svg, icons/refresh-ccw.svg, icons/shield-check.svg, icons/arrow-left.svg (0.503.0)` |
+| `packages/ui/src/apps/AppTile.tsx` | `icons/ (0.503.0): one for each name in AppTile.tsx's ICONS`                                                                             |
 
 ```text
 ISC License
