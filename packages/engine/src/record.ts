@@ -1078,7 +1078,7 @@ export class EngineRecord {
   #write(command: Command): { result: CommitResult; queued: boolean } {
     const db = this.#db;
     const fingerprint =
-      command.kind === "checkin.confirmTeam"
+      command.kind === "checkin.confirmTeam" || command.kind === "checkin.run.reviewed"
         ? teamCreateHash(command)
         : connectionHash(command.kind, command.payload);
     const reserved = db

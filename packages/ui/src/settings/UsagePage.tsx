@@ -36,8 +36,14 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { focusNextFrame } from "../chat-focus.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { canChangeBots } from "../bots/line-words.ts";
-import { LOW_LEFT, providerName, providerPlan, subscriptionGroups } from "../bots/runs-on-words.ts";
-import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
+import {
+  LOW_LEFT,
+  providerName,
+  providerPlan,
+  REMOVED,
+  removedName,
+  subscriptionGroups,
+} from "../bots/runs-on-words.ts";
 import { fullDate, machineName } from "../format.ts";
 import { isNotAvailable } from "../NotAvailable.tsx";
 import { railTaskTitle } from "../rail-task-title.ts";
@@ -236,15 +242,18 @@ function ReadAgain({ at, onRead }: { at: number; onRead: () => void }) {
 
 /**
  * What a subscription is called: its agent's program, and the name a person gave it; a removed one
- * by its last name; one not recorded.
+ * by its last name, marked, as a new one can have the same; one not recorded.
  */
 function accountNamer(accounts: readonly GatewayAccount[]): Names["account"] {
   return (key, removed) => {
     const account = accounts.find((each) => each.id === key);
     if (account) return providerName(account, accounts);
     if (key === UNKNOWN_ACCOUNT) return "Provider not recorded";
-    const agent = removed && (ENGINE_AGENT_NAMES[removed.agent] ?? removed.agent);
-    return [agent || "A removed provider", removed?.name].filter(Boolean).join(" · ");
+    if (!removed?.agent) return "A removed provider";
+    const { agent, name } = removed;
+    // An agent's own can't be removed: it isn't listed while its program isn't there.
+    const own = key === agent || key === `${agent}:${agent}`;
+    return `${removedName(agent, name)}${own ? "" : REMOVED}`;
   };
 }
 
@@ -935,7 +944,15 @@ function AccountsChoice({
         disabled={chosen === null && all.length < 2}
         onClick={() => setOpen((now) => !now)}
       >
-        <span>{caption}</span>
+        {/* A long name is cut before its mark, never the mark. */}
+        {caption.endsWith(REMOVED) ? (
+          <>
+            <span>{caption.slice(0, -REMOVED.length)}</span>
+            <span className="u-scope-mark">{REMOVED}</span>
+          </>
+        ) : (
+          <span>{caption}</span>
+        )}
         <ChevronIcon />
       </button>
       {open && (
@@ -1385,6 +1402,7 @@ function WhatUsed({
   since,
   at,
   accounts,
+  on,
   names,
 }: {
   bot: Bot;
@@ -1392,6 +1410,8 @@ function WhatUsed({
   /** When the page's figures were read: these are read with them. */
   at: number;
   accounts: readonly string[] | null;
+  /** The accounts its runs were on. */
+  on: readonly Account[];
   names: Names;
 }) {
   const bridge = useBridge();
@@ -1468,13 +1488,13 @@ function WhatUsed({
       ) : (
         cards.map((card) => {
           const [worksOn, id] = JSON.parse(card.key) as [string | null, string | null];
-          const account = worksOn === null ? known.find((each) => each.id === id) : undefined;
+          const account = worksOn === null ? on.find((each) => each.key === id) : undefined;
           return (
             <SettingsCard key={card.key} testId="usage-work">
               {cards.length > 1 && (
                 <SettingsRow
-                  agent={card.agent ?? undefined}
-                  title={account ? names.account(account.id) : card.name}
+                  agent={card.agent ?? account?.agent}
+                  title={account ? names.account(account.key, account) : card.name}
                 />
               )}
               {card.rows.map((row) => (
@@ -1694,6 +1714,7 @@ export function useUsagePage({
               since={history.starts[0]!}
               at={read.at!}
               accounts={accounts}
+              on={on}
               names={names}
             />
           )}
