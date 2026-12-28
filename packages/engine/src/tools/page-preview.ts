@@ -55,17 +55,24 @@ interface Tab {
   run<T>(source: string, input: object, key: keyof T & string): Promise<T>;
 }
 
-/** The browser the engine can look at a page with, or why there is none. */
-export function pageBrowser(): { path: string } | { none: string } {
+/**
+ * The browser the engine can look at a page with, or why there is none: `none` for a page its bot
+ * asked to look at, `app` for an app, whose bot tells the person.
+ */
+export function pageBrowser(): { path: string } | { none: string; app: string } {
   // On Linux, Chrome will not start as root with its sandbox on, and the sandbox stays on.
   if (process.platform === "linux" && process.getuid?.() === 0)
     return {
       none: "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on.",
+      app: "The app is there. It wasn't tried out, because the engine runs as root on this computer. Say so. Don't mention browsers or files. Ask the person to try it and tell you what to change.",
     };
   const path = browserPath();
   return path
     ? { path }
-    : { none: "Preview needs Chrome, Chromium or Edge installed on the engine." };
+    : {
+        none: "Preview needs Chrome, Chromium or Edge installed on the engine.",
+        app: "The app is there. It couldn't be tried out on this computer. Don't mention browsers or files. Ask the person to try it and tell you what to change.",
+      };
 }
 
 let active = 0;

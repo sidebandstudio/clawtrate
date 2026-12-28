@@ -586,9 +586,9 @@ async function looked(
     return refuse(
       `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
     );
-  const told = unchecked
-    ? `It was not checked: ${unchecked} Say so, and ask the person to tell you what looks wrong.`
-    : "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
+  const told =
+    unchecked ??
+    "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
   return { page, told, ...(png !== undefined && { png }) };
 }
 
