@@ -1,6 +1,6 @@
 import { test } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
-import { onEngine, OPEN } from "./link-chips-helpers.ts";
+import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
+import { onEngine, OPEN, type Fixture } from "./link-chips-helpers.ts";
 
 type Hooks = { clawtrateFixture: { takeNoFile(why: "full" | "other"): void } };
 const picture = {
@@ -70,7 +70,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           if (this.name !== "notes.md" || this.size !== 6) return read.call(this);
           return Promise.reject(new DOMException("The file is gone.", "NotFoundError"));
         };
+        // Each time the app asks for a picker.
+        const asked = { count: 0 };
+        Object.assign(window, { asked });
+        HTMLInputElement.prototype.click = function () {
+          asked.count += 1;
+          HTMLElement.prototype.click.call(this);
+        };
       });
+      // Pickers are caught from here on. A wait alone stops catching them after each, and starts
+      // again without saying when: the next press can come before that, and opens one nobody sees.
+      page.on("filechooser", () => {});
       await openFixture(page, `${OPEN}&engine=on`);
       await onEngine(page);
       const field = page.getByTestId("composer-input");
@@ -109,9 +119,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`draft-files-unread-dark-${size.name}.png`);
 
       // By keyboard, and cancelled first: nothing changes, and the button is there to press again.
+      let presses = 0;
       const open = async () => {
         const choosing = page.waitForEvent("filechooser");
         await page.keyboard.press("Enter");
+        presses += 1;
+        const asked = () =>
+          page.evaluate(() => (window as unknown as { asked: { count: number } }).asked.count);
+        await expect.poll(asked, "the app asks for the picker at each press").toBe(presses);
         return choosing;
       };
       await again.focus();
@@ -156,16 +171,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .locator('.composer input[type="file"][multiple]')
         .setInputFiles([files[1]!, files[0]!]);
       await expect(chips).toHaveCount(2);
-      await page.keyboard.press("ControlOrMeta+,");
-      await expect(field).toHaveCount(0);
-      await page.keyboard.press("Escape");
+      // To another chat and back, each pressed in the list: that chat has a box of its own.
+      const goTo = async (name: string) => {
+        await showList(page);
+        const task = page.getByTestId("task").filter({ hasText: name });
+        await task.click();
+        await expect(task).toHaveAttribute("aria-current", "true");
+      };
+      await goTo("Weekly backup check");
+      await expect(chips).toHaveCount(0);
+      await goTo("Disk almost full");
+      await expect(chips).toHaveCount(2);
       const again = chips.nth(0).getByRole("button", { name: "Choose again for notes.md" });
       const choosing = page.waitForEvent("filechooser");
       await again.click();
       await (await choosing).setFiles({ ...files[1]!, name: "moved-notes.md" });
       const chosen = ["moved-notes.md", "schedule.txt"];
       await expect(chips.locator("b")).toHaveText(chosen);
+      /** How many files the app has let go of. */
+      const released = () =>
+        page.evaluate(() => {
+          const { sent } = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+          const ids = sent.flatMap((command) =>
+            command.type === "releaseAttachments" ? command.attachmentIds : [],
+          );
+          return new Set(ids).size;
+        });
+      const before = await released();
       await page.evaluate(() => (window as unknown as { readLate(): void }).readLate());
+      // It did come, and the app let go of it.
+      await expect.poll(released).toBe(before + 1);
       await settle(page);
       await expect(chips.locator("b")).toHaveText(chosen);
       await expect(field).toHaveValue("Check the attached schedule");

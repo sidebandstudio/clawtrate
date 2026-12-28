@@ -307,10 +307,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
     };
     // So does each chip's own, which takes one file.
     const heardAgain = new Set<(event: object) => void>();
+    let opened = 0;
     const againInput = {
       addEventListener: (_: string, listener: (event: object) => void) =>
         void heardAgain.add(listener),
-      click: none,
+      click: () => void (opened += 1),
     };
     const createNodeMock = ({ props }: { props: { type?: string; multiple?: boolean } }) =>
       props.type !== "file" ? null : props.multiple ? fileInput : againInput;
@@ -362,6 +363,17 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
         );
         expect(button!.props.disabled).not.toBe(true);
         await act(() => (button!.props as unknown as { onClick(): void }).onClick());
+      },
+      /** How often that picker was opened. */
+      opened: () => opened,
+      /** That picker closed with nothing chosen, as a browser says it: a change to an empty list. */
+      async cancelAgain() {
+        const [input] = tree.root.findAll(
+          ({ type, props }) => type === "input" && props.type === "file" && !props.multiple,
+        );
+        const { onChange } = input!.props as unknown as Pick<Field, "onChange">;
+        await act(() => onChange({ target: { files: [], value: "" } }));
+        await settled();
       },
       /** Opens the picker of the one chip that offers Choose again. */
       async openAgain() {
@@ -1650,6 +1662,19 @@ async function addMoved(
   read.mockRestore();
 }
 const UNREAD = "Couldn't be read. It may have moved.";
+
+it("#6648: Choose again opens its picker again after each time it is cancelled", async () => {
+  const app = await start(engineId(), folder());
+  const at = await app.chat();
+  await addMoved(at);
+  for (const times of [1, 2, 3]) {
+    await at.openAgain();
+    expect(at.opened()).toBe(times);
+    await at.cancelAgain();
+    expect(at.has("Choose again for map.txt")).toBe(true);
+  }
+  await app.quit();
+});
 
 it.each(["chosen again", "removed"])(
   "#6648: after a restart a moved file waits in its place beside its namesake until it is %s",
