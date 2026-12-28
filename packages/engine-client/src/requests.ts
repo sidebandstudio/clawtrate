@@ -396,8 +396,8 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             connectionId,
             weekLimit ?? undefined,
             oldest,
-            frame.t === "result" && frame.recordId !== undefined
-              ? { id: frame.recordId, now: frame.record ?? null }
+            frame.t === "result" && frame.recordId !== undefined && frame.record !== undefined
+              ? { id: frame.recordId, now: frame.record }
               : undefined,
           ),
         );

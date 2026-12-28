@@ -7,6 +7,10 @@ import { drawApp, openAlready, openApp } from "../src/apps/open-apps.ts";
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
+    get length() {
+      return kept.size;
+    },
+    key: (i: number) => [...kept.keys()][i] ?? null,
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => void kept.set(key, value),
     removeItem: (key: string) => void kept.delete(key),
@@ -108,9 +112,10 @@ describe("the apps open in a window", () => {
     }
     expect(openAlready("eng", mine, 1)).toBe(app);
     expect(app.session.state.unsaved).toBe(1);
-    expect(kept.has(`clawtrate.app-writes.eng.${mine}`)).toBe(true);
+    const [key] = kept.keys();
+    expect(key).toMatch(`clawtrate.app-writes.eng.${mine}:`);
     app.session.discard();
-    expect(kept.has(`clawtrate.app-writes.eng.${mine}`)).toBe(false);
+    expect(kept.size).toBe(0);
   });
 
   it("#6634: only the apps drawn last stay open", async () => {

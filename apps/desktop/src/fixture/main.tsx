@@ -397,7 +397,7 @@ createRoot(document.getElementById("root")!).render(
           <h1 style={{ margin: 0, padding: "14px 24px 0", font: "600 17px var(--font-ui)" }}>
             {appShown.name}
           </h1>
-          <AppSurface app={appShown} />
+          <AppSurface app={appShown} trial={params.has("trial") ? 2 : undefined} />
         </div>
       ) : (
         <SendAskOffered value={params.has("sendchoice")}>

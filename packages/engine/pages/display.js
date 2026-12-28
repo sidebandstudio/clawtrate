@@ -39,7 +39,8 @@
     }
     return values;
   };
-  // What a page opened as an app asks of its records (#6634): 1 to 100 changes, each rebuilt from the
+  const MAX_APP_OPS = 50;
+  // What a page opened as an app asks of its records (#6634): each change rebuilt from the
   // fields its kind has, its values plain and short. Null is anything else. The host checks it all
   // again (packages/core/src/app-session.ts), and says which app it is.
   const appWriteOf = (write) => {
@@ -55,7 +56,8 @@
       return entries.length <= 40 && entries.every(fits) ? Object.fromEntries(entries) : null;
     };
     const name = (value) => typeof value === "string" && value.length > 0 && value.length <= 64;
-    if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > 100) return null;
+    if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > MAX_APP_OPS)
+      return null;
     const ops = [];
     for (const each of write.ops) {
       const { op, id, collection } = each ?? {};
@@ -93,6 +95,8 @@
   let errors = 0;
   let painted;
   const identity = new WeakMap();
+  // A paint already on its way from the worker must not undo a newer keystroke.
+  const edits = new WeakMap();
   let nodes = new Map();
   const stop = (reason) => {
     clearInterval(timeout);
@@ -175,7 +179,11 @@
         el.removeChild(position);
         position = following;
       }
-      if (fields && (tag === "input" || tag === "select" || tag === "textarea")) {
+      if (
+        fields &&
+        fields[2] === (edits.get(el) ?? 0) &&
+        (tag === "input" || tag === "select" || tag === "textarea")
+      ) {
         // A multiple select's options carry each choice. Its value is only the first.
         if (tag === "select" && el.multiple)
           for (const option of el.options) option.selected = option.hasAttribute("selected");
@@ -552,6 +560,7 @@
         const props = {};
         for (const key of [
           "key",
+          "isComposing",
           "code",
           "altKey",
           "ctrlKey",
@@ -571,12 +580,13 @@
           "deltaMode",
         ])
           if (key in event) props[key] = event[key];
+        if (type === "input") edits.set(target, (edits.get(target) ?? 0) + 1);
         worker.postMessage({
           type,
           id,
           props,
           ...(/^(input|select|textarea)$/.test(target.localName)
-            ? { value: target.value, checked: target.checked }
+            ? { value: target.value, checked: target.checked, edit: edits.get(target) }
             : {}),
           ...(target.localName === "select"
             ? { selected: Array.from(target.selectedOptions, (option) => option.index) }
