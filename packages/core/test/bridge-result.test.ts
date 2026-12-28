@@ -119,6 +119,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
           : C extends { type: "takeBackMessage" }
             ? {
                 text: string;
+                app?: string;
                 attachments: AttachmentInfo[];
                 links?: string[];
                 quotes?: ReplyQuote[];
