@@ -267,7 +267,9 @@ export function AppsView({
           heading.current?.focus();
         setHasRemoved(removed.length > 0);
       },
-      () => {},
+      () => {
+        if (here) setHasRemoved(true);
+      },
     );
     return () => void (here = false);
   }, [bridge, gatewayId, target, nav.app, history, state.apps, state.connection.status]);

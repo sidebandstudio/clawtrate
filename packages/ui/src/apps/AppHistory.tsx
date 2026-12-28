@@ -49,7 +49,9 @@ export function AppHistory({
   const bridge = useBridge();
   const connected = useClawtrateSelector((state) => state.connection.status === "connected");
   const [data, setData] = useState<AppDetail | AppActivity | RemovedApp[] | null>(null);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const error = loadFailed ? "Couldn’t load this list." : actionError;
   const [refusal, setRefusal] = useState<{ change: number; message: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,11 +61,12 @@ export function AppHistory({
   const { gatewayId, target } = stamp;
   const refresh = () => setAttempt((n) => n + 1);
   useEffect(() => {
+    setLoadFailed(false);
     setData(null);
     setPurge(null);
     setRefusal(null);
     if (!connected) {
-      setError("");
+      setActionError("");
       setNotice("");
       return;
     }
@@ -80,7 +83,7 @@ export function AppHistory({
         if (here) setData(result);
       },
       () => {
-        if (here) setError("Couldn’t load this list.");
+        if (here) setLoadFailed(true);
       },
     );
     return () => void (here = false);
@@ -88,13 +91,13 @@ export function AppHistory({
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
-    setError("");
+    setActionError("");
     setNotice("");
     try {
       await action();
     } catch (failure) {
       setNotice("");
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setActionError(failure instanceof Error ? failure.message : String(failure));
       title.current?.focus();
     } finally {
       setBusy(false);
@@ -384,14 +387,13 @@ export function AppHistory({
             {connected && error && (
               <div className="a-event" role="alert">
                 <p className="form-error">{error}</p>
-                {!data && (
+                {loadFailed && (
                   <button
                     type="button"
                     className="button"
                     data-size="sm"
                     onClick={() => {
                       title.current?.focus();
-                      setError("");
                       refresh();
                     }}
                   >
