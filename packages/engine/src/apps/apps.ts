@@ -42,6 +42,7 @@ import {
 } from "../wire/frames.ts";
 import { filled, fitting, grown, isObject, oneLine, whole } from "./shape.ts";
 
+export const APP_BOT_MOVING = "This bot is moving to another computer. Wait until the move ends.";
 export const APP_GONE = "That app is no longer available.";
 export const APPS_FULL = `Clawtrate keeps at most ${MAX_APPS} apps. Delete one for good first.`;
 export const APPS_FULL_REMOVED = `Clawtrate keeps at most ${MAX_APPS} apps, and some of these are removed ones. Delete one of those for good first.`;
@@ -128,7 +129,7 @@ export interface KeptAppVersion extends Pick<AppVersion, "n" | "note" | "madeAt"
 
 export type AppLevel = AppAccess["level"] | "none";
 
-type PageApp = Pick<KeptApp, "id" | "taskId" | "fileId"> & { linked: boolean };
+type PageApp = Pick<KeptApp, "id" | "botId" | "taskId" | "fileId"> & { linked: boolean };
 
 export interface AppView {
   /** An app in use: neither it nor its bot is removed. */
@@ -166,11 +167,12 @@ const VISIBLE = `FROM apps JOIN bots ON bots.id = apps.bot_id WHERE bots.status 
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
 export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE} AND apps.removed_at IS NOT NULL`;
 
-const PAGE_APP = `SELECT apps.id, apps.task_id, apps.file_id,
+const PAGE_APP = `SELECT apps.id, apps.bot_id, apps.task_id, apps.file_id,
   (SELECT json_extract(messages.file_json, '$.app') FROM files
    JOIN messages ON messages.id = files.message_id WHERE files.id = apps.file_id) AS linked`;
 const pageApp = (row: Row): PageApp => ({
   id: String(row.id),
+  botId: String(row.bot_id),
   taskId: orNull(row.task_id, String),
   fileId: orNull(row.file_id, String),
   linked: row.linked === row.id,
@@ -532,6 +534,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (by === undefined || task === undefined || task.botId !== botId)
       return { refused: APP_NOT_HERE };
+    if (state.movingBots.has(task.botId)) return { refused: APP_BOT_MOVING };
     const full = state.appsFull();
     if (full !== undefined) return { refused: full };
     const look = lookOf(payload);
@@ -571,6 +574,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
     )
       return { refused: APP_NO_PAGE };
     if (botOf(state, task.botId) === undefined) return { refused: APP_GONE };
+    if (state.movingBots.has(task.botId)) return { refused: APP_BOT_MOVING };
     if (state.pageKept(file.id)) return { refused: APP_PAGE_KEPT };
     const full = state.appsFull();
     if (full !== undefined) return { refused: full };
@@ -624,6 +628,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
   "app.save"(state, { payload }) {
     const app = state.app(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
+    if (state.movingBots.has(app.botId)) return { refused: APP_BOT_MOVING };
     return app.saved ? NOTHING : only({ kind: "app.saved", payload: { appId: app.id } });
   },
 
@@ -661,6 +666,7 @@ export const APP_DECIDERS: Record<string, Decider> = {
   "app.restore"(state, { payload }) {
     const app = state.removedApp(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
+    if (state.movingBots.has(app.botId)) return { refused: APP_BOT_MOVING };
     if (app.fileId !== null && state.pageKept(app.fileId)) return { refused: APP_PAGE_KEPT };
     return only({ kind: "app.restored", payload: { appId: app.id } }, ...pageChange(app, true));
   },

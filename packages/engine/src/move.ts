@@ -356,6 +356,7 @@ export interface Leaving {
 
 /** This engine's bots, as a move to the engine its computer joined takes them. */
 export interface OwnBots {
+  readonly movingBots: Set<string>;
   /**
    * Puts back a bot's folder that an earlier try moved into `parent`, where `work` runs the home's
    * bots, without dropping the bot: a bot is only ever dropped by the try that sent all of it.
@@ -824,6 +825,8 @@ export function ownBots(options: {
   };
 
   return {
+    movingBots: record.movingBots,
+
     async bringBack(botId, parent, signal) {
       const row = record.view((state) => state.bot(botId));
       if (row === undefined || row.status === "removed") return;
@@ -992,8 +995,7 @@ export async function moveOut(
     homeVersion !== undefined &&
     VERSION_PATTERN.test(homeVersion) &&
     compareVersions(homeVersion, "0.2.190") < 0;
-  const moved: Moved[] = [];
-  for (const from of botIds) {
+  const move = async (from: string): Promise<Moved> => {
     const leaving = await leavingFor(
       own,
       parent,
@@ -1073,7 +1075,16 @@ export async function moveOut(
     const there = await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
     own.finished(from);
     const closed = leaving.closedToSome && isObject(there) && there.closedTo === "all";
-    moved.push({ from, botId, ...(closed && { closedToAll: true as const }) });
+    return { from, botId, ...(closed && { closedToAll: true as const }) };
+  };
+  const moved: Moved[] = [];
+  for (const from of botIds) {
+    own.movingBots.add(from);
+    try {
+      moved.push(await move(from));
+    } finally {
+      own.movingBots.delete(from);
+    }
   }
   return moved;
 }
