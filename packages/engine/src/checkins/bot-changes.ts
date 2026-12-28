@@ -160,7 +160,7 @@ export function soonAfterRun(
 
 /**
  * Why the bot's new schedule for `checkIn`, set in its task `taskId`, is refused: its next run would
- * come less than the bot's minimum after the routine's last run, whoever made it, or after the
+ * come less than the bot's minimum after the routine's last planned run, whoever made it, or after the
  * routine's run that led to this turn, so two routines can't move each other on and on. Undefined
  * when it may.
  */
@@ -177,11 +177,11 @@ function tooSoon(
   const minutes = BOT_MIN_EVERY_MS / 60_000;
   const would = `That would run "${checkIn.name}" at ${clockTime(next, zone)}, `;
   const sooner = "The person can set a sooner time on the Routines page.";
-  const last = state.lastSentRun(checkIn.id)?.firedAt;
+  const last = state.lastPlannedRun(checkIn.id)?.firedAt;
   if (last !== undefined && isTooSoonAfter(next, last)) {
     return (
-      `${would}less than ${minutes} minutes after its last run at ${clockTime(last, zone)}. A ` +
-      `routine you change runs no sooner than ${minutes} minutes after its last run. ${sooner}`
+      `${would}less than ${minutes} minutes after its last planned run at ${clockTime(last, zone)}. A ` +
+      `routine you change runs no sooner than ${minutes} minutes after its last planned run. ${sooner}`
     );
   }
   const soon = soonAfterRun(state, checkIn.botId, taskId, next, zone);
