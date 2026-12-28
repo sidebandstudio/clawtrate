@@ -86,6 +86,7 @@ export function welcomed(
     ...held,
     status: "connected",
     gatewayId: frame.engineId,
+    engineStartId: frame.startId,
     serverVersion: frame.version,
     protocol: frame.protocol,
     scopes: [...frame.scopes],

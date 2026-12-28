@@ -34,7 +34,17 @@ const unsaved = new Map<string, Map<string, string>>();
 function storeOf(id: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
+  function current(key: string) {
+    return unsaved.get(id)?.has(key) || storage().getItem(key) === seen.get(key);
+  }
   return {
+    current(writeId: string) {
+      try {
+        return current(prefix + writeId);
+      } catch {
+        return true;
+      }
+    },
     read(): string | null {
       seen = new Map(unsaved.get(id));
       try {
@@ -60,8 +70,13 @@ function storeOf(id: string) {
       for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
         next.set(prefix + entry.id, JSON.stringify(entry));
       try {
-        for (const key of seen.keys()) if (!next.has(key)) storage().removeItem(key);
-        for (const [key, value] of next) if (seen.get(key) !== value) storage().setItem(key, value);
+        for (const key of seen.keys())
+          if (!next.has(key) && current(key)) storage().removeItem(key);
+        for (const [key, value] of next) {
+          if (seen.has(key) && !current(key)) next.set(key, seen.get(key)!);
+          else if (seen.get(key) !== value || unsaved.get(id)?.has(key))
+            storage().setItem(key, value);
+        }
         seen = next;
         unsaved.delete(id);
       } catch {
