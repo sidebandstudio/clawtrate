@@ -478,7 +478,11 @@ describe("#6668: the card for a macOS permission a View only bot's look waits fo
       options: [{ id: "allow_once", label: "Open System Settings" }],
       action: { kind: "access", computer },
     });
-  const ada = (macLevel?: "view" | "control") => ({ bot: bot("ada", "Ada", { macLevel }) });
+  // An engine that names no level sends a bot without the field.
+  const ada = (macLevel?: "view" | "control") => {
+    const { macLevel: _level, ...unnamed } = bot("ada", "Ada");
+    return { bot: macLevel ? { ...unnamed, macLevel } : unnamed };
+  };
   const WHY = (mac: string) =>
     `Clawtrate needs this from macOS before Ada can see ${mac}’s screen. Ada stays on View only and can’t click or type.`;
 
