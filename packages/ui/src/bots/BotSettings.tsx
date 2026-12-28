@@ -33,6 +33,7 @@ import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
 import { allowedRemoved, askOffer, hasAskRule, rulesOffered, rulesSeen } from "./rule-words.ts";
+import { RUNS_ON_WORDS } from "./runs-on-words.ts";
 import { KeptEffort, NotListed, RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
@@ -1237,6 +1238,9 @@ export function BotSettings({
               <p className="b-hint">
                 Choose one of {providerName(targetProvider)}'s models for {name}.
               </p>
+            )}
+            {needModel && bot.ownModels && (
+              <p className="b-hint">{RUNS_ON_WORDS.chatsGoBack(name, bot.ownModels)}</p>
             )}
           </>
         )}

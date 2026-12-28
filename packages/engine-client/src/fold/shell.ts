@@ -117,6 +117,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
+    ...(bot.ownModels !== undefined && { ownModels: { ...bot.ownModels } }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.settledMac !== undefined && {
       settledMac: bot.settledMac.map(({ id, title, createdAt }) => ({

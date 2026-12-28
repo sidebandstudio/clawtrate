@@ -161,7 +161,7 @@
       - dialog "Move Otto to Mac mini?":
         - heading "Move Otto to Mac mini?" [level=2]
         - button "Close"
-        - paragraph: From its next task, Otto works on Mac mini on the subscription you choose, and its working files stay on MacBook Air.
+        - paragraph: From your next message, also in the chats it has, Otto works on Mac mini on the subscription you choose, and its working files stay on MacBook Air.
         - paragraph: Two computers have connected as Mac mini
         - button "Move to Mac mini" [disabled]
     - region "Model":

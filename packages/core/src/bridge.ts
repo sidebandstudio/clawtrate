@@ -1503,7 +1503,7 @@ export type BridgeCommand =
     }
   /**
    * On the engine: the bot works on the machine `worksOn` (null: the engine's own computer), on the
-   * account `account` signed in there, from its next task. The engine refuses it when that machine
+   * account `account` signed in there, from its next message on. The engine refuses it when that machine
    * or sign-in is no longer there, and nothing changes.
    */
   | {
