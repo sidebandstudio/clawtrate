@@ -1547,6 +1547,7 @@ export function Chat({
     replying: actions.replying,
     replies,
     onEdited: (quote) => {
+      edit?.remove();
       if (quote) actions.env?.reply(quote);
       setFocusAt((count) => count + 1);
     },
