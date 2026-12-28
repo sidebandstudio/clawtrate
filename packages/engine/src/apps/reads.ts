@@ -68,7 +68,7 @@ function recordShown(
   record: KeptRecord,
   who: AppReadFor,
 ): AppRecord {
-  const { createdBy, updatedBy, values, ...rest } = record;
+  const { createdBy, updatedBy, values, mixed: _mixed, ...rest } = record;
   return {
     ...rest,
     values: filled(collectionOf(app.collections, record), values),
