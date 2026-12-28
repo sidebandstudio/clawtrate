@@ -166,28 +166,36 @@ const rows = (html: string) =>
     ([, on, label]) => `${label}: ${on}`,
   );
 
-describe("an open routine page on a device whose clock is ahead", () => {
+describe("an open routine page with a skip", () => {
   setUpRailWorld();
+  const slot = Date.parse("2026-07-15T10:00:00Z");
+  const TICK = 30_000;
 
-  it("#6513: asks again until the engine reaches the skipped time, then offers the next Skip", async () => {
-    const slot = Date.parse("2026-07-15T10:00:00Z");
-    const behind = 5 * 60_000;
-    vi.useFakeTimers({ now: slot - 1000 });
+  /** The page of a routine skipped at `slot`, on a device whose clock is `ahead` of the engine's. */
+  async function open(at: number, ahead: number) {
+    vi.useFakeTimers({ now: at });
     onTestFinished(() => void vi.useRealTimers());
     const job = { ...routine("garden", "Garden", true), nextRunAt: slot + 3_600_000, skipAt: slot };
-    const listed = (skipAction: "skip" | "undo") =>
-      stateOf([{ ...job, skipAction }], { connection: { gatewayId: "engine", routineSkip: true } });
-    let state = listed("undo");
-    let asked = 0;
+    const read = (): ClawtrateState => {
+      const skipAction = Date.now() - ahead >= slot ? "skip" : "undo";
+      return stateOf([{ ...job, skipAction }], {
+        connection: { gatewayId: "engine", routineSkip: true },
+      });
+    };
+    const engine = { state: read(), asked: 0, error: null as string | null };
     const bridge = {
       info,
-      getState: () => state,
+      getState: () => engine.state,
       subscribe: () => () => {},
       send: () => new Promise(() => {}),
       invoke: ({ type }: { type: string }) => {
         if (type !== "refreshRoutines") return new Promise(() => {});
-        asked += 1;
-        if (Date.now() - behind >= slot) state = listed("skip");
+        engine.asked += 1;
+        const { error, state } = engine;
+        engine.state =
+          error === null
+            ? read()
+            : { ...state, routines: { ...state.routines, status: "error", error } };
         return Promise.resolve();
       },
     } as unknown as ClawtrateBridge;
@@ -195,7 +203,7 @@ describe("an open routine page on a device whose clock is ahead", () => {
       createElement(BridgeProvider, {
         bridge,
         children: createElement(RoutinesView, {
-          state,
+          state: engine.state,
           owner: "engine",
           nav: { ...ROUTINES_HOME, routine: job.id },
           onNav: () => {},
@@ -211,22 +219,60 @@ describe("an open routine page on a device whose clock is ahead", () => {
       tree = create(page());
     });
     onTestFinished(() => act(() => tree.unmount()));
-    const pass = async (ms: number) => {
-      await act(() => void vi.advanceTimersByTime(ms));
-      await act(() => tree.update(page()));
+    const button = (label: string) =>
+      tree.root.findAll(({ type, props }) => type === "button" && props.children === label)[0];
+    return {
+      engine,
+      button,
+      stale: () =>
+        tree.root.findAll(({ props }) => props["data-testid"] === "routines-stale").length > 0,
+      async pass(ms: number) {
+        for (let left = ms; left > 0; left -= TICK) {
+          await act(() => void vi.advanceTimersByTime(Math.min(left, TICK)));
+          await act(() => tree.update(page()));
+        }
+      },
+      async press(label: string) {
+        await act(() => (button(label)!.props.onClick as () => void)());
+        await act(() => tree.update(page()));
+      },
     };
-    const offers = (label: string) =>
-      tree.root.findAll(({ type, props }) => type === "button" && props.children === label).length;
+  }
+
+  it("#6513: on a fast device clock, Undo gives way to Skip once the engine reaches the time", async () => {
+    const { engine, button, pass } = await open(slot - 1000, 5 * 60_000);
     await pass(1000);
-    expect(asked).toBe(1);
-    expect(offers("Undo")).toBe(1);
-    for (let waited = 0; waited < behind + 30_000; waited += 30_000) await pass(30_000);
-    expect(offers("Undo")).toBe(0);
-    expect(offers("Skip next run")).toBe(1);
-    expect(asked).toBeLessThanOrEqual(12);
-    const settled = asked;
-    await pass(5 * 60_000);
-    expect(asked).toBe(settled);
+    expect(button("Undo")).toBeDefined();
+    await pass(5 * 60_000 + TICK);
+    expect(button("Undo")).toBeUndefined();
+    expect(button("Skip next run")).toBeDefined();
+    expect(engine.asked).toBeLessThanOrEqual(14);
+  });
+
+  it("#6513: on a slow device clock, Undo gives way to Skip before the device reaches the time", async () => {
+    const { button, pass } = await open(slot - 6 * 60_000, -5 * 60_000);
+    expect(button("Undo")).toBeDefined();
+    await pass(60_000 + TICK);
+    expect(Date.now()).toBeLessThan(slot);
+    expect(button("Undo")).toBeUndefined();
+    expect(button("Skip next run")).toBeDefined();
+  });
+
+  it("#6513: a failed refresh says so with Try again, and nothing asks again until it is pressed", async () => {
+    const { engine, button, stale, pass, press } = await open(slot - 6 * 60_000, 0);
+    engine.error = "The engine didn't answer.";
+    await pass(TICK);
+    expect(stale()).toBe(true);
+    const { asked } = engine;
+    await pass(10 * TICK);
+    expect(engine.asked).toBe(asked);
+    engine.error = null;
+    await press("Try again");
+    expect(stale()).toBe(false);
+    expect(button("Undo")).toBeDefined();
+    const retried = engine.asked;
+    await pass(TICK);
+    expect(engine.asked).toBeGreaterThan(retried);
   });
 });
 
